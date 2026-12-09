@@ -2,7 +2,7 @@
 
 This preparation bank tests Senior, Staff, and Principal distributed system design competency across the seven domains defined in [`exams/README.md`](README.md). Every question is original and grounded in primary engineering literature, official protocol RFCs, and production postmortems.
 
-- **Bank scope**: **138 questions** (`Q-SD-001`–`Q-SD-138`) covering quantitative capacity modeling, edge/API design, caching/partitioning, asynchrony/resilience, specialized indexing/financial correctness, SLO observability/DR, end-to-end canonical architectures, progressive scaling, distributed key-value stores, planetary-scale geospatial navigation, distributed message queue internals, high-contention hotel reservation and overbooking systems, planetary distributed email services, real-time gaming leaderboards, proximity / location-based services, real-time ephemeral location sharing (Nearby Friends), and high-throughput digital wallets, distributed ledgers, event sourcing, and Multi-Raft CQRS, reliable AI application & agent systems (Validator Sandwich, guarded semantic caching, calibrated HITL routing, bounded agents), secure-by-design system architecture (DDD domain primitives, identity taxonomy, 7-layer API defense, fail-closed CI/CD gates), proxy/SPOF/API-lifecycle/CAP-PACELC composition, engineering specification documents, write-around caching, and backend architecture patterns (Modular Monolith, Microservices, Event-Driven, Serverless, Layered, Hexagonal, CQRS).
+- **Bank scope**: **148 questions** (`Q-SD-001`–`Q-SD-148`) covering quantitative capacity modeling, edge/API design, caching/partitioning, asynchrony/resilience, specialized indexing/financial correctness, SLO observability/DR, end-to-end canonical architectures, progressive scaling, distributed key-value stores, planetary-scale geospatial navigation, distributed message queue internals, high-contention hotel reservation and overbooking systems, planetary distributed email services, real-time gaming leaderboards, proximity / location-based services, real-time ephemeral location sharing (Nearby Friends), and high-throughput digital wallets, distributed ledgers, event sourcing, and Multi-Raft CQRS, reliable AI application & agent systems (Validator Sandwich, guarded semantic caching, calibrated HITL routing, bounded agents), secure-by-design system architecture (DDD domain primitives, identity taxonomy, 7-layer API defense, fail-closed CI/CD gates), proxy/SPOF/API-lifecycle/CAP-PACELC composition, engineering specification documents, write-around caching, backend architecture patterns (Modular Monolith, Microservices, Event-Driven, Serverless, Layered, Hexagonal, CQRS), and Canonical Designs IV (UPI switch, IRCTC multi-segment ticketing, Zoom WebRTC/SFU, GitHub Spokes/trigram search, LinkedIn bidirectional social graph, Zerodha Kite OMS/RMS, Amazon checkout, Zomato three-sided dispatch, Google Search scatter-gather, and Slack/Spotify/Airbnb deltas).
 - **Difficulty calibration**: Level `1` tests foundational mechanics, Level `2` tests Senior-level trade-off reasoning, and Level `3` tests Staff/Principal failure modes, subtle race conditions, and quantitative traps.
 - **Timed practice**: Complete the [50-Question Written Architecture Drill](#timed-mock-exam-written-architecture-drill-50-questions--75-minutes) under a strict 75-minute timer, then run the [two 60-minute Staff/Principal design loops](#timed-mock-design-loops-2--60-minute-staffprincipal-simulations) against the explicit 0–4 grading rubrics.
 
@@ -2855,6 +2855,206 @@ Select **two** correct architectural statements regarding **Event-Driven Archite
 - Why not B: At `45%` steady utilization, FaaS costs more than containers, suffers cold-start p99 spikes, and multiplies direct DB TCP connections unless mediated by RDS Proxy/PgBouncer.
 - Why not D: A crash, OOM, or network timeout between `db.commit()` and `kafka.send()` drops the event permanently—dual-write is never atomic.
 - Ref: [modules/27-backend-architecture-patterns.md](../modules/27-backend-architecture-patterns.md#25-event-driven-architecture-eda), [modules/27-backend-architecture-patterns.md](../modules/27-backend-architecture-patterns.md#26-serverless-function-as-a-service--faas)
+
+</details>
+
+---
+
+## Domain 11: Canonical Designs IV — Switches, Multi-Segment Ticketing, Conferencing, Git, Graphs & Brokerage (`Q-SD-139`–`Q-SD-148`)
+
+### Q-SD-139 · UPI Payment Switch: Timeout Ambiguity & ReqChkTxn Reconciliation · difficulty 3 · scenario
+
+During a national festival peak (`120k` TPS), a UPI-like 4-party payment switch receives `RespDebit (OK)` from the Remitter Bank (`-$50`) and dispatches `ReqCredit` to the Beneficiary Bank, which times out after 10 seconds. Which handling strategy preserves strict monetary conservation ($\sum B_i = \text{const}$)?
+
+- A) Immediately issue an automatic debit reversal to the Remitter Bank and mark the transaction `FAILED` without checking the Beneficiary Bank.
+- B) Persist `PENDING_CREDIT` keyed by `txn_id`, return `PENDING` to the payer app, invoke idempotent `ReqChkTxn` status checks against the Beneficiary Bank with exponential backoff, and issue `ReqReversal` only after the Beneficiary confirms `NOT_FOUND` or `FAILED`.
+- C) Generate a new `txn_id` and retry `ReqCredit` immediately so the user gets an answer within 2 seconds.
+- D) Hold an open PostgreSQL `SERIALIZABLE` transaction across both banks' HTTP calls until the Beneficiary Bank responds.
+
+<details><summary>Answer</summary>
+
+**B.** A timeout on `ReqCredit` has an unknown outcome: the Beneficiary Bank may have already credited the payee before the ACK dropped. Marking `PENDING_CREDIT` and reconciling via `ReqChkTxn` guarantees neither double-credit nor money creation.
+
+- Why not A: Reversing immediately when the Beneficiary actually credited the payee creates money out of thin air.
+- Why not C: Issuing a fresh `txn_id` breaks idempotency and risks double-crediting the payee.
+- Why not D: Holding DB transactions open across external WAN bank calls exhausts connection pools under Little's Law.
+- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#1-upi--national-interoperable-real-time-payment-switch)
+
+</details>
+
+### Q-SD-140 · IRCTC Multi-Segment Ticketing: Bitmask Inventory Invariant · difficulty 3 · single
+
+A train stops at stations `0, 1, 2, 3, 4`. Passenger 1 books berth `#12` for `[0, 2)` and Passenger 2 requests berth `#12` for `[2, 4)`. Using half-open leg bitmasks $\text{mask}(u, v) = (2^{v-u}-1) \ll u$, what is the correct concurrency check in the authoritative database?
+
+- A) Reject Passenger 2 because station `2` appears in both bookings.
+- B) Compute `mask(0, 2) = 0b0011` and `mask(2, 4) = 0b1100`; since `(occupied_mask & 0b1100) === 0`, atomically update `occupied_mask = occupied_mask | 0b1100` in a conditional SQL CAS, allowing both passengers to share berth `#12` on disjoint legs.
+- C) Acquire a Redis `SET berth:12 lock NX EX 300` without any database bitmask check.
+- D) Store one row per passenger and resolve overlaps asynchronously in a nightly batch job.
+
+<details><summary>Answer</summary>
+
+**B.** Half-open intervals `[0, 2)` and `[2, 4)` occupy disjoint route legs (`0, 1` vs. `2, 3`), so their bitwise AND is zero and both bookings safely share the same physical berth via conditional SQL CAS.
+
+- Why not A: Passenger 1 alights at station `2` where Passenger 2 boards; rejecting station-boundary handoffs halves train utilization.
+- Why not C: A whole-berth Redis lock blocks valid disjoint legs and suffers TTL-expiry races under GC pauses.
+- Why not D: Nightly reconciliation cannot prevent two passengers from showing up for the same berth on the same leg.
+- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#21-segment-bitmask-seat-inventory-invariant)
+
+</details>
+
+### Q-SD-141 · Zoom Video Conferencing: P2P Mesh vs. SFU + Simulcast vs. MCU · difficulty 2 · single
+
+You are architecting a 50-participant HD video meeting (`2 Mbps` per HD stream) with `< 150 ms` latency. Why does an **SFU with Simulcast** outperform both P2P Mesh and MCU?
+
+- A) P2P Mesh requires only `2 Mbps` client upload, whereas SFU requires `98 Mbps` client upload.
+- B) SFU + Simulcast keeps client upload bounded (`~2.8 Mbps` for 3 layers), eliminates server-side video decode/encode CPU (`0` transcodes vs. `50` decodes + `50` encodes in an MCU), and forwards HD only for active speakers while sending low-bitrate thumbnails for gallery tiles.
+- C) MCU requires zero server CPU because it runs purely in client browsers.
+- D) WebRTC runs exclusively over TCP so packet drops are retransmitted before rendering.
+
+<details><summary>Answer</summary>
+
+**B.** In a 50-person call, P2P Mesh requires `49 × 2 = 98 Mbps` upload per client, while an MCU must decode and re-encode 50 HD streams on the server. SFU + Simulcast avoids server transcoding and caps subscriber download via dynamic layer selection.
+
+- Why not A: Reverses Mesh and SFU upload math.
+- Why not C: MCUs are server-side mixers that are notoriously CPU/GPU-intensive.
+- Why not D: WebRTC media runs over UDP (`SRTP`/`DTLS`) to avoid TCP head-of-line blocking.
+- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#31-media-topologies-p2p-mesh-vs-sfu-vs-mcu)
+
+</details>
+
+### Q-SD-142 · GitHub Code Hosting: Git Packfile Storage & Code Search · difficulty 3 · multi
+
+Select **two** accurate architectural decisions for a planet-scale Git hosting platform (`400M+` repositories).
+
+- A) Replicate live Git packfiles across 3 local NVMe/block storage nodes coordinated by a consensus ref-voting protocol (Spokes/Gitaly-style), using object storage (S3/GCS) for cold archives, LFS blobs, and pre-built `packfile-uris` clone bundles.
+- B) Index source code with a sharded **trigram inverted index** (intersecting 3-character posting lists before regex verification) rather than word-tokenized full-text search alone, so substring and identifier regex queries (`std::unordered_map`) remain fast.
+- C) Store every loose Git object directly in S3 as the primary synchronous write/read store for `git push` and `git upload-pack`.
+- D) Run untrusted user CI/CD jobs inside the same shared long-lived Docker container without microVM isolation to reuse build caches.
+
+<details><summary>Answer</summary>
+
+**A, B.** Consensus-replicated local block storage delivers low-latency random packfile reads and atomic ref updates, while trigram indexes solve substring/regex code search that word tokenizers miss.
+
+- Why not C: Object stores lack POSIX atomic locks and low-latency random-offset packfile access needed by Git's wire protocol.
+- Why not D: Sharing mutable containers across untrusted CI jobs risks secret exfiltration and kernel/filesystem contamination; ephemeral microVMs (Firecracker/Kata) isolate builds.
+- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#4-github--distributed-code-hosting-git-storage--ephemeral-cicd)
+
+</details>
+
+### Q-SD-143 · LinkedIn Social Graph: Bidirectional k-Hop Traversal · difficulty 2 · single
+
+On an undirected social graph with average degree $d = 500$, why does **bidirectional BFS** dramatically outperform one-sided BFS for computing whether two members are within 3rd-degree separation?
+
+- A) Bidirectional BFS returns an approximate probabilistic degree rather than the exact shortest path.
+- B) Expanding from both `src` and `dst` (always advancing the smaller frontier) reduces explored edges from $O(d^3) \approx 1.25 \times 10^8$ to $O(d^{\lceil 3/2 \rceil})$ while guaranteeing exact shortest-degree equivalence.
+- C) Bidirectional BFS eliminates the need to store adjacency lists in memory.
+- D) One-sided BFS cannot find paths of length 3 in undirected graphs.
+
+<details><summary>Answer</summary>
+
+**B.** Always expanding the smaller frontier from both endpoints shrinks the search tree exponent in half while preserving exact shortest-path distance.
+
+- Why not A: Bidirectional BFS is exact, not approximate.
+- Why not C: Fast traversal still relies on partitioned in-memory adjacency lists.
+- Why not D: One-sided BFS is exact, just prohibitively expensive at $d = 500$.
+- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#51-partitioned-adjacency-lists--bidirectional-bfs)
+
+</details>
+
+### Q-SD-144 · Zerodha Kite Brokerage: Pre-Trade RMS & Order State Machine · difficulty 3 · scenario
+
+A retail trader with `₹10,000` available margin submits two concurrent `₹7,500` buy orders within 5 ms. Later, the first order partially fills `2/5` shares and is then cancelled, after which a delayed duplicate exchange `ExecutionReport` arrives. Which broker OMS/RMS design is correct?
+
+- A) Check margin in an eventually consistent read replica so both orders reach the exchange faster, and let the exchange reject duplicates.
+- B) Route all orders for `account_id` to an authoritative OMS/RMS partition that atomically checks and blocks `available_margin >= qty * limit_price` before FIX dispatch (rejecting the second order), releases only `(qty - filled_qty) * limit_price` on partial-fill cancel, and enforces a strict state machine that rejects any mutation on terminal states (`FILLED`, `CANCELLED`, `REJECTED`).
+- C) Release the full `₹7,500` blocked margin when a `PARTIAL` order is cancelled, including the 2 already-filled shares.
+- D) Store real-time tick streams directly in PostgreSQL using `INSERT` per tick at `5M` ticks/sec.
+
+<details><summary>Answer</summary>
+
+**B.** Serializing per-account margin reservation prevents concurrent over-leverage, partial cancellation releases only unfilled margin, and immutable terminal states neutralize delayed duplicate exchange messages.
+
+- Why not A: Eventually consistent margin checks allow race-condition over-leverage violating SEBI/exchange risk rules.
+- Why not C: The 2 filled shares represent an executed obligation whose margin cannot be released on cancellation.
+- Why not D: `5M` ticks/sec requires in-memory pub-sub/WebSocket conflation + ClickHouse/TSDB, not row-wise PostgreSQL inserts.
+- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#61-dual-path-architecture-market-data-fan-out-vs-transactional-omsrms)
+
+</details>
+
+### Q-SD-145 · Amazon E-Commerce: Discovery vs. Checkout Consistency Boundary · difficulty 2 · single
+
+In a large-scale e-commerce platform (`100M+` SKUs, `1M` peak QPS), where should the consistency boundary sit between eventual and strong consistency?
+
+- A) Enforce strong `SERIALIZABLE` consistency on product search and recommendations, and eventual consistency on inventory deduction during checkout.
+- B) Keep catalog browsing, faceted Elasticsearch queries, and hot product caches eventually consistent (AP), while enforcing strong conditional inventory reservation (`WHERE available >= $qty`) and idempotent payment authorization inside an orchestrated checkout saga (CP).
+- C) Run `SELECT * FROM products WHERE name LIKE '%shoe%'` directly on the primary checkout PostgreSQL database.
+- D) Deduct inventory only after the delivery truck reaches the customer's address.
+
+<details><summary>Answer</summary>
+
+**B.** Browsing tolerates second-scale staleness and requires massive read scale, whereas checkout must prevent overselling and double-charging via atomic inventory reservation and compensating sagas.
+
+- Why not A: Inverts the consistency requirement, causing overselling at checkout and unnecessary latency on search.
+- Why not C: Leading-wildcard `LIKE` triggers full table scans on the transactional primary.
+- Why not D: Deferring inventory reservation until physical delivery guarantees massive overselling.
+- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#71-amazon--e-commerce-checkout--order-lifecycle)
+
+</details>
+
+### Q-SD-146 · Zomato Food Delivery: Three-Sided Marketplace Dispatch · difficulty 2 · scenario
+
+Why does a food delivery dispatch engine delay assigning a courier until $t_{\text{assign}} \approx t_{\text{order}} + T_{\text{prep}} - T_{\text{pickup}}$ instead of matching the nearest courier immediately at $t_{\text{order}}$?
+
+- A) Couriers cannot receive push notifications until 15 minutes after an order is placed.
+- B) Matching immediately when kitchen prep time $T_{\text{prep}}$ far exceeds courier travel time $T_{\text{pickup}}$ wastes courier fleet utilization waiting idle at the restaurant, whereas just-in-time dispatch aligns courier arrival with food readiness and opens a window for H3 corridor order batching.
+- C) Delaying dispatch removes the need for geospatial indexing.
+- D) Restaurants do not start cooking until the courier physically arrives.
+
+<details><summary>Answer</summary>
+
+**B.** Three-sided delivery optimizes across customer ETA, kitchen prep time, and courier utilization; just-in-time assignment prevents idle courier queues and enables multi-order batching.
+
+- Why not A, C, D: All contradict real-world dispatch mechanics and still require geospatial indexing.
+- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#72-zomato--three-sided-food-delivery-marketplace)
+
+</details>
+
+### Q-SD-147 · Google Search Serving: Document-Partitioned Scatter-Gather · difficulty 3 · single
+
+Why do web-scale search engines partition their inverted index by **document ID** rather than by **term**, and how do they protect p99 latency across 1,000 index shards?
+
+- A) Document partitioning avoids network posting-list shuffles during multi-word intersections—each shard computes its local Top-$K$ and the root aggregator merges them into the exact global Top-$K$—while **hedged requests**, **early termination** (e.g., 99% shard quorum), and head-query caching bound tail amplification ($1 - 0.99^{1000}$).
+- B) Term partitioning allows a single shard to compute every multi-word intersection with zero network traffic.
+- C) Document partitioning queries only 1 shard per user search, eliminating scatter-gather entirely.
+- D) Scatter-gather Top-$K$ merge cannot return the exact global Top-$K$ unless every shard returns its entire document collection.
+
+<details><summary>Answer</summary>
+
+**A.** Document partitioning keeps multi-term intersections local to each shard; merging shard-local Top-$K$ lists is mathematically equivalent to global Top-$K$, and hedged requests + early termination contain fan-out tail latency.
+
+- Why not B: Multi-word queries under term partitioning require shuffling huge posting lists across shards.
+- Why not C: Document partitioning fans out to all shards (scatter-gather), not 1 shard.
+- Why not D: Returning each shard's Top-$K$ is sufficient to guarantee exact global Top-$K$ equivalence.
+- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#8-google-search--end-to-end-web-search-serving)
+
+</details>
+
+### Q-SD-148 · Domain Deltas: Slack, Spotify, and Airbnb · difficulty 2 · multi
+
+Select **two** accurate domain-specific deltas separating **Slack**, **Spotify**, and **Airbnb** from their base archetypes (WhatsApp, Netflix, Hotel Reservations).
+
+- A) Slack isolates tenants by `workspace_id`, uses room-level pub-sub for `10k+`-member channels instead of per-user inbox copies, and enforces channel-membership ACL bitsets inside full-text message search.
+- B) Airbnb listings are unique singleton instances (`unit_count = 1`) that cannot use hotel-style fungible room-type overbooking buffers, and use escrow host payouts (`24 h` post check-in) plus simultaneous blind review reveals.
+- C) Spotify must wait until an entire 5-minute song downloads before playing the first byte, and skips play-count deduplication because royalties are flat-rate.
+- D) Airbnb should overbook every individual apartment by 10% using Littlewood's rule just like a 300-room hotel.
+
+<details><summary>Answer</summary>
+
+**A, B.** Slack's multi-tenant workspace/channel ACL model and Airbnb's singleton property calendar + escrow/blind-review design are the exact structural deltas from 1:1 chat and fungible hotel rooms.
+
+- Why not C: Spotify prefetches the first `5–10 s` for `< 200 ms` start and runs exact deduplicated `>= 30 s` stream accounting for royalties.
+- Why not D: You cannot statistically overbook a unique 1-unit apartment—a walk means cancelling a guest's stay with no identical room down the hall.
+- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#9-compact-domain-deltas-slack-spotify-and-airbnb)
 
 </details>
 ---
