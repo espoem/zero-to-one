@@ -16,7 +16,7 @@ Master the foundational systems, storage, observability, and security concepts b
 
 ## Curriculum Syllabus
 
-The curriculum spans 7 self-contained modules in [`modules/`](./modules/):
+The curriculum spans 8 self-contained modules in [`modules/`](./modules/):
 
 1. **[01. LLM Fundamentals, Prompt & Context Engineering](./modules/01-llm-fundamentals-prompt-and-context-engineering.md)**: Byte-Pair Encoding (BPE) tokenization, autoregressive sampling (`temperature`, `top-p`, `min-p`), LLM API contracts, prompt engineering for developers, context engineering and token budgeting, function calling and tool use, grammar-constrained structured outputs (`CFG`/`FSM`, JSON Schema, Zod/Pydantic), and framework trade-offs.
 2. **[02. RAG Pipeline & Vector Retrieval](./modules/02-rag-pipeline-and-vector-retrieval.md)**: End-to-end RAG lifecycle (`ingest → chunk → embed → store → retrieve → generate → evaluate`), Matryoshka Representation Learning (MRL) embeddings (`gemini-embedding-2`, `embed-v5.0-pro`), vector database selection, document processing and chunking (fixed, recursive, structure-aware, semantic, Anthropic Contextual Retrieval), metadata filtering and the post-filter selectivity trap, and hybrid search (BM25 + dense + RRF).
@@ -25,6 +25,7 @@ The curriculum spans 7 self-contained modules in [`modules/`](./modules/):
 5. **[05. Agent Metrics, Evaluations & Benchmarking](./modules/05-agent-metrics-evaluations-and-benchmarking.md)**: Operational definitions and SLOs for the 8 core AI agent metrics (`task success`, `tool accuracy`, `steps per task`, `escalation rate`, `guardrail hits`, `override rate`, `cost per task`, `time to resolve`), trajectory vs. outcome evaluations, RAG evaluation with Ragas 0.4.4 (`faithfulness`, `context precision@K`, `context recall`, answer relevancy), LLM-as-a-Judge bias mitigation and Cohen's $\kappa$, and model benchmarking (contamination and Pareto frontiers).
 6. **[06. LLMOps: Serving, Observability & CI/CD](./modules/06-llmops-serving-observability-and-cicd.md)**: Serving open-source models (vLLM, SGLang, disaggregated prefill/decode), deploying LLM applications, OpenTelemetry GenAI semantic conventions and privacy-safe `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` governance, and CI/CD for LLM applications (eval regression gates, golden datasets, shadow and canary rollouts).
 7. **[07. AI Security Stack & Responsible AI](./modules/07-ai-security-stack-and-responsible-ai.md)**: The 8-layer AI Security Stack (Red Teaming, Guardrails + Permissions, Direct/Indirect Injection Detection, Model Scanning with ModelScan 0.8.8 and safetensors vs. pickle VM, Secrets + CycloneDX 1.7 ML-BOM, Policy + Access, Monitoring, Security Frameworks: OWASP LLM Top 10:2025 + 2026 delta, OWASP Agentic Top 10 2026, NIST AI RMF 1.0 + GenAI 600-1, MITRE ATLAS v2026.11) and Responsible AI practices (data ethics, fairness metrics, governance).
+8. **[08. Fine-Tuning, Alignment & Post-Training](./modules/08-finetuning-alignment-and-post-training.md)**: Scaling laws (Kaplan, Chinchilla, inference-optimal over-training, test-time compute), sparse Mixture-of-Experts (`MoE`), post-training stages (`SFT`, `RLHF`/`PPO`, `DPO`, `RLVR`/`GRPO`), parameter-efficient fine-tuning (`LoRA` vs. `QLoRA` NF4 VRAM math), catastrophic forgetting, knowledge distillation, synthetic data & model collapse, and Prompting vs. RAG vs. Fine-Tuning selection.
 
 ### Out of Scope & Cross-Track Ownership
 
@@ -42,7 +43,7 @@ No single vendor-neutral professional certification exists for end-to-end AI Eng
 | **AWS Certified AI Practitioner (AIF-C01)** | Amazon Web Services | [Official AIF-C01 Guide](https://aws.amazon.com/certification/certified-ai-practitioner/) | GenAI fundamentals, FM selection, Bedrock/RAG, Responsible AI & Governance (Active) | 65 questions (multiple choice / response / matching), 90 minutes, passing score 700/1000 |
 | **Microsoft Certified: Azure AI Engineer Associate (AI-200 / AI-102 successor alignment)** | Microsoft Azure | [Microsoft Learn AI Credentials](https://learn.microsoft.com/en-us/credentials/) | GenAI solutions, RAG indexing, agent orchestration, content safety & evaluation (Active) | 40–60 questions (multiple choice, case studies), 100 minutes, passing score 700/1000 |
 
-For the domain-to-module coverage matrix, the 60-question preparation bank (`Q-AIE-001`–`Q-AIE-060`), and the timed 40-question mock exam, see **[exams/README.md](./exams/README.md)**.
+For the domain-to-module coverage matrix, the 70-question preparation bank (`Q-AIE-001`–`Q-AIE-070`), and the timed 40-question mock exam, see **[exams/README.md](./exams/README.md)**.
 
 ## Executable Proofs & Tests
 

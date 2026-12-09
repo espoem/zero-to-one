@@ -95,6 +95,15 @@ User queries in conversational apps are often ambiguous, terse, or multi-part. T
 | **HyDE (Hypothetical Doc Embeddings)** | (Gao et al., `arXiv:2212.10496`) Prompts LLM to draft a hypothetical answer $z$, embeds $z$, and searches real corpus ($p(y\|x) \approx \sum_z p(y\|z) p(z\|x)$) | Zero-shot vocabulary mismatch between terse questions and formal technical prose | `+1` generation + embed; risk of hallucinated terms steering retrieval off-domain |
 | **Agentic RAG** | (`arXiv:2501.09136`) Iterative `retrieve → reflect → refine` loop with tool-routing across vector/SQL/graph/web tools and Corrective RAG fallback | Ambiguous or low-confidence first-pass results | Unbounded unless wrapped in step/cost caps (Module 04) |
 
+### 5.1 RAG over Structured Data (`Text-to-SQL`)
+
+Vector retrieval cannot compute exact aggregations (`SUM`, `GROUP BY`, `COUNT DISTINCT`, date-windowed joins) over relational tables. **Text-to-SQL** bridges structured analytics through a four-stage bounded pipeline:
+
+1. **Schema Linking**: Retrieve only the relevant tables, column descriptions, foreign-key join paths, and verified few-shot SQL examples (via hybrid search over a semantic catalog) instead of dumping a `500`-table DDL into the prompt.
+2. **Read-Only Safety Gate**: Parse and validate generated SQL before execution: permit only single-statement `SELECT`/`WITH` queries, strip comments to block comment-smuggled DML (`/* ... */ DELETE`), reject stacked `;` statements and DDL/admin keywords, enforce a strict table allow-list, and inject or cap `LIMIT` (`<= 500`).
+3. **Least-Privilege Execution**: Run against a read-only replica role with Row-Level Security (`RLS`) bound to the caller's `tenant_id` and a strict `statement_timeout` (`3–5 s`).
+4. **Execution-Feedback Repair**: On SQL syntax or column errors, feed the sanitized database error message back to the model for at most `1–2` bounded repair attempts before abstaining. See [`examples/04-finetuning-a2a-routing-and-sql.test.ts`](../examples/04-finetuning-a2a-routing-and-sql.test.ts) for a deterministic Text-to-SQL read-only gate proof.
+
 ---
 
 ## 6. Case Study: Diagnosing Silent RAG Failure Modes in a Technical Docs Copilot

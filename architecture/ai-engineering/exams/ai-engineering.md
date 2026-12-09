@@ -1227,6 +1227,205 @@ In **OWASP Agentic Top 10 (2026)**, which risk IDs correspond to **Tool Misuse &
 
 </details>
 
+### Q-AIE-061 · Fine-Tuning, Alignment & Post-Training · difficulty 2 · single
+
+Why do modern open-weight models (`8B` parameters trained on `15T+` tokens) intentionally train far beyond the **Chinchilla** ratio ($D \approx 20N$)?
+
+- A) Because Chinchilla proved training tokens do not affect validation loss.
+- B) Because Chinchilla optimizes **pre-training compute**, whereas over-training a smaller parameter count minimizes **lifetime inference serving cost and latency** across billions of requests.
+- C) Because `BF16` GPUs cannot run models larger than `8B` parameters.
+- D) Because LoRA requires at least `15T` tokens to converge.
+
+<details><summary>Answer</summary>
+
+**B.** Hoffmann et al. (`arXiv:2203.15556`) solved for minimum training FLOPs ($D \approx 20N$). Production fleets spend far more FLOPs on inference than training, so over-training smaller architectures amortizes upfront pre-training compute through cheaper, faster serving.
+
+- Why not A: Chinchilla specifically proved that training tokens must scale equally with parameters ($N_{\text{opt}}, D_{\text{opt}} \propto C^{0.5}$).
+- Why not C: Multi-GPU tensor parallelism routinely serves `70B–600B+` models in `BF16`/`FP8`.
+- Why not D: LoRA adapts pre-trained weights using thousands to tens of thousands of examples, not trillions of tokens.
+- Ref: [modules/08-finetuning-alignment-and-post-training.md](../modules/08-finetuning-alignment-and-post-training.md), https://arxiv.org/abs/2203.15556
+
+</details>
+
+### Q-AIE-062 · Fine-Tuning, Alignment & Post-Training · difficulty 2 · single
+
+How does **QLoRA** (Dettmers et al., 2023) enable fine-tuning a `70B` parameter LLM on a single `48–80 GB` GPU compared with standard mixed-precision full fine-tuning (`~16 bytes/param`)?
+
+- A) It deletes 95% of transformer layers before training.
+- B) It freezes base weights in 4-bit **NormalFloat (`NF4`)** with **double quantization** (`~0.55 B/param`), trains only low-rank adapter matrices (`0.1%–2%` of params), and uses **paged optimizers** to handle memory spikes.
+- C) It converts the model into a BM25 inverted index.
+- D) It runs backpropagation entirely on CPU without storing activations.
+
+<details><summary>Answer</summary>
+
+**B.** QLoRA cuts frozen base storage from `2 B/param` (`BF16`) to `~0.55 B/param` (`NF4` + double quantization), confines AdamW optimizer states to tiny LoRA adapters, and pages optimizer buffers on OOM spikes.
+
+- Why not A: QLoRA preserves all transformer layers rather than pruning 95% of them.
+- Why not C: BM25 is a lexical search formula, not a neural fine-tuning method.
+- Why not D: QLoRA computes forward/backward passes on GPU by dequantizing NF4 weights on the fly to `BF16`.
+- Ref: [modules/08-finetuning-alignment-and-post-training.md](../modules/08-finetuning-alignment-and-post-training.md), https://arxiv.org/abs/2305.14314
+
+</details>
+
+### Q-AIE-063 · Fine-Tuning, Alignment & Post-Training · difficulty 3 · single
+
+What structural simplification does **Direct Preference Optimization (`DPO`)** introduce over traditional **RLHF (`PPO`)**, and what trade-off remains?
+
+- A) DPO eliminates the separate reward model and PPO critic by optimizing a closed-form logistic loss over policy-to-reference log-odds on offline `(chosen, rejected)` pairs, trading away on-policy exploration and making it sensitive to off-policy distribution shift.
+- B) DPO requires training two separate reward models instead of one.
+- C) DPO removes the need for any reference policy $\pi_{\text{ref}}$ or KL regularization.
+- D) DPO only works on encoder-only BERT models.
+
+<details><summary>Answer</summary>
+
+**A.** Rafailov et al. (`arXiv:2305.18290`) reparameterized the optimal KL-constrained reward directly in terms of $\log(\pi_\theta / \pi_{\text{ref}})$, replacing 4-model PPO with a stable supervised logistic loss, though offline preference datasets can drift off-policy as $\pi_\theta$ updates.
+
+- Why not B: DPO removes the explicit reward model entirely.
+- Why not C: DPO explicitly anchors updates to the frozen reference policy $\pi_{\text{ref}}$ weighted by $\beta$.
+- Why not D: DPO is widely used to align autoregressive decoder-only LLMs.
+- Ref: [modules/08-finetuning-alignment-and-post-training.md](../modules/08-finetuning-alignment-and-post-training.md), https://arxiv.org/abs/2305.18290
+
+</details>
+
+### Q-AIE-064 · Fine-Tuning, Alignment & Post-Training · difficulty 2 · multi
+
+Which two mitigations directly counter **Model Collapse** (Shumailov et al., 2024) when incorporating synthetic data into a post-training pipeline?
+
+- A) Replace 100% of original human-authored data with outputs from the previous generation model.
+- B) Retain original human-authored data in the training mixture rather than replacing it recursively.
+- C) Filter synthetic training samples through external deterministic verifiers (compilers, unit tests, schema/SQL validators) and audit diversity/deduplication.
+- D) Set `temperature = 0` during every synthetic generation pass to eliminate output diversity.
+
+<details><summary>Answer</summary>
+
+**B, C.** Accumulating real human data alongside verified synthetic traces preserves distribution tails, while external deterministic verifiers prevent compounding self-generated errors.
+
+- Why not A: Recursively replacing human corpora with model outputs is the exact trigger of model collapse.
+- Why not D: Greedy `T = 0` sampling collapses output diversity even faster, accelerating tail loss.
+- Ref: [modules/08-finetuning-alignment-and-post-training.md](../modules/08-finetuning-alignment-and-post-training.md), https://www.nature.com/articles/s41586-024-07566-y
+
+</details>
+
+### Q-AIE-065 · Fine-Tuning, Alignment & Post-Training · difficulty 2 · single
+
+In a sparse **Mixture-of-Experts (`MoE`)** LLM with `235B` total parameters and `22B` active parameters per token, how do serving **VRAM** and **per-token compute FLOPs** scale?
+
+- A) Both VRAM and FLOPs scale with `22B` active parameters.
+- B) VRAM scales with all `235B` total parameters (every expert must stay resident in GPU HBM), while per-token FLOPs scale with the `22B` active parameters.
+- C) VRAM scales with `22B`, while FLOPs scale with `235B`.
+- D) MoE models require zero KV cache during decode.
+
+<details><summary>Answer</summary>
+
+**B.** Different tokens in a batch route to different experts via the top-$k$ gating network, so the serving cluster must hold all `235B` weights in HBM while executing matrix multiplies only for the `22B` active weights per token.
+
+- Why not A: Unselected experts cannot be omitted from memory because other tokens in the same batch route to them.
+- Why not C: That reverses the memory and compute scaling properties of sparse MoE.
+- Why not D: MoE replaces dense FFN layers; attention layers still require a full KV cache.
+- Ref: [modules/08-finetuning-alignment-and-post-training.md](../modules/08-finetuning-alignment-and-post-training.md)
+
+</details>
+
+### Q-AIE-066 · Agent Harness, MCP/A2A & Orchestration · difficulty 2 · single
+
+How do **MCP (Model Context Protocol)** and **A2A (Agent2Agent Protocol)** divide responsibilities in an enterprise multi-agent architecture?
+
+- A) MCP replaces HTTP with raw TCP sockets, while A2A replaces JSON with XML.
+- B) **MCP** connects an agent to _tools, resources, and prompts_, whereas **A2A** connects _opaque autonomous agents_ across vendor/framework boundaries using discovery via `/.well-known/agent-card.json` and stateful async tasks.
+- C) A2A requires every remote agent to expose its full system prompt and private memory to callers.
+- D) MCP and A2A are mutually exclusive protocols that cannot be used in the same system.
+
+<details><summary>Answer</summary>
+
+**B.** MCP standardizes vertical agent-to-tool/data integration, while A2A (Linux Foundation / AAIF) standardizes horizontal agent-to-agent discovery (`/.well-known/agent-card.json`) and opaque task delegation.
+
+- Why not A: Both protocols operate over standard HTTP/JSON-RPC/gRPC/SSE transports.
+- Why not C: A2A explicitly preserves opaque execution—peer agents exchange task states, messages, and artifacts without exposing private prompts or internal tools.
+- Why not D: Production systems routinely use A2A between peer agents while each agent uses MCP to invoke its own tools.
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md), https://a2a-protocol.org/
+
+</details>
+
+### Q-AIE-067 · Agent Harness, MCP/A2A & Orchestration · difficulty 3 · single
+
+When an unauthenticated client calls a remote **MCP Streamable HTTP** server protected by **OAuth 2.1**, how does the client discover the trusted Authorization Server without hardcoded OAuth endpoints?
+
+- A) The server returns `HTTP 401 Unauthorized` with a `WWW-Authenticate: Bearer resource_metadata="https://.../.well-known/oauth-protected-resource"` header (**RFC 9728**), which points to the server's trusted `authorization_servers`.
+- B) The server embeds its database password in the `tools/list` response.
+- C) The client guesses `/login` via brute-force probing.
+- D) Remote MCP servers cannot use OAuth and must share static root API keys in query strings.
+
+<details><summary>Answer</summary>
+
+**A.** Remote MCP servers act as OAuth 2.1 Resource Servers using **RFC 9728** Protected Resource Metadata discovery, paired with PKCE (`S256`) and Resource Indicators (`RFC 8707`).
+
+- Why not B: Exposing credentials in `tools/list` is a critical secret leak (`LLM02`).
+- Why not C: Ad-hoc endpoint guessing breaks interoperability and invites SSRF/phishing.
+- Why not D: Query-string API keys leak into proxy logs and violate MCP's OAuth 2.1 specification.
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md), https://modelcontextprotocol.io/
+
+</details>
+
+### Q-AIE-068 · Advanced RAG Patterns · difficulty 2 · scenario
+
+A **Text-to-SQL** analytics assistant translates natural-language questions into PostgreSQL queries. Which combination of controls prevents data destruction, cross-tenant leakage, and runaway scans?
+
+- A) Ask the LLM nicely in the system prompt not to emit `DELETE` statements and execute as the `postgres` superuser.
+- B) Schema linking over relevant tables, deterministic SQL validation (strip comments, reject stacked `;` and non-`SELECT`/`WITH` statements, enforce table allow-list and bounded `LIMIT`), plus execution under a read-only replica role with tenant `RLS` and `statement_timeout`.
+- C) Embed every relational table row into an HNSW index and answer `SUM()` queries via cosine similarity.
+- D) Disable `LIMIT` clauses so the model always sees the full database.
+
+<details><summary>Answer</summary>
+
+**B.** Defense-in-depth combines deterministic pre-execution SQL gating (verified in `examples/04-finetuning-a2a-routing-and-sql.test.ts`) with least-privilege database enforcement (read-only role, tenant RLS, statement timeout).
+
+- Why not A: Prompt instructions are non-deterministic and defeated by prompt injection; superuser execution turns any bypass into catastrophic data loss.
+- Why not C: Dense vector similarity cannot compute exact relational aggregations (`SUM`, `COUNT DISTINCT`, multi-table joins).
+- Why not D: Unbounded scans exhaust DB memory and overflow the LLM context window.
+- Ref: [modules/03-advanced-rag-patterns.md](../modules/03-advanced-rag-patterns.md)
+
+</details>
+
+### Q-AIE-069 · RAG Pipeline & Vector Retrieval · difficulty 2 · single
+
+Your team upgrades its RAG pipeline from `embedding-model-v1` to `embedding-model-v2`. What happens if you embed new queries with `v2` against an index still populated with `v1` vectors, and how must you migrate?
+
+- A) Cosine similarity automatically aligns different embedding models because both output normalized floats.
+- B) Retrieval collapses to near-random noise because each embedding model defines an incompatible latent vector space; you must run a **blue–green dual-write re-index** (backfill all documents with `v2` in a parallel collection/column, verify recall on golden queries, then atomically swap reads).
+- C) Only BM25 scores change; dense vectors remain compatible across models.
+- D) Truncating `v2` vectors to the same dimension as `v1` restores compatibility.
+
+<details><summary>Answer</summary>
+
+**B.** Embedding coordinate axes are arbitrary up to orthogonal/non-linear transformations learned during each model's training run, so cross-model inner products are meaningless. A parallel backfill and atomic pointer swap avoids downtime and recall collapse.
+
+- Why not A: Unit normalization puts vectors on the unit hypersphere, not in the same semantic coordinate frame.
+- Why not C: BM25 is lexical and unaffected; dense vectors are the exact layer that breaks.
+- Why not D: Matching dimensionality does not align two independently trained latent spaces.
+- Ref: [modules/02-rag-pipeline-and-vector-retrieval.md](../modules/02-rag-pipeline-and-vector-retrieval.md)
+
+</details>
+
+### Q-AIE-070 · LLMOps: Serving, Observability & CI/CD · difficulty 2 · scenario
+
+An enterprise AI feature processes `10M` classification and summarization requests/day (`80%` straightforward, `20%` complex edge cases) plus `2M` overnight backfill summaries with a 24-hour SLA. Which serving strategy minimizes spend without degrading quality?
+
+- A) Send all `12M` requests synchronously to the most expensive frontier reasoning model.
+- B) Use **Model Cascading** on the `10M` live requests (route first to a fast small model, escalating only the `20%` low-confidence/verifier-failing tail to the frontier model) and submit the `2M` overnight backfills to an asynchronous **Batch API** (`~50%` discount, isolated rate-limit pool).
+- C) Disable schema validation and caching so requests finish faster.
+- D) Fine-tune a separate `70B` model for every individual user ID.
+
+<details><summary>Answer</summary>
+
+**B.** Cascading cuts live inference spend by `60%–80%` while preserving frontier accuracy on hard cases, and Batch APIs halve cost on non-interactive jobs without competing for live RPM/TPM quotas.
+
+- Why not A: Routing trivial live queries and 24-hour backfills to a synchronous frontier reasoning model wastes `70%+` of token budget and inflates median latency.
+- Why not C: Disabling validation causes silent contract failures rather than safe cost reduction.
+- Why not D: Per-user `70B` checkpoints are operationally and economically infeasible.
+- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md)
+
+</details>
+
 ---
 
 ## Timed Mock Exam (40 Questions · 60 Minutes)
@@ -1237,13 +1436,14 @@ Simulate a timed certification and Senior AI Engineer written assessment by answ
 
 | Domain | Count | Selected Question IDs |
 | :-- | :-: | :-- |
-| **1. LLM Fundamentals & Context Engineering** | 5 | `Q-AIE-001`, `Q-AIE-003`, `Q-AIE-004`, `Q-AIE-005`, `Q-AIE-008` |
-| **2. RAG Pipeline & Vector Retrieval** | 6 | `Q-AIE-009`, `Q-AIE-010`, `Q-AIE-011`, `Q-AIE-012`, `Q-AIE-013`, `Q-AIE-015` |
-| **3. Advanced RAG Patterns** | 5 | `Q-AIE-018`, `Q-AIE-019`, `Q-AIE-020`, `Q-AIE-021`, `Q-AIE-023` |
-| **4. Agent Harness, MCP & Orchestration** | 7 | `Q-AIE-026`, `Q-AIE-027`, `Q-AIE-028`, `Q-AIE-029`, `Q-AIE-030`, `Q-AIE-031`, `Q-AIE-032` |
-| **5. Agent Metrics, Evals & Benchmarking** | 6 | `Q-AIE-036`, `Q-AIE-037`, `Q-AIE-038`, `Q-AIE-040`, `Q-AIE-041`, `Q-AIE-042` |
-| **6. LLMOps: Serving, Observability & CI/CD** | 5 | `Q-AIE-044`, `Q-AIE-045`, `Q-AIE-046`, `Q-AIE-047`, `Q-AIE-048` |
-| **7. AI Security Stack & Responsible AI** | 6 | `Q-AIE-052`, `Q-AIE-053`, `Q-AIE-054`, `Q-AIE-055`, `Q-AIE-056`, `Q-AIE-059` |
+| **1. LLM Fundamentals & Context Engineering** | 4 | `Q-AIE-001`, `Q-AIE-003`, `Q-AIE-005`, `Q-AIE-008` |
+| **2. RAG Pipeline & Vector Retrieval** | 5 | `Q-AIE-009`, `Q-AIE-010`, `Q-AIE-012`, `Q-AIE-015`, `Q-AIE-069` |
+| **3. Advanced RAG Patterns** | 5 | `Q-AIE-018`, `Q-AIE-019`, `Q-AIE-021`, `Q-AIE-023`, `Q-AIE-068` |
+| **4. Agent Harness, MCP/A2A & Orchestration** | 6 | `Q-AIE-026`, `Q-AIE-028`, `Q-AIE-030`, `Q-AIE-032`, `Q-AIE-066`, `Q-AIE-067` |
+| **5. Agent Metrics, Evals & Benchmarking** | 5 | `Q-AIE-036`, `Q-AIE-037`, `Q-AIE-040`, `Q-AIE-041`, `Q-AIE-042` |
+| **6. LLMOps: Serving, Observability & CI/CD** | 5 | `Q-AIE-044`, `Q-AIE-046`, `Q-AIE-047`, `Q-AIE-048`, `Q-AIE-070` |
+| **7. AI Security Stack & Responsible AI** | 5 | `Q-AIE-052`, `Q-AIE-054`, `Q-AIE-056`, `Q-AIE-059`, `Q-AIE-060` |
+| **8. Fine-Tuning, Alignment & Post-Training** | 5 | `Q-AIE-061`, `Q-AIE-062`, `Q-AIE-063`, `Q-AIE-064`, `Q-AIE-065` |
 
 ### Scoring Key & Readiness Rubric
 
@@ -1251,5 +1451,5 @@ Simulate a timed certification and Senior AI Engineer written assessment by answ
 | :-: | :-: | :-- | :-- |
 | **36–40** | `90%–100%` | **Staff / Principal Ready** | Proceed to live system-design and architecture whiteboard loops. |
 | **30–35** | `75%–87.5%` | **Pass (Senior Ready)** | Review missed difficulty-3 protocol/math rationales and re-run `examples/*.test.ts`. |
-| **24–29** | `60%–72.5%` | **Borderline** | Re-read weak modules (`01–07`) and practice the module Interview Drills. |
-| **< 24** | `< 60%` | **Needs Study** | Work systematically through all 7 modules and executable proof suites before retaking. |
+| **24–29** | `60%–72.5%` | **Borderline** | Re-read weak modules (`01–08`) and practice the module Interview Drills. |
+| **< 24** | `< 60%` | **Needs Study** | Work systematically through all 8 modules and executable proof suites before retaking. |

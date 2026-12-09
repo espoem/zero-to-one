@@ -81,6 +81,12 @@ Modern inference engines (vLLM RadixAttention, SGLang, hosted prompt-caching API
 4. Session-scoped retrieved RAG evidence and memory.
 5. Per-turn user query and volatile runtime metadata (`current_date`, `request_id`).
 
+### 3.3 Multilingual BPE Fertility, Self-Consistency & Effective Context Benchmarks
+
+- **Multilingual Token Fertility**: Because BPE vocabularies allocate more merges to high-frequency English corpora, morphologically rich or non-Latin scripts (`Czech`, `Hindi`, `Thai`, `Arabic`) exhibit `1.5×–4×` higher **fertility** (tokens per word), directly inflating input/output latency, cost, and context consumption. Always budget token limits per target locale rather than assuming English character ratios.
+- **Self-Consistency Decoding** (Wang et al., `arXiv:2203.11171`): Instead of taking one greedy Chain-of-Thought completion, sample $k$ independent reasoning paths at $T > 0$ and select the majority-vote final answer. Self-consistency trades $k\times$ inference cost for substantial accuracy gains on arithmetic, classification, and verification tasks when an external verifier is unavailable.
+- **Testing Effective Context Length (`NIAH` & `RULER`)**: Advertised context limits (`128k–2M` tokens) do not equal uniform recall. Benchmark your actual prompt layout across increasing fill ratios (`10%`, `25%`, `50%`, `75%`, `90%`) using **Needle-in-a-Haystack (`NIAH`)** and multi-hop/aggregation **RULER** (`arXiv:2404.06654`) probes to locate the empirical knee where retrieval accuracy and instruction adherence degrade.
+
 ---
 
 ## 4. Function Calling, Tool Use & Grammar-Constrained Structured Outputs

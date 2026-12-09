@@ -46,6 +46,11 @@ Production LLM applications sit behind an **AI Gateway** that decouples applicat
 2. **Atomic Quota & Guarded Semantic Cache**: Enforce single-script Redis/Valkey `RPM + TPM + Tenant USD` caps and tenant/slot-guarded semantic caching before paid inference.
 3. **Immutable Artifact Pinning**: Deploy every release as a **versioned quadruple**: `(model_snapshot_id, prompt_template_sha, output_schema_hash, retriever_index_version)`. Never update prompts in a mutable admin UI without Git history and CI eval validation.
 
+### 2.1 Model Routing (Cascading) & Asynchronous Batch APIs
+
+- **Model Cascading (Cost-Aware Routing)**: Route incoming queries first to a fast, low-cost model (`1B–8B` or mini tier) or lightweight complexity classifier. If calibrated confidence, schema validation, or verifier checks pass threshold $\tau$, return immediately; escalate only the hard tail (`15%–25%` of traffic) to the frontier model. Even paying both calls on escalated traffic cuts total inference spend by **`60%–80%`** while lowering median `TTFT`. See [`examples/04-finetuning-a2a-routing-and-sql.test.ts`](../examples/04-finetuning-a2a-routing-and-sql.test.ts) for a deterministic cascading cost proof.
+- **Asynchronous Batch APIs**: For non-interactive workloads with `<= 24 h` completion SLAs (offline evaluation suites, corpus Contextual Retrieval preprocessing, nightly document extraction, synthetic data generation), submit JSONL jobs to provider **Batch APIs** to capture `~50%` token discounts and separate rate-limit pools that never starve live user traffic.
+
 ---
 
 ## 3. Observability & Tracing (OpenTelemetry GenAI)

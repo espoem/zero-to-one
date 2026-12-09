@@ -109,6 +109,13 @@ flowchart TD
 2. **The Post-Filter Selectivity Trap**: If a query fetches `top_k = 100` global ANN neighbors and then applies a `1%`-selective SQL `WHERE` clause, `~99` candidates are discarded, returning `~1` result instead of `10` and collapsing recall.
 3. **Single-Stage Filter Pushdown**: Modern engines (Qdrant payload indexes, pgvector `iterative_scan`, Weaviate bitmap filters) evaluate metadata bitsets _during_ HNSW graph traversal, expanding hop exploration when candidate neighbors fail the predicate, and automatically falling back to an exact brute-force scan when selectivity drops below `~0.5%–1%` (where HNSW graph connectivity fragments).
 
+### 5.1 Embedding Lifecycle, Domain Fine-Tuning, `pgvector` Trade-Offs & HNSW Tombstones
+
+- **L2 Normalization & `MTEB` Selection**: Normalizing embeddings to unit length ($\|v\|_2 = 1$) makes cosine similarity identical to fast dot-product (`inner product`) SIMD instructions. Use **MTEB** (`Massive Text Embedding Benchmark`) strictly as a shortlist filter for language and retrieval subtasks, then benchmark top candidates on your own domain golden queries.
+- **Domain Fine-Tuning (`InfoNCE`) & Zero-Downtime Re-Indexing**: When domain jargon (medical codes, internal APIs) causes dense misses, fine-tune an embedding model with contrastive **InfoNCE** loss over `(query, positive, hard_negative)` triples. Because two embedding models occupy **incompatible vector spaces**, changing models after indexing requires a **blue–green dual-write index migration** (backfill new collection/column in parallel, shadow-eval recall, then atomically swap read pointer).
+- **Incremental Sync & HNSW Tombstones**: HNSW graphs do not cleanly rewire links on in-place deletes; engines mark deleted nodes as **tombstones** that remain traversed during search, gradually increasing latency and degrading recall until periodic compaction or graph rebuilds run. Track chunk content hashes (`SHA-256`) so incremental ingestion re-embeds only modified sections.
+- **`pgvector` vs. Dedicated Vector Databases**: Prefer **`pgvector`** (with `HNSW` + `halfvec` + `iterative_scan`) when corpora stay under `~10M–50M` vectors and strong transactional joins/ACLs with existing PostgreSQL tables outweigh raw QPS. Adopt a dedicated vector engine (Qdrant, Milvus, Vespa, Elasticsearch) when scaling past `100M+` vectors requiring distributed sharding, disk-backed PQ/BQ quantization, or high-concurrency hybrid search.
+
 ---
 
 ## 6. Hybrid Search: BM25 + Dense + Reciprocal Rank Fusion (RRF)

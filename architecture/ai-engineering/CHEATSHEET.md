@@ -70,3 +70,13 @@ Harness flow: `User Goal → Harness (Sandbox, Budgets, Policy) → Agent Loop (
 | **6. Policy + Access** | Session-bound `tenantId`, ABAC/ReBAC ACL pre-filters, OPA/Cedar gates | `OWASP LLM02` / `LLM08:2025` / `LLM09:2026`, `OWASP ASI03` |
 | **7. Monitoring** | OTel GenAI spans (`invoke_agent {agent}` → `chat {model}` → `execute_tool {tool}`), `NO_CONTENT` default | `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT`, `AML.M0024` |
 | **8. Governance Frameworks** | Risk mapping, continuous measurement, and compliance accountability | **OWASP LLM 2025/2026**, **OWASP Agentic 2026**, **NIST AI RMF 1.0 + 600-1**, **MITRE ATLAS v2026.11** |
+
+## 6. Fine-Tuning, Alignment, A2A & Production Cost Quick Reference
+
+| Topic | Key Formula / Contract | Operational Rule |
+| :-- | :-- | :-- |
+| **Chinchilla vs. Inference Scaling** | $C \approx 6ND$, Chinchilla $D \approx 20N$ | Over-train small open models (`100N–1,000N+`) to minimize lifetime inference cost; use `RLVR` reasoning models only for hard verifiable tasks. |
+| **LoRA / QLoRA** | $h = W_0 x + \frac{\alpha}{r}BAx$; `NF4` `~0.55 B/param` | Fine-tune for **form, style, or distillation** (`0.1%–2%` params); use **RAG** for mutable facts & ACLs. Mix `10%–30%` replay data to prevent catastrophic forgetting. |
+| **DPO vs. RLHF** | $-\log \sigma\!\left(\beta \log \frac{\pi_\theta(y_w\|x)}{\pi_{\text{ref}}(y_w\|x)} - \beta \log \frac{\pi_\theta(y_l\|x)}{\pi_{\text{ref}}(y_l\|x)}\right)$ | Eliminates 4-model PPO reward-model instability; filter synthetic data with external deterministic verifiers to avoid **Model Collapse**. |
+| **MCP Remote Auth & A2A** | MCP `Streamable HTTP` + OAuth 2.1 + **RFC 9728** (`/.well-known/oauth-protected-resource`); A2A **`/.well-known/agent-card.json`** | **MCP** = agent ↔ tools/resources/prompts; **A2A** = opaque agent ↔ agent task delegation. Use dynamic `tool_search` past `~20–30` tools. |
+| **Text-to-SQL & Cascading** | `SELECT`/`WITH` allow-list + `LIMIT <= 500` + RLS; `fast → frontier` router | Never execute raw LLM SQL without AST/read-only gating; cascade `75%–85%` of easy queries to small models and route offline jobs to `50%`-off Batch APIs. |
