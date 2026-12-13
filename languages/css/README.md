@@ -21,7 +21,7 @@ Unlike containerization or cloud platforms with vendor certifications (such as C
 
 ## 2. Curriculum Syllabus & Topic Breakdown
 
-The curriculum is structured into 14 self-contained, progressively deepening modules:
+The curriculum is structured into 15 self-contained, progressively deepening modules:
 
 ### [Module 01 — CSS Platform Specs, Baseline & Tooling](./modules/01-css-platform-specs-baseline-and-tooling.md)
 
@@ -92,6 +92,11 @@ The curriculum is structured into 14 self-contained, progressively deepening mod
 
 - **Concepts**: Evolution of CSS architecture (BEM, CSS Modules, Utility-First, Zero-Runtime CSS), Design Tokens Community Group (DTCG) W3C specification, 3-tier token hierarchy (Global $\rightarrow$ Semantic $\rightarrow$ Component), and token compilation pipelines.
 - **Runnable Example**: [`examples/14-design-tokens-dtcg.test.ts`](./examples/14-design-tokens-dtcg.test.ts)
+
+### [Module 15 — UI Engineering Vocabulary](./modules/15-ui-engineering-vocabulary.md)
+
+- **Concepts**: The interface-engineering lexicon: design-system principles (visual hierarchy, optical alignment, 8-point grid, contrast ratio, state completeness, optimistic UI, skeleton screens, intrinsic sizing, focus visibility, touch targets, density modes, encapsulation, deprecation lifecycle, tail latency, work stealing), color and theming (OKLCH, semantic vs. primitive tokens, component tokens, 60-30-10, chromatic neutrals, dark-mode desaturation, color-independent status, forced-colors, simultaneous contrast, alpha vs. solid mixing, layered and tinted shadows, backdrop blur, specular highlights, dual-ring focus halos, brand guardrails, media dimming), typography (measure, optical size, tabular numerals, figure styles, baseline grid, cap-height trim, fallback metrics, x-height, apertures, hanging punctuation, widows and orphans, rhythm, monospace calibration, diacritic headroom, fluid type), layout (proximity, negative space, subgrid, optical padding, nested radii, squircles, aspect-ratio reservation, safe areas, scroll margins and gutters, overscroll containment, sticky mechanics, z-index scale, full-bleed, fluid gutters, content-driven breakpoints, logical properties), components and states (state matrix, disabled vs. read-only, destructive differentiation, button hierarchy, loading geometry, validation timing, permissive parsing, persistent labels, segmented control vs. tabs vs. radios, switch vs. checkbox, comboboxes, modal vs. drawer, popover collision, hover-intent triangles, feedback taxonomy, command palette, master-detail, accelerator discovery, smart truncation, virtualization), motion (springs vs. easing, asymmetric curves, view transitions, stagger, interruptibility, compositor-only properties, reduced motion), iconography and imagery (optical grids, stroke consistency, pixel alignment, icon-label pairing, drag ghosts, visual-tactile alignment, hairlines, border-to-whitespace, scrims, visual voice, spatial continuity), data display (data-ink ratio, direct labeling, small multiples, sparklines, zero baseline, colorblind-safe palettes, responsive tables, numeric alignment) and accessibility/resilience (live regions, roving tabindex, focus trapping and restoration, skip links and landmarks, 200% zoom, print styles, LQIP/BlurHash, zero CLS, visual regression testing, headless composition); Interview Drill with 8 questions.
+- **Runnable Proof**: The module's term set is checked against the glossary index by [`examples/15-ui-vocabulary-invariants.test.ts`](./examples/15-ui-vocabulary-invariants.test.ts).
 
 ---
 
