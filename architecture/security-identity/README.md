@@ -108,6 +108,11 @@ The curriculum is structured into 14 self-contained, progressive modules:
 - **Concepts**: The Harvest Now, Decrypt Later (HNDL) threat, NIST Post-Quantum standards (FIPS 203 ML-KEM, FIPS 204 ML-DSA), Hybrid Post-Quantum Key Exchange (X25519MLKEM768, RFC 10024), formal cryptographic protocol verification (Tamarin Prover & ProVerif), Workload Identity Federation (CI-to-cloud without static keys), NIST SP 800-207 Zero Trust Architecture, Crypto-Shredding for GDPR Article 17 on immutable ledgers, and a Staff Security Architect capstone design.
 - **Runnable Proof**: [`examples/14-envelope-encryption-and-crypto-shredding.test.ts`](./examples/14-envelope-encryption-and-crypto-shredding.test.ts)
 
+### [Module 15 — Security Vocabulary Primitives](./modules/15-security-vocabulary-primitives.md)
+
+- **Concepts**: A control-level lexicon across identity and access (phishing-resistant MFA, sender-constrained tokens, JIT privilege, separation of duties, confused deputy, workload identity federation), cryptographic controls (AEAD, Argon2id, HKDF, nonce discipline, domain separation, HSM/KMS, rotation, Ed25519, pinning/CT, ZKP, blind indexing, Shamir, post-quantum hybrids, padding oracles, crypto-shredding), web/API defenses (strict CSP, context-aware encoding, Trusted Types, CSRF, cookie hardening, CORS, clickjacking, HSTS, BOLA/IDOR, mass assignment, SSRF, request smuggling, ReDoS, upload quarantine), infrastructure isolation (microsegmentation, mTLS, seccomp, capabilities, rootless, MAC, microVMs, distroless, IMDSv2, encrypted DNS, kernel hardening, RLS), supply-chain/SDLC controls (SBOM, SLSA, hermetic builds, lockfile pinning, dependency confusion, secretless OIDC, artifact signing, CI isolation) and privacy/detection/response (minimization, pseudonymization, SIEM, eBPF detection, honeytokens, SOAR, forensics, purple teaming, immutable backups, side-channel hardening).
+- **Runnable Proof**: The module's term set is checked against the glossary index by [`examples/15-security-vocabulary-invariants.test.ts`](./examples/15-security-vocabulary-invariants.test.ts).
+
 ### Prerequisites
 
 - Understanding of web application architecture, HTTP protocol headers, and client-server communication models.
