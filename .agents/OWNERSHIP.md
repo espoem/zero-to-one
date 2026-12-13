@@ -57,6 +57,7 @@ The `M` numbers refer to the proposed module lists in `research/*.md`. Authors u
 | CSS architecture comparison (BEM/ITCSS, utility-first, runtime vs zero-runtime CSS-in-JS) | `languages/css` | panda-css |
 | CSS migration coexistence via cascade layers (`@import … layer()`) | `languages/css` | panda-css (M12 migration) |
 | Rendering pipeline internals (style → layout → paint → composite, reflow triggers) | `languages/css` | react, solidjs |
+| UI engineering vocabulary lexicon (design-system principles, color and theming, typography, layout, components and states, motion, iconography, data display, accessibility and resilience) | `languages/css` (M15) | `technologies/panda-css` (token theory and extraction mechanics), react and solidjs (component UI mechanics only) |
 | Panda extraction, recipes, slot recipes, codegen, v2 compiler | `technologies/panda-css` | — |
 | Static style extraction / source transforms (build-time CSS-in-JS compilers) | `technologies/panda-css` | languages/css (architecture comparison) |
 | Design-system distribution via build info (`panda lib` / `designSystem`) | `technologies/panda-css` (M11) | languages/css (token theory) |
@@ -125,6 +126,7 @@ The `M` numbers refer to the proposed module lists in `research/*.md`. Authors u
 | Secure-by-Design system architecture & 7-layer API defense composition (shift-left HLD threat-boundary integration, DDD Domain Primitives preventing BOLA/mass assignment structurally, AuthN vs AuthZ vs SSO vs JWT vs OAuth 2.1 vs OIDC vs SAML 2.0 architectural taxonomy & BFF/RTR custody, edge-to-data 7-layer API protection placement, RFC 9457 Problem Details, framework-level recursive PII/secret log redaction, fail-closed CI/CD release gates, and compliance-by-architecture) | `architecture/system-design` (M26) | security-identity (cryptography, PKI/mTLS, OAuth 2.1/OIDC/JWT/WebAuthn, RBAC/ABAC/ReBAC/Zanzibar/Cedar, OWASP internals), networking (L4/L7 proxy, TLS, DNS, WAF transport mechanics), gitlab-ci (CI/CD SBOM/cosign/SLSA mechanics), terraform (policy-as-code engines) |
 | Backend architecture patterns composition (Modular Monolith, Microservices, Event-Driven, Serverless, Layered/N-Tier, Hexagonal/Ports & Adapters, CQRS), System Design in 12 Lines, Master Design Template, and Engineering Spec Documents (PRD, TRD, App Flow, Design Brief, Background Schema, Implementation Plan) | `architecture/system-design` (M01, M27, CHEATSHEET) | data-systems, distributed-systems, networking |
 | Real-world case-study domain-composition deltas (UPI 4-party interoperable payment switch & `ReqChkTxn` reconciliation, IRCTC multi-segment journey bitmask inventory & Tatkal surge, Zoom WebRTC SFU/Simulcast vs. MCU & cascading SFUs, GitHub Spokes 3-copy Git consensus & trigram code search, LinkedIn bidirectional $k$-hop social graph BFS, Zerodha Kite brokerage OMS/RMS & tick fan-out, Amazon checkout saga, Zomato three-sided kitchen-prep dispatch, Google Search document-partitioned scatter-gather Top-K, and Slack/Spotify/Airbnb deltas) | `architecture/system-design` (M28) | data-systems, distributed-systems, networking, security-identity, gitlab-ci |
+| Design vocabulary primitives lexicon (software, system and architecture primitives in M29; product, interface and UX primitives in M30) | `architecture/system-design` (M29–M30) | underlying theory owners: `algorithms/dsa`, `architecture/data-systems`, `architecture/distributed-systems`, `languages/css` (M15 UI vocabulary) |
 
 ## Machine Learning and AI Engineering
 
@@ -142,6 +144,7 @@ The `M` numbers refer to the proposed module lists in `research/*.md`. Authors u
 | LLMOps (serving OSS models via vLLM/SGLang/TensorRT-LLM, LLM app deployment, model cascading/routing & Batch APIs, OTel GenAI tracing/observability, CI/CD eval gates) | `architecture/ai-engineering` (M06) | `technologies/observability`, `technologies/gitlab-ci`, `algorithms/ml-foundations` (M05) |
 | AI Security Stack & Responsible AI (red teaming, guardrails+permissions, direct/indirect injection detection, ModelScan/safetensors, secrets+ML-BOM, policy+access, monitoring, OWASP LLM Top 10:2025/Agentic/NIST AI RMF/MITRE ATLAS, data ethics & bias) | `architecture/ai-engineering` (M07) | `architecture/security-identity`, `architecture/system-design` (M25) |
 | Fine-Tuning, Alignment & Post-Training (Chinchilla vs inference-optimal scaling, test-time compute / `RLVR`, sparse `MoE` routing, `SFT`, `RLHF`/`PPO` vs `DPO`, `LoRA`/`QLoRA` `NF4` VRAM math, catastrophic forgetting, knowledge distillation, synthetic data & Model Collapse, RAG vs Fine-Tuning boundary, Text-to-SQL safety gates) | `architecture/ai-engineering` (M08, M03) | `algorithms/ml-foundations` (M05–M06 quantization & KV compression) |
+| AI engineering vocabulary lexicon (harness and loop foundations, orchestration topologies, context and memory, tools and side effects, reasoning and serving, evaluation and operations, security and governance) | `architecture/ai-engineering` (M09) | `architecture/system-design` (M25, M29 cross-links only) |
 
 ## Networking and security
 
@@ -158,6 +161,7 @@ The `M` numbers refer to the proposed module lists in `research/*.md`. Authors u
 | OWASP Top 10:2025, ASVS 5.0, API Top 10, threat modelling (STRIDE), secrets management | `architecture/security-identity` | all |
 | Cache poisoning/deception attacks | `architecture/security-identity` (attack) | networking (mechanism) |
 | CSP, Trusted Types (M05) | `architecture/security-identity` | react (DOM platform), networking (headers on the wire) |
+| Security vocabulary primitives lexicon (identity and access, cryptographic controls, web and API defenses, infrastructure isolation, supply-chain and SDLC controls, privacy, detection and response) | `architecture/security-identity` (M15) | `architecture/ai-engineering` (M07/M09 governance delta only), `technologies/nodejs` (Node-specific hardening) |
 
 ## Platform and cloud
 
