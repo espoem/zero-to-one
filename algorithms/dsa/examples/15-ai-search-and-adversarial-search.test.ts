@@ -1,6 +1,5 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
 
 // ---------------------------------------------------------------------------
 // Part A: the formal search problem (agent, state, Actions, Result, goal
@@ -19,6 +18,9 @@ export interface SearchProblem<S> {
   initial: S;
   actions: (state: S) => SearchEdge<S>[];
   isGoal: (state: S) => boolean;
+  // Contract: `key` must be injective over states (a canonical encoding such
+  // as the state itself or "r,c"). A coarse key silently merges distinct
+  // states in the frontier/explored sets and can prune the only solution.
   key: (state: S) => string;
 }
 
@@ -60,8 +62,6 @@ export function search<S>(
   let expansions = 0;
 
   while (head < frontier.length) {
-    if (expansions >= maxExpansions) return null;
-
     let node: SearchNode<S>;
     if (strategy === 'dfs') {
       node = frontier.pop()!;
@@ -93,6 +93,11 @@ export function search<S>(
       states.reverse();
       return { actions, states, cost: node.g, expansions };
     }
+
+    // maxExpansions bounds expansions of non-goal nodes (a safety cap for
+    // the non-termination fixture); reaching a goal is never capped away.
+    // A capped search returns null, indistinguishable from "no solution".
+    if (expansions > maxExpansions) return null;
 
     explored.add(problem.key(node.state));
     for (const edge of problem.actions(node.state)) {
@@ -155,20 +160,32 @@ function weightedProblem(): SearchProblem<string> {
 export type Cell = readonly [number, number];
 
 export function mazeProblem(rows: string[]): SearchProblem<Cell> {
-  let start: Cell = [0, 0];
-  let goal: Cell = [0, 0];
+  // Precondition: a rectangular grid with exactly one 'A' (start) and one
+  // 'B' (goal). Malformed input throws instead of fabricating geometry.
+  const width = rows[0]?.length ?? 0;
+  if (rows.some((row) => row.length !== width))
+    throw new Error('maze rows must all have equal length');
+  let start: Cell | null = null;
+  let goal: Cell | null = null;
   const walls = new Set<string>();
   rows.forEach((row, r) => {
     for (let c = 0; c < row.length; c++) {
-      if (row[c] === 'A') start = [r, c];
-      else if (row[c] === 'B') goal = [r, c];
-      else if (row[c] === '#') walls.add(`${r},${c}`);
+      if (row[c] === 'A') {
+        if (start !== null) throw new Error('maze must have exactly one start point');
+        start = [r, c];
+      } else if (row[c] === 'B') {
+        if (goal !== null) throw new Error('maze must have exactly one goal');
+        goal = [r, c];
+      } else if (row[c] === '#') walls.add(`${r},${c}`);
     }
   });
+  if (start === null) throw new Error('maze must have exactly one start point');
+  if (goal === null) throw new Error('maze must have exactly one goal');
+  const startCell: Cell = start;
+  const goalCell: Cell = goal;
   const height = rows.length;
-  const width = Math.max(...rows.map((r) => r.length));
   return {
-    initial: start,
+    initial: startCell,
     actions: ([r, c]) => {
       const candidates: [string, Cell][] = [
         ['up', [r - 1, c]],
@@ -183,7 +200,7 @@ export function mazeProblem(rows: string[]): SearchProblem<Cell> {
         )
         .map(([action, to]) => ({ action, to, cost: 1 }));
     },
-    isGoal: ([r, c]) => [r, c][0] === goal[0] && [r, c][1] === goal[1],
+    isGoal: ([r, c]) => r === goalCell[0] && c === goalCell[1],
     key: ([r, c]) => `${r},${c}`,
   };
 }
@@ -223,9 +240,12 @@ export function winner(board: Board): Player | null {
 }
 
 export function players(board: Board): Player {
+  // Precondition: a legal board reachable under alternating play with X first.
   const xCount = board.filter((cell) => cell === 'X').length;
   const oCount = board.filter((cell) => cell === 'O').length;
-  return xCount === oCount ? 'X' : 'O';
+  if (xCount === oCount) return 'X';
+  if (xCount === oCount + 1) return 'O';
+  throw new Error('illegal board: mark counts unreachable in alternating play');
 }
 
 export function actions(board: Board): number[] {
@@ -234,6 +254,9 @@ export function actions(board: Board): number[] {
 }
 
 export function result(board: Board, action: number): Board {
+  // Precondition: `action` is a legal move in `actions(board)` (in range, empty cell).
+  if (board[action] === undefined) throw new RangeError(`action ${action} is off the board`);
+  if (board[action] !== '') throw new Error(`cell ${action} is already occupied`);
   const next = [...board] as (Player | '')[];
   next[action] = players(board);
   return next;
@@ -340,7 +363,7 @@ export function depthLimitedMinimax(
   depth: number,
   evaluateFn: (board: Board) => number,
 ): MinimaxOutcome {
-  if (terminal(board) || depth === 0) {
+  if (terminal(board) || depth <= 0) {
     return { value: evaluateFn(board), action: null };
   }
   const maximize = players(board) === 'X';
@@ -390,7 +413,7 @@ describe('Module 15: AI Search Problems — uninformed and informed search', () 
     assert.equal(good?.cost, 2);
   });
 
-  it('DFS without an explored set cycles forever on a cyclic state space', () => {
+  it('DFS without an explored set cycles on a cyclic state space (capped proof)', () => {
     const cyclic: SearchProblem<string> = {
       initial: 'A',
       actions: (s) =>
@@ -443,29 +466,165 @@ describe('Module 15: AI Search Problems — uninformed and informed search', () 
     );
   });
 
-  it('property: A* with Manhattan heuristic matches BFS optimum on random 4x4 mazes', () => {
-    fc.assert(
-      fc.property(fc.integer({ min: 0, max: 2 ** 14 - 1 }), (mask) => {
-        // 14 free interior cells; a set bit is a wall. Start (0,0), goal (3,3).
-        let bit = 0;
-        const grid: string[][] = Array.from({ length: 4 }, () => Array(4).fill(' '));
-        grid[0]![0] = 'A';
-        grid[3]![3] = 'B';
-        for (let r = 0; r < 4; r++) {
-          for (let c = 0; c < 4; c++) {
-            if ((r === 0 && c === 0) || (r === 3 && c === 3)) continue;
-            if ((mask >> bit++) & 1) grid[r]![c] = '#';
+  it('admissible but inconsistent heuristic: closed-set graph A* is suboptimal, tree search is not', () => {
+    // S->A(1), S->B(2), A->B(0.5), B->G(1); optimum S-A-B-G costs 2.5.
+    // h is admissible everywhere (h* = {S:2.5, A:1.5, B:1, G:0}) but
+    // inconsistent on A->B: h(A)=1.5 > 0.5 + h(B)=0.5. Graph search pops
+    // B (f=2) before A (f=2.5) and closes it at g=2, discarding g=1.5.
+    const edges = new Map<string, SearchEdge<string>[]>([
+      [
+        'S',
+        [
+          { action: 'S>A', to: 'A', cost: 1 },
+          { action: 'S>B', to: 'B', cost: 2 },
+        ],
+      ],
+      ['A', [{ action: 'A>B', to: 'B', cost: 0.5 }]],
+      ['B', [{ action: 'B>G', to: 'G', cost: 1 }]],
+      ['G', []],
+    ]);
+    const problem: SearchProblem<string> = {
+      initial: 'S',
+      actions: (s) => edges.get(s) ?? [],
+      isGoal: (s) => s === 'G',
+      key: (s) => s,
+    };
+    const h = (s: string): number => ({ S: 2.5, A: 1.5, B: 0, G: 0 })[s] ?? 0;
+    const graph = search(problem, 'astar', h);
+    assert.deepEqual(graph?.actions, ['S>B', 'B>G']);
+    assert.equal(graph?.cost, 3);
+    const tree = search(problem, 'astar', h, { useExplored: false });
+    assert.deepEqual(tree?.actions, ['S>A', 'A>B', 'B>G']);
+    assert.equal(tree?.cost, 2.5);
+  });
+
+  it('greedy best-first chases a low-h expensive corridor; A* does not', () => {
+    // Cheap branch S->O->G costs 3, expensive corridor S->C->G costs 10.
+    // h(C)=1 < h(O)=2 lures greedy down the corridor; A* compares g+h.
+    const edges = new Map<string, SearchEdge<string>[]>([
+      [
+        'S',
+        [
+          { action: 'S>C', to: 'C', cost: 2 },
+          { action: 'S>O', to: 'O', cost: 1 },
+        ],
+      ],
+      ['C', [{ action: 'C>G', to: 'G', cost: 8 }]],
+      ['O', [{ action: 'O>G', to: 'G', cost: 2 }]],
+      ['G', []],
+    ]);
+    const problem: SearchProblem<string> = {
+      initial: 'S',
+      actions: (s) => edges.get(s) ?? [],
+      isGoal: (s) => s === 'G',
+      key: (s) => s,
+    };
+    const h = (s: string): number => ({ S: 3, C: 1, O: 2, G: 0 })[s] ?? 0;
+    const greedy = search(problem, 'greedy', h);
+    assert.deepEqual(greedy?.actions, ['S>C', 'C>G']);
+    assert.equal(greedy?.cost, 10);
+    const astar = search(problem, 'astar', h);
+    assert.deepEqual(astar?.actions, ['S>O', 'O>G']);
+    assert.equal(astar?.cost, 3);
+  });
+
+  it('mazeProblem rejects malformed mazes instead of fabricating geometry', () => {
+    assert.throws(() => mazeProblem(['A', '##B']), /equal length/);
+    assert.throws(() => mazeProblem(['A#', '##']), /exactly one goal/);
+    assert.throws(() => mazeProblem(['ABA', '###']), /exactly one start/);
+  });
+
+  it('exhaustive sweep: A* with Manhattan heuristic matches BFS optimum on every 4x4 maze', () => {
+    // All 2^14 wall masks over the 14 non-terminal cells (start (0,0),
+    // goal (3,3)); 3,828 of them are solvable. Every solvable result's
+    // state chain is validated step by step, not just its cost compared.
+    for (let mask = 0; mask < 2 ** 14; mask++) {
+      let bit = 0;
+      const grid: string[][] = Array.from({ length: 4 }, () => Array(4).fill(' '));
+      const walls = new Set<string>();
+      grid[0]![0] = 'A';
+      grid[3]![3] = 'B';
+      for (let r = 0; r < 4; r++) {
+        for (let c = 0; c < 4; c++) {
+          if ((r === 0 && c === 0) || (r === 3 && c === 3)) continue;
+          if ((mask >> bit++) & 1) {
+            grid[r]![c] = '#';
+            walls.add(`${r},${c}`);
           }
         }
-        const problem = mazeProblem(grid.map((row) => row.join('')));
-        const toGoal = (s: Cell): number => manhattan(s, [3, 3]);
-        const bfs = search(problem, 'bfs');
-        const astar = search(problem, 'astar', toGoal);
-        if (bfs === null) assert.equal(astar, null);
-        else assert.equal(astar?.cost, bfs.cost);
-      }),
-      { numRuns: 200 },
-    );
+      }
+      const problem = mazeProblem(grid.map((row) => row.join('')));
+      const toGoal = (s: Cell): number => manhattan(s, [3, 3]);
+      const bfs = search(problem, 'bfs');
+      const astar = search(problem, 'astar', toGoal);
+      if (bfs === null) {
+        assert.equal(astar, null);
+        continue;
+      }
+      assert.equal(astar?.cost, bfs.cost);
+      assert.deepEqual(astar?.states[0], [0, 0]);
+      assert.deepEqual(astar?.states[astar.states.length - 1], [3, 3]);
+      assert.equal(astar?.cost, astar?.states.length - 1);
+      for (let i = 1; i < astar!.states.length; i++) {
+        assert.equal(manhattan(astar!.states[i - 1]!, astar!.states[i]!), 1);
+        assert.equal(walls.has(problem.key(astar!.states[i]!)), false);
+      }
+    }
+  });
+
+  it('sliding puzzle: BFS and A* (tile Manhattan) agree on the optimum and the path replays', () => {
+    const goalState = '12345678_';
+    const swap = (s: string, i: number, j: number): string => {
+      const cells = [...s];
+      [cells[i], cells[j]] = [cells[j]!, cells[i]!];
+      return cells.join('');
+    };
+    const blankMoves: Record<string, number> = { left: -1, right: 1, up: -3, down: 3 };
+    // Scramble by blank moves from the goal: solvable by construction.
+    let start = goalState;
+    for (const move of ['left', 'up', 'left', 'down', 'right', 'up']) {
+      const blank = start.indexOf('_');
+      start = swap(start, blank, blank + blankMoves[move]!);
+    }
+    const sliding: SearchProblem<string> = {
+      initial: start,
+      actions: (s) => {
+        const blank = s.indexOf('_');
+        const r = Math.floor(blank / 3);
+        const c = blank % 3;
+        const moves: [string, number][] = [];
+        if (c > 0) moves.push(['left', blank - 1]);
+        if (c < 2) moves.push(['right', blank + 1]);
+        if (r > 0) moves.push(['up', blank - 3]);
+        if (r < 2) moves.push(['down', blank + 3]);
+        return moves.map(([action, j]) => ({ action, to: swap(s, blank, j), cost: 1 }));
+      },
+      isGoal: (s) => s === goalState,
+      key: (s) => s,
+    };
+    const tileHeuristic = (s: string): number => {
+      let total = 0;
+      for (let i = 0; i < 9; i++) {
+        const tile = s[i]!;
+        if (tile === '_') continue;
+        const goalIndex = goalState.indexOf(tile);
+        total += manhattan([Math.floor(i / 3), i % 3], [Math.floor(goalIndex / 3), goalIndex % 3]);
+      }
+      return total;
+    };
+    const bfs = search(sliding, 'bfs');
+    const astar = search(sliding, 'astar', tileHeuristic);
+    assert.ok(bfs !== null && astar !== null);
+    assert.equal(astar.cost, bfs.cost);
+    assert.ok(bfs.cost <= 6);
+    assert.equal(astar.states[0], start);
+    assert.equal(astar.states[astar.states.length - 1], goalState);
+    for (let i = 1; i < astar.states.length; i++) {
+      const diffs: number = [...astar.states[i]!].filter(
+        (ch: string, k: number) => ch !== astar.states[i - 1]![k],
+      ).length;
+      assert.equal(diffs, 2); // one blank swap changes exactly two cells
+    }
   });
 });
 
@@ -485,6 +644,11 @@ describe('Module 15: Adversarial Search — minimax, alpha-beta, depth-limited',
     const drawer: Board = ['X', 'O', 'X', 'X', 'O', 'O', 'O', 'X', 'X'];
     assert.equal(terminal(drawer), true);
     assert.equal(utility(drawer), 0);
+
+    // Illegal inputs are rejected instead of silently corrupting the model.
+    assert.throws(() => players(['O', '', '', '', '', '', '', '', '']), /unreachable/);
+    assert.throws(() => result(afterX, 4), /already occupied/);
+    assert.throws(() => result(EMPTY_BOARD, 9), RangeError);
   });
 
   it('alpha-beta returns the minimax value on every reachable state and visits fewer nodes', () => {
@@ -523,7 +687,7 @@ describe('Module 15: Adversarial Search — minimax, alpha-beta, depth-limited',
     const values = reachableValues();
     for (const { board, value } of values.values()) {
       const empties = board.filter((c) => c === '').length;
-      if (empties <= 3 && !terminal(board)) {
+      if (empties <= 6 && !terminal(board)) {
         assert.equal(depthLimitedMinimax(board, empties, evaluate).value, value * 1000);
       }
     }

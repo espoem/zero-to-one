@@ -84,7 +84,7 @@ This track provides preparation for premier academic examinations and senior tec
 | **FAANG Senior/Staff DSA Loop** | Google, Meta, Apple, Amazon | 45–60 min Live Technical Rounds (UMPIRE problem-solving, edge cases, invariants, Big-$O$ proofs) | [DSA Interview Question Bank & Mock Exam](exams/interview.md) |
 
 - **Coverage Matrix**: Complete domain breakdown in [`exams/README.md`](exams/README.md).
-- **Question Bank**: 75 original scenario questions with exhaustive distractor explanations and difficulty ratings in [`exams/interview.md`](exams/interview.md).
+- **Question Bank**: 80 original scenario questions with exhaustive distractor explanations and difficulty ratings in [`exams/interview.md`](exams/interview.md).
 - **Timed Mock Exam**: 90-minute timed 4-problem examination with detailed scoring keys in [`exams/interview.md#part-2-timed-mock-examination-90-minutes`](exams/interview.md#part-2-timed-mock-examination-90-minutes).
 
 ---
@@ -107,7 +107,7 @@ cd algorithms/dsa
 # Install pinned development dependencies (fast-check property testing)
 mise exec -- npm install
 
-# Run the complete test suite (110 tests across 17 test files)
+# Run the complete test suite (114 tests across 17 test files)
 mise exec -- npm test
 
 # Run strict TypeScript type verification (zero emit)

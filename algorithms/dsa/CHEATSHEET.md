@@ -108,5 +108,5 @@ flowchart TD
 
 1. **Goal test on removal, never on generation**: A* and greedy guarantees are stated over popped nodes; a first-_generated_ goal can lose to a queued node with smaller $f$.
 2. **Explored set or non-termination**: reversible actions regenerate states forever without it (two-cycle DFS fixture in Module 15 tests).
-3. **Frontier dedup needs decrease-key**: discarding a cheaper path to a queued state silently breaks Dijkstra/A* optimality; priority frontiers replace the queued node on strictly smaller $g$.
+3. **Frontier dedup must keep the cheapest known $g$**: discarding a cheaper path to a queued state silently breaks Dijkstra/A* optimality; priority frontiers either replace the queued node on strictly smaller $g$ or push a duplicate and skip the stale entry on pop (Module 08), while BFS/DFS keep first-discovery parents.
 4. **Evaluation scale discipline**: terminal utilities (`±1000` in the Module 15 fixture) must outrank every horizon estimate, or depth-limited search declines forced wins.

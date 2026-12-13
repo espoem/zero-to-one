@@ -1,6 +1,6 @@
 # Data Structures & Algorithms Question Bank & Mock Examination
 
-This bank contains 75 rigorous questions covering algorithmic theory, runtime mechanics, invariant proofs, and senior/staff-level problem solving, aligned with **MIT 6.1210**, **MIT 6.1220J**, and **FAANG Senior/Staff Technical Interview Loops**.
+This bank contains 80 rigorous questions covering algorithmic theory, runtime mechanics, invariant proofs, and senior/staff-level problem solving, aligned with **MIT 6.1210**, **MIT 6.1220J**, and **FAANG Senior/Staff Technical Interview Loops**.
 
 ---
 
@@ -1615,7 +1615,7 @@ Correctly match the A* optimality contracts to their search variants.
 - Why not A: The pairing is reversed; closing nodes is exactly what admissibility alone cannot protect.
 - Why not C: Consistency implies admissibility when `h(goal) = 0` is imposed, but stated baldly it omits that boundary condition and the tree-search contract.
 - Why not D: Removal-time goal testing is necessary hygiene, but an overestimating `h` still pops a cost-5 goal before the optimal branch (Module 15, `h(A) = 100` fixture).
-- Ref: [modules/15-ai-search-and-adversarial-search.md](../modules/15-ai-search-and-adversarial-search.md#4-informed-search-heuristics-greedy-best-first-and-a), [Module 08 drill](../modules/08-shortest-paths-mst-and-disjoint-sets.md)
+- Ref: [modules/15-ai-search-and-adversarial-search.md](../modules/15-ai-search-and-adversarial-search.md#4-informed-search-heuristics-greedy-best-first-and-a), [Module 08 drill](../modules/08-shortest-paths-mst-and-disjoint-sets.md), https://cs50.harvard.edu/ai/notes/0/
 
 </details>
 

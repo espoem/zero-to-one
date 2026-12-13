@@ -42,8 +42,8 @@ The question bank lives in [`interview.md`](./interview.md):
 
 - **Total Questions**: 80 comprehensive questions.
 - **Difficulty Distribution**:
-  - Difficulty 1 (Foundational / Core): 26 questions.
-  - Difficulty 2 (Intermediate / Advanced Application): 38 questions.
-  - Difficulty 3 (Staff / Mathematical Rigor / Expert Boundary): 16 questions.
+  - Difficulty 1 (Foundational / Core): 13 questions.
+  - Difficulty 2 (Intermediate / Advanced Application): 57 questions.
+  - Difficulty 3 (Staff / Mathematical Rigor / Expert Boundary): 10 questions.
 - **Timed Mock Examination**:
   - 1 full 90-minute mock examination simulating a Staff-level DSA technical interview loop (4 progressive scenario-based coding and architectural problems) with complete rubrics and scoring key.
