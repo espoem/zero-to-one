@@ -32,6 +32,7 @@ This directory contains the certification and technical examination mapping for 
 | **12. String Algorithms & Pattern Matching**<br>KMP prefix function $\pi$, Z-algorithm, Aho-Corasick multi-pattern automaton, Suffix Array & Kasai's $O(n)$ LCP, Manacher's linear $O(n)$ palindrome algorithm | 5% | [Module 12](../modules/12-string-algorithms-and-pattern-matching.md) | `12-string-pattern-matching.test.ts` | ✅ Full |
 | **13. Probabilistic Data Structures, Caches & Randomization**<br>Bloom filter error derivation ($p \approx (1 - e^{-kn/m})^k$), Count-Min Sketch Markov bounds, HyperLogLog harmonic mean, $O(1)$ LRU & LFU caches, Consistent Hash Ring & Jump Consistent Hash, Reservoir sampling | 5% | [Module 13](../modules/13-probabilistic-data-structures-and-randomized-algorithms.md) | `13-probabilistic-and-caches.test.ts` | ✅ Full |
 | **14. Parallel Algorithms, Concurrency & Interview Execution**<br>PRAM model, Work-Span analysis ($T_1 / T_\infty$), Brent's Theorem, Lock-free Treiber stack & MS-Queue, CAS mechanics & ABA avoidance, UMPIRE interview framework, TS $\leftrightarrow$ Python matrix | 4% | [Module 14](../modules/14-parallel-algorithms-concurrency-and-interview-execution.md) | `14-concurrency-and-interview.test.ts` | ✅ Full |
+| **15. AI Search Problems, Informed & Adversarial Search (CS50 Lecture 0 bridge)**<br>Search-problem tuple, frontier/explored loop, greedy best-first, Manhattan distance, A* admissibility vs consistency, minimax, alpha-beta pruning, depth-limited minimax | — (enrichment within domains 7–9 weights) | [Module 15](../modules/15-ai-search-and-adversarial-search.md) | `15-ai-search-and-adversarial-search.test.ts` | ✅ Full |
 
 ---
 
@@ -39,10 +40,10 @@ This directory contains the certification and technical examination mapping for 
 
 The question bank lives in [`interview.md`](./interview.md):
 
-- **Total Questions**: 75 comprehensive questions.
+- **Total Questions**: 80 comprehensive questions.
 - **Difficulty Distribution**:
-  - Difficulty 1 (Foundational / Core): 25 questions.
-  - Difficulty 2 (Intermediate / Advanced Application): 35 questions.
-  - Difficulty 3 (Staff / Mathematical Rigor / Expert Boundary): 15 questions.
+  - Difficulty 1 (Foundational / Core): 26 questions.
+  - Difficulty 2 (Intermediate / Advanced Application): 38 questions.
+  - Difficulty 3 (Staff / Mathematical Rigor / Expert Boundary): 16 questions.
 - **Timed Mock Examination**:
   - 1 full 90-minute mock examination simulating a Staff-level DSA technical interview loop (4 progressive scenario-based coding and architectural problems) with complete rubrics and scoring key.

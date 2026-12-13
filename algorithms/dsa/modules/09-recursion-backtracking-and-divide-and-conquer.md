@@ -1,6 +1,6 @@
 # Module 09 — Recursion, Backtracking & Divide-and-Conquer
 
-Recursion expresses algorithmic solutions through self-similar subproblems. When combined with state-space search (Backtracking) or problem decomposition (Divide-and-Conquer), it provides optimal solutions to combinatorial explosions and divide-and-conquer reductions.
+Recursion expresses algorithmic solutions through self-similar subproblems. When combined with state-space search (Backtracking) or problem decomposition (Divide-and-Conquer), it provides optimal solutions to combinatorial explosions and divide-and-conquer reductions. The two-player form of the same state-space tree, where an opponent minimises your utility at alternate levels, is adversarial search — minimax, alpha-beta pruning and depth-limited minimax in [Module 15](15-ai-search-and-adversarial-search.md).
 
 ---
 

@@ -2,13 +2,13 @@
 
 A mathematically grounded, production-verified curriculum in algorithm design, computational complexity, and runtime data structures. Every theoretical concept is accompanied by formal proofs, invariant definitions, and deterministic, executable TypeScript test suites running directly under Node.js 26 without transpilation build steps.
 
-> Verified against Node 26.12.1, TypeScript 7.0.2 on 2026-10-30
+> Verified against Node 26.12.1, TypeScript 7.0.2 on 2026-12-13
 
 ---
 
 ## 1. Syllabus & Curriculum Structure
 
-The curriculum is structured as a continuous progressive narrative spanning 14 in-depth modules:
+The curriculum is structured as a continuous progressive narrative spanning 15 in-depth modules:
 
 ```mermaid
 flowchart TD
@@ -35,7 +35,8 @@ flowchart TD
         M12["12. String Algorithms & Pattern Matching"]
         M13["13. Probabilistic Structures, Caches & Randomization"]
         M14["14. Parallel Algorithms, Concurrency & Interview Execution"]
-        M08 --> M09 --> M10 --> M11 --> M12 --> M13 --> M14
+        M15["15. AI Search Problems, Informed & Adversarial Search"]
+        M08 --> M09 --> M10 --> M11 --> M12 --> M13 --> M14 --> M15
     end
 ```
 
@@ -55,6 +56,7 @@ flowchart TD
 12. [Module 12: String Algorithms & Pattern Matching](modules/12-string-algorithms-and-pattern-matching.md): KMP prefix function $\pi$, Z-algorithm, Aho-Corasick multi-pattern automaton, Suffix Array & Kasai's $O(n)$ LCP, Manacher's linear $O(n)$ palindrome algorithm.
 13. [Module 13: Probabilistic Data Structures, Caches & Randomization](modules/13-probabilistic-data-structures-and-randomized-algorithms.md): Bloom filter error derivation ($p \approx (1 - e^{-kn/m})^k$), Count-Min Sketch Markov bounds, HyperLogLog harmonic mean, $O(1)$ LRU & LFU caches, Consistent Hash Ring & Jump Consistent Hash, Reservoir sampling.
 14. [Module 14: Parallel Algorithms, Concurrency & Interview Execution](modules/14-parallel-algorithms-concurrency-and-interview-execution.md): PRAM model, Work-Span analysis ($T_1 / T_\infty$), Brent's Theorem, Lock-free Treiber stack & MS-Queue, CAS mechanics & ABA avoidance, UMPIRE interview framework, TS $\leftrightarrow$ Python matrix.
+15. [Module 15: AI Search Problems, Informed & Adversarial Search](modules/15-ai-search-and-adversarial-search.md): CS50 AI Lecture 0 adapted — formal search-problem tuple (agent, `Actions`/`Result`, goal test, path cost), node/frontier/explored-set loop, uninformed vs informed search (greedy best-first, Manhattan distance, A* admissibility/consistency contracts), adversarial search (minimax, alpha-beta pruning, depth-limited minimax with evaluation functions), each optimality claim paired with a runnable counterexample.
 
 ### Prerequisites
 
@@ -105,7 +107,7 @@ cd algorithms/dsa
 # Install pinned development dependencies (fast-check property testing)
 mise exec -- npm install
 
-# Run the complete test suite (68 tests across 9 test suites)
+# Run the complete test suite (110 tests across 17 test files)
 mise exec -- npm test
 
 # Run strict TypeScript type verification (zero emit)

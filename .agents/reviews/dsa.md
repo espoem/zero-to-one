@@ -62,3 +62,13 @@
 ## Resolution of findings (2026-10-30)
 
 All findings resolved before final gate. Track is verified, tested, fully documented, and ready for fast-forward merge into `main`.
+
+---
+
+## CS50 AI Lecture 0 adaptation (OpenCode · Muse Ember · 2026-12-13, branch `track/dsa-cs50-ai-search`)
+
+- **Sources processed**: CS50 AI Lecture 0 materials — slides PDF parsed once with LiteParse (`lit parse --format markdown --ocr-language eng`, OCR route after `lit is-complex` exit 1 on sparse slide pages; 105 pages), lecture notes, transcript, and `src0/` (`maze.py`, `maze1–3.txt`). The CS50 maze demo was run as a behavioural reference (DFS stack frontier, 11 states explored on `maze1.txt`) before its fixture count was asserted in the new tests. All content was rewritten originally; no CS50 text or code was vendored.
+- **Placement decisions (delete-first audit)**: BFS/DFS already owned by Module 07, Dijkstra/A* contracts by Module 08, state-space backtracking by Module 09 — cross-linked, not rewritten. New material (formal search-problem tuple, frontier/explored loop, greedy best-first + Manhattan, adversarial search: minimax, alpha-beta pruning, depth-limited minimax) landed as Module 15, registered in `.agents/OWNERSHIP.md` with explicit disambiguation from GAN minimax (`algorithms/ml-foundations`) and the modern LLM agent (`architecture/ai-engineering`). Glossary gained 15 bilingual terms; cheatsheet gained §7; exam bank gained Domain 15 (Q-DSA-076–080, now 80 questions).
+- **Executable proofs**: `examples/15-ai-search-and-adversarial-search.test.ts` (8 tests, 0 skipped) — BFS weighted-cost counterexample, inadmissible-heuristic A* failure (cost 5 vs optimal 2) and admissible recovery, DFS non-termination without explored set, maze parity with the CS50 reference count (11 expansions), 200-run fast-check property (A* Manhattan = BFS optimum), exhaustive alpha-beta ≡ minimax equivalence over all reachable tic-tac-toe states, depth-limited exactness at full depth.
+- **Gates**: track `npm test` 110/110 pass, `npm run typecheck` exit 0, root `npm run check` exit 0 (format, lint, wrap/table/link/Mermaid/KaTeX/headings/questions/SVG all clean). A KaTeX failure on `$h^*(n)$` (Markdown emphasis eats the asterisk) was fixed as `$h^{\ast}(n)$`.
+- **Status**: awaiting Opus final gate and merge per AGENTS.md multi-agent rules; not merged by the authoring companion.

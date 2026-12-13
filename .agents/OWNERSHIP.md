@@ -75,6 +75,7 @@ The `M` numbers refer to the proposed module lists in `research/*.md`. Authors u
 | Concept | Owner | Cross-link only |
 | --- | --- | --- |
 | Asymptotic analysis, linear/tree/graph structures, sorting, DP, greedy, amortisation | `algorithms/dsa` | everything |
+| Formal search-problem tuple (agent, `Actions`/`Result`, goal test, path cost, state space), node/frontier/explored-set search loop, informed search (greedy best-first, Manhattan distance, A* admissibility/consistency contracts), adversarial search (minimax, alpha-beta pruning, depth-limited minimax, evaluation functions) | `algorithms/dsa` (M15) | `algorithms/ml-foundations` (GAN minimax objective is a distinct concept), `architecture/ai-engineering` (modern LLM agent is a distinct concept), `architecture/system-design` |
 | Heaps, tries, LRU/LFU implementations, B-tree _as a data structure_ | `algorithms/dsa` | data-systems, redis, system-design |
 | Bloom / HyperLogLog / Count-Min math | `algorithms/dsa` | data-systems, redis, system-design |
 | Consistent hashing algorithms (ring, jump, rendezvous) | `algorithms/dsa` | data-systems (use in sharding), system-design |
