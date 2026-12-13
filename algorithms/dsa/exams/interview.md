@@ -1,6 +1,6 @@
 # Data Structures & Algorithms Question Bank & Mock Examination
 
-This bank contains 75 rigorous questions covering algorithmic theory, runtime mechanics, invariant proofs, and senior/staff-level problem solving, aligned with **MIT 6.1210**, **MIT 6.1220J**, and **FAANG Senior/Staff Technical Interview Loops**.
+This bank contains 80 rigorous questions covering algorithmic theory, runtime mechanics, invariant proofs, and senior/staff-level problem solving, aligned with **MIT 6.1210**, **MIT 6.1220J**, and **FAANG Senior/Staff Technical Interview Loops**.
 
 ---
 
@@ -1552,6 +1552,110 @@ Which of the following test inputs represent critical boundary edge cases that c
 **A, B, C, D, E.** All five represent classical structural and mathematical edge cases that reveal off-by-one errors, infinite loops, null pointer dereferences, worst-case partitioning degradation, and 32-bit arithmetic overflows.
 
 - Ref: [modules/14-parallel-algorithms-concurrency-and-interview-execution.md](../modules/14-parallel-algorithms-concurrency-and-interview-execution.md)
+
+</details>
+
+---
+
+## Domain 15: AI Search Problems, Informed & Adversarial Search
+
+### Q-DSA-076 · Frontier and Explored Set · difficulty 1 · single
+
+A DFS over a maze whose moves are reversible (slide right, then slide left) keeps regenerating the parent state and never reaches the goal. Which component of the generic search loop, added to the frontier discipline, fixes this?
+
+- A) A priority queue ordered by Manhattan distance
+- B) An explored set of already-expanded states, consulted before adding children to the frontier
+- C) A deeper recursion limit on the DFS call stack
+- D) Shuffling the child order at every expansion
+
+<details><summary>Answer</summary>
+
+**B.** Graph search marks each expanded state explored and never re-adds it, so reversible actions cannot regenerate the parent forever; the Module 15 fixture loops without the set and terminates with it.
+
+- Why not A: A heuristic changes expansion order, not termination; DFS prize ordering alone still revisits states cyclically.
+- Why not C: The failure is an infinite frontier loop, not stack depth; a higher limit only delays it.
+- Why not D: Randomisation changes which cycle is taken first, not that cycles are retaken.
+- Ref: [modules/15-ai-search-and-adversarial-search.md](../modules/15-ai-search-and-adversarial-search.md#2-the-formal-search-problem), https://cs50.harvard.edu/ai/notes/0/
+
+</details>
+
+### Q-DSA-077 · BFS Optimality Precondition · difficulty 2 · scenario
+
+States `S`, `A`, `G` have edges `S -> A` (cost 1), `A -> G` (cost 1) and a direct edge `S -> G` (cost 5). BFS (queue frontier, goal test on removal) returns the direct path at cost 5. What is the correct diagnosis?
+
+- A) BFS is broken on all weighted graphs and must never be used
+- B) BFS optimises edge count, so its optimality guarantee needs uniform step costs; here A* with `h = 0` (Dijkstra) returns the cost-2 path
+- C) The goal test should run at generation time instead of removal time
+- D) The explored set wrongly discarded the cheaper arrival at `G`
+
+<details><summary>Answer</summary>
+
+**B.** The queue dequeues by depth, and the one-edge goal is dequeued before the two-edge cheaper path finishes expanding; uniform-cost optimality is the exact precondition the Module 15 counterexample asserts.
+
+- Why not A: BFS is optimal for unweighted graphs and correct as a reachability/layering tool; only the weighted-cost claim fails.
+- Why not C: Goal-on-generation would return the same direct edge (it is generated first from `S`), so it fixes nothing here.
+- Why not D: First-discovery parents are the BFS tree semantics; the cost-5 result follows from depth ordering, not from a dedup bug.
+- Ref: [modules/15-ai-search-and-adversarial-search.md](../modules/15-ai-search-and-adversarial-search.md#3-uninformed-search-depth-first-and-breadth-first), https://cs50.harvard.edu/ai/notes/0/
+
+</details>
+
+### Q-DSA-078 · Admissible vs Consistent Heuristics · difficulty 2 · single
+
+Correctly match the A* optimality contracts to their search variants.
+
+- A) Admissibility suffices for graph search; consistency is needed for tree search
+- B) Admissibility (`h(n) ≤ h*(n)`) suffices for tree search; consistency (`h(n) ≤ c(n, n') + h(n')`) also guarantees graph-search nodes are finalised at optimal `g` on first expansion
+- C) Consistency alone, without admissibility, guarantees optimal paths in both variants
+- D) Neither property matters once the goal test runs on removal
+
+<details><summary>Answer</summary>
+
+**B.** Tree search may revisit states, so never-overestimating is enough; graph search closes nodes permanently, which needs the edge-wise triangle inequality that consistency states.
+
+- Why not A: The pairing is reversed; closing nodes is exactly what admissibility alone cannot protect.
+- Why not C: Consistency implies admissibility when `h(goal) = 0` is imposed, but stated baldly it omits that boundary condition and the tree-search contract.
+- Why not D: Removal-time goal testing is necessary hygiene, but an overestimating `h` still pops a cost-5 goal before the optimal branch (Module 15, `h(A) = 100` fixture).
+- Ref: [modules/15-ai-search-and-adversarial-search.md](../modules/15-ai-search-and-adversarial-search.md#4-informed-search-heuristics-greedy-best-first-and-a), [Module 08 drill](../modules/08-shortest-paths-mst-and-disjoint-sets.md), https://cs50.harvard.edu/ai/notes/0/
+
+</details>
+
+### Q-DSA-079 · Alpha-Beta Pruning Invariant · difficulty 3 · single
+
+During alpha-beta search a MAX node holds `alpha = 4` from a completed sibling, and the current MIN child has already produced a grandchild value of `3` with more siblings unexplored. What must the algorithm do, and why?
+
+- A) Continue evaluating all siblings, because pruning might change the returned value
+- B) Prune the remaining siblings: MIN will take a value at most `3`, which cannot beat MAX's guaranteed `4`, and the returned minimax value is unchanged
+- C) Prune only if the unexplored siblings are terminal positions
+- D) Raise `beta` to `4` and re-search the completed sibling from scratch
+
+<details><summary>Answer</summary>
+
+**B.** The MIN node returns the minimum of its children, so one child at `3` caps the subtree at `≤ 3 < alpha`; no unexplored sibling can resurrect it. Alpha-beta's contract is value-identical pruning, asserted exhaustively over all reachable tic-tac-toe states in the proofs.
+
+- Why not A: Continuing is correct but wasteful; the cap argument above proves those siblings cannot affect any ancestor's min/max choice.
+- Why not C: The bound argument needs no terminality; it applies at any interior node once `alpha ≥ beta` holds.
+- Why not D: Bounds only tighten downward the tree; completed siblings are never re-searched, and `beta` is the MIN-side bound set by ancestors, not by this node.
+- Ref: [modules/15-ai-search-and-adversarial-search.md](../modules/15-ai-search-and-adversarial-search.md#6-alpha-beta-pruning), https://cs50.harvard.edu/ai/notes/0/
+
+</details>
+
+### Q-DSA-080 · Depth-Limited Minimax Horizon · difficulty 2 · scenario
+
+Tic-tac-toe, X to move, board `XX. / OO. / ...`. A depth-1 minimax with an evaluation function that slopes terminal wins at `+1000` and open-line estimates below that chooses cell `2` (top-right). A teammate proposes replacing the terminal slope with `+5` "so the numbers stay comparable". What breaks?
+
+- A) Nothing; the relative order of moves is preserved under any positive scaling
+- B) The winning move may lose to a non-terminal horizon estimate scored above `5`, so the engine can decline mate in one
+- C) Alpha-beta pruning stops returning the minimax value
+- D) The depth limit silently becomes depth 2
+
+<details><summary>Answer</summary>
+
+**B.** Depth-limited search compares terminal utilities and horizon estimates in one ordering; compressing the terminal slope into the heuristic range lets a mirage position outrank a forced win — the scale-mixing failure mode of Module 15 §7–§8.
+
+- Why not A: Scaling is not uniform: only the terminal branch is rescaled, so cross-branch comparisons change.
+- Why not C: Alpha-beta equivalence is about bounds, independent of the leaf scoring scale.
+- Why not D: Depth is a structural parameter of the recursion, untouched by evaluation constants.
+- Ref: [modules/15-ai-search-and-adversarial-search.md](../modules/15-ai-search-and-adversarial-search.md#7-depth-limited-minimax-and-evaluation-functions), https://cs50.harvard.edu/ai/notes/0/
 
 </details>
 

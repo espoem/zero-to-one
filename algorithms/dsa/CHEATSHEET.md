@@ -91,3 +91,22 @@ flowchart TD
 3. **Recursive DFS Call-Stack Explosion**: V8 default stack limit is ~10,000 frames. Deep graphs ($10^5$ nodes) crash with `RangeError: Maximum call stack size exceeded`. Use iterative DFS with an array stack.
 4. **Modulo Sign Anomaly**: In JavaScript, `-1 % 5 === -1`. Array bucket lookups using negative remainder produce `undefined` index out-of-bounds. Always normalize: `((val % m) + m) % m`.
 5. **Key Collisions with Object Map Keys**: In JavaScript, `Map.get([1, 2])` compares by reference identity, not structural value, always returning `undefined`. Pack coordinates into 32-bit numbers (`r * cols + c`).
+
+---
+
+## 7. AI Search & Adversarial Search (Module 15)
+
+| Algorithm | Frontier / rule | Guarantee and its precondition |
+| --- | --- | --- |
+| DFS | Stack, deepest node first | Complete on finite spaces **with** explored set; never optimal in general |
+| BFS | Queue, shallowest node first | Optimal **only** when all step costs are equal |
+| Greedy best-first | Priority by $h(n)$ | No optimality guarantee; $g$ ignored |
+| A* | Priority by $f(n) = g(n) + h(n)$ | Optimal for admissible $h$ (tree search) / consistent $h$ (graph search) |
+| Minimax | Alternate max/min over `Actions(s)` | Exact game value vs a rational opponent; $O(b^d)$ nodes |
+| Alpha-beta | Minimax plus $\alpha \ge \beta$ cut | Same value as minimax, $O(b^{d/2})$ best case with good ordering |
+| Depth-limited minimax | Minimax to depth $d$, then `Eval(s)` | No optimality; exact again once $d$ reaches terminal states |
+
+1. **Goal test on removal, never on generation**: A* and greedy guarantees are stated over popped nodes; a first-_generated_ goal can lose to a queued node with smaller $f$.
+2. **Explored set or non-termination**: reversible actions regenerate states forever without it (two-cycle DFS fixture in Module 15 tests).
+3. **Frontier dedup must keep the cheapest known $g$**: discarding a cheaper path to a queued state silently breaks Dijkstra/A* optimality; priority frontiers either replace the queued node on strictly smaller $g$ or push a duplicate and skip the stale entry on pop (Module 08), while BFS/DFS keep first-discovery parents.
+4. **Evaluation scale discipline**: terminal utilities (`±1000` in the Module 15 fixture) must outrank every horizon estimate, or depth-limited search declines forced wins.

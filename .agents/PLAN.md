@@ -18,7 +18,7 @@ Every track reaches "master of the domain" depth as defined in `AGENTS.md`:
 
 Knowledge is **deduplicated**: each concept has exactly one owner track, and every other track cross-links to it (§4).
 
-## 2. Target taxonomy: 31 tracks (31 complete, 0 planned) and 386 modules
+## 2. Target taxonomy: 31 tracks (31 complete, 0 planned) and 387 modules
 
 | Root | Track | Mods | State | Phase |
 | --- | --- | --: | --- | :-: |
@@ -45,7 +45,7 @@ Knowledge is **deduplicated**: each concept has exactly one owner track, and eve
 | technologies | `gcp` | 10 | ✅ merged: Google Cloud architecture, IAM, Andromeda, BigQuery, 65-q ACE/PCA bank, 30 tests | 4 |
 | technologies | `azure` | 10 | ✅ merged: AZ-104/AZ-305/AI-200 (AZ-204 retired), Entra ID/RBAC, ARM/Bicep/Stacks, Private Link, Cosmos DB, 190-q bank, 62 tests | 4 |
 | technologies | `cloudflare` | 12 | ✅ merged: Workers/workerd, Durable Objects, D1/R2/KV/Queues, 65-q bank, 16 tests | 4 |
-| algorithms | `dsa` | 14 | ✅ merged: CLRS 4e / MIT 6.1210, 75-q bank, 169+ TS/Python/Rust/Nim tests | 2 |
+| algorithms | `dsa` | 15 | ✅ merged (14 modules + bank); M15 CS50 AI Lecture 0 bridge (80-q bank, 114 TS tests) on `track/dsa-cs50-ai-search`, awaiting Opus final gate | 2 |
 | architecture | `data-systems` | 12 | ✅ merged: **foundation**: DDIA 2e ch. 3–8, 11–13, storage/WAL/MVCC, 65-q bank, 31 tests | 1 |
 | architecture | `distributed-systems` | 14 | ✅ merged: MIT 6.5840, DDIA 2e ch. 9–10, Raft simulator, 75-q bank, 94 tests | 2 |
 | architecture | `networking` | 14 | ✅ merged: **foundation**: RFC 9846 TLS 1.3, ECH, QUIC/HTTP3, 135-q bank, 33 tests | 1 |
