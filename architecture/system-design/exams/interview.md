@@ -1,8 +1,8 @@
 # System Design Interview Question Bank & Timed Mock Loops
 
-This preparation bank tests Senior, Staff, and Principal distributed system design competency across the seven domains defined in [`exams/README.md`](README.md). Every question is original and grounded in primary engineering literature, official protocol RFCs, and production postmortems.
+This preparation bank tests Senior, Staff, and Principal distributed system design competency across the seven competency domains defined in [`exams/README.md`](README.md), organised here into twelve bank domains. Every question is original and grounded in primary engineering literature, official protocol RFCs, and production postmortems.
 
-- **Bank scope**: **148 questions** (`Q-SD-001`–`Q-SD-148`) covering quantitative capacity modeling, edge/API design, caching/partitioning, asynchrony/resilience, specialized indexing/financial correctness, SLO observability/DR, end-to-end canonical architectures, progressive scaling, distributed key-value stores, planetary-scale geospatial navigation, distributed message queue internals, high-contention hotel reservation and overbooking systems, planetary distributed email services, real-time gaming leaderboards, proximity / location-based services, real-time ephemeral location sharing (Nearby Friends), and high-throughput digital wallets, distributed ledgers, event sourcing, and Multi-Raft CQRS, reliable AI application & agent systems (Validator Sandwich, guarded semantic caching, calibrated HITL routing, bounded agents), secure-by-design system architecture (DDD domain primitives, identity taxonomy, 7-layer API defense, fail-closed CI/CD gates), proxy/SPOF/API-lifecycle/CAP-PACELC composition, engineering specification documents, write-around caching, backend architecture patterns (Modular Monolith, Microservices, Event-Driven, Serverless, Layered, Hexagonal, CQRS), and Canonical Designs IV (UPI switch, IRCTC multi-segment ticketing, Zoom WebRTC/SFU, GitHub Spokes/trigram search, LinkedIn bidirectional social graph, Zerodha Kite OMS/RMS, Amazon checkout, Zomato three-sided dispatch, Google Search scatter-gather, and Slack/Spotify/Airbnb deltas).
+- **Bank scope**: **158 questions** (`Q-SD-001`–`Q-SD-158`) covering quantitative capacity modeling, edge/API design, caching/partitioning, asynchrony/resilience, specialized indexing/financial correctness, SLO observability/DR, end-to-end canonical architectures, progressive scaling, distributed key-value stores, planetary-scale geospatial navigation, distributed message queue internals, high-contention hotel reservation and overbooking systems, planetary distributed email services, real-time gaming leaderboards, proximity / location-based services, real-time ephemeral location sharing (Nearby Friends), and high-throughput digital wallets, distributed ledgers, event sourcing, and Multi-Raft CQRS, reliable AI application & agent systems (Validator Sandwich, guarded semantic caching, calibrated HITL routing, bounded agents), secure-by-design system architecture (DDD domain primitives, identity taxonomy, 7-layer API defense, fail-closed CI/CD gates), proxy/SPOF/API-lifecycle/CAP-PACELC composition, engineering specification documents, write-around caching, backend architecture patterns (Modular Monolith, Microservices, Event-Driven, Serverless, Layered, Hexagonal, CQRS), and Canonical Designs IV (UPI switch, IRCTC multi-segment ticketing, Zoom WebRTC/SFU, GitHub Spokes/trigram search, LinkedIn bidirectional social graph, Zerodha Kite OMS/RMS, Amazon checkout, Zomato three-sided dispatch, Google Search scatter-gather, and Slack/Spotify/Airbnb deltas), and Canonical Designs V (quick commerce union availability, swipe-match atomicity, online-judge sandboxing, live-commentary regime switches, hand-built post search, lake point queries, Figma/Shopify/Slack/ZGateway production deltas).
 - **Difficulty calibration**: Level `1` tests foundational mechanics, Level `2` tests Senior-level trade-off reasoning, and Level `3` tests Staff/Principal failure modes, subtle race conditions, and quantitative traps.
 - **Timed practice**: Complete the [50-Question Written Architecture Drill](#timed-mock-exam-written-architecture-drill-50-questions--75-minutes) under a strict 75-minute timer, then run the [two 60-minute Staff/Principal design loops](#timed-mock-design-loops-2--60-minute-staffprincipal-simulations) against the explicit 0–4 grading rubrics.
 
@@ -3057,6 +3057,209 @@ Select **two** accurate domain-specific deltas separating **Slack**, **Spotify**
 - Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#9-compact-domain-deltas-slack-spotify-and-airbnb)
 
 </details>
+---
+
+## Domain 12: Canonical Designs V — Quick Commerce, Swipe-Match, Judging, Live Streams, Lake Queries & Production Deltas (`Q-SD-149`–`Q-SD-158`)
+
+### Q-SD-149 · Quick Commerce: Union Availability and Atomic Multi-Centre Baskets · difficulty 3 · single
+
+A quick-commerce customer orders items stocked across three nearby micro-fulfilment centres; no single centre holds the full basket. How must availability and ordering be modelled so the basket never commits partially or sells one physical unit twice?
+
+- A) Availability is the summed physical inventory over all centres passing the drive-time check, and the order runs as one serializable leader transaction (check + decrement + insert) that fails the whole basket on any shortfall.
+- B) Each centre decrements independently behind a distributed lock; partial fulfilment is acceptable because the customer can re-order missing items.
+- C) Availability is the stock of the single nearest centre; baskets spanning centres are split into independent per-centre orders.
+- D) Straight-line haversine distance defines deliverability, since drive time only differs at the margins.
+
+<details><summary>Answer</summary>
+
+**A.** Item type vs physical inventory is the load-bearing split: browsing availability is the union (sum) over drive-time-deliverable centres (optimistic-radius prune, then travel-time check), while ordering re-validates on the leader in one ACID transaction. All-or-nothing is intentional — a two-of-three-items basket is nonsensical.
+
+- Why not B: Two-store lock designs crash between order and decrement and can resell a promised unit; overlapping baskets deadlock under inconsistent lock order.
+- Why not C: The nearest centre rarely holds the basket; splitting orders destroys the atomicity the customer was promised.
+- Why not D: Rivers, ring roads, and traffic make straight-line distance a wrong proxy for the one-hour promise.
+- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#1-gopuff--quick-commerce-union-availability-under-a-drive-time-constraint)
+
+</details>
+
+### Q-SD-150 · Swipe-Match: The Reciprocal-Swipe Race · difficulty 3 · single
+
+Under eventual consistency, two users swipe "yes" on each other within the same second and no match is ever created, with no error raised. What structurally prevents this without a reconciliation job or per-swipe consensus?
+
+- A) A canonical sorted-pair partition key $(\min(a,b), \max(a,b))$ co-locates both directions in one partition, so the second swipe's reciprocal check-and-write is a single-partition atomic batch.
+- B) Periodic reconciliation sweeps every minute and backfills missed matches with a delayed notification.
+- C) Cassandra lightweight transactions on every swipe, accepting one consensus round-trip per swipe.
+- D) Client-side retry: each app polls the other's swipe row until both rows agree.
+
+<details><summary>Answer</summary>
+
+**A.** Each transaction read before the other's write replicated, so both completed unmatched — the race is silent because no error path exists. Pair co-location removes the window: the reciprocal check reads the same partition the first swipe wrote.
+
+- Why not B: Reconciliation repairs the data but destroys the notification moment, which is the product's core feedback loop.
+- Why not C: LWT works but pays consensus latency on ~2–4B swipes/day (source figures are internally inconsistent) — the cost lands on the hottest path to fix a rare race.
+- Why not D: Client polling cannot create atomicity between two independent writers; it only observes divergence later.
+- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#2-tinder--swipe-match-atomicity-for-a-mutual-action)
+
+</details>
+
+### Q-SD-151 · Online Judge: Sandbox Pool and Surge Sizing · difficulty 2 · scenario
+
+A coding-competition platform must run 10k concurrent submissions of ~100 tests each (~100 ms/test) during a 90-minute contest and return verdicts during the contest. Which execution architecture and pool size are defensible?
+
+- A) Execute in the API process for speed; scale vertically when the contest spikes.
+- B) Reusable per-language container pools (CPU/memory caps, hard timeout, no network, seccomp allowlist) fed by a durable queue with polling verdicts; one wave is ~100k CPU-seconds, so draining it in 60 s needs ~1,667 cores.
+- C) One full VM per submission for maximal isolation, accepting minutes of cold-start per verdict.
+- D) Serverless functions per test case, accepting platform ceilings and cold starts on the verdict path.
+
+<details><summary>Answer</summary>
+
+**B.** Untrusted code in-process lets infinite loops and outbound calls DoS the tier holding session authority. Containers give kernel-enforced caps with reusable warm pools; the queue converts worker crashes into retries and client polling absorbs the surge. The sizing is surge arithmetic: $10^4 \times 100 \times 0.1\text{ s} \approx 10^5$ CPU-s per wave.
+
+- Why not A: In-process execution is a data-theft and availability incident waiting for its first adversarial submission.
+- Why not C: VM cold starts blow the verdict budget at competition scale.
+- Why not D: Cold starts plus per-function resource ceilings make p99 verdicts unbounded exactly during the spike.
+- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#3-leetcode-style-online-judge--executing-untrusted-code)
+
+</details>
+
+### Q-SD-152 · Live Comments: The Push-to-Pull Regime Switch · difficulty 3 · single
+
+A live stream reaches 5,000 comments/s across 100k concurrent viewers. Why should delivery abandon faithful push, and what replaces each stage?
+
+- A) Add more pub/sub brokers so push keeps up; viewers can skim faster if rendering is optimised.
+- B) Switch to WebSockets so delivery is bidirectional and each viewer can throttle their own feed server-side.
+- C) Past readable velocity (~500 comments/s), sampling calibrated to a readable rate (prioritising followed/verified authors) replaces push; past the mega-stream threshold, a 100–200-entry ring buffer snapshots to a CDN every second for pull polling, with hysteresis on the flip threshold.
+- D) Shard viewers round-robin across edge servers so each comment is processed once globally.
+
+<details><summary>Answer</summary>
+
+**C.** At 5,000 comments/s a 20-comment window turns over in ~4 ms — faithful delivery is unreadable, so the requirement changes rather than the capacity. Sampling keeps a human-readable fraction; the snapshot-pull regime accepts 1–2 s delay as correct at that scale. Hysteresis prevents regime flapping at the boundary, and optimistic local insertion preserves read-your-own-write under CDN delay.
+
+- Why not A: The bottleneck is human reading speed, not broker throughput.
+- Why not B: Two-way sockets add stateful-connection cost for a one-way workload; viewers throttling individually do not fix server fan-out.
+- Why not D: Round-robin scattering defeats per-video channel partitioning; every server processes comments for videos none of its viewers watch.
+- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#4-fb-live-comments--the-mega-stream-regime-switch)
+
+</details>
+
+### Q-SD-153 · Post Search: Log-Scale Like Updates with Exact Re-Rank · difficulty 3 · single
+
+A hand-built inverted index (no managed search) must sustain ~100k likes/s while answering top-K by like count exactly. How are like updates kept off the hot write path without giving up exact answers?
+
+- A) Update the score-ordered index on every like; exactness is worth the write cost.
+- B) Batch likes for 30 s windows only; uniform (non-viral) posts dominate volume and batching does not help them.
+- C) Update the indexed score only at power-of-two like-count milestones ($O(\log_2 \text{likes})$ writes per post), over-fetch candidates bucket-completely, fetch exact counts, and re-rank.
+- D) Replace exact top-K with a Count-Min sketch permanently; approximate answers are acceptable for search.
+
+<details><summary>Answer</summary>
+
+**C.** Milestone updates make index writes logarithmic per post; the bucket-complete over-fetch guarantees the true top-K is inside the re-rank pool, and exact counts restore exact ordering on a small candidate set.
+
+- Why not A: 100k index updates/s on a score structure is the bottleneck the design exists to remove.
+- Why not B: Fixed-window batching only compresses viral posts; milestone updates compress every post's lifetime write count.
+- Why not D: Sketches estimate frequencies with error; the contract here is exact top-K, achievable cheaply via approximate-order + exact re-rank.
+- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#5-fb-post-search--a-hand-built-inverted-index)
+
+</details>
+
+### Q-SD-154 · Lake Point Queries: Prune vs Resolve · difficulty 3 · multi
+
+Select **two** mechanisms that make single-user point queries over scan-optimised Parquet lake files cheap without copying data into a KV store.
+
+- A) External definitive index (RAP) mapping key → (file ordinal, row numbers), resolving exact rows in ~constant time with one ranged read per containing file.
+- B) Copy the hot slice into DynamoDB/Redis and accept a second, per-GB-priced system of record.
+- C) Bucket files by hashed key so a 90-day query narrows 90,000 candidate files to ~90 (one candidate file/day), then Bloom-filter pruning to active days — a 90k → 90 → ~12 file funnel before any read.
+- D) Increase Trino/BigQuery worker counts so full scans finish within the latency budget.
+
+<details><summary>Answer</summary>
+
+**A, C.** Bucketing plus Bloom pruning _prunes_ (proves absence, narrows candidates); the external exact index _resolves_ (says precisely where rows are). Key-change page breaks and covering entries then shrink the ranged reads themselves. Neither requires copying the data.
+
+- Why not B: The copy is exactly the rationed second system RAP exists to avoid; at exabyte scale the copy costs more than the index.
+- Why not D: Scan cost is linear in corpus size; more workers rent the same linear-in-corpus curve instead of removing it.
+- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#6-spotify-rap--point-queries-over-a-scan-optimised-lake)
+
+</details>
+
+### Q-SD-155 · Figma Multiplayer: Server-Ordered Simplified CRDT · difficulty 2 · single
+
+Figma rejects both operational transformation and full CRDTs for canvas editing. What makes its simplified scheme sound, and which invariant still requires the central server?
+
+- A) Per-property last-writer-wins registers ordered by arrival at the central server (no timestamps/tombstones); the server alone rejects cycle-forming parent updates, which per-property LWW cannot express.
+- B) A peer-to-peer sequence CRDT with tombstone GC, because offline canvas edits must converge without any server.
+- C) OT with a transformation matrix over canvas operations, proven correct by exhaustive case coverage.
+- D) Global document locks: only one editor may write at a time, queued by the server.
+
+<details><summary>Answer</summary>
+
+**A.** Every edit already flows through one centre, so arrival order defines "last" and per-property LWW is sound for visual objects (concurrent colours cannot merge per-character anyway). Acyclicity (A-parent-B with B-parent-A) is a global invariant no per-property rule can see, so the server rejects it while clients optimistically hide cycled objects.
+
+- Why not B: CRDT metadata exists to reach agreement without a centre; Figma has a centre, so the metadata buys nothing.
+- Why not C: OT case-coverage proofs are error-prone even for two text primitives; canvas operations multiply the matrix.
+- Why not D: Single-writer locking destroys the multiplayer value proposition.
+- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#7-production-delta-figma-multiplayer-vs-google-docs-editing)
+
+</details>
+
+### Q-SD-156 · Shopify Reservations: Why the Pool Lives in MySQL · difficulty 3 · scenario
+
+Reservations in Redis counters plus an inventory ledger in MySQL oversell during flash sales. The replacement claims rows from a bounded MySQL pool with `SKIP LOCKED`. Which InnoDB detail is load-bearing for the empty-pool case, and why?
+
+- A) `READ COMMITTED` isolation, because `REPEATABLE READ` gap locks at the end of an empty pool range block the replenishment inserts that refill the pool.
+- B) `SERIALIZABLE` isolation, because only serializable transactions make `SKIP LOCKED` claims atomic.
+- C) A secondary index on `expires_at`, because expiry sweeps must find due holds by indexed scan before any claim.
+- D) Two-phase commit between MySQL and Redis, restored once reservations move back to Redis.
+
+<details><summary>Answer</summary>
+
+**A.** Claiming from an empty range under `REPEATABLE READ` takes gap locks that block the very inserts replenishment needs — a self-deadlock precisely during rush refill. `READ COMMITTED` drops gap locks (row locks only), and the covering primary key halves lock traffic to one row lock per unit. Expiry needs no sweeper: holds are predicates `expires_at > NOW()`, so capacity returns by derivation.
+
+- Why not B: `SKIP LOCKED` claims are atomic by row locking; serializable isolation adds predicate locks and convoying without adding safety here.
+- Why not C: A design needing a sweeper for correctness fails when the sweeper is delayed; here expiry is derived (`expires_at > NOW()`), so a sweeper is garbage collection only.
+- Why not D: Reintroducing a second system reintroduces the crash window between reservation and ledger.
+- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#8-production-delta-shopify-inventory-reservations-redis-counters-to-a-mysql-pool)
+
+</details>
+
+### Q-SD-157 · Slack Job Queue: RAM Lockup and Commit-After-Write · difficulty 2 · single
+
+Slack's all-Redis job queue stuck permanently after a database slowdown recovered. What fused resource caused the lockup, and why does the Kafka relay commit offsets only after writing to Redis?
+
+- A) Broker CPU saturated from polling; the relay commits first to minimise end-to-end latency.
+- B) Backlog and the in-flight dispatch list shared one finite RAM pool: at `maxmemory` both enqueue and dequeue fail (moving a job to the processing list itself needs free memory), so the queue cannot drain. Commit-after-write means a relay crash redelivers jobs instead of silently losing them.
+- C) Consumer-group rebalancing storms; offsets are committed early so rebalances are cheap.
+- D) JSON escaping divergence between Go and PHP changed job bytes until rollout completed.
+
+<details><summary>Answer</summary>
+
+**B.** In-memory overload ends in lockup, not lag: the operation that would relieve pressure (dequeue) itself needs the exhausted resource. The durable disk buffer separates backlog from dispatch, and commit-after-write preserves at-least-once semantics across the relay boundary — committing first converts every relay crash between commit and write into lost jobs.
+
+- Why not A: No polling/CPU mechanism explains the lockup; shared-RAM-pool exhaustion does — dequeue itself needs the exhausted resource.
+- Why not C: Rebalances were not the failure; the queue was fused RAM.
+- Why not D: The escaping gotcha was a migration hazard encountered during rollout, not the outage cause.
+- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#9-production-delta-slacks-job-queue--a-disk-bounded-buffer-in-front-of-a-dispatch-layer)
+
+</details>
+
+### Q-SD-158 · ZGateway: Batching vs Coalescing · difficulty 2 · single
+
+A shared database proxy offers both batching and coalescing. What precisely differs, and what bound does each technique require?
+
+- A) Batching shares one backend request across distinct keys (flush on timer-or-size, capped in-flight batches); coalescing shares one lookup across identical keys arriving mid-flight (requires outstanding-work caps and timeout cleanup). Neither is interchangeable with the other.
+- B) Batching and coalescing are synonyms; both are read-through caching with different names.
+- C) Batching delays the first caller indefinitely until the batch fills; coalescing waits for the cache TTL to expire.
+- D) Coalescing accumulates distinct keys per shard; batching attaches callers to an identical in-flight lookup.
+
+<details><summary>Answer</summary>
+
+**A.** Distinct keys share fixed overhead and rate-limit budget while lookups stay individual (batching); identical keys share the single in-flight result (coalescing) and stop helping the moment it finishes. Each needs its bound: batch window/in-flight cap, coalescer waiter caps with cleanup — otherwise a slow backend accumulates unbounded callers.
+
+- Why not B: Caching retains results beyond the in-flight window (with a per-key fill lock and CDC invalidation); batching/coalescing are transient.
+- Why not C: Both are bounded by timers, sizes, and waiter caps; indefinite delay is the failure mode the bounds exist to prevent.
+- Why not D: The definitions are swapped.
+- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#10-production-delta-meta-zgateway--five-techniques-in-one-database-proxy)
+
+</details>
+
 ---
 
 ## Timed Mock Exam: Written Architecture Drill (50 Questions · 75 Minutes)
