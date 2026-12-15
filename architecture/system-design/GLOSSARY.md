@@ -822,3 +822,19 @@ A standardized English ↔ Czech terminology index for distributed system design
 | **Calm Technology Principles** | **Principy klidné technologie** | Informing without demanding attention, moving between periphery and center only when needed. | Weiser & Case (1995); Case (_Calm Technology_, 2015) |
 | **Privacy-by-Design UX (Transparent Control)** | **Privacy by design v UX (transparentní kontrola)** | Making collection visible, purpose-bound and controllable in the flow, with easy revocation. | Cavoukian (2009); GDPR Art. 25 |
 | **Mental Model** | **Mentální model** | A person's internal explanation of how a system works; mismatches with the implementation cause misuse and error, and are the thing usability testing discovers. | Norman (_The Design of Everyday Things_) |
+
+---
+
+## 17. Canonical Designs V — Quick Commerce, Judging, Live Streams & Lake Point Queries
+
+| Canonical English Term | Czech Equivalent | Concise English Definition | Primary Source / Reference |
+| :-- | :-- | :-- | :-- |
+| **Quick Commerce** | **Rychlé online obchodování s doručením do hodiny** | E-commerce fulfilled from small urban micro-fulfilment centres promising delivery within about one hour, where availability is the union of physical stock across all centres within drive time of the customer. | Module 31 §1 |
+| **Micro-Fulfilment Centre (Dark Store)** | **Mikro-distribuční centrum (dark store)** | A small delivery-only warehouse with no walk-in customers, stocked for rapid picking and dispatch to nearby demand. | Module 31 §1 |
+| **Sorted-Pair Partition Key** | **Partition key seřazené dvojice** | A canonical partition key $(\min(a,b), \max(a,b))$ co-locating both directions of a bilateral relationship in one partition so mutual-action checks can run as one conditional single-partition write. | Composition label defined in Module 31 §2; single-partition atomicity per wide-column modelling in [`architecture/data-systems`](../data-systems/README.md) |
+| **Online Judge** | **Online hodnotitel (online judge)** | A service that executes untrusted user submissions against hidden tests in a hardened sandbox pool and returns a verdict, never running candidate code in the API process. | Module 31 §3 |
+| **Language-Neutral Serialized Test Case** | **Jazykově neutrální serializovaný testovací případ** | One typed, serialized test representation per problem (e.g. a tree as its level-order array) deserialized by a thin per-language harness, avoiding one test suite per language. | Composition label defined in Module 31 §3 |
+| **Velocity-Adaptive Sampling** | **Adaptivní vzorkování podle rychlosti toku** | Live-delivery regime that keeps a calibrated fraction of a stream (prioritising followed/verified authors) so delivered rate stays human-readable when velocity exceeds reading capacity. | Composition label defined in Module 31 §4 |
+| **Random Access Parquet (RAP)** | **Random Access Parquet (RAP)** | An external exact index over immutable Parquet files mapping a key to file ordinals and row numbers, turning scan-optimised lake files into point-queryable storage without copying data. | Spotify Engineering (RAP); Module 31 §6 |
+| **Simplified CRDT** | **Zjednodušený CRDT** | Figma's server-ordered variant of a CRDT — unlike centre-less CRDTs that converge by merge, per-property last-writer-wins registers without timestamps are sound because one central server defines arrival order for every edit. | Figma Engineering (_How Figma's multiplayer technology works_, 2019); Module 31 §7 |
+| **Fractional Indexing** | **Frakční indexování** | Ordering siblings by fractional positions in $(0,1)$ (insert between $0.25$ and $0.5$ yields $0.375$) so inserts never trigger renumbering of existing elements. | Figma Engineering (2019); Module 31 §7 |

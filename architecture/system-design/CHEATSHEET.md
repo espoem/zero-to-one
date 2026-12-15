@@ -456,3 +456,18 @@ A reusable one-page markdown skeleton for structuring both 60-minute Staff/Princ
 - **SLIs & Burn-Rate Alerts:** `14.4x` (1h/5m page), `6x` (6h/30m page), `1x` (3d/6h ticket)
 - **Degraded Mode:** <Feature shed / stale-while-revalidate / fail-closed boundary>
 ```
+
+## 10. Module 31 Composition Quick-Reference (Canonical Designs V)
+
+| Composition | Atomicity / Regime Invariant | Sizing Hook |
+| --- | --- | --- |
+| Quick commerce (§1) | Availability = union over drive-time centres; basket check+decrement+insert in one leader transaction | Reads ≈ orders × pages / conversion ≈ 20k qps at 10M orders/day |
+| Swipe-match (§2) | Sorted-pair key $(\min,\max)$ makes reciprocal check single-partition atomic | ~2B swipes/day at 20M DAU × 100 swipes (state assumption; sources vary 100–200) |
+| Online judge (§3) | Untrusted code only in capped, network-less container pools; async verdict by polling | 10k submissions × 100 tests × 100 ms ≈ 1,667 cores per 60 s wave |
+| Live comments (§4) | Push (co-located SSE) → velocity-adaptive sampling → CDN snapshot pull, with hysteresis | Mega-stream: 5,000 comments/s ⇒ keep ~1–2%, snapshot every ~1 s |
+| Hand-built post search (§5) | Dual recency/like orderings; power-of-two like milestones + bucket-complete re-rank | ~100k likes/s ⇒ $O(\log_2 \text{likes})$ index writes per post |
+| Lake point queries (§6) | Prune (bucket + Bloom) then resolve (external exact index); pages break at key change | 90 days × 1,000 files/day: 90,000 → 90 → ~12 → exact rows |
+| Simplified CRDT (§7) | Arrival order at one server = LWW without timestamps; server rejects parent cycles | Fractional positions in $(0,1)$; one process per document |
+| Reservation pool (§8) | Bounded unit rows + `SKIP LOCKED` claim in the ledger transaction; covering PK, `READ COMMITTED`, derived expiry | Pool cap illustratively 1,000 rows/item; holds are predicates `expires_at > NOW()` |
+| Disk-buffered job queue (§9) | Backlog on retention-bounded log; commit offset only after downstream write | Leader-only ack trades small loss risk for latency; shadow double-write rollout |
+| Database proxy (§10) | Pool ≠ batch ≠ coalesce ≠ cache ≠ admission; name the bound for each | Cross-client pooling; batch flush timer-or-size; per-use-case fair queues |
