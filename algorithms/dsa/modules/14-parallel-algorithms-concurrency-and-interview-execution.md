@@ -1,6 +1,6 @@
 # Module 14 — Parallel Algorithms, Concurrency Foundations, and Interview Execution
 
-This concluding module bridges theoretical algorithm design with multicore execution and high-stakes technical interview execution. We formally analyze parallel computation using the **Work-Span Model** and **Brent's Theorem**, examine lock-free concurrent structures (Treiber Stack, Michael-Scott Queue, CAS mechanics, ABA avoidance), establish the **UMPIRE** problem-solving framework, and provide the complete TypeScript $\leftrightarrow$ Python interview translation matrix.
+This concluding module bridges theoretical algorithm design with multicore execution and high-stakes technical interview execution. We formally analyze parallel computation using the **Work-Span Model** and **Brent's Theorem**, examine blocking and lock-free concurrency primitives (mutexes, counting semaphores, lost-update races, Coffman deadlock conditions, CAS, Treiber Stack, ABA avoidance), establish the **UMPIRE** problem-solving framework, and provide the complete TypeScript $\leftrightarrow$ Python interview translation matrix.
 
 ---
 
@@ -127,6 +127,35 @@ The **ABA Problem** occurs when a thread reads value $A$ at memory address $M$, 
 
 _Three-panel lock-free concurrency trace: Treiber Stack hardware CAS spin loop (left), the ABA corruption race between Thread 1 and Thread 2 (center), and double-width Tagged Version Pointers `(ptr, tag + 1)` via `CMPXCHG16B` rejecting stale versions (right)._
 
+### 4. Mutual Exclusion, Semaphores, and Shared-State Races
+
+Blocking synchronization is the other half of shared-memory concurrency: instead of retrying a CAS until it succeeds, a thread sleeps in a kernel or runtime wait queue until another thread releases a permit. The primitives below are language-neutral and are realised by `std::mutex`/`std::counting_semaphore` in C++, `threading.Lock` plus `threading.Semaphore` (unbounded signalling) or `threading.BoundedSemaphore` (capped pool) in Python, and `sync.Mutex` plus buffered channels in Go.
+
+**Race condition and lost update.** A data race exists when two threads access the same memory location, at least one access is a write, and there is no synchronisation between them. The canonical failure is the non-atomic read-modify-write `counter = counter + 1`, which compiles into three steps:
+
+```text
+load  r, [counter]        # T1 and T2 both read 5
+add   r, r, 1             # both compute 6
+store [counter], r        # both write 6; one increment is lost
+```
+
+A valid interleaving `load(T1), load(T2), add(T1), add(T2), store(T1), store(T2)` leaves `counter = 6`, not `7`. Mutual exclusion prevents this only if every access to the shared invariant uses the same lock; locking a getter but not a setter, or using a per-object lock that disagrees with a global invariant, still races.
+
+**Mutex versus semaphore.** A **mutex** is a binary lock with ownership: only the thread that acquired it may release it, so it protects a critical section. A **semaphore** is a non-negative counter with two atomic operations (Dijkstra's `P`/`wait` decrements when positive, otherwise blocks; `V`/`signal` increments and wakes a waiter). A **binary semaphore** has the same 0/1 state as a mutex but has no ownership and is therefore suited to signalling between threads: initialised to 0 with a cap of 1, a signal issued before the matching wait is retained as one permit credit. A **counting semaphore** initialised to $N$ with the same cap $N$ admits at most $N$ concurrent holders of a resource pool (connections, permits, worker slots); implementations differ on what happens when `V` is issued at the cap: Python `BoundedSemaphore` raises `ValueError`, C++ `counting_semaphore::release` has a precondition that the update not exceed `max()` minus the current counter (violating it is undefined behaviour, so the caller must enforce matched release), and Python `threading.Semaphore` silently increments an unbounded counter. Pool gating must therefore use a bounded primitive or enforce matched release by construction.
+
+| Primitive | State | Ownership | Primary use | Failure if misused |
+| :-- | :-- | :-- | :-- | :-- |
+| **Mutex** | `FREE` / `HELD` (1 permit) | Owner releases only | Protect a critical section / invariant | Recursive re-entry deadlocks a non-recursive mutex |
+| **Binary semaphore** | 0 or 1 permits | None | Signal an event between threads | Unmatched/extra signals over-post the bound and break mutual exclusion; no owner detects misuse. A pre-wait signal is retained as a permit credit, not lost (lost wakeups are a condition-variable pitfall). |
+| **Counting semaphore** | $N$ permits, $N \ge 0$ | None | Bound a pool of $N$ equivalent resources | Over-posting breaks the bound; missing `V` leaks capacity |
+| **Condition variable** | Wait queue + mutex | Caller holds mutex | Wait for a predicate to become true | Spurious wakeups require a `while (!predicate)` loop |
+
+**Invariants and proof obligations.** Let $P_0$ be the initial permits, $M \ge P_0$ the maximum permits, and $W(t)$ and $S(t)$ the number of completed `wait` and `signal` operations up to time $t$. Then $\text{permits}(t) = P_0 - W(t) + S(t)$, and a `wait` blocks while permits is $0$, so $\text{permits}(t) \ge 0$ holds by construction. The upper bound $\text{permits}(t) \le M$ at every quiescent point holds iff $S(t) \le W(t) + (M - P_0)$ for every $t$: for a bounded pool initialised to $N$ with $P_0 = M = N$, this reduces to $S(t) \le W(t)$, every signal must match a completed wait; for a binary signalling semaphore with $P_0 = 0$ and $M = 1$, one signal issued before any wait is retained as a credit ($S - W \le 1$) rather than lost. A second unmatched signal would over-post the bound unless the implementation rejects it; for example, an unbounded `V` on a binary semaphore initialised to 1 admits a second holder ($1 \to 0 \to 1 \to 0$) while the first still holds the critical section. For a mutex, the critical-section occupancy $c(t) \in \{0,1\}$ and an acquire succeeds only from `FREE`; therefore $c(t) \le 1$ under any interleaving. Semaphores therefore provide **safety** only under the matching discipline (bounded release, every holder signals exactly once); they do not automatically provide **fairness**: a barging thread can repeatedly reacquire before a blocked waiter is scheduled unless the runtime provides FIFO handoff.
+
+**Deadlock and Coffman's conditions.** A set of threads is deadlocked when each is waiting for an event that only another blocked thread can cause. Coffman et al. (1971) proved that deadlock requires all four conditions simultaneously: **mutual exclusion**, **hold and wait**, **no preemption**, and **circular wait**. For single-instance resources, build the wait-for graph with an edge $T_i \to T_j$ when $T_i$ waits for a resource held by $T_j$; a directed cycle is necessary and sufficient for deadlock. Deadlock prevention removes one condition (for example global lock ordering removes circular wait, `tryLock` with backoff removes hold-and-wait); detection runs cycle detection periodically and aborts a victim; avoidance (Banker's algorithm) admits a request only if a safe sequence remains. Bounded concurrency in system-design worker queues and admission control is the application-level counterpart of a counting semaphore; distributed leases and fencing tokens are covered by [`architecture/distributed-systems`](../../../architecture/distributed-systems/README.md), and queue-level backpressure by [`system-design` Module 07](../../../architecture/system-design/modules/07-asynchrony-queues-streams-and-workflows.md#5-backpressure-bounded-queues-and-poison-messages) and [`Module 08`](../../../architecture/system-design/modules/08-rate-limiting-load-shedding-and-resilience.md#45-admission-control-and-adaptive-concurrency-limits).
+
+The interleaving, semaphore permit-conservation and signalling-credit behaviour, wait-for-cycle detection, and exhaustive two-thread lock-acquisition deadlock search (including non-recursive self-deadlock) are proved deterministically in [`examples/14-concurrency-and-interview.test.ts`](../examples/14-concurrency-and-interview.test.ts). The test model uses a try-lock mutex and bounded semaphore; blocking queues, recursive re-entry, and FIFO fairness remain prose-level claims rather than modelled behaviours.
+
 ---
 
 ## 3. The UMPIRE Interview Problem-Solving Framework
@@ -239,4 +268,9 @@ In JavaScript, standard arrays are backed by contiguous memory vectors. `array.s
 <details><summary>5. When should you use a Python tuple vs a JavaScript string when storing coordinates in a Set or Map?</summary>
 
 In Python, tuples `(r, c)` are immutable and natively hashable by value, allowing direct usage in `set()` or `dict()`. In JavaScript, objects and arrays are compared strictly by reference identity (`[1, 2] !== [1, 2]`), so `set.has([1, 2])` is always `false`. In JavaScript, coordinates must either be encoded as strings (`` `${r},${c}` ``) or packed into a single numeric index (`r * numCols + c`), which avoids string allocation overhead.
+</details>
+
+<details><summary>6. What is the difference between a mutex and a counting semaphore, and how do the Coffman conditions explain deadlock?</summary>
+
+A **mutex** is a binary lock with ownership: only the acquiring thread may release it, and it protects a critical section so at most one thread enters at a time. A **counting semaphore** holds $0 \\le \\text{permits} \\le N$ without ownership and admits up to $N$ concurrent holders of a resource pool; a binary semaphore has the same state space as a mutex but is normally used for signalling. Deadlock requires all four Coffman conditions—mutual exclusion, hold-and-wait, no preemption, and circular wait—so breaking any one (for example, acquiring locks in a global order to remove circular wait, or using `tryLock`/timeout to remove hold-and-wait) prevents it. For single-instance resources, a cycle in the wait-for graph is necessary and sufficient for deadlock.
 </details>

@@ -21,6 +21,21 @@ $$\nabla_{W^{(l)}}\mathcal{L} = \boldsymbol{\delta}^{(l)} \left(\mathbf{h}^{(l-1
 
 Memory cost scales linearly with depth and batch size because pre-activation tensors $\mathbf{z}^{(l)}$ must remain live until the backward sweep consumes them—motivating **activation checkpointing** (trading recompute FLOPs for VRAM).
 
+### 1.3 Optimizers and Learning-Rate Dynamics
+
+Backpropagation computes gradients; **optimizers** decide how to turn them into parameter updates. Let $g_t = \nabla_\theta \mathcal{L}(\theta_{t-1}; \mathcal{B}_t)$ be the gradient on mini-batch $\mathcal{B}_t$ of size $B$. The mini-batch gradient is an unbiased estimator of the full gradient with variance scaling as $\sigma^2 / B$, so increasing $B$ reduces gradient noise while raising per-step compute; full-batch GD is the $B = N$ limit and SGD is $B=1$. Standard SGD updates $\theta_t = \theta_{t-1} - \eta g_t$. On the scalar quadratic $L(\theta) = \tfrac{1}{2} a \theta^2$, the iteration is $\theta_t = (1 - \eta a)^t \theta_0$ and converges **iff** $|1-\eta a| < 1$, i.e. $0 < \eta < 2/a$ (for a general $L$-smooth objective the local stability window is $\eta < 2/L$); too-large $\eta$ diverges or oscillates, too-small $\eta$ crawls.
+
+| Method | Update rule (per parameter, elementwise) | Key idea / failure mode |
+| :-- | :-- | :-- |
+| **Momentum** | $m_t = \beta m_{t-1} + g_t$, $\theta_t = \theta_{t-1} - \eta m_t$ | Smooths noisy gradients; $\beta \in [0,1)$ (often `0.9`); too high overshoots |
+| **Nesterov** | Momentum evaluated at lookahead $\theta_{t-1} - \eta \beta m_{t-1}$ | Anticipates curvature; same order of cost |
+| **AdaGrad** | $s_t = s_{t-1} + g_t^2$, $\theta_t = \theta_{t-1} - \eta g_t / (\sqrt{s_t}+\epsilon)$ | Per-parameter decay; accumulator grows forever, learning rate can collapse |
+| **RMSProp** | $s_t = \rho s_{t-1} + (1-\rho) g_t^2$, update with $\eta g_t/(\sqrt{s_t}+\epsilon)$ | Exponential moving average fixes AdaGrad's collapse; no momentum by itself |
+| **Adam** | $m_t=\beta_1 m_{t-1}+(1-\beta_1)g_t$, $v_t=\beta_2 v_{t-1}+(1-\beta_2)g_t^2$; $\hat m_t=m_t/(1-\beta_1^t)$, $\hat v_t=v_t/(1-\beta_2^t)$; $\theta_t=\theta_{t-1}-\eta \hat m_t/(\sqrt{\hat v_t}+\epsilon)$ | Bias correction for zero-initialized moments; adapts per-coordinate step sizes (Kingma & Ba, `arXiv:1412.6980`) |
+| **AdamW** | Adam step plus **decoupled** weight decay $\theta_t \leftarrow \theta_t - \eta(\hat m_t/(\sqrt{\hat v_t}+\epsilon) + \lambda\theta_{t-1})$ | Decouples L2 decay from adaptive scaling; often preferable to coupled L2 (Loshchilov & Hutter, `arXiv:1711.05101`) |
+
+Hyperparameters are not universal constants: the common defaults (`β₁ = 0.9`, `β₂ = 0.999`, `ε = 1e-8`, `lr = 1e-3` being typical starting points for Adam/AdamW) are heuristics that must be tuned on validation loss and checked for divergence; AdamW decoupling matters because coupled L2 interacts with the adaptive denominator.
+
 ---
 
 ## 2. Multi-Layer Perceptron (MLP)
@@ -35,6 +50,34 @@ $$f(\mathbf{x}) = W^{(L)}\mathbf{h}^{(L-1)} + \mathbf{b}^{(L)}$$
 
 - **Initialization & variance preservation**: Naive standard-normal weights collapse or explode activation variance across depth. **Xavier/Glorot** ($\mathrm{Var}(W) = \frac{2}{d_{\text{in}} + d_{\text{out}}}$) preserves variance for linear/$\tanh$ activations; **Kaiming/He** ($\mathrm{Var}(W) = \frac{2}{d_{\text{in}}}$) compensates for ReLU halving expected variance.
 - **Architectural limits**: MLPs assume fixed-length unstructured vectors and lack spatial or temporal weight sharing. Applying an MLP directly to a $224 \times 224 \times 3$ image needs $150{,}528$ weights per single first-layer neuron and fails to generalize under translations.
+
+### 2.1 The Artificial Neuron: Weighted Sum, Bias, Logistic Sigmoid, and LIF Contrast
+
+The affine-plus-nonlinearity neuron is $z = \sum_i w_i x_i + b$ followed by $y = \sigma(z)$. For the **logistic sigmoid** $\sigma(z) = 1/(1+e^{-z})$:
+
+- $\sigma(0) = \tfrac{1}{2}$, $\sigma(-z) = 1 - \sigma(z)$, and $\sigma(z) \in (0,1)$ is strictly increasing.
+- $\sigma'(z) = \sigma(z)(1-\sigma(z)) \le \tfrac{1}{4}$, with equality at $z=0$. Chaining $L$ sigmoid layers multiplies derivatives by at most $4^{-L}$ (absent compensating weight norm growth), the mechanism behind vanishing gradients in deep sigmoid stacks; modern MLPs therefore default to ReLU-family activations.
+
+| Activation | Range | Derivative | Typical use | Failure mode |
+| :-- | :-- | :-- | :-- | :-- |
+| **Sigmoid** | $(0,1)$ | $\sigma(1-\sigma)$, $\le 1/4$ | Binary output / gate (LSTM/GRU) | Vanishing gradient in deep stacks; saturates for large $\lvert z\rvert$ |
+| **Tanh** | $(-1,1)$ | $1-\tanh^2 z$, $\le 1$ | RNN hidden state | Saturates at $\pm1$; still decays over depth |
+| **ReLU** | $[0,\infty)$ | $1$ if $z>0$ else $0$ (subgradient at 0) | Default deep MLP/CNN activation | Dead units for persistently negative pre-activations |
+| **Leaky ReLU** | $(-\infty,\infty)$ | $1$ if $z>0$ else $\alpha$ ($\alpha>0$, often `0.01`) | Avoid dead ReLU units | Slight extra hyperparameter; no hard sparsity |
+| **GELU** | $(\approx -0.17,\infty)$ | $\Phi(z)+z\phi(z)$ for $z\Phi(z)$ | Transformers / modern MLPs (Hendrycks & Gimpel, `arXiv:1606.08415`) | More expensive than ReLU; approximate implementations vary |
+| **Softmax** | $(0,1)$, entries sum to 1 | Jacobian $\mathrm{diag}(p)-pp^\top$ | Multi-class output / attention weights | Couples classes; numerically shift logits before exponentiating |
+
+> [!NOTE]
+> **Biological LIF contrast (different model class).** A leaky integrate-and-fire neuron models membrane voltage as $\tau \frac{dV}{dt} = -(V - V_{\text{rest}}) + RI$; when $V$ reaches threshold $V_{\text{th}}$ it emits a spike and resets to $V_{\text{reset}}$ (often with a refractory period), rather than outputting a continuous activation value. For constant input, the inter-spike interval from reset to threshold is $\tau \ln\!\big((V_\infty - V_{\text{reset}})/(V_\infty - V_{\text{th}})\big)$ when $V_\infty = V_{\text{rest}} + RI > V_{\text{th}}$. Spiking neurons are event-driven; the sigmoid neuron is a continuous rate approximation, not a literal model of membrane voltage. Values such as $-55$ mV or $-70$ mV are textbook examples that vary by cell type and model; verify before teaching them as universal (Dayan & Abbott, _Theoretical Neuroscience_, 2001; Izhikevich, 2003).
+
+### 2.2 Regularization and Normalization Mechanics
+
+- **Dropout** (Srivastava et al., `arXiv:1207.0580`): during training, zero each activation independently with probability $p$ and scale surviving activations by $1/(1-p)$ (**inverted dropout**) so the expected activation is unchanged; at inference dropout is off and the scaling is already baked in. It approximates an ensemble of thinned subnetworks, at the cost of higher gradient variance and longer training; deterministic inference and batch-independent behaviour are why it interacts poorly with some recurrent setups.
+- **Batch Normalization** (Ioffe & Szegedy, `arXiv:1502.03167`): for each feature, normalize over the current mini-batch using batch mean/variance, then apply learnable scale $\gamma$ and shift $\beta$. It keeps running estimates for inference. **Consequence:** a sample's training-mode output depends on its batch companions (and small batches give noisy statistics); use `track_running_stats` carefully and do not mix train/eval semantics.
+- **Layer Normalization** (Ba, Kiros & Hinton, `arXiv:1607.06450`): normalize over the feature dimension of each individual sample, so a sample's output is **identical regardless of batch companions**. This per-sample independence makes LayerNorm suitable for Transformers, sequence models, and small batches; BatchNorm's batch dependence is the reason it is paired with CNNs and large batches.
+- **Early stopping**: monitor validation loss each epoch, stop after a patience window without improvement, and restore the best checkpoint; it trades a little training bias for variance reduction and avoids overfitting when no validation signal returns.
+
+Property tests in [`examples/ts/03-optimizers-activations-and-normalization.test.ts`](../examples/ts/03-optimizers-activations-and-normalization.test.ts) verify the sigmoid identities and $4^{-L}$ bound, the LIF analytic inter-spike interval, quadratic GD convergence/divergence regimes, and the LayerNorm-vs-BatchNorm batch-dependence counterexample.
 
 ---
 
@@ -65,6 +108,10 @@ $$r_L = 1 + \sum_{l=1}^{L}(k_l - 1)\prod_{i=1}^{l-1}s_i$$
 - **Verification**: Two $3\times 3$ layers at $s = 1$ yield $r_2 = 1 + 2 + 2 = 5$ using only $2 \times 9 = 18$ weights per channel pair instead of $25$ for a single $5\times 5$ kernel, while inserting an extra nonlinearity. A $3\times 3$ ($s=2$) followed by $3\times 3$ ($s=1$) yields $r_2 = 1 + 2 + 2\cdot 2 = 7$. (Tested in [`examples/ts/02-nn-and-quantization.test.ts`](../examples/ts/02-nn-and-quantization.test.ts).)
 - **Inductive biases**: **Translation equivariance** (shifting input shifts feature maps identically) and **spatial parameter sharing**; pooled/global-averaged heads yield approximate translation invariance.
 
+### 3.3 Pooling: Max, Average, and Global-Average
+
+Pooling is a **parameter-free** local downsampling operator. For a window of size $k \times k$ and stride $s$, output extent is $\lfloor (H - k)/s \rfloor + 1$: **max pooling** keeps the strongest activation in each window (useful for detecting a feature's presence and tolerating small translations), while **average pooling** smooths activations; **global average pooling** collapses each channel to one value, replacing large fully connected heads with a translation-tolerant, parameter-light summary. Pooling gains approximate local invariance at the cost of spatial localization and can discard weak spatial signal; it is not a replacement for learned strided convolution and should be paired with residual/normalization choices in modern backbones.
+
 ---
 
 ## 4. Long Short-Term Memory (LSTM)
@@ -85,6 +132,16 @@ $$\mathbf{c}_t = \mathbf{f}_t \odot \mathbf{c}_{t-1} + \mathbf{i}_t \odot \tilde
 
 - **Constant-Error Carousel (CEC)**: Differentiating the cell update gives $\frac{\partial \mathbf{c}_t}{\partial \mathbf{c}_{t-1}} = \mathrm{diag}(\mathbf{f}_t)$ plus indirect gate terms. When the forget gate stays open ($\mathbf{f}_t \approx \mathbf{1}$, typically encouraged by initializing $\mathbf{b}_f = +\mathbf{1}$), gradients flow backward without shrinking through $\tanh'$ saturation or repeated matrix $U^\top$ multiplications.
 - **Sequential bottleneck**: Unlike CNNs and Transformers, step $t$ strictly depends on $(\mathbf{h}_{t-1}, \mathbf{c}_{t-1})$, forcing $\mathcal{O}(T)$ sequential latency during training and making large-scale pretraining slower than self-attention.
+
+### 4.2 Gated Recurrent Unit (GRU) Extension
+
+The **GRU** (Cho et al., `arXiv:1406.1078`) simplifies the LSTM: it exposes the hidden state directly (no separate cell state) and uses two gates plus a candidate:
+
+$$\mathbf{r}_t = \sigma(W_r\mathbf{x}_t + U_r\mathbf{h}_{t-1} + \mathbf{b}_r), \qquad \mathbf{z}_t = \sigma(W_z\mathbf{x}_t + U_z\mathbf{h}_{t-1} + \mathbf{b}_z)$$
+
+$$\tilde{\mathbf{h}}_t = \tanh\!\big(W_h\mathbf{x}_t + U_h(\mathbf{r}_t \odot \mathbf{h}_{t-1}) + \mathbf{b}_h\big), \qquad \mathbf{h}_t = (1-\mathbf{z}_t)\odot \mathbf{h}_{t-1} + \mathbf{z}_t \odot \tilde{\mathbf{h}}_t$$
+
+The reset gate $\mathbf{r}_t$ controls how much previous state enters the candidate; the update gate $\mathbf{z}_t$ interpolates old hidden state and candidate. With input dimension $d_{\text{in}}$ and hidden size $d_h$, a GRU has three affine parameter blocks (two gate matrices plus candidate) versus four in an LSTM, reducing parameters and sequential state complexity while retaining gated long-range flow.
 
 ---
 
@@ -127,5 +184,15 @@ The CEC stabilizes the **additive cell path** against vanishing gradients, not a
 <details><summary>Answer</summary>
 
 Both achieve an identical $5 \times 5$ receptive field, but two $3 \times 3$ layers use $2 \times 9 C^2 = 18 C^2$ parameters versus $25 C^2$ ($28\%$ fewer weights and MACs) while inserting an extra nonlinear activation between layers, increasing representational expressiveness.
+
+</details>
+
+### 6. Why does a sigmoid stack vanish faster than a ReLU stack, and when is the logistic sigmoid still the right activation?
+
+<details><summary>Answer</summary>
+
+The logistic derivative is $\sigma'(z)=\sigma(z)(1-\sigma(z))\le 1/4$, so a chain of $L$ sigmoid layers multiplies gradient contributions by at most $4^{-L}$ absent compensating weight gain; this produces vanishing gradients in deep stacks. ReLU-family derivatives stay $1$ for positive pre-activations, avoiding that multiplicative decay (at the cost of dead units for persistently negative inputs). The sigmoid remains appropriate for probabilities, binary outputs, and gates (LSTM/GRU), where bounded $(0,1)$ values and explicit gating are the desired semantics.
+
+- Ref: [modules/03-neural-networks-mlp-cnn-lstm.md](03-neural-networks-mlp-cnn-lstm.md#21-the-artificial-neuron-weighted-sum-bias-logistic-sigmoid-and-lif-contrast), https://arxiv.org/abs/1606.08415
 
 </details>

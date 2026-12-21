@@ -55,7 +55,7 @@ flowchart TD
 11. [Module 11: Greedy Algorithms & Exchange Arguments](modules/11-greedy-algorithms-and-exchange-arguments.md): Greedy-choice property, formal exchange argument proof schema, Interval scheduling, Huffman coding proof, Jump Game, Gas Station, Matroid theory & Rado-Edmonds, Coin change counterexample.
 12. [Module 12: String Algorithms & Pattern Matching](modules/12-string-algorithms-and-pattern-matching.md): KMP prefix function $\pi$, Z-algorithm, Aho-Corasick multi-pattern automaton, Suffix Array & Kasai's $O(n)$ LCP, Manacher's linear $O(n)$ palindrome algorithm.
 13. [Module 13: Probabilistic Data Structures, Caches & Randomization](modules/13-probabilistic-data-structures-and-randomized-algorithms.md): Bloom filter error derivation ($p \approx (1 - e^{-kn/m})^k$), Count-Min Sketch Markov bounds, HyperLogLog harmonic mean, $O(1)$ LRU & LFU caches, Consistent Hash Ring & Jump Consistent Hash, Reservoir sampling.
-14. [Module 14: Parallel Algorithms, Concurrency & Interview Execution](modules/14-parallel-algorithms-concurrency-and-interview-execution.md): PRAM model, Work-Span analysis ($T_1 / T_\infty$), Brent's Theorem, Lock-free Treiber stack & MS-Queue, CAS mechanics & ABA avoidance, UMPIRE interview framework, TS $\leftrightarrow$ Python matrix.
+14. [Module 14: Parallel Algorithms, Concurrency & Interview Execution](modules/14-parallel-algorithms-concurrency-and-interview-execution.md): PRAM model, Work-Span analysis ($T_1 / T_\infty$), Brent's Theorem, mutex vs counting semaphore, lost-update races, Coffman deadlock conditions and wait-for cycles, Lock-free Treiber stack & MS-Queue, CAS mechanics & ABA avoidance, UMPIRE interview framework, TS $\leftrightarrow$ Python matrix.
 15. [Module 15: AI Search Problems, Informed & Adversarial Search](modules/15-ai-search-and-adversarial-search.md): CS50 AI Lecture 0 adapted — formal search-problem tuple (agent, `Actions`/`Result`, goal test, path cost), node/frontier/explored-set loop, uninformed vs informed search (greedy best-first, Manhattan distance, A* admissibility/consistency contracts), adversarial search (minimax, alpha-beta pruning, depth-limited minimax with evaluation functions), each optimality claim paired with a runnable counterexample.
 
 ### Prerequisites
@@ -107,7 +107,7 @@ cd algorithms/dsa
 # Install pinned development dependencies (fast-check property testing)
 mise exec -- npm install
 
-# Run the complete test suite (114 tests across 17 test files)
+# Run the complete test suite (125 tests across 18 test files)
 mise exec -- npm test
 
 # Run strict TypeScript type verification (zero emit)

@@ -166,3 +166,227 @@ describe('CNN Receptive Field, RoPE Invariance, and AWQ Quantization', () => {
     assert.ok(bestErr < mseRtn * 0.1, `expected AWQ MSE (${bestErr}) << RTN MSE (${mseRtn})`);
   });
 });
+
+function magnitudePrune(values: readonly number[], keepCount: number): number[] {
+  if (!Number.isInteger(keepCount) || keepCount < 0 || keepCount > values.length) {
+    throw new RangeError('keepCount must be within [0, values.length]');
+  }
+  const ranked = values
+    .map((value, index) => ({ abs: Math.abs(value), index }))
+    .sort((a, b) => (b.abs !== a.abs ? b.abs - a.abs : a.index - b.index));
+  const keep = new Set(ranked.slice(0, keepCount).map((entry) => entry.index));
+  return values.map((value, index) => (keep.has(index) ? value : 0));
+}
+
+function softmaxWithTemperature(logits: readonly number[], temperature: number): number[] {
+  if (temperature <= 0) throw new RangeError('temperature must be > 0');
+  const scaled = logits.map((logit) => logit / temperature);
+  const max = Math.max(...scaled);
+  const exps = scaled.map((value) => Math.exp(value - max));
+  const sum = exps.reduce((acc, value) => acc + value, 0);
+  return exps.map((value) => value / sum);
+}
+
+function crossEntropy(target: readonly number[], predicted: readonly number[]): number {
+  if (target.length !== predicted.length) throw new RangeError('length mismatch');
+  return -target.reduce((acc, t, i) => acc + t * Math.log(Math.max(1e-12, predicted[i] ?? 0)), 0);
+}
+
+function distillationLoss(params: {
+  studentLogits: readonly number[];
+  teacherLogits: readonly number[];
+  hardLabel: number;
+  alpha: number;
+  temperature: number;
+}): number {
+  const { studentLogits, teacherLogits, hardLabel, alpha, temperature } = params;
+  if (alpha < 0 || alpha > 1) throw new RangeError('alpha must be in [0, 1]');
+  const studentSoft = softmaxWithTemperature(studentLogits, temperature);
+  const teacherSoft = softmaxWithTemperature(teacherLogits, temperature);
+  const studentHard = softmaxWithTemperature(studentLogits, 1);
+  const hard = studentLogits.map((_, index) => (index === hardLabel ? 1 : 0));
+  const hardLoss = crossEntropy(hard, studentHard);
+  const softLoss = crossEntropy(teacherSoft, studentSoft);
+  return alpha * hardLoss + (1 - alpha) * temperature ** 2 * softLoss;
+}
+
+function shapleyValues(
+  featureCount: number,
+  value: (subset: ReadonlySet<number>) => number,
+): number[] {
+  const factorial = (n: number): number => {
+    let result = 1;
+    for (let i = 2; i <= n; i += 1) result *= i;
+    return result;
+  };
+  const phis: number[] = [];
+  for (let i = 0; i < featureCount; i += 1) {
+    let phi = 0;
+    for (let mask = 0; mask < 1 << featureCount; mask += 1) {
+      if ((mask & (1 << i)) !== 0) continue;
+      const subset = new Set<number>();
+      for (let j = 0; j < featureCount; j += 1) {
+        if ((mask & (1 << j)) !== 0) subset.add(j);
+      }
+      const withI = new Set(subset);
+      withI.add(i);
+      const size = subset.size;
+      const weight =
+        (factorial(size) * factorial(featureCount - size - 1)) / factorial(featureCount);
+      phi += weight * (value(withI) - value(subset));
+    }
+    phis.push(phi);
+  }
+  return phis;
+}
+
+function gradCam(
+  featureMap: readonly (readonly (readonly number[])[])[],
+  gradients: readonly (readonly (readonly number[])[])[],
+): number[][] {
+  const channels = featureMap.length;
+  const height = featureMap[0]?.length ?? 0;
+  const width = featureMap[0]?.[0]?.length ?? 0;
+  const heatmap = Array.from({ length: height }, () => new Array<number>(width).fill(0));
+  for (let k = 0; k < channels; k += 1) {
+    let gradSum = 0;
+    for (let i = 0; i < height; i += 1) {
+      for (let j = 0; j < width; j += 1) gradSum += gradients[k]?.[i]?.[j] ?? 0;
+    }
+    const alpha = gradSum / (height * width);
+    for (let i = 0; i < height; i += 1) {
+      const row = heatmap[i];
+      if (!row) continue;
+      for (let j = 0; j < width; j += 1) {
+        row[j] = (row[j] ?? 0) + alpha * (featureMap[k]?.[i]?.[j] ?? 0);
+      }
+    }
+  }
+  return heatmap.map((row) => row.map((value) => Math.max(0, value)));
+}
+
+describe('Pruning, distillation, SHAP, and Grad-CAM invariants', () => {
+  it('magnitude pruning zeros the smallest weights and preserves the largest', () => {
+    const weights = [0.1, -0.9, 0.4, -0.05, 0.7, 0.02];
+    const pruned = magnitudePrune(weights, 3);
+    assert.deepEqual(pruned, [0, -0.9, 0.4, 0, 0.7, 0]);
+    const nonZero = pruned.filter((weight) => weight !== 0).length;
+    assert.equal(1 - nonZero / weights.length, 0.5);
+    assert.deepEqual(magnitudePrune(weights, 0), [0, 0, 0, 0, 0, 0]);
+    assert.deepEqual(magnitudePrune(weights, weights.length), weights);
+    assert.deepEqual(magnitudePrune([0.5, -0.5, 0.5], 1), [0.5, 0, 0], 'ties break by index');
+    assert.throws(() => magnitudePrune(weights, -1), RangeError);
+  });
+
+  it('temperature-scaled distillation exposes soft targets and blends hard CE with teacher-entropy soft CE for an identical student', () => {
+    const logits = [4.0, 1.0, -1.0];
+    const t1 = softmaxWithTemperature(logits, 1);
+    const t2 = softmaxWithTemperature(logits, 2);
+    assert.ok(Math.max(...t1) - Math.min(...t1) > Math.max(...t2) - Math.min(...t2));
+    assert.ok(Math.abs(t1.reduce((a, b) => a + b, 0) - 1) < 1e-12);
+    assert.deepEqual(softmaxWithTemperature([2, 2], 3), [0.5, 0.5]);
+
+    const teacherSoft = softmaxWithTemperature(logits, 2);
+    const entropy = -teacherSoft.reduce((acc, p) => acc + p * Math.log(Math.max(1e-12, p)), 0);
+    const hardLoss = crossEntropy(
+      logits.map((_, index) => (index === 0 ? 1 : 0)),
+      softmaxWithTemperature(logits, 1),
+    );
+    const same = distillationLoss({
+      studentLogits: logits,
+      teacherLogits: logits,
+      hardLabel: 0,
+      alpha: 0.5,
+      temperature: 2,
+    });
+    // Cross-entropy(p, p) equals teacher entropy, not zero; only KL vanishes at identity.
+    assert.ok(Math.abs(same - (0.5 * hardLoss + 0.5 * 4 * entropy)) < 1e-9);
+    const pureSoft = distillationLoss({
+      studentLogits: logits,
+      teacherLogits: logits,
+      hardLabel: 0,
+      alpha: 0,
+      temperature: 2,
+    });
+    assert.ok(Math.abs(pureSoft - 4 * entropy) < 1e-9);
+    assert.throws(
+      () =>
+        distillationLoss({
+          studentLogits: logits,
+          teacherLogits: logits,
+          hardLabel: 0,
+          alpha: 1.5,
+          temperature: 1,
+        }),
+      RangeError,
+    );
+  });
+
+  it('SHAP satisfies local accuracy and gives zero attribution to a dummy feature', () => {
+    const weights = [2, 0, 5];
+    const additive = shapleyValues(3, (subset) =>
+      [...subset].reduce((acc, index) => acc + (weights[index] ?? 0), 0),
+    );
+    assert.deepEqual(additive, weights);
+
+    // Non-additive game: v(S) = (sum_{i in S} w_i)^2.
+    const value = (subset: ReadonlySet<number>): number => {
+      const sum = [...subset].reduce((acc, index) => acc + (weights[index] ?? 0), 0);
+      return sum * sum;
+    };
+    const phis = shapleyValues(3, value);
+    assert.ok(
+      Math.abs(value(new Set([0, 1, 2])) - (value(new Set()) + phis.reduce((a, b) => a + b, 0))) <
+        1e-10,
+    );
+    assert.ok(Math.abs(phis[1] ?? 1) < 1e-12, 'dummy feature has zero Shapley value');
+  });
+
+  it('Grad-CAM weights feature channels by mean gradient and applies ReLU', () => {
+    const featureMap = [
+      [
+        [1, 0],
+        [0, 0],
+      ],
+      [
+        [0, 1],
+        [1, 0],
+      ],
+    ];
+    const gradients = [
+      [
+        [1, 1],
+        [1, 1],
+      ],
+      [
+        [0, 0],
+        [0, 0],
+      ],
+    ];
+    const heatmap = gradCam(featureMap, gradients);
+    assert.deepEqual(heatmap, [
+      [1, 0],
+      [0, 0],
+    ]);
+
+    const negative = gradCam(featureMap, [
+      [
+        [-1, -1],
+        [-1, -1],
+      ],
+      [
+        [-1, -1],
+        [-1, -1],
+      ],
+    ]);
+    assert.deepEqual(negative, [
+      [0, 0],
+      [0, 0],
+    ]);
+
+    // ReLU is applied after summing channel contributions: +2 and -3 cancel to -1 -> 0,
+    // whereas per-channel ReLU would incorrectly keep 2.
+    const mixedSign = gradCam([[[2]], [[-3]]], [[[1]], [[1]]]);
+    assert.deepEqual(mixedSign, [[0]]);
+  });
+});

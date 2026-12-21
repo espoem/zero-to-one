@@ -336,6 +336,7 @@ A standardized English ↔ Czech terminology index for distributed system design
 | **Chain of Responsibility** | **Řetěz odpovědnosti** | Passing a request along handlers until one handles it. | Gamma et al. (1994) |
 | **Command Pattern** | **Vzor příkaz** | Reifying a request as an object so it can be queued, logged, retried or undone. | Gamma et al. (1994) |
 | **Observer / Pub-Sub** | **Vzor pozorovatel / Pub-Sub** | Subjects notify subscribed consumers directly or through a broker. | Gamma et al. (1994) |
+| **Singleton Pattern** | **Vzor jedináček (singleton)** | Ensuring one controlled instance with thread-safe lazy initialization; global mutable state and test-order coupling are the risks, so prefer dependency injection. | Gamma et al. (_Design Patterns_, 1994, p. 127); Module 29 §1.5 |
 | **Builder Pattern** | **Vzor stavitel (builder)** | Constructing complex objects step by step behind a fluent or staged interface. | Gamma et al. (1994) |
 | **Factory Function** | **Tovární funkce** | A function that encapsulates construction and returns a ready object, often with a smart constructor's validation. | Gamma et al. (_Factory Method_, 1994) |
 | **Repository Pattern** | **Vzor úložiště (repository)** | A collection-like abstraction over persistence that exposes domain operations instead of SQL. | Fowler (_PoEAA_, 2002) |

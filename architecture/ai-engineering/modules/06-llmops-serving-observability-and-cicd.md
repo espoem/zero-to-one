@@ -40,7 +40,20 @@ flowchart LR
 
 ## 2. Deploying LLM Applications: Gateways & Degradation Ladders
 
-Production LLM applications sit behind an **AI Gateway** that decouples application business logic from model providers:
+Production LLM applications sit behind an **AI Gateway** that decouples application business logic from model providers. The label matters because an LLM gateway is not a synonym for a classic API gateway: an API gateway routes HTTP requests, terminates TLS, authenticates callers, and enforces coarse quotas, while an LLM gateway understands prompts, tokens, model routing, provider fallbacks, semantic-cache predicates, and per-tenant inference spend. In a layered architecture the API gateway may forward authenticated requests to the LLM gateway, and the LLM gateway owns model-specific policy ([`system-design` M25 §4](../../system-design/modules/25-reliable-ai-systems.md) owns guarded semantic-cache predicates, atomic `RPM + TPM + USD` admission, and multi-provider circuit breakers).
+
+| Capability | API Gateway | LLM Gateway |
+| :-- | :-- | :-- |
+| Primary unit | HTTP route, method, headers, status | Prompt, token budget, model candidate, tool/response contract |
+| Identity boundary | Authenticate caller and route to service | Preserve tenant/principal context into model routing and spend accounting |
+| Caching | Response cache keyed by route and headers | Routes to provider prefix cache; owns exact/semantic cache policy lookup (mechanisms and guarded predicates: `system-design` M25 §4.2, prefix-cache mechanics: `system-design` M14) |
+| Resilience | Retries, timeouts, circuit breakers per upstream service | Degradation ladder across model providers, snapshots, and deterministic fallbacks |
+| Cost control | Request rate per route or key | Token-rate, per-tenant USD, model-tier blend, retry/loop amplification caps |
+| Policy surface | WAF, TLS, CORS, coarse rate limits | Guardrails, PII redaction, prompt/response eval hooks, model and schema pinning |
+
+The gateway table is a **taxonomy-only** boundary: exact-cache key tuples and guarded semantic-cache accept predicates are owned by [`system-design` M25 §4.2](../../system-design/modules/25-reliable-ai-systems.md#42-exact-caching-provider-prefix-caching-and-the-semantic-cache-false-hit--poisoning-trap), provider prefix-cache mechanics by [`system-design` M14](../../system-design/modules/14-canonical-designs-transactional-and-staff.md#6-llm-serving--chatgpt-architecture-modern-2026-staff-design); the LLM gateway owns the routing/policy lookup, not a second mechanism.
+
+Model-routing arithmetic is simple but easy to misstate: if a share $s$ of requests moves from a frontier model of cost $c_f$ to a cheaper model of cost $c_c$, the blended unit cost is $c_{\text{blend}} = s c_c + (1-s)c_f$, assuming **matched token mix and per-request average cost within each slice**; router/classifier cost and retry amplification are excluded. For example, routing $70\%$ of traffic to a model priced at $0.1\times$ the frontier unit cost yields $0.7 \times 0.1 + 0.3 \times 1 = 0.37$ times the original cost, a $63\%$ reduction, assuming the cheap model meets the quality gate on the routed slice. When the hard slice also pays the cheap attempt before escalating (cascading), the expected unit cost is $c_{\text{cascade}} = s_{\text{easy}} c_c + s_{\text{hard}}(c_c + c_f)$: $0.7(0.1) + 0.3(1.1) = 0.40\times$, a $60\%$ reduction, not $63\%$. Always label relative multipliers as assumptions: quality-gated routing is proven by the eval slice, not by the diagram. See [`examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts) for the arithmetic and input-validation proofs.
 
 1. **Unified Routing & Provider Fallbacks**: Maintain a **Degradation Ladder** (`Primary Frontier Model → Secondary Region/Provider Snapshot → Mid-Tier Model → Deterministic Safe Fallback`) guarded by outcome-aware circuit breakers ([`system-design` M25](../../system-design/modules/25-reliable-ai-systems.md#43-multi-provider-bulkhead-circuit-breakers-and-degradation-ladders)).
 2. **Atomic Quota & Guarded Semantic Cache**: Enforce single-script Redis/Valkey `RPM + TPM + Tenant USD` caps and tenant/slot-guarded semantic caching before paid inference.
@@ -48,7 +61,7 @@ Production LLM applications sit behind an **AI Gateway** that decouples applicat
 
 ### 2.1 Model Routing (Cascading) & Asynchronous Batch APIs
 
-- **Model Cascading (Cost-Aware Routing)**: Route incoming queries first to a fast, low-cost model (`1B–8B` or mini tier) or lightweight complexity classifier. If calibrated confidence, schema validation, or verifier checks pass threshold $\tau$, return immediately; escalate only the hard tail (`15%–25%` of traffic) to the frontier model. Even paying both calls on escalated traffic cuts total inference spend by **`60%–80%`** while lowering median `TTFT`. See [`examples/04-finetuning-a2a-routing-and-sql.test.ts`](../examples/04-finetuning-a2a-routing-and-sql.test.ts) for a deterministic cascading cost proof.
+- **Model Cascading (Cost-Aware Routing)**: Route incoming queries first to a fast, low-cost model (`1B–8B` or mini tier) or lightweight complexity classifier. If calibrated confidence, schema validation, or verifier checks pass threshold $\tau$, return immediately; escalate only the hard tail (`15%–25%` of traffic) to the frontier model. Even paying both calls on escalated traffic cuts total inference spend by **`60%–80%`** while lowering median `TTFT`, but the savings depend on the routed slice's token mix and the false-routing rate; measure them on an eval slice rather than assuming a fixed multiplier. See [`examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts) for the blended-cost and escalation arithmetic, and [`examples/04-finetuning-a2a-routing-and-sql.test.ts`](../examples/04-finetuning-a2a-routing-and-sql.test.ts) for a deterministic cascading cost proof.
 - **Asynchronous Batch APIs**: For non-interactive workloads with `<= 24 h` completion SLAs (offline evaluation suites, corpus Contextual Retrieval preprocessing, nightly document extraction, synthetic data generation), submit JSONL jobs to provider **Batch APIs** to capture `~50%` token discounts and separate rate-limit pools that never starve live user traffic.
 
 ---
@@ -139,5 +152,15 @@ Prompt instructions, output JSON schemas, model weights, and embedding spaces in
 <details><summary>Answer</summary>
 
 Roll back automatically on increases in `guardrail_hit_rate` or Bottom-Bun schema rejections, spikes in `finish_reason: "length"` or `"refusal"`, upward drift in `steps_per_task` or `cost_per_task`, `p95 TTFT/TPOT` SLO violations, or unexpected `gen_ai.response.model` mismatches.
+
+</details>
+
+### Question 6: Why is the gateway's cached-request savings formula $0.7 \times 0.1 + 0.3 \times 1 = 0.37$ not always valid when cascading escalates hard requests to the frontier model?
+
+<details><summary>Answer</summary>
+
+The $0.37\times$ blend assumes each request pays exactly one model call, with matched token mix and per-request costs $c_c$ and $c_f$; when the hard slice first tries the cheap model and then escalates, it pays $c_c + c_f$, so the expected cost becomes $s_{\text{easy}} c_c + s_{\text{hard}}(c_c + c_f)$ — for $s_{\text{easy}} = 0.7$ and $c_c = 0.1$, $0.7(0.1) + 0.3(1.1) = 0.40\times$, not $0.37\times$. Router/classifier calls and retry amplification also add cost; validate the slice's token mix and quality gate empirically.
+
+- Ref: [modules/06-llmops-serving-observability-and-cicd.md](06-llmops-serving-observability-and-cicd.md#2-deploying-llm-applications-gateways--degradation-ladders), https://platform.openai.com/docs/guides/latency-optimization
 
 </details>

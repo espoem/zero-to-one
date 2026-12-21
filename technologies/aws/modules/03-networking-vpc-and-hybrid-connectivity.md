@@ -286,6 +286,24 @@ flowchart LR
 1. **Inbound Resolver Endpoints**: Provisions ENIs with static private IP addresses in your VPC. On-premises DNS servers configure conditional forwarding rules pointing queries for `*.aws.corp.internal` to these inbound endpoint IP addresses over Direct Connect or VPN.
 2. **Outbound Resolver Endpoints & Forwarding Rules**: Enables VPC workloads to query on-premises DNS. Architects configure Route 53 Resolver forwarding rules specifying that any query matching `corp.internal` must be forwarded by the outbound endpoint to the on-premises DNS IP addresses (`192.168.1.10`).
 
+### Route 53 Authoritative Routing Policies vs Resolver Forwarding
+
+Route 53 Resolver endpoints above forward DNS queries across a hybrid boundary. They are separate from the **authoritative routing policies** that decide which record answers a query in a public or private hosted zone:
+
+| Policy | Answer selection |
+| :-- | :-- |
+| Simple | One record set for a single resource |
+| Failover | Active-passive health-checked primary/secondary |
+| Geolocation | Closest by user location (continent/country/subdivision) |
+| Geoproximity | Traffic shift by distance between users and resources (optional bias) |
+| Latency | Region with lowest latency to the user |
+| IP-based | Route by client source IP/CIDR rules |
+| Multivalue answer | Up to eight healthy records returned at random (not a substitute for a load balancer) |
+| Weighted | Proportion of traffic by assigned weights |
+| AZ-affinity | Same Availability Zone/Zone Group/Region as the query source, with fallback |
+
+Authoritative records do not replace recursive resolution or hybrid forwarding rules; a resolver still follows delegation and forwarding. CloudFront OAC ([§9](#9-origin-access-control-oac-for-cloudfront)) relies on SigV4 signing and an S3 bucket policy condition (`aws:SourceArn`) rather than public bucket access.
+
 ---
 
 ## 8. Observability: VPC Flow Logs and Traffic Mirroring

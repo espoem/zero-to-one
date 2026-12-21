@@ -37,6 +37,8 @@ Before every model or tool invocation, the harness verifies five invariants: (1)
 3. **Observe**: Parse tool output, handle MCP `isError: true` or `resultType: "input_required"`, and truncate oversized raw payloads before re-injecting them into context (preventing quadratic prefill blowup).
 4. **Learn & Compact**: Persist durable step checkpoints, trigger progressive context compaction once token occupancy crosses `~70%–80%`, and write distilled episodic/procedural facts to long-term memory upon completion.
 
+**Agent-loop context growth:** without compaction, if each step re-sends an initial prefix $T_0$ plus a constant incremental transcript $\Delta$, total input tokens over $S$ steps are $\sum_{k=0}^{S-1}(T_0 + k\Delta) = S T_0 + \Delta S(S-1)/2$ — quadratic in $S$ (`10` steps at $T_0=\Delta=2{,}000$ consume `110,000` input tokens, not `20,000`). Compaction (step 4 above) caps or resets the effective history, so the quadratic formula describes an uncompacted loop, not a compacted one; [`examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts) checks the closed form against the per-step sum.
+
 ---
 
 ## 2. Tool Design & Memory Architecture
@@ -61,6 +63,8 @@ flowchart LR
   Ret -->|"Top-K Relevant Content (Token-Budgeted)"| Ctx["Context Window"]
   ST["Short-Term Thread Checkpointer + Compaction"] --> Ctx
   Ctx --> Gen["Generate Next Action / Response"]
+  Gen -.->|"checkpoint and tool-pair-safe compact"| ST
+  Gen -.->|"distill outcomes"| EP
 ```
 
 | Memory Tier | Persistence Scope | Contents | Retrieval & Hygiene Rule |
@@ -70,11 +74,15 @@ flowchart LR
 | **Semantic** | Cross-session (`BaseStore`) | Verified entity preferences, org facts, invariants | Must carry provenance, timestamp, and tenant isolation to block memory poisoning (`ASI06`) |
 | **Procedural** | Cross-session / Repo | Verified workflows, reusable tool-call templates | Version-controlled and tested rather than blindly self-modified in production |
 
+#### Tool-Pair Compaction Invariant
+
+Trimming or summarising history must preserve message validity. For any history containing assistant `tool_use` blocks and matching user `tool_result` blocks, a compaction transform must never emit an orphaned `tool_result` whose originating `tool_use` was dropped, must never leave a completed `tool_use` without its matching `tool_result`, and must preserve the **trailing in-flight assistant turn** that is legitimately awaiting its result (one unpaired `tool_use`, or a parallel batch from that final assistant turn, only at the tail; parallel calls in one message must all be kept together with their results). Drop or summarise complete pairs atomically, or replace both sides with a derived summary message; never apply a raw last-N-message slice. Post-compaction replay is therefore a valid complete-pair sequence, not necessarily a prefix of the original transcript. The invariant is paired with the step-budget proof in [`system-design` M25 §4.4](../../system-design/modules/25-reliable-ai-systems.md#44-bounded-agent-loops-tool-boundary-authorization-and-owasp-llm-top-102025-mapping) and verified in [`examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts), including parallel blocks, a pending tail, duplicate ids, and out-of-order results. A minimal counterexample is the slice `[tool_use(a), tool_result(a), tool_use(b), tool_result(b)]` trimmed by a raw last-1-message cut: it keeps only `tool_result(b)` and creates an orphan; a last-2-message cut keeps the complete `b` pair and is valid, while a history ending in `tool_use(b)` must keep that pending use until its result arrives. Key design consequence: measure the safe window in complete tool pairs plus the pending tail, never raw message count.
+
 ---
 
 ## 3. Model Context Protocol (MCP 2026-07-28)
 
-MCP (verified against spec **2026-07-28**, TypeScript SDK `1.32.2`, Python SDK `2.3.0`) standardizes how AI applications connect models to external tools, resources, and prompts over **stateless JSON-RPC 2.0**.
+MCP (verified against spec **2026-07-28**, TypeScript SDK `1.32.2`, official Python SDK `2.4.0`, standalone FastMCP `4.2.10`) standardizes how AI applications connect models to external tools, resources, and prompts over **stateless JSON-RPC 2.0**.
 
 ### 3.1 Host–Client–Server Isolation Topology
 
@@ -100,6 +108,73 @@ MCP (verified against spec **2026-07-28**, TypeScript SDK `1.32.2`, Python SDK `
 - **A2A (Agent2Agent) Protocol vs. MCP**: Governed under the Linux Foundation's Agentic AI Foundation, **A2A** complements MCP rather than replacing it: **MCP** connects an agent to _tools, resources, and prompts_, whereas **A2A** connects _opaque autonomous agents_ across vendor or framework boundaries. An A2A server publishes an **Agent Card** at `/.well-known/agent-card.json` declaring its identity, skills, HTTPS service endpoints (JSON-RPC / gRPC / HTTP+JSON), and auth schemes; peer agents delegate stateful async tasks (`submitted → working → input-required → completed`) without ever seeing each other's internal prompts, memory, or private tools.
 - **Dynamic Tool Search (Deferred Tool Loading)**: Injecting `50–200+` tool JSON Schemas into every system prompt consumes `10k–40k` tokens per turn and degrades tool-selection accuracy. Expose a lightweight `tool_search` meta-tool (or hybrid index over tool descriptions) that dynamically loads only the `top-K` (`5–10`) task-relevant tool schemas into context while keeping the static tool prefix stable where possible. See [`examples/04-finetuning-a2a-routing-and-sql.test.ts`](../examples/04-finetuning-a2a-routing-and-sql.test.ts) for executable proofs of A2A Agent Card validation, MCP RFC 9728 discovery parsing, and dynamic tool search.
 
+### 3.4 Code Execution with MCP (Progressive Disclosure and Filtered Results)
+
+Instead of exposing every MCP tool schema directly to the model, a harness can present each MCP tool as a typed function/file in a sandboxed code-execution environment and let the agent write code that calls those functions (the code-execution / CodeAct pattern; see Anthropic Engineering, _Code execution with MCP_, 2025-11-04). Two context bottlenecks motivate it: tool-definition overload and intermediate tool results passing through the model.
+
+- **Mechanism:** the harness generates a filesystem tree of tool wrappers; the model inspects only the wrappers it needs, calls them in code, filters/aggregates large results inside the execution environment, and returns only explicitly logged summaries to the prompt. State can persist in workspace files and reusable functions ("skills") across runs.
+- **Context boundary:** this pattern reduces token cost and composition friction; it does not reduce the sandbox's own cost, and it does not authorize actions. Executing model-generated code requires a sandbox with resource limits, egress controls, least-privilege credentials, and monitoring.
+- **Security boundary:** host-side tool allowlists, HITL approvals for writes, MCP schema hardening, and audit logging remain authoritative; the sandbox is a containment layer, not a grant of permission.
+
+Cross-link the CodeAct vocabulary in [Module 09](09-ai-engineering-vocabulary.md). The context-filtering test is in [`examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts).
+
+### 3.5 Python Realisations: Official MCP SDK, Standalone FastMCP, and Bounded Loop
+
+Version currency matters here: official Python SDK `mcp 2.4.0` renamed the high-level `FastMCP` class to **`MCPServer`** (`from mcp.server.mcpserver import MCPServer`) and supplies an in-memory `Client(server)` for offline tests (`from mcp.client import Client`). The separately maintained **FastMCP `4.2.10`** package still exposes `from fastmcp import FastMCP, Client` with the decorator surface shown in many tutorials. Both are pinned and exercised by [`examples/python/test_mcp_python_realisations.py`](../examples/python/test_mcp_python_realisations.py); the official SDK is the default for new code, while the standalone package remains useful for client-side helpers and its own application layer.
+
+Official SDK (`mcp 2.4.0`) server with an in-process client and a side-effect-free mock tool:
+
+```python
+from mcp.client import Client
+from mcp.server.mcpserver import MCPServer
+
+def host_allows_tool(tool_name: str, allowed_tools: frozenset[str]) -> bool:
+    return tool_name in allowed_tools
+
+ALLOWED_TOOLS = frozenset({"lookup_order"})
+
+server = MCPServer("orders-demo")
+
+@server.tool()
+def lookup_order(order_id: str) -> dict[str, str]:
+    """Return a mock order status without network I/O."""
+    return {"order_id": order_id, "status": "shipped"}
+
+async def demo() -> None:
+    async with Client(server) as client:
+        if not host_allows_tool("lookup_order", ALLOWED_TOOLS):
+            raise PermissionError("tool not allow-listed")
+        result = await client.call_tool("lookup_order", {"order_id": "ORD-1"})
+        assert result.structured_content == {"order_id": "ORD-1", "status": "shipped"}
+```
+
+Standalone FastMCP (`4.2.10`) uses the same function-first pattern and the same host allow-list check:
+
+```python
+from fastmcp import Client, FastMCP
+
+def host_allows_tool(tool_name: str, allowed_tools: frozenset[str]) -> bool:
+    return tool_name in allowed_tools
+
+ALLOWED_TOOLS = frozenset({"search_docs"})
+
+mcp = FastMCP("docs-demo")
+
+@mcp.tool
+def search_docs(query: str) -> str:
+    """Return a deterministic placeholder search result."""
+    return f"result:{query}"
+
+async def demo() -> None:
+    async with Client(mcp) as client:
+        if not host_allows_tool("search_docs", ALLOWED_TOOLS):
+            raise PermissionError("tool not allow-listed")
+        result = await client.call_tool("search_docs", {"query": "retries"})
+        assert result.data == "result:retries"
+```
+
+In both frameworks the server advertises tool schemas (and any annotations it chooses to publish), but the **host** owns authorization: check the tool name against an allow-list (the test file's `host_allows_tool`) before dispatch, treat `readOnlyHint`/`destructiveHint` as untrusted unless the server itself is trusted, and keep mutating tools behind explicit HITL approval. The example tools publish no annotations, so the host allow-list is the only authorization boundary in every test path: both MCP client tests check `host_allows_tool` before `call_tool`, as does the bounded loop. The loop contract (`stop_reason == "tool_use"` leads to executing at most one allow-listed tool and appending a paired `tool_result`; `stop_reason == "end_turn"` returns; every other reason fails closed; `max_steps` is a hard ceiling) is demonstrated in the same test file with a recording fake transport that asserts the exact tool-use/tool-result pairing, denial of unlisted tools, unknown-tool failure, unsupported-stop-reason failure, and step-budget exhaustion, so no live model or network call is required.
+
 ---
 
 ## 4. Orchestration Patterns, LangGraph 1.x & Multi-Agent Systems
@@ -122,7 +197,29 @@ User ─▶ Orchestrator (Router / Supervisor / Graph)
 | **Semantic Router** | Classifier dispatches to 1 of $K$ specialists | Customer support triage (billing vs. tech vs. legal) | Misrouting errors compound if no fallback path exists |
 | **Parallel Scatter–Gather** | Fan-out $N$ workers, merge results | Multi-source RAG, multi-perspective code review | Tail latency governed by slowest worker + conflict merge |
 | **Orchestrator–Worker** | Dynamic planner spawns sub-tasks at runtime | Open-ended research, multi-file code edits | Runaway fan-out if sub-agent spawning lacks depth/count caps |
+| **Evaluator–Optimizer (Bounded Reflection)** | Generator drafts; an independent critic evaluates; loop until pass or budget exhaustion | Code repair, rubric-graded writing, structured extraction with a deterministic checker | Self-approval without an independent critic; unbounded iteration without a hard stop |
 | **Multi-Agent Supervisor** | Coordinator delegates to isolated-context specialists | Large tasks whose tool outputs would overflow one context window | Inter-agent telephone-game drift & duplicated token spend |
+
+#### 4.1.1 Evaluator–Optimizer Mechanics and Failure Modes
+
+The evaluator–optimizer loop is bounded repair, not open-ended reflection:
+
+```text
+PROCEDURE EVALUATOR-OPTIMIZER(objective, draft, generate, evaluate, max_iter)
+  for iteration in 1..max_iter:                 # budget decrements every round
+    verdict ← evaluate(objective, draft)        # rubric threshold + feedback
+    if verdict.passed:
+      return ACCEPT(draft, iteration)
+    if iteration == max_iter:
+      break
+    next ← generate(objective, draft, verdict.feedback)
+    if next == draft:
+      break                                     # oscillation/no-progress guard
+    draft ← next
+  return STOP(draft, reason="budget_or_no_progress")   # escalate/abstain, do not loop
+```
+
+The critic must be **independent of the generator's blind spot**: a deterministic checker/test suite or rubric, a different model family, or a blinded rubric is a strong critic; re-prompting the same model with "critique and improve" is the weak form and does not remove correlated blind spots. Rubric thresholds must be explicit before the loop starts, and the loop shares the hard ceilings in [`system-design` M25 §4.4](../../system-design/modules/25-reliable-ai-systems.md#44-bounded-agent-loops-tool-boundary-authorization-and-owasp-llm-top-102025-mapping) (`S_max`, `C_max`, wall-clock). Failure modes: **oscillation** (fixing criterion A breaks B; detect repeated drafts or verdicts), **false reject** (an overly strict critic rejects acceptable drafts forever and burns budget), **critic injection** (untrusted generator output attempts to manipulate the critic prompt; isolate data from instructions and require structured verdicts), and **self-approval** (same-model critic with no external signal). [`examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts) proves early acceptance, hard `maxIter` enforcement, early termination when the draft stops changing, and rejection of non-positive budgets.
 
 ### 4.2 LangGraph 1.x Runtime Mechanics
 
@@ -190,5 +287,35 @@ In MCP 2026-07-28, server-supplied tool metadata and annotations are self-assert
 <details><summary>Answer</summary>
 
 Short-term checkpoint state persists per-thread execution snapshots across Pregel supersteps for crash recovery, compaction, and HITL `interrupt()`/`resume`. Long-term `BaseStore` memory persists distilled episodic, semantic, and procedural records across threads and sessions, retrieved selectively via relevance and tenant-scoped filters.
+
+</details>
+
+### Question 6: Why can a raw `messages[-N:]` truncation break an agent on the next model call, and what is the safe compaction rule?
+
+<details><summary>Answer</summary>
+
+Provider APIs require every `tool_result` to match an earlier `tool_use` with the same id (and execute complete pairs). Slicing by raw message count can keep a `tool_result` whose `tool_use` was dropped, producing an orphan and a schema rejection — for example, a last-1-message cut of `[tool_use(a), tool_result(a), tool_use(b), tool_result(b)]` keeps only `tool_result(b)`. Drop or summarise complete pairs atomically, reject duplicate/out-of-order ids, and preserve a single trailing in-flight `tool_use` until its result arrives; the safe window is measured in complete pairs plus the pending tail.
+
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](04-agent-harness-and-orchestration-engineering.md#tool-pair-compaction-invariant), https://docs.anthropic.com/en/docs/build-with-claude/tool-use
+
+</details>
+
+### Question 7: What makes an evaluator–optimizer loop safe, and how does it fail?
+
+<details><summary>Answer</summary>
+
+The loop needs an explicit pass rubric and hard iteration/cost budget, an evaluator independent of the generator's correlated blind spot (deterministic tests, a different model family, or blinded rubric — not just a same-model re-prompt), a structured verdict, and a no-progress/oscillation guard. It fails via oscillation between criteria, false rejection by an overly strict critic, critic prompt injection from untrusted draft content, or budget exhaustion without a terminal answer; on exhaustion, escalate or abstain rather than continuing to reflect.
+
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](04-agent-harness-and-orchestration-engineering.md#411-evaluatoroptimizer-mechanics-and-failure-modes), https://arxiv.org/abs/2303.11366
+
+</details>
+
+### Question 8: How does code execution with MCP reduce context cost, and which security boundary remains the host's responsibility?
+
+<details><summary>Answer</summary>
+
+The harness exposes MCP tools as typed files/functions inside a sandboxed code environment; the model inspects only the tool wrappers it needs (progressive disclosure), and calls/filters/aggregates results in code so large intermediate payloads stay out of the model context, returning only explicit summaries. Sandboxing, resource limits, egress controls, least-privilege credentials, host-side tool allowlists, HITL approvals for mutations, and MCP schema hardening remain the host's responsibility — code execution does not grant authorization.
+
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](04-agent-harness-and-orchestration-engineering.md#34-code-execution-with-mcp-progressive-disclosure-and-filtered-results), https://www.anthropic.com/engineering/code-execution-with-mcp
 
 </details>

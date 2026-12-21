@@ -137,6 +137,7 @@ Hidden layers concatenate $K$ attention heads while the output head averages the
 | **VAE** | Latent compression (SD latent space), anomaly scores | Smooth Gaussian latent manifold | 1 forward pass | Blurry high-frequency samples; KL balance |
 | **GAN** | Ultra-fast single-step synthesis / super-res | Implicit adversarial divergence | 1 forward pass | Mode collapse & unstable minimax training |
 | **Diffusion** | High-fidelity image/video/protein generation | Multi-scale iterative score denoising | $\mathcal{O}(S_{\text{steps}} \cdot \text{UNet/DiT})$ | High sampling latency (needs DDIM/distillation) |
+| **ResNet** | Deep vision backbones, residual feature extractors | Identity skip path $y=F(x)+x$ preserves a gradient highway $\partial y/\partial x = I + \partial F/\partial x$ | $\mathcal{O}(L d^2)$ plus skip additions | Degradation addressed, but depth still increases memory and latency (He et al., `arXiv:1512.03385`) |
 | **GNN (GCN/GAT)** | Fraud rings, molecules, recommender graphs | Graph permutation equivariance | $\mathcal{O}(L \lvert E\rvert d)$ | Over-smoothing & hub neighbor explosion |
 
 ---

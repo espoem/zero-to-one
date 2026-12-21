@@ -3,9 +3,13 @@ import test from 'node:test';
 import {
   ConsistentHashRing,
   hash32,
+  ColdClusterWarmup,
+  GutterCache,
   LeaseCache,
   LruCache,
   mulberry32,
+  planMcSquealPackets,
+  RemoteMarkerCache,
   simulateHotKeyShards,
   SingleFlightCache,
   WTinyLfuCache,
@@ -273,4 +277,197 @@ test('Negative test (Hot Key): single celebrity key saturates 1 shard above ceil
     microCached.maxShardOps < 20_000,
     `Expected L1 micro-cache to drop maxShardOps to background levels, got ${microCached.maxShardOps}`,
   );
+});
+
+test('NSDI 2013 Memcache: mcsqueal batches commit-log deletes by sequence and replays them idempotently', () => {
+  // Deliberately out of order: the planner must follow commit seq, not array order.
+  const commits = [
+    { seq: 3, keys: ['post:1', 'post:4', 'post:5'] },
+    { seq: 1, keys: ['post:1', 'post:2'] },
+    { seq: 2, keys: ['post:3'] },
+  ];
+  const packets = planMcSquealPackets(commits, 2);
+  assert.deepEqual(packets, [
+    ['post:1', 'post:2'],
+    ['post:3', 'post:1'],
+    ['post:4', 'post:5'],
+  ]);
+  assert.ok(packets.every((packet) => packet.length <= 2));
+  assert.deepEqual(packets.flat(), ['post:1', 'post:2', 'post:3', 'post:1', 'post:4', 'post:5']);
+  assert.throws(
+    () =>
+      planMcSquealPackets(
+        [
+          { seq: 1, keys: ['a'] },
+          { seq: 1, keys: ['b'] },
+        ],
+        2,
+      ),
+    /duplicate commit seq/,
+  );
+  assert.throws(() => planMcSquealPackets([{ seq: -1, keys: ['a'] }], 2), RangeError);
+  assert.throws(() => planMcSquealPackets(commits, 0), RangeError);
+
+  // A lost/duplicated replay is safe because delete is idempotent.
+  const cache = new Map<string, string>([
+    ['post:1', 'v1'],
+    ['post:2', 'v1'],
+    ['post:3', 'v1'],
+  ]);
+  for (const packet of [...packets, packets[0]!]) {
+    for (const key of packet) cache.delete(key);
+  }
+  assert.equal(cache.has('post:1'), false);
+  assert.equal(cache.has('post:2'), false);
+  assert.equal(cache.has('post:3'), false);
+});
+
+test('NSDI 2013 Memcache: Gutter absorbs failed server misses with bounded stale TTL', () => {
+  let nowMs = 0;
+  const gutter = new GutterCache<string>(5_000, () => nowMs);
+  gutter.setPrimary('feed:alice', 'v1');
+  gutter.failPrimary();
+
+  let dbCalls = 0;
+  const loader = (): string => {
+    dbCalls += 1;
+    return `db-v${dbCalls}`;
+  };
+  const first = gutter.get('feed:alice', loader);
+  assert.equal(first.source, 'db');
+  assert.equal(dbCalls, 1);
+  const second = gutter.get('feed:alice', loader);
+  assert.equal(second.source, 'gutter');
+  assert.equal(second.value, 'db-v1');
+  assert.equal(dbCalls, 1);
+  nowMs = 4_999;
+  assert.equal(gutter.get('feed:alice', loader).source, 'gutter');
+  nowMs = 5_000; // TTL expiry boundary: expiresAt > now, so exact expiry reloads
+  const third = gutter.get('feed:alice', loader);
+  assert.equal(third.source, 'db');
+  assert.equal(dbCalls, 2);
+  for (const invalidTtl of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(() => new GutterCache<string>(invalidTtl, () => 0), RangeError);
+  }
+});
+
+test('NSDI 2013 Memcache: Cold Cluster Warmup uses warm cluster unless delete hold-off rejects add', () => {
+  const warm = new Map<string, string>([['profile:bob', 'v-old']]);
+  const cold = new ColdClusterWarmup(warm, 2_000);
+  let dbCalls = 0;
+  const loadDb = (): string => {
+    dbCalls += 1;
+    return 'v-new';
+  };
+
+  const first = cold.read('profile:bob', 1_000, loadDb);
+  assert.equal(first.source, 'warm');
+  assert.equal(first.value, 'v-old');
+  assert.equal(dbCalls, 0);
+
+  cold.deleteInCold('profile:bob', 1_500);
+  const raced = cold.read('profile:bob', 2_000, loadDb);
+  assert.equal(raced.source, 'db');
+  assert.equal(raced.value, 'v-new');
+  assert.equal(dbCalls, 1);
+  // The raced DB read populated the cold cache from the database; warm re-admission
+  // after expiry is proven separately with a fresh cluster and exact boundary.
+  const afterRaced = cold.read('profile:bob', 3_600, loadDb);
+  assert.equal(afterRaced.source, 'cold');
+  assert.equal(afterRaced.value, 'v-new');
+  assert.equal(dbCalls, 1);
+
+  // Warm re-admission after hold-off expiry is proven on a fresh key with no interim DB read.
+  const warmFresh = new Map<string, string>([['profile:carol', 'v-warm']]);
+  const rejected = new ColdClusterWarmup(warmFresh, 2_000);
+  rejected.deleteInCold('profile:carol', 1_000);
+  assert.equal(rejected.read('profile:carol', 2_999, loadDb).source, 'db');
+  assert.equal(dbCalls, 2);
+  const accepted = new ColdClusterWarmup(warmFresh, 2_000);
+  accepted.deleteInCold('profile:carol', 1_000);
+  const warmAtBoundary = accepted.read('profile:carol', 3_000, loadDb);
+  assert.equal(warmAtBoundary.source, 'warm', 'hold-off expires exactly at delete + hold-off');
+  assert.equal(warmAtBoundary.value, 'v-warm');
+  assert.equal(dbCalls, 2);
+  for (const invalidHoldOff of [0, -1000, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(() => new ColdClusterWarmup(warm, invalidHoldOff), RangeError);
+  }
+});
+
+test('NSDI 2013 Memcache: stale replica replication keeps the remote marker and serves master', () => {
+  const cache = new RemoteMarkerCache<string>();
+  cache.replicateToReplica('user:7', 'v1', 0);
+  assert.deepEqual(cache.read('user:7'), { value: 'v1', routedToMaster: false });
+
+  const masterVersion = cache.updateInMaster('user:7', 'v2');
+  assert.equal(masterVersion, 1);
+  const afterUpdate = cache.read('user:7');
+  assert.equal(afterUpdate.routedToMaster, true);
+  assert.equal(afterUpdate.value, 'v2');
+
+  // A lagging replica still carrying v1 must not clear the marker.
+  assert.equal(cache.replicateToReplica('user:7', 'v1', 0), false);
+  const whileLagging = cache.read('user:7');
+  assert.equal(whileLagging.routedToMaster, true);
+  assert.equal(whileLagging.value, 'v2');
+
+  // A wrong value carrying the current version must be rejected and leave the marker set.
+  assert.throws(() => cache.replicateToReplica('user:7', 'v2-WRONG', masterVersion), RangeError);
+  const afterWrongValue = cache.read('user:7');
+  assert.equal(afterWrongValue.routedToMaster, true);
+  assert.equal(afterWrongValue.value, 'v2');
+
+  assert.equal(cache.replicateToReplica('user:7', 'v2', masterVersion), true);
+  const afterReplication = cache.read('user:7');
+  assert.equal(afterReplication.routedToMaster, false);
+  assert.equal(afterReplication.value, 'v2');
+
+  // An equal-version redelivery must be idempotent and cannot overwrite the caught-up value.
+  assert.equal(cache.replicateToReplica('user:7', 'v2', masterVersion), true);
+  assert.throws(() => cache.replicateToReplica('user:7', 'v2-CONFLICT', masterVersion), RangeError);
+  const afterConflict = cache.read('user:7');
+  assert.equal(afterConflict.routedToMaster, false);
+  assert.equal(afterConflict.value, 'v2');
+  assert.throws(() => cache.replicateToReplica('user:7', 'v3', 2), RangeError);
+
+  // Version 0 before any master write seeds the initial replica state.
+  const seeded = new RemoteMarkerCache<string>();
+  assert.equal(seeded.replicateToReplica('k', 'seed', 0), true);
+  assert.deepEqual(seeded.read('k'), { value: 'seed', routedToMaster: false });
+
+  // Lagging deliveries at master-recorded versions are value-checked against history.
+  const multi = new RemoteMarkerCache<string>();
+  assert.equal(multi.replicateToReplica('k', 'v1', 0), true);
+  assert.equal(multi.updateInMaster('k', 'v2'), 1);
+  assert.equal(multi.updateInMaster('k', 'v3'), 2);
+  assert.throws(() => multi.replicateToReplica('k', 'v2-WRONG', 1), RangeError);
+  assert.equal(multi.replicateToReplica('k', 'v2', 1), false);
+  assert.equal(multi.read('k').routedToMaster, true);
+  assert.equal(multi.replicateToReplica('k', 'v2', 1), false);
+  assert.throws(() => multi.replicateToReplica('k', 'v2-CONFLICT', 1), RangeError);
+  assert.equal(multi.read('k').value, 'v3');
+
+  // Structured values arrive as fresh copies, so the cache accepts a quick value comparator
+  // and a clone function that snapshots mutable objects on writes and reads.
+  type Obj = { n: number };
+  const cloneObject = (value: Obj): Obj => ({ ...value });
+  const objects = new RemoteMarkerCache<Obj>((left, right) => left.n === right.n, cloneObject);
+  const original = { n: 1 };
+  assert.equal(objects.updateInMaster('o', original), 1);
+  original.n = 99;
+  assert.equal(objects.replicateToReplica('o', { n: 1 }, 1), true);
+  const servedObject = objects.read('o');
+  assert.equal(servedObject.routedToMaster, false);
+  assert.equal(servedObject.value?.n, 1);
+  assert.equal(objects.replicateToReplica('o', { n: 1 }, 1), true);
+  assert.throws(() => objects.replicateToReplica('o', { n: 2 }, 1), RangeError);
+  if (servedObject.value !== undefined) servedObject.value.n = 5;
+  assert.equal(objects.read('o').value?.n, 1);
+
+  // With no clone function, structured values are retained by reference (documented default).
+  const retained = new RemoteMarkerCache<Obj>((left, right) => left.n === right.n);
+  const shared = { n: 1 };
+  retained.updateInMaster('r', shared);
+  shared.n = 2;
+  assert.equal(retained.read('r').value?.n, 2);
 });

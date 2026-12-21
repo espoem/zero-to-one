@@ -204,6 +204,31 @@ An organization that has never executed an emergency credential rotation drill w
 | **Intrusion Detection** | Reviewing historical logs months after breach disclosure. | **Real-Time Automated Anomaly Detection** (Impossible Travel, RTR). |
 | **Secret Rotation** | Hardcoded passwords rotated once a year with downtime. | **Zero-Downtime Key Rotation Drills** with automated dual-key support. |
 
+## 8. Defender Linux Triage Card: Command → Question → Decisive Output
+
+When a host is suspected of compromise, a defender needs a **repeatable triage sequence** rather than a bag of commands. Each command answers exactly one question; verify exact flags against the installed man pages ([`man7.org`](https://man7.org/linux/man-pages/)) and adapt paths to the distribution (Debian/Ubuntu `auth.log` vs systemd-journald-only hosts; `wtmp`/`btmp` binary formats via `last`/`lastb`). Sample outputs are illustrative; always confirm flags against the man pages on the target host.
+
+| Question | Command (representative) | Decisive output | Next action |
+| :-- | :-- | :-- | :-- |
+| What files exist, including hidden ones? | `ls -la /path` | Hidden dotfiles, odd ownership, world-writable bits | Compare against baseline; preserve metadata before changes |
+| Who tried and failed to authenticate? | `grep -E "Failed password\|Invalid user\|authentication failure" /var/log/auth.log` (or `journalctl -u ssh`) | Source IPs, usernames, burst frequency | Correlate with `last`, firewall logs, and SSO/MFA events; block/rotate credentials |
+| Are private keys over-permissive? | `stat -c '%a %U:%G %n' key.pem` / `ls -l` | Mode `600`/`400`, expected owner | `chmod 600 key.pem`; investigate unexpected readers |
+| Who owns this file? | `ls -ln path` / `stat path` | UID/GID mismatch vs service account | `chown service:service path`; check for tampering |
+| What processes are running? | `ps auxf` or `ps -eo pid,ppid,user,lstart,cmd` | Unexpected parents, interpreters from `/tmp`, high CPU | Capture `ps` + `/proc/<pid>/exe` hash before killing; isolate host |
+| What is listening on the network? | `ss -tulpn` | Unexpected `0.0.0.0`/`::` listeners and owning PIDs | Map PID → binary → package; block/stop; verify with `nft list ruleset` |
+| Is the host reachable? | `ping -c 4 <gateway-or-host>` | Loss/latency vs DNS vs routing fault | Follow [networking M14 §9](../../networking/modules/14-linux-networking-ops.md#9-the-end-to-end-network-troubleshooting-runbook) before deeper forensics |
+| What HTTP headers does a service return? | `curl -I https://host` | Security headers, server banner, status | Compare to expected config; do not rely on HEAD for body |
+| Can I log in with this key? | `ssh -i key.pem -o IdentitiesOnly=yes user@host` | Auth success/failure without leaking agent keys | Use least-privilege accounts; audit `authorized_keys` and `sshd_config` |
+| What can this account sudo? | `sudo -l` (as that user) | NOPASSWD/ALL entries, writable scripts | Remove unnecessary rights; check path hijacking of allowed commands |
+| What changed in logs recently? | `find /var/log -type f -mtime -1 -ls` | Recently modified/rotated files, new files | Correlate with deployments and intrusion timeline; copy to WORM storage |
+| What is happening live? | `tail -f /var/log/auth.log` (or `journalctl -f`) | Live repeated attempts/errors | Stop when sufficient; prefer saved evidence |
+| Who logged in recently? | `last -n 30` and `lastb -n 30` (if available) | Users, source IPs, reboot/shutdown markers | Reconcile with expected maintenance and MFA events |
+| Does this download match its hash? | `sha256sum -c SHA256SUMS` (or compute `sha256sum file` and compare out-of-band) | `OK` vs `FAILED` | Quarantine the mismatch; fetch from an authoritative source |
+| What firewall policy is active? | `nft list ruleset` (primary); `ufw status verbose` is a front-end showing the same netfilter backend on Debian/Ubuntu | Default-deny inbound, unexpected allow rules | Fix at `nftables` layer; keep out-of-band console access; audit rule changes |
+| Are there open connections? | `ss -tnp state established` | Unexpected peers/processes | Correlate with listeners and DNS; isolate if C2 suspected |
+
+**Operational invariants:** preserve evidence before mutating (copy logs, hash executables, record timestamps); check `nftables` as the source of truth rather than assuming a ufw status line alone proves the full policy; treat `grep Failed /var/log/auth.log` as a lead that requires correlation (local console failures, expired keys, and SSH brute force look different in context); and verify a command's flags on the target distribution before running it. The hermetic test in [`examples/16-defender-linux-triage.test.ts`](../examples/16-defender-linux-triage.test.ts) demonstrates failed-login extraction, hash verification, private-key permission checks, and listener triage parsing against synthetic fixtures.
+
 ---
 
 ## Interview Drill
@@ -245,4 +270,12 @@ In asymmetric token systems, the Authorization Server signs tokens with a privat
 <details><summary>5. What is the role of WORM (Write Once, Read Many) storage in enterprise security audit logging?</summary>
 
 In an advanced persistent threat (APT) compromise, an attacker who gains root access to an infrastructure server immediately attempts to cover their tracks by editing, truncating, or deleting application log files (`rm -rf /var/log/*`, modifying audit trails). WORM storage (such as AWS S3 Object Lock in Compliance Mode) enforces immutable storage policies at the physical hardware layer: once a log record is written, **no user—not even the AWS root account or a compromised administrator—can delete, overwrite, or alter the file** until the retention period (e.g. 7 years) expires. This guarantees forensic tamper evidence and legal admissibility.
+</details>
+
+<details><summary>6. How do you triage a suspected compromised Linux host without destroying forensic evidence, and why is `ufw` not the whole firewall story?</summary>
+
+Start with read-only evidence capture: `ps` and `/proc/<pid>/exe` hashes, `ss -tulpn`, `ls -la`/`stat` ownership and modes, `last`/`lastb`, `grep` on auth logs or `journalctl`, and `find /var/log -mtime -1`; copy logs to immutable storage and record timestamps before changing files. Verify downloads with `sha256sum -c` (or an out-of-band digest). `ufw` on Debian/Ubuntu is a front-end that generates `nftables`/netfilter rules; the authoritative policy is `nft list ruleset` (and iptables/nftables compatibility layers can coexist), so inspect the active ruleset rather than trusting `ufw status` alone. Quarantine or isolate rather than immediately wiping, and preserve chain of custody.
+
+- Ref: [modules/13-security-operations-and-detection.md](13-security-operations-and-detection.md#8-defender-linux-triage-card-command--question--decisive-output), Linux man-pages: https://man7.org/linux/man-pages/
+
 </details>

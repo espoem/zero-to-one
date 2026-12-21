@@ -6,27 +6,31 @@ APIs, data models, pagination semantics, idempotency contracts, storage choices,
 
 ## 1. API Paradigm Decision Matrix
 
-Choosing REST, gRPC, or GraphQL is less about fashion than about caching behavior, client diversity, schema governance, streaming needs, and failure isolation at service boundaries.
+Choosing REST, gRPC, GraphQL, or SOAP is less about fashion than about caching behavior, client diversity, schema governance, streaming needs, and failure isolation at service boundaries.
 
-| Dimension | REST (HTTP + JSON/resource semantics) | gRPC (HTTP/2 + Protobuf contracts) | GraphQL (schema + query language, often over HTTP) |
-| --- | --- | --- | --- |
-| Primary fit | Public/external APIs, cacheable resources, browser and partner ecosystems | Internal service-to-service calls, low-latency RPC, streaming, strongly typed contracts | Backend-for-frontend aggregation over heterogeneous subgraphs and client-specific views |
-| Contract style | Resource-oriented endpoints, HTTP methods/status codes, evolving JSON conventions | Explicit Protobuf service/method schemas, generated clients/stubs | Typed schema with client-selected fields, queries/mutations/subscriptions |
-| Caching | Strong alignment with HTTP caching, CDNs, ETags, conditional requests | Limited generic intermediary caching; usually application-level | Harder at HTTP layer because POST bodies and query variability reduce cache reuse |
-| Streaming | Possible via SSE/WebSockets/HTTP streaming but not native to basic REST shape | Native unary, server-streaming, client-streaming, bidirectional streaming (Protobuf binary framing over HTTP/2) | Subscriptions possible, but operationally complex and often not the simplest streaming primitive |
-| Schema evolution | Additive JSON evolution and explicit versioning policies | Protobuf compatibility rules (field numbers, additive evolution) enable disciplined change | Schema evolution flexible, but resolver and client query behavior must be governed carefully |
-| Operational risks | Over/under-fetching, endpoint sprawl, inconsistent pagination/error conventions | Tight coupling to code generation/tooling, browser/debug friction, load-balancing nuances with long-lived streams | N+1 resolver storms, expensive nested queries, query-depth/complexity DoS, authorization complexity per field |
-| Typical boundary | Edge/public/mobile/partner APIs | East-west/internal microservice mesh and latency-sensitive pipelines | BFF or product aggregation layer in front of multiple domain services |
+| Dimension | REST (HTTP + JSON/resource semantics) | gRPC (HTTP/2 + Protobuf contracts) | GraphQL (schema + query language, often over HTTP) | SOAP (XML messaging, optional WS-* stack) |
+| --- | --- | --- | --- | --- |
+| Primary fit | Public/external APIs, cacheable resources, browser and partner ecosystems | Internal service-to-service calls, low-latency RPC, streaming, strongly typed contracts | Backend-for-frontend aggregation over heterogeneous subgraphs and client-specific views | Legacy enterprise/banking boundaries with formal XML contracts and mandated WS-Security or WS-ReliableMessaging profiles |
+| Contract style | Resource-oriented endpoints, HTTP methods/status codes, evolving JSON conventions | Explicit Protobuf service/method schemas, generated clients/stubs | Typed schema with client-selected fields, queries/mutations/subscriptions | WSDL/XSD-defined XML messages and operations; optional WS-Policy profiles |
+| Caching | Strong alignment with HTTP caching, CDNs, ETags, conditional requests | Limited generic intermediary caching; usually application-level | Harder at HTTP layer because POST bodies and query variability reduce cache reuse | Application-level; generic HTTP caching rarely applies to SOAP envelopes |
+| Streaming | Possible via SSE/WebSockets/HTTP streaming but not native to basic REST shape | Native unary, server-streaming, client-streaming, bidirectional streaming (Protobuf binary framing over HTTP/2) | Subscriptions possible, but operationally complex and often not the simplest streaming primitive | Attachments and WS-* extensions exist, but streaming is not the default simple path |
+| Schema evolution | Additive JSON evolution and explicit versioning policies | Protobuf compatibility rules (field numbers, additive evolution) enable disciplined change | Schema evolution flexible, but resolver and client query behavior must be governed carefully | Contract-first XSD/WSDL versioning; strict but verbose and tooling-heavy |
+| Operational risks | Over/under-fetching, endpoint sprawl, inconsistent pagination/error conventions | Tight coupling to code generation/tooling, browser/debug friction, load-balancing nuances with long-lived streams | N+1 resolver storms, expensive nested queries, query-depth/complexity DoS, authorization complexity per field | XML parsing overhead, WS-* configuration complexity, SOAP fault handling, legacy tooling maintenance |
+| Typical boundary | Edge/public/mobile/partner APIs | East-west/internal microservice mesh and latency-sensitive pipelines | BFF or product aggregation layer in front of multiple domain services | Enterprise integrations where the contract and WS-* policy are externally mandated |
 
-**Decision guidance:** prefer REST for cacheable external resources and broad interoperability; prefer gRPC for internal APIs where strict schemas, efficient binary framing, and streaming matter (cross-link [Data Systems](../../data-systems/README.md) for serialization and schema-evolution internals); prefer GraphQL when a BFF must compose heterogeneous subgraphs and tailor responses to diverse clients. Do not expose GraphQL directly as a generic replacement for every internal boundary, and do not let a single paradigm erase domain ownership.
+**Decision guidance:** prefer REST for cacheable external resources and broad interoperability; prefer gRPC for internal APIs where strict schemas, efficient binary framing, and streaming matter (cross-link [Data Systems](../../data-systems/README.md) for serialization and schema-evolution internals); prefer GraphQL when a BFF must compose heterogeneous subgraphs and tailor responses to diverse clients; choose SOAP only when an existing partner contract or mandatory WS-* standards stack dominates the wire-format cost. Do not expose GraphQL directly as a generic replacement for every internal boundary, and do not let a single paradigm erase domain ownership.
 
-### 1.1 REST, gRPC, and GraphQL Composition Considerations
+### 1.1 REST, gRPC, GraphQL, and SOAP Composition Considerations
+
+**Fielding constraints as a checklist:** REST is an architectural style defined by client–server separation, statelessness, cacheability, a uniform interface, a layered system, and optional code-on-demand (Fielding, 2000). Most production "REST APIs" implement HTTP+JSON resource semantics with statelessness and cacheability, but not the full uniform-interface/HATEOAS discipline; state that gap explicitly in a design review rather than treating the label "REST" as a compliance claim. Method safety and idempotence are owned by HTTP semantics (RFC 9110); versioning, pagination, and idempotency-key contracts in this module compose on top of them.
 
 **REST:** leverages HTTP semantics (safe/idempotent methods, status codes, ETags, conditional requests) and composes naturally with CDNs and gateways. Clear error contracts and pagination/idempotency conventions are essential for safe retries.
 
 **gRPC:** excels at internal service-to-service communication with strict Protobuf schemas, generated stubs, efficient binary encoding, and native streaming modes. Deadlines/cancellation must propagate across calls, and compatibility discipline (stable field numbers, additive changes) is required during rollouts.
 
 **GraphQL:** centralizes client-driven selection in a BFF layer, which reduces over/under-fetching across heterogeneous subgraphs but shifts complexity into resolver execution, caching, and authorization.
+
+**SOAP:** choose it when a legacy or externally mandated WS-* contract, WSDL/XSD interface, or enterprise partner profile dominates the integration. Its envelope carries application faults inside HTTP `200` responses, so HTTP status codes are not the error contract; WS-Security/WS-ReliableMessaging profiles add policy negotiation and XML tooling cost, and generic HTTP caching rarely applies. SOAP does not imply REST's uniform-interface/HATEOAS constraints, and its serialization/wire internals belong to the data-systems/protocol owners rather than being re-taught here.
 
 ### 1.2 GraphQL Hazards: N+1 DataLoader and Query-Depth DoS
 
@@ -41,6 +45,7 @@ flowchart TD
     G -->|"Public / cacheable / broad clients"| R["REST API (HTTP semantics + CDN caching)"]
     G -->|"Internal / low-latency / streaming / strict schemas"| P["gRPC Services (Protobuf over HTTP/2)"]
     G -->|"BFF aggregation over heterogeneous subgraphs"| Q["GraphQL BFF"]
+    G -->|"Legacy or mandated WSDL/XSD + WS-* contract"| S["SOAP service (XML envelope, WS-Policy/Security profiles)"]
     Q -->|"Batch field resolution"| D["DataLoader (per-request batching + dedupe)"]
     Q -->|"Reject expensive queries"| L["Depth / complexity limits + persisted queries"]
     P --> S["Schema evolution via compatible Protobuf changes"]

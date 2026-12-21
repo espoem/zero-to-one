@@ -351,6 +351,30 @@ Cosign attaches provenance using the **in-toto v1.0 Statement Specification** wr
 }
 ```
 
+### 5.1 GitHub Actions Trigger and Mutable-Tag Abuse Cases
+
+GitLab-native pipelines are not the only supply-chain surface; GitHub Actions has distinct trigger and dependency risks that translate directly to CI security principles:
+
+- **Mutable tags for third-party Actions:** tags are mutable references. Pin third-party actions to a **full-length commit SHA** (or adopt GitHub's workflow dependency lockfile, which GitHub describes as the strongest protection), verify the SHA belongs to the action's repository and not a fork, and let Dependabot or a lockfile refresher update it. A tag-only reference can be silently repointed to malicious code. The March 2025 `tj-actions/changed-files` compromise demonstrated this: tags `v1` through `v45.0.7` were repointed on 2025-03-14/15 to a malicious commit that exposed secrets in Actions logs (CVE-2025-30066; CISA alert 2025-03-18).
+- **`pull_request_target` and `workflow_run` "pwn requests":** these privileged triggers run with the base repository's token and secrets. They are safe only while they do not check out and execute untrusted PR code; pointing `actions/checkout` at `github.event.pull_request.head.sha` (or fetching fork code/artifacts) and then running build/test scripts executes attacker-controlled code with privileged credentials. Prefer `pull_request` when secrets are not needed, or split privileged triage from unprivileged build; never execute untrusted code in a `pull_request_target` job. GitHub's docs note public repositories have a default policy blocking `pull_request_target`, but private/internal repositories need explicit hardening.
+- **Fork PRs and self-hosted runners:** ordinary `pull_request` workflows from forks receive a read-only `GITHUB_TOKEN` and no repository secrets by default, but self-hosted runners on public repositories can be persistently compromised by any PR contributor; GitHub warns they should almost never be used for public repositories, and JIT/ephemeral runners must run in a clean environment.
+- **Token permissions:** set the default `GITHUB_TOKEN` to read-only contents and elevate per job only when required; use OIDC for cloud credentials rather than long-lived keys.
+
+```text
+PROCEDURE GHA-WORKFLOW-POLICY(workflow)
+  if workflow.usesThirdPartyActionWithTagOnly():
+    return BLOCK("pin action to full-length commit SHA or lockfile")
+  if workflow.trigger in {pull_request_target, workflow_run} and workflow.checksOutUntrustedPRCode() and workflow.executesCheckedOutCode():
+    return BLOCK("pwn request: privileged trigger executes untrusted code")
+  if workflow.usesSelfHostedRunnerOnPublicRepo():
+    return REQUIRE(isolatedEphemeralRunnerWithNoSecrets)
+  if workflow.tokenPermissions() != leastPrivilege():
+    return BLOCK("set explicit least-privilege permissions")
+  return ALLOW
+```
+
+The test in [`examples/ts/06-supply-chain-security-sbom-cosign-slsa.test.ts`](../examples/ts/06-supply-chain-security-sbom-cosign-slsa.test.ts) asserts the pinning policy, the privileged-trigger pwn-request detector, and the self-hosted-runner policy; it reuses the track's static-policy style rather than contacting GitHub.
+
 ---
 
 ## 6. End-to-End GitLab CI Pipeline Implementation
@@ -530,8 +554,6 @@ The algorithm verifies whether `leaf_hash` is present at index `leaf_index` with
 | **Build Integrity** | Implicit trust in build scripts; no provenance verification. | In-toto SLSA v1.0 Level 3 non-falsifiable build provenance. |
 | **Admission Control** | Static image tag checking (`imagePullPolicy: Always`). | Validating admission webhooks (Kyverno / Sigstore Policy Controller) validating OIDC signatures. |
 | **Signature Storage** | Custom `.sig` tags cluttering OCI registry namespaces. | Standardized OCI v1.1 Referrers API linking signatures and attestations directly to manifests. |
-
----
 
 ### Cosign v2 vs v3 Architecture & SBOM Generation
 

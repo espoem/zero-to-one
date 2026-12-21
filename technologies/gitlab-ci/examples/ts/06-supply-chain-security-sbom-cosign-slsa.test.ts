@@ -256,3 +256,37 @@ test('property test: valid matching hashes across all components always verify C
     { numRuns: 20 },
   );
 });
+
+function actionRefPolicy(uses: string, trustedOwner: string): { allowed: boolean; reason: string } {
+  const match = /^([^/@]+)\/([^/@]+)(?:\/[^@]+)?@(.+)$/.exec(uses);
+  if (!match) return { allowed: false, reason: 'malformed action reference' };
+  const owner = match[1]!;
+  const ref = match[3]!;
+  if (owner === trustedOwner) return { allowed: true, reason: 'trusted owner' };
+  if (/^[0-9a-f]{40}$/.test(ref)) return { allowed: true, reason: 'full commit SHA' };
+  return { allowed: false, reason: 'mutable tag on third-party action' };
+}
+
+function privilegedTriggerPolicy(
+  trigger: string,
+  checksOutUntrusted: boolean,
+  executesCode: boolean,
+): boolean {
+  const privileged = trigger === 'pull_request_target' || trigger === 'workflow_run';
+  return !(privileged && checksOutUntrusted && executesCode);
+}
+
+test('GitHub Actions policy: third-party actions require full-SHA pins unless owner trusted', () => {
+  const sha = '0123456789abcdef0123456789abcdef01234567';
+  assert.equal(actionRefPolicy(`evil/action@${sha}`, 'actions').allowed, true);
+  assert.equal(actionRefPolicy('evil/action@v1', 'actions').allowed, false);
+  assert.equal(actionRefPolicy('actions/checkout@v6', 'actions').allowed, true);
+  assert.equal(actionRefPolicy('actions/checkout@v6', 'other').allowed, false);
+});
+
+test('GitHub Actions policy: pull_request_target pwn request is blocked, fork-safe workflow allowed', () => {
+  assert.equal(privilegedTriggerPolicy('pull_request_target', true, true), false);
+  assert.equal(privilegedTriggerPolicy('pull_request_target', false, true), true);
+  assert.equal(privilegedTriggerPolicy('workflow_run', true, true), false);
+  assert.equal(privilegedTriggerPolicy('pull_request', true, true), true);
+});

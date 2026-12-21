@@ -70,6 +70,10 @@ Given items with weights $w[i]$ and values $v[i]$, maximize total value in capac
   ```
   Iterating forward allows newly updated states at $w$ to be reused at $w + w[i]$, supporting unbounded repetition.
 
+### 2. Tree DP (Subtree DP and Rerooting)
+
+Tree DP applies the DAG formulation to a rooted tree: each node's state depends only on its children, so a **postorder** evaluation gives a topological order. For maximum-weight independent set (no adjacent selected), maintain `take[u] = w[u] + Σ skip[v]` and `skip[u] = Σ max(take[v], skip[v])` over children $v$. **Invariant:** after processing $u$, `take[u]` is the optimum in $u$'s subtree when $u$ is selected and `skip[u]` when $u$ is not; the recurrence considers all valid child states and excludes the invalid both-selected combination. Time is $O(n)$ (two states per node), space $O(h)$ recursion or $O(n)$ iterative. Rerooting (tree diameter, sum of distances) computes one direction then re-derives answers for every root using a second pass; see [`examples/05b-sweep-line-lca-and-tree-dp.test.ts`](../examples/05b-sweep-line-lca-and-tree-dp.test.ts).
+
 ![Animated 1D Knapsack array sweep comparing reverse 0/1 loop against forward Unbounded loop](../assets/10-knapsack-01-vs-unbounded-animated.svg)
 
 _Side-by-side 1D DP sweep for item `(w=2, v=5)` and capacity `W=6`: sweeping right-to-left (`w = W..w[i]`) preserves previous-row state `DP[i-1]` for 0/1 Knapsack, while sweeping left-to-right (`w = w[i]..W`) reads newly updated `DP[i]` states to chain multiple copies in Unbounded Knapsack._
@@ -115,6 +119,10 @@ Minimum operations (insert, delete, replace) to transform $S_1$ into $S_2$: $$DP
 ![Animated 2D DP grids for Longest Common Subsequence and Levenshtein Edit Distance with optimal traceback paths](../assets/10-lcs-and-edit-distance-animated.svg)
 
 _Row-by-row 2D tabulation and optimal traceback for LCS (`"ACDB"` vs `"ABCD"`, diagonal `+1` match yielding `"ACD"` of length `3`) and Levenshtein Edit Distance (`"HORSE"` to `"ROS"`, combining delete, insert, and replace transitions for minimum cost `3`)._
+
+### Word Break: Prefix DP and Trie-Accelerated Transitions
+
+Word Break asks whether a string $s[0 \dots n-1]$ can be segmented into dictionary words. Define `dp[i]` = "prefix $s[0 \dots i-1]$ is segmentable" with base `dp[0] = true`; then `dp[i] = ∨_{0 ≤ j < i} (dp[j] ∧ s[j : i] ∈ dictionary)`. **Invariant:** after computing `dp[i]`, it is true iff there is a valid segmentation ending exactly at index $i$; the recurrence enumerates every possible final word boundary and requires a valid prefix. Naive substring hashing is $O(n^2)$ transitions (up to word-length factor for slicing); walking a **trie** ([Module 06 §5](06-trees-heaps-and-priority-queues.md#5-tries-prefix-trees)) from each reachable boundary enumerates only matching prefixes in $O(n \cdot L_{\max})$ worst-case character steps instead of testing all $j$, without changing the DP invariant.
 
 ---
 

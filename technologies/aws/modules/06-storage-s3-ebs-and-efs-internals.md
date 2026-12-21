@@ -386,7 +386,51 @@ flowchart TD
 
 ---
 
-## 10. Then vs Now: Evolution of AWS Storage Architecture
+## 10. S3 Operational Surface: Static Hosting, Event Notifications, Observability, and Encryption Selection
+
+S3's storage-class and consistency mechanics are not enough to operate a bucket: production buckets compose **website hosting**, **event-driven consumers**, **three distinct observability lanes**, and an explicit **server-side encryption choice**. These settings act on the data plane from the control plane and each has a precise boundary.
+
+### 10.1 Static Website Hosting vs CloudFront + OAC
+
+S3 can serve a static website directly from a website endpoint with index and error documents, but that endpoint is HTTP-only and requires public read access to the objects. The production pattern is **CloudFront in front of S3 with Origin Access Control (OAC)** and Block Public Access enabled on the bucket, so the origin is reachable only through the distribution's SigV4-signed requests ([`Module 03 §9`](03-networking-vpc-and-hybrid-connectivity.md#9-origin-access-control-oac-for-cloudfront)). AWS documents one important constraint: a bucket encrypted with **SSE-KMS** cannot serve anonymous website visitors directly, so a static site on an SSE-KMS bucket must use CloudFront with OAC (not legacy OAI, which does not support SSE-KMS). Prefer CloudFront + OAC for HTTPS, custom domains, caching, and a non-public origin.
+
+### 10.2 Event Notifications: At-Least-Once Delivery and Loop Safety
+
+Bucket notifications publish events such as `ObjectCreated:*`, `ObjectRemoved:*`, restore, lifecycle, replication, and tagging events to **SNS, SQS, Lambda, or EventBridge**; S3 documents delivery as **at least once** and typically seconds but sometimes a minute or longer. FIFO SQS queues are not supported as a direct S3 notification destination (use EventBridge for FIFO). A notification-triggered writer that writes back into the same bucket can create an **execution loop**; use a separate destination bucket or a dedicated prefix rule. Consumers must deduplicate by `(bucket, key, versionId, eventName)` rather than assuming exactly-once delivery.
+
+```mermaid
+flowchart LR
+  Put["PUT / CompleteMultipartUpload"] --> Bucket["S3 bucket (control-plane notification config)"]
+  Bucket -->|"at-least-once event"| Dest["Lambda / SQS / SNS / EventBridge"]
+  Dest --> Dedup["Consumer dedup key: bucket + key + versionId + eventName"]
+  Dedup --> Sink["Idempotent downstream write"]
+  Sink -.->|"same-bucket write risk"| Loop["Execution loop if writer targets triggering bucket/prefix"]
+```
+
+### 10.3 Three-Lane Observability: Metrics vs Server Access Logs vs CloudTrail Data Events
+
+| Lane | What it answers | Delivery/retention boundary |
+| :-- | :-- | :-- |
+| **CloudWatch metrics** (e.g., `BucketSizeBytes`, `NumberOfObjects`, `AllRequests`, 4xx/5xx) | Aggregate health and storage trend | Daily storage metrics; not per-request identity or object-level audit |
+| **S3 server access logs** | Who requested which object/key and outcome (HTTP status) | Best-effort delivery, most records within hours, may be late/lost/duplicated; destination in same account/Region (S3 bucket) or CloudWatch Logs; not a complete accounting ledger |
+| **CloudTrail data events** | Control/data-plane API audit events with principal identity | Management events by default; S3 object-level data events require explicit event selectors; separate cost/volume considerations |
+
+### 10.4 Server-Side Encryption Selection
+
+All buckets now have default encryption, with **SSE-S3** as the base default for new uploads. Four mutually exclusive server-side options exist:
+
+| Option | Key management | When to use | Constraint to remember |
+| :-- | :-- | :-- | :-- |
+| **SSE-S3** | AWS-managed keys (AES-256) | Default for most buckets | No customer KMS key policy or CloudTrail key-usage audit |
+| **SSE-KMS** | Customer or AWS-managed KMS key | Key policies, separation of duties, audit trail | Extra KMS calls (mitigate with S3 Bucket Keys); anonymous website hosting requires CloudFront + OAC |
+| **DSSE-KMS** | Two independent KMS/AES-256 layers | Multilayer compliance requirements | Higher per-request encryption cost; use only when required |
+| **SSE-C** | Customer provides the key on every request | Deliberate legacy/compatibility choice | Since April 2026 AWS disables SSE-C for new write requests on new general-purpose buckets and existing buckets with no SSE-C objects; enable explicitly via `PutBucketEncryption` after creating the bucket |
+
+Prefer SSE-S3 by default, SSE-KMS/DSSE-KMS when key policies, audit, or dual-layer compliance are required, and treat SSE-C as a deliberate legacy/compatibility choice ([`Module 10 §4`](10-security-governance-and-cryptography.md)).
+
+---
+
+## 11. Then vs Now: Evolution of AWS Storage Architecture
 
 | Dimension | Legacy Architecture (Then) | Modern Cloud Standard (Now) |
 | --- | --- | --- |

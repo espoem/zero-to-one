@@ -289,7 +289,7 @@ CALCULATE-DORA-METRICS(Deployments, Incidents, Commits, WindowStart, WindowEnd)
 26  SORT(leadTimes)
 27  medianLTFC = MEDIAN(leadTimes)
 28
-29  // 4. Mean Time to Recovery (MTTR) - Average duration to restore service after an incident
+29  // 4. Failed Deployment Recovery Time (formerly MTTR) - time to recover from a failed deployment
 30  recoveryTimes = EMPTY-LIST()
 31  // Loop invariant: recoveryTimes contains all duration intervals (RESOLVED_AT - OPENED_AT)
 32  // for valid production outages in the window.
@@ -301,16 +301,22 @@ CALCULATE-DORA-METRICS(Deployments, Incidents, Commits, WindowStart, WindowEnd)
 38  else
 39      mttr = SUM(recoveryTimes) / SIZE(recoveryTimes)
 40
-41  return { DF: deploymentFrequency, CFR: cfr, LTFC: medianLTFC, MTTR: mttr }
+41  reworkDeploys = COUNT(validDeploys, d -> d.UNPLANNED_REWORK == TRUE)
+  if SIZE(validDeploys) == 0
+      reworkRate = 0.0
+  else
+      reworkRate = reworkDeploys / SIZE(validDeploys)
+
+  return { DF: deploymentFrequency, CFR: cfr, LTFC: medianLTFC, FDRT: mttr, RWR: reworkRate }
 ```
 
 ---
 
 ## 6. DORA Metrics Deep Dive: Definitions, Mathematical Formulations, and Performance Clusters
 
-The DevOps Research and Assessment (DORA) metrics represent the empirical gold standard for software engineering efficiency and operational stability. Discovered through rigorous statistical cluster analysis over tens of thousands of global engineering organizations, these four metrics uniquely correlate with organizational velocity, market responsiveness, and system reliability.
+The DevOps Research and Assessment (DORA) metrics represent the empirical gold standard for software engineering efficiency and operational stability. Discovered through rigorous statistical cluster analysis over tens of thousands of global engineering organizations, these five metrics (DORA now defines five software delivery performance metrics: deployment frequency, change lead time, change fail rate, failed deployment recovery time, and deployment rework rate) uniquely correlate with organizational velocity, market responsiveness, and system reliability.
 
-### 6.1 The Four Core Metrics
+### 6.1 The Five Core Metrics
 
 ```mermaid
 flowchart TD
@@ -320,8 +326,9 @@ flowchart TD
     end
 
     subgraph StabilityMetrics["Stability Metrics (Quality)"]
-        MTTR["Mean Time to Restore (MTTR)"]
+        MTTR["Failed Deployment Recovery Time (ex-MTTR)"]
         CFR["Change Failure Rate (CFR)"]
+        RWR["Deployment Rework Rate (RWR)"]
     end
 
     ThroughputMetrics <-->|"Tension & Equilibrium: Speed without sacrificing Safety"| StabilityMetrics
@@ -337,9 +344,15 @@ flowchart TD
 
    $$\text{CFR} = \frac{N_{\text{failed-deploys}}}{N_{\text{total-deploys}}} \times 100\%$$
 
-4. **Mean Time to Recovery / Restore (MTTR)**: The average or median time taken to restore full service availability following an unexpected production impairment or outage:
+4. **Failed Deployment Recovery Time (formerly MTTR)**: The time taken to recover from a deployment that fails and requires immediate intervention; DORA renamed MTTR to make clear it measures failed-deployment recovery rather than all incident types:
 
-   $$\text{MTTR} = \frac{1}{M} \sum_{i=1}^M \left( t_{\text{incident-resolved}, i} - t_{\text{incident-opened}, i} \right)$$
+   $$\text{FDRT} = \frac{1}{M} \sum_{i=1}^M \left( t_{\text{incident-resolved}, i} - t_{\text{incident-opened}, i} \right)$$
+
+5. **Deployment Rework Rate (RWR)**: The ratio of production deployments that are unplanned but happen as a result of an incident in production to total production deployments (DORA's fifth software delivery performance metric, documented in DORA's _software delivery performance metrics_ guide, last updated 2026-01-05):
+
+   $$\text{RWR} = \frac{N_{\text{unplanned-remediation-deployments}}}{N_{\text{total-deployments}}} \times 100\%$$
+
+   Count only unplanned remediation deployments in the observation window and exclude staging/non-production environments; bot traffic and environment classification follow the same hygiene rules as CFR and DF. Do not invent a performance-cluster threshold for RWR: DORA's published guide defines the metric and warns against cross-team or Goodhart-gamed comparisons.
 
 ### 6.2 Industry Performance Clusters
 
@@ -349,8 +362,12 @@ Based on longitudinal research, engineering organizations cluster into four perf
 | :-- | :-- | :-- | :-- | :-- |
 | **Deployment Frequency (DF)** | Multiple deploys per day (on-demand) | Once per day to once per week | Once per week to once per month | Between once per month and once per six months |
 | **Lead Time for Changes (LTFC)** | Less than one hour (< 1h) | Between one day and one week | Between one week and one month | More than one month (> 1mo) |
-| **Mean Time to Recovery (MTTR)** | Less than one hour (< 1h) | Less than one day (< 1d) | Between one day and one week | More than one week (> 1w) |
+| **Failed Deployment Recovery Time (FDRT; formerly MTTR)** | Less than one hour (< 1h) | Less than one day (< 1d) | Between one day and one week | More than one week (> 1w) |
 | **Change Failure Rate (CFR)** | 0% – 5% | 6% – 15% | 16% – 30% | Greater than 30% (> 30%) |
+| **Deployment Rework Rate (RWR)** | — | — | — | — |
+
+> [!NOTE]
+> DORA's public guide does not publish performance-cluster thresholds for Deployment Rework Rate; track it as a per-service trend alongside the other four metrics rather than treating a missing cell as a benchmark.
 
 > [!IMPORTANT]
 > A common misconception is that throughput and stability are a zero-sum trade-off (i.e., that deploying faster causes more outages). DORA empirical research mathematically proves the opposite: **Elite performers achieve both the highest velocity and the highest stability simultaneously.** Small batch sizes reduce the cognitive blast radius of every change, making failures rare, trivial to diagnose, and rapid to roll back.
@@ -366,7 +383,17 @@ Based on longitudinal research, engineering organizations cluster into four perf
 | **Job Selection Logic** | Imperative `only / except` directives with regex matching | Declarative `rules:` and `workflow:rules:` with variable boolean expressions | `only/except` had ambiguous precedence, silent overrides, and could not dynamically evaluate pipeline-level event state. |
 | **Pipeline Structure** | Rigid synchronous stages (`build` $\to$ `test` $\to$ `deploy`) blocking all subsequent jobs | Asynchronous Directed Acyclic Graphs (`needs:`) with stage-skipping | Fast unit jobs no longer wait for slow integration jobs in the same stage; dramatically reduces total lead time. |
 | **Release Gating** | Manual Change Advisory Boards (CAB) meeting weekly | Automated Quality Gates (JUnit, Coverage $\ge$ threshold, SAST, SBOM, Cosign) | CABs create batching bottlenecks without improving stability; automated policy-as-code enforces invariant verification. |
-| **Performance Measurement** | Agile Story Points, Lines of Code, Velocity burndown charts | Empirical DORA Metrics (DF, LTFC, CFR, MTTR) via native telemetry APIs | Story points measure estimation effort, not delivered business value; DORA measures concrete system performance. |
+| **Performance Measurement** | Agile Story Points, Lines of Code, Velocity burndown charts | Empirical DORA Metrics (DF, LTFC, CFR, FDRT, RWR) via native telemetry APIs | Story points measure estimation effort, not delivered business value; DORA measures concrete system performance. |
+
+### 7.1 Jenkins: Legacy vs. Modern Practice (Comparison Only)
+
+Jenkins is compared here for migration and interview context; it is not taught as a standalone administration curriculum in this track (see [Module 09 §6](09-pipeline-performance-monorepos-and-operations.md#6-comprehensive-architectural-comparison-github-actions-vs-gitlab-cicd-vs-jenkins)). The rows below describe the shift _within_ Jenkins practice, verified against the current Jenkins User Handbook on 2026-12-20.
+
+| Dimension | Legacy Jenkins Practice | Modern Jenkins Practice | Rationale |
+| :-- | :-- | :-- | :-- |
+| **Jenkinsfile Syntax** | Scripted Groovy `node { stage { sh ... } }` as the default mental model | Declarative `pipeline { agent any stages { stage('Build') { steps { sh 'make' } } } }` with `post` conditions; Scripted remains for complex imperative logic | Declarative makes pipeline structure statically visible and easier to review; both syntaxes share steps and can be mixed only through `script` blocks or library steps. |
+| **Jenkins Credentials** | Secrets interpolated through Groovy strings (`"${TOKEN}"`), risking process-list exposure and log mangling | Credentials bound through `credentials()`/`withCredentials` and passed to `sh` with single-quoted scripts or environment expansion; masking is not a security boundary | Groovy GStrings expand before the shell sees them; single-quoted scripts keep secrets out of command arguments, and untrusted pipelines must never receive trusted credentials. |
+| **Jenkins Reuse** | Copy-pasted Jenkinsfiles and ad-hoc plugins | Shared Libraries (`vars/`, `src/`, `resources/`) in SCM with `@Library`; global trusted vs folder-level untrusted libraries | Trusted libraries can run any Jenkins/Java API and anyone who can push to their SCM gets controller-level access; prefer untrusted folder-scoped libraries unless trust is explicitly required. |
 
 ---
 
@@ -453,9 +480,9 @@ Branch by Abstraction is a technique used in Trunk-Based Development to make lar
 When a push hits `gitlab-shell` or GitLab Workhorse, the server initiates Git hooks managed by Gitaly. The `post-receive` hook notifies the GitLab Rails internal API, which enqueues an asynchronous `PipelineProcessWorker` job in Redis. Sidekiq picks up the job and invokes `Ci::CreatePipelineService`. This service fetches `.gitlab-ci.yml`, recursively resolves `include` files and components, expands references/extends, evaluates `rules:` logic, and builds an adjacency list of jobs to check for DAG cycles. Upon cycle validation, it commits the `ci_pipelines` and `ci_builds` database records in PostgreSQL. Finally, registered GitLab Runners long-polling the `/api/v4/jobs/request` endpoint match eligible jobs based on tags and concurrency limits, lease the job build token, and pull the job payload for execution.
 </details>
 
-<details><summary>7. How do Change Failure Rate (CFR) and Mean Time to Recovery (MTTR) balance Deployment Frequency (DF) in engineering health analysis?</summary>
+<details><summary>7. How do Change Failure Rate (CFR) and Failed Deployment Recovery Time (FDRT, formerly MTTR) balance Deployment Frequency (DF) in engineering health analysis?</summary>
 
-Deployment Frequency is a throughput (velocity) metric, whereas CFR and MTTR are stability (quality) metrics. If an organization optimizes solely for Deployment Frequency, developers might release broken code in rapid micro-batches, resulting in high velocity but disastrous customer availability. CFR ensures that speed does not compromise quality by tracking the proportion of releases that cause production degradation. MTTR ensures that when incidents inevitably occur, automated rollback, telemetry, and low lead times allow the team to restore service almost instantaneously. Together, they form an equilibrium demonstrating true engineering maturity.
+Deployment Frequency is a throughput (velocity) metric, whereas CFR and MTTR are stability (quality) metrics. If an organization optimizes solely for Deployment Frequency, developers might release broken code in rapid micro-batches, resulting in high velocity but disastrous customer availability. CFR ensures that speed does not compromise quality by tracking the proportion of releases that cause production degradation. FDRT ensures that when deployments fail and require immediate intervention, automated rollback, telemetry, and low lead times allow the team to restore service almost instantaneously. Together, they form an equilibrium demonstrating true engineering maturity.
 </details>
 
 ---
@@ -468,3 +495,11 @@ The claims, state machines, and mathematical formulations presented in this modu
 - **DORA Aggregation Logic**: Tests execute the exact `CALCULATE-DORA-METRICS` algorithm over synthetic datasets of commits, deploys, and incidents, validating median LTFC calculation and CFR percentage bounds against edge cases (zero deploys, unresolved incidents).
 - **Branch Divergence Conflict Simulation**: Tests verify the mathematical model of branch drift, demonstrating that merge conflict probability correlates with branch age and commit volume.
 - **DAG Acyclicity Enforcement**: Tests execute Kahn's topological sort on declarative job dependency graphs, asserting that circular dependencies are caught and rejected prior to job scheduling.
+
+<details><summary>6. What is DORA's fifth metric, deployment rework rate, and what can distort it?</summary>
+
+Deployment rework rate is the ratio of production deployments that are unplanned but triggered by a production incident to all production deployments in the window; it complements change failure rate (which measures deployments that fail/require remediation) by measuring the remediation deployments themselves. Distortions include counting staging or non-production deployments, mixing teams/services with different contexts, bot-driven deployments, and Goodhart-style gaming; track it per service over time alongside the other four metrics rather than inventing universal thresholds. The official DORA guide defines the five-metric model; the track's calculator counts `unplannedRework` production deployments and excludes non-production environments.
+
+- Ref: [modules/01-cicd-fundamentals-and-dora.md](01-cicd-fundamentals-and-dora.md#61-the-five-core-metrics), https://dora.dev/guides/dora-metrics-four-keys/
+
+</details>

@@ -367,21 +367,23 @@ gitlab-ci-local --list
 
 ---
 
-## 6. Comprehensive Architectural Comparison: GitHub Actions vs. GitLab CI/CD
+## 6. Comprehensive Architectural Comparison: GitHub Actions vs. GitLab CI/CD vs. Jenkins
 
-| Architectural Dimension | GitLab CI/CD (19.5 Architecture) | GitHub Actions (Current Enterprise) |
-| :-- | :-- | :-- |
-| **Pipeline Configuration** | Single declarative `.gitlab-ci.yml` in root (supports includes/components). | Directory of workflow files under `.github/workflows/*.yml`. |
-| **Execution Hierarchy** | Pipelines $\to$ Stages $\to$ Jobs $\to$ Scripts. | Workflows $\to$ Jobs $\to$ Steps $\to$ Actions/Scripts. |
-| **DAG Modeling** | Native `needs: [job_name]` keyword across arbitrary stages; artifacts control. | `needs: [job_id]` defines dependencies; steps run sequentially within a VM. |
-| **Pipeline Reuse** | CI/CD Components with `spec:inputs`, CI/CD Catalog, `include:`, `extends`. | Reusable Workflows (`workflow_call`), Composite Actions, Marketplace. |
-| **Runner Architecture** | Single runner manager orchestrating Docker, K8s, Fleeting, or Shell executors. | Actions Runner Controller (ARC) on K8s, or cloud-hosted ephemeral VMs. |
-| **Autoscaling Engine** | Native **Fleeting** engine with scale-to-zero across AWS, GCP, Azure Spot VMs. | GitHub-hosted runner pools or self-hosted ARC autoscaling via KEDA metrics. |
-| **Monorepo Handling** | `rules:changes` with `compare_to`; Dynamic Child Pipelines (`trigger:include`). | Path filtering (`on.push.paths`), external action matrices, or complex CLI tools. |
-| **Keyless OIDC** | Native `id_tokens` with configurable audiences (`aud`) and custom claims. | OIDC `permissions: id-token: write` via actions/core token client. |
-| **Built-in Secrets** | Native Secrets Manager powered by OpenBao; Vault integration keyword. | GitHub Encrypted Secrets (repo/org/env level); external Vault action. |
-| **State Storage** | Built-in HTTP backend for Terraform / OpenTofu state locking and MR widgets. | External storage required (S3/DynamoDB, Terraform Cloud, or Azure Blob). |
-| **Pricing / Quotas** | Self-hosted runner manager is completely free/unmetered; compute paid to cloud. | Metered minute-multiplier pricing per OS (Linux: 1x, Windows: 2x, macOS: 10x). |
+Jenkins is included here only as an architectural comparison for migration and interview context; this track remains GitLab-scoped and does not teach a Jenkins administration curriculum. Jenkins facts below were checked on 2026-12-20 against the current Jenkins User Handbook (Pipeline, Using a Jenkinsfile, Shared Libraries, Pipeline Syntax) and the OIDC Provider plugin page; agent and autoscaling rows additionally rely on the Kubernetes and cloud-agent plugin documentation.
+
+| Architectural Dimension | GitLab CI/CD (19.5 Architecture) | GitHub Actions (Current Enterprise) | Jenkins (Declarative/Scripted Pipeline, current LTS) |
+| :-- | :-- | :-- | :-- |
+| **Pipeline Configuration** | Single declarative `.gitlab-ci.yml` in root (supports includes/components). | Directory of workflow files under `.github/workflows/*.yml`. | `Jenkinsfile` in SCM using Declarative (`pipeline { agent stages steps post }`) or Scripted Groovy DSL; Multibranch Pipelines per branch/PR. |
+| **Execution Hierarchy** | Pipelines $\to$ Stages $\to$ Jobs $\to$ Scripts. | Workflows $\to$ Jobs $\to$ Steps $\to$ Actions/Scripts. | Controller schedules build queue items onto agents/nodes; Pipeline $\to$ Stages $\to$ Steps (plus parallel/matrix blocks). |
+| **DAG Modeling** | Native `needs: [job_name]` keyword across arbitrary stages; artifacts control. | `needs: [job_id]` defines dependencies; steps run sequentially within a VM. | Stages run sequentially by default; `parallel`, `matrix`, and `when` provide concurrency/conditions, but there is no native `needs:` DAG keyword. |
+| **Pipeline Reuse** | CI/CD Components with `spec:inputs`, CI/CD Catalog, `include:`, `extends`. | Reusable Workflows (`workflow_call`), Composite Actions, Marketplace. | Shared Libraries in external SCM (`vars/`, `src/`, `resources/`) loaded with `@Library` or the `library` step; trusted libraries have full controller access. |
+| **Runner Architecture** | Single runner manager orchestrating Docker, K8s, Fleeting, or Shell executors. | Actions Runner Controller (ARC) on K8s, or cloud-hosted ephemeral VMs. | Controller schedules to built-in nodes or agents via SSH/Docker/Kubernetes/cloud plugins; agent fleet is managed by the operator. |
+| **Autoscaling Engine** | Native **Fleeting** engine with scale-to-zero across AWS, GCP, Azure Spot VMs. | GitHub-hosted runner pools or self-hosted ARC autoscaling via KEDA metrics. | No built-in scale-to-zero; elastic capacity comes from cloud/Kubernetes plugins (for example Kubernetes plugin dynamic agents). |
+| **Monorepo Handling** | `rules:changes` with `compare_to`; Dynamic Child Pipelines (`trigger:include`). | Path filtering (`on.push.paths`), external action matrices, or complex CLI tools. | Path/changeset conditions (`when { changeset }`) plus scripted dynamic stages; no GitLab-style cross-stage `needs` graph. |
+| **Keyless OIDC** | Native `id_tokens` with configurable audiences (`aud`) and custom claims. | OIDC `permissions: id-token: write` via actions/core token client. | OIDC Provider plugin issues ID tokens for cloud federation; configuration lives in the controller and cloud trust policy. |
+| **Built-in Secrets** | Native Secrets Manager powered by OpenBao; Vault integration keyword. | GitHub Encrypted Secrets (repo/org/env level); external Vault action. | Credentials store with `credentials()` and `withCredentials`; log masking reduces accidental exposure only, and untrusted jobs must not receive trusted credentials. |
+| **State Storage** | Built-in HTTP backend for Terraform / OpenTofu state locking and MR widgets. | External storage required (S3/DynamoDB, Terraform Cloud, or Azure Blob). | External storage required; Jenkins itself is a general automation controller, not a state backend. |
+| **Pricing / Quotas** | Self-hosted runner manager is completely free/unmetered; compute paid to cloud. | Metered minute-multiplier pricing per OS (Linux: 1x, Windows: 2x, macOS: 10x). | Open-source, self-hosted controller/agents; cost is the operator's infrastructure and maintenance (plugins, upgrades, security). |
 
 ---
 

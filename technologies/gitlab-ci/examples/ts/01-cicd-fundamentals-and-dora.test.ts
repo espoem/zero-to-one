@@ -37,6 +37,8 @@ test('DORA metrics: Elite tier engineering team achieves high frequency, short l
   assert.ok(metrics.leadTimeForChanges.value <= 24.0);
   assert.ok(metrics.changeFailureRate.value <= 15.0);
   assert.ok(metrics.failedDeploymentRecoveryTime.value <= 1.0);
+  assert.equal(metrics.deploymentReworkRate.value, 0);
+  assert.equal(metrics.deploymentReworkRate.reworkCount, 0);
 });
 
 test('DORA metrics: Low tier team exhibits batch deployments, multi-week lead times, and high failure rates', () => {
@@ -131,4 +133,48 @@ test('negative test: unmitigated production failures without resolution timestam
   const metrics = calculateDORAMetrics(deployments, 30);
   assert.equal(metrics.changeFailureRate.value, 100);
   assert.equal(metrics.failedDeploymentRecoveryTime.value, 0); // Cannot compute elapsed resolution
+});
+
+test('DORA deployment rework rate counts unplanned remediation deployments in the window', () => {
+  const now = Date.now();
+  const deployments: DeploymentRecord[] = [
+    {
+      id: 'd1',
+      commitSha: 's1',
+      commitTimestamp: now - 4 * 3600 * 1000,
+      deployedAt: now - 2 * 3600 * 1000,
+      environment: 'production',
+      status: 'success',
+    },
+    {
+      id: 'd2',
+      commitSha: 's2',
+      commitTimestamp: now - 2 * 3600 * 1000,
+      deployedAt: now - 1 * 3600 * 1000,
+      environment: 'production',
+      status: 'success',
+      unplannedRework: true,
+    },
+    {
+      id: 'd3',
+      commitSha: 's3',
+      commitTimestamp: now - 1 * 3600 * 1000,
+      deployedAt: now - 30 * 60 * 1000,
+      environment: 'production',
+      status: 'success',
+      unplannedRework: true,
+    },
+    {
+      id: 'd4',
+      commitSha: 's4',
+      commitTimestamp: now - 3 * 3600 * 1000,
+      deployedAt: now - 60 * 1000,
+      environment: 'staging',
+      status: 'success',
+      unplannedRework: true,
+    },
+  ];
+  const metrics = calculateDORAMetrics(deployments, 30);
+  assert.equal(metrics.deploymentReworkRate.reworkCount, 2);
+  assert.ok(Math.abs(metrics.deploymentReworkRate.value - 66.6666667) < 0.001);
 });

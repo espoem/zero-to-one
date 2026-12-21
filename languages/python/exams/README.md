@@ -35,6 +35,7 @@ This directory contains the certification and technical interview mapping for th
 | **12. Performance Profiling & Optimization**<br>Profiling taxonomy (deterministic tracing vs statistical sampling), `cProfile` & `pstats` metrics (`tottime` vs `cumtime`), micro-optimizations (local variable caching, string `join`, `__slots__`), SIMD vectorization & Rust native extensions (PyO3) | 6% | [Module 12](../modules/12-performance-profiling-and-optimization.md) | `test_12_performance_profiling_and_optimization.py` | ✅ Full |
 | **13. Production Python & Security Defenses**<br>Structured JSON logging, PEP 686 UTF-8 default mode, Unix signal orchestration (`SIGTERM` graceful draining), minimal multi-stage Docker builds with `uv`, security vulnerability mitigations: `pickle` RCE, `subprocess` command injection, path traversal | 6% | [Module 13](../modules/13-production-python-and-security.md) | `test_13_production_python_and_security.py` | ✅ Full |
 | **14. Then vs Now, Evolution & Capstone**<br>Evolution from Python 2.7 $\to$ 3.8 $\to$ 3.11 $\to$ 3.15, Version history matrix, Capstone Project: High-Performance Distributed Asynchronous Task Orchestrator with backpressure, structured worker pools, context propagation, and graceful shutdown | 6% | [Module 14](../modules/14-then-vs-now-version-history-and-capstone.md) | `test_14_then_vs_now_and_capstone.py` | ✅ Full |
+| **15. FastAPI, Pydantic & ASGI Service Architecture (supplemental senior-loop domain)**<br>ASGI request path, Pydantic v2 validation totality and egress projection (including direct-`Response` bypass), declaration-order routing, `Depends` lifecycle brackets and `422`/background-task ordering, event loop vs worker-thread boundary, middleware/CORS/auth wiring (Starlette `1.11.2` wildcard reflection), uploads with `python-multipart`/WebSockets, best-effort background tasks, OpenAPI contract testing, and FastAPI 0.165–0.168 / Pydantic v1 → v2 migration notes | — | [Module 15](../modules/15-fastapi-and-pydantic-services.md) | `test_15_fastapi_and_pydantic_services.py` (19 tests) | ✅ Full |
 
 ---
 
@@ -42,10 +43,10 @@ This directory contains the certification and technical interview mapping for th
 
 The question bank lives in [`interview.md`](./interview.md):
 
-- **Total Questions**: 75 comprehensive questions covering PCAP, PCPP1, and Staff-level software engineering interview topics.
+- **Total Questions**: 80 comprehensive questions covering PCAP, PCPP1, and Staff-level software engineering interview topics (including 5 FastAPI/ASGI questions).
 - **Difficulty Distribution**:
-  - Difficulty 1 (Core Foundations / Syntax / Language Mechanics): 25 questions.
-  - Difficulty 2 (Intermediate Invariants / Dunder Protocols / Operational Edge Cases): 35 questions.
-  - Difficulty 3 (Staff-Level Architecture / CPython Internals / Security & Concurrency): 15 questions.
+  - Difficulty 1 (Core Foundations / Syntax / Language Mechanics): 16 questions.
+  - Difficulty 2 (Intermediate Invariants / Dunder Protocols / Operational Edge Cases): 43 questions.
+  - Difficulty 3 (Staff-Level Architecture / CPython Internals / Security & Concurrency): 21 questions.
 - **Timed Mock Examination**:
   - 1 full 90-minute mock examination simulating a Senior/Staff Python Engineering technical loop (4 progressive scenario-based architectural, debugging, and systems design challenges) with comprehensive scoring rubrics and solution guides.
