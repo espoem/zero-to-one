@@ -110,6 +110,35 @@ sequenceDiagram
     LB-->>Client: "11. 200 OK (Rank #361 + Ranks 357..365)"
 ```
 
+### 2.3 Authoritative Server Netcode: Tick Loop, Prediction, Reconciliation, Interpolation, and Lag Compensation
+
+The anti-cheat boundary above assumes an **authoritative game server** already knows the match outcome; this section defines that server's bounded netcode mechanism without turning the leaderboard module into a game-engine tutorial. It is vendor-neutral and engine-agnostic, grounded in Gabriel Gambetta's [client-server architecture](https://www.gabrielgambetta.com/client-server-game-architecture.html), [client-side prediction and server reconciliation](https://www.gabrielgambetta.com/client-side-prediction-server-reconciliation.html), [entity interpolation](https://www.gabrielgambetta.com/entity-interpolation.html), and [lag-compensation](https://www.gabrielgambetta.com/lag-compensation.html) articles, and [Gaffer On Games' snapshot-interpolation](https://gafferongames.com/post/snapshot_interpolation/) article (accessed 2026-12-20); Unreal Engine's [networking index](https://dev.epicgames.com/documentation/en-us/unreal-engine/networking-and-multiplayer-in-unreal-engine) is cited only as an engine-realisation pointer for replication vocabulary, and Valve's blocked wiki page is not used as a source.
+
+**Fixed tick and queued input replication.** Let the authoritative server advance in fixed ticks `k = 0, 1, 2, ...` with duration $\Delta t$ (`tickMs`), so game time is $t_k = k\Delta t$. Each client sends small input commands `(seq, dx, dy)` carrying a monotonically increasing sequence number; the server queues them per player, sorts by `seq` at each tick, ignores duplicates or already-processed sequences (`seq <= lastProcessedSeq`), applies each new command to the server state, records `lastProcessedSeq` in the resulting snapshot, and broadcasts snapshots `(tick, timeMs, players)` over an unreliable transport. Sequence numbers make input application idempotent under duplicate delivery; snapshots are full-state reconciliation anchors rather than replayed command logs.
+
+**Client-side prediction and server reconciliation.** Applying every input only after a server round trip would add latency to local control, so the client applies its input immediately to a predicted state and keeps the unacknowledged input tail. On receiving a snapshot carrying `lastProcessedSeq`, the client discards inputs with `seq <= lastProcessedSeq`, resets its predicted state to the authoritative snapshot, and replays the remaining pending inputs in sequence order. The reconciliation invariant is: after processing snapshot $S$ with acknowledgement $a$, predicted position equals the server state in $S$ plus the sum of pending inputs with `seq > a`. A server-authoritative correction is therefore repaired deterministically; a stale or out-of-order snapshot with a smaller acknowledgement must not regress the already-advanced client state.
+
+**Snapshot interpolation.** Remote entities should not be rendered from the newest jittery snapshot because packet loss and variable arrival time make them snap. A client keeps a buffer of timestamped snapshots and renders at a slightly delayed `renderTimeMs`, interpolating between the bracketing snapshots $A$ and $B$ with $\alpha = (\text{renderTimeMs} - t_A)/(t_B - t_A)$ and position $P = P_A + \alpha(P_B - P_A)$. When the render time is before the first snapshot or after the last known one, position clamps to the edge snapshot instead of extrapolating an unconfirmed future; Hermite interpolation for position and spherical linear interpolation for orientation are engine-level refinements of the same deterministic lerp baseline.
+
+**Lag compensation.** The server reconstructs the world at the instant a shooting client saw it and resolves the hit against that reconstructed state before broadcasting the result. Concretely, record authoritative snapshots in a history buffer, map the shot's timestamp to the latest snapshot at or before that time, and test the aim point against the target's historical position. This preserves fairness for a high-latency shooter but creates a known trade-off: a target who has already reached cover in present time can still be hit in the reconstructed past. In production the history is bounded and evicts snapshots older than the maximum supported round-trip plus interpolation delay (for example, `256` snapshots at `50 ms` ticks covers `12.8 s`); the executable server models this retention cap with `maxHistory`.
+
+```mermaid
+sequenceDiagram
+    participant C as "Game Client"
+    participant S as "Authoritative Server"
+    participant H as "Snapshot History"
+    C->>S: "input (seq, dx, dy)"
+    S->>S: "fixed tick: sort inputs, apply seq > lastProcessedSeq"
+    S->>H: "record snapshot (tick, timeMs, players, lastProcessedSeq)"
+    S-->>C: "snapshot (state + lastProcessedSeq)"
+    C->>C: "reset to authoritative state, replay pending inputs > ack"
+    C->>S: "shot (aimPoint, shotTimeMs)"
+    S->>H: "rewind to shotTimeMs for lag-compensated hit test"
+    S-->>C: "hit or miss result from lag-compensated test"
+```
+
+The deterministic executable proof is [`examples/26-authoritative-netcode.test.ts`](../examples/26-authoritative-netcode.test.ts) with models in [`examples/lib/authoritative-netcode.ts`](../examples/lib/authoritative-netcode.ts): sequence-ordered idempotent input application (including same-tick duplicate rejection and bounded history retention), prediction correction followed by pending-input replay and strict local sequence ordering, bracketing interpolation with edge clamping plus out-of-order and duplicate-timestamp handling, and a past-hit/current-miss lag-compensation case with intermediate-time flooring and pre-history guards. Matchmaking fairness is explicitly excluded from this bounded delta because no primary matchmaking source was verified in the scope pass.
+
 ---
 
 ## 3. Storage Engine Evolution: Relational SQL vs. Valkey Sorted Sets and 53-Bit Tie-Breaking
@@ -361,15 +390,16 @@ flowchart LR
 
 ## 7. Executable Proof Map
 
-All five quantitative, numerical, sharding, and anti-cheat invariants in this module are verified deterministically in [`examples/15-leaderboard.test.ts`](../examples/15-leaderboard.test.ts) (backed by [`examples/lib/leaderboard-models.ts`](../examples/lib/leaderboard-models.ts)):
+All six module-sensitive invariants — quantitative, numerical, sharding, anti-cheat, and authoritative-netcode — are verified deterministically in [`examples/15-leaderboard.test.ts`](../examples/15-leaderboard.test.ts) (backed by [`examples/lib/leaderboard-models.ts`](../examples/lib/leaderboard-models.ts)) and [`examples/26-authoritative-netcode.test.ts`](../examples/26-authoritative-netcode.test.ts) (backed by [`examples/lib/authoritative-netcode.ts`](../examples/lib/authoritative-netcode.ts)):
 
-| Concept in This Module | Deterministic Test in `15-leaderboard.test.ts` | Verified Invariant / Negative Proof |
+| Concept in This Module | Deterministic Test | Verified Invariant / Negative Proof |
 | --- | --- | --- |
 | **53-Bit IEEE-754 Composite Score Tie-Breaking vs. `> 53-Bit` Precision Collapse** | `encodeCompositeScore`, `decodeCompositeScore`, and `encodeUnsafeOver53BitFloat` (`1,500` points at `10,000 ms` vs `10,005 ms`) | Proves both composites satisfy `Number.isSafeInteger`, ranks the 5 ms earlier achiever strictly higher (`compAlice > compBob`), recovers exact `(score, achievedAtMs)`, and proves `> 53-bit` packing silently rounds away the 5 ms tie-breaker (`unsafeAlice === unsafeBob`). |
 | **Hash-Sharded Global Rank (`ZSCORE` + Parallel `ZCOUNT`) & Oracle Equivalence** | `HashShardedLeaderboard` (`8` shards) + `getBrokenLocalRankOnly` + `fast-check` (`100` runs over `50` random updates vs `1`-shard oracle) | Proves `getGlobalRank` via `ZSCORE` + parallel `ZCOUNT` resolves exact global ranks and ties across `8` shards, proves local `ZREVRANK` on the owning shard alone undercounts global rank, and proves 100% equivalence against a single-node oracle for `getTopK(10)` and `getGlobalRank`. |
 | **Score-Range Sharding (`ZCARD` Prefix Sums) & Ghost-Duplicate Migration Guard** | `RangeShardedLeaderboard` (`4` brackets: Bronze, Silver, Gold, Diamond) with `skipOldShardRemoveBug: false` vs `true` | Proves `getTopK(2)` queries **only `1` shard** (`tier-diamond`), proves atomic migration (`90 -> 800`) updates `ZCARD` and ranks accurately, and proves omitting `ZREM` on the old shard leaves a ghost duplicate that corrupts lower-tier player ranks. |
 | **Server-Authoritative Anti-Cheat HMAC & `match_id` Idempotency** | `IdempotentScoreIngestor` & `signMatchOutcome` (client MITM spoof vs valid server signature + retry) | Proves a forged client-proxy score submission throws `UntrustedScoreSubmissionError` without mutating the leaderboard, while a valid game-server HMAC increments score once and deduplicates retries of the same `matchId`. |
 | **5M vs. 500M DAU Capacity & Realistic `128 B × 2x` CoW Memory Sizing** | `estimateLeaderboardSizing` (`5M DAU / 25M MAU` vs `500M DAU / 250M MAU`) | Proves `~57.87` users/s (`~578.70` avg / `~2,893.5` peak write QPS at `5M DAU`; `~289,352` peak write QPS at `500M DAU`), and proves `25M MAU` requires `3.20 GB` active ZSET RAM (`6.40 GB` with `2x` `fork()` CoW headroom) vs naive `650 MB`. |
+| **Authoritative Tick Loop, Prediction/Reconciliation, Interpolation & Lag Compensation** | `AuthoritativeGameServer`, `PredictedClient`, `sampleInterpolatedPosition`, `LagCompensationBuffer`, `withinHitRadius` in `26-authoritative-netcode.test.ts` | Proves out-of-order queued inputs apply in sequence order and duplicates are idempotent (same tick and across ticks), history retention is bounded, client prediction replays only pending inputs after a server correction, rejects non-monotonic local inputs, and reconciles a server-to-client round trip with zero correction, interpolation lerps bracketing snapshots and clamps without extrapolation while sorting unsorted input and resolving duplicate timestamps to the latest record, and a historical shot floors to the latest snapshot at or before the shot time and hits a moved target that is outside the present aim radius. |
 
 ---
 
@@ -452,7 +482,19 @@ To close this trust boundary:
 
 </details>
 
-### Question 7: Walk through a zero-downtime monthly tournament rollover at UTC midnight and explain how you recover the leaderboard in under 60 seconds after a catastrophic total Valkey cluster loss.
+### Question 7: Why does the authoritative game server need fixed ticks, queued sequence-numbered inputs, client-side prediction with server reconciliation, snapshot interpolation, and a lag-compensation history, and what is the fairness trade-off of the last one?
+
+<details><summary>Answer</summary>
+
+A fixed tick loop (`tickMs`, server time `k * tickMs`) gives all clients a deterministic state transition; queued input commands with monotonic sequence numbers are sorted and applied at most once (`seq > lastProcessedSeq`), so duplicate or delayed packets cannot double-apply movement. The server broadcasts snapshots carrying the authoritative state and `lastProcessedSeq`.
+
+Without prediction, local controls wait a full round trip; the client therefore applies inputs immediately and keeps an unacknowledged tail. When a snapshot with acknowledgement `a` arrives, it discards inputs with `seq <= a`, resets to the server's state, and replays inputs with `seq > a`; the corrected prediction equals server state plus pending inputs, and a stale snapshot with a lower acknowledgement must not regress the client. Remote entities are rendered slightly in the past by buffering snapshots and interpolating between the bracketing snapshots (`alpha = (renderTime - tA) / (tB - tA)`), clamping at the edges rather than extrapolating an unconfirmed future.
+
+For shooting, the server rewinds to the timestamped historical state the shooter saw (lag compensation) and tests the aim point there. That preserves hit registration for high-latency players but lets a target who has reached cover in present time still be hit in the reconstructed past; matchmaking fairness is outside this leaderboard/netcode boundary.
+
+</details>
+
+### Question 8: Walk through a zero-downtime monthly tournament rollover at UTC midnight and explain how you recover the leaderboard in under 60 seconds after a catastrophic total Valkey cluster loss.
 
 <details><summary>Answer</summary>
 

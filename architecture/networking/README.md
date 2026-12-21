@@ -25,7 +25,7 @@ This curriculum provides 100% full coverage for both official industry certifica
 - **Passing Score**: 720 / 900 (scaled score, ~80%).
 - **Coverage & Question Banks**:
   - **[exams/README.md](./exams/README.md)**: 100% full coverage matrix across all 5 CompTIA domains (1.0 Networking Concepts, 2.0 Network Implementation, 3.0 Network Operations, 4.0 Network Security, 5.0 Network Troubleshooting) with zero gaps.
-  - **[exams/n10-009.md](./exams/n10-009.md)**: 75 original practice questions categorized by domain and difficulty (1–3), plus a full 90-minute 30-question mock examination with scoring rubrics and distractor analysis.
+  - **[exams/n10-009.md](./exams/n10-009.md)**: 76 original practice questions categorized by domain and difficulty (1–3), plus a full 90-minute 30-question mock examination with scoring rubrics and distractor analysis.
 
 ### Staff / Principal Systems Engineering Technical Interview Loop
 

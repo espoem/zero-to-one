@@ -36,7 +36,7 @@ Theory owned by [architecture/data-systems](../../architecture/data-systems/READ
 | B-tree, LSM, ARIES and isolation theory | Owned by [architecture/data-systems](../../architecture/data-systems/README.md). Linked from each module. |
 | Writing C extensions and custom VFSes | Requires a C toolchain; the module explains the interfaces and uses JavaScript user functions instead. |
 | SEE (SQLite Encryption Extension) and SQLCipher internals | Proprietary or third-party; mentioned in Module 10 for orientation only. |
-| Cloudflare D1 and Durable Objects internals | Owned by the planned Cloudflare/edge track; Module 11 compares them only. |
+| Cloudflare D1 and Durable Objects internals | Owned by [`technologies/cloudflare`](../cloudflare/README.md) Modules 06 and 07; Module 11 compares them only. |
 | Vector ANN theory (HNSW, DiskANN) | Owned by [data-systems Module 03](../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md). |
 
 ## Bindings and bundled SQLite versions

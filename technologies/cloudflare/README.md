@@ -29,6 +29,13 @@ Verified against `wrangler 4.158.0`, `workerd 1.20261108.1`, `@cloudflare/worker
 - Foundation knowledge from [`architecture/distributed-systems`](../../architecture/distributed-systems) (Actor model, PACELC, linearizability, eventual consistency).
 - TypeScript & Modern Web APIs (`fetch`, `Request`, `Response`, `ReadableStream`, `Crypto`).
 
+## Out of Scope
+
+- Generic DNS, BGP, TLS, and HTTP wire-protocol internals — owned by [`architecture/networking`](../../architecture/networking/README.md).
+- Generic object-storage, relational-database, and distributed-systems theory — owned by [`architecture/data-systems`](../../architecture/data-systems/README.md) and [`architecture/distributed-systems`](../../architecture/distributed-systems/README.md).
+- Cloudflare Zero Trust product console walkthroughs and OAuth/OIDC/SAML protocol theory (owned by [`architecture/security-identity`](../../architecture/security-identity/README.md)); Workers AI model internals and RAG/agent design are owned by [`architecture/ai-engineering`](../../architecture/ai-engineering/README.md).
+- Static-site framework tutorials (Astro/Next.js/SvelteKit pages adapters), domain-registrar and enterprise-contract sales details, and exam dumps.
+
 ---
 
 ## Runnable Verification Instructions

@@ -27,6 +27,18 @@ The curriculum spans 14 self-contained modules in [`modules/`](./modules/):
 
 For an exhaustive cross-cloud service comparison mapping vendor-neutral primitives to AWS, Google Cloud, Microsoft Azure, and Cloudflare, see **[MAPPING.md](./MAPPING.md)**.
 
+## Prerequisites
+
+- Basic networking, operating-systems, and distributed-systems literacy (CIDR, DNS, TLS, replication, consensus at the conceptual level).
+- Ability to read TypeScript examples and run the pinned Node.js toolchain through `mise`.
+
+## Out of Scope
+
+- Provider-specific console click-throughs, service quotas, and region-by-region feature matrices — owned by [`technologies/aws`](../../technologies/aws/README.md), [`technologies/gcp`](../../technologies/gcp/README.md), [`technologies/azure`](../../technologies/azure/README.md), and [`technologies/cloudflare`](../../technologies/cloudflare/README.md).
+- Kubernetes administration, container runtime internals, and Terraform/HCL language semantics — owned by [`technologies/kubernetes`](../../technologies/kubernetes/README.md), [`technologies/containers`](../../technologies/containers/README.md), and [`technologies/terraform`](../../technologies/terraform/README.md).
+- OAuth/OIDC/SAML/PKI wire protocols and threat modelling — owned by [`architecture/security-identity`](../security-identity/README.md); this track keeps only the cloud IAM composition.
+- Data-center facilities, hypervisor source-level internals, and vendor audit/legal certification advice.
+
 ## Certifications & Exams
 
 This foundation track covers the provider-neutral architecture core of the following leading cloud certifications and technical interview formats:

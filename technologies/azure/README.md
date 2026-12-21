@@ -29,6 +29,13 @@ Verified against Azure CLI 2.93.0, Bicep 0.49.2, Terraform `hashicorp/azurerm` 5
 - Distributed storage, consistency, and replication foundations from [`architecture/data-systems`](../../architecture/data-systems/) and [`architecture/distributed-systems`](../../architecture/distributed-systems/).
 - Kubernetes, Terraform, and Observability foundations from [`technologies/kubernetes`](../kubernetes/), [`technologies/terraform`](../terraform/), and [`technologies/observability`](../observability/).
 
+## Out of Scope
+
+- Other cloud providers' service consoles and product-specific mechanics — owned by [`technologies/aws`](../aws/README.md), [`technologies/gcp`](../gcp/README.md), and [`technologies/cloudflare`](../cloudflare/README.md); provider-neutral concepts live in [`architecture/cloud-foundations`](../../architecture/cloud-foundations/README.md).
+- On-premises Active Directory/Windows Server administration, Microsoft 365/Intune endpoint management, and Dynamics business applications.
+- Kubernetes control-plane internals beyond the AKS delta (owned by [`technologies/kubernetes`](../kubernetes/README.md)); generic identity protocol, networking, and database-engine internals are owned by [`architecture/security-identity`](../../architecture/security-identity/README.md), [`architecture/networking`](../../architecture/networking/README.md), and [`architecture/data-systems`](../../architecture/data-systems/README.md).
+- Exam dumps, organisation-specific migration consulting, and third-party marketplace product catalogs.
+
 ---
 
 ## Runnable Verification Instructions
