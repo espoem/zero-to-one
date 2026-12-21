@@ -2,10 +2,10 @@
   "name": "zero-to-one-python-tooling",
   "private": true,
   "scripts": {
-    "test": "mise exec -- uv run pytest",
-    "lint": "mise exec -- uv run ruff check .",
-    "fmt": "mise exec -- uv run ruff format .",
-    "fmt:check": "mise exec -- uv run ruff format --check .",
-    "typecheck": "mise exec -- uv run mypy examples"
+    "test": "mise exec -- uv run --python 3.15.3 pytest",
+    "lint": "mise exec -- uv run --python 3.15.3 ruff check .",
+    "fmt": "mise exec -- uv run --python 3.15.3 ruff format .",
+    "fmt:check": "mise exec -- uv run --python 3.15.3 ruff format --check .",
+    "typecheck": "mise exec -- uv run --python 3.15.3 mypy examples"
   }
 }

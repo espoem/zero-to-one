@@ -1,4 +1,5 @@
-# Toolchain for the SolidJS track. Every npm tool (TypeScript, Vite, Vitest)
-# is pinned exactly in package.json and run through `npm run …`.
+# Toolchain for the SolidJS track. Vite and Vitest are pinned exactly in
+# package.json and run through `npm run …`; TypeScript is pinned here via `npm:typescript`.
 [tools]
 node = "26"
+"npm:typescript" = "7.1.2"

@@ -1,6 +1,6 @@
 # Networking Systems Architecture Curriculum & Technical Reference
 
-> **Verified against Node 26.12.1, TypeScript 7.0.2 on 2026-10-30**
+> **Verified against Node 26.12.1, TypeScript 7.1.2 on 2026-10-30**
 
 Welcome to the **Networking Systems Architecture Complete Learning Track**. This curriculum delivers an exhaustive, zero-to-one systems engineering reference synthesized from seminal computer networking literature (W. Richard Stevens' _TCP/IP Illustrated_, Kurose & Ross' _Computer Networking: A Top-Down Approach_, Douglas Comer's _Internetworking with TCP/IP_), foundational RFC standards (from RFC 768/791/793 up through RFC 9000/9114/9293/9438/9849/10024), IEEE specifications (802.3, 802.1Q, 802.11ax/be), and production internet infrastructure systems (Linux kernel Netfilter/iproute2/epoll, Google Maglev, Cloudflare edge BGP Anycast, and modern CDN architectures).
 

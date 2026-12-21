@@ -3,7 +3,7 @@ name = "zero-to-one-ml-foundations"
 version = "0.1.0"
 description = "Zero-to-One ML Foundations: NumPy internals, scikit-learn pipelines, neural architectures, KV-cache math, quantization, and production drift"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.15"
 dependencies = ["numpy==2.5.5", "scipy==1.18.1", "scikit-learn==1.9.1", "pydantic==2.14.4"]
 
 [dependency-groups]

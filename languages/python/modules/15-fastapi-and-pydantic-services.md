@@ -5,7 +5,7 @@ FastAPI is a thin composition layer over three independent contracts: **ASGI** d
 > [!NOTE]
 > **Cross-Track Ownership.** Python's type system, data model, asyncio, testing, and packaging are owned by [`languages/python` Modules 03, 06, 09, 10, 11, and 13](../README.md). HTTP semantics, TLS, and gRPC belong to [`architecture/networking`](../../../architecture/networking/README.md). Authentication, authorization, CSRF, SSRF, and OWASP controls belong to [`architecture/security-identity`](../../../architecture/security-identity/README.md), while API contract design, idempotency, and pagination belong to [`architecture/system-design` Module 04](../../../architecture/system-design/modules/04-api-design-data-modeling-and-id-generation.md). This module owns only the FastAPI/Starlette/Pydantic realisation and cross-links the theory owners instead of duplicating them.
 
-> Verified against FastAPI `0.168.3`, Starlette `1.11.2`, Pydantic `2.14.4`, httpx2 `2.18.1`, python-multipart `0.0.37`, Uvicorn `0.58.0`, Python `3.15.2`, and uv `0.13.6` on 2026-12-20. Executable proofs live in [`examples/test_15_fastapi_and_pydantic_services.py`](../examples/test_15_fastapi_and_pydantic_services.py).
+> Verified against FastAPI `0.168.3`, Starlette `1.11.2`, Pydantic `2.14.4`, httpx2 `2.18.1`, python-multipart `0.0.37`, Uvicorn `0.58.0`, Python `3.15.3`, and uv `0.13.6` on 2026-12-20. Executable proofs live in [`examples/test_15_fastapi_and_pydantic_services.py`](../examples/test_15_fastapi_and_pydantic_services.py).
 
 ---
 
@@ -436,7 +436,7 @@ FastAPI derives the OpenAPI document from route metadata, Pydantic schemas, and 
 | Model configuration | Inner `class Config` | `model_config = ConfigDict(...)` | Pydantic 1.x → 2.14.4 | Pydantic v2 unifies configuration and validation behaviour |
 | Custom validators | `@validator` | `@field_validator` with explicit mode | Pydantic 1.x → 2.14.4 | v2 validator hooks distinguish pre/post validation |
 | Serialisation | `.dict()` / `.json()` | `.model_dump()` / `.model_dump_json()` | Pydantic 1.x → 2.14.4 | Clear separation of Python and JSON modes |
-| Typing syntax | `Optional[T]` / `List[T]` imports | PEP 604 `T \| None`, built-in generics, `Annotated` | Python 3.10+ / 3.15.2 | Python 3.10+ and 3.15 baseline |
+| Typing syntax | `Optional[T]` / `List[T]` imports | PEP 604 `T \| None`, built-in generics, `Annotated` | Python 3.10+ / 3.15.3 | Python 3.10+ and 3.15 baseline |
 | Lifecycle hooks | `@app.on_event("startup")` / `"shutdown"` | `lifespan` async context manager | FastAPI 0.93+ → 0.168.3 | One teardown path, testable with `with TestClient(app)` |
 | Dependency declaration | Default argument `dep=Depends(...)` | `Annotated[T, Depends(...)]` | FastAPI 0.95+ → 0.168.3 | Keeps type hints readable and avoids default-argument conflicts |
 | Auth ingredients in tutorials | `passlib` + `python-jose` + wildcard CORS | Project-owned `security-identity` proofs with current cryptography/JWT rules | Security-identity proof pins FastAPI 0.165.0; this module 0.168.3 | Legacy examples lag current maintenance and security guidance |

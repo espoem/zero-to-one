@@ -1,6 +1,6 @@
 # GitLab CI/CD, Runners, and Software Supply-Chain Security
 
-`Verified against GitLab 19.5, GitLab Runner 19.5, gitlab-ci-local 4.77.0, Sigstore cosign 3.1.4, Syft 1.24.0, Trivy 0.76.1, SLSA Specification 1.0, Node 26.13.0, TypeScript 7.0.2 on 2026-12-20.`
+`Verified against GitLab 19.5, GitLab Runner 19.5, gitlab-ci-local 4.77.0, Sigstore cosign 3.1.4, Syft 1.24.0, Trivy 0.76.1, SLSA Specification 1.0, Node 26.13.0, TypeScript 7.1.2 on 2026-12-20.`
 
 Welcome to the comprehensive engineering curriculum for **GitLab CI/CD, Runners, and Software Supply-Chain Security**. This track covers the entire spectrum of modern continuous integration, continuous delivery, pipeline architecture, runner provisioning, quality gates, and supply-chain security (SBOMs, keyless signing, and SLSA provenance), taking you from foundational Git workflow mechanics to enterprise-grade platform engineering.
 

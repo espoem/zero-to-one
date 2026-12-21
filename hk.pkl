@@ -1,0 +1,153 @@
+amends "hk:/Config.pkl"
+
+hooks {
+	["pre-commit"] {
+		fix = true
+		stash = "git"
+		steps {
+			["oxfmt"] {
+				glob = List(
+					"**/*.md",
+					"**/*.ts",
+					"**/*.tsx",
+					"**/*.js",
+					"**/*.jsx",
+					"**/*.mjs",
+					"**/*.cjs",
+					"**/*.json",
+					"**/*.css",
+					"**/*.yaml",
+					"**/*.yml",
+					"**/*.toml"
+				)
+				exclude = List(
+					"**/node_modules/**",
+					"**/styled-system/**",
+					"**/dist/**",
+					"**/build/**",
+					"**/.scala-build/**",
+					"**/.bsp/**",
+					"**/.mise/**",
+					"**/.venv/**",
+					"**/package-lock.json",
+					"**/uv.lock",
+					"**/mise.lock",
+					"**/fixtures/**",
+					"**/__snapshots__/**",
+					"**/.panda/**"
+				)
+				fix = "./node_modules/.bin/oxfmt --write {{files}}"
+				check = "./node_modules/.bin/oxfmt --check {{files}}"
+			}
+			["oxlint"] {
+				glob = List("**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs")
+				exclude = List(
+					"**/node_modules/**",
+					"**/styled-system/**",
+					"**/dist/**",
+					"**/build/**",
+					"**/.scala-build/**",
+					"**/.bsp/**",
+					"**/.mise/**",
+					"**/.venv/**",
+					"**/fixtures/**",
+					"**/__snapshots__/**",
+					"**/.panda/**"
+				)
+				depends = "oxfmt"
+				check = "./node_modules/.bin/oxlint -c .oxlintrc.json {{files}}"
+			}
+			["markdown-gates"] {
+				glob = List("**/*.md")
+				exclude = List(
+					"**/node_modules/**",
+					"**/.git/**",
+					"**/research/**",
+					"**/briefs/**",
+					"**/.mise/**"
+				)
+				depends = "oxfmt"
+				check = "node tools/wrap-check/check.mjs {{files}} && node tools/table-check/check.mjs {{files}} && node tools/katex-check/check.mjs {{files}} && node tools/mermaid-check/check.mjs {{files}} && node tools/heading-check/check.mjs {{files}}"
+			}
+			["link-check"] {
+				glob = List("**/*.md")
+				exclude = List("**/node_modules/**", "**/.git/**", "**/research/**", "**/briefs/**")
+				depends = "oxfmt"
+				check = "node tools/link-check/check.mjs ."
+			}
+			["exam-questions"] {
+				glob = List("**/exams/*.md")
+				exclude = List("**/node_modules/**", "**/README.md")
+				depends = "oxfmt"
+				check = "node tools/check-questions.ts"
+			}
+			["proof-check"] {
+				glob = List("**/modules/*.md", "**/STUDY-PATH.md", "**/examples/**/*.test.ts")
+				exclude = List("**/node_modules/**", "**/fixtures/**")
+				depends = "oxfmt"
+				check = "node tools/proof-check/check.mjs ."
+			}
+			["pseudocode-check"] {
+				glob = List("**/modules/*.md", "**/examples/lib/**", "**/examples/ts/lib/**")
+				exclude = List("**/node_modules/**", "**/fixtures/**", "**/.venv/**")
+				depends = "oxfmt"
+				check = "node tools/pseudocode-check/check.mjs ."
+			}
+			["svg-check"] {
+				glob = List("**/*.svg")
+				exclude = List("**/node_modules/**", "**/dist/**", "**/styled-system/**")
+				check = "node tools/svg-check/check.mjs {{files}}"
+			}
+			["python-languages"] {
+				glob = List("languages/python/**/*.py")
+				exclude = List("**/.venv/**", "**/__pycache__/**")
+				fix = "cd languages/python && mise exec -- uv run ruff format ."
+				check = "cd languages/python && mise exec -- uv run ruff format --check . && mise exec -- uv run ruff check . && mise exec -- uv run mypy examples"
+			}
+			["python-ml-foundations"] {
+				glob = List("algorithms/ml-foundations/**/*.py")
+				exclude = List("**/.venv/**", "**/__pycache__/**")
+				fix = "cd algorithms/ml-foundations && mise exec -- uv run ruff format examples/py"
+				check = "cd algorithms/ml-foundations && mise exec -- uv run ruff format --check examples/py && mise exec -- uv run ruff check examples/py && mise exec -- uv run mypy examples/py"
+			}
+			["python-ai-engineering"] {
+				glob = List("architecture/ai-engineering/examples/python/**/*.py")
+				exclude = List("**/.venv/**", "**/__pycache__/**")
+				fix = "cd architecture/ai-engineering/examples/python && mise exec -- uv run --frozen --python 3.15.3 ruff format ."
+				check = "cd architecture/ai-engineering/examples/python && mise exec -- uv run --frozen --python 3.15.3 ruff format --check . && mise exec -- uv run --frozen --python 3.15.3 ruff check ."
+			}
+			["python-security-identity"] {
+				glob = List("architecture/security-identity/examples/python/**/*.py")
+				exclude = List("**/.venv/**", "**/__pycache__/**")
+				fix = "cd architecture/security-identity/examples/python && mise exec -- uv run --frozen --python 3.15.3 ruff format ."
+				check = "cd architecture/security-identity/examples/python && mise exec -- uv run --frozen --python 3.15.3 ruff format --check . && mise exec -- uv run --frozen --python 3.15.3 ruff check ."
+			}
+			["python-sqlite"] {
+				glob = List("technologies/sqlite/examples/python/**/*.py")
+				exclude = List("**/.venv/**", "**/__pycache__/**")
+				fix = "cd technologies/sqlite/examples/python && mise exec -- uv run --frozen --python 3.15.3 ruff format ."
+				check = "cd technologies/sqlite/examples/python && mise exec -- uv run --frozen --python 3.15.3 ruff format --check . && mise exec -- uv run --frozen --python 3.15.3 ruff check . && mise exec -- uv run --frozen --python 3.15.3 mypy test_python_sqlite3.py"
+			}
+			["scala-languages"] {
+				glob = List("languages/scala/**/*.scala")
+				exclude = List("**/.scala-build/**", "**/.bsp/**")
+				fix = "cd languages/scala && mise exec -- scala fmt examples"
+				check = "cd languages/scala && mise exec -- scala fmt --check examples && mise exec -- scala compile --test -Werror -Wunused:all examples"
+			}
+			["scala-functional-programming"] {
+				glob = List("architecture/functional-programming/examples/scala/**/*.scala")
+				exclude = List("**/.scala-build/**", "**/.bsp/**")
+				fix = "cd architecture/functional-programming && mise exec -- scala fmt examples/scala"
+				check = "cd architecture/functional-programming && mise exec -- scala fmt --check examples/scala && mise exec -- scala compile --test -Werror examples/scala"
+			}
+		}
+	}
+	["pre-push"] {
+		steps {
+			["root-check"] {
+				glob = List("**/*")
+				check = "npm run check"
+			}
+		}
+	}
+}

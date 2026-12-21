@@ -10,3 +10,6 @@ for (const name of names.sort()) {
   );
   console.log(`${name} ${manifest.version}`);
 }
+const miseToml = readFileSync(new URL('../.mise.toml', import.meta.url), 'utf8');
+const typescript = miseToml.match(/^\s*"npm:typescript"\s*=\s*"([^"]+)"/m)?.[1];
+if (typescript) console.log(`typescript ${typescript}`);

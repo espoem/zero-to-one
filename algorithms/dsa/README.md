@@ -2,7 +2,7 @@
 
 A mathematically grounded, production-verified curriculum in algorithm design, computational complexity, and runtime data structures. Every theoretical concept is accompanied by formal proofs, invariant definitions, and deterministic, executable TypeScript test suites running directly under Node.js 26 without transpilation build steps.
 
-> Verified against Node 26.12.1, TypeScript 7.0.2 on 2026-12-13
+> Verified against Node 26.12.1, TypeScript 7.1.2 on 2026-12-13
 
 ---
 

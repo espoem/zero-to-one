@@ -186,7 +186,7 @@ declare module '*.svg' {
 }
 ```
 
-TS 7.1 (beta, preview) adds attribute-aware declarations, so that `import sheet from "./a.css" with { type: "css" }` has a precise type:
+TypeScript 7.1 adds attribute-aware ambient declarations, so that `import sheet from "./a.css" with { type: "css" }` has a precise type:
 
 ```ts
 declare module "*" with { type: "css" } {

@@ -4,7 +4,7 @@ A zero-to-one track on **Solid 2.0** (release candidate): fine-grained reactivit
 
 > **Release-candidate track.** Solid 2.0 has no GA date; the official docs (<https://v2.solidjs.com>) say "APIs may change before the stable release". Everything here is pinned to `2.0.0-rc.19` and re-verified on each bump.
 
-**Verified against** `solid-js` / `@solidjs/signals` / `@solidjs/web` / `@solidjs/compiler` **2.0.0-rc.19**, `@solidjs/vite-plugin` **3.0.0-next.52**, `@solidjs/testing-library` **1.0.0-rc.2**, `solid-js` **1.9.17** (comparison only), Vite **8.3.5**, Vitest **5.0.5**, jsdom **30.1.3**, TypeScript **7.0.2**, Node **26.12.1** on **2026-10-28**.
+**Verified against** `solid-js` / `@solidjs/signals` / `@solidjs/web` / `@solidjs/compiler` **2.0.0-rc.19**, `@solidjs/vite-plugin` **3.0.0-next.52**, `@solidjs/testing-library` **1.0.0-rc.2**, `solid-js` **1.9.17** (comparison only), Vite **8.3.5**, Vitest **5.0.5**, jsdom **30.1.3**, TypeScript 7.1.2, Node **26.12.1** on **2026-10-28**.
 
 ## Prerequisites
 
@@ -40,7 +40,7 @@ Reference: [STUDY-PATH.md](./STUDY-PATH.md) · [GLOSSARY.md](./GLOSSARY.md) (EN 
 
 ```bash
 cd technologies/solidjs
-mise install            # node 26 (see .mise.toml)
+mise install            # node 26 + TypeScript 7.1.2 (see .mise.toml)
 npm ci
 npm test                # all suites: client + server + TLA-ts bounded specs
 npm run test:client     # or: npm run test:server

@@ -138,7 +138,7 @@ flowchart LR
 
 `uv` is an extremely fast Python package manager and resolver designed as a drop-in replacement for `pip`, `pip-tools`, `virtualenv`, `poetry`, and `pyenv`.
 
-- **Global Python Tooling**: `uv python install 3.15.2` installs standalone CPython builds directly into user-space without needing root permissions, system package managers, or `pyenv`.
+- **Global Python Tooling**: `uv python install 3.15.3` installs standalone CPython builds directly into user-space without needing root permissions, system package managers, or `pyenv`.
 - **Deterministic Resolution & Locking**: Generates a universal, cross-platform `uv.lock` file containing cryptographic hashes of all transitive dependencies.
 - **Universal Cache & Fast Linking**: Uses hardlinks or reflinks from a centralized global package cache (`~/.cache/uv`), making virtual environment creation and package installation nearly instantaneous ($< 50\text{ms}$).
 - **Tool Execution (`uvx`)**: Replaces `pipx` by downloading, caching, and executing ephemeral command-line tools without polluting the project or system environment (`uvx ruff check .`).

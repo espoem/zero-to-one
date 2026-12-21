@@ -51,7 +51,7 @@ Source: [Module 01 § 3](./modules/01-what-sqlite-is-bindings-and-cli.md#3-bindi
 | `@sqlite.org/sqlite-wasm` 3.54.1-build1 | 3.54.1 | `THREADSAFE=0`, no loadable extensions, 8 KiB pages |
 | `node:sqlite`, Node 26.12.1 | 3.54.0 | release candidate; foreign keys and `defensive` on; session extension built in |
 | `better-sqlite3` 13.0.3 | 3.53.4 | foreign keys on, `DQS=0`, WAL `synchronous=NORMAL`, `cache_size` -16000, no `generate_series` |
-| Python 3.15.2 `sqlite3` | 3.53.1 | stock defaults (foreign keys off, DQS on) |
+| Python 3.15.3 `sqlite3` | 3.55.0 | stock defaults (foreign keys off, DQS on) |
 | `@libsql/client` 0.18.0 | 3.45.1 | libSQL fork; lacks everything after 3.45 |
 | `@tursodatabase/database` 0.8.3 | reports 3.50.4 | Rust rewrite; MVCC, CDC; no FTS5 |
 

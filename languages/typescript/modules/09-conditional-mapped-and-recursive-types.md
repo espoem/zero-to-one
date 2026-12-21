@@ -701,7 +701,7 @@ type TestDeepPartial = Expect<
 
 ### 9.5.1 Recursive types and the depth limit
 
-Recursive conditional types (`DeepPartial`, `Length`, `RouteParams`) are evaluated by nested instantiation, and the checker stops at a fixed depth with **TS2589** "Type instantiation is excessively deep and possibly infinite". Measured on TS 7.0.2 ([Module 13](./13-library-authoring-performance-and-type-tests.md), fixture `depth/`): building a tuple non-tail-recursively fails at 48 elements; the tail-recursive version fails at 1000 iterations.
+Recursive conditional types (`DeepPartial`, `Length`, `RouteParams`) are evaluated by nested instantiation; TypeScript 7.1.2 reports **TS5114** "Instantiations of type '…' appear infinitely circular" for a non-tail recursive conditional that re-instantiates the same alias, and stops a tail-recursive form at a fixed depth with **TS2589** "Type instantiation is excessively deep and possibly infinite". Measured on TS 7.1.2 ([Module 13](./13-library-authoring-performance-and-type-tests.md), fixture `depth/`): building a tuple non-tail-recursively fails at 48 elements with TS5114; the tail-recursive version fails at 1000 iterations with TS2589.
 
 A conditional type is **tail-recursive** when the recursive reference is the _entire_ branch:
 
@@ -726,9 +726,9 @@ Rewrite with an accumulator parameter (the `Length<S, Acc>` helper in the exampl
 
 **Migration.** Search for type-level string utilities (lengths, reversals, splitters) whose tests use non-BMP characters; update expected values, or document that the type models code points. Pitfall: a type-level `Length` that now disagrees with the runtime `.length` it is meant to describe.
 
-### 9.5.3 Preview: stricter distributive relations (TS 7.1 beta)
+### 9.5.3 Stricter distributive relations (TS 7.1)
 
-TS 7.1 (beta, 2026-10-20, preview only) reports an error when a type parameter constrained to _another_ type parameter is related to that parameter inside a branch where it has been distributed:
+TypeScript 7.1 reports an error when a type parameter constrained to _another_ type parameter is related to that parameter inside a branch where it has been distributed:
 
 ```ts
 type Issue<A extends number, B extends A> = A extends B ? never : Show<A, B>;
@@ -930,10 +930,10 @@ type TestDeepRequired = Expect<
 - **Mechanism and observable signal:** TS 7 template-literal inference consumes one Unicode code point per step, so `Length<'a😀b'>` is `3` while `'a😀b'.length` is `4`; a client-side check accepting a string the server rejects (or the reverse) shows up only for non-BMP input.
 - **Production practice and trade-off:** Decide explicitly whether the limit counts code points, UTF-16 code units, or grapheme clusters, and implement the runtime check with the same unit (`[...str].length`, `str.length`, or `Intl.Segmenter`); aligning both sides costs an explicit counting helper but eliminates emoji and CJK boundary drift.
 
-**Case 2: TS 7.1 preview rejects a constrained type parameter after distribution**
+**Case 2: TS 7.1 rejects a constrained type parameter after distribution**
 
 - **Naive assumption / failure mode:** A helper declared as `type Issue<A extends number, B extends A> = A extends B ? never : ...` compiles in 7.0 and is assumed to be portable to the upcoming compiler release.
-- **Mechanism and observable signal:** In the TS 7.1 beta, relating a type parameter constrained to another parameter after the outer parameter has been distributed is an error because `B` is only assignable to the non-distributed `A`; the same source produces a compile error on upgrade while 7.0 silently printed a misleading case.
+- **Mechanism and observable signal:** In TypeScript 7.1, relating a type parameter constrained to another parameter after the outer parameter has been distributed is an error because `B` is only assignable to the non-distributed `A`; the same source produces a compile error on upgrade while 7.0 silently printed a misleading case.
 - **Production practice and trade-off:** Remove the redundant constraint or add the explicit check inside the distributed branch, and test mapped helpers against both compiler versions when evaluating a beta; the simpler signature costs nothing at runtime but may require rewriting type-level edge cases before adoption.
 
 **Case 3: A recursive `DeepPartial` without a leaf guard corrupts built-ins**

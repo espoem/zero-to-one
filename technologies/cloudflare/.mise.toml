@@ -2,7 +2,7 @@
 #   mise install && mise exec -- npm ci && mise exec -- npm test
 [tools]
 node = "26.15.1"
-"npm:typescript" = "7.0.2"
+"npm:typescript" = "7.1.2"
 "npm:wrangler" = "4.158.0"
 
 [settings]

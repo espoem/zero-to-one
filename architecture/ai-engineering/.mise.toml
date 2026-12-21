@@ -2,8 +2,8 @@
 #   mise install && mise exec -- npm ci && mise exec -- npm test
 [tools]
 node = "26.13.0"
-"npm:typescript" = "7.0.2"
-python = "3.14.10"
+"npm:typescript" = "7.1.2"
+python = "3.15.3"
 uv = "0.13.17"
 
 [settings]

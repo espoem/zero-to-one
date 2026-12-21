@@ -4,7 +4,7 @@
 # in package.json + package-lock.json; mise pins the runtimes and global CLIs.
 [tools]
 node = "26"
-"npm:typescript" = "7.0.2"
+"npm:typescript" = "7.1.2"
 
 [settings]
 lockfile = true

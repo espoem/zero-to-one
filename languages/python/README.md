@@ -2,7 +2,7 @@
 
 A rigorous, production-grade engineering curriculum covering modern Python 3.15, from compiler internals and bytecode execution mechanics to PEP 695 static typing, structured concurrency, and PEP 703 free-threaded architecture. Theoretical concepts are grounded in primary PEP specifications and CPython runtime architecture, accompanied by deterministic, executable test suites and property-based test suites using Pytest and Hypothesis.
 
-> Verified against Python 3.15.2, uv 0.13.6, FastAPI 0.168.3, Starlette 1.11.2, Pydantic 2.14.4, and httpx2 2.18.1 on 2026-12-20
+> Verified against Python 3.15.3, uv 0.13.6, FastAPI 0.168.3, Starlette 1.11.2, Pydantic 2.14.4, and httpx2 2.18.1 on 2026-12-20
 
 ---
 
@@ -114,7 +114,7 @@ Lint and format checks: `uv run ruff check .` and `uv run ruff format --check .`
 
 ### Environment Specifications
 
-- **Python**: 3.15.2 (and `python3.15t` for free-threaded execution)
+- **Python**: 3.15.3 (and `python3.15t` for free-threaded execution)
 - **Package Manager**: `uv` 0.13.6
 - **Test Runner**: `pytest` 9.2.0 with `hypothesis` 6.170.14
 - **Linter & Formatter**: `ruff` 0.17.3

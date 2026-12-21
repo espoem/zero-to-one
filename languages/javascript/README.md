@@ -2,7 +2,7 @@
 
 A foundation track for the language itself: its types and coercions, execution model, objects, iteration, asynchronous semantics, modules, metaprogramming, memory model and engine behaviour, anchored in **ECMA-262 17th edition (ES2026)** with the ES2027 features that already ship (Temporal, explicit resource management). Every claim that can be executed is executed: each module has a deterministic `node:test` suite on Node 26, with negative tests and fast-check property tests.
 
-> Verified against **Node.js 26.12.1 (V8 14.6.202, IANA tz 2026e)**, **ECMA-262 17th edition (ES2026, June 2026)** and the tc39.es living draft (ES2027), the **tc39/proposals** stage tables, **TypeScript 7.0.2**, **fast-check 4.10.2**, **esbuild 0.28.2** and **@types/node 26.6.6** on **2026-10-28**.
+> Verified against **Node.js 26.12.1 (V8 14.6.202, IANA tz 2026e)**, **ECMA-262 17th edition (ES2026, June 2026)** and the tc39.es living draft (ES2027), the **tc39/proposals** stage tables, **TypeScript 7.1.2**, **fast-check 4.10.2**, **esbuild 0.28.2** and **@types/node 26.6.6** on **2026-10-28**.
 
 Other tracks build on this one and link here instead of re-explaining language semantics: [TypeScript](../typescript/), React, SolidJS, Node.js and Panda CSS (ownership in `.agents/OWNERSHIP.md`).
 
@@ -40,8 +40,8 @@ Each module ends with an **Interview Drill** (answers in collapsible blocks). Su
 Tooling is pinned with mise ([`.mise.toml`](.mise.toml): Node 26.12.1). From this directory:
 
 ```bash
-mise install                    # installs the pinned Node
-mise exec -- npm ci             # TypeScript, fast-check, esbuild, @types/node (exact versions)
+mise install                    # installs the pinned Node and TypeScript 7.1.2
+mise exec -- npm ci             # fast-check, esbuild, @types/node (exact versions; TypeScript comes from mise)
 mise exec -- npm test           # all suites + TLA-ts bounded model checks (examples/tla)
 mise exec -- npm run test:tla   # only TLA-ts bounded model checks
 mise exec -- npm run exercises  # only the predict-then-run suites

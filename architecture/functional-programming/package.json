@@ -9,17 +9,14 @@
     "test:ts": "node --experimental-strip-types --test \"examples/typescript/*.test.ts\"",
     "test:tla": "node ../../tools/tla-check/run.mjs examples/tla",
     "test:scala": "scala test examples/scala",
-    "typecheck": "tsc --noEmit -p tsconfig.json && scala compile --test examples/scala",
+    "typecheck": "node ../../tools/tsc/run.mjs --noEmit -p tsconfig.json && scala compile --test examples/scala",
     "lint": "oxlint -c ../../.oxlintrc.json . && scala compile --test -Werror examples/scala",
     "fmt": "oxfmt -c ../../.oxfmtrc.json . && scala fmt examples/scala",
     "fmt:check": "oxfmt -c ../../.oxfmtrc.json --check . && scala fmt --check examples/scala"
   },
   "devDependencies": {
     "@types/node": "26.6.6",
-    "fast-check": "4.10.3",
-    "oxfmt": "0.76.0",
-    "oxlint": "1.91.0",
-    "typescript": "7.0.2"
+    "fast-check": "4.10.3"
   },
   "engines": {
     "node": ">=26"

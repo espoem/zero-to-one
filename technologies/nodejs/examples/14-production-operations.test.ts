@@ -4,14 +4,23 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, rmSync, copyFileSync, writeFileSync, existsSync, statSync } from 'node:fs';
+import {
+  mkdtempSync,
+  rmSync,
+  copyFileSync,
+  writeFileSync,
+  existsSync,
+  statSync,
+  readFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { findSourceMap, SourceMap } from 'node:module';
 import { startNode, runNode, cleanEnv } from './helpers/run-node.ts';
 
 const FIX = fileURLToPath(new URL('./fixtures/14-ops/', import.meta.url));
+const TRACK_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
@@ -83,15 +92,24 @@ describe('single executable applications', () => {
 });
 
 describe('source maps', () => {
-  const tsc = fileURLToPath(new URL('../node_modules/.bin/tsc', import.meta.url));
+  const miseToml = readFileSync(join(TRACK_ROOT, '.mise.toml'), 'utf8');
+  const pin = miseToml.match(/^\s*"npm:typescript"\s*=\s*"([^"]+)"/m)?.[1];
+  if (!pin) throw new Error(`${TRACK_ROOT}/.mise.toml has no "npm:typescript" pin`);
+  const tsc = join(
+    execFileSync('mise', ['-C', TRACK_ROOT, 'where', `npm:typescript@${pin}`], {
+      encoding: 'utf8',
+    }).trim(),
+    'node_modules/typescript/bin/tsc',
+  );
 
   test('--enable-source-maps maps a compiled stack frame back to the TypeScript line', () => {
     const dir = mkdtempSync(join(tmpdir(), 'zto-sm-'));
     try {
       copyFileSync(join(FIX, 'pay.ts'), join(dir, 'pay.ts'));
       const c = spawnSync(
-        tsc,
+        process.execPath,
         [
+          tsc,
           'pay.ts',
           '--sourceMap',
           '--outDir',

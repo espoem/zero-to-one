@@ -10,7 +10,7 @@ import sys
 
 import pytest
 
-BUNDLED = "3.53.1"  # CPython 3.15.2 (python-build-standalone) as pinned by .mise.toml
+BUNDLED = "3.55.0"  # CPython 3.15.3 (python-build-standalone) as pinned by .mise.toml
 
 
 def test_bundled_version_differs_from_node_bindings():

@@ -1,17 +1,25 @@
 /**
- * Test helper: run the project's pinned TypeScript 7 compiler (`tsc` from node_modules)
- * against a fixture project and capture its diagnostics.
+ * Test helper: run the track's mise-pinned TypeScript 7 compiler against a fixture
+ * project and capture its diagnostics.
  *
- * TypeScript 7 ships a native (Go) binary. `typescript/bin/tsc` is a small Node launcher
- * that locates and executes it, so we spawn it with the current Node binary.
+ * `mise where` resolves the shared `npm:typescript` install directly, so ancestor
+ * `node_modules/.bin` shims (root `tla` contributes TypeScript 6) cannot shadow it.
+ * TypeScript 7 ships a native (Go) binary behind a small Node launcher
+ * (`typescript/bin/tsc`), so we spawn that launcher with the current Node binary.
  */
-import { spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-const require = createRequire(import.meta.url);
-const tsPackageJson = require.resolve('typescript/package.json');
-export const TSC_BIN = path.join(path.dirname(tsPackageJson), 'bin', 'tsc');
+const trackRoot = path.resolve(import.meta.dirname, '../..');
+const miseToml = readFileSync(path.join(trackRoot, '.mise.toml'), 'utf8');
+const pin = miseToml.match(/^\s*"npm:typescript"\s*=\s*"([^"]+)"/m)?.[1];
+if (!pin) throw new Error(`${trackRoot}/.mise.toml has no "npm:typescript" pin`);
+const installDir = execFileSync('mise', ['-C', trackRoot, 'where', `npm:typescript@${pin}`], {
+  encoding: 'utf8',
+}).trim();
+export const TS_PACKAGE_DIR = path.join(installDir, 'node_modules', 'typescript');
+export const TSC_BIN = path.join(TS_PACKAGE_DIR, 'bin', 'tsc');
 
 export interface TscResult {
   readonly status: number | null;

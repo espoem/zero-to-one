@@ -2,7 +2,7 @@
 name = "zero-to-one-ai-engineering-python"
 version = "0.1.0"
 description = "Executable Python MCP server/client and agent-loop realisations for the AI Engineering track"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = ["fastmcp==4.2.10", "mcp==2.4.0", "pydantic==2.14.4"]
 
 [dependency-groups]
@@ -13,7 +13,7 @@ testpaths = ["."]
 
 [tool.ruff]
 line-length = 100
-target-version = "py314"
+target-version = "py315"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I"]

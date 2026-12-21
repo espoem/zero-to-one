@@ -2,7 +2,7 @@
 
 > Example and tests: [`examples/01-toolchain/toolchain.test.ts`](../examples/01-toolchain/toolchain.test.ts) (compiler fixtures in [`examples/01-toolchain/fixtures/`](../examples/01-toolchain/fixtures/)). Run: `mise exec -- node --test examples/01-toolchain/`
 
-TypeScript is two programs that happen to share a parser: a **type checker** that proves properties of your program without running it, and an **emitter** that deletes the proof and leaves JavaScript. Almost every toolchain decision in a TypeScript codebase (which tool strips types, which one checks them, which flags are legal) follows from keeping those two jobs apart. This module builds that model, then applies it to the toolchain as it stands in TypeScript 7.0: a native Go compiler, new defaults, no classic programmatic API, and a compatibility bridge for tools that still need the 6.0 API.
+TypeScript is two programs that happen to share a parser: a **type checker** that proves properties of your program without running it, and an **emitter** that deletes the proof and leaves JavaScript. Almost every toolchain decision in a TypeScript codebase (which tool strips types, which one checks them, which flags are legal) follows from keeping those two jobs apart. This module builds that model, then applies it to the toolchain as it stands in TypeScript 7.1: a native Go compiler, new defaults, no classic programmatic API on the main entry point, a stable native API on dedicated subpaths, and a compatibility bridge for tools that still need the 6.0 API.
 
 ---
 
@@ -257,10 +257,10 @@ The fixture [`removed-options/`](../examples/01-toolchain/fixtures/removed-optio
 
 In 5.x/6.x, `import ts from "typescript"` gave you the whole compiler: `ts.createProgram`, `ts.transpileModule`, the language service. Linters (typescript-eslint), framework checkers (vue-tsc/Volar, Angular), documentation tools and codemods are built on it.
 
-In 7.0.2 the package's main entry exports only `version` and `versionMajorMinor`. The test `TS 7 has no classic programmatic API on the main entry point` asserts that `createProgram` and `transpileModule` are `undefined`. The `package.json` `exports` map does contain `./unstable/sync`, `./unstable/async`, `./unstable/ast` and similar subpaths: an **unstable** API over the native process, not covered by the announcement and not meant for production tools. The 7.1 beta (2026-10-20) promotes a new API to `typescript/sync`, `typescript/async`, `typescript/fs`, `typescript/ast`, `typescript/ast/is` and `typescript/ast/factory`, with `Disposable` `API` and `Program` objects:
+In 7.1.2 the package's main entry still exports only `version` and `versionMajorMinor`. The test `TS 7 has no classic programmatic API on the main entry point` asserts that `createProgram` and `transpileModule` are `undefined`, while the `package.json` `exports` map now exposes the stable native API at `typescript/sync`, `typescript/async`, `typescript/fs`, `typescript/ast`, `typescript/ast/is` and `typescript/ast/factory`, with `Disposable` `API` and `Program` objects (the 7.0 unstable aliases are gone):
 
 ```ts
-// TypeScript 7.1 beta (preview, not taught as current): the new API
+// TypeScript 7.1 native API (stable): typescript/sync
 import { API } from 'typescript/sync';
 using api = new API();
 using program = api.createProgram(fileNames, options);
@@ -278,7 +278,7 @@ It is a _different_ API. Code written against `ts.createProgram` from 6.0 does n
 {
   "devDependencies": {
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "@typescript/native": "npm:typescript@^7.0.2",
+    "@typescript/native": "npm:typescript@^7.1.2",
   },
 }
 ```
@@ -287,7 +287,7 @@ It is a _different_ API. Code written against `ts.createProgram` from 6.0 does n
 // B: keep "typescript" at 7.0 and add the bridge for one tool that accepts a custom compiler path
 {
   "devDependencies": {
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "@typescript/typescript6": "6.0.2",
   },
 }
@@ -297,12 +297,12 @@ Pattern A is what the 7.0 announcement describes for API consumers such as types
 
 **Failure mode:** with pattern A, a script named `tsc` in `package.json` now resolves to whichever package's `bin` wins the `node_modules/.bin/tsc` link. Call the binaries explicitly (`tsc6` for 6.0, or `npx tsc` / the direct 7.0 binary path) and verify `tsc --version` in CI.
 
-### 5.3 What still needs 6.0 (as of 7.0.2)
+### 5.3 What still needs 6.0 (as of 7.1.2)
 
 | Tool category | Why | 7.x path |
 | --- | --- | --- |
 | typescript-eslint type-aware rules | Uses the 6.0 program/checker API | Bridge (pattern A) |
-| Vue (`vue-tsc`/Volar), Svelte, Astro, MDX | Map non-TS files into virtual TS via the API or plugins | 7.1 `contentMappers` + `--runExternalCode` (beta) |
+| Vue (`vue-tsc`/Volar), Svelte, Astro, MDX | Map non-TS files into virtual TS via the API or plugins | 7.1 `contentMappers` + `--runExternalCode` |
 | Angular template type checking | API | Bridge |
 | Language-service plugins (CSS modules, Next.js TS plugin) | `tsserver` plugin system | None in 7.0; content mappers in 7.1 for file-type mapping |
 | `ts-morph`, custom transformers, `ttypescript`-style patches | API / transformer hooks | Bridge; transformer hooks are not planned for the native compiler; use the 6.0 bridge |
@@ -375,7 +375,7 @@ Migration: enable `erasableSyntaxOnly` and `verbatimModuleSyntax`, fix the repor
 | 5.8 | 2025-02 | `erasableSyntaxOnly`, `--module node18` |
 | 6.0 | 2026-03-23 | Last JS-based compiler; new defaults (`strict`, `types: []`, `rootDir`, …); deprecations; `stableTypeOrdering` preview; `es2025` target |
 | 7.0 | 2026-07-08 (npm publish of 7.0.2) | Native Go compiler; deprecations become errors; no classic API; `--checkers`/`--builders`/`--singleThreaded`; code-point-aware template literal inference |
-| 7.1 beta | 2026-10-20 | New API (`typescript/sync` …), `contentMappers`, `es2026`, import attributes in ambient modules, `import source` (preview, not taught as current) |
+| 7.1 | beta 2026-10-20; stable 7.1.2 verified 2026-12-20 | Native API (`typescript/sync`, `async`, `fs`, `ast` …), `contentMappers`, `es2026`, import attributes in ambient modules; non-tail circular alias instantiation reports TS5114 |
 
 The 5.x, 6.0, 7.0 and 7.1 rows are verified against official Microsoft TypeScript release announcements and the npm registry.
 

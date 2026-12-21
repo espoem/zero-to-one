@@ -1,6 +1,6 @@
 # Panda CSS 2.x · Build-Time, Type-Safe Styling
 
-> **Verified against** `@pandacss/dev` 2.4.0 (+ `@pandacss/preset-base`, `@pandacss/preset-panda`, `@pandacss/vite` 2.4.0, native `@pandacss/compiler` on linux-x64), TypeScript 7.0.2, Node 26.12.1, Vite 8.3.5, React 19.3.1, Solid 1.9.17, PostCSS 8.5.32, Playwright 1.64.1 pinned (tests executed with the preinstalled 1.63.0 / Chromium 153; see [Running the tests](#running-the-tests)) on **2026-10-29** (tests re-run 2026-10-30).
+> **Verified against** `@pandacss/dev` 2.4.0 (+ `@pandacss/preset-base`, `@pandacss/preset-panda`, `@pandacss/vite` 2.4.0, native `@pandacss/compiler` on linux-x64), TypeScript 7.1.2, Node 26.12.1, Vite 8.3.5, React 19.3.1, Solid 1.9.17, PostCSS 8.5.32, Playwright 1.64.1 pinned (tests executed with the preinstalled 1.63.0 / Chromium 153; see [Running the tests](#running-the-tests)) on **2026-10-29** (tests re-run 2026-10-30).
 
 Panda CSS is a styling engine from the Chakra UI team: you write typed style objects, recipes and tokens in TypeScript; a Rust compiler built on Oxc reads your source without running it and emits one atomic, cascade-layered stylesheet plus a generated, typed `styled-system` package. This track teaches **Panda 2.x** (2.0.0 shipped 2026-09-29) from the mental model to compiler internals, shipping design systems and migrating from 0.x/1.x, with every claim backed by an executable test. Follow the ordered route, per-module Mastery Ladder and job routes in [STUDY-PATH.md](./STUDY-PATH.md).
 
@@ -63,7 +63,7 @@ technologies/panda-css/
 ## Running the tests
 
 ```bash
-mise install            # node 26 (or any Node >= 22)
+mise install            # node 26 + TypeScript 7.1.2 (or any Node >= 22)
 mise exec -- npm install             # runs `prepare` -> panda codegen for every example project
 mise exec -- npx playwright install chromium   # browser for the e2e suites (Playwright is pinned to 1.64.1)
 mise exec -- npm run typecheck       # tsc (React + Solid configs), including @ts-expect-error negative type tests
