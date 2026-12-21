@@ -1,7 +1,7 @@
 // Seeded-bug spec: increment never clears the carried low-order 1 bits, so the encoded value drifts from the logical count, so counterEncodesValue must be violated (exit 12).
 // Bounds: counter width 3 (values 0..7 modulo 8), operations increment and decrement, at most 4 operations.
 // Unmodeled: widths above 3, the aggregate flip bound for long increment-only sequences (covered by the node:test suite).
-// Implementation: algorithms/dsa/examples/lib/01b-binary-counter.ts (BinaryCounter).
+// Implementation: algorithms/dsa/examples/lib/binary-counter.ts (BinaryCounter).
 import { BinaryCounter } from './mutants/binary-counter-carry-bug.ts';
 
 let counter = new BinaryCounter(3);

@@ -1,7 +1,7 @@
 // Seeded-bug negative spec: retaining the earliest offset per key instead of latest breaks stream-table duality (expected exit 12).
 // Bounds: 2 keys ('a', 'b'), values in {'v1', 'v2', null}, at most 4 appends. Unmodeled: broker segment rolling, tombstone delete.retention.ms grace windows for lagging consumers, and multi-partition ordering.
-// Implementation: architecture/data-systems/examples/lib/11-stream-table-duality.ts (StreamTableEngine).
-import { StreamTableEngine } from './mutants/11-stream-table-duality.ts';
+// Implementation: architecture/data-systems/examples/lib/stream-table-duality.ts (StreamTableEngine).
+import { StreamTableEngine } from './mutants/stream-table-duality.ts';
 
 let engine = new StreamTableEngine();
 let steps = 0;

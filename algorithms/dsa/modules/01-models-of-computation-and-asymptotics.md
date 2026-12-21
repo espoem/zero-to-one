@@ -203,7 +203,7 @@ flowchart LR
 
 Given a sorted array $A[0 \dots n-1]$ and target $x$:
 
-<!-- algorithm: LOWER_BOUND lib=../examples/lib/01-models-and-asymptotics.ts#lowerBound -->
+<!-- algorithm: LOWER_BOUND lib=../examples/lib/models-and-asymptotics.ts#lowerBound -->
 
 ```text
 LOWER_BOUND(A, n, x)
@@ -223,7 +223,7 @@ LOWER_BOUND(A, n, x)
 
 **Optimizations:** Computing `mid = left + floor((right - left) / 2)` instead of `floor((left + right) / 2)` prevents signed-32-bit overflow with zero extra space; the half-open interval `[left, right)` eliminates the `+1/-1` termination branch while trading away early return on exact match (returning the first duplicate requires scanning to convergence).
 
-**Implementation:** [`01-models-and-asymptotics.ts`](../examples/lib/01-models-and-asymptotics.ts) (`lowerBound`).
+**Implementation:** [`models-and-asymptotics.ts`](../examples/lib/models-and-asymptotics.ts) (`lowerBound`). Python: [`lower_bound`](../examples/python/lib/models_and_asymptotics.py); Scala: [`lowerBound`](../examples/scala/lib/ModelsAndAsymptotics.scala).
 
 ```typescript
 function lowerBound(A: number[], x: number): number {
@@ -287,7 +287,7 @@ flowchart TD
     Cmp -->|"gap: log factors only, k < 0,<br/>or oscillating f"| Gap["Recursion tree or substitution by hand"]
 ```
 
-Executable check: `examples/01b-recurrences-and-amortization.test.ts` implements the classifier `classifyMaster(a, b, c, k)` for $f(n) = \Theta(n^c \log^k n)$, asserts the textbook outputs, verifies exact closed forms on powers of two ($T(2^j) = 2^j (j+1)$ for merge sort; $T(2^j) = 3^{j+1} - 2^{j+1}$ for Karatsuba), and checks that the $k = -1$ gap case is rejected.
+Executable check: `examples/recurrences-and-amortization.test.ts` implements the classifier `classifyMaster(a, b, c, k)` for $f(n) = \Theta(n^c \log^k n)$, asserts the textbook outputs, verifies exact closed forms on powers of two ($T(2^j) = 2^j (j+1)$ for merge sort; $T(2^j) = 3^{j+1} - 2^{j+1}$ for Karatsuba), and checks that the $k = -1$ gap case is rejected.
 
 ---
 
@@ -343,7 +343,7 @@ _Animated potential-method traces showing dynamic array doubling ($\Phi = 2S - C
 
 Section 5 proved binary search. A loop invariant proof is only convincing once it has handled an _update_ inside the loop, so here is CLRS's own first example (4e §2.1) in the book's pseudocode style:
 
-<!-- algorithm: INSERTION_SORT lib=../examples/lib/01b-recurrences-and-amortization.ts#insertionSortChecked -->
+<!-- algorithm: INSERTION_SORT lib=../examples/lib/recurrences-and-amortization.ts#insertionSortChecked -->
 
 ```text
 INSERTION_SORT(A, n)
@@ -362,14 +362,14 @@ INSERTION_SORT(A, n)
 
 **Optimizations:** Strict `>` keeps the sort stable and yields early exit after $n - 1$ comparisons on sorted inputs; shifting instead of swapping halves writes per inversion compared to bubble sort, and replacing the linear scan with binary search reduces comparisons to $O(n \log n)$ while keeping shifts $\Theta(n^2)$ (the trade-off TimSort accepts only inside small `minrun` slices).
 
-**Implementation:** [`01b-recurrences-and-amortization.ts`](../examples/lib/01b-recurrences-and-amortization.ts) (`insertionSortChecked`).
+**Implementation:** [`recurrences-and-amortization.ts`](../examples/lib/recurrences-and-amortization.ts) (`insertionSortChecked`). Python: [`insertion_sort_checked`](../examples/python/lib/recurrences_and_amortization.py); Scala: [`insertionSortChecked`](../examples/scala/lib/RecurrencesAndAmortization.scala).
 
 - **Invariant (outer loop):** at the start of each iteration with index $i$, the subarray $A[1 : i-1]$ consists of the elements originally in $A[1 : i-1]$, but in sorted order.
 - **Initialization:** $i = 2$, the subarray $A[1:1]$ is a single element, trivially sorted.
 - **Maintenance:** the inner loop shifts each element greater than `key` one position right; that is the inner invariant "$A[j+2 : i]$ holds the elements of the old $A[j+1 : i-1]$ that exceed `key`, still in order". When it stops, $A[j] \le \text{key}$ (or $j = 0$), so writing `key` at $A[j+1]$ leaves $A[1 : i]$ sorted and a permutation of the original prefix.
 - **Termination:** after the loop `i = n + 1`, so the invariant says $A[1:n]$ is the sorted original array.
 
-The TypeScript version in `examples/01b-recurrences-and-amortization.test.ts` runs the invariant as an assertion _inside_ every outer iteration (prefix sorted, and prefix is a multiset-equal permutation of the original prefix). That turns a paper proof into a regression test: change one comparison from `>` to `>=` and stability, not correctness, changes; delete the shift and the assertion fires on the first out-of-order input.
+The TypeScript version in `examples/recurrences-and-amortization.test.ts` runs the invariant as an assertion _inside_ every outer iteration (prefix sorted, and prefix is a multiset-equal permutation of the original prefix). That turns a paper proof into a regression test: change one comparison from `>` to `>=` and stability, not correctness, changes; delete the shift and the assertion fires on the first out-of-order input.
 
 Comparison counts are exact, which makes them testable without timing: the best case (already sorted) performs $n - 1$ comparisons, the worst case (strictly decreasing) performs $\sum_{i=2}^{n}(i - 1) = n(n-1)/2$. The suite asserts both for $n \in \{2, 5, 17, 64\}$.
 
@@ -422,8 +422,8 @@ Migration pitfall: do not mix chapter numbers from two editions in the same note
 ## Expert and Niche Boundary Cases
 
 - **Oscillating regularity violation in Master Theorem Case 3 — Trigger:** Applying Case 3 to a recurrence like $T(n) = aT(n/b) + n^{1+\epsilon}(2 + \sin n)$ solely because $f(n) = \Omega(n^{\log_b a + \epsilon})$ without verifying $a f(n/b) \le c f(n)$ for a constant $c < 1$. **Observable signal:** Level costs fail to decay geometrically across consecutive recursion depths, so the root-dominated $\Theta(f(n))$ proof breaks down. **Blast radius:** Misclassified asymptotic bounds hide super-root work in divide-and-conquer cost models and capacity plans. **Decision/containment rule:** Require an explicit regularity check before claiming Case 3, and fall back to recursion-tree summation or substitution when $f(n)$ oscillates or carries negative $\log^k n$ factors. Proof: non-executable — the executable suite asserts the negative-log gap rejection (`k = -1`) rather than oscillating `sin(n)` regularity; see [§6](#6-why-the-master-theorem-is-true-a-proof-sketch).
-- **Double-precision vs 32-bit midpoint wrap thresholds — Trigger:** Porting `mid = (lo + hi) >> 1` or `(lo + hi) >>> 1` into algorithms whose search bounds exceed $2^{31}$ or $2^{32}$, respectively, such as binary search over file offsets or 64-bit numeric answer domains. **Observable signal:** `ToInt32` turns `(1.5e9 + 1.8e9) >> 1` negative, and `ToUint32` wraps `(2^32 + (2^32 + 2)) >>> 1` below `lo`. **Blast radius:** Out-of-bounds reads, infinite search loops, or silent wrong boundaries on large virtual ranges. **Decision/containment rule:** Standardize on `lo + Math.floor((hi - lo) / 2)` for safe integers below $2^{53}$ and `BigInt` above $2^{53} - 1$. Proof: [`../examples/01b-recurrences-and-amortization.test.ts`](../examples/01b-recurrences-and-amortization.test.ts) › `"(lo + hi) >> 1 breaks past 2^31, (lo + hi) >>> 1 breaks past 2^32, lo + floor((hi-lo)/2) does not"` — asserts negative int32 coercion, uint32 wrap, and correct safe midpoint.
-- **Amortization collapse under mixed `increment`/`decrement` or `cap/2` shrinking — Trigger:** Adding an inverse operation (`decrement` on a binary counter or shrinking a vector at `size <= cap / 2`) without re-proving the potential function over the enlarged operation set. **Observable signal:** Actual work spikes to $k + 1$ bit flips per operation on $2^k - 1 \leftrightarrow 2^k$ or over $500$ element copies per operation around $C = 2048$. **Blast radius:** Latency and CPU amplification turn an advertised $O(1)$ amortized sequence into $\Theta(n)$ per step under adversarial or oscillating workloads. **Decision/containment rule:** Keep hysteresis (`shrinkAt = 1/4`) so $\Omega(C)$ cheap steps separate resizes, or re-derive a worst-case/de-amortized bound whenever inverse operations enter the API. Proof: [`../examples/01b-recurrences-and-amortization.test.ts`](../examples/01b-recurrences-and-amortization.test.ts) › `"negative test: alternating increment/decrement across 2^k - 1 <-> 2^k costs k+1 flips per op (no O(1) amortization)"` — asserts `ops * (k + 1)` total flips for alternating `increment`/`decrement` at `k = 16`.
+- **Double-precision vs 32-bit midpoint wrap thresholds — Trigger:** Porting `mid = (lo + hi) >> 1` or `(lo + hi) >>> 1` into algorithms whose search bounds exceed $2^{31}$ or $2^{32}$, respectively, such as binary search over file offsets or 64-bit numeric answer domains. **Observable signal:** `ToInt32` turns `(1.5e9 + 1.8e9) >> 1` negative, and `ToUint32` wraps `(2^32 + (2^32 + 2)) >>> 1` below `lo`. **Blast radius:** Out-of-bounds reads, infinite search loops, or silent wrong boundaries on large virtual ranges. **Decision/containment rule:** Standardize on `lo + Math.floor((hi - lo) / 2)` for safe integers below $2^{53}$ and `BigInt` above $2^{53} - 1$. Proof: [`../examples/recurrences-and-amortization.test.ts`](../examples/recurrences-and-amortization.test.ts) › `"(lo + hi) >> 1 breaks past 2^31, (lo + hi) >>> 1 breaks past 2^32, lo + floor((hi-lo)/2) does not"` — asserts negative int32 coercion, uint32 wrap, and correct safe midpoint.
+- **Amortization collapse under mixed `increment`/`decrement` or `cap/2` shrinking — Trigger:** Adding an inverse operation (`decrement` on a binary counter or shrinking a vector at `size <= cap / 2`) without re-proving the potential function over the enlarged operation set. **Observable signal:** Actual work spikes to $k + 1$ bit flips per operation on $2^k - 1 \leftrightarrow 2^k$ or over $500$ element copies per operation around $C = 2048$. **Blast radius:** Latency and CPU amplification turn an advertised $O(1)$ amortized sequence into $\Theta(n)$ per step under adversarial or oscillating workloads. **Decision/containment rule:** Keep hysteresis (`shrinkAt = 1/4`) so $\Omega(C)$ cheap steps separate resizes, or re-derive a worst-case/de-amortized bound whenever inverse operations enter the API. Proof: [`../examples/binary-counter.test.ts`](../examples/binary-counter.test.ts) › `"negative test: alternating increment/decrement across 2^k - 1 <-> 2^k costs k+1 flips per op (no O(1) amortization)"` — asserts `ops * (k + 1)` total flips for alternating `increment`/`decrement` at `k = 16`.
 
 ## Continuity
 

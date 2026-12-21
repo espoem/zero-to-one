@@ -116,7 +116,7 @@ flowchart LR
    - For each neighbor $v$ of $u$: decrement $\text{in}[v]$. If $\text{in}[v] == 0$, push $v$ to queue.
 4. **Cycle Detection**: If result length $< |V|$, the graph contains a cycle (unresolved dependencies).
 
-<!-- algorithm: KAHN_TOPOLOGICAL_SORT lib=../examples/lib/07-graph-traversals.ts#topologicalSortKahn -->
+<!-- algorithm: KAHN_TOPOLOGICAL_SORT lib=../examples/lib/graph-traversals.ts#topologicalSortKahn -->
 
 ```text
 KAHN_TOPOLOGICAL_SORT(V, E)
@@ -139,7 +139,7 @@ KAHN_TOPOLOGICAL_SORT(V, E)
 
 **Optimizations:** Replacing the FIFO queue with a min-heap yields the lexicographically smallest topological ordering at $O((V + E) \log V)$ time; using a head-index queue or ring buffer avoids `Array.prototype.shift()` degrading Kahn's pass to $O(V^2 + E)$.
 
-**Implementation:** [`07-graph-traversals.ts`](../examples/lib/07-graph-traversals.ts) (`topologicalSortKahn`).
+**Implementation:** [`graph-traversals.ts`](../examples/lib/graph-traversals.ts) (`topologicalSortKahn`). Python: [`topological_sort_kahn`](../examples/python/lib/graph_traversals.py); Scala: [`topologicalSortKahn`](../examples/scala/lib/GraphTraversals.scala).
 
 ### 2. DFS Post-Order Reversal
 
@@ -180,7 +180,7 @@ Tarjan's algorithm finds all SCCs in a single DFS pass using two integers per no
   - Else if $v$ is currently on the stack: `low[u] = Math.min(low[u], discovery[v])`.
 - **Root of SCC Invariant**: If `low[u] === discovery[u]`, node $u$ is the root of an SCC! Pop all nodes from the stack down to $u$; they form a complete, isolated SCC. **Complexity**: $\Theta(V + E)$ time and $\Theta(V)$ auxiliary space.
 
-<!-- algorithm: TARJAN_SCC lib=../examples/lib/07-graph-traversals.ts#tarjanSCC -->
+<!-- algorithm: TARJAN_SCC lib=../examples/lib/graph-traversals.ts#tarjanSCC -->
 
 ```text
 TARJAN_SCC(V, E)
@@ -207,7 +207,7 @@ TARJAN_SCC(V, E)
 
 **Optimizations:** Checking `onStack[v]` prevents cross edges into already-emitted SCCs from corrupting `low[u]` in $O(1)$ without deleting edges; an iterative explicit-frame version eliminates V8 call-stack overflows on deep graphs at the cost of storing `(u, edgeIdx)` tuples on the heap.
 
-**Implementation:** [`07-graph-traversals.ts`](../examples/lib/07-graph-traversals.ts) (`tarjanSCC`).
+**Implementation:** [`graph-traversals.ts`](../examples/lib/graph-traversals.ts) (`tarjanSCC`). Python: [`tarjan_scc`](../examples/python/lib/graph_traversals.py); Scala: [`tarjanSCC`](../examples/scala/lib/GraphTraversals.scala).
 
 ![Animated step-by-step trace of Tarjan's single-pass Strongly Connected Components algorithm](../assets/07-tarjan-scc-animated.svg)
 
@@ -228,7 +228,7 @@ flowchart LR
 
 Because 0-weight edges do not advance the current path cost, pushing them to the front preserves the monotonic distance invariant of the queue without sorting.
 
-<!-- algorithm: ZERO_ONE_BFS lib=../examples/lib/07-graph-traversals.ts#zeroOneBFS -->
+<!-- algorithm: ZERO_ONE_BFS lib=../examples/lib/graph-traversals.ts#zeroOneBFS -->
 
 ```text
 ZERO_ONE_BFS(V, E, src)
@@ -250,7 +250,7 @@ ZERO_ONE_BFS(V, E, src)
 
 **Optimizations:** Replacing the binary heap with a circular deque drops the $\log V$ factor to $O(1)$ per push/pop; skipping stale popped entries (when a vertex was pushed once with `w = 1` and later pushed to the front with `w = 0`) prevents redundant edge scans.
 
-**Implementation:** [`07-graph-traversals.ts`](../examples/lib/07-graph-traversals.ts) (`zeroOneBFS`).
+**Implementation:** [`graph-traversals.ts`](../examples/lib/graph-traversals.ts) (`zeroOneBFS`). Python: [`zero_one_bfs`](../examples/python/lib/graph_traversals.py); Scala: [`zeroOneBFS`](../examples/scala/lib/GraphTraversals.scala).
 
 ![Animated visualization of Multi-Source BFS frontier rings and 0-1 BFS Deque routing](../assets/07-bfs-and-01-bfs-deque-animated.svg)
 
@@ -274,9 +274,9 @@ _Animation: Multi-source BFS expands lockstep level wavefronts from all `t = 0` 
 
 ## Expert and Niche Boundary Cases
 
-- **Directed cycle silently truncated vs rejected by Kahn's algorithm — Trigger:** Running topological sort on a dependency graph containing a cycle (such as `0 -> 1 -> 2 -> 0`) and returning the partially drained `order` array without checking `order.length === numNodes`. **Observable signal:** Build or migration steps in the cycle silently vanish from the returned schedule instead of raising an error; `topologicalSortKahn` returns `null` when `order.length !== numNodes`. **Blast radius:** Skipped deploy tasks, broken DAG scheduling, or undetected circular imports. **Decision/containment rule:** Always assert `order !== null` (or `order.length === V`), and run Tarjan SCC on failure to report the exact cyclic subgraph to operators. Proof: [`../examples/07-graph-traversals.test.ts`](../examples/07-graph-traversals.test.ts) › `"Kahn's algorithm produces valid topological sort on DAG and detects cycles"` — asserts a valid DAG order and verifies `topologicalSortKahn(3, [[0,1],[1,2],[2,0]]) === null`.
+- **Directed cycle silently truncated vs rejected by Kahn's algorithm — Trigger:** Running topological sort on a dependency graph containing a cycle (such as `0 -> 1 -> 2 -> 0`) and returning the partially drained `order` array without checking `order.length === numNodes`. **Observable signal:** Build or migration steps in the cycle silently vanish from the returned schedule instead of raising an error; `topologicalSortKahn` returns `null` when `order.length !== numNodes`. **Blast radius:** Skipped deploy tasks, broken DAG scheduling, or undetected circular imports. **Decision/containment rule:** Always assert `order !== null` (or `order.length === V`), and run Tarjan SCC on failure to report the exact cyclic subgraph to operators. Proof: [`../examples/graph-traversals.test.ts`](../examples/graph-traversals.test.ts) › `"Kahn's algorithm produces valid topological sort on DAG and detects cycles"` — asserts a valid DAG order and verifies `topologicalSortKahn(3, [[0,1],[1,2],[2,0]]) === null`.
 - **Disconnected components missed by single-source 2-coloring — Trigger:** Running bipartite detection from vertex `0` only on a graph where an odd cycle sits in a disconnected component. **Observable signal:** Single-source coloring returns `true` even though the full graph contains an odd-length cycle (triangle) and is not 2-colorable. **Blast radius:** Invalid conflict-free partitioning or scheduling across disjoint clusters. **Decision/containment rule:** Loop over all vertices `0..V-1` and start BFS/DFS coloring from every uncolored vertex. Proof: non-executable — the executable test exercises connected even-cycle (`4`-node) and odd-cycle (`3`-node) graphs rather than disconnected components; see [§3](#three-color-cycle-detection).
-- **Non-`{0, 1}` edge weight breaking 0-1 BFS deque invariant — Trigger:** Passing edges with weight `>= 2` or `< 0` into a deque-based 0-1 BFS expecting $O(V + E)$ shortest paths. **Observable signal:** Deque contents cease to span only `{d, d + 1}` distances, so a vertex pops permanently at a suboptimal cost before cheaper paths arrive. **Blast radius:** Silent suboptimal routing whenever transition costs become heterogeneous. **Decision/containment rule:** Restrict the input type strictly to `0 | 1` (`w === 0` pushes front, `w === 1` pushes back); switch to Dijkstra for arbitrary non-negative weights or Bellman-Ford when negative weights appear. Proof: [`../examples/07-graph-traversals.test.ts`](../examples/07-graph-traversals.test.ts) › `"0-1 BFS finds shortest paths in O(V + E) time without binary heap overhead"` — asserts exact distances `[0, 1, 1, 0]` on a `{0, 1}`-weighted graph where `0 -> 3 -> 2` beats or ties `0 -> 1 -> 2`.
+- **Non-`{0, 1}` edge weight breaking 0-1 BFS deque invariant — Trigger:** Passing edges with weight `>= 2` or `< 0` into a deque-based 0-1 BFS expecting $O(V + E)$ shortest paths. **Observable signal:** Deque contents cease to span only `{d, d + 1}` distances, so a vertex pops permanently at a suboptimal cost before cheaper paths arrive. **Blast radius:** Silent suboptimal routing whenever transition costs become heterogeneous. **Decision/containment rule:** Restrict the input type strictly to `0 | 1` (`w === 0` pushes front, `w === 1` pushes back); switch to Dijkstra for arbitrary non-negative weights or Bellman-Ford when negative weights appear. Proof: [`../examples/graph-traversals.test.ts`](../examples/graph-traversals.test.ts) › `"0-1 BFS finds shortest paths in O(V + E) time without binary heap overhead"` — asserts exact distances `[0, 1, 1, 0]` on a `{0, 1}`-weighted graph where `0 -> 3 -> 2` beats or ties `0 -> 1 -> 2`.
 
 ## Continuity
 

@@ -44,7 +44,7 @@ export const dispatchMarketing = () => {
 };
 
 // Invariant: [Module 20 §4.2](../../modules/20-distributed-email-service.md#42-dedicated-ip-pools-2-to-6-week-ip-warm-up-and-the--03-fbl-circuit-breaker) — a complaint rate at or above the breaker threshold in the rolling batch window halts dispatch from the affected marketing pool, while a clean window permits dispatch.
-export const complaintBreakerIsolatesPools = (): boolean => {
+export const complaintBreakerHaltsMarketingDispatch = (): boolean => {
   if (!dispatched) return true;
   if (expectedOpenAtDispatch) return lastReason === 'COMPLAINT_BREAKER_OPEN';
   return lastReason === 'OK' || lastReason === 'WARMUP_CAP_EXCEEDED';

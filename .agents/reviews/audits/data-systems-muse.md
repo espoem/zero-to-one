@@ -37,13 +37,13 @@ Auditor: `opencode-go/muse-spark-1.3-contributor` Target: `architecture/data-sys
 
 ### P1-3 Slotted-page example in wrong domain
 
-- `README.md:31` + `exams/README.md:Domain 01 row`: `01-slotted-page.test.ts` listed under Data Models / Module-01.
+- `README.md:31` + `exams/README.md:Domain 01 row`: `slotted-page.test.ts` listed under Data Models / Module-01.
 - Slotted pages belong Module-02 / Domain-02 (`modules/02-...`, `Q-DATA-006` correctly refs Module-02).
 - Fix: move executable proof to Domain-02 row, give Domain-01 a relational-algebra/FD test or `No executable — theory only`.
 
 ### P1-4 Wrong test cross-ref for BM25
 
-- `exams/interview.md:184`: BM25 Q-DATA-011 refs `[12-vector-ann-hnsw.test.ts]`.
+- `exams/interview.md:184`: BM25 Q-DATA-011 refs `[vector-ann-hnsw.test.ts]`.
 - That file tests HNSW, not BM25 scoring.
 - Fix: drop link or add `examples/xx-bm25.test.ts`.
 

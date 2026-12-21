@@ -230,7 +230,7 @@ The table must be **bounded** (otherwise memory grows with the number of request
 | Table plus per-client **watermark**: drop entries $\le \text{ack}$ and reject any $s \le \text{watermark}$ as stale | until acked | Correct. Table holds only the in-flight window |
 | One outstanding request per client, keep only `(lastSeq, lastResult)` (Raft thesis §6.3) | one entry per client | Correct, but needs session expiry |
 
-<!-- algorithm: AT_MOST_ONCE_WATERMARK lib=../examples/lib/02b-rpc-sessions-swim.ts#CounterServer -->
+<!-- algorithm: AT_MOST_ONCE_WATERMARK lib=../examples/lib/rpc-sessions-swim.ts#CounterServer -->
 
 ```text
 AT_MOST_ONCE_WATERMARK(req, done, watermark)
@@ -251,7 +251,7 @@ Every incoming request falls into one of three disjoint branches: replay from `d
 
 **Optimizations:** Constraining each client to a single outstanding request collapses the per-client map to a single `(lastSeq, lastResult)` tuple ($O(C)$ space total), trading off request pipelining concurrency. Batching GC on a periodic sweep cuts write overhead on the hot path at the cost of temporarily holding acknowledged responses.
 
-Runnable TypeScript implementation: [`CounterServer`](../examples/lib/02b-rpc-sessions-swim.ts).
+Runnable implementations: TypeScript [`CounterServer`](../examples/lib/rpc-sessions-swim.ts), Python [`CounterServer`](../examples/python/lib/rpc_sessions_swim.py), Scala [`CounterServer`](../examples/scala/lib/RpcSessionsSwim.scala).
 
 ```typescript
 handle(r: Req): Reply {
@@ -268,7 +268,7 @@ handle(r: Req): Reply {
 }
 ```
 
-**Proof of the invariant (watermark design).** Let $w_c$ be the watermark of client $c$. The invariant "entry $(c,s)$ is in `done` iff $w_c < s$ and $(c,s)$ was executed" is preserved by `handle`: execution adds the entry only when $s > w_c$; GC deletes entries with $s \le \text{ack}$ and then raises $w_c$ to at least ack. A request for $(c,s)$ therefore takes exactly one of three branches: replay (executed, not yet collected), stale-reject ($s \le w_c$, executed earlier or never needed), or execute (first sight, $s > w_c$). A delayed duplicate arriving after GC falls in the stale branch. The harness [examples/02b-rpc-sessions-detectors-and-swim.test.ts](../examples/02b-rpc-sessions-detectors-and-swim.test.ts) runs 200 seeds with 20 to 30 percent loss, 50 percent duplication and delays up to 30 ticks: the naive-GC server double-executes on at least one seed, the watermark server executes exactly 40 times on every seed and its table never exceeds two entries.
+**Proof of the invariant (watermark design).** Let $w_c$ be the watermark of client $c$. The invariant "entry $(c,s)$ is in `done` iff $w_c < s$ and $(c,s)$ was executed" is preserved by `handle`: execution adds the entry only when $s > w_c$; GC deletes entries with $s \le \text{ack}$ and then raises $w_c$ to at least ack. A request for $(c,s)$ therefore takes exactly one of three branches: replay (executed, not yet collected), stale-reject ($s \le w_c$, executed earlier or never needed), or execute (first sight, $s > w_c$). A delayed duplicate arriving after GC falls in the stale branch. The harness [examples/rpc-sessions-swim.test.ts](../examples/rpc-sessions-swim.test.ts) runs 200 seeds with 20 to 30 percent loss, 50 percent duplication and delays up to 30 ticks: the naive-GC server double-executes on at least one seed, the watermark server executes exactly 40 times on every seed and its table never exceeds two entries.
 
 ### Replicated servers: the table is part of the state machine
 
@@ -346,7 +346,7 @@ Weak completeness can be boosted to strong by gossiping suspicions, so W ≅ S a
 
 ### Implementing ◇P under partial synchrony
 
-<!-- algorithm: HEARTBEAT_DETECTOR lib=../examples/lib/02b-rpc-sessions-swim.ts#heartbeatRun -->
+<!-- algorithm: HEARTBEAT_DETECTOR lib=../examples/lib/rpc-sessions-swim.ts#heartbeatRun -->
 
 ```text
 HEARTBEAT_DETECTOR(arrivals, period, initialTimeout, increment, gst, horizon)
@@ -367,7 +367,7 @@ After GST, inter-arrival gaps are bounded by $\pi + \delta$; every spurious time
 
 **Optimizations:** Tracking an exponentially weighted moving mean and variance (as in $\Phi$-Accrual) adapts `timeout` smoothly without waiting for false suspicions to trigger step increases, trading off sensitivity to sudden bimodal GC pauses (which inflate variance and slow real-crash detection).
 
-Runnable TypeScript implementation: [`heartbeatRun`](../examples/lib/02b-rpc-sessions-swim.ts).
+Runnable implementations: TypeScript [`heartbeatRun`](../examples/lib/rpc-sessions-swim.ts), Python [`heartbeat_run`](../examples/python/lib/rpc_sessions_swim.py), Scala [`heartbeatRun`](../examples/scala/lib/RpcSessionsSwim.scala).
 
 **Eventual strong accuracy.** After GST, delays are at most $\delta$, so consecutive arrivals are at most $\pi + \delta$ ticks apart. Every false suspicion raises $\Delta_q$ by a fixed increment; after finitely many suspicions $\Delta_q \ge \pi + \delta$ and no further false suspicion occurs. **Strong completeness.** A crashed process stops sending, so $\text{now} - \text{last-arrival}$ grows without bound and eventually exceeds any finite $\Delta_q$, permanently.
 
@@ -449,9 +449,9 @@ Design rules that follow:
 
 ## Expert and Niche Boundary Cases
 
-- **Unbounded retry fan-out multiplies linearly across service depth — Trigger:** $L$ chained RPC layers each allow $a$ attempts per call against a failing leaf dependency without a shared retry budget or deadline. **Observable signal:** Leaf request volume spikes by $a^L$ (e.g., 27× for $L=3, a=3$) and remains pinned even after the triggering fault clears. **Blast radius:** Exhausts leaf connection pools and pushes downstream storage into a self-sustaining metastable collapse. **Decision/containment rule:** Cap outbound retries per hop with a ratio budget (e.g., 10%) and propagate absolute caller deadlines so retries stop once the caller times out. Proof: [`../examples/02b-rpc-sessions-detectors-and-swim.test.ts`](../examples/02b-rpc-sessions-detectors-and-swim.test.ts) › `"3 layers x 3 attempts turn 1 request into 27 leaf calls"` — asserts `leafCalls(3, 1, 3, null) === 27` and `leafCalls(3, 1000, 3, null) === 27_000`.
-- **SWIM single degraded edge masks live target under direct-only probes — Trigger:** Asymmetric packet loss affects only the link between prober `0` and target `1` (80% loss each way) while other paths lose 2%. **Observable signal:** With $k=0$ indirect helpers, direct probes falsely suspect live node `1` in most protocol periods, churning cluster membership gossip. **Blast radius:** Unnecessary leader failovers, shard rebalances, and membership flapping across healthy clusters. **Decision/containment rule:** Enable $k \ge 3$ indirect `PING-REQ` probes (bounded at $1 + 4k$ messages per node period) plus incarnation-number refutations and Lifeguard self-health backoff. Proof: [`../examples/02b-rpc-sessions-detectors-and-swim.test.ts`](../examples/02b-rpc-sessions-detectors-and-swim.test.ts) › `"k = 0 (direct only) wrongly suspects a live node most periods; k = 3 almost never"` — asserts `direct.falseSuspects > 800` while `indirect.falseSuspects < 40` over 2,000 periods.
-- **Static failure-detector timeout below post-GST delay bound flaps forever — Trigger:** A heartbeat detector keeps a fixed timeout $\Delta_q < \pi + \delta$ after GST (where period $\pi=10$, max delay $\delta=20$, fixed $\Delta_q=15$). **Observable signal:** Repeated suspect/unsuspect transitions occur indefinitely after GST (`falseSuspicionsAfter > 0` across >90% of seeds). **Blast radius:** Persistent churn in consensus elections and connection pools despite a stabilized network. **Decision/containment rule:** Adapt timeouts upward on every false suspicion (or derive them from a windowed $\Phi$-Accrual distribution with a minimum standard-deviation floor) to achieve $\Diamond P$. Proof: [`../examples/02b-rpc-sessions-detectors-and-swim.test.ts`](../examples/02b-rpc-sessions-detectors-and-swim.test.ts) › `"negative: a fixed timeout smaller than period + delta keeps flapping forever"` — asserts more than 90 of 100 seeds flap after GST when `adaptive: false` (companion bounded spec `02b-rpc-watermark.tla.ts` separately checks the per-client watermark at-most-once invariant).
+- **Unbounded retry fan-out multiplies linearly across service depth — Trigger:** $L$ chained RPC layers each allow $a$ attempts per call against a failing leaf dependency without a shared retry budget or deadline. **Observable signal:** Leaf request volume spikes by $a^L$ (e.g., 27× for $L=3, a=3$) and remains pinned even after the triggering fault clears. **Blast radius:** Exhausts leaf connection pools and pushes downstream storage into a self-sustaining metastable collapse. **Decision/containment rule:** Cap outbound retries per hop with a ratio budget (e.g., 10%) and propagate absolute caller deadlines so retries stop once the caller times out. Proof: [`../examples/rpc-sessions-swim.test.ts`](../examples/rpc-sessions-swim.test.ts) › `"3 layers x 3 attempts turn 1 request into 27 leaf calls"` — asserts `leafCalls(3, 1, 3, null) === 27` and `leafCalls(3, 1000, 3, null) === 27_000`.
+- **SWIM single degraded edge masks live target under direct-only probes — Trigger:** Asymmetric packet loss affects only the link between prober `0` and target `1` (80% loss each way) while other paths lose 2%. **Observable signal:** With $k=0$ indirect helpers, direct probes falsely suspect live node `1` in most protocol periods, churning cluster membership gossip. **Blast radius:** Unnecessary leader failovers, shard rebalances, and membership flapping across healthy clusters. **Decision/containment rule:** Enable $k \ge 3$ indirect `PING-REQ` probes (bounded at $1 + 4k$ messages per node period) plus incarnation-number refutations and Lifeguard self-health backoff. Proof: [`../examples/rpc-sessions-swim.test.ts`](../examples/rpc-sessions-swim.test.ts) › `"k = 0 (direct only) wrongly suspects a live node most periods; k = 3 almost never"` — asserts `direct.falseSuspects > 800` while `indirect.falseSuspects < 40` over 2,000 periods.
+- **Static failure-detector timeout below post-GST delay bound flaps forever — Trigger:** A heartbeat detector keeps a fixed timeout $\Delta_q < \pi + \delta$ after GST (where period $\pi=10$, max delay $\delta=20$, fixed $\Delta_q=15$). **Observable signal:** Repeated suspect/unsuspect transitions occur indefinitely after GST (`falseSuspicionsAfter > 0` across >90% of seeds). **Blast radius:** Persistent churn in consensus elections and connection pools despite a stabilized network. **Decision/containment rule:** Adapt timeouts upward on every false suspicion (or derive them from a windowed $\Phi$-Accrual distribution with a minimum standard-deviation floor) to achieve $\Diamond P$. Proof: [`../examples/rpc-sessions-swim.test.ts`](../examples/rpc-sessions-swim.test.ts) › `"negative: a fixed timeout smaller than period + delta keeps flapping forever"` — asserts more than 90 of 100 seeds flap after GST when `adaptive: false` (companion bounded spec `02b-rpc-watermark.tla.ts` separately checks the per-client watermark at-most-once invariant).
 
 ## Continuity
 

@@ -141,7 +141,7 @@ _Step-by-step mechanics:_ (1) WGL considers unlinearized operations whose invoca
 
 ---
 
-<!-- algorithm: WGL_CHECK lib=../examples/lib/04-linearizability-checker.ts#checkLinearizability -->
+<!-- algorithm: WGL_CHECK lib=../examples/lib/linearizability-checker.ts#checkLinearizability -->
 
 ```text
 WGL_CHECK(history, initialState)
@@ -166,7 +166,7 @@ Restricting candidates to `op.inv <= minRes` guarantees that no unlinearized ope
 
 **Optimizations:** Partitioning the history by key ($P$-compositionality, as in Porcupine) turns one $N$-operation search into independent per-key searches, slashing exponential blowup to microseconds per key when operations touch disjoint objects; the trade-off is that multi-key transactions cannot be partitioned this way and require serializability checkers (e.g., Elle). Using a bitset instead of string-joined IDs eliminates heap allocation in the memo key.
 
-Runnable TypeScript implementation: [`checkLinearizability`](../examples/lib/04-linearizability-checker.ts).
+Runnable implementations: TypeScript [`checkLinearizability`](../examples/lib/linearizability-checker.ts), Python [`check_linearizability`](../examples/python/lib/linearizability_checker.py), Scala [`checkLinearizability`](../examples/scala/lib/LinearizabilityChecker.scala).
 
 ## Study Cases: Common Failure Modes vs. Production Practice
 
@@ -184,7 +184,7 @@ Runnable TypeScript implementation: [`checkLinearizability`](../examples/lib/04-
 
 ## Expert and Niche Boundary Cases
 
-- **New-then-old anomaly between overlapping writer and sequential readers — Trigger:** A slow write `W(1)` spans `[1, 20]` while `R_A` (`[5, 10]`) observes `1` and a strictly later `R_B` (`[12, 15]`) observes `0`. **Observable signal:** WGL linearizability checker rejects the history despite `R_A` and `R_B` both overlapping `W(1)` individually, because placing `R_A` after `W(1)` forces `R_B` after `W(1)` too. **Blast radius:** Breaks monotonicity across clients and violates atomic register semantics even on single-key histories. **Decision/containment rule:** Require readers to perform ABD write-back (or leader ReadIndex confirmation) before returning any newly observed write value. Proof: [`../examples/04-linearizability-checker.test.ts`](../examples/04-linearizability-checker.test.ts) › `"Catches new-then-old anomaly across concurrent readers"` — asserts `checkLinearizability` returns `false` for `W(1)[1,20]`, `R(1)[5,10]`, `R(0)[12,15]`.
+- **New-then-old anomaly between overlapping writer and sequential readers — Trigger:** A slow write `W(1)` spans `[1, 20]` while `R_A` (`[5, 10]`) observes `1` and a strictly later `R_B` (`[12, 15]`) observes `0`. **Observable signal:** WGL linearizability checker rejects the history despite `R_A` and `R_B` both overlapping `W(1)` individually, because placing `R_A` after `W(1)` forces `R_B` after `W(1)` too. **Blast radius:** Breaks monotonicity across clients and violates atomic register semantics even on single-key histories. **Decision/containment rule:** Require readers to perform ABD write-back (or leader ReadIndex confirmation) before returning any newly observed write value. Proof: [`../examples/linearizability-checker.test.ts`](../examples/linearizability-checker.test.ts) › `"Catches new-then-old anomaly across concurrent readers"` — asserts `checkLinearizability` returns `false` for `W(1)[1,20]`, `R(1)[5,10]`, `R(0)[12,15]`.
 - **Single-key linearizability passes while cross-key invariants fail — Trigger:** A service checks linearizability independently per key via $P$-compositionality on a multi-key transfer/swap history. **Observable signal:** Each key's projected sub-history $H|_k$ passes WGL while cross-key totals momentarily double-count or lose value during concurrent transactions. **Blast radius:** Application-level invariants spanning two or more keys break silently despite green per-key linearizability tests. **Decision/containment rule:** Apply $P$-compositionality strictly to single-object operations; verify multi-key atomicity and anti-dependency cycles ($G_0/G_1/G_2$) with transactional checkers like Elle. Proof: non-executable — the repository's WGL harness models only a single register without multi-key transaction histories; see [§4](#4-transactional-isolation-vs-distributed-consistency).
 - **WGL exponential blowup under high concurrency and stalled requests — Trigger:** Hundreds of concurrent operations overlap a long-stalled or never-returning request on a single hot key, preventing `minRes` from advancing. **Observable signal:** Verification latency and memo-table memory grow super-polynomially ($O(2^n)$) and exhaust checker heap before returning a verdict. **Blast radius:** Automated CI/Jepsen history checks time out and hide real anomalies on hot-key workloads. **Decision/containment rule:** Keep per-key test concurrency small, inject distinct values per write to collapse branching, and split histories at unambiguous quiescent points. Proof: non-executable — the checker verifies small 3-operation traces deterministically rather than benchmarking stalled-request state explosion; see [§5](#5-algorithmic-verification-the-wing-gong-wgl-algorithm).
 

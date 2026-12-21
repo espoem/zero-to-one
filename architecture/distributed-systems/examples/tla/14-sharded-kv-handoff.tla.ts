@@ -1,7 +1,7 @@
 // Bounds: 2 replica groups (100 owns shard 0 initially, 200 empty); key 'k1'; values 'v1' | 'v2';
 // sequential handoff: put -> freezeAndExtractShard -> assignShard -> post-handoff write attempts.
 // Unmodeled: Raft log replication inside each group, concurrent cross-shard transactions, and controller failures.
-import { ReplicaGroup } from '../lib/14-sharded-kv.ts';
+import { ReplicaGroup } from '../lib/sharded-kv.ts';
 
 let g100 = new ReplicaGroup(100, [0]);
 let g200 = new ReplicaGroup(200, []);

@@ -1,7 +1,7 @@
 // Seeded-bug negative spec: omitting beforeVal restore in Undo leaves loser page dirty after recovery (expected exit 12).
 // Bounds: 2 transactions (T1 committed, T2 loser), 2 pages (10, 20), before/after values in {0, 10, 20}, at most 2 recovery invocations. Unmodeled: fuzzy checkpoints spanning concurrent writers, full page images for torn pages, and log truncation.
-// Implementation: architecture/data-systems/examples/lib/06-aries-wal-recovery.ts (ARIESRecoveryEngine).
-import { ARIESRecoveryEngine } from './mutants/06-aries-wal-recovery.ts';
+// Implementation: architecture/data-systems/examples/lib/aries-wal-recovery.ts (ARIESRecoveryEngine).
+import { ARIESRecoveryEngine } from './mutants/aries-wal-recovery.ts';
 
 let engine = new ARIESRecoveryEngine();
 let seeded = false;

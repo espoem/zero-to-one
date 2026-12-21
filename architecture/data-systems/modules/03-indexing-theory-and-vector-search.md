@@ -111,7 +111,7 @@ Where:
 
 $$\text{IDF}(q_i) = \ln \left( \frac{N - n(q_i) + 0.5}{n(q_i) + 0.5} + 1 \right)$$
 
-<!-- algorithm: BM25_SCORE lib=../examples/lib/12-vector-ann-hnsw.ts#InvertedIndexBM25 -->
+<!-- algorithm: BM25_SCORE lib=../examples/lib/vector-ann-hnsw.ts#InvertedIndexBM25 -->
 
 ```text
 BM25_SCORE(postings, docLengths, totalLength, queryTokens, k1, b)
@@ -133,7 +133,9 @@ BM25_SCORE(postings, docLengths, totalLength, queryTokens, k1, b)
 
 **Complexity:** $O(\sum_{q \in Q} \text{df}(q) + M \log M)$ time where $\text{df}(q)$ is each query term's postings list length and $M$ is matched document count, with $O(M)$ accumulator space. Accumulating scores per term avoids scanning non-matching documents, while hyperbolic saturation bounds repeated term inflation at $k_1 + 1$.
 
-**Optimizations:** Production search engines store delta-gap compressed postings with block-max upper bounds (Block-Max WAND) to skip blocks that cannot enter the top-$k$ heap, trading extra per-block metadata and skip pointers for large latency savings on common stop-word queries. See [`../examples/lib/12-vector-ann-hnsw.ts`](../examples/lib/12-vector-ann-hnsw.ts).
+**Optimizations:** Production search engines store delta-gap compressed postings with block-max upper bounds (Block-Max WAND) to skip blocks that cannot enter the top-$k$ heap, trading extra per-block metadata and skip pointers for large latency savings on common stop-word queries. See [`../examples/lib/vector-ann-hnsw.ts`](../examples/lib/vector-ann-hnsw.ts).
+
+Runnable implementations: TypeScript [`InvertedIndexBM25`](../examples/lib/vector-ann-hnsw.ts), Python [`InvertedIndexBM25`](../examples/python/lib/vector_ann_hnsw.py), Scala [`InvertedIndexBM25`](../examples/scala/lib/VectorAnnHnsw.scala).
 
 ---
 
@@ -250,7 +252,7 @@ graph TD
   - $ef\_construction$: Size of the dynamic candidate list during graph construction (typically $64–200$).
   - $ef\_search$: Size of the candidate list during query execution. Higher values linearly increase search latency while asymptotically improving recall.
 
-<!-- algorithm: HNSW_GREEDY_SEARCH lib=../examples/lib/12-vector-ann-hnsw.ts#ToyHNSW -->
+<!-- algorithm: HNSW_GREEDY_SEARCH lib=../examples/lib/vector-ann-hnsw.ts#ToyHNSW -->
 
 ```text
 HNSW_GREEDY_SEARCH(graph, query, k)
@@ -276,7 +278,9 @@ HNSW_GREEDY_SEARCH(graph, query, k)
 
 **Complexity:** Empirically $O(\text{deg} \cdot \text{hops} \cdot d)$ distance evaluations for single-layer greedy routing (improving to $O(\log N \cdot M \cdot d)$ across full multi-layer HNSW with `ef_search` beam search), using $O(V)$ visited-set space for $V$ visited vertices. Maintaining `visited` prevents cycles across undirected proximity edges, while sorting collected candidates returns the closest discovered subset.
 
-**Optimizations:** Full HNSW adds exponentially decaying express highway layers plus dynamic `ef_search` priority queues and quantized vectors (SQ8/PQ/BBQ) to escape local minima and fit graphs in DRAM, trading higher build time (`ef_construction`), memory for graph edges, and small recall loss for sub-millisecond search at million-vector scale. See [`../examples/lib/12-vector-ann-hnsw.ts`](../examples/lib/12-vector-ann-hnsw.ts).
+**Optimizations:** Full HNSW adds exponentially decaying express highway layers plus dynamic `ef_search` priority queues and quantized vectors (SQ8/PQ/BBQ) to escape local minima and fit graphs in DRAM, trading higher build time (`ef_construction`), memory for graph edges, and small recall loss for sub-millisecond search at million-vector scale. See [`../examples/lib/vector-ann-hnsw.ts`](../examples/lib/vector-ann-hnsw.ts).
+
+Runnable implementations: TypeScript [`ToyHNSW`](../examples/lib/vector-ann-hnsw.ts), Python [`ToyHNSW`](../examples/python/lib/vector_ann_hnsw.py), Scala [`ToyHNSW`](../examples/scala/lib/VectorAnnHnsw.scala).
 
 ### 3. Vector Quantization Techniques (Compression)
 
@@ -341,8 +345,8 @@ _Step-by-step mechanics:_ (1) Composite B-Tree Skip Scan jumps across distinct l
 
 ## Expert and Niche Boundary Cases
 
-- **Greedy proximity-graph search returns approximate rather than exact top-K — Trigger:** Searching a proximity graph from a single entry point without full dataset exhaustion or high `ef_search`. **Observable signal:** Recall overlap against exact brute-force top-5 is high (at least 3/5 in the deterministic 100-vector harness) yet not guaranteed to equal 5/5 due to local minima. **Blast radius:** Missed top-relevant items in RAG or deduplication pipelines that assume exact nearest-neighbor semantics. **Decision/containment rule:** Benchmark recall@k against an exact brute-force oracle on representative production vectors and tune `M`/`ef_search` (or fall back to exact scan on tiny filtered sets). Proof: [`../examples/12-vector-ann-hnsw.test.ts`](../examples/12-vector-ann-hnsw.test.ts) › `"evaluates Vector Approximate Nearest Neighbor search against brute-force ground truth"` — asserts at least 3/5 overlap between greedy graph ANN search and exact Euclidean top-5 on 100 16-D vectors.
-- **BM25 excludes zero-term matches and weights shared terms above unrelated documents — Trigger:** Scoring a corpus where two documents share both query terms and one document shares none. **Observable signal:** Only matching postings lists are accumulated, placing docs `1` and `3` in the top two and omitting doc `2` completely from the ranked result list. **Blast radius:** Lexical-only search returns zero hits on semantic paraphrases or synonym queries with no shared tokens. **Decision/containment rule:** Pair BM25 with vector retrieval via Reciprocal Rank Fusion (RRF) when vocabulary mismatch matters, keeping exact lexical scoring for identifiers and error codes. Proof: [`../examples/12-vector-ann-hnsw.test.ts`](../examples/12-vector-ann-hnsw.test.ts) › `"correctly ranks documents using Okapi BM25 relevance scoring"` — asserts matching documents 1 and 3 rank top-2 and non-matching document 2 is absent.
+- **Greedy proximity-graph search returns approximate rather than exact top-K — Trigger:** Searching a proximity graph from a single entry point without full dataset exhaustion or high `ef_search`. **Observable signal:** Recall overlap against exact brute-force top-5 is high (at least 3/5 in the deterministic 100-vector harness) yet not guaranteed to equal 5/5 due to local minima. **Blast radius:** Missed top-relevant items in RAG or deduplication pipelines that assume exact nearest-neighbor semantics. **Decision/containment rule:** Benchmark recall@k against an exact brute-force oracle on representative production vectors and tune `M`/`ef_search` (or fall back to exact scan on tiny filtered sets). Proof: [`../examples/vector-ann-hnsw.test.ts`](../examples/vector-ann-hnsw.test.ts) › `"evaluates Vector Approximate Nearest Neighbor search against brute-force ground truth"` — asserts at least 3/5 overlap between greedy graph ANN search and exact Euclidean top-5 on 100 16-D vectors.
+- **BM25 excludes zero-term matches and weights shared terms above unrelated documents — Trigger:** Scoring a corpus where two documents share both query terms and one document shares none. **Observable signal:** Only matching postings lists are accumulated, placing docs `1` and `3` in the top two and omitting doc `2` completely from the ranked result list. **Blast radius:** Lexical-only search returns zero hits on semantic paraphrases or synonym queries with no shared tokens. **Decision/containment rule:** Pair BM25 with vector retrieval via Reciprocal Rank Fusion (RRF) when vocabulary mismatch matters, keeping exact lexical scoring for identifiers and error codes. Proof: [`../examples/vector-ann-hnsw.test.ts`](../examples/vector-ann-hnsw.test.ts) › `"correctly ranks documents using Okapi BM25 relevance scoring"` — asserts matching documents 1 and 3 rank top-2 and non-matching document 2 is absent.
 - **Uncompressed float32 dense vectors saturate DRAM before disk I/O — Trigger:** Loading millions of 1536-dimensional `float32` embeddings into an in-memory HNSW graph without quantization. **Observable signal:** RSS jumps beyond raw vector footprint (~6.14 GB per 1M 1536-D vectors before graph adjacency pointers) and triggers page thrashing or OOM kills during index builds. **Blast radius:** Full search-node outages and prolonged segment recovery times. **Decision/containment rule:** Apply SQ8 (4×), PQ (16–32×), or binary/BBQ quantization with exact-vector rescoring from NVMe before scaling RAM vertically. Proof: non-executable — the `../examples/` harness indexes 100 synthetic 16-D vectors without quantization or RSS profiling; see [Vector Quantization Techniques](#3-vector-quantization-techniques-compression).
 
 ## Continuity

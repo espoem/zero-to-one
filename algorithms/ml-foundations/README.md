@@ -2,7 +2,7 @@
 
 A rigorous, mathematically grounded curriculum covering numerical Python internals, classical ML pipelines and metrics, eight neural network architectures with formal equations and animated schematics, LLM KV-cache compression math, weight/activation quantization, and production statistical drift monitoring.
 
-> Verified against Node 26.13.0, TypeScript 7.1.2, Python 3.15.3, uv 0.13.6, NumPy 2.5.5, SciPy 1.18.1, scikit-learn 1.9.1, Pydantic 2.14.4, and DVC 3.67.1 on 2026-11-28
+> Verified against Node 26.13.0, TypeScript 7.1.2, Python 3.15.3, uv 0.13.6, NumPy 2.5.5, SciPy 1.18.1, scikit-learn 1.9.1, Pydantic 2.14.4, and DVC 3.67.1 on 2026-12-21
 
 ---
 

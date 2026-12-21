@@ -1,5 +1,5 @@
 // Seeded bug for the TLA-ts invariant check: lca returns the lifted node itself instead of stepping to its parent after the descending loop.
-// Copied from ../../../lib/05b-sweep-line-lca-and-tree-dp.ts; only the marked defect differs.
+// Copied from ../../../lib/sweep-line-lca-and-tree-dp.ts; only the marked defect differs.
 export interface Tree {
   parent: number[];
   depth: number[];

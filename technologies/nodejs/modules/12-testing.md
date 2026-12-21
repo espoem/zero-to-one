@@ -117,7 +117,7 @@ A test file whose handles never close (an open server, an interval, a database p
 
 ### 3.4 Testing TypeScript
 
-This track's tests are `.ts` files executed directly: `node --test` loads them through type stripping, so tests and production use the same loader and the same erasable-syntax rules ([module 03 §7.1](03-modules-and-packages.md#71-rules-each-pinned-in-the-test)). Type checking is a separate gate, `tsc --noEmit -p tsconfig.json` (TypeScript 7.0.2 here), run in CI next to the tests. Consequences:
+This track's tests are `.ts` files executed directly: `node --test` loads them through type stripping, so tests and production use the same loader and the same erasable-syntax rules ([module 03 §7.1](03-modules-and-packages.md#71-rules-each-pinned-in-the-test)). Type checking is a separate gate, `tsc --noEmit -p tsconfig.json` (TypeScript 7.1.2 here), run in CI next to the tests. Consequences:
 
 - a type error never fails a test run, and a passing type check never proves runtime behaviour: run both;
 - tests cannot use `enum`, parameter properties or runtime namespaces (the pool and stream classes in this track declare fields explicitly for that reason);

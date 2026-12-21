@@ -1,7 +1,7 @@
 // Seeded-bug spec: popFront forgets to repoint the successor prev link, so a later pushBack splices after a removed node, so chainMatchesModel must be violated (exit 12).
 // Bounds: values in {"a", "b"}, operations pushBack and popFront, at most 4 operations, list length <= 4.
 // Unmodeled: arbitrary interior insertion and removal (the list exposes only pushBack and popFront).
-// Implementation: algorithms/dsa/examples/lib/02-linear-structures-and-deque.ts (SentinelLinkedList).
+// Implementation: algorithms/dsa/examples/lib/linear-structures-and-deque.ts (SentinelLinkedList).
 import { SentinelLinkedList } from './mutants/sentinel-list-prev-bug.ts';
 
 let list = new SentinelLinkedList<string>();

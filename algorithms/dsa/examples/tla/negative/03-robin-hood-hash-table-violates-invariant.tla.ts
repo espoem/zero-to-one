@@ -3,7 +3,7 @@
 // operations set and delete, at most 4 operations.
 // Unmodeled: tables larger than 8 slots, adversarial hash collisions
 // beyond what FNV-1a produces for these keys.
-// Implementation: algorithms/dsa/examples/lib/03-hashing-and-hash-tables.ts (RobinHoodHashTable).
+// Implementation: algorithms/dsa/examples/lib/hashing-and-hash-tables.ts (RobinHoodHashTable).
 import { RobinHoodHashTable } from './mutants/robin-hood-delete-bug.ts';
 
 let table = new RobinHoodHashTable<string, number>(2);

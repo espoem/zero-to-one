@@ -1,7 +1,7 @@
 // Seeded-bug spec: dequeue reads the slot after head instead of the head slot, skipping the FIFO front; queueMatchesFifo must be violated (exit 12).
 // Bounds: values in {"a", "b"}, enqueue and dequeue operations, at most 4 operations, live queue length <= 4.
 // Unmodeled: compaction triggered only after head >= 32 and half-full (covered by the node:test fast-check suite), undefined-slot reference release.
-// Implementation: algorithms/dsa/examples/lib/02b-queues-and-min-stack.ts (HeadIndexQueue).
+// Implementation: algorithms/dsa/examples/lib/queues-and-min-stack.ts (HeadIndexQueue).
 import { HeadIndexQueue } from './mutants/head-index-queue-off-by-one-bug.ts';
 
 let queue = new HeadIndexQueue<string>();

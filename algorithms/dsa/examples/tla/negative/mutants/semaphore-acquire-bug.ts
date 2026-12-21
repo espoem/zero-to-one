@@ -1,5 +1,5 @@
 // Seeded bug for the TLA-ts invariant check: tryAcquire grants a permit when none is available, driving the count negative.
-// Copied from ../../../lib/14-concurrency-and-interview.ts; only the marked defect differs.
+// Copied from ../../../lib/concurrency-and-interview.ts; only the marked defect differs.
 export class CountingSemaphore {
   private available: number;
   private readonly maxPermits: number;

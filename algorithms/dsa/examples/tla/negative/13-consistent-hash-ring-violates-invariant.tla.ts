@@ -2,7 +2,7 @@
 // Bounds: nodes in {"n1", "n2", "n3"}, 2 virtual nodes per physical node, lookup keys in {"a", "b"}, at most 3
 // add/remove operations.
 // Unmodeled: load balance across many keys (statistical, covered by the node:test suite).
-// Implementation: algorithms/dsa/examples/lib/13-probabilistic-and-caches.ts (ConsistentHashRing, fnv1a).
+// Implementation: algorithms/dsa/examples/lib/probabilistic-and-caches.ts (ConsistentHashRing, fnv1a).
 import { ConsistentHashRing } from './mutants/consistent-ring-remove-bug.ts';
 
 let ring = new ConsistentHashRing(2);

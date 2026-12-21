@@ -1,7 +1,7 @@
 // Bounds: 2 replicas (s1, s2); element 'a'; tags in {'t1', 't2'}; initial shared add('a', 't1');
 // concurrent remove on s1 and add('a', 't2') on s2; bidirectional merge.
 // Unmodeled: >2 replicas, multi-element sets, and causal-stability tombstone garbage collection.
-import { ORSet } from '../lib/11-crdts.ts';
+import { ORSet } from '../lib/crdts.ts';
 
 let s1 = new ORSet<string>();
 let s2 = new ORSet<string>();

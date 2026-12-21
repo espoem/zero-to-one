@@ -1,5 +1,5 @@
 // Seeded bug for the TLA-ts invariant check: eviction removes the most recently used node instead of the least recently used one.
-// Copied from ../../../lib/13-probabilistic-and-caches.ts; only the marked defect differs.
+// Copied from ../../../lib/probabilistic-and-caches.ts; only the marked defect differs.
 export interface DNode<K, V> {
   key: K;
   val: V;

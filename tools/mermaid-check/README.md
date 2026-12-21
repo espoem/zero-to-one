@@ -9,6 +9,8 @@ mise exec -- node check.mjs ../..                       # whole repository
 mise exec -- node check.mjs ../../technologies/solidjs  # one track
 ```
 
+`npm ci` runs `prune-sourcemaps.mjs` as a `postinstall` step, deleting dependency `.map` files that the parser never loads (about 160 MB in a fresh install, with no effect on diagram validation).
+
 Common fixes:
 
 - **Sequence diagrams:** `;` ends a statement, so write `#59;` inside message or note text.

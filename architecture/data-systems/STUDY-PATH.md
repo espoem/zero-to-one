@@ -29,7 +29,7 @@ flowchart TD
     M09 --> M10
 ```
 
-**Start-here checkpoint:** run `cd architecture/data-systems && mise exec -- npm test` to execute all 13 hermetic `node:test` suites (34 tests) followed by `npm run test:tla` (10 positive + 10 seeded-bug negative TLA-ts specs via `tools/tla-check/run.mjs`).
+**Start-here checkpoint:** run `cd architecture/data-systems && mise exec -- npm test` to execute the hermetic TypeScript (`node:test` + `fast-check`), Python 3.15 (`pytest` + Hypothesis), and Scala 3.10.1 (MUnit + `munit-scalacheck`) suites followed by `npm run test:tla` (10 positive + 10 seeded-bug negative TLA-ts specs via `tools/tla-check/run.mjs`). TypeScript implementations and tests live in [`examples/lib/`](examples/lib/) and [`examples/`](examples/), Python implementations and tests in [`examples/python/lib/`](examples/python/lib/) and [`examples/python/`](examples/python/), and Scala implementations and tests in [`examples/scala/lib/`](examples/scala/lib/) and [`examples/scala/`](examples/scala/).
 
 ## Mastery Ladder
 
@@ -78,14 +78,14 @@ This track owns foundational database internals, relational theory, storage engi
 
 - **Choosing a route:** Read sequentially along the Ordered Route when building mental models from scratch; jump directly into a Job-to-Be-Done route when resolving a concrete production incident or design review.
 - **Using Study Cases vs. Expert boundaries:** Read `Study Cases` for cross-subsystem failure narratives (naive assumption, observable signal, trade-off). Read `Expert and Niche Boundary Cases` for exact trigger limits, blast radius, containment rules, and assertion-level proofs.
-- **What `non-executable` means:** A `Proof: non-executable — <reason>` label indicates the claimed boundary cannot be proved hermetically by the TypeScript suite in `examples/` (for example, multi-sector torn writes, `O_DIRECT` kernel alignment errors, or multi-engine cluster crash injection). Never mistake a baseline unit test for proof of an unmodeled OS or network failure mode.
-- **Bounded model checking note:** A passing `npm run test:tla` run confirms no stated invariant is violated inside each spec's finite `// Bounds:` domains and is not a proof for all inputs. Pure arithmetic, probabilistic, binary wire-encoding, and vector-scoring helpers (`08-consistent-hashing.ts`, `09-cache-xfetch.ts`, `10-schema-evolution.ts`, `12-vector-ann-hnsw.ts`, and async `SingleFlightCache`) are verified by unit/property tests instead of TLA-ts state graphs.
+- **What `non-executable` means:** A `Proof: non-executable — <reason>` label indicates the claimed boundary cannot be proved hermetically by the TypeScript, Python, or Scala test suites in `examples/` (for example, multi-sector torn writes, `O_DIRECT` kernel alignment errors, or multi-engine cluster crash injection). Never mistake a baseline unit test for proof of an unmodeled OS or network failure mode.
+- **Bounded model checking note:** A passing `npm run test:tla` run confirms no stated invariant is violated inside each spec's finite `// Bounds:` domains and is not a proof for all inputs. Pure arithmetic, probabilistic, binary wire-encoding, and vector-scoring helpers (`consistent-hashing.ts`, `cache-xfetch.ts`, `schema-evolution.ts`, `vector-ann-hnsw.ts`, and async `SingleFlightCache`) are verified by unit/property tests instead of TLA-ts state graphs.
 - **Running verification locally:**
 
 ```bash
 cd architecture/data-systems
-mise exec -- npm test          # Runs 13 node:test suites (34 tests) + 20 TLA-ts specs
-mise exec -- npm run typecheck # Runs tsc --noEmit
-mise exec -- npm run lint      # Runs oxlint against root config
-mise exec -- npm run fmt:check # Checks formatting with oxfmt
+mise exec -- npm test          # Runs TypeScript, Python, Scala, and 20 TLA-ts specs
+mise exec -- npm run typecheck # Runs tsc --noEmit, mypy, and Scala compile
+mise exec -- npm run lint      # Runs oxlint, ruff check, and Scala -Werror compile
+mise exec -- npm run fmt:check # Checks oxfmt, ruff format, and scala fmt
 ```

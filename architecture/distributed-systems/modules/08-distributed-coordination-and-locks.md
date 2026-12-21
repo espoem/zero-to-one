@@ -170,7 +170,7 @@ In dynamic container environments (Kubernetes), IP addresses churn constantly.
 
 ---
 
-<!-- algorithm: FAIR_LOCK_ACQUIRE_RELEASE lib=../examples/lib/08-lock-queue.ts#DistributedLockQueue -->
+<!-- algorithm: FAIR_LOCK_ACQUIRE_RELEASE lib=../examples/lib/lock-queue.ts#DistributedLockQueue -->
 
 ```text
 FAIR_LOCK_ACQUIRE_RELEASE(queue, notifications, clientId, op)
@@ -196,7 +196,7 @@ Each waiter registers a one-shot watch exclusively on its immediate predecessor 
 
 **Optimizations:** Replacing the array queue with an ordered map or doubly-linked list indexed by `clientId` turns `watchPredecessor` and `release` from $O(W)$ into $O(1)$, trading extra pointer memory per waiter. Deleting a middle waiter's crashed ephemeral node triggers only its single successor to re-watch `idx - 1`, preserving $O(1)$ notification fan-out.
 
-Runnable TypeScript implementation: [`DistributedLockQueue`](../examples/lib/08-lock-queue.ts).
+Runnable implementations: TypeScript [`DistributedLockQueue`](../examples/lib/lock-queue.ts), Python [`DistributedLockQueue`](../examples/python/lib/lock_queue.py), Scala [`DistributedLockQueue`](../examples/scala/lib/LockQueue.scala).
 
 ## Study Cases: Common Failure Modes vs. Production Practice
 
@@ -214,7 +214,7 @@ Runnable TypeScript implementation: [`DistributedLockQueue`](../examples/lib/08-
 
 ## Expert and Niche Boundary Cases
 
-- **Immediate-successor wakeup eliminates thundering herds on FIFO release — Trigger:** Three clients (`client_1`, `client_2`, `client_3`) enqueue sequentially, with `client_2` watching `client_1` and `client_3` watching `client_2`; `client_1` releases. **Observable signal:** `client2Woken` flips `true` and `currentHolder` becomes `'client_2'`, while `client3Woken` stays `false` until `client_2` releases. **Blast radius:** Broadcasting release notifications to all waiters causes $O(W^2)$ metadata read storms against ZooKeeper/etcd when $W$ is large. **Decision/containment rule:** Always watch only the immediately preceding sequential entry rather than the parent lock prefix. Proof: [`../examples/08-distributed-locks-and-coordination.test.ts`](../examples/08-distributed-locks-and-coordination.test.ts) › `"Sequential lock queue guarantees FIFO fairness without thundering herds"` — asserts `client2Woken === true`, `client3Woken === false`, and `currentHolder === 'client_2'` after `client_1` releases (companion bounded spec `08-lock-queue.tla.ts` checks FIFO wakeup safety across all phases).
+- **Immediate-successor wakeup eliminates thundering herds on FIFO release — Trigger:** Three clients (`client_1`, `client_2`, `client_3`) enqueue sequentially, with `client_2` watching `client_1` and `client_3` watching `client_2`; `client_1` releases. **Observable signal:** `client2Woken` flips `true` and `currentHolder` becomes `'client_2'`, while `client3Woken` stays `false` until `client_2` releases. **Blast radius:** Broadcasting release notifications to all waiters causes $O(W^2)$ metadata read storms against ZooKeeper/etcd when $W$ is large. **Decision/containment rule:** Always watch only the immediately preceding sequential entry rather than the parent lock prefix. Proof: [`../examples/lock-queue.test.ts`](../examples/lock-queue.test.ts) › `"Sequential lock queue guarantees FIFO fairness without thundering herds"` — asserts `client2Woken === true`, `client3Woken === false`, and `currentHolder === 'client_2'` after `client_1` releases (companion bounded spec `08-lock-queue.tla.ts` checks FIFO wakeup safety across all phases).
 - **Double-check omission lets non-owner release active lock — Trigger:** A paused former holder executes an unconditional `delete` after its lease expired and another client re-acquired the lock. **Observable signal:** `lock.currentHolder` drops to the wrong client or `null` while the new holder is still executing inside the critical section. **Blast radius:** Mutual exclusion breaks immediately across two live workers without even waiting for storage writes. **Decision/containment rule:** Guard every release with owner verification (`queue[0].clientId === clientId` or etcd `If(mod_revision == myRev) Delete`) plus downstream storage fencing tokens. Proof: non-executable — the lock-queue test exercises only owner-initiated releases without testing a non-owner release attempt; see [§5](#5-coordination-primitives-in-etcd-and-zookeeper).
 - **Session keepalive skew under split brain deletes live ephemeral key — Trigger:** A healthy client can reach a Kubernetes API node or proxy, yet its heartbeat TCP stream to the ZooKeeper/etcd leader stalls beyond the session TTL. **Observable signal:** The coordination service expires the lease and deletes the ephemeral lock znode while the client process remains alive and reports healthy local metrics. **Blast radius:** Simultaneous lock ownership between old and new holders for the entire overlap window. **Decision/containment rule:** Combine monotonic client-side lease-expiration self-abort with storage-side fencing tokens derived from `mod_revision` or `zxid` so late writes always fail closed. Proof: non-executable — session-timeout expiration and TCP keepalive stalls are outside the in-memory lock queue suite; see [§2](#2-the-lease-mechanism-and-the-gc-pause-trap).
 

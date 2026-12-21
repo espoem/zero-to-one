@@ -88,3 +88,7 @@ Counts: **0 blocker, 1 major, 6 minor** (7 findings).
 0 blocker · 1 major (C2-ACORE-01 SD remaining unmodeled stateful classes under a false completeness claim) · 6 minor (-02 AI M05/M06/M07 unframed case studies, -03 wrong consistent-hashing DOI, -04 bridge matrix module-span overclaim, -05 CF mock duration/README scope, -06 FP Q-FP-055 irrelevant Verification title, -07 two SD spec Bounds/invariant text defects).
 
 All nine cycle-1 arch-core findings are fixed or materially advanced at `eec404d`: the Scala and Python SUT extractions, the CF OIDC/peering lib extraction with audience assertion, both mock scoring keys, and the wallet mutant faithfulness are verified fixed by direct inspection and green suites, and all 66 mastery-layer modules plus every scoped mechanical gate (proof, link, pseudocode, heading, table, wrap, Mermaid, KaTeX, TLA exit codes, question schema) pass. The residual risk is concentrated in (a) TLA triage honesty in system-design, where the cycle-1 batch of 34 models is real but seven further stateful classes hide under a blanket pure/stateless claim, and (b) small exam/reference inaccuracies introduced or missed by the cycle-1 fixes (one wrong DOI, one overstated coverage matrix, one undeclared mock duration, one irrelevant Verification citation, and three unframed synthetic case studies).
+
+## Resolution (integrator, cycle 3)
+
+All cycle-2 findings in this lane were verified fixed in [mastery-fanout-c3-arch-core.md](./mastery-fanout-c3-arch-core.md); see its cycle-2 disposition for the per-finding evidence and final gate state.

@@ -1,4 +1,4 @@
-// Bounds: 2 indices ('a', 'b'), at most 4 seeded alias-update transitions (seed, failedUpdate, swap, addSecondWrite), alias names 'seed' and 'products'. Unmodeled: filters and routing on alias entries, index deletion via remove_index, concurrent alias updates, and partial write failures inside the cluster state.
+// Bounds: 2 indices ('a', 'b'), at most 4 seeded alias-update transitions (seed, failedUpdate, swap, addSecondWrite), alias names 'seed'. Unmodeled: filters and routing on alias entries, index deletion via remove_index, concurrent alias updates, and partial write failures inside the cluster state.
 // Implementation: technologies/elasticsearch/examples/lib/lifecycle.ts (AliasRegistry).
 import { AliasRegistry } from '../lib/lifecycle.ts';
 

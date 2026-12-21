@@ -1,5 +1,5 @@
 // Seeded bug for the TLA-ts invariant check: push records the pushed value instead of the running minimum.
-// Copied from ../../../lib/02b-queues-and-min-stack.ts; only the marked defect differs.
+// Copied from ../../../lib/queues-and-min-stack.ts; only the marked defect differs.
 export class MinStack {
   private data: number[] = [];
   private mins: number[] = []; // mins[i] = min(data[0..i])

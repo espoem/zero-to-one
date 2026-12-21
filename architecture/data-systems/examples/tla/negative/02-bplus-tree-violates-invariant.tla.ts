@@ -1,7 +1,7 @@
 // Seeded-bug negative spec: omitting leaf right-sibling pointer breaks range scan completeness (expected exit 12).
 // Bounds: order 3 B+Tree, keys in {1, 2, 3, 4}, at most 4 inserts. Unmodeled: deletion/underflow merging, duplicate-key compaction histories beyond overwrites, and concurrent B-link splits.
-// Implementation: architecture/data-systems/examples/lib/02-bplus-tree.ts (BPlusTree).
-import { BPlusTree } from './mutants/02-bplus-tree.ts';
+// Implementation: architecture/data-systems/examples/lib/bplus-tree.ts (BPlusTree).
+import { BPlusTree } from './mutants/bplus-tree.ts';
 
 let tree = new BPlusTree<number, number>(3);
 let insertedKeys = new Map<number, number>();

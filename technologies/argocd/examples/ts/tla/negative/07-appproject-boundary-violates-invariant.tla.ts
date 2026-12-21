@@ -1,4 +1,4 @@
-// Seeded-bug spec: validateAppProjectAccess accepts a forbidden repository when its destination matches,
+// Seeded-bug spec: validateAppProjectAccess accepts a forbidden repository when its destination matches, violating appProjectBoundaryHolds (exit 12).
 // Bounds: requested repository in {team-a-repo, forbidden-repo}; requested namespace in {team-a-dev, other-ns}; at most 4 requests per run.
 // Unmodeled: wildcard pattern edge cases beyond the fixture, manifest resource allow/deny lists, Casbin RBAC evaluation, and cluster-level impersonation.
 // Implementation: technologies/argocd/examples/ts/lib/argocd-model.ts (validateAppProjectAccess).

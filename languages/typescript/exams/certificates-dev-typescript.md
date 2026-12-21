@@ -1201,7 +1201,7 @@ What does `verbatimModuleSyntax: true` require when importing a symbol used only
 - Why not B: Namespace imports can still be marked type-only, but they are not required for all types.
 - Why not C: `any` does not satisfy the module-syntax rule.
 - Why not D: Module resolution still runs; the flag changes import emission semantics.
-- Ref: [modules/06-modules-declarations-and-tsconfig.md](../modules/06-modules-declarations-and-tsconfig.md#52-ambient-modules-for-non-code-assets), https://www.typescriptlang.org/docs/handbook/modules/reference.html
+- Ref: [modules/06-modules-declarations-and-tsconfig.md](../modules/06-modules-declarations-and-tsconfig.md#4-import-elision-and-verbatimmodulesyntax), https://www.typescriptlang.org/docs/handbook/modules/reference.html
 
 </details>
 

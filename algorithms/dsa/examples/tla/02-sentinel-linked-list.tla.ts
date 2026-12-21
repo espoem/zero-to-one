@@ -1,7 +1,7 @@
 // Bounds: values in {"a", "b"}, operations pushBack and popFront, at most 4 operations, list length <= 4.
 // Unmodeled: arbitrary interior insertion and removal (the list exposes only pushBack and popFront).
-// Implementation: algorithms/dsa/examples/lib/02-linear-structures-and-deque.ts (SentinelLinkedList).
-import { SentinelLinkedList } from '../lib/02-linear-structures-and-deque.ts';
+// Implementation: algorithms/dsa/examples/lib/linear-structures-and-deque.ts (SentinelLinkedList).
+import { SentinelLinkedList } from '../lib/linear-structures-and-deque.ts';
 
 let list = new SentinelLinkedList<string>();
 let model: string[] = [];

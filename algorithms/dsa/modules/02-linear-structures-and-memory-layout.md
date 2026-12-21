@@ -198,7 +198,7 @@ The V8 source (`JSObject::NewElementsCapacity` in `src/objects/js-objects.h`) co
 
 A folk argument says factors below the golden ratio $\varphi \approx 1.618$ let a malloc-style allocator reuse the memory freed by earlier growths, because the sum of all earlier blocks eventually exceeds the next request. It is a heuristic about _one_ allocator policy, not a theorem, and V8 does not rely on it (the GC moves objects). Treat it as trivia, not as a design rule.
 
-Executable check in `examples/02b-linear-structures-deep.test.ts`: simulated copy counts stay below $n g/(g-1)$ for $g \in \{1.5, 2, 4\}$; the V8 formula stays below $3n$; the additive $+16$ policy multiplies its copy count by more than 3.5 when $n$ doubles, which is the signature of quadratic growth.
+Executable check in `examples/linear-structures-deep.test.ts`: simulated copy counts stay below $n g/(g-1)$ for $g \in \{1.5, 2, 4\}$; the V8 formula stays below $3n$; the additive $+16$ policy multiplies its copy count by more than 3.5 when $n$ doubles, which is the signature of quadratic growth.
 
 ---
 
@@ -216,7 +216,7 @@ Section 3 said `shift()` is $O(n)$. That is the cost _the specification prescrib
 
 **The safe pattern: head index with compaction.** Keep `items` and an integer `head`; dequeue reads `items[head++]`. Reclaim the dead prefix when it has grown to at least half the array:
 
-<!-- algorithm: HEAD_INDEX_DEQUEUE lib=../examples/lib/02b-queues-and-min-stack.ts#HeadIndexQueue -->
+<!-- algorithm: HEAD_INDEX_DEQUEUE lib=../examples/lib/queues-and-min-stack.ts#HeadIndexQueue -->
 
 ```text
 HEAD_INDEX_DEQUEUE(Q)
@@ -236,7 +236,7 @@ HEAD_INDEX_DEQUEUE(Q)
 
 **Optimizations:** Clearing `Q.items[Q.head] = NIL` releases object references for garbage collection immediately, and deferring compaction until `Q.head >= 32` and `2 * Q.head >= length` keeps total copies at most one per dequeue at the trade-off of retaining up to $2\times$ memory slack before compaction and occasional $O(\text{live})$ compaction pauses.
 
-**Implementation:** [`02b-queues-and-min-stack.ts`](../examples/lib/02b-queues-and-min-stack.ts) (`HeadIndexQueue`).
+**Implementation:** [`queues-and-min-stack.ts`](../examples/lib/queues-and-min-stack.ts) (`HeadIndexQueue`). Python: [`HeadIndexQueue`](../examples/python/lib/queues_and_min_stack.py); Scala: [`HeadIndexQueue`](../examples/scala/lib/QueuesAndMinStack.scala).
 
 _Invariant:_ $0 \le \text{head} \le |\text{items}|$ and the live queue is `items[head:]`. _Amortized cost:_ when compaction runs, the live suffix has length $\le \text{head}$ (because $2\,\text{head} \ge |\text{items}|$), so it copies at most as many elements as were dequeued since the previous compaction. Charge one unit to each dequeue and total copying is at most the number of dequeues; every dequeue is $O(1)$ amortized. The property test asserts `moved <= dequeues` over random operation sequences and compares every result with a naive model.
 
@@ -284,7 +284,7 @@ _Animated comparison of power-of-two circular ring-buffer wrap-around `(head + i
 
 ### 9.1 In-place reversal
 
-<!-- algorithm: REVERSE_LIST lib=../examples/lib/02b-linear-structures-deep.ts#reverseList -->
+<!-- algorithm: REVERSE_LIST lib=../examples/lib/linear-structures-deep.ts#reverseList -->
 
 ```text
 REVERSE_LIST(head)
@@ -303,7 +303,7 @@ REVERSE_LIST(head)
 
 **Optimizations:** Rewiring `curr.next` in place avoids the $O(n)$ stack frame cost of recursive reversal and eliminates node reallocation, trading away persistence (old references to the head observe only the last node after mutation).
 
-**Implementation:** [`02b-linear-structures-deep.ts`](../examples/lib/02b-linear-structures-deep.ts) (`reverseList`).
+**Implementation:** [`linear-structures-deep.ts`](../examples/lib/linear-structures-deep.ts) (`reverseList`). Python: [`reverse_list`](../examples/python/lib/linear_structures_deep.py); Scala: [`reverseList`](../examples/scala/lib/LinearStructuresDeep.scala).
 
 _Invariant:_ at the top of the iteration that processes the $j$-th node (0-based), `prev` is the head of the already reversed list $v_{j-1} \to \cdots \to v_0 \to \text{NIL}$ and `curr` is the untouched suffix $v_j \to \cdots$. Initially $j = 0$ and `prev` is NIL. Each iteration moves one node; on exit `curr` is NIL, so the reversed prefix is the whole list. The test checks this invariant structurally at **every** iteration for lists up to 60 nodes.
 
@@ -341,7 +341,7 @@ Section 5 listed formulas; this section proves the ones that interviews and bitm
 
 **SWAR popcount** (population count in $O(\log w)$ word operations, no loop): sum bits in pairs, then nibbles, then bytes, then gather the byte sums with one multiply.
 
-<!-- algorithm: POPCOUNT32 lib=../examples/lib/02b-linear-structures-deep.ts#popcountSwar -->
+<!-- algorithm: POPCOUNT32 lib=../examples/lib/linear-structures-deep.ts#popcountSwar -->
 
 ```text
 POPCOUNT32(x)
@@ -358,7 +358,7 @@ POPCOUNT32(x)
 
 **Optimizations:** Branchless parallel field summation eliminates data-dependent loop branches (unlike Kernighan's loop, which iterates $k = \mathrm{popcount}(x)$ times), trading readability and 32-bit width specificity (`Math.imul` + `>>> 24` in JS) for constant-time throughput across arbitrary bit densities.
 
-**Implementation:** [`02b-linear-structures-deep.ts`](../examples/lib/02b-linear-structures-deep.ts) (`popcountSwar`).
+**Implementation:** [`linear-structures-deep.ts`](../examples/lib/linear-structures-deep.ts) (`popcountSwar`). Python: [`popcount_swar`](../examples/python/lib/linear_structures_deep.py); Scala: [`popcountSwar`](../examples/scala/lib/LinearStructuresDeep.scala).
 
 _Invariant after step $s$:_ every field of width $2^s$ holds the popcount of the corresponding input bits. Step 1 works because for a 2-bit field $ab$ the value $2a + b - a = a + b$. In JavaScript write the multiply as `Math.imul` to get C's 32-bit wrap (a plain `*` happens to stay exact here, since $0x0F0F0F0F \cdot 0x01010101 < 2^{53}$, but the habit breaks as soon as a constant is larger), and shift with `>>> 24` so the result is read as unsigned. The property test compares it with the naive loop on 500 random uint32 values.
 
@@ -425,10 +425,10 @@ Section 2 described how an ordinary array can drift through V8's elements-kind l
 
 ## Expert and Niche Boundary Cases
 
-- **Ring-buffer resize ignores `head` offset on wrapped buffers — Trigger:** Growing a circular deque by copying `newBuffer[i] = oldBuffer[i]` instead of indexing `(head + i) & (cap - 1)` when `head !== 0` after interleaved `pushFront`/`popFront` and `pushBack` calls. **Observable signal:** Logical element order silently scrambles immediately after capacity doubles, so `peekFront()` and `popFront()` return stale or shifted entries. **Blast radius:** Silent queue reordering or duplicate/dropped task delivery across any FIFO/deque workload. **Decision/containment rule:** Always unwrap starting from `head` and reset `head = 0, tail = count` during resize, verifying wrapped sequences against a linear reference model. Proof: [`../examples/02-linear-structures-and-deque.test.ts`](../examples/02-linear-structures-and-deque.test.ts) › `"property test: CircularDeque behaves identically to a naive array-based queue model"` — compares randomized `pushFront`/`pushBack`/`popFront`/`popBack` sequences (including wrapped resizes) against an array model.
-- **JavaScript 32-bit shift masking and signed bit-31 flip — Trigger:** Writing `1 << k` with `k >= 32` (for example dynamic bitmask widths) or treating `1 << 31` as a positive power of two without `>>> 0`. **Observable signal:** `1 << 32 === 1`, `5 >> 32 === 5`, `1 << 31 === -2147483648`, and `(2 ** 32) | 0 === 0` silently truncate or flip sign without throwing. **Blast radius:** Bitset collisions, negative array/hash indices, and broken membership masks when problem sizes cross 31 or 32 bits. **Decision/containment rule:** Enforce `k < 31` for signed masks, coerce unsigned masks with `>>> 0`, or switch to `BigInt` with `BigInt.asUintN` above 32 bits. Proof: [`../examples/02b-linear-structures-deep.test.ts`](../examples/02b-linear-structures-deep.test.ts) › `"failure modes: shift counts wrap mod 32, 1 << 31 is negative, Math.clz32 counts leading zeros of the uint32"` — asserts mod-32 shift wrap, negative `1 << 31`, `ToInt32` truncation, and `BigInt.asUintN(64, -1n)`.
-- **Floyd meeting node mistaken for cycle entry — Trigger:** Returning the Phase 1 collision node directly as the start of a cycle when tail length $\mu > 0$ and $\lambda \nmid \mu$. **Observable signal:** On a $\rho$-shaped list with $\mu = 3, \lambda = 5$, the pointers meet at step $k = 5$ (two steps inside the cycle), not at node 3. **Blast radius:** Incorrect cycle-start reporting breaks duplicate-number detection and loop-unlinking routines. **Decision/containment rule:** Always run Phase 2 by resetting one pointer to `head` and advancing both by 1 step until they coincide at distance $\mu$. Proof: [`../examples/02b-linear-structures-deep.test.ts`](../examples/02b-linear-structures-deep.test.ts) › `"Floyd returns null on acyclic lists, and the meeting node is not the cycle entry in general (negative test)"` — asserts `r.meetNode !== nodes[3]` while `r.mu === 3` for `(mu=3, lambda=5)`.
-- **Additive vector growth (`cap + k`) quadratic blowup — Trigger:** Replacing geometric growth (`1.5×` or `2×`) with a fixed chunk increment such as `cap + 16` to minimize slack memory. **Observable signal:** Doubling $n$ from `10_000` to `20_000` multiplies total element copies by more than `3.5×` (approaching `4×`, the $\Theta(n^2)$ signature). **Blast radius:** Latency and GC allocation work grow quadratically with collection size under normal append workloads. **Decision/containment rule:** Require geometric growth factor $g > 1$ (V8 uses `1.5× + 16`), or use linked fixed-size slabs when pointer indirection is preferable to copying. Proof: [`../examples/02b-linear-structures-deep.test.ts`](../examples/02b-linear-structures-deep.test.ts) › `"negative test: additive growth (cap + 16) is quadratic"` — asserts copy ratio exceeds `3.5` when doubling `n` from `10_000` to `20_000`.
+- **Ring-buffer resize ignores `head` offset on wrapped buffers — Trigger:** Growing a circular deque by copying `newBuffer[i] = oldBuffer[i]` instead of indexing `(head + i) & (cap - 1)` when `head !== 0` after interleaved `pushFront`/`popFront` and `pushBack` calls. **Observable signal:** Logical element order silently scrambles immediately after capacity doubles, so `peekFront()` and `popFront()` return stale or shifted entries. **Blast radius:** Silent queue reordering or duplicate/dropped task delivery across any FIFO/deque workload. **Decision/containment rule:** Always unwrap starting from `head` and reset `head = 0, tail = count` during resize, verifying wrapped sequences against a linear reference model. Proof: [`../examples/linear-structures-and-deque.test.ts`](../examples/linear-structures-and-deque.test.ts) › `"property test: CircularDeque behaves identically to a naive array-based queue model"` — compares randomized `pushFront`/`pushBack`/`popFront`/`popBack` sequences (including wrapped resizes) against an array model.
+- **JavaScript 32-bit shift masking and signed bit-31 flip — Trigger:** Writing `1 << k` with `k >= 32` (for example dynamic bitmask widths) or treating `1 << 31` as a positive power of two without `>>> 0`. **Observable signal:** `1 << 32 === 1`, `5 >> 32 === 5`, `1 << 31 === -2147483648`, and `(2 ** 32) | 0 === 0` silently truncate or flip sign without throwing. **Blast radius:** Bitset collisions, negative array/hash indices, and broken membership masks when problem sizes cross 31 or 32 bits. **Decision/containment rule:** Enforce `k < 31` for signed masks, coerce unsigned masks with `>>> 0`, or switch to `BigInt` with `BigInt.asUintN` above 32 bits. Proof: [`../examples/linear-structures-deep.test.ts`](../examples/linear-structures-deep.test.ts) › `"failure modes: shift counts wrap mod 32, 1 << 31 is negative, Math.clz32 counts leading zeros of the uint32"` — asserts mod-32 shift wrap, negative `1 << 31`, `ToInt32` truncation, and `BigInt.asUintN(64, -1n)`.
+- **Floyd meeting node mistaken for cycle entry — Trigger:** Returning the Phase 1 collision node directly as the start of a cycle when tail length $\mu > 0$ and $\lambda \nmid \mu$. **Observable signal:** On a $\rho$-shaped list with $\mu = 3, \lambda = 5$, the pointers meet at step $k = 5$ (two steps inside the cycle), not at node 3. **Blast radius:** Incorrect cycle-start reporting breaks duplicate-number detection and loop-unlinking routines. **Decision/containment rule:** Always run Phase 2 by resetting one pointer to `head` and advancing both by 1 step until they coincide at distance $\mu$. Proof: [`../examples/linear-structures-deep.test.ts`](../examples/linear-structures-deep.test.ts) › `"Floyd returns null on acyclic lists, and the meeting node is not the cycle entry in general (negative test)"` — asserts `r.meetNode !== nodes[3]` while `r.mu === 3` for `(mu=3, lambda=5)`.
+- **Additive vector growth (`cap + k`) quadratic blowup — Trigger:** Replacing geometric growth (`1.5×` or `2×`) with a fixed chunk increment such as `cap + 16` to minimize slack memory. **Observable signal:** Doubling $n$ from `10_000` to `20_000` multiplies total element copies by more than `3.5×` (approaching `4×`, the $\Theta(n^2)$ signature). **Blast radius:** Latency and GC allocation work grow quadratically with collection size under normal append workloads. **Decision/containment rule:** Require geometric growth factor $g > 1$ (V8 uses `1.5× + 16`), or use linked fixed-size slabs when pointer indirection is preferable to copying. Proof: [`../examples/linear-structures-deep.test.ts`](../examples/linear-structures-deep.test.ts) › `"negative test: additive growth (cap + 16) is quadratic"` — asserts copy ratio exceeds `3.5` when doubling `n` from `10_000` to `20_000`.
 
 ## Continuity
 

@@ -5,12 +5,15 @@
   "description": "Executable proofs, algorithms, and property-based test suites for Data Structures & Algorithms",
   "type": "module",
   "scripts": {
-    "test": "node --test \"examples/**/*.test.ts\" && npm run test:tla",
-    "typecheck": "node ../../tools/tsc/run.mjs --noEmit -p tsconfig.json",
-    "lint": "oxlint -c ../../.oxlintrc.json .",
-    "fmt": "oxfmt -c ../../.oxfmtrc.json .",
-    "fmt:check": "oxfmt -c ../../.oxfmtrc.json --check .",
-    "test:tla": "node ../../tools/tla-check/run.mjs examples/tla"
+    "test": "npm run test:ts && npm run test:py && npm run test:scala && npm run test:tla",
+    "test:ts": "node --test \"examples/**/*.test.ts\"",
+    "test:py": "cd examples/python && uv run --frozen --python 3.15.3 pytest -q",
+    "test:scala": "scala test examples/scala",
+    "test:tla": "node ../../tools/tla-check/run.mjs examples/tla",
+    "typecheck": "node ../../tools/tsc/run.mjs --noEmit -p tsconfig.json && (cd examples/python && uv run --frozen --python 3.15.3 mypy lib test_*.py) && scala compile --test examples/scala",
+    "lint": "oxlint -c ../../.oxlintrc.json . && (cd examples/python && uv run --frozen --python 3.15.3 ruff check .) && scala compile --test -Werror examples/scala",
+    "fmt": "oxfmt -c ../../.oxfmtrc.json . && (cd examples/python && uv run --frozen --python 3.15.3 ruff format .) && scala fmt examples/scala",
+    "fmt:check": "oxfmt -c ../../.oxfmtrc.json --check . && (cd examples/python && uv run --frozen --python 3.15.3 ruff format --check .) && scala fmt --check examples/scala"
   },
   "devDependencies": {
     "@types/node": "26.6.6",

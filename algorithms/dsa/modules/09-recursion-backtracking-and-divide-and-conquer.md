@@ -54,7 +54,7 @@ Instead of passing sets or 2D boards through recursion, bitwise integers track o
 - `diag2`: Bit $(r + c)$ is set for minor diagonals.
 - Available slots at row $r$: $$\text{available} = \sim(\text{cols} \ | \ \text{diag1} \ | \ \text{diag2}) \ \& \ ((1 \ll N) - 1)$$ This eliminates all inner validation loops, running at near-C speeds.
 
-<!-- algorithm: TOTAL_N_QUEENS lib=../examples/lib/09-backtracking-and-divide-conquer.ts#totalNQueens -->
+<!-- algorithm: TOTAL_N_QUEENS lib=../examples/lib/backtracking-and-divide-conquer.ts#totalNQueens -->
 
 ```text
 TOTAL_N_QUEENS(n)
@@ -76,7 +76,7 @@ TOTAL_N_QUEENS(n)
 
 **Optimizations:** Tracking columns and diagonals as 32-bit bitmasks plus `bit = avail & -avail` turns conflict checks and candidate iteration into $O(1)$ bitwise instructions with zero heap allocations; shifting `d1 << 1` and `d2 >> 1` propagates diagonal attacks automatically (valid up to `n <= 31` in JS signed 32-bit ints).
 
-**Implementation:** [`09-backtracking-and-divide-conquer.ts`](../examples/lib/09-backtracking-and-divide-conquer.ts) (`totalNQueens`).
+**Implementation:** [`backtracking-and-divide-conquer.ts`](../examples/lib/backtracking-and-divide-conquer.ts) (`totalNQueens`). Python: [`total_n_queens`](../examples/python/lib/backtracking_and_divide_conquer.py); Scala: [`totalNQueens`](../examples/scala/lib/BacktrackingAndDivideConquer.scala).
 
 ![Animated backtracking decision tree with Choose-Explore-Prune-Unchoose cycle and N-Queens O(1) bitmask pruning](../assets/09-backtracking-and-nqueens-bitmask-animated.svg)
 
@@ -102,7 +102,7 @@ flowchart TD
 
 Standard multiplication: $T(n) = 4 T(n/2) + O(n) \implies O(n^{\log_2 4}) = O(n^2)$. Karatsuba multiplication: $$T(n) = 3 T\left(\frac{n}{2}\right) + O(n)$$ By the Master Theorem (Case 1): $$T(n) = \Theta\left(n^{\log_2 3}\right) \approx \Theta(n^{1.585})$$ For 1,024-bit numbers, $n^{1.585} \approx 56,000$ operations versus $n^2 \approx 1,048,000$ operations—a $18\times$ performance improvement.
 
-<!-- algorithm: KARATSUBA_MULTIPLY lib=../examples/lib/09-backtracking-and-divide-conquer.ts#karatsubaMultiply -->
+<!-- algorithm: KARATSUBA_MULTIPLY lib=../examples/lib/backtracking-and-divide-conquer.ts#karatsubaMultiply -->
 
 ```text
 KARATSUBA_MULTIPLY(x, y)
@@ -122,7 +122,7 @@ KARATSUBA_MULTIPLY(x, y)
 
 **Optimizations:** Replacing four half-size products with three eliminates one recursive branch per level; real arbitrary-precision libraries fall back to schoolbook multiplication below a tuned limb threshold (and switch to Toom-Cook / FFT above Karatsuba's crossover) to amortize split/addition overhead.
 
-**Implementation:** [`09-backtracking-and-divide-conquer.ts`](../examples/lib/09-backtracking-and-divide-conquer.ts) (`karatsubaMultiply`).
+**Implementation:** [`backtracking-and-divide-conquer.ts`](../examples/lib/backtracking-and-divide-conquer.ts) (`karatsubaMultiply`). Python: [`karatsuba_multiply`](../examples/python/lib/backtracking_and_divide_conquer.py); Scala: [`karatsubaMultiply`](../examples/scala/lib/BacktrackingAndDivideConquer.scala).
 
 ---
 
@@ -132,7 +132,7 @@ The **Closest Pair of Points** problem asks for the minimum Euclidean distance b
 
 Let $\delta = \min(\delta_L, \delta_R)$ be the smaller of the two halves' closest-pair distances. Any cross-half pair closer than $\delta$ must lie in the vertical strip of width $2\delta$ centered on the dividing line. **Geometric packing invariant:** in a $\delta \times 2\delta$ rectangle spanning the split, each half's points are mutually at least $\delta$ apart, so at most a constant number of points fit on each side; sorting the strip by $y$-coordinate means each point needs comparisons only against at most the next **7** strip points before the $y$-gap reaches $\delta$. The combine step is therefore $O(n)$ and the total time is $\Theta(n \log n)$.
 
-<!-- algorithm: CLOSEST_PAIR lib=../examples/lib/09-backtracking-and-divide-conquer.ts#closestPairDistance -->
+<!-- algorithm: CLOSEST_PAIR lib=../examples/lib/backtracking-and-divide-conquer.ts#closestPairDistance -->
 
 ```text
 CLOSEST_PAIR(Px, Py)
@@ -156,7 +156,7 @@ Input: Px = points sorted by x, Py = the same points sorted by y
 
 **Optimizations:** Presorting by $x$ and $y$ once and partitioning the y-sorted list by membership at each recursion level avoids re-sorting the strip at every node, keeping the combine step linear; comparing only the next 7 strip points and breaking once the $y$-gap reaches $\delta$ exploits the packing bound to cap cross-half checks at a small constant, at the cost of extra $O(n)$ partitioning buffers per recursion level and care with equal coordinates when splitting by index.
 
-**Implementation:** [`09-backtracking-and-divide-conquer.ts`](../examples/lib/09-backtracking-and-divide-conquer.ts) (`closestPairDistance`). The property test in [`../examples/09-backtracking-and-divide-conquer.test.ts`](../examples/09-backtracking-and-divide-conquer.test.ts) compares the divide-and-conquer result against a brute-force $O(n^2)$ oracle on random point sets.
+**Implementation:** [`backtracking-and-divide-conquer.ts`](../examples/lib/backtracking-and-divide-conquer.ts) (`closestPairDistance`). Python: [`closest_pair_distance`](../examples/python/lib/backtracking_and_divide_conquer.py); Scala: [`closestPairDistance`](../examples/scala/lib/BacktrackingAndDivideConquer.scala). The property test in [`../examples/backtracking-and-divide-conquer.test.ts`](../examples/backtracking-and-divide-conquer.test.ts) compares the divide-and-conquer result against a brute-force $O(n^2)$ oracle on random point sets.
 
 ---
 
@@ -209,8 +209,8 @@ _Left: Karatsuba reduces four half-size multiplications to three (`z2`, `z0`, `z
 ## Expert and Niche Boundary Cases
 
 - **Bitmask N-Queens 32-bit overflow past `N = 31` — Trigger:** Calling bitmask `totalNQueens(n)` with `n >= 32` using JS 32-bit shifts `(1 << n) - 1`. **Observable signal:** `1 << 32` wraps mod 32 to `1`, turning `full = (1 << 32) - 1` into `0` and causing immediate false base-case matches (`cols === full`). **Blast radius:** Completely wrong counts (or silently returning `1`) beyond `n = 31` (though $O(n!)$ already dominates long before `n = 31` on single CPUs). **Decision/containment rule:** Validate `1 <= n <= 31` explicitly or use `BigInt` masks if modeling larger boards symbolically. Proof: non-executable — the executable test verifies `N = 1, 4, 8` rather than `N >= 32`; see [§2](#the-o1-bitmask-optimization).
-- **Meet-in-the-Middle memory cliff when `n` approaches 50 — Trigger:** Expanding `2^(n/2)` subset sums into two dense arrays as `n` grows from `40` ($2^{20} \approx 10^6$ sums each) to `50` ($2^{25} \approx 3.3 \times 10^7$ sums each). **Observable signal:** Resident memory explodes past several hundred MB per half before sorting finishes, triggering V8 heap OOM crashes long before CPU time expires. **Blast radius:** Process crash during subset-sum or knapsack splitting on mid-sized instances. **Decision/containment rule:** Cap Meet-in-the-Middle at `n <= 40` (or merge-sort iteratively in typed arrays and prune duplicates), switching to pseudo-polynomial DP or branch-and-bound when weights are small or `n > 40`. Proof: [`../examples/09-backtracking-and-divide-conquer.test.ts`](../examples/09-backtracking-and-divide-conquer.test.ts) › `"Meet-in-the-Middle solves closest subset sum in O(2^(n/2) * n) time"` — proves exact `diff === 0` at `n = 20, target = 500` inside the safe half-size budget.
-- **Negative or zero-width base-case trap in Karatsuba — Trigger:** Calling Karatsuba with zero or negative `BigInt` operands if sign handling or base case `x < 10n || y < 10n` is omitted. **Observable signal:** Splitting zero or negative magnitudes without normalizing sign loops infinitely or flips sign on `z1 = (x1 + x0) * (y1 + y0) - z2 - z0`. **Blast radius:** Non-terminating recursion or sign-inverted cryptographic/arithmetic products. **Decision/containment rule:** Normalize signs up front (`neg = (x < 0n) !== (y < 0n)`), recurse strictly on non-negative magnitudes, and verify across randomized `BigInt` pairs. Proof: [`../examples/09-backtracking-and-divide-conquer.test.ts`](../examples/09-backtracking-and-divide-conquer.test.ts) › `"property test: Karatsuba multiplication is mathematically identical to BigInt *"` — verifies exact equality with native `BigInt *` across 100 randomized non-negative operands up to `10^15`.
+- **Meet-in-the-Middle memory cliff when `n` approaches 50 — Trigger:** Expanding `2^(n/2)` subset sums into two dense arrays as `n` grows from `40` ($2^{20} \approx 10^6$ sums each) to `50` ($2^{25} \approx 3.3 \times 10^7$ sums each). **Observable signal:** Resident memory explodes past several hundred MB per half before sorting finishes, triggering V8 heap OOM crashes long before CPU time expires. **Blast radius:** Process crash during subset-sum or knapsack splitting on mid-sized instances. **Decision/containment rule:** Cap Meet-in-the-Middle at `n <= 40` (or merge-sort iteratively in typed arrays and prune duplicates), switching to pseudo-polynomial DP or branch-and-bound when weights are small or `n > 40`. Proof: [`../examples/backtracking-and-divide-conquer.test.ts`](../examples/backtracking-and-divide-conquer.test.ts) › `"Meet-in-the-Middle solves closest subset sum in O(2^(n/2) * n) time"` — proves exact `diff === 0` at `n = 20, target = 500` inside the safe half-size budget.
+- **Negative or zero-width base-case trap in Karatsuba — Trigger:** Calling Karatsuba with zero or negative `BigInt` operands if sign handling or base case `x < 10n || y < 10n` is omitted. **Observable signal:** Splitting zero or negative magnitudes without normalizing sign loops infinitely or flips sign on `z1 = (x1 + x0) * (y1 + y0) - z2 - z0`. **Blast radius:** Non-terminating recursion or sign-inverted cryptographic/arithmetic products. **Decision/containment rule:** Normalize signs up front (`neg = (x < 0n) !== (y < 0n)`), recurse strictly on non-negative magnitudes, and verify across randomized `BigInt` pairs. Proof: [`../examples/backtracking-and-divide-conquer.test.ts`](../examples/backtracking-and-divide-conquer.test.ts) › `"property test: Karatsuba multiplication is mathematically identical to BigInt *"` — verifies exact equality with native `BigInt *` across 100 randomized non-negative operands up to `10^15`.
 
 ## Continuity
 

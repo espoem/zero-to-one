@@ -1,6 +1,6 @@
 // Bounds: 3 nodes ('A', 'B', 'C'); partition IDs in {1, 2}; write values in {1, 2}; at most 3 steps.
 // Unmodeled: AP writes, dynamic membership changes, message reordering, and crash recovery.
-import { PartitionedKVStore } from '../lib/01-system-models.ts';
+import { PartitionedKVStore } from '../lib/system-models.ts';
 
 let store = new PartitionedKVStore(['A', 'B', 'C']);
 let steps = 0;

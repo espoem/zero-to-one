@@ -1,6 +1,6 @@
 // Bounds: 1 client (id = 1); sequence numbers in {1, 2}; piggybacked acks in {0, 1, 2}; at most 4 RPC deliveries.
 // Unmodeled: concurrent multi-client sessions, server crash-restart persistence, and payload variation checks.
-import { CounterServer } from '../lib/02b-rpc-sessions-swim.ts';
+import { CounterServer } from '../lib/rpc-sessions-swim.ts';
 
 let server = new CounterServer('dedupe-gc-watermark');
 let steps = 0;

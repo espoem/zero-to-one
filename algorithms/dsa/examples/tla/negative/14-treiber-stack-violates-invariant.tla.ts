@@ -1,7 +1,7 @@
 // Seeded-bug spec: pop returns the top value but never advances top, so lifoOrder must be violated (exit 12).
 // Bounds: values in {"a", "b"}, operations push and pop, at most 4 operations, single logical thread.
 // Unmodeled: real interleavings and ABA (the class emulates CAS sequentially; ABA is a prose-level boundary).
-// Implementation: algorithms/dsa/examples/lib/14-concurrency-and-interview.ts (TreiberStack).
+// Implementation: algorithms/dsa/examples/lib/concurrency-and-interview.ts (TreiberStack).
 import { TreiberStack } from './mutants/treiber-stack-pop-bug.ts';
 
 let stack = new TreiberStack<string>();

@@ -1,6 +1,6 @@
 # Argo CD & GitOps Curriculum (`technologies/argocd`)
 
-Verified against Argo CD 3.5.6, Argo Rollouts 1.10.1, Argo Workflows 4.1.6, Flux 2.10.0, OpenGitOps 1.0.0, Helm 4.3.1, Kustomize 5.8.3, kind 0.33.0, Chainsaw 0.2.15, Node 26.13.0, TypeScript 7.1.2 on 2026-11-07.
+Verified against Argo CD 3.5.6, Argo Rollouts 1.10.1, Argo Workflows 4.1.6, Flux 2.10.0, OpenGitOps 1.0.0, Helm 4.3.1, Kustomize 5.8.3, kind 0.33.0, Chainsaw 0.2.15, Node 26.13.0, TypeScript 7.1.2 on 2026-12-21.
 
 ## Prerequisites
 

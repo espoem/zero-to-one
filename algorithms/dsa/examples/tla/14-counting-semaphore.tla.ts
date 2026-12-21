@@ -1,7 +1,7 @@
 // Bounds: pool of 2 permits, holders counted 0..2, operations tryAcquire and paired release, at most 4 operations.
 // Unmodeled: blocking waits, FIFO fairness, unpaired over-release (rejected by a throw and covered by the node:test suite).
-// Implementation: algorithms/dsa/examples/lib/14-concurrency-and-interview.ts (CountingSemaphore).
-import { CountingSemaphore } from '../lib/14-concurrency-and-interview.ts';
+// Implementation: algorithms/dsa/examples/lib/concurrency-and-interview.ts (CountingSemaphore).
+import { CountingSemaphore } from '../lib/concurrency-and-interview.ts';
 
 let sem = new CountingSemaphore(2);
 let holders = 0;

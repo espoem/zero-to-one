@@ -1,7 +1,7 @@
 // Bounds: values in {"a", "b"}, enqueue and dequeue operations, at most 4 operations, live queue length <= 4.
 // Unmodeled: compaction triggered only after head >= 32 and half-full (covered by the node:test fast-check suite), undefined-slot reference release.
-// Implementation: algorithms/dsa/examples/lib/02b-queues-and-min-stack.ts (HeadIndexQueue).
-import { HeadIndexQueue } from '../lib/02b-queues-and-min-stack.ts';
+// Implementation: algorithms/dsa/examples/lib/queues-and-min-stack.ts (HeadIndexQueue).
+import { HeadIndexQueue } from '../lib/queues-and-min-stack.ts';
 
 let queue = new HeadIndexQueue<string>();
 let model: string[] = [];

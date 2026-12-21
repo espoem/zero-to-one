@@ -1,6 +1,6 @@
 // Seeded-bug negative spec: omitting write-around invalidation leaves stale entries in cache after DB writes (expected exit 12).
 // Bounds: capacity = 2, 3 keys ('a', 'b', 'c'), values in {'v1', 'v2'}, write-around policy, at most 4 steps. Unmodeled: TTL expiry, distributed invalidation lag, concurrent multi-writer races, and write-behind batching.
-// Implementation: architecture/data-systems/examples/lib/13-caching-and-deadlocks.ts (BoundedPolicyCache).
+// Implementation: architecture/data-systems/examples/lib/caching-and-deadlocks.ts (BoundedPolicyCache).
 import { BoundedPolicyCache } from './mutants/13-bounded-policy-cache.ts';
 
 let db = new Map<string, string>();

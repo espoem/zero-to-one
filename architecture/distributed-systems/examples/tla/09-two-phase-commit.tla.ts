@@ -1,7 +1,7 @@
 // Bounds: 2 participants (p1, p2) locking 'row_a' and 'row_b'; single transaction executing
 // prepare with boolean votes followed by coordinated commit or abort; at most 4 steps.
 // Unmodeled: coordinator WAL crash recovery after Phase 2 log flush and participant restart recovery.
-import { TwoPhaseParticipant } from '../lib/09-transactions.ts';
+import { TwoPhaseParticipant } from '../lib/transactions.ts';
 
 let p1 = new TwoPhaseParticipant();
 let p2 = new TwoPhaseParticipant();

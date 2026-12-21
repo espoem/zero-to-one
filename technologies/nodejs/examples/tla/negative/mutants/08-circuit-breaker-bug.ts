@@ -17,6 +17,9 @@ export class TokenBucket {
     this.refillPerMs = refillPerSecond / 1000;
     this.now = now;
   }
+  tokensFor(key: string): number {
+    return this.buckets.get(key)?.tokens ?? this.capacity;
+  }
   take(key: string): { ok: boolean; retryAfterMs: number } {
     const t = this.now();
     const b = this.buckets.get(key) ?? { tokens: this.capacity, at: t };

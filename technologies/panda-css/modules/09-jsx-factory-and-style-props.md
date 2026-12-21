@@ -1,6 +1,6 @@
 # Module 09 · The JSX Factory and Style Props (React and Solid)
 
-> **Verified against** `@pandacss/dev` 2.4.0, React 19.3.1, Solid 1.9.17, TypeScript 7.0.2 on 2026-10-29. **Executable proof:** [`examples/react/src/`](../examples/react/src/) and [`examples/solid/src/`](../examples/solid/src/) (same app in both frameworks); fixture [`09-jsx.tsx`](../examples/fixtures/positive/09-jsx.tsx) + snapshot; [`examples/bench/jsx-style-props/`](../examples/bench/jsx-style-props/) with [`type-cost.test.ts`](../examples/tests/type-cost.test.ts); the four app builds in [`e2e-computed-style.test.ts`](../examples/tests/e2e-computed-style.test.ts).
+> **Verified against** `@pandacss/dev` 2.4.0, React 19.3.1, Solid 1.9.17, TypeScript 7.1.2 on 2026-12-21. **Executable proof:** [`examples/react/src/`](../examples/react/src/) and [`examples/solid/src/`](../examples/solid/src/) (same app in both frameworks); fixture [`09-jsx.tsx`](../examples/fixtures/positive/09-jsx.tsx) + snapshot; [`examples/bench/jsx-style-props/`](../examples/bench/jsx-style-props/) with [`type-cost.test.ts`](../examples/tests/type-cost.test.ts); the four app builds in [`e2e-computed-style.test.ts`](../examples/tests/e2e-computed-style.test.ts).
 
 With `jsxFramework` set, codegen writes `styled-system/jsx`: the `styled` factory, `Box`, one component per pattern, `createRecipeContext`, `createSlotRecipeContext`, `splitCssProps` and `isCssProperty`. Panda generates framework-specific code for `react`, `preact`, `vue` and `solid` (Qwik JSX components were removed in v2). Typing JSX itself (`IntrinsicElements`, polymorphic props) is owned by [`languages/typescript`](../../../languages/typescript/README.md).
 
@@ -80,12 +80,12 @@ The e2e suite builds both apps (and both with `transform: true`) and runs identi
 | `'minimal'` | **No** | Yes | Yes | Smaller |
 | `'none'` | No; `styled.div` and `styled('div')` without recipe are invalid | `css()` function only | Recipes on `styled()` | Smallest |
 
-Every style prop is a union of tokens and CSS values on **every** JSX element's props type, so `'all'` multiplies type work in large apps (worse with `strictTokens`). We measured it with identical source in [`examples/bench/jsx-style-props`](../examples/bench/jsx-style-props/) (two trivial components, TypeScript 7.0.2 `--extendedDiagnostics`):
+Every style prop is a union of tokens and CSS values on **every** JSX element's props type, so `'all'` multiplies type work in large apps (worse with `strictTokens`). We measured it with identical source in [`examples/bench/jsx-style-props`](../examples/bench/jsx-style-props/) (two trivial components, TypeScript 7.1.2 `--extendedDiagnostics`):
 
 |                            | Types | Instantiations |
 | -------------------------- | ----- | -------------- |
-| `jsxStyleProps: 'all'`     | 4,967 | 8,587          |
-| `jsxStyleProps: 'minimal'` | 4,172 | 5,073 (−41 %)  |
+| `jsxStyleProps: 'all'`     | 4,894 | 8,499          |
+| `jsxStyleProps: 'minimal'` | 4,099 | 5,075 (−40 %)  |
 
 [`type-cost.test.ts`](../examples/tests/type-cost.test.ts) re-measures and asserts `minimal` stays at least 20 % cheaper in instantiations. The absolute numbers are from a tiny project; the ratio in a large app depends on how many JSX elements carry style-prop types. (Panda's own design-notes report a generated-types rewrite for v2 with −99 % instantiations against legacy types; that benchmark is Panda's, not reproduced here.)
 

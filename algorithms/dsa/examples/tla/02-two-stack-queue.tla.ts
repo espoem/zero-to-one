@@ -1,7 +1,7 @@
 // Bounds: values in {"a", "b"}, operations enqueue and dequeue, at most 4 operations, queue length <= 4.
 // Unmodeled: the amortized transfer count over long sequences (covered by the node:test suite).
-// Implementation: algorithms/dsa/examples/lib/02b-queues-and-min-stack.ts (TwoStackQueue).
-import { TwoStackQueue } from '../lib/02b-queues-and-min-stack.ts';
+// Implementation: algorithms/dsa/examples/lib/queues-and-min-stack.ts (TwoStackQueue).
+import { TwoStackQueue } from '../lib/queues-and-min-stack.ts';
 
 let queue = new TwoStackQueue<string>();
 let model: string[] = [];

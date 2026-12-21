@@ -1,6 +1,6 @@
 # Containers and OCI Runtime Curricula
 
-Verified against Docker Engine 29.9.2, Docker Compose 5.6.1, BuildKit 0.34.1, Podman 6.1.4, Buildah 1.46.0, Skopeo 1.24.1, containerd 2.4.2, runc 1.5.2, crun 1.30.1, OCI Image Spec 1.1.1 / Runtime Spec 1.3.0 / Distribution Spec 1.1.1, Node 26.13.0, TypeScript 7.1.2 on 2026-11-07.
+Verified against Docker Engine 29.9.2, Docker Compose 5.6.1, BuildKit 0.34.1, Podman 6.1.4, Buildah 1.46.0, Skopeo 1.24.1, containerd 2.4.2, runc 1.5.2, crun 1.30.1, OCI Image Spec 1.1.1 / Runtime Spec 1.3.0 / Distribution Spec 1.1.1, Node 26.13.0, TypeScript 7.1.2 on 2026-12-21.
 
 ## Overview
 

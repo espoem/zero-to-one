@@ -1,6 +1,6 @@
 // Bounds: 2 transactions ('T1', 'T2'), 2 resources ('r1', 'r2') acquired in canonical sorted order ('r1' then 'r2'), at most 6 steps. Unmodeled: lock upgrades (S to X), lock timeouts, non-canonical request order, and wait-die/wound-wait timestamps.
-// Implementation: architecture/data-systems/examples/lib/13-caching-and-deadlocks.ts (WaitForLockManager).
-import { WaitForLockManager } from '../lib/13-caching-and-deadlocks.ts';
+// Implementation: architecture/data-systems/examples/lib/caching-and-deadlocks.ts (WaitForLockManager).
+import { WaitForLockManager } from '../lib/caching-and-deadlocks.ts';
 
 let lm = new WaitForLockManager();
 let t1Idx = 0;

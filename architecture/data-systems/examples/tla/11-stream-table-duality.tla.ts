@@ -1,6 +1,6 @@
 // Bounds: 2 keys ('a', 'b'), values in {'v1', 'v2', null}, at most 4 appends. Unmodeled: broker segment rolling, tombstone delete.retention.ms grace windows for lagging consumers, and multi-partition ordering.
-// Implementation: architecture/data-systems/examples/lib/11-stream-table-duality.ts (StreamTableEngine).
-import { StreamTableEngine } from '../lib/11-stream-table-duality.ts';
+// Implementation: architecture/data-systems/examples/lib/stream-table-duality.ts (StreamTableEngine).
+import { StreamTableEngine } from '../lib/stream-table-duality.ts';
 
 let engine = new StreamTableEngine();
 let steps = 0;

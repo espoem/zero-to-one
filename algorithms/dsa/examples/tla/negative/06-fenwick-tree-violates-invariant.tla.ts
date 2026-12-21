@@ -1,7 +1,7 @@
 // Seeded-bug spec: add walks every later slot instead of jumping by lowbit, double-counting deltas in prefix sums, so prefixSumsMatch must be violated (exit 12).
 // Bounds: tree size 4, indices in {0, 1, 2, 3}, deltas in {-1, 1}, at most 3 add operations.
 // Unmodeled: sizes that are not powers of two beyond 4, out-of-range indices (caller contract).
-// Implementation: algorithms/dsa/examples/lib/06-trees-and-heaps.ts (FenwickTree).
+// Implementation: algorithms/dsa/examples/lib/trees-and-heaps.ts (FenwickTree).
 import { FenwickTree } from './mutants/fenwick-tree-update-bug.ts';
 
 let tree = new FenwickTree(4);

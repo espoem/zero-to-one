@@ -49,7 +49,7 @@ flowchart TD
 
 Every edge is traversed at most three times: once to find the predecessor and create the thread, once to traverse into the left subtree, and once to find the predecessor and delete the thread. Overall time is $\Theta(n)$ with $O(1)$ memory.
 
-<!-- algorithm: MORRIS_INORDER lib=../examples/lib/06-trees-and-heaps.ts#morrisInOrder -->
+<!-- algorithm: MORRIS_INORDER lib=../examples/lib/trees-and-heaps.ts#morrisInOrder -->
 
 ```text
 MORRIS_INORDER(root)
@@ -77,7 +77,7 @@ MORRIS_INORDER(root)
 
 **Optimizations:** Reusing empty `pred.right` pointers eliminates the $O(h)$ recursion/explicit stack; however, temporary pointer mutations make the tree unsafe for concurrent readers unless exclusive access is guaranteed, and throwing mid-traversal leaks cycles until manually unwound.
 
-**Implementation:** [`06-trees-and-heaps.ts`](../examples/lib/06-trees-and-heaps.ts) (`morrisInOrder`).
+**Implementation:** [`trees-and-heaps.ts`](../examples/lib/trees-and-heaps.ts) (`morrisInOrder`). Python: [`morris_in_order`](../examples/python/lib/trees_and_heaps.py); Scala: [`morrisInOrder`](../examples/scala/lib/TreesAndHeaps.scala).
 
 ### Lowest Common Ancestor (LCA): Parent Climbing, Binary Lifting, and Euler-Tour RMQ
 
@@ -87,7 +87,7 @@ The **lowest common ancestor** of nodes $u$ and $v$ in a rooted tree is the deep
 2. **Binary lifting:** preprocess `up[k][v]` = the $2^k$-th ancestor of $v$ in $O(n \log n)$ time/space. To query, lift $u$ and $v$ to equal depth, then for $k$ descending from $\lfloor\log_2 n\rfloor$ to $0$, move both up when `up[k][u] != up[k][v]`; their parent is the LCA. **Invariant:** after the lifting loop, the parents of $u$ and $v$ are the same node and neither $u$ nor $v$ is above the LCA; each bit of the depth difference is consumed once, giving $O(\log n)$ per query.
 3. **Euler tour + RMQ:** record the Euler walk of node visits with depth; the LCA is the minimum-depth node between the first occurrences of $u$ and $v$. Sparse-table RMQ answers in $O(1)$ after $O(n \log n)$ preprocessing (or $O(n)$ with ±1 RMQ), useful when queries are online and numerous.
 
-<!-- algorithm: BINARY_LIFTING_LCA lib=../examples/lib/05b-sweep-line-lca-and-tree-dp.ts#BinaryLifting -->
+<!-- algorithm: BINARY_LIFTING_LCA lib=../examples/lib/sweep-line-lca-and-tree-dp.ts#BinaryLifting -->
 
 ```text
 BINARY_LIFTING_LCA(root, u, v)
@@ -112,9 +112,9 @@ BINARY_LIFTING_LCA(root, u, v)
 
 **Optimizations:** Power-of-two jump tables reduce skewed-tree queries from $O(n)$ parent climbing to $O(\log n)$; Euler-tour + sparse-table RMQ improves queries to $O(1)$ while keeping $O(n \log n)$ preprocessing at the cost of higher constant memory and no online node insertions.
 
-**Implementation:** [`05b-sweep-line-lca-and-tree-dp.ts`](../examples/lib/05b-sweep-line-lca-and-tree-dp.ts) (`BinaryLifting`).
+**Implementation:** [`sweep-line-lca-and-tree-dp.ts`](../examples/lib/sweep-line-lca-and-tree-dp.ts) (`BinaryLifting`). Python: [`BinaryLifting`](../examples/python/lib/sweep_line_lca_and_tree_dp.py); Scala: [`BinaryLifting`](../examples/scala/lib/SweepLineLcaAndTreeDp.scala).
 
-The executable tests in [`examples/05b-sweep-line-lca-and-tree-dp.test.ts`](../examples/05b-sweep-line-lca-and-tree-dp.test.ts) compare binary lifting against parent climbing on random trees and assert the ancestor invariant for every query.
+The executable tests in [`examples/sweep-line-lca-and-tree-dp.test.ts`](../examples/sweep-line-lca-and-tree-dp.test.ts) compare binary lifting against parent climbing on random trees and assert the ancestor invariant for every query.
 
 ---
 
@@ -237,7 +237,7 @@ flowchart TD
 - **Prefix Sum**: $i \leftarrow i - \text{lowbit}(i)$ (takes $O(\log n)$).
 - Memory: Exactly $n$ words ($O(n)$ space, zero pointer overhead).
 
-<!-- algorithm: FENWICK_ADD lib=../examples/lib/06-trees-and-heaps.ts#FenwickTree -->
+<!-- algorithm: FENWICK_ADD lib=../examples/lib/trees-and-heaps.ts#FenwickTree -->
 
 ```text
 FENWICK_ADD(T, n, idx, delta)
@@ -252,7 +252,7 @@ FENWICK_ADD(T, n, idx, delta)
 
 **Optimizations:** Advancing by `lowbit(i) = i & -i` updates only the $O(\log n)$ covering intervals with zero pointers; building in $O(n)$ via `T[i + lowbit(i)] += T[i]` beats $n$ individual `add` calls ($O(n \log n)$), while trading away support for non-invertible operations like Range Minimum Query.
 
-**Implementation:** [`06-trees-and-heaps.ts`](../examples/lib/06-trees-and-heaps.ts) (`FenwickTree`).
+**Implementation:** [`trees-and-heaps.ts`](../examples/lib/trees-and-heaps.ts) (`FenwickTree`). Python: [`FenwickTree`](../examples/python/lib/trees_and_heaps.py); Scala: [`FenwickTree`](../examples/scala/lib/TreesAndHeaps.scala).
 
 ![Animated Fenwick Tree lowbit coverage map, upward point updates, and downward prefix sums](../assets/06-fenwick-bit-lowbit-animated.svg)
 
@@ -302,9 +302,9 @@ _Animation: Segment Tree range updates park deferred `lazy` tags on fully covere
 
 ## Expert and Niche Boundary Cases
 
-- **Binary lifting handles equal-depth distinct nodes without jumping past the LCA — Trigger:** Querying `lca(u, v)` on unbalanced or random trees where `depth[u] !== depth[v]` or where one node is a direct ancestor of the other (`u === v` after equalizing depth). **Observable signal:** Returning `up[0][u]` unconditionally when `u === v` overshoots to the parent of the true LCA, while ascending instead of descending bit order fails to consume the largest non-matching power of two. **Blast radius:** Wrong ancestor paths, invalid tree-distance calculations, and broken subtree queries. **Decision/containment rule:** Return `u` immediately if `u === v` after equalizing depths, then descend `k` from `floor(log2 n)` to `0` advancing both pointers only when `up[k][u] !== up[k][v]`. Proof: [`../examples/05b-sweep-line-lca-and-tree-dp.test.ts`](../examples/05b-sweep-line-lca-and-tree-dp.test.ts) › `"binary lifting agrees with parent climbing on random trees and preserves the LCA ancestor invariant"` — checks exact agreement with `lcaClimb` and verifies `ancestor(u, lca) && ancestor(v, lca)` across 80 random trees.
-- **Two-heap streaming median imbalance or empty-stream read — Trigger:** Rebalancing `MedianFinder` when the upper min-heap grows larger than the lower max-heap, or invoking `findMedian()` before any `addNum` call. **Observable signal:** Returning `maxHeap.peek()` on odd counts returns the wrong middle element if `minHeap.size > maxHeap.size`, while reading an empty heap returns `undefined`. **Blast radius:** Silent off-by-one latency/metric percentile corruption in streaming aggregators. **Decision/containment rule:** Keep `maxHeap.size === minHeap.size` or `maxHeap.size === minHeap.size + 1` after every insertion and guard empty reads explicitly at the caller boundary. Proof: [`../examples/06-trees-and-heaps.test.ts`](../examples/06-trees-and-heaps.test.ts) › `"MedianFinder computes running stream medians via Two Heaps"` — asserts running medians `1, 1.5, 2, 2.5, 3` across odd and even insert counts.
-- **Trie prefix matches confused with full-word membership — Trigger:** Returning `node !== null` from `trie.search(word)` without checking the terminal end-of-word flag after inserting a longer word such as `apple`. **Observable signal:** `search('app')` falsely returns `true` when only `apple` was inserted, breaking dictionary validation and exact-token filters. **Blast radius:** False-positive command/route/lexicon matches whenever one valid token is a prefix of another. **Decision/containment rule:** Separate `startsWith(prefix)` (path exists) from `search(word)` (path exists and `node.isEnd === true`), updating `isEnd` only at the terminal character. Proof: [`../examples/06-trees-and-heaps.test.ts`](../examples/06-trees-and-heaps.test.ts) › `"Trie correctly inserts, searches full words, and matches prefixes"` — asserts `search(app)` is `false` while `startsWith(app)` is `true` after inserting `apple`, then `search(app)` is `true` once `app` is inserted.
+- **Binary lifting handles equal-depth distinct nodes without jumping past the LCA — Trigger:** Querying `lca(u, v)` on unbalanced or random trees where `depth[u] !== depth[v]` or where one node is a direct ancestor of the other (`u === v` after equalizing depth). **Observable signal:** Returning `up[0][u]` unconditionally when `u === v` overshoots to the parent of the true LCA, while ascending instead of descending bit order fails to consume the largest non-matching power of two. **Blast radius:** Wrong ancestor paths, invalid tree-distance calculations, and broken subtree queries. **Decision/containment rule:** Return `u` immediately if `u === v` after equalizing depths, then descend `k` from `floor(log2 n)` to `0` advancing both pointers only when `up[k][u] !== up[k][v]`. Proof: [`../examples/sweep-line-lca-and-tree-dp.test.ts`](../examples/sweep-line-lca-and-tree-dp.test.ts) › `"binary lifting agrees with parent climbing on random trees and preserves the LCA ancestor invariant"` — checks exact agreement with `lcaClimb` and verifies `ancestor(u, lca) && ancestor(v, lca)` across 80 random trees.
+- **Two-heap streaming median imbalance or empty-stream read — Trigger:** Rebalancing `MedianFinder` when the upper min-heap grows larger than the lower max-heap, or invoking `findMedian()` before any `addNum` call. **Observable signal:** Returning `maxHeap.peek()` on odd counts returns the wrong middle element if `minHeap.size > maxHeap.size`, while reading an empty heap returns `undefined`. **Blast radius:** Silent off-by-one latency/metric percentile corruption in streaming aggregators. **Decision/containment rule:** Keep `maxHeap.size === minHeap.size` or `maxHeap.size === minHeap.size + 1` after every insertion and guard empty reads explicitly at the caller boundary. Proof: [`../examples/trees-and-heaps.test.ts`](../examples/trees-and-heaps.test.ts) › `"MedianFinder computes running stream medians via Two Heaps"` — asserts running medians `1, 1.5, 2, 2.5, 3` across odd and even insert counts.
+- **Trie prefix matches confused with full-word membership — Trigger:** Returning `node !== null` from `trie.search(word)` without checking the terminal end-of-word flag after inserting a longer word such as `apple`. **Observable signal:** `search('app')` falsely returns `true` when only `apple` was inserted, breaking dictionary validation and exact-token filters. **Blast radius:** False-positive command/route/lexicon matches whenever one valid token is a prefix of another. **Decision/containment rule:** Separate `startsWith(prefix)` (path exists) from `search(word)` (path exists and `node.isEnd === true`), updating `isEnd` only at the terminal character. Proof: [`../examples/trees-and-heaps.test.ts`](../examples/trees-and-heaps.test.ts) › `"Trie correctly inserts, searches full words, and matches prefixes"` — asserts `search(app)` is `false` while `startsWith(app)` is `true` after inserting `apple`, then `search(app)` is `true` once `app` is inserted.
 
 ## Continuity
 

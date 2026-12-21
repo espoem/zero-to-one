@@ -1,6 +1,6 @@
 // Bounds: capacity = 2, 3 keys ('a', 'b', 'c'), values in {'v1', 'v2'}, write-around policy, at most 4 steps. Unmodeled: TTL expiry, distributed invalidation lag, concurrent multi-writer races, and write-behind batching.
-// Implementation: architecture/data-systems/examples/lib/13-caching-and-deadlocks.ts (BoundedPolicyCache).
-import { BoundedPolicyCache } from '../lib/13-caching-and-deadlocks.ts';
+// Implementation: architecture/data-systems/examples/lib/caching-and-deadlocks.ts (BoundedPolicyCache).
+import { BoundedPolicyCache } from '../lib/caching-and-deadlocks.ts';
 
 let db = new Map<string, string>();
 let cache = new BoundedPolicyCache<string>(2, db, 'write-around');

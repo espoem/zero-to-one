@@ -1,7 +1,7 @@
 // Seeded-bug spec: increment updates only the first row, so the row minimum underestimates, so neverUnderestimates must be violated (exit 12).
 // Bounds: width 4, depth 2, items in {"a", "b", "c"}, increments in {1, 2}, at most 3 increments.
 // Unmodeled: the epsilon-delta overestimate bound (probabilistic, checked statistically in the node:test suite).
-// Implementation: algorithms/dsa/examples/lib/13-probabilistic-and-caches.ts (CountMinSketch, fnv1a).
+// Implementation: algorithms/dsa/examples/lib/probabilistic-and-caches.ts (CountMinSketch, fnv1a).
 import { CountMinSketch } from './mutants/count-min-row-skip-bug.ts';
 
 let sketch = new CountMinSketch(4, 2);

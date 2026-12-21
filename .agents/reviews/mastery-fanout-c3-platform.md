@@ -75,11 +75,6 @@ All eight cycle-2 platform findings (C2-PLAT-01…08) are verified fixed at `dbb
 - Per-track `mise exec -- node --version`: `v26.13.0` in all five tracks; scripted `.mise.toml`-vs-`mise.lock` comparison shows no missing, extra, or mismatched entries in any slice track
 - Scripted marker audit: every `<!-- algorithm: … -->` export in the slice exists in its linked lib and appears in a test file; scripted exam audit: sequential question IDs in all slice banks and all 49 Kubernetes exact-title references resolve
 
-## Resolution (author fills)
-
-- [ ] C3-PLAT-01 Kubernetes runnable-implementation parenthetical claims (modules 06 and 10)
-- [ ] C3-PLAT-02 GitLab-CI integration skip messages vs pinned toolchain
-
 ## Resolution (integrator, 2026-12-20 · cycle 3)
 
 - C3-PLAT-01 FIXED — false `filterNodes` and `validateVersionSkew` parentheticals removed from Kubernetes Modules 06 and 10.

@@ -38,7 +38,7 @@ graph TD
 3. **Physical Tuple Heap**: Tuples are appended from the byte end of the page upward. Each tuple contains a tuple header (`t_xmin`, `t_xmax`, null bitmap) followed by packed attribute data.
 4. **Defragmentation and Compaction**: When a tuple is deleted, its item pointer is marked unused or dead, but physical bytes remain until `VACUUM` or an in-page compaction routine shifts active tuples toward the upper page boundary, resetting the contiguous `lower` and `upper` free space gap.
 
-<!-- algorithm: SLOTTED_PAGE_COMPACT lib=../examples/lib/01-slotted-page.ts#SlottedPage -->
+<!-- algorithm: SLOTTED_PAGE_COMPACT lib=../examples/lib/slotted-page.ts#SlottedPage -->
 
 ```text
 SLOTTED_PAGE_COMPACT(page)
@@ -59,7 +59,9 @@ SLOTTED_PAGE_COMPACT(page)
 
 **Complexity:** $O(S + B)$ time and $O(B)$ temporary space (or $O(S \log S)$ time with $O(S)$ auxiliary space when sorted by current offset for in-place shifting), where $S$ is the slot count and $B$ is the live tuple payload byte total inside the page. The loop invariants guarantee zero lost live tuples and unchanged external slot indices because every slot pointer is rewritten to its tuple's new upper-heap offset.
 
-**Optimizations:** Production engines avoid full-page compaction on every delete by triggering compaction lazily only when `upperOffset - lowerOffset` cannot satisfy an incoming insert while total reclaimable dead bytes suffice (PostgreSQL `PageRepairFragmentation`), keeping per-delete latency $O(1)$ at the trade-off of transient internal page fragmentation. See [`../examples/lib/01-slotted-page.ts`](../examples/lib/01-slotted-page.ts).
+**Optimizations:** Production engines avoid full-page compaction on every delete by triggering compaction lazily only when `upperOffset - lowerOffset` cannot satisfy an incoming insert while total reclaimable dead bytes suffice (PostgreSQL `PageRepairFragmentation`), keeping per-delete latency $O(1)$ at the trade-off of transient internal page fragmentation. See [`../examples/lib/slotted-page.ts`](../examples/lib/slotted-page.ts).
+
+Runnable implementations: TypeScript [`SlottedPage`](../examples/lib/slotted-page.ts), Python [`SlottedPage`](../examples/python/lib/slotted_page.py), Scala [`SlottedPage`](../examples/scala/lib/SlottedPage.scala).
 
 ---
 
@@ -148,7 +150,7 @@ Under Lehman-Yao semantics:
 - If a concurrent reader traverses a node before the parent link is established, it compares its search key against the node's high key. If the search key exceeds the high key, the reader simply navigates across the horizontal right-sibling pointer to find the key in the new sibling.
 - **Result**: Readers execute with zero read-locks or minimal optimistic page latches, never stalling behind long parent node splits.
 
-<!-- algorithm: BPLUS_TREE_INSERT lib=../examples/lib/02-bplus-tree.ts#BPlusTree -->
+<!-- algorithm: BPLUS_TREE_INSERT lib=../examples/lib/bplus-tree.ts#BPlusTree -->
 
 ```text
 BPLUS_TREE_INSERT(node, key, value, order)
@@ -177,7 +179,9 @@ BPLUS_TREE_INSERT(node, key, value, order)
 
 **Complexity:** $O(\log_B N)$ tree descent plus at most $O(\log_B N)$ node splits up to the root, where $B$ is the node order and $N$ is total stored keys; space overhead is bounded by the balanced tree height and internal routing keys. Leaf splits copy `rightLeaf.keys[0]` upward while preserving it in the leaf chain so sequential `rangeScan` remains lossless, whereas internal splits promote and remove `node.keys[mid]` to keep routing ranges disjoint.
 
-**Optimizations:** High-concurrency storage engines replace full-path exclusive write latches with Lehman-Yao B-link high keys and horizontal right links (or suffix truncation on internal separator keys) to reduce lock hold scope and increase page fanout, trading extra sibling-hop recovery logic during concurrent splits for much higher read/write throughput. See [`../examples/lib/02-bplus-tree.ts`](../examples/lib/02-bplus-tree.ts).
+**Optimizations:** High-concurrency storage engines replace full-path exclusive write latches with Lehman-Yao B-link high keys and horizontal right links (or suffix truncation on internal separator keys) to reduce lock hold scope and increase page fanout, trading extra sibling-hop recovery logic during concurrent splits for much higher read/write throughput. See [`../examples/lib/bplus-tree.ts`](../examples/lib/bplus-tree.ts).
+
+Runnable implementations: TypeScript [`BPlusTree`](../examples/lib/bplus-tree.ts), Python [`BPlusTree`](../examples/python/lib/bplus_tree.py), Scala [`BPlusTree`](../examples/scala/lib/BPlusTree.scala).
 
 ![Slotted Page Indirection and Lehman-Yao B-Link Concurrent Split](../assets/02-a-slotted-page-and-blink-split-animated.svg)
 
@@ -249,7 +253,7 @@ graph TD
   - A point lookup queries at most one SSTable per level.
   - _Trade-off_: Excellent read latency and minimal space amplification ($\sim 10\%$ overhead); higher write amplification factor.
 
-<!-- algorithm: LSM_COMPACT lib=../examples/lib/03-mini-lsm.ts#MiniLSM -->
+<!-- algorithm: LSM_COMPACT lib=../examples/lib/mini-lsm.ts#MiniLSM -->
 
 ```text
 LSM_COMPACT(sstables)
@@ -271,7 +275,9 @@ LSM_COMPACT(sstables)
 
 **Complexity:** $O(K \log K)$ time and $O(K)$ space for the map-and-sort model across $K$ total SSTable entries (production streaming $k$-way heap merge achieves $O(K \log F)$ time and $O(F)$ memory for $F$ input SSTables). Iterating oldest-to-newest guarantees newer updates and tombstones always shadow older entries before dead tombstones are purged at the bottommost compaction scope.
 
-**Optimizations:** Production LSM engines restrict tombstone deletion strictly to major/bottommost-level compactions and stream SSTable blocks via a min-heap rather than materializing all keys in RAM, trading extra I/O bookkeeping and temporary tombstone retention for bounded memory usage and zero deleted-key resurrection. See [`../examples/lib/03-mini-lsm.ts`](../examples/lib/03-mini-lsm.ts).
+**Optimizations:** Production LSM engines restrict tombstone deletion strictly to major/bottommost-level compactions and stream SSTable blocks via a min-heap rather than materializing all keys in RAM, trading extra I/O bookkeeping and temporary tombstone retention for bounded memory usage and zero deleted-key resurrection. See [`../examples/lib/mini-lsm.ts`](../examples/lib/mini-lsm.ts).
+
+Runnable implementations: TypeScript [`MiniLSM`](../examples/lib/mini-lsm.ts), Python [`MiniLSM`](../examples/python/lib/mini_lsm.py), Scala [`MiniLSM`](../examples/scala/lib/MiniLsm.scala).
 
 ![LSM-Tree Write Path and Compaction Strategies](../assets/02-b-lsm-write-path-and-compaction-animated.svg)
 
@@ -391,9 +397,9 @@ _Step-by-step mechanics:_ Contiguous `"Country"` strings are mapped via a per-bl
 
 ## Expert and Niche Boundary Cases
 
-- **Deferred contiguous space reclamation in slotted pages — Trigger:** Deleting a middle variable-length tuple marks its line pointer dead without moving surviving heap tuples. **Observable signal:** `freeSpace` stays equal to its pre-delete value until `compact()` runs, then jumps by the exact deleted payload size while slot indices `0` and `2` remain unchanged. **Blast radius:** Premature page allocations and index/table bloat under update-heavy variable-length workloads. **Decision/containment rule:** Trigger in-page compaction when `freeSpace < needed` and dead tuple bytes exceed the deficit; never rewrite external slot indices. Proof: [`../examples/01-slotted-page.test.ts`](../examples/01-slotted-page.test.ts) › `"preserves slot index indirection and consolidates free space upon compaction"` — asserts `page.freeSpace === freeBeforeDelete` after delete, `freeBeforeDelete + 200` after `compact()`, and intact lookups for slots `0` and `2`.
-- **B+Tree leaf split copies separator instead of pushing it out — Trigger:** Inserting keys beyond node `order` splits a leaf node and links the right sibling before propagating the separator key upward. **Observable signal:** A buggy split that drops the promoted key from the leaf or omits `leaf.next` breaks sorted `rangeScan` equality against point lookups. **Blast radius:** Silent missing rows in range queries while point lookups still succeed (or vice versa). **Decision/containment rule:** Keep every data key in leaf nodes, copy `rightLeaf.keys[0]` into the parent, and verify full leaf-chain order under randomized inserts. Proof: [`../examples/02-bplus-tree.test.ts`](../examples/02-bplus-tree.test.ts) › `"property-based: arbitrary randomized insertions maintain sorted order and lookup consistency"` — asserts point lookups and complete `rangeScan(-1000, 1000)` match the sorted reference map across randomized inserts triggering splits.
-- **Major LSM compaction oldest-to-newest merge and tombstone purge — Trigger:** Compacting multiple SSTables containing an overwritten key or deletion tombstone followed by a live sibling key. **Observable signal:** After `compact()`, SSTable count drops to `1` with dead tombstones removed and only surviving keys sorted ascending; reversing merge order resurrects stale values. **Blast radius:** Silent lost deletes or reverted updates after background compaction finishes. **Decision/containment rule:** Merge SSTables strictly oldest-to-newest and purge tombstones only when no older overlapping SSTable exists. Proof: [`../examples/03-mini-lsm.test.ts`](../examples/03-mini-lsm.test.ts) › `"purges dead tombstones and merges files during compaction"` — asserts `sstables.length === 1` and compacted entries equal `[{ key: 'a', value: 'apple' }, { key: 'c', value: 'cherry' }]` after deleting `'b'`.
+- **Deferred contiguous space reclamation in slotted pages — Trigger:** Deleting a middle variable-length tuple marks its line pointer dead without moving surviving heap tuples. **Observable signal:** `freeSpace` stays equal to its pre-delete value until `compact()` runs, then jumps by the exact deleted payload size while slot indices `0` and `2` remain unchanged. **Blast radius:** Premature page allocations and index/table bloat under update-heavy variable-length workloads. **Decision/containment rule:** Trigger in-page compaction when `freeSpace < needed` and dead tuple bytes exceed the deficit; never rewrite external slot indices. Proof: [`../examples/slotted-page.test.ts`](../examples/slotted-page.test.ts) › `"preserves slot index indirection and consolidates free space upon compaction"` — asserts `page.freeSpace === freeBeforeDelete` after delete, `freeBeforeDelete + 200` after `compact()`, and intact lookups for slots `0` and `2`.
+- **B+Tree leaf split copies separator instead of pushing it out — Trigger:** Inserting keys beyond node `order` splits a leaf node and links the right sibling before propagating the separator key upward. **Observable signal:** A buggy split that drops the promoted key from the leaf or omits `leaf.next` breaks sorted `rangeScan` equality against point lookups. **Blast radius:** Silent missing rows in range queries while point lookups still succeed (or vice versa). **Decision/containment rule:** Keep every data key in leaf nodes, copy `rightLeaf.keys[0]` into the parent, and verify full leaf-chain order under randomized inserts. Proof: [`../examples/bplus-tree.test.ts`](../examples/bplus-tree.test.ts) › `"property-based: arbitrary randomized insertions maintain sorted order and lookup consistency"` — asserts point lookups and complete `rangeScan(-1000, 1000)` match the sorted reference map across randomized inserts triggering splits.
+- **Major LSM compaction oldest-to-newest merge and tombstone purge — Trigger:** Compacting multiple SSTables containing an overwritten key or deletion tombstone followed by a live sibling key. **Observable signal:** After `compact()`, SSTable count drops to `1` with dead tombstones removed and only surviving keys sorted ascending; reversing merge order resurrects stale values. **Blast radius:** Silent lost deletes or reverted updates after background compaction finishes. **Decision/containment rule:** Merge SSTables strictly oldest-to-newest and purge tombstones only when no older overlapping SSTable exists. Proof: [`../examples/mini-lsm.test.ts`](../examples/mini-lsm.test.ts) › `"purges dead tombstones and merges files during compaction"` — asserts `sstables.length === 1` and compacted entries equal `[{ key: 'a', value: 'apple' }, { key: 'c', value: 'cherry' }]` after deleting `'b'`.
 - **Bloom filters cannot accelerate LSM range scans — Trigger:** Issuing `SCAN [k1, k2]` against an LSM-tree equipped with standard exact-key Bloom filters. **Observable signal:** Every SSTable overlapping the requested key interval must be opened and searched regardless of Bloom bit density, causing sudden read amplification spikes on wide scans. **Blast radius:** Tail-latency regressions on analytical scans sharing storage with OLTP ingest. **Decision/containment rule:** Pair exact Bloom filters with SSTable min/max key fences or prefix Bloom filters for bounded prefix scans, and route wide scans to columnar tiers. Proof: non-executable — `MiniLSM` in `../examples/` exposes point lookups (`get`) without a range-scan method; see [Core Components of an LSM-Tree](#core-components-of-an-lsm-tree).
 
 ## Continuity

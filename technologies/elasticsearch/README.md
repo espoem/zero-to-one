@@ -1,6 +1,6 @@
 # Elasticsearch 9 and Lucene 10
 
-> Verified against Elasticsearch 9.5.6 (Lucene 10.5.2), `@elastic/elasticsearch` 9.5.1, OpenSearch 3.9.0, Node 26.12.1 and TypeScript 7.1.2 on 2026-11-04.
+> Verified against Elasticsearch 9.5.6 (Lucene 10.5.2), `@elastic/elasticsearch` 9.5.1, OpenSearch 3.9.0, Node 26.12.1 and TypeScript 7.1.2 on 2026-12-21.
 
 A progressive track from the inverted index to running, scaling and tuning Elasticsearch clusters: how Lucene stores and scores documents, how a cluster writes, refreshes, routes and reduces, how to model data, analyse text, query with the Query DSL and ES|QL, aggregate, ingest and age data, search with vectors and hybrid ranking, and operate the whole thing securely. Every module ends with an Interview Drill and is backed by executable proofs in [`examples/`](./examples/).
 

@@ -1,5 +1,5 @@
 // Seeded bug for the TLA-ts invariant check: search ignores the end marker, so every stored prefix reports as a word.
-// Copied from ../../../lib/06-trees-and-heaps.ts; only the marked defect differs.
+// Copied from ../../../lib/trees-and-heaps.ts; only the marked defect differs.
 export class Trie {
   private children = new Map<string, Trie>();
   private isEnd = false;

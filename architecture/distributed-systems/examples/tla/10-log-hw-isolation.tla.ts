@@ -1,7 +1,7 @@
 // Bounds: 1 partition; at most 3 appended records; HW advances to values in {0, 1, 2, 3};
 // consumer reads starting from offset in {0, 1, 2}; at most 4 steps.
 // Unmodeled: follower fetch protocol, ISR shrink/expand, leader epoch truncation, and compaction.
-import { LogPartition } from '../lib/10-log-partition.ts';
+import { LogPartition } from '../lib/log-partition.ts';
 
 let part = new LogPartition();
 let lastReadOffsets: number[] = [];

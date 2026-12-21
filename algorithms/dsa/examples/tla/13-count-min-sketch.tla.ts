@@ -1,7 +1,7 @@
 // Bounds: width 4, depth 2, items in {"a", "b", "c"}, increments in {1, 2}, at most 3 increments.
 // Unmodeled: the epsilon-delta overestimate bound (probabilistic, checked statistically in the node:test suite).
-// Implementation: algorithms/dsa/examples/lib/13-probabilistic-and-caches.ts (CountMinSketch, fnv1a).
-import { CountMinSketch } from '../lib/13-probabilistic-and-caches.ts';
+// Implementation: algorithms/dsa/examples/lib/probabilistic-and-caches.ts (CountMinSketch, fnv1a).
+import { CountMinSketch } from '../lib/probabilistic-and-caches.ts';
 
 let sketch = new CountMinSketch(4, 2);
 let truth: Record<string, number> = { a: 0, b: 0, c: 0 };

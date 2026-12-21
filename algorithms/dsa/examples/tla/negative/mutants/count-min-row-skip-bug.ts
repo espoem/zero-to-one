@@ -1,5 +1,5 @@
 // Seeded bug for the TLA-ts invariant check: increment updates only the first row, so the row minimum underestimates.
-// Copied from ../../../lib/13-probabilistic-and-caches.ts; only the marked defect differs.
+// Copied from ../../../lib/probabilistic-and-caches.ts; only the marked defect differs.
 export function fnv1a(str: string, seed = 0x811c9dc5): number {
   let hash = seed;
   for (let i = 0; i < str.length; i++) {

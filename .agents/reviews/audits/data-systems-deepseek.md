@@ -16,7 +16,7 @@ Audit of `architecture/data-systems` — structure and version pinning are solid
 - `README.md` has **no Prerequisites section and no out-of-scope list** (Topic Module Standard requires both); the syllabus sources (CMU 15-445, MIT 6.5840) appear only as prose in the intro, with no source→module mapping table.
 - `exams/README.md` is missing the per-exam record the standard demands: no exam-guide link, no guide version/date verified, no status (active/beta/retiring), no duration/passing score, and no explicit statement that **no certification exists** (it only says "there is no single proprietary certification").
 - Naming drift: interview.md says 65 questions, `exams/README.md:59` says "60+".
-- Example filenames no longer track module numbers: module 01 → `01-slotted-page.test.ts`, module 03 → `12-vector-ann-hnsw.test.ts`.
+- Example filenames no longer track module numbers: module 01 → `slotted-page.test.ts`, module 03 → `vector-ann-hnsw.test.ts`.
 
 ## 2. Verified / up-to-date — versions consistent, cross-references not verified
 
@@ -25,8 +25,8 @@ Audit of `architecture/data-systems` — structure and version pinning are solid
 **Broken or unverifiable**
 
 - **Every module anchor in `exams/interview.md` is dangling** (65 refs, e.g. `#relational-algebra-formal-algebraic-primitives`, `#cap-vs-pacelc-formal-trade-offs`, `#page-layout-slotted-pages-and-tuple-storage`, `#the-three-passes-of-aries-analysis-redo-undo`). Actual headings are `## 1. Formal Foundations: …`, `## 4. Theoretical Boundaries: …`, `## 1. Physical Page Organization: …`. The slugs were written against a heading set that was never shipped — the whole deep-link layer needs regeneration.
-- **Wrong runnable-proof mapping**: `README.md:32` and the matrix row 01 assign `examples/01-slotted-page.test.ts` to module 01, but that file tests slotted pages, which module 02 §1 teaches (`modules/02:7`). Module 01 cites no test at all. So domain 01's "✅ Full … Executable Proof" and the README's "100% full coverage (zero gaps)" are not supported.
-- **Domain 03 is overstated**: only BM25 + vector ANN are proven by `12-vector-ann-hnsw.test.ts`; R-trees/BKD-trees (§3) have no executable test.
+- **Wrong runnable-proof mapping**: `README.md:32` and the matrix row 01 assign `examples/slotted-page.test.ts` to module 01, but that file tests slotted pages, which module 02 §1 teaches (`modules/02:7`). Module 01 cites no test at all. So domain 01's "✅ Full … Executable Proof" and the README's "100% full coverage (zero gaps)" are not supported.
+- **Domain 03 is overstated**: only BM25 + vector ANN are proven by `vector-ann-hnsw.test.ts`; R-trees/BKD-trees (§3) have no executable test.
 - No version-history table anywhere in the track (`| Version |`/`Version History` → 0 matches), which the standard requires in the final/migration module; version deltas live only as prose inside each "Then vs Now".
 - Release facts against primary sources: facts like fsyncgate, `io_uring`, and the Redlock critique carry no doc URLs, only literature citations.
 

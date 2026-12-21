@@ -1,6 +1,6 @@
 # Module 02 · Installation and Build Integration
 
-> **Verified against** `@pandacss/dev` 2.4.0, `@pandacss/vite` 2.4.0, `postcss` 8.5.32, Vite 8.3.5, TypeScript 7.0.2, Node 26.12.1 on 2026-10-29. **Executable proof:** [`examples/react/panda.config.ts`](../examples/react/panda.config.ts), [`examples/react/vite.config.ts`](../examples/react/vite.config.ts), [`examples/tests/integration-postcss.test.ts`](../examples/tests/integration-postcss.test.ts), [`examples/tests/cli.test.ts`](../examples/tests/cli.test.ts), and the misconfiguration fixtures in [`examples/fixtures/configs/`](../examples/fixtures/configs/).
+> **Verified against** `@pandacss/dev` 2.4.0, `@pandacss/vite` 2.4.0, `postcss` 8.5.32, Vite 8.3.5, TypeScript 7.1.2, Node 26.12.1 on 2026-12-21. **Executable proof:** [`examples/react/panda.config.ts`](../examples/react/panda.config.ts), [`examples/react/vite.config.ts`](../examples/react/vite.config.ts), [`examples/tests/integration-postcss.test.ts`](../examples/tests/integration-postcss.test.ts), [`examples/tests/cli.test.ts`](../examples/tests/cli.test.ts), and the misconfiguration fixtures in [`examples/fixtures/configs/`](../examples/fixtures/configs/).
 
 This module gets Panda into a build correctly the first time. The v2 release changed several defaults that used to be implicit (presets, CommonJS, cleanup of old output), so most "Panda generates nothing" reports after an upgrade trace back to this module.
 

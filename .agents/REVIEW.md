@@ -58,6 +58,7 @@ Severity: **P0** = wrong now (a false claim, a failing test, a removed API taugh
 - [ ] Newly introduced cross-cutting concepts are registered in `OWNERSHIP.md`.
 - [ ] Glossary terms shared with the root `GLOSSARY.md` reuse its English definition and Czech term verbatim. Czech terms are established, not invented.
 - [ ] Code languages follow AGENTS.md § Code Example Languages: CLRS-style ` ```text ` pseudocode with ALL-CAPS `NAME(...)` signature, stated invariants and `**Optimizations:**`, the `<!-- algorithm: ... -->` marker, TypeScript primary implementation in `examples/lib/`, and secondary languages only with a stated reason.
+- [ ] Mirrored trio layout follows AGENTS.md § Code Example Languages item 5 and `tools/language-mirror-check/check.mjs`: every marker and support unit has matching prefix-free TypeScript, Python, and Scala source/test mirrors with language-appropriate naming, no orphan tests, order-prefixed files, stray files, unregistered modules, or stale `supportUnits` entries, and `npm run lint:mirror` reports 0 issues.
 - [ ] Bounded model checking follows AGENTS.md § Topic Depth item 9: TLA-ts specs import the real implementation, state their finite bounds and unmodeled behavior honestly, mirror module invariants, include seeded-bug negative specs, and never claim a bounded pass as a proof for all inputs. Alternative-language verification tools are tied to primary sources and verified versions.
 
 ## F. Pedagogy (P2–P3)

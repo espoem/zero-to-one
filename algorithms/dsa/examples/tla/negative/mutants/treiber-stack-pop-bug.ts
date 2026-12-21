@@ -1,5 +1,5 @@
 // Seeded bug for the TLA-ts invariant check: pop returns the top value but never advances top.
-// Copied from ../../../lib/14-concurrency-and-interview.ts; only the marked defect differs.
+// Copied from ../../../lib/concurrency-and-interview.ts; only the marked defect differs.
 export interface StackNode<T> {
   value: T;
   next: StackNode<T> | null;

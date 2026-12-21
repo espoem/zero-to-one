@@ -1,10 +1,10 @@
 # Data Systems Architecture Complete Curriculum & Reference
 
-> **Verified against Node 26.12.1, TypeScript 7.1.2 on 2026-10-30**
+> **Verified against Node 26.12.1, TypeScript 7.1.2, Python 3.15.3, uv 0.13.9, Hypothesis 6.177.1, OpenJDK 25.0.5 LTS, Scala 3.10.1, MUnit 1.3.6, munit-scalacheck 1.3.1 on 2026-12-21**
 
 Welcome to the **Data Systems Architecture Complete Learning Track**. This curriculum delivers an end-to-end, zero-to-one systems engineering reference synthesized from seminal computer science literature (Codd, Gray, Mohan, Haerder & Reuter, Lehman & Yao, O'Neil), foundational university curricula (CMU 15-445/645 _Database Systems_, MIT 6.5840 _Distributed Systems_, UC Berkeley CS 286), Martin Kleppmann's _Designing Data-Intensive Applications_ (DDIA), and production storage engine architectures (PostgreSQL, RocksDB, Cassandra, Kafka, ClickHouse, Google Spanner, Snowflake).
 
-Every concept is backed by a numerically ordered module in [modules/](./modules/), guided by the navigation and mastery ladder in [STUDY-PATH.md](./STUDY-PATH.md), with formal definitions, state machines, Mermaid architecture blueprints, CLRS-style pseudocode backed by library modules in [examples/lib/](./examples/lib/), bounded TLA-ts specs in [examples/tla/](./examples/tla/), and runnable deterministic test suites in [examples/](./examples/).
+Every concept is backed by a numerically ordered module in [modules/](./modules/), guided by the navigation and mastery ladder in [STUDY-PATH.md](./STUDY-PATH.md), with formal definitions, state machines, Mermaid architecture blueprints, CLRS-style pseudocode backed by library modules in [examples/lib/](./examples/lib/), bounded TLA-ts specs in [examples/tla/](./examples/tla/), and runnable deterministic test suites in the primary trio: TypeScript 7.1.2 in [examples/](./examples/) (`node:test` + `fast-check`), Python 3.15.3 via `uv` in [examples/python/](./examples/python/) (Hypothesis), and Scala 3.10.1 in [examples/scala/](./examples/scala/) (MUnit + `munit-scalacheck`).
 
 ---
 
@@ -20,52 +20,52 @@ The curriculum is structured into 12 self-contained, progressive modules:
 ### [Module 02 — Storage Engines: Slotted Pages, B-Trees & LSM-Trees](./modules/02-storage-engines-b-trees-and-lsm.md)
 
 - **Concepts**: Slotted page binary architecture and compaction, Lehman-Yao B-link tree concurrent algorithm (high keys and right links), Log-Structured Merge-Trees (LSM), MemTable flushes, immutable SSTables, Size-Tiered vs. Leveled compaction, the RUM conjecture (Read, Update, Memory trade-off triangle), and columnar storage with vectorized execution.
-- **Runnable Examples**: [`examples/01-slotted-page.test.ts`](./examples/01-slotted-page.test.ts), [`examples/02-bplus-tree.test.ts`](./examples/02-bplus-tree.test.ts), [`examples/03-mini-lsm.test.ts`](./examples/03-mini-lsm.test.ts)
+- **Runnable Examples**: [`examples/slotted-page.test.ts`](./examples/slotted-page.test.ts), [`examples/bplus-tree.test.ts`](./examples/bplus-tree.test.ts), [`examples/mini-lsm.test.ts`](./examples/mini-lsm.test.ts)
 
 ### [Module 03 — Indexing Theory, Inverted Indexes & Vector ANN](./modules/03-indexing-theory-and-vector-search.md)
 
 - **Concepts**: Clustered vs. secondary indexes, inverted index postings lists, Okapi BM25 probabilistic term scoring ($k_1, b$), spatial indexes (R-Trees and BKD trees), and high-dimensional Vector Approximate Nearest Neighbor search (IVF, HNSW multi-layer graphs, DiskANN, SQ8 and Product Quantization).
-- **Runnable Example**: [`examples/12-vector-ann-hnsw.test.ts`](./examples/12-vector-ann-hnsw.test.ts)
+- **Runnable Example**: [`examples/vector-ann-hnsw.test.ts`](./examples/vector-ann-hnsw.test.ts)
 
 ### [Module 04 — Buffer Management, Operating System I/O & Page Replacement](./modules/04-buffer-management-and-operating-system-io.md)
 
 - **Concepts**: User-space Buffer Pool Manager architecture, frame tracking and pin count latches, the `mmap` critique (CIDR 2022), page replacement policies (LRU, CLOCK second-chance sweep, 2Q scan resistance, LIRS), Direct I/O (`O_DIRECT`), the PostgreSQL "fsyncgate" bug, and Linux `io_uring` asynchronous ring buffers.
-- **Runnable Example**: [`examples/04-buffer-pool.test.ts`](./examples/04-buffer-pool.test.ts)
+- **Runnable Example**: [`examples/buffer-pool.test.ts`](./examples/buffer-pool.test.ts)
 
 ### [Module 05 — Transactions, ACID & Isolation Anomaly Hierarchy](./modules/05-transactions-acid-and-isolation-levels.md)
 
 - **Concepts**: Formal ACID definitions, Berenson et al. (1995) and Adya (1999) anomaly taxonomy ($G0, A1, P4, A2, A3, G\text{-skew}, G\text{-read}$), Strict Two-Phase Locking (SS2PL), Multi-Version Concurrency Control (MVCC) snapshot visibility formulas, Write Skew counterexamples, and Serializable Snapshot Isolation (SSI) anti-dependency ($rw$) tracking.
-- **Runnable Example**: [`examples/05-mvcc-transaction-manager.test.ts`](./examples/05-mvcc-transaction-manager.test.ts)
+- **Runnable Example**: [`examples/mvcc-transaction-manager.test.ts`](./examples/mvcc-transaction-manager.test.ts)
 
 ### [Module 06 — Durability, Write-Ahead Logging & ARIES Crash Recovery](./modules/06-durability-wal-and-crash-recovery.md)
 
 - **Concepts**: Steal/No-Force buffer management classification, the Write-Ahead Log (WAL) flush invariant ($\text{PageLSN} \le \text{FlushedLSN}$), Group Commit I/O amortisation, fuzzy checkpoints, torn page prevention (Full Page Images / doublewrite buffers), and the complete 3-pass ARIES crash recovery algorithm (Analysis, Repeating History Redo, and Undo with idempotent Compensation Log Records).
-- **Runnable Example**: [`examples/06-aries-wal-recovery.test.ts`](./examples/06-aries-wal-recovery.test.ts)
+- **Runnable Example**: [`examples/aries-wal-recovery.test.ts`](./examples/aries-wal-recovery.test.ts)
 
 ### [Module 07 — Replication Mechanics, Consistency & Distributed Quorums](./modules/07-replication-mechanics-and-consensus.md)
 
 - **Concepts**: Single-leader, multi-leader, and leaderless replication, replication lag anomalies (Read-Your-Writes, Monotonic Reads), statement-based vs. physical vs. logical WAL replication, Dynamo-style quorum consensus ($W + R > N$), opportunistic Read Repair, Raft consensus protocol mechanics, and Martin Kleppmann's critique of the Redlock algorithm.
-- **Runnable Example**: [`examples/07-replication-quorum.test.ts`](./examples/07-replication-quorum.test.ts)
+- **Runnable Example**: [`examples/replication-quorum.test.ts`](./examples/replication-quorum.test.ts)
 
 ### [Module 08 — Partitioning, Consistent Hashing & Routing](./modules/08-partitioning-sharding-and-routing.md)
 
 - **Concepts**: Range partitioning vs. hash partitioning vs. directory routing, consistent hashing with virtual nodes (vnodes), minimal key migration fraction ($1 / (N+1)$), document-partitioned (local) vs. term-partitioned (global) secondary indexes, and the "Tail at Scale" scatter-gather latency problem.
-- **Runnable Example**: [`examples/08-consistent-hashing.test.ts`](./examples/08-consistent-hashing.test.ts)
+- **Runnable Example**: [`examples/consistent-hashing.test.ts`](./examples/consistent-hashing.test.ts)
 
 ### [Module 09 — Caching Theory, Cache Stampedes & Invalidation](./modules/09-caching-theory-and-consistency.md)
 
 - **Concepts**: Cache topologies (Cache-Aside, Read-Through, Write-Through, Write-Back), cache invalidation dual-write race conditions, the Cache Stampede (Thundering Herd) failure mode, probabilistic early expiration via the XFetch algorithm, and Window TinyLFU (W-TinyLFU) frequency admission filtering.
-- **Runnable Examples**: [`examples/09-cache-xfetch.test.ts`](./examples/09-cache-xfetch.test.ts), [`examples/13-caching-and-deadlocks.test.ts`](./examples/13-caching-and-deadlocks.test.ts)
+- **Runnable Examples**: [`examples/cache-xfetch.test.ts`](./examples/cache-xfetch.test.ts), [`examples/caching-and-deadlocks.test.ts`](./examples/caching-and-deadlocks.test.ts)
 
 ### [Module 10 — Encoding, Binary Serialization & Schema Evolution](./modules/10-encoding-serialization-and-schema-evolution.md)
 
 - **Concepts**: Text vs. binary encoding formats, Variable-Length Quantity (Varint) 7-bit continuation masks, ZigZag signed integer bitwise mapping, Protocol Buffers wire types and field tags, Apache Avro tagless binary encoding and schema resolution, schema evolution compatibility rules (Backward, Forward, Full), and Schema Registries in distributed event streaming.
-- **Runnable Example**: [`examples/10-schema-evolution.test.ts`](./examples/10-schema-evolution.test.ts)
+- **Runnable Example**: [`examples/schema-evolution.test.ts`](./examples/schema-evolution.test.ts)
 
 ### [Module 11 — Stream Processing, Event Logs & Compaction](./modules/11-stream-processing-and-event-logs.md)
 
 - **Concepts**: The append-only commit log abstraction, consumer groups and partition assignment rebalancing (Eager vs. Incremental Cooperative), the Stream-Table Duality ($\text{Table} = \int \text{Stream} \, dt$), log compaction and tombstone retention windows, processing-time vs. event-time, Watermark progress tracking, and Exactly-Once Semantics (EOS).
-- **Runnable Example**: [`examples/11-stream-table-duality.test.ts`](./examples/11-stream-table-duality.test.ts)
+- **Runnable Example**: [`examples/stream-table-duality.test.ts`](./examples/stream-table-duality.test.ts)
 
 ### [Module 12 — Architectural Decision Matrix, CAP/PACELC & Polyglot Persistence](./modules/12-architectural-decision-matrix-and-polyglot-persistence.md)
 
@@ -111,21 +111,24 @@ Full certification domain mappings and question banks:
 
 ## 4. Running Verification Test Suites
 
-All concepts in this track are accompanied by deterministic TypeScript verification test suites located in `examples/`. The test suites run hermetically without external database daemons or network dependencies.
+All concepts in this track are accompanied by deterministic verification test suites in the primary trio: TypeScript 7.1.2 in `examples/`, Python 3.15.3 via `uv` + Hypothesis in `examples/python/`, and Scala 3.10.1 + MUnit + `munit-scalacheck` in `examples/scala/`. The test suites run hermetically without external database daemons or network dependencies.
 
 ```bash
 # Pin and enter the hermetic toolchain via mise
 cd architecture/data-systems
 mise install
 
-# Run all 13 test suites (34 unit, scenario, and property tests) and 20 TLA-ts specs
+# Run all TypeScript, Python, Scala, and bounded TLA-ts suites
 mise exec -- npm test
 
-# Run bounded TLA-ts specs only
+# Run one language at a time
+mise exec -- npm run test:ts
+mise exec -- npm run test:py
+mise exec -- npm run test:scala
 mise exec -- npm run test:tla
 
-# Run static type verification
+# Run static type verification (TypeScript, Python mypy, Scala compile)
 mise exec -- npm run typecheck
 ```
 
-Lint and format checks run against the shared root configs: `npm run lint` and `npm run fmt:check` (`npm run fmt` applies the formatting).
+Lint and format checks run against the shared root configs plus per-language tools: `npm run lint` and `npm run fmt:check` (`npm run fmt` applies the formatting).

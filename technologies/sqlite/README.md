@@ -1,6 +1,6 @@
 # SQLite 3.54: Internals, Operations and Distributed SQLite
 
-> **Verified against SQLite 3.54.1 (upstream), node:sqlite in Node 26.12.1 (bundles 3.54.0), better-sqlite3 13.0.3 (3.53.4), @sqlite.org/sqlite-wasm 3.54.1-build1 (3.54.1), Python 3.15.3 `sqlite3` (3.55.0), @libsql/client 0.18.0 (3.45.1), @tursodatabase/database 0.8.3 (reports 3.50.4), TypeScript 7.1.2 on 2026-11-04.**
+> **Verified against SQLite 3.54.1 (upstream), node:sqlite in Node 26.12.1 (bundles 3.54.0), better-sqlite3 13.0.3 (3.53.4), @sqlite.org/sqlite-wasm 3.54.1-build1 (3.54.1), Python 3.15.3 `sqlite3` (3.55.0), @libsql/client 0.18.0 (3.45.1), @tursodatabase/database 0.8.3 (reports 3.50.4), TypeScript 7.1.2 on 2026-12-21.**
 
 This track teaches SQLite from the file on disk upwards: the type system and dialect, the B-tree file format, the pager's locking and atomic-commit protocol, WAL mode, the query planner and VDBE bytecode, the bundled extensions, application-level concurrency, operations, and the edge and distributed descendants (browser WASM, libSQL and Turso). The ordered route, per-module mastery ladder and job-to-be-done navigation live in [STUDY-PATH.md](./STUDY-PATH.md). Each module ends with an Interview Drill. Every claim that can be proven on a laptop is proven by a deterministic test in [examples/](./examples/), including the multi-connection and multi-process behaviour (locks, `SQLITE_BUSY`, checkpoint starvation), which uses real files in temporary directories.
 

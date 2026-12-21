@@ -1,7 +1,7 @@
 // Bounds: inserted words in {"a", "b", "ab"}, at most 3 inserts; queries over {"", "a", "b", "ab", "ba"}.
 // Unmodeled: deletion (not implemented), Unicode code points outside the two-letter alphabet.
-// Implementation: algorithms/dsa/examples/lib/06-trees-and-heaps.ts (Trie).
-import { Trie } from '../lib/06-trees-and-heaps.ts';
+// Implementation: algorithms/dsa/examples/lib/trees-and-heaps.ts (Trie).
+import { Trie } from '../lib/trees-and-heaps.ts';
 
 let trie = new Trie();
 let words: string[] = [];

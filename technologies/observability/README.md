@@ -1,6 +1,6 @@
 # Observability: Telemetry, Metrics, Logs, Traces, and SLOs
 
-`Verified against OpenTelemetry Collector 0.164.0, OpenTelemetry Semantic Conventions 1.44.0, Prometheus 3.15.1, Alertmanager 0.34.1, Grafana 13.3.0, Grafana Loki 3.7.9, Grafana Tempo 3.1.1, Grafana Mimir 3.2.3, Grafana Alloy 1.21.2, Elasticsearch & Kibana 9.5.5, Sloth 0.16.0, Pyrra 0.10.2, k6 2.3.0, Node 26.13.0, TypeScript 7.1.2 on 2026-11-07.`
+`Verified against OpenTelemetry Collector 0.164.0, OpenTelemetry Semantic Conventions 1.44.0, Prometheus 3.15.1, Alertmanager 0.34.1, Grafana 13.3.0, Grafana Loki 3.7.9, Grafana Tempo 3.1.1, Grafana Mimir 3.2.3, Grafana Alloy 1.21.2, Elasticsearch & Kibana 9.5.5, Sloth 0.16.0, Pyrra 0.10.2, k6 2.3.0, Node 26.13.0, TypeScript 7.1.2 on 2026-12-21.`
 
 Welcome to the **Observability** track of `zero-to-one`. This curriculum provides a rigorous, advanced exploration of cloud-native telemetry, distributed tracing, metrics architectures, logging pipelines, alerting systems, Service Level Objectives (SLOs), and enterprise observability platforms including Grafana LGTM and Elastic Observability. Follow the ordered route, checkpoint proofs, and ownership boundaries in [`STUDY-PATH.md`](STUDY-PATH.md).
 
