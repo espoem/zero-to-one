@@ -909,7 +909,7 @@ Declare it `as const` (a readonly tuple of literals) and index with `number`: `(
 
 <details><summary>4. How do template literal types combine unions?</summary>
 
-They distribute: `` `${A}-${B}` `` with `A` of size m and `B` of size n yields m×n literal members. Large products hit the cross-product limit (TS2590 "Expression produces a union type that is too complex to represent"): measured on 7.0.2, 50,000 members compile and 100,000 fail. Keep inputs small.
+They distribute: `` `${A}-${B}` `` with `A` of size m and `B` of size n yields m×n literal members. Large products hit the cross-product limit (TS2590 "Expression produces a union type that is too complex to represent"): measured on 7.1.2, 50,000 members compile and 100,000 fail. Keep inputs small.
 </details>
 
 <details><summary>5. What is <code>string &amp; {}</code> for?</summary>

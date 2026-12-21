@@ -14,3 +14,9 @@ url = "https://nodejs.org/dist/v26.12.1/node-v26.12.1-linux-x64.tar.gz"
 [tools.node."platforms.macos-arm64"]
 checksum = "sha256:1901d539912c02afa10d1cc126943a8855a7eedebe830119463470db5e6c59e8"
 url = "https://nodejs.org/dist/v26.12.1/node-v26.12.1-darwin-arm64.tar.gz"
+
+[[tools."npm:typescript"]]
+version = "7.1.2"
+aube = { path = ".mise/locks/npm-typescript/7.1.2", digest = "sha256:0b55d5da4fc13e60abde9157379855fd7f019bc1e00b5efe783bbf1bd64dd964" }
+backend = "npm:typescript"
+specifiers = ["7.1.2"]

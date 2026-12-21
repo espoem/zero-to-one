@@ -78,7 +78,7 @@ Which statements about the bindings pinned in this track are true? (Select all t
 
 - A) better-sqlite3 13.0.3 opens WAL databases with `synchronous = NORMAL`.
 - B) `node:sqlite` in Node 26.12.1 enforces foreign keys by default.
-- C) Stock Python 3.15.2 `sqlite3` rejects double-quoted string literals.
+- C) Stock Python 3.15.3 `sqlite3` rejects double-quoted string literals.
 - D) better-sqlite3 13.0.3 includes the CLI-only `generate_series` table-valued function.
 - E) `node:sqlite` in Node 26.12.1 bundles SQLite 3.54.0.
 

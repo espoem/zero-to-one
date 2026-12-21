@@ -1,6 +1,6 @@
 # CSS Platform, Layout Engines & Architecture Curriculum
 
-> **Verified against Node 26.12.1, TypeScript 7.0.2, Playwright 1.64.1, Chromium 156 on 2026-10-30**
+> **Verified against Node 26.12.1, TypeScript 7.1.2, Playwright 1.64.1, Chromium 156 on 2026-10-30**
 
 Welcome to the **CSS Platform, Layout Engines & Modern Architecture Learning Track**. Start with the navigation layer in [`STUDY-PATH.md`](./STUDY-PATH.md) for the ordered route, mastery ladder, job routes, and ownership boundaries. This curriculum delivers an exhaustive, academic, and production-tested deep dive into the modern Cascading Style Sheets platform. Moving beyond cosmetic styling, this track explores the underlying mathematical specifications, browser layout and visual formatting engines, rendering pipeline stages, color science, motion primitives, and design system token architectures.
 

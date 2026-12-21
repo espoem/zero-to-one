@@ -8,7 +8,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 import {
   existsSync,
   mkdirSync,
@@ -22,9 +21,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fixture, runTsc } from '../utils/tsc.ts';
 
-const require = createRequire(import.meta.url);
 /** The track's node_modules directory (packages may hide package.json behind `exports`). */
-const nodeModules = path.dirname(path.dirname(require.resolve('typescript/package.json')));
+const nodeModules = path.resolve(import.meta.dirname, '../../node_modules');
 const packageJsonOf = (pkg: string): string => path.join(nodeModules, pkg, 'package.json');
 const binOf = (pkg: string, bin: string): string => {
   const pj = packageJsonOf(pkg);
@@ -85,12 +83,12 @@ test('attw (esm-only profile) passes the good package and finds FallbackConditio
   assert.ok(report.analysis.problems.some((p) => p.kind === 'FallbackCondition'));
 });
 
-test('recursion limits in 7.0.2: non-tail recursion fails at 48 elements, tail recursion at 1000', () => {
+test('recursion limits in 7.1.2: non-tail recursion is TS5114 at 48 elements, tail recursion TS2589 at 1000', () => {
   const r = runTsc(['-p', '.'], fixture(import.meta.url, 'depth'));
-  const lines = r.output.split('\n').filter((l) => l.includes('TS2589'));
+  const lines = r.output.split('\n').filter((l) => l.includes('TS5114') || l.includes('TS2589'));
   assert.equal(lines.length, 2, r.output);
-  assert.match(lines[0] ?? '', /index\.ts\(7,/); // Fail48
-  assert.match(lines[1] ?? '', /index\.ts\(9,/); // Fail1000
+  assert.match(lines[0] ?? '', /index\.ts\(7,.*TS5114/); // Fail48
+  assert.match(lines[1] ?? '', /index\.ts\(9,.*TS2589/); // Fail1000
 });
 
 test('a @ts-expect-error that no longer fires is itself an error (TS2578)', () => {

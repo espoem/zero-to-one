@@ -22,7 +22,7 @@ For exported declarations without annotations, the compiler must **print the inf
 
 With `isolatedDeclarations: true`, every exported declaration must have a type that can be read from syntax alone: explicit return types on exported functions, explicit types on exported `const`s unless the initializer is a literal (including object/array literals of literals). In exchange, any tool can emit `.d.ts` per file without the checker: fast parallel declaration emit in TS 7 (`--builders` with project references), and declaration emit in Oxc/SWC-based build tools.
 
-The fixture `isolated-decl/` exports `function add(a: number, b: number) { return a + b; }` and TS 7.0.2 reports **TS9013** ("Expression type can't be inferred with --isolatedDeclarations") at the return expression; the object literal `{ retries: 3 }` passes because its type is syntactically evident.
+The fixture `isolated-decl/` exports `function add(a: number, b: number) { return a + b; }` and TypeScript 7.1.2 reports **TS9013** ("Expression type can't be inferred with --isolatedDeclarations") at the return expression; the object literal `{ retries: 3 }` passes because its type is syntactically evident.
 
 ### Then vs now: declaration emit
 
@@ -204,7 +204,7 @@ The checker's work is dominated by **instantiation** (substituting type argument
 
 ### 4.2 Recursion limits
 
-The checker caps instantiation depth to protect against infinite recursion, reporting **TS2589** "Type instantiation is excessively deep and possibly infinite". Measured on 7.0.2 with the fixture `depth/` (building a tuple of length _N_):
+TypeScript 7.1.2 reports a non-tail recursive conditional that keeps re-instantiated the same alias as **TS5114** "Instantiations of type '…' appear infinitely circular", while instantiation depth on a tail-recursive form still reports **TS2589** "Type instantiation is excessively deep and possibly infinite". Measured on 7.1.2 with the fixture `depth/` (building a tuple of length _N_):
 
 | Formulation                                               | Largest _N_ that compiles | Fails at |
 | --------------------------------------------------------- | ------------------------- | -------- |
@@ -215,8 +215,8 @@ The first boundary reflects an instantiation-depth limit of 100 (each element co
 
 ### 4.3 Diagnosing slow types
 
-1. `tsc --extendedDiagnostics` prints counts and timings: `Types`, `Instantiations`, `Memory used`, and phase times. A jump in `Instantiations` between two commits points at the change. (Works in 7.0.2; the test asserts the `Instantiations:` line.)
-2. `tsc --generateTrace <dir>` writes `trace.json` (Chrome trace format, open in `chrome://tracing` or Perfetto) and type dumps. In 7.0.2 it writes **one `types_N.json` per checker** (four by default); use `--singleThreaded` for a single, easier-to-read type dump.
+1. `tsc --extendedDiagnostics` prints counts and timings: `Types`, `Instantiations`, `Memory used`, and phase times. A jump in `Instantiations` between two commits points at the change. (Works in 7.1.2; the test asserts the `Instantiations:` line.)
+2. `tsc --generateTrace <dir>` writes `trace.json` (Chrome trace format, open in `chrome://tracing` or Perfetto) and type dumps. In 7.1.2 it writes **one `types_N.json` per checker** (four by default); use `--singleThreaded` for a single, easier-to-read type dump.
 3. `@typescript/analyze-trace` summarises 5.x/6.x traces into "hot spots"; its compatibility with 7.0's per-checker files is unverified.
 4. In the editor, measure with the language server's own logging; a single slow file shows up as completion latency.
 
@@ -378,7 +378,7 @@ A few files usually dominate. Typical culprits: a polymorphic component used hun
 | 5.8 | 2025-02 | `erasableSyntaxOnly` |
 | 6.0 | 2026-03-23 | Last JS-based compiler; new defaults; deprecations |
 | 7.0 | 2026-07 (7.0.2 on npm 2026-07-08) | Native Go compiler, parallel checking, deprecations are errors, no classic API |
-| 7.1 | beta 2026-10-20 | New API, content mappers, `es2026` (preview) |
+| 7.1 | beta 2026-10-20; stable 7.1.2 verified 2026-12-20 | New API, content mappers, `es2026` (preview); non-tail circular alias instantiation reports TS5114 |
 
 Rows up to 5.8 come from model knowledge of the release history at month granularity (unverified dates); 6.0–7.1 are from the release posts and the npm registry.
 
@@ -407,7 +407,7 @@ Rows up to 5.8 come from model knowledge of the release history at month granula
 ## Expert and Niche Boundary Cases
 
 - **Inferred export types that need private dependency names fail declaration emit — Trigger:** Exporting `const value = make()` where `make` returns a type from a nested `node_modules` dependency that consumers cannot name. **Observable signal:** `tsc` reports **TS2883** for the unannotated export, while a sibling export annotated with `{ s: string }` compiles cleanly. **Blast radius:** Published `.d.ts` files reference types consumers cannot resolve, breaking downstream type-checking even though the JavaScript is valid. **Decision/containment rule:** Annotate every exported value whose inferred type crosses package boundaries with a publicly nameable type. Proof: [`../examples/13-library-authoring/library-authoring.test.ts`](../examples/13-library-authoring/library-authoring.test.ts) › `"declaration emit: an inferred type that can't be named portably is TS2883 in tsc 7"` — compiles the nested-`node_modules` scratch project and asserts the exact diagnostic list `['TS2883']` for the unannotated file only.
-- **Non-tail recursion fails at 48 elements while tail recursion reaches 1000 — Trigger:** Building a tuple of length `N` with a non-tail recursive conditional and again with an accumulator tail-recursive form. **Observable signal:** The depth fixture produces exactly two **TS2589** errors at the `Fail48` and `Fail1000` lines under TS 7.0.2. **Blast radius:** Deep mapped or tuple helpers that wrap the recursive call hit instantiation-depth errors far sooner than the tail-recursion loop limit. **Decision/containment rule:** Make the recursive reference the entire conditional branch and add base cases for non-literal inputs, or cap recursion with a depth counter. Proof: [`../examples/13-library-authoring/library-authoring.test.ts`](../examples/13-library-authoring/library-authoring.test.ts) › `"recursion limits in 7.0.2: non-tail recursion fails at 48 elements, tail recursion at 1000"` — compiles the depth fixture and asserts two TS2589 lines at the specific fixture lines for `Fail48` and `Fail1000`.
+- **Non-tail recursion fails at 48 elements while tail recursion reaches 1000 — Trigger:** Building a tuple of length `N` with a non-tail recursive conditional and again with an accumulator tail-recursive form. **Observable signal:** The depth fixture produces **TS5114** at the `Fail48` line and **TS2589** at the `Fail1000` line under TypeScript 7.1.2. **Blast radius:** Deep mapped or tuple helpers that wrap the recursive call hit circular-instantiation or depth errors far sooner than the tail-recursion loop limit. **Decision/containment rule:** Make the recursive reference the entire conditional branch and add base cases for non-literal inputs, or cap recursion with a depth counter. Proof: [`../examples/13-library-authoring/library-authoring.test.ts`](../examples/13-library-authoring/library-authoring.test.ts) › `"recursion limits in 7.1.2: non-tail recursion is TS5114 at 48 elements, tail recursion TS2589 at 1000"` — compiles the depth fixture and asserts TS5114 at line 7 (`Fail48`) and TS2589 at line 9 (`Fail1000`).
 - **An `@ts-expect-error` that no longer fires is itself an error — Trigger:** Fixing the type error on a line that still carries a `@ts-expect-error` directive. **Observable signal:** The compiler emits exactly **TS2578** ("Unused '@ts-expect-error' directive") instead of silently accepting the line. **Blast radius:** Negative type tests rot silently with `@ts-ignore` but stay honest with `@ts-expect-error`; the reverse is that legitimate fixes now require removing the directive. **Decision/containment rule:** Always write negative type tests with `@ts-expect-error` and a comment naming the expected diagnostic. Proof: [`../examples/13-library-authoring/library-authoring.test.ts`](../examples/13-library-authoring/library-authoring.test.ts) › `"a @ts-expect-error that no longer fires is itself an error (TS2578)"` — compiles the unused-expect-error fixture and asserts the exact diagnostic list `['TS2578']`.
 
 ## Continuity

@@ -296,7 +296,7 @@ On 2026-03-03 the SQLite developers found a data race in WAL mode that had exist
 - **Likelihood:** the developers needed a test-only hook to reproduce it, and estimate its rate as at or below that of SSD malfunctions or cosmic-ray bit flips. An independent reproducer without the hook was published in August 2026.
 - **Fix:** 3.51.3 (2026-03-13) and every release from 3.53.0, with backports to 3.44.6 and 3.50.7. (3.52.0 also contained the fix, but was withdrawn for unrelated reasons.)
 
-What it means for the bindings in this track: better-sqlite3 13.0.3 (3.53.4), `node:sqlite` in Node 26 (3.54.0) and Python 3.15.2 (3.53.1) are fixed. **libSQL's 3.45.1 base predates the fix** and is not one of the backport versions; whether libSQL backported the patch could not be verified ([Module 12](./12-libsql-and-turso.md)). The startup gate in [Module 01](./01-what-sqlite-is-bindings-and-cli.md#32-a-startup-version-gate) refuses the affected range.
+What it means for the bindings in this track: better-sqlite3 13.0.3 (3.53.4), `node:sqlite` in Node 26 (3.54.0) and Python 3.15.3 (3.55.0) are fixed. **libSQL's 3.45.1 base predates the fix** and is not one of the backport versions; whether libSQL backported the patch could not be verified ([Module 12](./12-libsql-and-turso.md)). The startup gate in [Module 01](./01-what-sqlite-is-bindings-and-cli.md#32-a-startup-version-gate) refuses the affected range.
 
 The lesson for interviews is about verification limits. A 15-year-old race survived 100 % MC/DC coverage, because coverage measures branches and conditions, not interleavings of processes.
 

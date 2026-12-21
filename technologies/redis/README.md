@@ -1,6 +1,6 @@
 # Redis 8 (with Valkey 9 deltas)
 
-> **Verified against Redis Open Source 8.10.3 (2026-10-26; Docker `redis:8.10.3`), Valkey 9.1.3 (2026-10-26; `valkey/valkey:9.1.3`), node-redis (`redis` on npm) 6.3.1, testcontainers 12.2.1, TypeScript 7.0.2, Node 26.12.1 on 2026-11-04.** Integration tests were executed while authoring against a local Redis 7.0.15 binary only; tests that need 7.2+/8.x skip with a message there and must be run against the pinned 8.10.3 image (see [Running the examples](#running-the-examples)).
+> **Verified against Redis Open Source 8.10.3 (2026-10-26; Docker `redis:8.10.3`), Valkey 9.1.3 (2026-10-26; `valkey/valkey:9.1.3`), node-redis (`redis` on npm) 6.3.1, testcontainers 12.2.1, TypeScript 7.1.2, Node 26.12.1 on 2026-11-04.** Integration tests were executed while authoring against a local Redis 7.0.15 binary only; tests that need 7.2+/8.x skip with a message there and must be run against the pinned 8.10.3 image (see [Running the examples](#running-the-examples)).
 
 Redis is a single-threaded, in-memory **data-structure server**: typed values, atomic commands, a simple wire protocol, with persistence, replication and clustering layered on top. Since 8.0, Redis Open Source also includes the former Redis Stack modules (Query Engine, JSON, time series, probabilistic types) and Vector Sets, under a choice of RSALv2, SSPLv1 or AGPLv3. Valkey is the BSD-licensed Linux Foundation fork of Redis 7.2.4. This track teaches Redis 8.x as one progressive narrative from the execution model to production operations, and marks every place where Valkey 9.x differs.
 
@@ -40,7 +40,7 @@ Coverage matrix and domain specification: [exams/README.md](exams/README.md). Pr
 ## Running the examples
 
 ```bash
-mise install                 # node 26 + TypeScript 7.0.2 (see .mise.toml / mise.lock)
+mise install                 # node 26 + TypeScript 7.1.2 (see .mise.toml / mise.lock)
 mise exec -- npm ci
 mise exec -- npm test        # hermetic: RESP parser, encodings, expiry/eviction models, Lua via an embedded interpreter, …
 mise exec -- npm run typecheck

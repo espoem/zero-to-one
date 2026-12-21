@@ -2,7 +2,7 @@
 
 A mathematically grounded, production-verified curriculum in purely functional software architecture, algebraic design, and effect systems. Anchored in primary academic literature (Church, Reynolds, Wadler, Okasaki, Moggi, McBride & Paterson, Gibbons & Oliveira, Claessen & Hughes, Launchbury & Peyton Jones) and the algebraic progression of _Functional Programming in Scala_, every concept is proven with executable **TypeScript** test suites (Node 26, `fast-check`) and **Scala 3** higher-kinded law suites (Scala 3.10.1, MUnit, ScalaCheck).
 
-> Verified against Node 26.13.0, TypeScript 7.0.2, fast-check 4.10.3, OpenJDK 25.0.5 LTS, Scala 3.10.1, MUnit 1.3.6, munit-scalacheck 1.3.1 on 2026-11-20
+> Verified against Node 26.13.0, TypeScript 7.1.2, fast-check 4.10.3, OpenJDK 25.0.5 LTS, Scala 3.10.1, MUnit 1.3.6, munit-scalacheck 1.3.1 on 2026-11-20
 
 ---
 
@@ -94,7 +94,7 @@ flowchart TD
 
 ## 4. Running Tests & Verification
 
-All executable proofs run hermetically using the track-local `mise` toolchain (Node 26.13.0, TypeScript 7.0.2, OpenJDK 25.0.5 LTS, Scala 3.10.1):
+All executable proofs run hermetically using the track-local `mise` toolchain (Node 26.13.0, TypeScript 7.1.2, OpenJDK 25.0.5 LTS, Scala 3.10.1):
 
 ```bash
 # Install pinned runtimes and npm dependencies

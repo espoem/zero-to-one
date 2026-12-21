@@ -197,7 +197,7 @@ Every operation below is implemented and verified in both `#strata/es2024` and `
 
 ## 6. Reference Defect Audit: Five Bugs Caught and Fixed by Verification
 
-Auditing external architecture drafts against `tsc` 7.0.2 and differential parity tests surfaced five concrete defects that are now fixed in both `#strata/es2024` and `#strata/es6` and pinned by regression tests:
+Auditing external architecture drafts against `tsc` 7.1.2 and differential parity tests surfaced five concrete defects that are now fixed in both `#strata/es2024` and `#strata/es6` and pinned by regression tests:
 
 1. **Non-bijective `Set` structural equality**: Checking `for (a of setA) some(b of setB, isEqual(a, b))` returns `true` for `new Set([{ x: 1 }, { x: 1 }])` vs `new Set([{ x: 1 }, { x: 2 }])` because both elements in `setA` match the single `{ x: 1 }` in `setB`. Fix: track matched slots in `setB` with a `Uint8Array` visited bitmap so matching is bijective.
 2. **Reference-only `Map` key equality**: Checking `mapB.has(k)` uses `SameValueZero` object identity and returns `false` for `new Map([[{ id: 1 }, 'a']])` vs `new Map([[{ id: 1 }, 'a']])`. Fix: perform bijective structural `[key, value]` entry matching.

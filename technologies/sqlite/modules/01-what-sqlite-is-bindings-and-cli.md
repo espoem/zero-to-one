@@ -147,7 +147,7 @@ Every binding compiles the SQLite _amalgamation_ (one `sqlite3.c` file) into its
 | upstream SQLite | C API, CLI | **3.54.1** (2026-10-16) | 3.54.1 fixes a heap overflow in 3.54.0 on some 32-bit builds. |
 | `node:sqlite` in Node 26.12.1 | synchronous, built in | **3.54.0** | Stability 1.2, _release candidate_ since Node 25.7.0. No install step. |
 | `better-sqlite3` 13.0.3 | synchronous, native add-on | **3.53.4** | 13.0.0 moved to Node-API, so one prebuilt binary works across Node versions. |
-| Python 3.15.2 `sqlite3` | DB-API 2.0 | **3.53.1** | Interpreter build decides; distro Pythons link the system library instead. |
+| Python 3.15.3 `sqlite3` | DB-API 2.0 | **3.55.0** | Interpreter build decides; distro Pythons link the system library instead. |
 | `@libsql/client` 0.18.0 | async, libSQL fork | **3.45.1** | Nine minor versions behind upstream ([Module 12](./12-libsql-and-turso.md)). |
 | `@tursodatabase/database` 0.8.3 | async, Rust rewrite | reports **3.50.4** | A compatibility target, not the C code base. |
 
@@ -205,7 +205,7 @@ Two design points matter here. Comparing integers avoids the string-compare bug 
 
 "Zero-configuration" means the configuration happened at build time. The table below compares the two Node bindings against an unmodified upstream build. The values come from `PRAGMA compile_options` and are asserted in the module's tests.
 
-| Behaviour | Upstream default build | better-sqlite3 13.0.3 | node:sqlite (Node 26.12.1) | Python 3.15.2 |
+| Behaviour | Upstream default build | better-sqlite3 13.0.3 | node:sqlite (Node 26.12.1) | Python 3.15.3 |
 | --- | --- | --- | --- | --- |
 | `PRAGMA foreign_keys` at open | 0 (off) | **1** (`DEFAULT_FOREIGN_KEYS`) | **1** (constructor option `enableForeignKeyConstraints`, default `true`) | 0 |
 | Double-quoted string literals (DQS) | accepted | rejected (`DQS=0`) | rejected | accepted |

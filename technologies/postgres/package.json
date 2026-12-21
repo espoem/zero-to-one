@@ -4,7 +4,7 @@
   "description": "PostgreSQL 18 complete curriculum, architectural reference, and runnable verified test suites",
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node ../../tools/tsc/run.mjs --noEmit",
     "test": "node --experimental-strip-types examples/01-architecture-and-storage.ts && node --experimental-strip-types examples/02-relational-modeling-and-constraints.ts && node --experimental-strip-types examples/03-sql-querying-and-joins.ts && node --experimental-strip-types examples/04-advanced-sql-ctes-and-window-functions.ts && node --experimental-strip-types examples/05-jsonb-and-full-text-search.ts && node --experimental-strip-types examples/06-indexing-in-depth.ts && node --experimental-strip-types examples/07-query-planning-and-tuning.ts && node --experimental-strip-types examples/08-concurrency-mvcc-and-locking.ts && node --experimental-strip-types examples/09-vacuum-freezing-and-bloat.ts && node --experimental-strip-types examples/10-server-programming-and-security.ts && node --experimental-strip-types examples/11-partitioning-and-connections.ts && node --experimental-strip-types examples/12-durability-backup-and-pitr.ts && node --experimental-strip-types examples/13-replication-ha-and-extensions.ts && node --test --experimental-strip-types examples/*.test.ts && npm run test:tla",
     "test:tla": "node ../../tools/tla-check/run.mjs examples/tla",
     "test:integration": "node --experimental-strip-types examples/integration-test.ts",
@@ -29,11 +29,8 @@
     "@electric-sql/pglite": "^0.5.12"
   },
   "devDependencies": {
-    "@types/node": "^26.0.0",
+    "@types/node": "26.6.6",
     "@types/pg": "8.23.1",
-    "oxfmt": "0.76.0",
-    "oxlint": "1.91.0",
-    "pg": "8.23.1",
-    "typescript": "^7.0.2"
+    "pg": "8.23.1"
   }
 }

@@ -2,7 +2,7 @@
 
 A mathematically grounded, production-verified curriculum in distributed systems, replication protocols, consensus foundations, and fault-tolerant architecture. Every theoretical theorem is anchored in primary academic literature (Lamport, Fischer-Lynch-Paterson, Herlihy-Wing, Ongaro-Ousterhout, Gray, Shapiro, Corbett) and accompanied by deterministic, executable TypeScript test suites running directly under Node.js 26 without transpilation build steps.
 
-> Verified against Node 26.12.1, TypeScript 7.0.2 on 2026-10-30
+> Verified against Node 26.12.1, TypeScript 7.1.2 on 2026-10-30
 
 ---
 

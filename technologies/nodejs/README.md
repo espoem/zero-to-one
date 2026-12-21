@@ -2,7 +2,7 @@
 
 A technology track for **Node.js as a runtime**: how a `node` process starts, schedules work and stops; the module loaders, streams and backpressure, networking defaults, worker threads and processes; memory and garbage collection; diagnostics; testing; security; and operating Node services in containers. It is pinned to **Node 26 "Lithium"**, the Active LTS line since 2026-10-28, and every claim that can be executed is executed: each module has a deterministic `node:test` suite (TypeScript run directly by Node's type stripping) with negative tests, and every runtime-flag experiment runs in a child process.
 
-> Verified against **Node.js 26.13.0** (LTS "Lithium", released 2026-10-28; tests executed on 26.12.1, which differs only in `process.release.lts`), **V8 14.6.202**, **libuv 1.52.1**, **undici 8.12.x**, **TypeScript 7.0.2**, **@types/node 26.6.6**, **Fastify 5.12.8**, **undici (npm) 8.12.3**, **fast-check 4.10.2**, **oxfmt 0.76.0** and **oxlint 1.91.0** on **2026-10-28**, re-checked on 2026-11-05.
+> Verified against **Node.js 26.13.0** (LTS "Lithium", released 2026-10-28; tests executed on 26.12.1, which differs only in `process.release.lts`), **V8 14.6.202**, **libuv 1.52.1**, **undici 8.12.x**, **TypeScript 7.1.2**, **@types/node 26.6.6**, **Fastify 5.12.8**, **undici (npm) 8.12.3**, **fast-check 4.10.2**, **oxfmt 0.76.0** and **oxlint 1.91.0** on **2026-10-28**, re-checked on 2026-11-05.
 
 The language itself (types, closures, prototypes, promises and the job queue, ESM semantics, the memory model, V8 tiers and shapes) is owned by [`languages/javascript`](../../languages/javascript/), and this track links there instead of re-explaining it. Ownership boundaries are recorded in `.agents/OWNERSHIP.md`.
 
@@ -41,8 +41,8 @@ Each module ends with an **Interview Drill** (answers in collapsible blocks). Su
 Tooling is pinned with mise ([`.mise.toml`](.mise.toml): Node 26.13.0). From this directory:
 
 ```bash
-mise install                         # installs the pinned Node
-mise exec -- npm ci                  # TypeScript, @types/node, Fastify, undici, fast-check, oxfmt, oxlint
+mise install                         # installs the pinned Node and TypeScript 7.1.2
+mise exec -- npm ci                  # @types/node, Fastify, undici, fast-check (exact versions; TypeScript from mise, oxfmt/oxlint from root)
 mise exec -- npm test                # node --test "examples/**/*.test.ts" then the TLA-ts bounded models
 mise exec -- npm run typecheck       # tsc --noEmit (TypeScript 7)
 mise exec -- npm run lint            # oxlint with the repository config

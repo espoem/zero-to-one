@@ -9,7 +9,7 @@
     "test:unit": "node ../../tools/test-glob/run.mjs unit",
     "test:workerd": "node ../../tools/test-glob/run.mjs workerd",
     "test:tla": "node ../../tools/tla-check/run.mjs examples/tla",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "node ../../tools/tsc/run.mjs --noEmit -p tsconfig.json",
     "lint": "oxlint -c ../../.oxlintrc.json .",
     "fmt": "oxfmt -c ../../.oxfmtrc.json .",
     "fmt:check": "oxfmt -c ../../.oxfmtrc.json --check ."
@@ -18,10 +18,6 @@
     "@cloudflare/vitest-plugin": "1.6.0",
     "@cloudflare/workers-types": "5.20261108.1",
     "@types/node": "26.6.6",
-    "fast-check": "4.10.2",
-    "oxfmt": "0.76.0",
-    "oxlint": "1.91.0",
-    "typescript": "7.0.2",
     "vitest": "5.0.5",
     "wrangler": "4.158.0"
   },

@@ -1,6 +1,6 @@
 # TypeScript Cheat Sheet (TypeScript 7.0)
 
-Fast lookup for the track. Every row links to the module that explains it. Versions: TypeScript 7.0.2, Node 26, Zod 4.6.7, `@types/react` 19.3.0, Solid 2.0.0-rc.19 (release candidate).
+Fast lookup for the track. Every row links to the module that explains it. Versions: TypeScript 7.1.2, Node 26, Zod 4.6.7, `@types/react` 19.3.0, Solid 2.0.0-rc.19 (release candidate).
 
 ---
 
@@ -12,7 +12,7 @@ Fast lookup for the track. Every row links to the module that explains it. Versi
 | Run a `.ts` file | `node file.ts` (Node 26 strips types; no checking) |
 | Parallel checking | `--checkers <n>` (default 4), `--builders <n>` for `tsc -b`, `--singleThreaded` |
 | Compile a single file next to a tsconfig | `tsc --ignoreConfig file.ts` (else TS5112) |
-| Tools needing the compiler API (typescript-eslint, vue-tsc) | `"typescript": "npm:@typescript/typescript6@^6.0.2"`, `"@typescript/native": "npm:typescript@^7.0.2"` |
+| Tools needing the compiler API (typescript-eslint, vue-tsc) | `"typescript": "npm:@typescript/typescript6@^6.0.2"`, `"@typescript/native": "npm:typescript@^7.1.2"` |
 | Profile | `--extendedDiagnostics`, `--generateTrace <dir>` (one `types_N.json` per checker) |
 
 **Defaults since 6.0:** `strict: true`, `module: esnext`, `target`: latest ES year, `types: []`, `rootDir: ./`, `noUncheckedSideEffectImports: true`, `libReplacement: false`. **Removed in 7.0:** `target es5`, `downlevelIteration`, `moduleResolution node/node10/classic`, `module amd/umd/system/none`, `baseUrl`, `outFile`, `esModuleInterop:false`, `alwaysStrict:false`, `import … assert`.
@@ -110,7 +110,7 @@ type UnionToMap<U extends { type: string }> = { [E in U as E['type']]: Omit<E, '
 type Suggest = 'primary' | 'secondary' | (string & {}); // literals + any string
 ```
 
-Limits (measured, 7.0.2): non-tail recursion TS2589 at ~48 levels; tail recursion 1000 iterations; template cross products fail at 100,000 members (TS2590). TS 7 template inference splits by **code point**.
+Limits (measured, 7.1.2): non-tail recursion TS5114 at ~48 levels; tail recursion TS2589 at 1000 iterations; template cross products fail at 100,000 members (TS2590). TS 7 template inference splits by **code point**.
 
 ---
 

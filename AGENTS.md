@@ -91,7 +91,7 @@ Apply these requirements when creating or updating any topic module:
 
 ## Version Currency
 
-1. Target the latest stable release of every language, runtime, framework, and tool. Verify each version against a primary source (official release notes, the package registry, or upstream tags) at the time of writing. Never rely on model memory for versions.
+1. Target the latest stable release of every language, runtime, framework, and tool. Verify each version against a primary source (official release notes, the package registry, or upstream tags) at the time of writing. Never rely on model memory for versions. The default targets for new algorithm and general implementations are TypeScript 7.1, Python 3.15 via `uv`, and the latest stable Scala 3 release.
 2. Release candidates and previews are taught only when the track is explicitly about them (e.g., SolidJS 2.0 RC). Label them clearly.
 3. **Teach the latest version, and compare with earlier ones where practice changed.** Whenever recommended practice, defaults, APIs, or semantics differ from earlier versions still common in production, add a **"Then vs now"** comparison with:
    - the old approach, the version range it applied to, and why it changed;
@@ -151,13 +151,15 @@ Every track MUST cover the official certifications and exams for its topic. Wher
 
 ## Code Example Languages
 
-1. **Primary (always):** every algorithm, protocol, or data structure appears as (a) CLRS-style **pseudocode** in a ` ```text ` fence whose first non-empty line is the ALL-CAPS procedure signature `NAME(params)`, with stated loop/state invariants (`// invariant:` inside loops) and 1-indexed lines; (b) an `**Optimizations:**` paragraph naming each optimization, its time or space effect, and its trade-off; and (c) a full, tested **TypeScript** implementation in `examples/lib/` (or `examples/ts/lib/`) linked from the module, with fast-check property tests against a naive oracle where one exists. Announce each algorithm in Markdown with `<!-- algorithm: NAME lib=<relative path>#<export> -->` directly above its pseudocode and implementation section. Algorithm, data-structure, and protocol implementations never live inside `*.test.ts` files. Type-level tests with no runtime implementation are exempt from pseudocode. `tools/pseudocode-check/check.mjs` validates markers and requires at least one marker per module in `algorithms/*`.
-2. **Secondary (where applicable):** add **Python**, **Rust** and/or **Nim** only when the language teaches something the primary pair cannot:
-   - Python: interview live-coding idioms.
+1. **Primary trio (default):** Wherever feasible and sensible, algorithms, data structures, protocols, and general implementations are written in the primary trio: **TypeScript 7.1**, **Python 3.15 via `uv`**, and the **latest stable Scala 3 release** (verify the exact Scala version against a primary source before pinning). Tests and invariants are part of the rule, not an optional extra: every implementation in the trio ships with runnable tests and explicit invariant checks. The rule applies now to existing examples as well as to new additions: migrate existing implementations, tests, and invariants to the trio proactively instead of waiting for a module to be rewritten.
+2. **Algorithm presentation (always):** every algorithm, protocol, or data structure appears as (a) CLRS-style **pseudocode** in a ` ```text ` fence whose first non-empty line is the ALL-CAPS procedure signature `NAME(params)`, with stated loop/state invariants (`// invariant:` inside loops) and 1-indexed lines; (b) an `**Optimizations:**` paragraph naming each optimization, its time or space effect, and its trade-off; and (c) a full, tested implementation in the primary trio — TypeScript 7.1 in `examples/lib/` (or `examples/ts/lib/`) is mandatory as the baseline, with Python 3.15 via `uv` and Scala 3 alongside wherever they are feasible and sensible — linked from the module, with property-based tests against a naive oracle where one exists (fast-check for TypeScript, Hypothesis for Python, munit-scalacheck for Scala). Announce each algorithm in Markdown with `<!-- algorithm: NAME lib=<relative path>#<export> -->` directly above its pseudocode and implementation section. Algorithm, data-structure, and protocol implementations never live inside `*.test.ts` files. Type-level tests with no runtime implementation are exempt from pseudocode. `tools/pseudocode-check/check.mjs` validates markers and requires at least one marker per module in `algorithms/*`.
+3. **Secondary and exceptions:** add **Rust** or **Nim** only when the language teaches something the primary trio cannot:
    - Rust: ownership, borrowing and memory layout.
    - Nim: value semantics, ARC/ORC, compile-time evaluation and macros.
-3. Layout: `examples/<language>/…`. Each language has its own mise-pinned toolchain and native test runner (pytest, `cargo test`, `testament`/`nimble test`). The track's `test` script runs every language present.
-4. Language tracks (e.g., `languages/python`) use their own language as the primary implementation language.
+
+   Language tracks (e.g., `languages/python`, `languages/rust`, `languages/scala`) use their own language as the primary implementation language. Non-algorithmic configuration, manifest, query, or data samples may use the language the technology requires instead of the trio.
+
+4. Layout: `examples/<language>/…`. Python examples use `uv` with a committed `uv.lock` and run through `mise exec -- uv run`; Scala examples use the mise-pinned latest stable Scala 3 toolchain. Each language has its own mise-pinned toolchain and native test runner (`node --test` with fast-check, pytest with Hypothesis, `munit` with ScalaCheck, `cargo test`, `testament`/`nimble test`). The track's `test` script runs every language present and its invariants.
 
 ## Knowledge Ownership and Deduplication
 
@@ -179,8 +181,8 @@ Follow these rules when creating or updating any `GLOSSARY.md` file:
 ## Isolation and Polyglot Tooling
 
 1. Keep dependencies isolated within each track directory (e.g., `languages/typescript/package.json`). Do not configure a single global package root that couples heterogeneous tech stacks. The root `package.json` is the one exception: it may hold repository-wide tooling only (formatter, linter, Markdown gates, model-checking and pseudocode checkers), never track dependencies.
-2. For every project using TypeScript (existing, in-progress, or future), target and use the latest available stable TypeScript release.
-3. Resolve and pin **all** project tooling locally using a project-level mise configuration (`.mise.toml` within the track directory). Commit `mise.lock`. This covers language runtimes (node, python/uv, rust, nim, go, java) and CLIs (kubectl, kind, helm, terraform, opentofu, and so on). Never rely on globally installed tools or system interpreters.
+2. For every project using TypeScript (existing, in-progress, or future), target and use **TypeScript 7.1** (currently 7.1.2, verified against the npm registry on 2026-12-20; pin the latest stable 7.1.x patch). Python examples target **Python 3.15** (currently 3.15.3, verified on 2026-12-20) and run through `uv`; Scala examples target the latest stable Scala 3 release (currently 3.10.1, verified on 2026-12-20).
+3. Resolve and pin **all** project tooling locally using a project-level mise configuration (`.mise.toml` within the track directory). Commit `mise.lock`. This covers language runtimes (node, python/uv, Rust, Nim, Go, Java, Scala) and CLIs (kubectl, kind, helm, terraform, opentofu, and so on). Python projects also commit `pyproject.toml` and `uv.lock` and invoke Python through `uv run`. Never rely on globally installed tools or system interpreters.
 4. Run every command through the pinned toolchain (`mise exec -- <cmd>`, or mise-activated shells). Container images are pinned by exact tag (and preferably digest) in compose files.
 5. Verify all examples before committing. Run deterministic type checks and test scripts within the module directory.
 

@@ -1,6 +1,6 @@
 # Data Systems Architecture Complete Curriculum & Reference
 
-> **Verified against Node 26.12.1, TypeScript 7.0.2 on 2026-10-30**
+> **Verified against Node 26.12.1, TypeScript 7.1.2 on 2026-10-30**
 
 Welcome to the **Data Systems Architecture Complete Learning Track**. This curriculum delivers an end-to-end, zero-to-one systems engineering reference synthesized from seminal computer science literature (Codd, Gray, Mohan, Haerder & Reuter, Lehman & Yao, O'Neil), foundational university curricula (CMU 15-445/645 _Database Systems_, MIT 6.5840 _Distributed Systems_, UC Berkeley CS 286), Martin Kleppmann's _Designing Data-Intensive Applications_ (DDIA), and production storage engine architectures (PostgreSQL, RocksDB, Cassandra, Kafka, ClickHouse, Google Spanner, Snowflake).
 

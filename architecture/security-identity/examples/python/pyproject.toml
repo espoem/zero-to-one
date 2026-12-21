@@ -2,7 +2,7 @@
 name = "zero-to-one-security-identity-python"
 version = "0.1.0"
 description = "FastAPI + PyJWT OAuth 2.1 BFF and RFC 8725 Resource Server executable proofs"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
   "fastapi>=0.165.0",
   "httpx2>=2.16.0",
@@ -16,7 +16,7 @@ testpaths = ["."]
 
 [tool.ruff]
 line-length = 100
-target-version = "py314"
+target-version = "py315"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I"]

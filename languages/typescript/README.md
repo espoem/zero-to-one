@@ -2,7 +2,7 @@
 
 A single progressive course on the TypeScript type system and its toolchain: erasure and the native compiler, narrowing and assignability, generics and inference, type-level programming, API design, runtime boundaries, typing UI frameworks, and shipping typed libraries.
 
-Verified against TypeScript 7.0.2 (7.1.0-beta noted as preview), Node 26.12.1, Zod 4.6.7, `@standard-schema/spec` 1.1.0, `@types/react` 19.3.0, `solid-js`/`@solidjs/web` 2.0.0-rc.19 (Module 12) and 2.0.3 GA (Module 14 web lab), `@tanstack/table-core` 9.3.1, `@solid-primitives/{storage,media,clipboard}` 5.0.0/4.0.0/2.0.0, `@types/node` 26.6.6, expect-type 1.4.0, `@arethetypeswrong/cli` 0.18.5, publint 0.3.25 on 2026-11-20.
+Verified against TypeScript 7.1.2, Node 26.12.1, Zod 4.6.7, `@standard-schema/spec` 1.1.0, `@types/react` 19.3.0, `solid-js`/`@solidjs/web` 2.0.0-rc.19 (Module 12) and 2.0.3 GA (Module 14 web lab), `@tanstack/table-core` 9.3.1, `@solid-primitives/{storage,media,clipboard}` 5.0.0/4.0.0/2.0.0, `@types/node` 26.6.6, expect-type 1.4.0, `@arethetypeswrong/cli` 0.18.5, publint 0.3.25 on 2026-11-20.
 
 **Ownership.** This track owns the type system, inference, variance, declaration emit, tsconfig, the typing of JSX/components/hooks, and Standard Schema/Zod typing (see `.agents/OWNERSHIP.md`). Runtime semantics are cross-linked instead of re-explained: JavaScript language semantics (`this`, closures, promises, ESM, `using`, decorators at runtime) belong to `languages/javascript`, Node's type stripping and loader to `technologies/nodejs`, React internals to [technologies/react](../../technologies/react/README.md), and Solid's reactive runtime to [technologies/solidjs](../../technologies/solidjs/README.md).
 
@@ -54,7 +54,7 @@ Domain weights are not published. The coverage matrix, exam delta (TS 7 vs older
 ## 3. Running the Examples & Verification
 
 ```bash
-mise install                      # node 26 + typescript 7.0.2 (see .mise.toml)
+mise install                      # node 26 + TypeScript 7.1.2 (see .mise.toml)
 mise exec -- npm ci
 mise exec -- npm test             # node --test over examples/**/*.test.ts
 mise exec -- npm run typecheck    # tsc 7 on the track, React/Solid JSX projects, and ES2024 + ES6 strict FP profiles

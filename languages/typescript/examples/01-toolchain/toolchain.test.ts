@@ -1,35 +1,43 @@
 /**
  * Module 01 — Toolchain & compiler model (TypeScript 7).
  *
- * Every test runs the pinned `tsc` 7.0.2 (or Node 26 itself) against a fixture project
+ * Every test runs the pinned `tsc` 7.1.2 (or Node 26 itself) against a fixture project
  * and asserts the exact diagnostic codes, so the claims in modules/01 are executable.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fixture, runTsc } from '../utils/tsc.ts';
+import { pathToFileURL } from 'node:url';
+import { TS_PACKAGE_DIR, fixture, runTsc } from '../utils/tsc.ts';
 
-const require = createRequire(import.meta.url);
-
-test('the pinned compiler is TypeScript 7.0.x', () => {
+test('the pinned compiler is TypeScript 7.1.x', () => {
   const { output, status } = runTsc(['--version'], process.cwd());
   assert.equal(status, 0);
-  assert.match(output, /Version 7\.0\.\d+/);
+  assert.match(output, /Version 7\.1\.\d+/);
 });
 
 test('TS 7 has no classic programmatic API on the main entry point', async () => {
-  const ts = (await import('typescript')) as Record<string, unknown>;
+  const pkg = JSON.parse(readFileSync(path.join(TS_PACKAGE_DIR, 'package.json'), 'utf8')) as {
+    exports: Record<string, string>;
+  };
+  const entry = pkg.exports['.'];
+  assert.ok(entry);
+  const tsEntry = pathToFileURL(path.join(TS_PACKAGE_DIR, entry)).href;
+  const ts = (await import(tsEntry)) as Record<string, unknown>;
   // 5.x/6.x: `import ts from "typescript"` exposed createProgram, transpileModule, ...
   assert.equal(typeof ts['createProgram'], 'undefined');
   assert.equal(typeof ts['transpileModule'], 'undefined');
   assert.equal(typeof ts['version'], 'string');
-  const pkg = require('typescript/package.json') as { exports: Record<string, string> };
-  // 7.0.2 ships only *unstable* API subpaths; 7.1 promotes them to typescript/sync etc.
-  assert.ok(Object.keys(pkg.exports).includes('./unstable/sync'));
+  // 7.1.2 exposes the stable native API subpaths (typescript/sync, async, fs, ast) instead of the 7.0 unstable aliases.
+  const exports = Object.keys(pkg.exports);
+  assert.ok(exports.includes('./sync'));
+  assert.ok(exports.includes('./async'));
+  assert.ok(exports.includes('./fs'));
+  assert.ok(exports.includes('./ast'));
+  assert.ok(!exports.includes('./unstable/sync'));
 });
 
 test('TS 7 defaults: types: [] hides @types/node; side-effect imports are checked', () => {

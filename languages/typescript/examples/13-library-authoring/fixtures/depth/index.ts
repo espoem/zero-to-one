@@ -4,6 +4,6 @@ type BuildNT<N extends number, A extends unknown[] = []> = A["length"] extends N
 type BuildT<N extends number, A extends unknown[] = []> = A["length"] extends N ? A : BuildT<N, [...A, 0]>;
 
 export type Ok47 = BuildNT<47>["length"];     // fine
-export type Fail48 = BuildNT<48>["length"];   // TS2589 in 7.0.2
+export type Fail48 = BuildNT<48>["length"];   // TS5114 in 7.1.2
 export type Ok999 = BuildT<999>["length"];    // fine
-export type Fail1000 = BuildT<1000>["length"];// TS2589 in 7.0.2
+export type Fail1000 = BuildT<1000>["length"];// TS2589 in 7.1.2

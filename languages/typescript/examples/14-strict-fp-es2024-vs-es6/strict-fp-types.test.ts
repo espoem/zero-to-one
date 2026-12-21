@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { expectTypeOf } from 'expect-type';
 import * as ES2024 from '#strata/es2024';
 import * as ES6 from '#strata/es6';
+import { TSC_BIN } from '../utils/tsc.ts';
 
 describe('14 · Strict FP Type-Level Contracts & Compiler Enforcement', () => {
   it('enforces compile-time DotPath, Evolver, compact, partition, Curried2, and DebounceMode', () => {
@@ -99,11 +100,13 @@ describe('14 · Strict FP Type-Level Contracts & Compiler Enforcement', () => {
         }),
       );
 
-      const tscBin = resolve(import.meta.dirname, '../../node_modules/.bin/tsc');
       let stderrOrStdout = '';
       let exitCode = 0;
       try {
-        execFileSync(tscBin, ['-p', tsconfigFile], { encoding: 'utf8', stdio: 'pipe' });
+        execFileSync(process.execPath, [TSC_BIN, '-p', tsconfigFile], {
+          encoding: 'utf8',
+          stdio: 'pipe',
+        });
       } catch (err: unknown) {
         const e = err as { status?: number; stdout?: string; stderr?: string };
         exitCode = e.status ?? 1;

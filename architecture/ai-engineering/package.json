@@ -6,20 +6,17 @@
   "type": "module",
   "scripts": {
     "test": "npm run test:ts && npm run test:tla && npm run test:py",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
-    "lint": "oxlint -c ../../.oxlintrc.json . && cd examples/python && uv run --frozen --python 3.14.10 ruff check .",
-    "fmt": "oxfmt -c ../../.oxfmtrc.json . && cd examples/python && uv run --frozen --python 3.14.10 ruff format .",
-    "fmt:check": "oxfmt -c ../../.oxfmtrc.json --check . && cd examples/python && uv run --frozen --python 3.14.10 ruff format --check .",
+    "typecheck": "node ../../tools/tsc/run.mjs --noEmit -p tsconfig.json",
+    "lint": "oxlint -c ../../.oxlintrc.json . && cd examples/python && uv run --frozen --python 3.15.3 ruff check .",
+    "fmt": "oxfmt -c ../../.oxfmtrc.json . && cd examples/python && uv run --frozen --python 3.15.3 ruff format .",
+    "fmt:check": "oxfmt -c ../../.oxfmtrc.json --check . && cd examples/python && uv run --frozen --python 3.15.3 ruff format --check .",
     "test:ts": "node --test \"examples/**/*.test.ts\"",
     "test:tla": "node ../../tools/tla-check/run.mjs examples/tla",
-    "test:py": "cd examples/python && uv run --frozen --python 3.14.10 pytest -q"
+    "test:py": "cd examples/python && uv run --frozen --python 3.15.3 pytest -q"
   },
   "devDependencies": {
     "@types/node": "26.6.6",
-    "fast-check": "4.10.2",
-    "oxfmt": "0.76.0",
-    "oxlint": "1.91.0",
-    "typescript": "7.0.2"
+    "fast-check": "4.10.3"
   },
   "engines": {
     "node": ">=26"

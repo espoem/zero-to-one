@@ -1,6 +1,6 @@
 # SQLite 3.54: Internals, Operations and Distributed SQLite
 
-> **Verified against SQLite 3.54.1 (upstream), node:sqlite in Node 26.12.1 (bundles 3.54.0), better-sqlite3 13.0.3 (3.53.4), @sqlite.org/sqlite-wasm 3.54.1-build1 (3.54.1), Python 3.15.2 `sqlite3` (3.53.1), @libsql/client 0.18.0 (3.45.1), @tursodatabase/database 0.8.3 (reports 3.50.4), TypeScript 7.0.2 on 2026-11-04.**
+> **Verified against SQLite 3.54.1 (upstream), node:sqlite in Node 26.12.1 (bundles 3.54.0), better-sqlite3 13.0.3 (3.53.4), @sqlite.org/sqlite-wasm 3.54.1-build1 (3.54.1), Python 3.15.3 `sqlite3` (3.55.0), @libsql/client 0.18.0 (3.45.1), @tursodatabase/database 0.8.3 (reports 3.50.4), TypeScript 7.1.2 on 2026-11-04.**
 
 This track teaches SQLite from the file on disk upwards: the type system and dialect, the B-tree file format, the pager's locking and atomic-commit protocol, WAL mode, the query planner and VDBE bytecode, the bundled extensions, application-level concurrency, operations, and the edge and distributed descendants (browser WASM, libSQL and Turso). The ordered route, per-module mastery ladder and job-to-be-done navigation live in [STUDY-PATH.md](./STUDY-PATH.md). Each module ends with an Interview Drill. Every claim that can be proven on a laptop is proven by a deterministic test in [examples/](./examples/), including the multi-connection and multi-process behaviour (locks, `SQLITE_BUSY`, checkpoint starvation), which uses real files in temporary directories.
 
@@ -49,14 +49,14 @@ Every binding compiles its own copy of SQLite. The engine you run is the one you
 | `@sqlite.org/sqlite-wasm` 3.54.1-build1 (official WASM build) | 3.54.1 | `THREADSAFE=0`, no loadable extensions, 8 KiB default pages, `bytecode()` vtab, session extension; OPFS VFSes only in browser workers. |
 | `node:sqlite`, Node 26.12.1 | 3.54.0 | Release candidate (Stability 1.2). `enableForeignKeyConstraints` and `defensive` default to `true`. Session extension built in. |
 | `better-sqlite3` 13.0.3 | 3.53.4 | `DEFAULT_FOREIGN_KEYS`, `DQS=0`, `DEFAULT_WAL_SYNCHRONOUS=1`, FTS5, R*Tree, `dbstat`, STAT4, math and percentile functions. |
-| Python 3.15.2 `sqlite3` | 3.53.1 | Stock defaults (foreign keys off, DQS on). The legacy `isolation_level` behaviour stays the default. |
+| Python 3.15.3 `sqlite3` | 3.55.0 | Stock defaults (foreign keys off, DQS on). The legacy `isolation_level` behaviour stays the default. |
 | `@libsql/client` 0.18.0 | 3.45.1 | libSQL fork: vectors (`F32_BLOB`, `libsql_vector_idx`), remote and embedded-replica URLs. Lacks every upstream change since 3.45. |
 | `@tursodatabase/database` 0.8.3 | 3.50.4 (reported) | Rust rewrite: MVCC `BEGIN CONCURRENT`, CDC, vector functions. No FTS5, no SQLite C extensions. |
 
 ## Run the proofs
 
 ```bash
-mise install                 # node 26.12.1, python 3.15.2, uv 0.13.6, typescript 7.0.2
+mise install                 # node 26.12.1, python 3.15.3, uv 0.13.6, typescript 7.1.2
 npm ci
 npm run typecheck            # tsc 7 over examples/ts
 npm test                     # node --test (TypeScript, type-stripped) + pytest via uv
@@ -67,7 +67,7 @@ node --test examples/ts/06-wal-mode.test.ts   # one module
 
 - All tests are hermetic: they create database files in a fresh temporary directory and delete it afterwards. Multi-process tests spawn `node` child processes against the same file.
 - Nothing needs Docker. `test:integration` runs [examples/ts/integration/](./examples/ts/integration/), which needs a Turso Cloud account or a local `sqld` and **skips with a message** when the environment variables are absent.
-- **The `sqlite3` CLI is not pinned by mise.** The mise registry has a `sqlite` entry, but its backend and prebuilt availability for 3.54.1 could not be verified for every platform. Use your OS package (`brew install sqlite`, or the official precompiled binaries from sqlite.org) and check `sqlite3 --version`. Without it, `uv run python -m sqlite3 file.db` gives a minimal shell over Python's bundled 3.53.1.
+- **The `sqlite3` CLI is not pinned by mise.** The mise registry has a `sqlite` entry, but its backend and prebuilt availability for 3.54.1 could not be verified for every platform. Use your OS package (`brew install sqlite`, or the official precompiled binaries from sqlite.org) and check `sqlite3 --version`. Without it, `uv run python -m sqlite3 file.db` gives a minimal shell over Python's bundled 3.55.0.
 - `mise.lock` is committed, pinning exact tool versions for `linux-x64` and `macos-arm64`.
 
 ## Certifications & Exams

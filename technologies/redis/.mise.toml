@@ -4,4 +4,4 @@
 # or an explicit REDIS_URL / REDIS_SERVER_BIN; see README "Running the examples".
 [tools]
 node = "26"
-"npm:typescript" = "7.0.2"
+"npm:typescript" = "7.1.2"
