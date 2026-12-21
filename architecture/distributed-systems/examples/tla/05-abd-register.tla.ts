@@ -1,7 +1,7 @@
 // Bounds: N = 3 replicas (indices 0, 1, 2); R = W = 2; initial partial write (version 1, val 1) on node 0;
 // majority read/repair quorums in {{0,1}, {0,2}, {1,2}}; at most 2 reads after an initial repaired read.
 // Unmodeled: concurrent multi-writer conflicts, message loss during write-back, and crash-restart.
-import { AbdRegister } from '../lib/05-replication-quorums.ts';
+import { AbdRegister } from '../lib/replication-quorums.ts';
 
 let reg = new AbdRegister(3);
 let initialized = false;

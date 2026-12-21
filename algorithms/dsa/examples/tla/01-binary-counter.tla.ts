@@ -1,7 +1,7 @@
 // Bounds: counter width 3 (values 0..7 modulo 8), operations increment and decrement, at most 4 operations.
 // Unmodeled: widths above 3, the aggregate flip bound for long increment-only sequences (covered by the node:test suite).
-// Implementation: algorithms/dsa/examples/lib/01b-binary-counter.ts (BinaryCounter).
-import { BinaryCounter } from '../lib/01b-binary-counter.ts';
+// Implementation: algorithms/dsa/examples/lib/binary-counter.ts (BinaryCounter).
+import { BinaryCounter } from '../lib/binary-counter.ts';
 
 let counter = new BinaryCounter(3);
 let value = 0;

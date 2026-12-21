@@ -2,7 +2,7 @@
 
 A single progressive track through React's runtime: the element model, the Fiber reconciler, hooks and effects, concurrent scheduling, Suspense and streaming SSR, Server Components and the Flight protocol, Actions, the React Compiler, error handling, DOM platform integration, and production operations. Every claim that can be executed is executed: each module has a Vitest suite that runs against the **real** React packages (browser APIs, the scheduler clock, and bundler transports are hermetically stubbed or mocked and labelled as such), including negative tests for the failure modes.
 
-**Verified against** react / react-dom / react-server-dom-webpack 19.3.1, scheduler 0.28.0, @types/react 19.3.0, babel-plugin-react-compiler 1.0.0, eslint-plugin-react-hooks 7.1.1, Vitest 5.0.5, jsdom 30.1.3, @testing-library/react 16.3.3, TypeScript 7.1.2, Node 26.12.1 **on 2026-10-29** (npm registry, react.dev blog and reference, GitHub/OSV/GitLab advisory databases).
+**Verified against** react / react-dom / react-server-dom-webpack 19.3.1, scheduler 0.28.0, @types/react 19.3.0, babel-plugin-react-compiler 1.0.0, eslint-plugin-react-hooks 7.1.1, Vitest 5.0.5, jsdom 30.1.3, @testing-library/react 16.3.3, TypeScript 7.1.2, Node 26.12.1 **on 2026-12-21** (npm registry, react.dev blog and reference, GitHub/OSV/GitLab advisory databases).
 
 ## Prerequisites
 
@@ -41,7 +41,7 @@ Reference material: [STUDY-PATH.md](STUDY-PATH.md) (ordered route, mastery ladde
 ```bash
 mise install                 # node 26, typescript 7.1.2 (see .mise.toml)
 mise exec -- npm ci
-mise exec -- npm test        # vitest run — all 13 test suites
+mise exec -- npm test        # vitest run — all 14 test suites
 mise exec -- npm run typecheck
 mise exec -- npm test -- examples/07-rsc   # one module
 ```

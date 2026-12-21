@@ -159,7 +159,7 @@ _Step-by-step mechanics:_ (1) In Chain Replication and CRAQ, writes propagate fr
 
 ---
 
-<!-- algorithm: ABD_READ_WITH_REPAIR lib=../examples/lib/05-replication-quorums.ts#AbdRegister -->
+<!-- algorithm: ABD_READ_WITH_REPAIR lib=../examples/lib/replication-quorums.ts#AbdRegister -->
 
 ```text
 ABD_READ_WITH_REPAIR(replicas, readQuorum, repairQuorum)
@@ -179,7 +179,7 @@ Because `readQuorum` and `repairQuorum` are majority sets ($R, W > N/2$), any su
 
 **Optimizations:** Skipping the write-back phase when all respondents in `readQuorum` already report the identical `maxVer` (the "fast read" path) reduces read latency from $2$ RTTs to $1$ RTT in the steady state, trading away nothing on safety because a unanimous majority already guarantees overlap with every future read quorum.
 
-Runnable TypeScript implementation: [`AbdRegister`](../examples/lib/05-replication-quorums.ts).
+Runnable implementations: TypeScript [`AbdRegister`](../examples/lib/replication-quorums.ts), Python [`AbdRegister`](../examples/python/lib/replication_quorums.py), Scala [`AbdRegister`](../examples/scala/lib/ReplicationQuorums.scala).
 
 ## Study Cases: Common Failure Modes vs. Production Practice
 
@@ -197,7 +197,7 @@ Runnable TypeScript implementation: [`AbdRegister`](../examples/lib/05-replicati
 
 ## Expert and Niche Boundary Cases
 
-- **Partial write plus naive quorum read causes new-then-old regression — Trigger:** Writer updates only node `0` (`N=3, R=W=2`), then Reader 1 queries `{0, 1}` (returning `1`) and a strictly later Reader 2 queries `{1, 2}` (returning `0`). **Observable signal:** Client-observed register values regress from `1` back to `0` despite $R + W = 4 > 3$. **Blast radius:** Breaks atomic/linearizable semantics for single-writer multi-reader stores even without node crashes. **Decision/containment rule:** Execute the ABD write-back phase to a write quorum before returning from any read (or adopt the unanimous-quorum fast-read optimization). Proof: [`../examples/05-replication-quorums-and-abd.test.ts`](../examples/05-replication-quorums-and-abd.test.ts) › `"Naive quorum without read-repair demonstrates new-then-old anomaly"` — asserts `readNaive([0, 1]) === 1` followed by `readNaive([1, 2]) === 0` (companion bounded spec `05-abd-register.tla.ts` checks no regression after repair).
+- **Partial write plus naive quorum read causes new-then-old regression — Trigger:** Writer updates only node `0` (`N=3, R=W=2`), then Reader 1 queries `{0, 1}` (returning `1`) and a strictly later Reader 2 queries `{1, 2}` (returning `0`). **Observable signal:** Client-observed register values regress from `1` back to `0` despite $R + W = 4 > 3$. **Blast radius:** Breaks atomic/linearizable semantics for single-writer multi-reader stores even without node crashes. **Decision/containment rule:** Execute the ABD write-back phase to a write quorum before returning from any read (or adopt the unanimous-quorum fast-read optimization). Proof: [`../examples/replication-quorums.test.ts`](../examples/replication-quorums.test.ts) › `"Naive quorum without read-repair demonstrates new-then-old anomaly"` — asserts `readNaive([0, 1]) === 1` followed by `readNaive([1, 2]) === 0` (companion bounded spec `05-abd-register.tla.ts` checks no regression after repair).
 - **Tail replacement race in Chain Replication drops acknowledged reads — Trigger:** The chain Tail crashes immediately after sending a write ACK or before confirming reconfiguration, and the coordinator promotes the penultimate node before confirming it holds the exact committed tail suffix. **Observable signal:** Clients briefly read pre-failover values or miss acknowledged tail writes immediately following chain reconfiguration. **Blast radius:** Silent read regression across all keys mapped to the recovering chain until the new Tail catches up. **Decision/containment rule:** Route chain membership transitions through a consensus-backed configuration manager that promotes only the penultimate node guaranteed to have seen every write forwarded to the old Tail. Proof: non-executable — the chain model in `../examples/` runs a static 3-node in-memory chain without Tail crash-failover; see [§2](#2-chain-replication-and-craq).
 - **Follower ReadIndex lag stalls read latency during snapshot install — Trigger:** A client performs a Follower Read while the follower is installing a large snapshot or lagging behind the leader's `readIndex`. **Observable signal:** Follower-read latency spikes sharply while local `lastApplied < readIndex` waits block indefinitely or time out. **Blast radius:** Local-read offload turns into tail-latency amplification and connection-pool saturation on slow followers. **Decision/containment rule:** Bound the follower wait budget and redirect reads to the leader or another caught-up replica once lag exceeds the read timeout threshold. Proof: non-executable — follower catch-up and snapshot stalls are not modeled in the local register suite; see [§5](#5-linearizable-read-strategies-in-smr).
 

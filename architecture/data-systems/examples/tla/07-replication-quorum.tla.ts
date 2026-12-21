@@ -1,6 +1,6 @@
 // Bounds: 3 replicas (0..2), W=2, R=2 (W + R = 4 > N = 3), single key 'k', versions 1..2, at most 3 steps. Unmodeled: concurrent conflicting writes with equal timestamps, sloppy quorums, hinted handoff, and Merkle tree anti-entropy.
-// Implementation: architecture/data-systems/examples/lib/07-replication-quorum.ts (QuorumCluster).
-import { QuorumCluster } from '../lib/07-replication-quorum.ts';
+// Implementation: architecture/data-systems/examples/lib/replication-quorum.ts (QuorumCluster).
+import { QuorumCluster } from '../lib/replication-quorum.ts';
 
 let cluster = new QuorumCluster(3);
 let latestVersion = 0;

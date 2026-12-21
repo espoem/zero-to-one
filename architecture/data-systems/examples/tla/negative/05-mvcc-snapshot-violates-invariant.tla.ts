@@ -1,7 +1,7 @@
 // Seeded-bug negative spec: skipping xmin visibility checks leaks concurrent uncommitted post-snapshot writes (expected exit 12).
 // Bounds: 1 fixed row ('a'), seed transaction plus at most 2 concurrent transactions (T1, T2), at most 4 steps. Unmodeled: predicate phantom scans, garbage collection/VACUUM of dead versions, crash recovery, and read-only optimizations.
-// Implementation: architecture/data-systems/examples/lib/05-mvcc-transaction-manager.ts (MVCCTransactionManager).
-import { MVCCTransactionManager } from './mutants/05-mvcc-transaction-manager.ts';
+// Implementation: architecture/data-systems/examples/lib/mvcc-transaction-manager.ts (MVCCTransactionManager).
+import { MVCCTransactionManager } from './mutants/mvcc-transaction-manager.ts';
 
 let mvcc = new MVCCTransactionManager<number>();
 let initialized = false;

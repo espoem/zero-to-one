@@ -1,5 +1,5 @@
 // Seeded bug for the TLA-ts invariant check: delete empties the slot without backward shifting, so the early-exit lookup misses displaced keys.
-// Copied from ../../../lib/03-hashing-and-hash-tables.ts; only the marked defect differs.
+// Copied from ../../../lib/hashing-and-hash-tables.ts; only the marked defect differs.
 export interface HashEntry<K, V> {
   key: K;
   value: V;

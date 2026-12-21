@@ -1,9 +1,9 @@
 // Seeded-bug spec: lca returns the lifted node itself instead of its parent after the descending loop, so lcaMatchesAncestorClimb must be violated (exit 12).
 // Bounds: fixed 4-node rooted tree (parent [0, 0, 1, 1], depths 0, 1, 2, 2), query endpoints in {0, 1, 2, 3}, at most 4 lca queries.
 // Unmodeled: arbitrary tree shapes and depths above 2 / log tables above 2 levels (covered by the node:test fast-check suite).
-// Implementation: algorithms/dsa/examples/lib/05b-sweep-line-lca-and-tree-dp.ts (BinaryLifting, buildTree, lcaClimb).
+// Implementation: algorithms/dsa/examples/lib/sweep-line-lca-and-tree-dp.ts (BinaryLifting, buildTree, lcaClimb).
 import { BinaryLifting } from './mutants/binary-lifting-lca-parent-bug.ts';
-import { buildTree, lcaClimb } from '../../lib/05b-sweep-line-lca-and-tree-dp.ts';
+import { buildTree, lcaClimb } from '../../lib/sweep-line-lca-and-tree-dp.ts';
 
 const tree = buildTree(4, [0, 0, 1, 1]);
 let lifting = new BinaryLifting(tree);

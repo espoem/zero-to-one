@@ -80,3 +80,7 @@ Counts: **0 blockers, 0 majors, 5 minors (5 total).**
 ## Summary for integrator
 
 All twelve cycle-1 languages findings and the slice-affecting cross-cutting findings are genuinely fixed at `eec404d` — every named checker and every track gate re-runs green, the CSS scoring key is now correct, the Python mirrors are gone with an honest pytest/Hypothesis triage, and the Scala, TypeScript, JavaScript, and CSS proof/exam repairs all verify against the committed tests and detail answers. The remaining debt is five one-line documentation drifts (C2-LANG-01 through C2-LANG-05), each fixable without touching tests, specs, or scoring keys; none blocks the final gate on its own, but C2-LANG-01 and C2-LANG-02 should be fixed before merge because they contradict the very fixes they document.
+
+## Resolution (integrator, cycle 3)
+
+All cycle-2 findings in this lane were verified fixed in [mastery-fanout-c3-languages.md](./mastery-fanout-c3-languages.md); see its cycle-2 disposition for the per-finding evidence and final gate state.

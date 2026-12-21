@@ -1,6 +1,6 @@
 // Faithful copy of MissingResourceRequestError and calculateHpaDesiredReplicas from
 // technologies/kubernetes/examples/ts/lib/kubernetes-model.ts with one seeded bug:
-// the minReplicas lower clamp is dropped, allowing a zero recommendation when minReplicas is 1.
+// the minReplicas lower clamp is inverted with Math.min(min, ...), allowing a recommendation below minReplicas.
 export class MissingResourceRequestError extends Error {
   readonly resourceName: string;
 

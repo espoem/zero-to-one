@@ -231,7 +231,7 @@ Model an alternating chain $m_1$ (G1 to G2), $m_2$ (G2 to G1), $m_3, \dots$ in w
 3. Induction: $w_d \in E^{k}\varphi$ iff $d \ge k + 1$. Each extra delivered message buys exactly **one more level** of "everybody knows that everybody knows...".
 4. The two relations interleave: $w_0 \sim_{G1} w_1$, $w_1 \sim_{G2} w_2$, $w_2 \sim_{G1} w_3$, and so on. Following alternating edges connects every world to $w_0 \notin \varphi$, so no world can sit inside a set closed under $E$ that excludes $w_0$. Hence $C\varphi = \emptyset$ in every world, whatever the chain length.
 
-The executable version computes $E^k$ levels and the greatest fixpoint on a 13-world chain: [examples/01b-flp-knowledge-and-round-bounds.test.ts](../examples/01b-flp-knowledge-and-round-bounds.test.ts). It asserts that world $d$ satisfies exactly $E^{d-1}\varphi$ and that $C\varphi$ is empty everywhere.
+The executable version computes $E^k$ levels and the greatest fixpoint on a 13-world chain: [examples/flp-bounds.test.ts](../examples/flp-bounds.test.ts). It asserts that world $d$ satisfies exactly $E^{d-1}\varphi$ and that $C\varphi$ is empty everywhere.
 
 ### What engineers do instead
 
@@ -299,7 +299,7 @@ Three processes broadcast their input bit; the explorer enumerates every deliver
 | wait-all-majority | decide majority once all 3 values arrived | yes, over every schedule | **no**: survivors wait forever |
 | wait-two-min | decide `min` of the first 2 values seen | **no**: input $(0,1,1)$ lets p0 decide 0 and p1 decide 1 | yes |
 
-Under wait-two-min the input $(0,1,1)$ is **bivalent** (both 0 and 1 are reachable decisions) while $(0,0,0)$ and $(1,1,1)$ are univalent, exactly the structure Lemma 2 predicts. The test asserts both rows, for all 8 inputs and each possible crashed process: [examples/01b-flp-knowledge-and-round-bounds.test.ts](../examples/01b-flp-knowledge-and-round-bounds.test.ts).
+Under wait-two-min the input $(0,1,1)$ is **bivalent** (both 0 and 1 are reachable decisions) while $(0,0,0)$ and $(1,1,1)$ are univalent, exactly the structure Lemma 2 predicts. The test asserts both rows, for all 8 inputs and each possible crashed process: [examples/flp-bounds.test.ts](../examples/flp-bounds.test.ts).
 
 ---
 
@@ -323,7 +323,7 @@ _Step-by-step mechanics:_ (1) In synchronous FloodSet ($f=2$), partial crashes i
 
 In a synchronous system with crash faults, flooding solves consensus, and no algorithm can do it in fewer than $f+1$ rounds (Fischer-Lynch 1982 prove the bound for Byzantine faults, Dolev-Strong 1983 treat authenticated agreement, and Aguilera-Toueg 1999 give a short bivalency argument for the crash case).
 
-<!-- algorithm: FLOODSET lib=../examples/lib/01b-flp-bounds.ts#floodSetAgrees -->
+<!-- algorithm: FLOODSET lib=../examples/lib/flp-bounds.ts#floodSetAgrees -->
 
 ```text
 FLOODSET(inputs, f, rounds)
@@ -344,7 +344,7 @@ Because at most $f$ processes can crash across $f+1$ synchronous rounds, the pig
 
 **Optimizations:** Deduplicating values with a fixed bitmask (for binary consensus) reduces set union and message payload from $O(|V|)$ to $O(1)$ bitwise OR, trading off support for arbitrary value domains. Early stopping terminates a process once it completes a round in which no new value appears in its $W[p]$ set, lowering benign-case latency from $f+1$ rounds to $2$ rounds at the cost of tracking per-round failure counts.
 
-Runnable TypeScript implementation: [`floodSetAgrees`](../examples/lib/01b-flp-bounds.ts).
+Runnable implementations: TypeScript [`floodSetAgrees`](../examples/lib/flp-bounds.ts), Python [`flood_set_agrees`](../examples/python/lib/flp_bounds.py), Scala [`floodSetAgrees`](../examples/scala/lib/FlpBounds.scala).
 
 The counterexample for $f$ rounds is a **chain of partial crashes**: with $f=2$, p0 holds the only 0, crashes in round 1 after telling only p1; p1 crashes in round 2 after telling only p2. After 2 rounds p2 knows 0 and p3 does not, so they decide differently. A third round lets p2 relay.
 
@@ -363,7 +363,7 @@ The test exhaustively enumerates every crash pattern (which process, which round
 
 Binary consensus with $n > 2f$ crash faults, asynchronous, termination with probability 1.
 
-<!-- algorithm: BENOR lib=../examples/lib/01b-flp-bounds.ts#benOr -->
+<!-- algorithm: BENOR lib=../examples/lib/flp-bounds.ts#benOr -->
 
 ```text
 BENOR(inputs, f, crashed)
@@ -388,7 +388,7 @@ Any two distinct strict majorities ($> n/2$) must intersect, so Phase R yields a
 
 **Optimizations:** Replacing independent local coins with a threshold-signature common coin (Rabin 1983) collapses expected termination from exponential $O(2^n)$ rounds to $O(1)$ expected rounds, at the cost of a trusted dealer or distributed key generation setup and cryptographic verification per round.
 
-Runnable TypeScript implementation: [`benOr`](../examples/lib/01b-flp-bounds.ts).
+Runnable implementations: TypeScript [`benOr`](../examples/lib/flp-bounds.ts), Python [`ben_or`](../examples/python/lib/flp_bounds.py), Scala [`benOr`](../examples/scala/lib/FlpBounds.scala).
 
 **Agreement.** Since $n-f > n/2$, two different non-⊥ proposals cannot exist in the same round (each needs more than $n/2$ matching reports, two such sets intersect). If a process decides $v$ in round $r$, it saw $f+1$ proposals for $v$; any other process's $(n-f)$-sized sample intersects those $f+1$ (because $(n-f)+(f+1) > n$), so everybody sets $x \leftarrow v$. In round $r+1$ all $n-f$ reports are $v$, everyone proposes $v$ and decides. **Validity**: unanimous input $v$ makes every report $v$, so round 1 decides.
 
@@ -478,9 +478,9 @@ This is also the formal reason Raft's guarantees split as they do. Election Safe
 
 ## Expert and Niche Boundary Cases
 
-- **Even-sized cluster split symmetry — Trigger:** A 2-node or 4-node CP store experiences a 50/50 partition (`1|1` or `2|2`), where neither side satisfies $\lfloor N/2 \rfloor + 1$. **Observable signal:** Write availability drops to 0% on both sides simultaneously despite zero crashed nodes, and election attempts loop without a majority. **Blast radius:** Total cluster write and leader-election outage until the partition heals or an operator reconfigures membership. **Decision/containment rule:** Provision odd voting sets ($N = 2f+1$) or add a non-data tie-breaker witness in an independent failure domain; note that adding a 4th voting node lowers availability relative to 3 nodes. Proof: [`../examples/01-system-models-and-bounds.test.ts`](../examples/01-system-models-and-bounds.test.ts) › `"CAP Theorem: CP mode rejects minority partition writes to preserve consistency"` — verifies that minority partition size below `floor(N/2)+1` rejects CP writes (bounded companion spec `01-cap-partitioned-kv.tla.ts` checks 3-node CP majority agreement under all 2-partition splits).
-- **Partial-crash chain defeats f-round synchronous consensus — Trigger:** In a synchronous $f$-fault model run for only $f$ rounds, each faulty process crashes in round $r$ after delivering its state to a single downstream survivor ($p_0 \to p_1 \to p_2$). **Observable signal:** Surviving processes end round $f$ with strictly different $W[p]$ sets and output conflicting decisions even though the network obeyed the delay bound $\Delta$. **Blast radius:** Immediate Agreement safety violation across non-faulty nodes before the protocol returns. **Decision/containment rule:** Enforce at least $f + 1$ synchronous rounds (or fall back to partial synchrony with explicit quorum intersection) so at least one round is crash-free. Proof: [`../examples/01b-flp-knowledge-and-round-bounds.test.ts`](../examples/01b-flp-knowledge-and-round-bounds.test.ts) › `"f = 2, n = 4: two rounds fail (chain of partial crashes), three rounds hold"` — asserts `floodSetAgrees([0, 1, 1, 1], 2, chain)` is `false` while `3` rounds is `true`, and exhaustively validates all 3-round crash patterns for $n=4, f=2$.
-- **Indistinguishability chain prevents common knowledge at arbitrary depth — Trigger:** A protocol attempts to synchronize two peers over a lossy link by appending more confirmation hops (`ACK`, `ACK-ACK`, ...). **Observable signal:** Each extra delivered message increments the mutual-knowledge depth $E^{d-1}\varphi$ by 1, while the greatest fixpoint $C\varphi$ remains empty in every world $w_d$. **Blast radius:** Any correctness rule assuming simultaneous bilateral commitment can suffer one-sided execution whenever the final message drops. **Decision/containment rule:** Replace simultaneous attack with asymmetric commitment (one side commits durably, the other executes an idempotent retryable follow-up). Proof: [`../examples/01b-flp-knowledge-and-round-bounds.test.ts`](../examples/01b-flp-knowledge-and-round-bounds.test.ts) › `"common knowledge holds in no world (the chain connects every world to d = 0)"` — asserts the greatest fixpoint `commonKnowledge` is empty across all worlds $d = 0..12$.
+- **Even-sized cluster split symmetry — Trigger:** A 2-node or 4-node CP store experiences a 50/50 partition (`1|1` or `2|2`), where neither side satisfies $\lfloor N/2 \rfloor + 1$. **Observable signal:** Write availability drops to 0% on both sides simultaneously despite zero crashed nodes, and election attempts loop without a majority. **Blast radius:** Total cluster write and leader-election outage until the partition heals or an operator reconfigures membership. **Decision/containment rule:** Provision odd voting sets ($N = 2f+1$) or add a non-data tie-breaker witness in an independent failure domain; note that adding a 4th voting node lowers availability relative to 3 nodes. Proof: [`../examples/system-models.test.ts`](../examples/system-models.test.ts) › `"CAP Theorem: CP mode rejects minority partition writes to preserve consistency"` — verifies that minority partition size below `floor(N/2)+1` rejects CP writes (bounded companion spec `01-cap-partitioned-kv.tla.ts` checks 3-node CP majority agreement under all 2-partition splits).
+- **Partial-crash chain defeats f-round synchronous consensus — Trigger:** In a synchronous $f$-fault model run for only $f$ rounds, each faulty process crashes in round $r$ after delivering its state to a single downstream survivor ($p_0 \to p_1 \to p_2$). **Observable signal:** Surviving processes end round $f$ with strictly different $W[p]$ sets and output conflicting decisions even though the network obeyed the delay bound $\Delta$. **Blast radius:** Immediate Agreement safety violation across non-faulty nodes before the protocol returns. **Decision/containment rule:** Enforce at least $f + 1$ synchronous rounds (or fall back to partial synchrony with explicit quorum intersection) so at least one round is crash-free. Proof: [`../examples/flp-bounds.test.ts`](../examples/flp-bounds.test.ts) › `"f = 2, n = 4: two rounds fail (chain of partial crashes), three rounds hold"` — asserts `floodSetAgrees([0, 1, 1, 1], 2, chain)` is `false` while `3` rounds is `true`, and exhaustively validates all 3-round crash patterns for $n=4, f=2$.
+- **Indistinguishability chain prevents common knowledge at arbitrary depth — Trigger:** A protocol attempts to synchronize two peers over a lossy link by appending more confirmation hops (`ACK`, `ACK-ACK`, ...). **Observable signal:** Each extra delivered message increments the mutual-knowledge depth $E^{d-1}\varphi$ by 1, while the greatest fixpoint $C\varphi$ remains empty in every world $w_d$. **Blast radius:** Any correctness rule assuming simultaneous bilateral commitment can suffer one-sided execution whenever the final message drops. **Decision/containment rule:** Replace simultaneous attack with asymmetric commitment (one side commits durably, the other executes an idempotent retryable follow-up). Proof: [`../examples/flp-bounds.test.ts`](../examples/flp-bounds.test.ts) › `"common knowledge holds in no world (the chain connects every world to d = 0)"` — asserts the greatest fixpoint `commonKnowledge` is empty across all worlds $d = 0..12$.
 
 ## Continuity
 

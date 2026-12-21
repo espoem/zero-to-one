@@ -116,7 +116,7 @@ Public leaderboards overstate production performance because benchmark test ques
 
 ---
 
-## 6.. Illustrative Composite Case Study: Uncovering a Broken RAG Upgrade Before Production
+## 6. Illustrative Composite Case Study: Uncovering a Broken RAG Upgrade Before Production
 
 _All figures and incident details in this scenario are synthetic teaching values, not benchmark results from a published deployment._
 

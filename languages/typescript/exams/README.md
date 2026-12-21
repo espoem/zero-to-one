@@ -12,7 +12,7 @@ Verified on 2026-10-29 against the official page <https://certificates.dev/types
 
 There is **no vendor (Microsoft) TypeScript certification**. certificates.dev is the only proctored, TypeScript-specific exam found; it publishes topic lists but **no domain weights**, so the bank weights domains equally. Where interviews matter more than certificates, the drills at the end of every module and the advanced-frontend interview format apply.
 
-> **Exam delta.** The exam pages do not state a TypeScript version. This track teaches TypeScript 7.0 (native compiler, new defaults, removed options). Expect the exam to use 5.x/6.x-era wording in places: e.g. answers mentioning `moduleResolution: "node"` or `baseUrl` as valid options, `strict` as opt-in, or `ts.createProgram` as the compiler API. Those were true before 7.0 ([Module 01](../modules/01-toolchain-and-compiler-model.md) §4–5 has the "Then vs now"). Answer exam questions in the version they ask about.
+> **Exam delta.** The exam pages do not state a TypeScript version. This track teaches TypeScript 7.1 (native compiler, new defaults, removed options). Expect the exam to use 5.x/6.x-era wording in places: e.g. answers mentioning `moduleResolution: "node"` or `baseUrl` as valid options, `strict` as opt-in, or `ts.createProgram` as the compiler API. Those were true before 7.0 ([Module 01](../modules/01-toolchain-and-compiler-model.md) §4–5 has the "Then vs now"). Answer exam questions in the version they ask about.
 
 ## Domain → module coverage matrix
 

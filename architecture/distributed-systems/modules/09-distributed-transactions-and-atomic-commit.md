@@ -213,7 +213,7 @@ flowchart TD
 
 ---
 
-<!-- algorithm: TWO_PHASE_COMMIT lib=../examples/lib/09-transactions.ts#TwoPhaseParticipant -->
+<!-- algorithm: TWO_PHASE_COMMIT lib=../examples/lib/transactions.ts#TwoPhaseParticipant -->
 
 ```text
 TWO_PHASE_COMMIT(participants, resources)
@@ -236,9 +236,9 @@ Because Phase 2 executes `COMMIT` only when every participant durably entered `P
 
 **Optimizations:** Presumed-abort (Mohan et al. 1986) avoids forcing abort records to disk and forgets aborted transactions immediately after Phase 2, cutting WAL `fsync` overhead on rollback-heavy workloads while preserving recovery correctness (any missing coordinator record defaults to `ABORT`). Co-locating 2PC coordinators on Paxos/Raft leaders (Spanner) removes single-coordinator blocking at the cost of intra-group replication latency.
 
-Runnable TypeScript implementation: [`TwoPhaseParticipant`](../examples/lib/09-transactions.ts).
+Runnable implementations: TypeScript [`TwoPhaseParticipant`](../examples/lib/transactions.ts), Python [`TwoPhaseParticipant`](../examples/python/lib/transactions.py), Scala [`TwoPhaseParticipant`](../examples/scala/lib/Transactions.scala).
 
-<!-- algorithm: SAGA_EXECUTE lib=../examples/lib/09-transactions.ts#SagaOrchestrator -->
+<!-- algorithm: SAGA_EXECUTE lib=../examples/lib/transactions.ts#SagaOrchestrator -->
 
 ```text
 SAGA_EXECUTE(state, steps)
@@ -260,7 +260,7 @@ Pushing each succeeded forward step onto a LIFO stack ensures compensations run 
 
 **Optimizations:** Checkpointing the executed-step log in a durable workflow engine (e.g., Temporal) prevents losing compensation state on orchestrator crash, trading durable write latency per step for recoverable execution. Running independent forward steps in parallel cuts total wall-clock latency while requiring DAG-ordered compensation dependencies on failure.
 
-Runnable TypeScript implementation: [`SagaOrchestrator`](../examples/lib/09-transactions.ts).
+Runnable implementations: TypeScript [`SagaOrchestrator`](../examples/lib/transactions.ts), Python [`SagaOrchestrator`](../examples/python/lib/transactions.py), Scala [`SagaOrchestrator`](../examples/scala/lib/Transactions.scala).
 
 ## Study Cases: Common Failure Modes vs. Production Practice
 
@@ -278,8 +278,8 @@ Runnable TypeScript implementation: [`SagaOrchestrator`](../examples/lib/09-tran
 
 ## Expert and Niche Boundary Cases
 
-- **Coordinator crash leaves PREPARED participants holding exclusive locks — Trigger:** Both participants vote `YES` (`PREPARED`) and acquire locks on `row_100` and `row_200`, and the coordinator dies before sending `GLOBAL_COMMIT` or `ABORT`. **Observable signal:** Both participants remain pinned in `state === 'PREPARED'` with non-null `heldLock`, blocking any concurrent transaction touching those rows. **Blast radius:** Cascading connection-pool exhaustion and lock timeouts across all unrelated traffic colliding with the locked keys. **Decision/containment rule:** Replicate the 2PC coordinator state machine on Paxos/Raft (Spanner pattern) or use Percolator primary-lock resolution so peers can finish or roll back without waiting for a single host. Proof: [`../examples/09-distributed-transactions-2pc.test.ts`](../examples/09-distributed-transactions-2pc.test.ts) › `"2PC blocks participants with locks held if coordinator crashes during PREPARED"` — asserts both participants remain in `'PREPARED'` holding `'row_100'` and `'row_200'` (companion bounded spec `09-two-phase-commit.tla.ts` checks lock retention and uniform outcome across both votes).
-- **Saga reverse compensation unwinds committed prefix on mid-workflow failure — Trigger:** Step 1 (`CreateOrder`) and Step 2 (`ChargePayment`) succeed, and Step 3 (`ReserveInventory`) returns `false` (out of stock). **Observable signal:** Order and payment briefly appear committed to external observers (missing Isolation) before reverting to `orderCreated === false` and `paymentCharged === 0`. **Blast radius:** Intermediate uncommitted business states remain visible during the rollback window, allowing concurrent workflows to act on phantom reservations unless guarded by semantic states (`PENDING`). **Decision/containment rule:** Model intermediate states explicitly (e.g., `PENDING` / `RESERVED`) and run pivot/non-compensatable steps last or via forward recovery. Proof: [`../examples/09-distributed-transactions-2pc.test.ts`](../examples/09-distributed-transactions-2pc.test.ts) › `"Saga Orchestrator rolls back already committed steps when later step fails"` — asserts `res.rolledBack === true`, `orderCreated === false`, and `paymentCharged === 0`.
+- **Coordinator crash leaves PREPARED participants holding exclusive locks — Trigger:** Both participants vote `YES` (`PREPARED`) and acquire locks on `row_100` and `row_200`, and the coordinator dies before sending `GLOBAL_COMMIT` or `ABORT`. **Observable signal:** Both participants remain pinned in `state === 'PREPARED'` with non-null `heldLock`, blocking any concurrent transaction touching those rows. **Blast radius:** Cascading connection-pool exhaustion and lock timeouts across all unrelated traffic colliding with the locked keys. **Decision/containment rule:** Replicate the 2PC coordinator state machine on Paxos/Raft (Spanner pattern) or use Percolator primary-lock resolution so peers can finish or roll back without waiting for a single host. Proof: [`../examples/transactions.test.ts`](../examples/transactions.test.ts) › `"2PC blocks participants with locks held if coordinator crashes during PREPARED"` — asserts both participants remain in `'PREPARED'` holding `'row_100'` and `'row_200'` (companion bounded spec `09-two-phase-commit.tla.ts` checks lock retention and uniform outcome across both votes).
+- **Saga reverse compensation unwinds committed prefix on mid-workflow failure — Trigger:** Step 1 (`CreateOrder`) and Step 2 (`ChargePayment`) succeed, and Step 3 (`ReserveInventory`) returns `false` (out of stock). **Observable signal:** Order and payment briefly appear committed to external observers (missing Isolation) before reverting to `orderCreated === false` and `paymentCharged === 0`. **Blast radius:** Intermediate uncommitted business states remain visible during the rollback window, allowing concurrent workflows to act on phantom reservations unless guarded by semantic states (`PENDING`). **Decision/containment rule:** Model intermediate states explicitly (e.g., `PENDING` / `RESERVED`) and run pivot/non-compensatable steps last or via forward recovery. Proof: [`../examples/transactions.test.ts`](../examples/transactions.test.ts) › `"Saga Orchestrator rolls back already committed steps when later step fails"` — asserts `res.rolledBack === true`, `orderCreated === false`, and `paymentCharged === 0`.
 - **3PC split-brain commit under network partition — Trigger:** A network partition isolates participants after some receive `PRE_COMMIT` while others time out waiting in `CAN_COMMIT`. **Observable signal:** The `PRE_COMMIT` subset advances to `DO_COMMIT` while the timed-out subset unilaterally aborts, producing divergent final states across participants. **Blast radius:** Irrevocable violation of Uniform Agreement in atomic commit. **Decision/containment rule:** Never deploy classic 3PC over asynchronous or partition-prone IP networks; use consensus-backed 2PC (Paxos/Raft coordinator) instead. Proof: non-executable — the local transaction suite implements 2PC and Sagas rather than 3PC network partition simulation; see [§3](#3-three-phase-commit-3pc-and-why-it-is-unused).
 
 ## Continuity

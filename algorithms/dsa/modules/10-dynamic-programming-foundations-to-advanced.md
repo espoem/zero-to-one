@@ -50,7 +50,7 @@ Given items with weights $w[i]$ and values $v[i]$, maximize total value in capac
 
 - **0/1 Knapsack (Each item used at most once)**: $$DP[i][w] = \max(DP[i-1][w], \ DP[i-1][w - w[i]] + v[i])$$ **1-D Space Optimization**: Iterate $w$ **in reverse** from $W$ down to $w[i]$:
 
-<!-- algorithm: KNAPSACK_01 lib=../examples/lib/10-dynamic-programming.ts#knapsack01 -->
+<!-- algorithm: KNAPSACK_01 lib=../examples/lib/dynamic-programming.ts#knapsack01 -->
 
 ```text
 KNAPSACK_01(weights, values, n, W)
@@ -66,7 +66,7 @@ KNAPSACK_01(weights, values, n, W)
 
 **Optimizations:** Rolling the 2D table into 1D and iterating `w` descending reduces space from $O(n W)$ to $O(W)$ with zero extra copies; the trade-off is that reconstructing the chosen item subset requires either keeping parent choice bits ($O(n W)$ bits) or running Hirschberg-style divide-and-conquer.
 
-**Implementation:** [`10-dynamic-programming.ts`](../examples/lib/10-dynamic-programming.ts) (`knapsack01`).
+**Implementation:** [`dynamic-programming.ts`](../examples/lib/dynamic-programming.ts) (`knapsack01`). Python: [`knapsack01`](../examples/python/lib/dynamic_programming.py); Scala: [`knapsack01`](../examples/scala/lib/DynamicProgramming.scala).
 
 ```typescript
 for (let i = 0; i < n; i++) {
@@ -90,7 +90,7 @@ Iterating backwards ensures $dp[w - weights[i]]$ comes from the **previous** ite
 
 ### 2. Tree DP (Subtree DP and Rerooting)
 
-Tree DP applies the DAG formulation to a rooted tree: each node's state depends only on its children, so a **postorder** evaluation gives a topological order. For maximum-weight independent set (no adjacent selected), maintain `take[u] = w[u] + Σ skip[v]` and `skip[u] = Σ max(take[v], skip[v])` over children $v$. **Invariant:** after processing $u$, `take[u]` is the optimum in $u$'s subtree when $u$ is selected and `skip[u]` when $u$ is not; the recurrence considers all valid child states and excludes the invalid both-selected combination. Time is $O(n)$ (two states per node), space $O(h)$ recursion or $O(n)$ iterative. Rerooting (tree diameter, sum of distances) computes one direction then re-derives answers for every root using a second pass; see [`examples/05b-sweep-line-lca-and-tree-dp.test.ts`](../examples/05b-sweep-line-lca-and-tree-dp.test.ts).
+Tree DP applies the DAG formulation to a rooted tree: each node's state depends only on its children, so a **postorder** evaluation gives a topological order. For maximum-weight independent set (no adjacent selected), maintain `take[u] = w[u] + Σ skip[v]` and `skip[u] = Σ max(take[v], skip[v])` over children $v$. **Invariant:** after processing $u$, `take[u]` is the optimum in $u$'s subtree when $u$ is selected and `skip[u]` when $u$ is not; the recurrence considers all valid child states and excludes the invalid both-selected combination. Time is $O(n)$ (two states per node), space $O(h)$ recursion or $O(n)$ iterative. Rerooting (tree diameter, sum of distances) computes one direction then re-derives answers for every root using a second pass; see [`examples/sweep-line-lca-and-tree-dp.test.ts`](../examples/sweep-line-lca-and-tree-dp.test.ts).
 
 ![Animated 1D Knapsack array sweep comparing reverse 0/1 loop against forward Unbounded loop](../assets/10-knapsack-01-vs-unbounded-animated.svg)
 
@@ -118,7 +118,7 @@ Aldous and Diaconis proved that LIS corresponds to the game of **Patience Sortin
    - If not found (all elements in `tails` are $< x$), append $x$: `tails.push(x)`.
 4. The final length of `tails` is the exact length of the LIS! $$\text{Time Complexity} = O(n \log n), \quad \text{Space Complexity} = O(n)$$
 
-<!-- algorithm: LENGTH_OF_LIS lib=../examples/lib/10-dynamic-programming.ts#lengthOfLIS -->
+<!-- algorithm: LENGTH_OF_LIS lib=../examples/lib/dynamic-programming.ts#lengthOfLIS -->
 
 ```text
 LENGTH_OF_LIS(A, n)
@@ -135,7 +135,7 @@ LENGTH_OF_LIS(A, n)
 
 **Optimizations:** Binary search on the strictly increasing `tails` array drops transition cost from $O(n)$ to $O(\log n)$; using strict `lower_bound` (`>= x`) enforces strictly increasing subsequences, whereas switching to `upper_bound` (`> x`) solves longest non-decreasing subsequence without changing space cost.
 
-**Implementation:** [`10-dynamic-programming.ts`](../examples/lib/10-dynamic-programming.ts) (`lengthOfLIS`).
+**Implementation:** [`dynamic-programming.ts`](../examples/lib/dynamic-programming.ts) (`lengthOfLIS`). Python: [`length_of_lis`](../examples/python/lib/dynamic_programming.py); Scala: [`lengthOfLIS`](../examples/scala/lib/DynamicProgramming.scala).
 
 ![Animated Patience Sorting trace for LIS showing tails piles and binary search replacement vs append](../assets/10-lis-patience-sorting-animated.svg)
 
@@ -183,7 +183,7 @@ flowchart LR
 
 $$DP(\text{mask}, u) = \min_{v \notin \text{mask}} \left( D[u][v] + DP(\text{mask} \ | \ (1 \ll v), \ v) \right)$$ For $n = 20$: $n! \approx 2.4 \times 10^{18}$ (impossible), while $n^2 2^n \approx 400 \times 10^6$ operations (solvable in ~1 second).
 
-<!-- algorithm: TSP_HELD_KARP lib=../examples/lib/10-dynamic-programming.ts#tspHeldKarp -->
+<!-- algorithm: TSP_HELD_KARP lib=../examples/lib/dynamic-programming.ts#tspHeldKarp -->
 
 ```text
 TSP_HELD_KARP(D, n)
@@ -203,7 +203,7 @@ TSP_HELD_KARP(D, n)
 
 **Optimizations:** Fixing start city `0` (stepping `mask` by 2 so bit `0` is always set) halves the state table immediately; storing rows in a flat `Float64Array` eliminates GC pressure on nested JS arrays, though `n` remains practically bounded near `n <= 20` by memory.
 
-**Implementation:** [`10-dynamic-programming.ts`](../examples/lib/10-dynamic-programming.ts) (`tspHeldKarp`).
+**Implementation:** [`dynamic-programming.ts`](../examples/lib/dynamic-programming.ts) (`tspHeldKarp`). Python: [`tsp_held_karp`](../examples/python/lib/dynamic_programming.py); Scala: [`tspHeldKarp`](../examples/scala/lib/DynamicProgramming.scala).
 
 ![Animated Interval DP diagonal length expansion and Held-Karp Bitmask TSP subset transitions](../assets/10-interval-dp-and-held-karp-tsp-animated.svg)
 
@@ -227,9 +227,9 @@ _Left: Interval DP fills upper-triangular subproblem diagonals in increasing len
 
 ## Expert and Niche Boundary Cases
 
-- **0/1 vs Unbounded single-item multiple divergence — Trigger:** Running a 1D knapsack loop on a single item whose weight divides capacity (`weights = [2], values = [3], capacity = 6`). **Observable signal:** 0/1 knapsack returns `3` (one copy), whereas unbounded knapsack returns `9` (three copies); reversing the `w` loop swaps those answers silently. **Blast radius:** Over-allocated single-use budgets or under-utilized repeatable resources in allocation engines. **Decision/containment rule:** Traverse `w` downward for 0/1 and upward for unbounded, and test single-item capacity multiples explicitly. Proof: [`../examples/10-dynamic-programming.test.ts`](../examples/10-dynamic-programming.test.ts) › `"Module 10: Dynamic Programming: Foundations to Advanced Dimensions"` — executes the `0/1` vs `Unbounded` assertion `knapsack01([2], [3], 6) === 3` and `knapsackUnbounded([2], [3], 6) === 9`.
-- **LIS `lower_bound` vs `upper_bound` on duplicate keys — Trigger:** Submitting an array with repeated elements such as `[7, 7, 7, 7]` or `[0, 1, 0, 3, 2, 3]` to Patience Sorting `tails` updates. **Observable signal:** Replacing on `>= x` (`lower_bound`) yields strictly increasing length `1` on `[7, 7, 7, 7]`; accidentally using `> x` (`upper_bound`) appends duplicates and returns `4`. **Blast radius:** Incorrect sequence lengths whenever ties must be excluded (or included) from monotonic trends. **Decision/containment rule:** Match the comparison operator to the problem contract (`>=` strict vs `>` non-decreasing) and cross-check randomized inputs including duplicates against the $O(n^2)$ DP oracle. Proof: [`../examples/10-dynamic-programming.test.ts`](../examples/10-dynamic-programming.test.ts) › `"Module 10: Dynamic Programming: Foundations to Advanced Dimensions"` — asserts `lengthOfLIS([7, 7, 7, 7]) === 1`, `lengthOfLIS([]) === 0`, and checks `lengthOfLIS === naiveLIS` across 100 random arrays.
-- **Word Break naive substring slicing exploding on overlapping prefixes — Trigger:** Evaluating `wordBreakDp` on strings such as `catsandog` or adversarial repeated prefixes when checking `s.slice(j, i)` inside nested loops. **Observable signal:** Every index `i` allocates new substrings for all `j < i` even when no dictionary word shares that prefix, burning CPU and GC pressure on unsegmentable suffixes. **Blast radius:** Algorithmic latency spikes on regex/tokenization pipelines validating untrusted text. **Decision/containment rule:** Cap `j` lookbacks at max dictionary word length or walk a Trie from each reachable `dp[j] === true` index to stop on the first missing character transition. Proof: [`../examples/05b-sweep-line-lca-and-tree-dp.test.ts`](../examples/05b-sweep-line-lca-and-tree-dp.test.ts) › `"Word Break DP handles canonical and negative cases"` — asserts positive segmentations (`leetcode`, `applepenapple`), negative `catsandog`, and empty-string base case `true`.
+- **0/1 vs Unbounded single-item multiple divergence — Trigger:** Running a 1D knapsack loop on a single item whose weight divides capacity (`weights = [2], values = [3], capacity = 6`). **Observable signal:** 0/1 knapsack returns `3` (one copy), whereas unbounded knapsack returns `9` (three copies); reversing the `w` loop swaps those answers silently. **Blast radius:** Over-allocated single-use budgets or under-utilized repeatable resources in allocation engines. **Decision/containment rule:** Traverse `w` downward for 0/1 and upward for unbounded, and test single-item capacity multiples explicitly. Proof: [`../examples/dynamic-programming.test.ts`](../examples/dynamic-programming.test.ts) › `"Module 10: Dynamic Programming: Foundations to Advanced Dimensions"` — executes the `0/1` vs `Unbounded` assertion `knapsack01([2], [3], 6) === 3` and `knapsackUnbounded([2], [3], 6) === 9`.
+- **LIS `lower_bound` vs `upper_bound` on duplicate keys — Trigger:** Submitting an array with repeated elements such as `[7, 7, 7, 7]` or `[0, 1, 0, 3, 2, 3]` to Patience Sorting `tails` updates. **Observable signal:** Replacing on `>= x` (`lower_bound`) yields strictly increasing length `1` on `[7, 7, 7, 7]`; accidentally using `> x` (`upper_bound`) appends duplicates and returns `4`. **Blast radius:** Incorrect sequence lengths whenever ties must be excluded (or included) from monotonic trends. **Decision/containment rule:** Match the comparison operator to the problem contract (`>=` strict vs `>` non-decreasing) and cross-check randomized inputs including duplicates against the $O(n^2)$ DP oracle. Proof: [`../examples/dynamic-programming.test.ts`](../examples/dynamic-programming.test.ts) › `"Module 10: Dynamic Programming: Foundations to Advanced Dimensions"` — asserts `lengthOfLIS([7, 7, 7, 7]) === 1`, `lengthOfLIS([]) === 0`, and checks `lengthOfLIS === naiveLIS` across 100 random arrays.
+- **Word Break naive substring slicing exploding on overlapping prefixes — Trigger:** Evaluating `wordBreakDp` on strings such as `catsandog` or adversarial repeated prefixes when checking `s.slice(j, i)` inside nested loops. **Observable signal:** Every index `i` allocates new substrings for all `j < i` even when no dictionary word shares that prefix, burning CPU and GC pressure on unsegmentable suffixes. **Blast radius:** Algorithmic latency spikes on regex/tokenization pipelines validating untrusted text. **Decision/containment rule:** Cap `j` lookbacks at max dictionary word length or walk a Trie from each reachable `dp[j] === true` index to stop on the first missing character transition. Proof: [`../examples/sweep-line-lca-and-tree-dp.test.ts`](../examples/sweep-line-lca-and-tree-dp.test.ts) › `"Word Break DP handles canonical and negative cases"` — asserts positive segmentations (`leetcode`, `applepenapple`), negative `catsandog`, and empty-string base case `true`.
 
 ## Continuity
 

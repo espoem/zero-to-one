@@ -1,4 +1,4 @@
-// Seeded-bug spec: tryDispatchBatch ignores the open complaint breaker, violating complaintBreakerIsolatesPools (exit 12).
+// Seeded-bug spec: tryDispatchBatch ignores the open complaint breaker, violating complaintBreakerHaltsMarketingDispatch (exit 12).
 // Bounds: marketing pool, bad FBL batches (2 delivered, 1 complaint) and good batches (2 delivered, 0 complaints), maxRollingBatches=2, minSampleForBreaker=2, maxComplaintRate=0.5, at most 4 actions. Unmodeled: real ISP feedback streams, warm-up day progression beyond the default cap, and multiple IP addresses per pool.
 // Implementation: architecture/system-design/examples/lib/email-core.ts (DeliverabilityPoolGuard, re-exported by email-models.ts).
 import { DeliverabilityPoolGuardBug as DeliverabilityPoolGuard } from './mutants/20-deliverability-pool-guard-bug.ts';
@@ -45,7 +45,7 @@ export const dispatchMarketing = () => {
 };
 
 // Invariant: [Module 20 §4.2](../../../modules/20-distributed-email-service.md#42-dedicated-ip-pools-2-to-6-week-ip-warm-up-and-the--03-fbl-circuit-breaker) — a complaint rate at or above the breaker threshold in the rolling batch window halts dispatch from the affected marketing pool, while a clean window permits dispatch.
-export const complaintBreakerIsolatesPools = (): boolean => {
+export const complaintBreakerHaltsMarketingDispatch = (): boolean => {
   if (!dispatched) return true;
   if (expectedOpenAtDispatch) return lastReason === 'COMPLAINT_BREAKER_OPEN';
   return lastReason === 'OK' || lastReason === 'WARMUP_CAP_EXCEEDED';

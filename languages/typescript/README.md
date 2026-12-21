@@ -2,7 +2,7 @@
 
 A single progressive course on the TypeScript type system and its toolchain: erasure and the native compiler, narrowing and assignability, generics and inference, type-level programming, API design, runtime boundaries, typing UI frameworks, and shipping typed libraries.
 
-Verified against TypeScript 7.1.2, Node 26.12.1, Zod 4.6.7, `@standard-schema/spec` 1.1.0, `@types/react` 19.3.0, `solid-js`/`@solidjs/web` 2.0.0-rc.19 (Module 12) and 2.0.3 GA (Module 14 web lab), `@tanstack/table-core` 9.3.1, `@solid-primitives/{storage,media,clipboard}` 5.0.0/4.0.0/2.0.0, `@types/node` 26.6.6, expect-type 1.4.0, `@arethetypeswrong/cli` 0.18.5, publint 0.3.25 on 2026-11-20.
+Verified against TypeScript 7.1.2, Node 26.12.1, Zod 4.6.7, `@standard-schema/spec` 1.1.0, `@types/react` 19.3.0, `solid-js`/`@solidjs/web` 2.0.0-rc.19 (Module 12) and 2.0.3 GA (Module 14 web lab), `@tanstack/table-core` 9.3.1, `@solid-primitives/{storage,media,clipboard}` 5.0.0/4.0.0/2.0.0, `@types/node` 26.6.6, expect-type 1.4.0, `@arethetypeswrong/cli` 0.18.5, publint 0.3.25 on 2026-12-21.
 
 **Ownership.** This track owns the type system, inference, variance, declaration emit, tsconfig, the typing of JSX/components/hooks, and Standard Schema/Zod typing (see `.agents/OWNERSHIP.md`). Runtime semantics are cross-linked instead of re-explained: JavaScript language semantics (`this`, closures, promises, ESM, `using`, decorators at runtime) belong to `languages/javascript`, Node's type stripping and loader to `technologies/nodejs`, React internals to [technologies/react](../../technologies/react/README.md), and Solid's reactive runtime to [technologies/solidjs](../../technologies/solidjs/README.md).
 
@@ -35,7 +35,6 @@ Working JavaScript (functions, objects, classes, promises, modules) and a termin
 
 - **Framework runtime behaviour**: owned by [technologies/react](../../technologies/react/README.md) and [technologies/solidjs](../../technologies/solidjs/README.md).
 - **JavaScript language runtime semantics**: `this`, closures, promises, ESM, `using`, decorators at runtime are owned by [languages/javascript](../../languages/javascript/README.md).
-- **TypeScript 7.1 preview APIs**: content mappers and `import source` are previewed only as beta features.
 - **Other framework typings**: Vue/Angular/Svelte typing (reserved for future standalone tracks).
 - **Language-service plugin API**: absent in TypeScript 7.0 native compiler.
 

@@ -2,7 +2,7 @@
 
 A fast-lookup engineering desk reference covering Entra ID and RBAC/ABAC CLI operations, Bicep and Deployment Stacks, Virtual Networking and post-2026-03-31 outbound egress math, Private Link DNS zones, compute and messaging semantics, Storage and Cosmos DB hard limits, KQL diagnostic queries, BCDR targets, and top production failure modes.
 
-Verified against Azure CLI 2.93.0, Bicep 0.49.2, Terraform `hashicorp/azurerm` 5.14.0, `@azure/storage-blob` 12.34.0, `@azure/cosmos` 4.10.2, `@azure/service-bus` 7.10.0, Azurite 3.38.0, Azure Functions Core Tools 4.16.1, PSRule for Azure 1.47.0, Node.js 26.13.0, and TypeScript 7.0.2 on 2026-11-20.
+Verified against Azure CLI 2.93.0, Bicep 0.49.2, Terraform `hashicorp/azurerm` 5.14.0, `@azure/storage-blob` 12.34.0, `@azure/cosmos` 4.10.2, `@azure/service-bus` 7.10.0, Azurite 3.38.0, Azure Functions Core Tools 4.16.1, PSRule for Azure 1.47.0, Node.js 26.13.0, and TypeScript 7.1.2 on 2026-12-21.
 
 ---
 

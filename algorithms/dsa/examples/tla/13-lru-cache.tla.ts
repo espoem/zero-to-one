@@ -1,8 +1,8 @@
 // Bounds: capacity 2, keys in {"a", "b", "c"}, values in {1, 2}, operations put and get, at most 4 operations.
 // Unmodeled: capacities above 2, TTL expiry, concurrent access. get() reorders the list, so the comparison with the
 // recency-ordered model runs inside each action and the invariant reads only the divergence flag and size.
-// Implementation: algorithms/dsa/examples/lib/13-probabilistic-and-caches.ts (LRUCache).
-import { LRUCache } from '../lib/13-probabilistic-and-caches.ts';
+// Implementation: algorithms/dsa/examples/lib/probabilistic-and-caches.ts (LRUCache).
+import { LRUCache } from '../lib/probabilistic-and-caches.ts';
 
 let cache = new LRUCache<string, number>(2);
 // most-recent first

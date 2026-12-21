@@ -1,6 +1,6 @@
 // Faithful copy of VariableScopeContext and resolveVariablePrecedence from
 // technologies/gitlab-ci/examples/ts/lib/gitlab-ci-model.ts with one seeded bug:
-// manual variables outrank policy variables.
+// the Policy variables entry is assigned precedence level 5 instead of level 1.
 export interface VariableScopeContext {
   policyVariables?: Record<string, string>; // 1
   manualVariables?: Record<string, string>; // 2

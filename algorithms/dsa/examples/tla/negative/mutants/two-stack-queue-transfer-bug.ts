@@ -1,5 +1,5 @@
 // Seeded bug for the TLA-ts invariant check: the transfer drains the inbox from the bottom, so the outbox is not reversed and dequeue returns the newest item.
-// Copied from ../../../lib/02b-queues-and-min-stack.ts; only the marked defect differs.
+// Copied from ../../../lib/queues-and-min-stack.ts; only the marked defect differs.
 export class TwoStackQueue<T> {
   private inbox: T[] = [];
   private outbox: T[] = [];

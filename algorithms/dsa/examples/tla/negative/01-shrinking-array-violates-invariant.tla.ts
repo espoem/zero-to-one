@@ -1,7 +1,7 @@
 // Seeded-bug spec: pop triggers a shrink copy but forgets to halve capacity, violating shrinkPolicyMaintainsInvariant (exit 12).
 // Bounds: initial capacity 1, shrinkAt 0.25, push/pop operations only (no pop below size 0), at most 6 operations (capacities 1 -> 2 -> 4 and back).
 // Unmodeled: reads, value payloads, long random operation sequences beyond 6 steps, and amortized copy proofs for unbounded sequences (covered by the node:test property suite).
-// Implementation: algorithms/dsa/examples/lib/01c-shrinking-array.ts (ShrinkingArray; re-exported by 01b-recurrences-and-amortization.ts).
+// Implementation: algorithms/dsa/examples/lib/shrinking-array.ts (ShrinkingArray; re-exported by recurrences-and-amortization.ts).
 import { ShrinkingArrayBug as ShrinkingArray } from './mutants/01-shrinking-array-bug.ts';
 
 let array = new ShrinkingArray(0.25);

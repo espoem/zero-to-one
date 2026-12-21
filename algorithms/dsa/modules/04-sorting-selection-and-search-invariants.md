@@ -34,7 +34,7 @@ flowchart TD
 
 Elementary $\Theta(n^2)$ sorts are the baseline against which adaptive and divide-and-conquer sorts are measured. They also expose two different kinds of loop invariant: an **exchange invariant** for bubble sort and an **extreme-element prefix invariant** for selection sort.
 
-<!-- algorithm: BUBBLE_SORT lib=../examples/lib/04-sorting-and-selection.ts#bubbleSortWithStats -->
+<!-- algorithm: BUBBLE_SORT lib=../examples/lib/sorting-and-selection.ts#bubbleSortWithStats -->
 
 ```text
 BUBBLE_SORT(A, n)
@@ -54,11 +54,11 @@ BUBBLE_SORT(A, n)
 
 **Optimizations:** The `swapped` flag exits immediately after one clean pass ($n - 1$ comparisons instead of $n(n-1)/2$), and tightening the inner limit to `n - i` skips the already-finalized suffix; it still performs one swap per inversion, making it unsuitable for large unsorted inputs.
 
-**Implementation:** [`04-sorting-and-selection.ts`](../examples/lib/04-sorting-and-selection.ts) (`bubbleSortWithStats`).
+**Implementation:** [`sorting-and-selection.ts`](../examples/lib/sorting-and-selection.ts) (`bubbleSortWithStats`). Python: [`bubble_sort_with_stats`](../examples/python/lib/sorting_and_selection.py); Scala: [`bubbleSortWithStats`](../examples/scala/lib/SortingAndSelection.scala).
 
 **Bubble sort invariant:** immediately before the inner loop for pass $i$, the suffix $A[n-i+2 \ldots n]$ contains the $i-1$ largest elements in sorted order, and every element in $A[1 \ldots n-i+1]$ is $\le$ the first element of that suffix. After the inner loop, the maximum of the remaining prefix has moved to $A[n-i+1]$, extending the sorted suffix by one. Adjacent exchanges only swap strictly out-of-order pairs, so equal keys preserve their relative order (**stable**). If a full pass performs zero swaps, the prefix is already sorted and early exit yields $\Theta(n)$ best-case comparisons; worst-case comparisons are $\Theta(n^2)$ and swaps equal the number of inversions.
 
-<!-- algorithm: SELECTION_SORT lib=../examples/lib/04-sorting-and-selection.ts#selectionSortWithStats -->
+<!-- algorithm: SELECTION_SORT lib=../examples/lib/sorting-and-selection.ts#selectionSortWithStats -->
 
 ```text
 SELECTION_SORT(A, n)
@@ -77,7 +77,7 @@ SELECTION_SORT(A, n)
 
 **Optimizations:** Guarding `if min != i` avoids self-swaps (0 writes on sorted inputs, minimizing write-wear on flash-like media), at the trade-off of remaining non-adaptive ($\Theta(n^2)$ comparisons even when sorted) and unstable in place.
 
-**Implementation:** [`04-sorting-and-selection.ts`](../examples/lib/04-sorting-and-selection.ts) (`selectionSortWithStats`).
+**Implementation:** [`sorting-and-selection.ts`](../examples/lib/sorting-and-selection.ts) (`selectionSortWithStats`). Python: [`selection_sort_with_stats`](../examples/python/lib/sorting_and_selection.py); Scala: [`selectionSortWithStats`](../examples/scala/lib/SortingAndSelection.scala).
 
 **Selection sort invariant:** at the start of iteration $i$, the prefix $A[1 \ldots i-1]$ is sorted and contains the $i-1$ smallest elements of the original input in final position. The inner loop finds the minimum of $A[i \ldots n]$; exchanging it into $A[i]$ extends the sorted prefix by one and never changes the sorted prefix. Selection sort performs exactly $\frac{n(n-1)}{2}$ comparisons regardless of input order and at most $n-1$ exchanges, so it is attractive when writes are costly, but it is **not stable** in the standard in-place form: swapping the minimum across intervening equal keys changes their relative order.
 
@@ -90,7 +90,7 @@ Counterexample for stability: keys `A = [(2, a), (2, b), (1, c)]`. Iteration 1 f
 | Insertion sort | $\Theta(n)$ | $\Theta(n^2)$ | Number of shifts (equal to inversion count) | Yes | Module 01 |
 | Quicksort (3-way, randomized) | $\Theta(n \log n)$ | $\Theta(n \log n)$ expected; $\Theta(n^2)$ worst case with positive probability | $O(n \log n)$ expected; $O(n^2)$ worst | No (in-place form is unstable) | Module 04 §2 |
 
-Executable proofs in [`examples/04-sorting-and-selection.test.ts`](../examples/04-sorting-and-selection.test.ts) check sortedness against the native comparator, exact comparison and swap counts for bubble and selection sort over sorted/reversed inputs of sizes `2`, `5`, and `17`, deterministic edge cases (`[]`, one element, all-equal, duplicates), bubble swaps equal to the inversion count, selection swap bounds and exact sorted/reversed counts, the selection-sort stability counterexample, and property-based stability for bubble sort.
+Executable proofs in [`examples/sorting-and-selection.test.ts`](../examples/sorting-and-selection.test.ts) check sortedness against the native comparator, exact comparison and swap counts for bubble and selection sort over sorted/reversed inputs of sizes `2`, `5`, and `17`, deterministic edge cases (`[]`, one element, all-equal, duplicates), bubble swaps equal to the inversion count, selection swap bounds and exact sorted/reversed counts, the selection-sort stability counterexample, and property-based stability for bubble sort.
 
 ---
 
@@ -131,7 +131,7 @@ Standard in modern C++ `std::sort` (complemented by Dijkstra's 3-way Dutch Natio
 
 1. Begins with Quicksort (median-of-3 pivot); when 3-way partitioning is used, swapping $A[i] > p$ with $A[gt]$ decrements `gt` without advancing `i` because the swapped-in element is unseen, leaving the `== pivot` band permanently out of recursion and achieving the $O(n H)$ entropy-optimal bound.
 
-<!-- algorithm: QUICKSORT_3WAY lib=../examples/lib/04-sorting-and-selection.ts#quickSort3Way -->
+<!-- algorithm: QUICKSORT_3WAY lib=../examples/lib/sorting-and-selection.ts#quickSort3Way -->
 
 ```text
 QUICKSORT_3WAY(A, lo, hi)
@@ -153,7 +153,7 @@ QUICKSORT_3WAY(A, lo, hi)
 
 **Optimizations:** Excluding `[lt, gt]` eliminates duplicate-key recursion altogether, and randomizing the pivot or switching to Heapsort past $2\lfloor\log_2 n\rfloor$ depth (Introsort) prevents $O(n^2)$ killer inputs, trading slightly higher constant factors on distinct-key inputs for linear duplicate handling.
 
-**Implementation:** [`04-sorting-and-selection.ts`](../examples/lib/04-sorting-and-selection.ts) (`quickSort3Way`). 2. Monitors recursion depth: if depth exceeds $2 \lfloor \log_2 n \rfloor$, it switches to **Heapsort**, guaranteeing $O(n \log n)$ worst-case time even on adversarial median-of-3 killer inputs. 3. For small partitions ($n \le 16$), it switches to **Insertion Sort** to maximize L1 CPU cache locality.
+**Implementation:** [`sorting-and-selection.ts`](../examples/lib/sorting-and-selection.ts) (`quickSort3Way`). Python: [`quick_sort_3_way`](../examples/python/lib/sorting_and_selection.py); Scala: [`quickSort3Way`](../examples/scala/lib/SortingAndSelection.scala). 2. Monitors recursion depth: if depth exceeds $2 \lfloor \log_2 n \rfloor$, it switches to **Heapsort**, guaranteeing $O(n \log n)$ worst-case time even on adversarial median-of-3 killer inputs. 3. For small partitions ($n \le 16$), it switches to **Insertion Sort** to maximize L1 CPU cache locality.
 
 ![Dijkstra 3-Way Dutch National Flag partitioning and Introsort hybrid guardrail animated diagram](../assets/04-b-quicksort-3way-dnf-and-introsort-animated.svg)
 
@@ -274,8 +274,8 @@ _Animated comparison of Hoare Quickselect single-branch discard, BFPRT Median-of
 
 ## Expert and Niche Boundary Cases
 
-- **Selection-sort stability reversal on equal keys — Trigger:** Applying standard in-place selection sort to tagged records whose equal keys span an intervening smaller minimum, such as `[(2, a), (2, b), (1, c)]`. **Observable signal:** Output order becomes `[(1, c), (2, b), (2, a)]`, reversing equal-key tags `a` and `b`. **Blast radius:** Silent ordering regressions in multi-key sort pipelines and pagination cursors. **Decision/containment rule:** Never assume in-place selection sort is stable; use bubble/insertion/TimSort or compare a tie-breaker key when stability is required. Proof: [`../examples/04-sorting-and-selection.test.ts`](../examples/04-sorting-and-selection.test.ts) › `"selection sort is unstable in-place: equal key 2 changes relative order"` — asserts `['1:c', '2:b', '2:a']` on `[(2,'a'), (2,'b'), (1,'c')]`.
-- **Bubble-sort swap count equals exact inversion count — Trigger:** Using swap counts as a disorder metric or assuming bubble sort makes strictly fewer swaps than insertion shifts. **Observable signal:** On every tested permutation, bubble sort swaps match `inversionCount(keys)` exactly (`n(n-1)/2` on strictly reversed input, `0` on all-equal input). **Blast radius:** Underestimating swap-amplified write traffic on flash or transactional stores when choosing adjacent-exchange sorts over selection sort (`<= n - 1` exchanges). **Decision/containment rule:** Prefer selection sort only when write cost dwarfs comparison cost and instability is acceptable; otherwise use TimSort/insertion sort. Proof: [`../examples/04-sorting-and-selection.test.ts`](../examples/04-sorting-and-selection.test.ts) › `"property: bubble swaps equal the inversion count and selection swaps stay bounded"` — asserts `bubble.stats.swaps === inversionCount(keys)` and `selection.stats.swaps <= Math.max(0, keys.length - 1)` across 150 random arrays.
+- **Selection-sort stability reversal on equal keys — Trigger:** Applying standard in-place selection sort to tagged records whose equal keys span an intervening smaller minimum, such as `[(2, a), (2, b), (1, c)]`. **Observable signal:** Output order becomes `[(1, c), (2, b), (2, a)]`, reversing equal-key tags `a` and `b`. **Blast radius:** Silent ordering regressions in multi-key sort pipelines and pagination cursors. **Decision/containment rule:** Never assume in-place selection sort is stable; use bubble/insertion/TimSort or compare a tie-breaker key when stability is required. Proof: [`../examples/sorting-and-selection.test.ts`](../examples/sorting-and-selection.test.ts) › `"selection sort is unstable in-place: equal key 2 changes relative order"` — asserts `['1:c', '2:b', '2:a']` on `[(2,'a'), (2,'b'), (1,'c')]`.
+- **Bubble-sort swap count equals exact inversion count — Trigger:** Using swap counts as a disorder metric or assuming bubble sort makes strictly fewer swaps than insertion shifts. **Observable signal:** On every tested permutation, bubble sort swaps match `inversionCount(keys)` exactly (`n(n-1)/2` on strictly reversed input, `0` on all-equal input). **Blast radius:** Underestimating swap-amplified write traffic on flash or transactional stores when choosing adjacent-exchange sorts over selection sort (`<= n - 1` exchanges). **Decision/containment rule:** Prefer selection sort only when write cost dwarfs comparison cost and instability is acceptable; otherwise use TimSort/insertion sort. Proof: [`../examples/sorting-and-selection.test.ts`](../examples/sorting-and-selection.test.ts) › `"property: bubble swaps equal the inversion count and selection swaps stay bounded"` — asserts `bubble.stats.swaps === inversionCount(keys)` and `selection.stats.swaps <= Math.max(0, keys.length - 1)` across 150 random arrays.
 - **Groups-of-3 Median-of-Medians losing $O(n)$ worst-case bound — Trigger:** Shrinking BFPRT group size from 5 to 3 in an attempt to simplify median computation. **Observable signal:** Recurrence becomes $T(n) = T(n/3) + T(2n/3) + O(n)$ where $1/3 + 2/3 = 1$, pushing runtime from linear $O(n)$ to $\Theta(n \log n)$ via Akra-Bazzi. **Blast radius:** Worst-case latency regression on deterministic selection callers expecting strict linear guarantees. **Decision/containment rule:** Keep group size at least 5 (`1/5 + 7/10 = 9/10 < 1`) for deterministic worst-case $O(n)$, or accept randomized Quickselect when expected $O(n)$ suffices. Proof: non-executable — BFPRT is proven analytically via Akra-Bazzi and is not implemented separately from Quickselect in the test suite; see [§4](#deterministic-on-worst-case-median-of-medians-bfprt).
 
 ## Continuity

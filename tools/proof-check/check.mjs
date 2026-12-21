@@ -311,6 +311,8 @@ function callbackSkipsTest(args) {
   const skipAliases = new Set();
   const arrayContainers = new Set();
   const objectContainers = new Set();
+  const skipFunctions = new Set();
+  const localHelpers = new Map();
   const bindSkipLocals = (pattern) => {
     if (pattern?.type !== 'ObjectPattern') return;
     for (const prop of pattern.properties ?? []) {
@@ -323,6 +325,18 @@ function callbackSkipsTest(args) {
   if (firstParam.type === 'Identifier') contextNames.add(firstParam.name);
   if (firstParam.type === 'ObjectPattern') bindSkipLocals(firstParam);
 
+  const rootIdentifierOf = (node) => {
+    let n = unwrapAst(node);
+    while (
+      n &&
+      (n.type === 'MemberExpression' ||
+        n.type === 'OptionalMemberExpression' ||
+        n.type === 'ChainExpression')
+    ) {
+      n = unwrapAst(n.object ?? n.expression);
+    }
+    return n?.type === 'Identifier' ? n.name : null;
+  };
   const exprIsContext = (node) => {
     const n = unwrapAst(node);
     return n?.type === 'Identifier' && contextNames.has(n.name);
@@ -336,17 +350,17 @@ function callbackSkipsTest(args) {
       if (n.object?.type === 'Identifier' && contextNames.has(n.object.name)) {
         return isDisablingModifier(prop);
       }
-      if (n.object?.type === 'Identifier' && arrayContainers.has(n.object.name)) return true;
-      if (n.object?.type === 'Identifier' && objectContainers.has(n.object.name)) return true;
+      const root = rootIdentifierOf(n);
+      if (root && (arrayContainers.has(root) || objectContainers.has(root))) return true;
       const obj = unwrapAst(n.object);
       if (obj?.type === 'ArrayExpression') {
-        return (obj.elements ?? []).some((element) => exprIsSkip(element));
+        return (obj.elements ?? []).some((element) => element && exprHasSkip(element));
       }
       if (obj?.type === 'ObjectExpression') {
         return (obj.properties ?? []).some(
           (propNode) =>
             propNode.type === 'Property' &&
-            exprIsSkip(propNode.value) &&
+            exprHasSkip(propNode.value) &&
             (prop === null || prop === undefined || astKeyName(propNode.key) === prop),
         );
       }
@@ -354,6 +368,7 @@ function callbackSkipsTest(args) {
     }
     if (n.type === 'CallExpression' || n.type === 'OptionalCallExpression') {
       const callee = unwrapAst(n.callee);
+      if (callee?.type === 'Identifier' && skipFunctions.has(callee.name)) return true;
       if (callee?.type === 'MemberExpression' && memberPropertyName(callee) === 'bind') {
         return exprIsSkip(callee.object);
       }
@@ -365,6 +380,66 @@ function callbackSkipsTest(args) {
     }
     return false;
   };
+  function exprHasSkip(node) {
+    const n = unwrapAst(node);
+    if (!n) return false;
+    if (n.type === 'Identifier') {
+      return skipAliases.has(n.name) || arrayContainers.has(n.name) || objectContainers.has(n.name);
+    }
+    if (n.type === 'ArrayExpression') {
+      return (n.elements ?? []).some((element) => element && exprHasSkip(element));
+    }
+    if (n.type === 'ObjectExpression') {
+      return (n.properties ?? []).some(
+        (prop) => prop.type === 'Property' && exprHasSkip(prop.value),
+      );
+    }
+    if (n.type === 'MemberExpression' || n.type === 'OptionalMemberExpression') {
+      return exprIsSkip(n);
+    }
+    if (n.type === 'CallExpression' || n.type === 'OptionalCallExpression') {
+      return exprIsSkip(n);
+    }
+    return false;
+  }
+  const bindPatternAsSkip = (pattern) => {
+    if (!pattern) return;
+    if (pattern.type === 'Identifier') {
+      skipAliases.add(pattern.name);
+    } else if (pattern.type === 'ArrayPattern') {
+      for (const element of pattern.elements ?? []) bindPatternAsSkip(element);
+    } else if (pattern.type === 'ObjectPattern') {
+      for (const prop of pattern.properties ?? []) {
+        if (prop.type === 'Property') bindPatternAsSkip(prop.value);
+        else if (prop.type === 'RestElement') bindPatternAsSkip(prop.argument);
+      }
+    } else if (pattern.type === 'RestElement') {
+      bindPatternAsSkip(pattern.argument);
+    } else if (pattern.type === 'AssignmentPattern') {
+      bindPatternAsSkip(pattern.left);
+    }
+  };
+  const skipReturningFunction = (node) => {
+    const fn = unwrapAst(node);
+    if (
+      !fn ||
+      (fn.type !== 'ArrowFunctionExpression' &&
+        fn.type !== 'FunctionExpression' &&
+        fn.type !== 'FunctionDeclaration')
+    ) {
+      return false;
+    }
+    const body = fn.body;
+    if (!body) return false;
+    if (body.type !== 'BlockStatement') return exprIsSkip(body);
+    let returnsSkip = false;
+    visitUpdates(body, (node) => {
+      if (node.type === 'ReturnStatement' && node.argument && exprIsSkip(node.argument)) {
+        returnsSkip = true;
+      }
+    });
+    return returnsSkip;
+  };
   const registerDeclarator = (decl) => {
     const init = unwrapAst(decl.init);
     if (!init) return;
@@ -375,18 +450,23 @@ function callbackSkipsTest(args) {
       } else if (exprIsContext(init)) {
         contextNames.add(name);
       } else if (init.type === 'ArrayExpression') {
-        if ((init.elements ?? []).some((element) => exprIsSkip(element))) {
-          arrayContainers.add(name);
-        }
+        if (exprHasSkip(init)) arrayContainers.add(name);
       } else if (init.type === 'ObjectExpression') {
-        if (
-          (init.properties ?? []).some((prop) => prop.type === 'Property' && exprIsSkip(prop.value))
-        ) {
-          objectContainers.add(name);
-        }
+        if (exprHasSkip(init)) objectContainers.add(name);
+      } else if (init.type === 'Identifier') {
+        if (arrayContainers.has(init.name)) arrayContainers.add(name);
+        else if (objectContainers.has(init.name)) objectContainers.add(name);
+        else if (contextNames.has(init.name)) contextNames.add(name);
       }
-    } else if (decl.id?.type === 'ObjectPattern' && exprIsContext(init)) {
-      bindSkipLocals(decl.id);
+      if (init.type === 'ArrowFunctionExpression' || init.type === 'FunctionExpression') {
+        localHelpers.set(name, init);
+        if (skipReturningFunction(init)) skipFunctions.add(name);
+      }
+    } else if (decl.id?.type === 'ObjectPattern') {
+      if (exprIsContext(init)) bindSkipLocals(decl.id);
+      else if (exprHasSkip(init)) bindPatternAsSkip(decl.id);
+    } else if (decl.id?.type === 'ArrayPattern') {
+      if (exprHasSkip(init)) bindPatternAsSkip(decl.id);
     }
   };
   const visitUpdates = (node, fn) => {
@@ -409,7 +489,12 @@ function callbackSkipsTest(args) {
   // Propagate aliases, destructuring, containers, and assignments to a fixed point.
   for (let round = 0; round < 20; round += 1) {
     const before =
-      contextNames.size + skipAliases.size + arrayContainers.size + objectContainers.size;
+      contextNames.size +
+      skipAliases.size +
+      arrayContainers.size +
+      objectContainers.size +
+      skipFunctions.size +
+      localHelpers.size;
     visitUpdates(callback.body, (node) => {
       if (node.type === 'VariableDeclarator') {
         registerDeclarator(node);
@@ -418,10 +503,18 @@ function callbackSkipsTest(args) {
         (node.operator === '=' || node.operator === '??=')
       ) {
         registerDeclarator({ id: node.left, init: node.right });
+      } else if (node.type === 'FunctionDeclaration' && node.id) {
+        localHelpers.set(node.id.name, node);
+        if (skipReturningFunction(node)) skipFunctions.add(node.id.name);
       }
     });
     const after =
-      contextNames.size + skipAliases.size + arrayContainers.size + objectContainers.size;
+      contextNames.size +
+      skipAliases.size +
+      arrayContainers.size +
+      objectContainers.size +
+      skipFunctions.size +
+      localHelpers.size;
     if (after === before) break;
   }
   const isSkipCall = (node) => {
@@ -434,6 +527,26 @@ function callbackSkipsTest(args) {
       const prop = memberPropertyName(callee);
       if (prop === 'call' || prop === 'apply') {
         return exprIsSkip(callee.object);
+      }
+    }
+    if (callee.type === 'Identifier') {
+      const helper = localHelpers.get(callee.name);
+      if (helper) {
+        const params = (helper.params ?? []).map((p) => (p?.type === 'Identifier' ? p.name : null));
+        let passesSkip = false;
+        visitUpdates(helper.body, (inner) => {
+          if (passesSkip) return;
+          if (inner.type !== 'CallExpression' && inner.type !== 'OptionalCallExpression') {
+            return;
+          }
+          const innerCallee = unwrapAst(inner.callee);
+          if (innerCallee?.type !== 'Identifier') return;
+          const idx = params.indexOf(innerCallee.name);
+          if (idx === -1) return;
+          const arg = node.arguments?.[idx];
+          if (arg && (exprIsSkip(arg) || exprHasSkip(arg))) passesSkip = true;
+        });
+        if (passesSkip) return true;
       }
     }
     return false;

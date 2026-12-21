@@ -62,7 +62,20 @@ for (const root of roots) {
       }
       if (inCode) continue;
 
-      if (stripped.startsWith('|') && stripped.endsWith('|')) {
+      if (stripped.startsWith('|')) {
+        if (!stripped.endsWith('|')) {
+          const next = (lines[i + 1] ?? '').trim();
+          const startsHeaderTable = !inTable && /^\|(?:\s*:?-{3,}:?\s*\|)+$/.test(next);
+          if (inTable || startsHeaderTable) {
+            failedRows++;
+            console.error(
+              `FAIL ${relative(process.cwd(), file)}:${lineNum} [unterminated table row]: row starts with '|' but is missing the closing '|'\n  ${stripped}`,
+            );
+          } else {
+            inTable = false;
+          }
+          continue;
+        }
         // Strip escaped pipes before counting column delimiters
         const clean = stripped.replaceAll('\\|', 'ESCAPED_PIPE');
         const cells = clean.split('|').slice(1, -1);

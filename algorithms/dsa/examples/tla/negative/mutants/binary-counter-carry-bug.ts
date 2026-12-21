@@ -1,5 +1,5 @@
 // Seeded bug for the TLA-ts invariant check: increment never clears the carried low-order 1 bits, so the encoded value drifts from the logical count.
-// Copied from ../../../lib/01b-binary-counter.ts; only the marked defect differs.
+// Copied from ../../../lib/binary-counter.ts; only the marked defect differs.
 export class BinaryCounter {
   bits: number[];
   constructor(width: number) {

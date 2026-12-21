@@ -1,7 +1,7 @@
 // Seeded-bug spec: tryAcquire grants a permit when none is available, driving the count negative, so permitsConserved must be violated (exit 12).
 // Bounds: pool of 2 permits, holders counted 0..2, operations tryAcquire and paired release, at most 4 operations.
 // Unmodeled: blocking waits, FIFO fairness, unpaired over-release (rejected by a throw and covered by the node:test suite).
-// Implementation: algorithms/dsa/examples/lib/14-concurrency-and-interview.ts (CountingSemaphore).
+// Implementation: algorithms/dsa/examples/lib/concurrency-and-interview.ts (CountingSemaphore).
 import { CountingSemaphore } from './mutants/semaphore-acquire-bug.ts';
 
 let sem = new CountingSemaphore(2);

@@ -1,7 +1,7 @@
 // Seeded-bug spec: push records the pushed value instead of the running minimum, so minMatchesModel must be violated (exit 12).
 // Bounds: pushed values in {-1, 0, 1}, operations push and pop, at most 4 operations, stack depth <= 4.
 // Unmodeled: values outside {-1, 0, 1}; pop on an empty stack is exercised and must keep min() undefined.
-// Implementation: algorithms/dsa/examples/lib/02b-queues-and-min-stack.ts (MinStack).
+// Implementation: algorithms/dsa/examples/lib/queues-and-min-stack.ts (MinStack).
 import { MinStack } from './mutants/min-stack-shadow-bug.ts';
 
 let stack = new MinStack();

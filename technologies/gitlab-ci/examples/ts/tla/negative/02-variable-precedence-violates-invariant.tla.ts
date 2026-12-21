@@ -1,4 +1,4 @@
-// Seeded-bug spec: manual variables outrank policy variables, so precedenceOrder must fail (exit 12).
+// Seeded-bug spec: Policy variables are mislabeled at precedence level 5 instead of level 1, so precedenceOrder must fail (exit 12).
 // Bounds: variable name VAR (and the four non-overridable predefined names), all 15 precedence scopes present or absent, at most 2 scopes set at once, one literal value per scope.
 // Unmodeled: multiple variables in one context, environment/group scope matching at runtime, masked/protected variable rules, project/group/inheritance YAML resolution, and contention between simultaneous pipelines.
 // Implementation: technologies/gitlab-ci/examples/ts/lib/gitlab-ci-model.ts (resolveVariablePrecedence).

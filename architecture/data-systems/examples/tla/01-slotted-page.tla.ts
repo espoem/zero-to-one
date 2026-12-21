@@ -1,6 +1,6 @@
 // Bounds: 3 fixed tuple payloads (lengths 1, 2, 3), at most 4 operations (insert, delete, compact). Unmodeled: 8KB byte-level payload equality across arbitrary byte arrays, page checksums, and concurrent page latches.
-// Implementation: architecture/data-systems/examples/lib/01-slotted-page.ts (SlottedPage).
-import { SlottedPage } from '../lib/01-slotted-page.ts';
+// Implementation: architecture/data-systems/examples/lib/slotted-page.ts (SlottedPage).
+import { SlottedPage } from '../lib/slotted-page.ts';
 
 let page = new SlottedPage();
 let insertedSlots = 0;

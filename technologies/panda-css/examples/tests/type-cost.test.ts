@@ -33,7 +33,7 @@ function measure(mode: 'all' | 'minimal') {
 test("jsxStyleProps: 'minimal' type-checks with fewer types and instantiations than 'all'", () => {
   const all = measure('all');
   const minimal = measure('minimal');
-  // 2026-10-29, TS 7.1.2: all = 4967 types / 8587 instantiations; minimal = 4172 / 5073.
+  // 2026-12-21, TS 7.1.2: all = 4894 types / 8499 instantiations; minimal = 4099 / 5075.
   assert.ok(minimal.types < all.types, JSON.stringify({ all, minimal }));
   assert.ok(minimal.instantiations < all.instantiations * 0.8, JSON.stringify({ all, minimal }));
 });

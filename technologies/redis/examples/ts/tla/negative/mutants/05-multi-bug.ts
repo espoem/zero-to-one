@@ -15,13 +15,15 @@ const ARITY: Record<string, number> = {
   PEXPIRE: 3,
   PTTL: 2,
 };
+const WRITES = new Set(['SET', 'DEL', 'INCR', 'INCRBY', 'DECRBY', 'HSET', 'PEXPIRE']);
 
 export class VersionedRedis extends MiniRedis {
+  /** Per-key modification counter, the model of "the key was touched" used by WATCH. */
   readonly version = new Map<string, number>();
   override exec(argv: string[]): Reply {
     const r = super.exec(argv);
     const cmd = argv[0]!.toUpperCase();
-    if (new Set(['SET', 'DEL', 'INCR', 'INCRBY', 'DECRBY', 'HSET', 'PEXPIRE']).has(cmd)) {
+    if (WRITES.has(cmd)) {
       const keys = cmd === 'DEL' ? argv.slice(1) : [argv[1]!];
       for (const k of keys) this.version.set(k, (this.version.get(k) ?? 0) + 1);
     }

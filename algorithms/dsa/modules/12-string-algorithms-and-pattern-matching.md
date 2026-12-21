@@ -75,7 +75,7 @@ During matching, if mismatch occurs after matching $j$ characters, the text poin
 - Since $j$ cannot decrement more times than it increments and $j \ge 0$, the total number of decrements is bounded by $n$.
 - Total time is strictly $O(n + m)$ with $O(m)$ auxiliary space.
 
-<!-- algorithm: KMP_SEARCH lib=../examples/lib/12-string-pattern-matching.ts#kmpSearch -->
+<!-- algorithm: KMP_SEARCH lib=../examples/lib/string-pattern-matching.ts#kmpSearch -->
 
 ```text
 KMP_SEARCH(T, P)
@@ -101,7 +101,7 @@ KMP_SEARCH(T, P)
 
 **Optimizations:** Resetting `j = lps[j - 1]` on full match finds overlapping occurrences without decrementing `i`; storing the strict mismatch-avoiding fallback (`next[j]`) skips chained redundant comparisons on repeating prefixes like `"AAAA"`, trading one extra preprocessing branch for fewer text comparisons.
 
-**Implementation:** [`12-string-pattern-matching.ts`](../examples/lib/12-string-pattern-matching.ts) (`kmpSearch`).
+**Implementation:** [`string-pattern-matching.ts`](../examples/lib/string-pattern-matching.ts) (`kmpSearch`). Python: [`kmp_search`](../examples/python/lib/string_pattern_matching.py); Scala: [`kmpSearch`](../examples/scala/lib/StringPatternMatching.scala).
 
 ![KMP Failure Table and Zero-Backtrack Scan](../assets/12-kmp-failure-table-animated.svg)
 
@@ -134,7 +134,7 @@ The algorithm maintains a **$Z$-box** $[L, R]$, which is the interval with maxim
 
 Both $L$ and $R$ move strictly to the right, guaranteeing $O(N)$ running time.
 
-<!-- algorithm: Z_SEARCH lib=../examples/lib/12-string-pattern-matching.ts#zSearch -->
+<!-- algorithm: Z_SEARCH lib=../examples/lib/string-pattern-matching.ts#zSearch -->
 
 ```text
 Z_SEARCH(T, P)
@@ -155,7 +155,7 @@ Z_SEARCH(T, P)
 
 **Optimizations:** Reusing `min(R - i + 1, Z[i - L])` caps character comparisons inside known Z-boxes to $O(1)$, and terminating extension early once `Z[i] == length(P)` prevents scanning past the pattern length; unlike KMP, Z-search requires a sentinel character guaranteed absent from both `P` and `T` (and allocates $O(n + m)$ space unless streaming).
 
-**Implementation:** [`12-string-pattern-matching.ts`](../examples/lib/12-string-pattern-matching.ts) (`zSearch`).
+**Implementation:** [`string-pattern-matching.ts`](../examples/lib/string-pattern-matching.ts) (`zSearch`). Python: [`z_search`](../examples/python/lib/string_pattern_matching.py); Scala: [`zSearch`](../examples/scala/lib/StringPatternMatching.scala).
 
 ![Z-Algorithm Active Z-Box Window](../assets/12-z-algorithm-zbox-animated.svg)
 
@@ -244,7 +244,7 @@ To eliminate the distinction between odd-length (`"aba"`) and even-length (`"abb
 
 The inner `while` loop only increments characters that extend beyond the current right boundary $R$. Whenever a character is successfully matched, $R$ increases by at least 1. Since $R \le 2n + 2$, the total number of character comparisons is at most $2n + 2 = O(n)$.
 
-<!-- algorithm: MANACHER_PALINDROME lib=../examples/lib/12-string-pattern-matching.ts#longestPalindromeManacher -->
+<!-- algorithm: MANACHER_PALINDROME lib=../examples/lib/string-pattern-matching.ts#longestPalindromeManacher -->
 
 ```text
 MANACHER_PALINDROME(s)
@@ -267,7 +267,7 @@ MANACHER_PALINDROME(s)
 
 **Optimizations:** Distinct sentinels `^` and `$` eliminate inner-loop bounds checks while `#` padding merges odd and even centers into one loop; operating on an implicit index map avoids allocating `t` if memory is tight at the cost of extra parity branches.
 
-**Implementation:** [`12-string-pattern-matching.ts`](../examples/lib/12-string-pattern-matching.ts) (`longestPalindromeManacher`).
+**Implementation:** [`string-pattern-matching.ts`](../examples/lib/string-pattern-matching.ts) (`longestPalindromeManacher`). Python: [`longest_palindrome_manacher`](../examples/python/lib/string_pattern_matching.py); Scala: [`longestPalindromeManacher`](../examples/scala/lib/StringPatternMatching.scala).
 
 ![Suffix Array Kasai LCP and Manacher Palindrome Mirror](../assets/12-suffix-array-kasai-manacher-animated.svg)
 
@@ -291,8 +291,8 @@ _Side-by-side linear string indexing animations: Suffix Array $SA = [6, 5, 3, 1,
 
 ## Expert and Niche Boundary Cases
 
-- **Overlapping pattern matches in repetitive text — Trigger:** Searching `"AAAA"` inside `"AAAAABAAABA"` with KMP and resetting `j = 0` instead of `j = lps[j - 1]` after finding index `0`. **Observable signal:** Resetting `j = 0` skips the overlapping occurrence at index `1`, returning `[0]` instead of `[0, 1]`. **Blast radius:** Missed overlapping signatures in log scanners, bioinformatics motifs, and lexical tokenizers. **Decision/containment rule:** Always fall back to `j = lps[j - 1]` on full match so the longest proper border stays aligned. Proof: [`../examples/12-string-pattern-matching.test.ts`](../examples/12-string-pattern-matching.test.ts) › `"Module 12: String Algorithms and Pattern Matching"` — asserts `kmpSearch('AAAAABAAABA', 'AAAA')` returns `[0, 1]` and matches `String.prototype.indexOf` across 100 random strings.
-- **Kasai LCP adjacent-suffix indexing and boundary slot — Trigger:** Indexing `lcp[i]` between sorted suffix `sa[i]` and `sa[i - 1]` on `"banana"` (`sa = [5, 3, 1, 0, 4, 2]`) and forgetting to clamp `h = Math.max(0, h - 1)` when advancing in text order. **Observable signal:** Negative `h` causes out-of-bounds prefix checks or incorrect values instead of `[0, 1, 3, 0, 0, 2]` (`'a'/'ana' -> 1`, `'ana'/'anana' -> 3`, `'na'/'nana' -> 2`). **Blast radius:** Wrong distinct-substring counts or repeated-substring queries over large corpora. **Decision/containment rule:** Process suffixes in original text order, decrement `h` only if `h > 0`, and treat `lcp[0]` as undefined/sentinel `0`. Proof: [`../examples/12-string-pattern-matching.test.ts`](../examples/12-string-pattern-matching.test.ts) › `"Module 12: String Algorithms and Pattern Matching"` — asserts `lcp[1] === 1`, `lcp[2] === 3`, `lcp[3] === 0`, `lcp[4] === 0`, and `lcp[5] === 2` on `'banana'`.
+- **Overlapping pattern matches in repetitive text — Trigger:** Searching `"AAAA"` inside `"AAAAABAAABA"` with KMP and resetting `j = 0` instead of `j = lps[j - 1]` after finding index `0`. **Observable signal:** Resetting `j = 0` skips the overlapping occurrence at index `1`, returning `[0]` instead of `[0, 1]`. **Blast radius:** Missed overlapping signatures in log scanners, bioinformatics motifs, and lexical tokenizers. **Decision/containment rule:** Always fall back to `j = lps[j - 1]` on full match so the longest proper border stays aligned. Proof: [`../examples/string-pattern-matching.test.ts`](../examples/string-pattern-matching.test.ts) › `"Module 12: String Algorithms and Pattern Matching"` — asserts `kmpSearch('AAAAABAAABA', 'AAAA')` returns `[0, 1]` and matches `String.prototype.indexOf` across 100 random strings.
+- **Kasai LCP adjacent-suffix indexing and boundary slot — Trigger:** Indexing `lcp[i]` between sorted suffix `sa[i]` and `sa[i - 1]` on `"banana"` (`sa = [5, 3, 1, 0, 4, 2]`) and forgetting to clamp `h = Math.max(0, h - 1)` when advancing in text order. **Observable signal:** Negative `h` causes out-of-bounds prefix checks or incorrect values instead of `[0, 1, 3, 0, 0, 2]` (`'a'/'ana' -> 1`, `'ana'/'anana' -> 3`, `'na'/'nana' -> 2`). **Blast radius:** Wrong distinct-substring counts or repeated-substring queries over large corpora. **Decision/containment rule:** Process suffixes in original text order, decrement `h` only if `h > 0`, and treat `lcp[0]` as undefined/sentinel `0`. Proof: [`../examples/string-pattern-matching.test.ts`](../examples/string-pattern-matching.test.ts) › `"Module 12: String Algorithms and Pattern Matching"` — asserts `lcp[1] === 1`, `lcp[2] === 3`, `lcp[3] === 0`, `lcp[4] === 0`, and `lcp[5] === 2` on `'banana'`.
 - **Aho-Corasick quadratic output reporting on nested dictionary words — Trigger:** Walking `fail` pointers to emit every matching pattern at every text position when a dictionary contains nested suffixes like `{"a", "aa", "aaa", ..., "a^k"}`. **Observable signal:** Per-character emission walks $O(k)$ failure links even on positions with few hits unless compressed via dictionary/output links (`dict[u]`), degrading scan latency toward $O(n \cdot k)$. **Blast radius:** Event-loop stalls during WAF, DLP, or keyword-filter scanning with attacker-influenced pattern sets. **Decision/containment rule:** Precompute shortcut dictionary links pointing strictly to the nearest suffix node with `isEnd === true` so each step only visits actual matches ($O(n + \sum |P_i| + \text{matches})$). Proof: non-executable — Aho-Corasick is taught in §4 without a runtime implementation in the test suite; see [§4](#4-multi-pattern-matching-the-aho-corasick-automaton).
 
 ## Continuity

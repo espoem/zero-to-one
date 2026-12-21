@@ -1,6 +1,6 @@
 // Bounds: fencing tokens in {1, 2, 3}; write payloads 'v1' | 'v2' | 'v3'; at most 4 writes.
 // Unmodeled: lock-service token issuance internals, storage persistence across crashes, and multi-key writes.
-import { FencedStorage } from '../lib/03-clocks-and-fencing.ts';
+import { FencedStorage } from '../lib/clocks-and-fencing.ts';
 
 let storage = new FencedStorage();
 let maxAcceptedToken = 0;

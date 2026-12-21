@@ -102,7 +102,7 @@ See [`examples/03-ai-security-guardrails.test.ts`](../examples/03-ai-security-gu
 
 ---
 
-## 3.. Illustrative Composite Case Study: Defeating Indirect Prompt Injection & Pickle Supply-Chain Risks
+## 3. Illustrative Composite Case Study: Defeating Indirect Prompt Injection & Pickle Supply-Chain Risks
 
 _All figures and incident details in this scenario are synthetic teaching values, not benchmark results from a published deployment._
 

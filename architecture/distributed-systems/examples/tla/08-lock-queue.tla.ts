@@ -1,7 +1,7 @@
 // Bounds: 3 sequential clients ('c1', 'c2', 'c3') enqueuing in order; predecessor watches registered
 // for 'c2'->'c1' and 'c3'->'c2'; releasing at most twice.
 // Unmodeled: client session expiry before release, network watch delivery delays, and re-entrancy.
-import { DistributedLockQueue } from '../lib/08-lock-queue.ts';
+import { DistributedLockQueue } from '../lib/lock-queue.ts';
 
 let lock = new DistributedLockQueue();
 let phase = 0;

@@ -2,7 +2,7 @@
 // Bounds: stream values in {-1, 0, 1}, at most 4 addNum calls.
 // Unmodeled: findMedian on an empty stream
 // (undefined behaviour in the implementation, so the invariant is checked only after the first insert).
-// Implementation: algorithms/dsa/examples/lib/06-trees-and-heaps.ts (MedianFinder, MinHeap).
+// Implementation: algorithms/dsa/examples/lib/trees-and-heaps.ts (MedianFinder, MinHeap).
 import { MedianFinder } from './mutants/median-finder-balance-bug.ts';
 
 let finder = new MedianFinder();

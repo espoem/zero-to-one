@@ -1,7 +1,7 @@
 // Seeded-bug spec: siftUp swaps when the child is larger, breaking heap order on insert, so rootIsMinimum must be violated (exit 12).
 // Bounds: keys in {-1, 0, 1}, operations push and pop, at most 4 operations, heap size <= 4 (two levels).
 // Unmodeled: custom comparators, fromArray bottom-up construction (covered by the node:test suite), heaps deeper than 3 levels.
-// Implementation: algorithms/dsa/examples/lib/06-trees-and-heaps.ts (MinHeap).
+// Implementation: algorithms/dsa/examples/lib/trees-and-heaps.ts (MinHeap).
 import { MinHeap } from './mutants/min-heap-sift-up-bug.ts';
 
 let heap = new MinHeap<number>();

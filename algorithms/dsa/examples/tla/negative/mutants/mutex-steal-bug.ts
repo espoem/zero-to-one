@@ -1,5 +1,5 @@
 // Seeded bug for the TLA-ts invariant check: tryAcquire lets a second thread take a held mutex.
-// Copied from ../../../lib/14-concurrency-and-interview.ts; only the marked defect differs.
+// Copied from ../../../lib/concurrency-and-interview.ts; only the marked defect differs.
 export class Mutex {
   private owner: string | null = null;
 

@@ -1,5 +1,5 @@
 // Seeded bug for the TLA-ts invariant check: siftUp swaps when the child is larger, breaking heap order on insert.
-// Copied from ../../../lib/06-trees-and-heaps.ts; only the marked defect differs.
+// Copied from ../../../lib/trees-and-heaps.ts; only the marked defect differs.
 export class MinHeap<T> {
   private data: T[] = [];
   private compare: (a: T, b: T) => number;

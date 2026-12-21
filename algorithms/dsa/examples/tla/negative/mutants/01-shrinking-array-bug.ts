@@ -1,5 +1,5 @@
 // Seeded-bug mutant of ShrinkingArray: shrink-on-pop copies elements but forgets to halve capacity.
-// Copied from examples/lib/01c-shrinking-array.ts; only the seeded line differs.
+// Copied from examples/lib/shrinking-array.ts; only the seeded line differs.
 export class ShrinkingArrayBug {
   cap = 1;
   size = 0;

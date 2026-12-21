@@ -3,7 +3,7 @@
 The Azure Well-Architected Framework and FinOps are the two disciplines that turn a working deployment into a defensible one. The framework is how you argue that an architecture is fit for purpose; FinOps is how you keep it that way after the third quarter. This module applies the five pillars to real AZ-305 design reviews, works through Azure's commitment models and the cost traps that survive them, synthesises the production patterns from Modules 01–09, and then does the version-currency work: every place where Azure practice changed materially, what the old shape was, what the new shape is, and what breaks when the two are mixed. Provider-neutral Well-Architected and FinOps theory is owned by [`architecture/cloud-foundations`](../../../architecture/cloud-foundations/README.md) and its service-mapping table lives in [`architecture/cloud-foundations/MAPPING.md`](../../../architecture/cloud-foundations/MAPPING.md); this module covers only the Azure realisation and the decisions that are specific to it.
 
 > [!NOTE]
-> **Verified against** Azure CLI 2.93.0, Bicep 0.49.2, Terraform `hashicorp/azurerm` 5.14.0, Azurite 3.38.0, Node.js 26.13.0, and TypeScript 7.0.2 on 2026-11-20. Retirement dates, discount ceilings, and per-GB network fees are quoted from the Microsoft Learn pages cited inline; discount percentages and unit prices change and must be re-verified against the Azure pricing pages before being used in a business case.
+> **Verified against** Azure CLI 2.93.0, Bicep 0.49.2, Terraform `hashicorp/azurerm` 5.14.0, Azurite 3.38.0, Node.js 26.13.0, and TypeScript 7.1.2 on 2026-12-21. Retirement dates, discount ceilings, and per-GB network fees are quoted from the Microsoft Learn pages cited inline; discount percentages and unit prices change and must be re-verified against the Azure pricing pages before being used in a business case.
 
 ---
 
@@ -294,6 +294,7 @@ The milestones below are the ones a practitioner meets in an existing estate, or
 | **2026-10-07** | AI-200 | Skills measured update | The current exam content for Azure AI cloud development, replacing AZ-204's scope |
 | **2026-11-10** | Azure Functions in-process model | Support ends | The hard deadline for the isolated worker migration |
 | **2026-11-20** | Toolchain | PSRule for Azure 1.47.0, Node.js 26.13.0, TypeScript 7.0.2 | The verification baseline for this track |
+| **2026-12-20** | Toolchain | TypeScript 7.1.2 | Compiler pin migrated from 7.0.2 to 7.1.2 and track gates re-verified |
 | **2027-01-31** | Azure Blueprints | Full retirement | After this date, blueprint definitions and assignments are no longer supported |
 
 > [!IMPORTANT]

@@ -1,7 +1,7 @@
 // Seeded-bug spec: the transfer drains the inbox from the bottom, so the outbox is not reversed and dequeue returns the newest item, so dequeueIsFifo must be violated (exit 12).
 // Bounds: values in {"a", "b"}, operations enqueue and dequeue, at most 4 operations, queue length <= 4.
 // Unmodeled: the amortized transfer count over long sequences (covered by the node:test suite).
-// Implementation: algorithms/dsa/examples/lib/02b-queues-and-min-stack.ts (TwoStackQueue).
+// Implementation: algorithms/dsa/examples/lib/queues-and-min-stack.ts (TwoStackQueue).
 import { TwoStackQueue } from './mutants/two-stack-queue-transfer-bug.ts';
 
 let queue = new TwoStackQueue<string>();

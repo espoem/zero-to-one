@@ -1,7 +1,7 @@
 // Seeded-bug spec: tryAcquire lets a second thread take a held mutex, so singleOwner must be violated (exit 12).
 // Bounds: threads in {"t1", "t2"}, operations tryAcquire and release, at most 4 operations.
 // Unmodeled: blocking acquisition, recursive locking, fairness; non-owner release is attempted and must throw.
-// Implementation: algorithms/dsa/examples/lib/14-concurrency-and-interview.ts (Mutex).
+// Implementation: algorithms/dsa/examples/lib/concurrency-and-interview.ts (Mutex).
 import { Mutex } from './mutants/mutex-steal-bug.ts';
 
 let mutex = new Mutex();

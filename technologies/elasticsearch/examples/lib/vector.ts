@@ -6,7 +6,7 @@
  *    float rescoring (the idea behind BBQ + rescore_vector)
  *  - pre-filtered vs post-filtered kNN
  *  - Reciprocal Rank Fusion
- * HNSW itself is owned by the data-systems track (examples/12-vector-ann-hnsw.test.ts there).
+ * HNSW itself is owned by the data-systems track (examples/vector-ann-hnsw.test.ts there).
  */
 
 export type Vec = Float32Array;

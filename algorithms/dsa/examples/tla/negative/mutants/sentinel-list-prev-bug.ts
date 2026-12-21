@@ -1,5 +1,5 @@
 // Seeded bug for the TLA-ts invariant check: popFront forgets to repoint the successor prev link, so a later pushBack splices after a removed node.
-// Copied from ../../../lib/02-linear-structures-and-deque.ts; only the marked defect differs.
+// Copied from ../../../lib/linear-structures-and-deque.ts; only the marked defect differs.
 export class ListNode<T> {
   value: T;
   prev: ListNode<T>;

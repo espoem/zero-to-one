@@ -1,4 +1,4 @@
-# TypeScript Cheat Sheet (TypeScript 7.0)
+# TypeScript Cheat Sheet (TypeScript 7.1)
 
 Fast lookup for the track. Every row links to the module that explains it. Versions: TypeScript 7.1.2, Node 26, Zod 4.6.7, `@types/react` 19.3.0, Solid 2.0.0-rc.19 (release candidate).
 

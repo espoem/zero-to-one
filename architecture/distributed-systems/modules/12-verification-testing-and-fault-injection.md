@@ -119,7 +119,7 @@ While DST and TLA+ operate before code ships, **Chaos Engineering** tests resili
 
 ---
 
-<!-- algorithm: DST_EVENT_LOOP lib=../examples/lib/12-dst.ts#DeterministicNetworkSim -->
+<!-- algorithm: DST_EVENT_LOOP lib=../examples/lib/dst.ts#DeterministicNetworkSim -->
 
 ```text
 DST_EVENT_LOOP(seed, dropProbability, workload)
@@ -141,7 +141,9 @@ Eliminating wall-clock timers, OS thread scheduling, and unseeded randomness mak
 
 **Optimizations:** Using a binary min-heap priority queue with deterministic tie-breaking on `(timeMs, seqId)` drops event-insert cost from $O(E \log E)$ to $O(\log E)$ while preserving strict reproducibility across equal timestamps. Checkpointing simulator memory every $M$ ticks allows binary-searching back to a failing step without replaying the entire prefix from tick $0$, trading snapshot RAM for faster root-cause debugging.
 
-Runnable TypeScript implementation: [`DeterministicNetworkSim`](../examples/lib/12-dst.ts).
+Runnable implementations: TypeScript [`DeterministicNetworkSim`](../examples/lib/dst.ts), Python [`DeterministicNetworkSim`](../examples/python/lib/dst.py), Scala [`DeterministicNetworkSim`](../examples/scala/lib/Dst.scala).
+
+Shared deterministic seed helper: TypeScript [`Prng`](../examples/lib/prng.ts) (test [`prng.test.ts`](../examples/prng.test.ts)), Python [`Prng`](../examples/python/lib/prng.py) (test [`test_prng.py`](../examples/python/test_prng.py)), Scala [`Prng`](../examples/scala/lib/Prng.scala) (test [`Prng.test.scala`](../examples/scala/Prng.test.scala)); all three produce the same seed-42 sequence.
 
 ## Study Cases: Common Failure Modes vs. Production Practice
 
@@ -159,7 +161,7 @@ Runnable TypeScript implementation: [`DeterministicNetworkSim`](../examples/lib/
 
 ## Expert and Niche Boundary Cases
 
-- **Identical seed reproduces packet-drop trace byte-for-byte — Trigger:** Two `DeterministicNetworkSim` instances run with `seed = 0xdeadbeef` and `dropProbability = 0.3` over 20 queued messages. **Observable signal:** `sim1.deliveredTrace` deeply equals `sim2.deliveredTrace` across every timestamp, drop decision, and ordering. **Blast radius:** Any accidental ambient clock or unseeded RNG read destroys replayability when investigating rare consensus failures. **Decision/containment rule:** Pass all clocks, PRNGs, and event queues explicitly into simulated state machines and verify repeatability in CI. Proof: [`../examples/12-deterministic-simulation-testing.test.ts`](../examples/12-deterministic-simulation-testing.test.ts) › `"Identical seed reproduces byte-for-byte execution trace under simulated packet drops"` — asserts `assert.deepEqual(sim1.deliveredTrace, sim2.deliveredTrace)` with non-empty trace output.
+- **Identical seed reproduces packet-drop trace byte-for-byte — Trigger:** Two `DeterministicNetworkSim` instances run with `seed = 0xdeadbeef` and `dropProbability = 0.3` over 20 queued messages. **Observable signal:** `sim1.deliveredTrace` deeply equals `sim2.deliveredTrace` across every timestamp, drop decision, and ordering. **Blast radius:** Any accidental ambient clock or unseeded RNG read destroys replayability when investigating rare consensus failures. **Decision/containment rule:** Pass all clocks, PRNGs, and event queues explicitly into simulated state machines and verify repeatability in CI. Proof: [`../examples/dst.test.ts`](../examples/dst.test.ts) › `"Identical seed reproduces byte-for-byte execution trace under simulated packet drops"` — asserts `assert.deepEqual(sim1.deliveredTrace, sim2.deliveredTrace)` with non-empty trace output.
 - **TLA-ts / TLC bounded pass misses bugs beyond enumerated domains — Trigger:** A bounded spec restricts Raft terms to `1..2`, nodes to `3`, and queue steps to `5` to keep state space finite and fast. **Observable signal:** Model checking exits `0` with zero violations inside those bounds, yet a protocol bug requiring a 4th node, 5-node Figure 8 overlap, or longer message sequence remains undetected. **Blast radius:** Teams misread a green bounded model check as a universal correctness proof across unbounded production inputs. **Decision/containment rule:** State `// Bounds:` and `// Unmodeled:` explicitly on every spec, pair bounded checks with randomized DST/Jepsen runs at larger scales, and verify every invariant with a seeded-bug negative mutant. Proof: non-executable — the local suite verifies PRNG determinism rather than running TLC state-space bounds; see [§4](#4-formal-methods-tla-and-pluscal).
 - **Liveness checking without fairness fails via stuttering cycles — Trigger:** A TLC liveness formula such as `<>LeaderElected` runs without weak fairness (`WF_vars(Next)`). **Observable signal:** The model checker immediately outputs a trivial finite-prefix counterexample where no node ever steps again (stuttering), falsely reporting a liveness bug. **Blast radius:** Engineers either disable liveness properties completely or misdiagnose fair-scheduling assumptions. **Decision/containment rule:** Separate safety invariants (`[]Inv`, no fairness needed) from temporal liveness properties (`<>P`, requiring explicit `WF`/`SF` fairness assumptions matching partial synchrony). Proof: non-executable — temporal fairness checking requires TLA+/TLC rather than the single-threaded network simulator; see [§4](#4-formal-methods-tla-and-pluscal).
 

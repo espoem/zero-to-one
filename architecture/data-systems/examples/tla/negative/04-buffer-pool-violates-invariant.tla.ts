@@ -1,7 +1,7 @@
 // Seeded-bug negative spec: forgetting to delete evicted pageId from pageTable breaks poolSize and frame mapping invariants (expected exit 12).
 // Bounds: 2 buffer frames (0..1), 3 page IDs (1..3), at most 5 steps, dirty LSN fixed at 1 with flushedLsn in {0, 1}. Unmodeled: 4KB byte payload mutation, multi-thread latches, concurrent flush queues, and 2Q/LIRS replacement.
-// Implementation: architecture/data-systems/examples/lib/04-buffer-pool.ts (BufferPoolManager).
-import { BufferPoolManager } from './mutants/04-buffer-pool.ts';
+// Implementation: architecture/data-systems/examples/lib/buffer-pool.ts (BufferPoolManager).
+import { BufferPoolManager } from './mutants/buffer-pool.ts';
 
 let bpm = new BufferPoolManager(2);
 let steps = 0;

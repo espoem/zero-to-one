@@ -125,7 +125,7 @@ _Animation: A monotonic decreasing stack pops smaller tops to resolve Next Great
 
 Find the contiguous subarray with the largest sum in $O(n)$ time and $O(1)$ space:
 
-<!-- algorithm: MAX_SUBARRAY lib=../examples/lib/05-interview-patterns-linear.ts#maxSubArray -->
+<!-- algorithm: MAX_SUBARRAY lib=../examples/lib/interview-patterns-linear.ts#maxSubArray -->
 
 ```text
 MAX_SUBARRAY(A, n)
@@ -142,7 +142,7 @@ MAX_SUBARRAY(A, n)
 
 **Optimizations:** Rolling `curSum` compresses the 1D DP array from $O(n)$ space to two scalar registers, trading away start/end index tracking unless you additionally record candidate start indices on reset (`curSum == A[i]`).
 
-**Implementation:** [`05-interview-patterns-linear.ts`](../examples/lib/05-interview-patterns-linear.ts) (`maxSubArray`).
+**Implementation:** [`interview-patterns-linear.ts`](../examples/lib/interview-patterns-linear.ts) (`maxSubArray`). Python: [`max_sub_array`](../examples/python/lib/interview_patterns_linear.py); Scala: [`maxSubArray`](../examples/scala/lib/InterviewPatternsLinear.scala).
 
 ```typescript
 function maxSubArray(nums: number[]): number {
@@ -193,7 +193,7 @@ For half-open intervals $[l, r)$ in one dimension, create two events per interva
 
 **Invariant:** immediately after processing every event at coordinate $x$ through the point just before the next coordinate $x'$, the active set equals exactly $\{I : l \le x' < r\}$ (for half-open intervals) — the same set a brute-force scan of all intervals covering $x'$ would report. At each event the counter changes by $+1$ or $-1$; the maximum counter value observed is the maximum overlap depth.
 
-<!-- algorithm: MAX_OVERLAP lib=../examples/lib/05b-sweep-line-lca-and-tree-dp.ts#swipeMaxOverlap -->
+<!-- algorithm: MAX_OVERLAP lib=../examples/lib/sweep-line-lca-and-tree-dp.ts#swipeMaxOverlap -->
 
 ```text
 MAX_OVERLAP(intervals)
@@ -215,9 +215,9 @@ MAX_OVERLAP(intervals)
 
 **Optimizations:** Sorting closing deltas (`-1`) before opening deltas (`+1`) avoids double-counting touching half-open intervals without post-filtering; replacing the scalar `active` counter with a balanced BST or hash set answers point-membership queries at $O(\log n)$ or $O(1)$ per event with higher constant memory.
 
-**Implementation:** [`05b-sweep-line-lca-and-tree-dp.ts`](../examples/lib/05b-sweep-line-lca-and-tree-dp.ts) (`swipeMaxOverlap`).
+**Implementation:** [`sweep-line-lca-and-tree-dp.ts`](../examples/lib/sweep-line-lca-and-tree-dp.ts) (`swipeMaxOverlap`). Python: [`swipe_max_overlap`](../examples/python/lib/sweep_line_lca_and_tree_dp.py); Scala: [`swipeMaxOverlap`](../examples/scala/lib/SweepLineLcaAndTreeDp.scala).
 
-**Complexity:** sorting dominates at $O(n \log n)$ time and $O(n)$ space; the scan is $O(n)$ after sorting. If the problem asks for the actual covering set or the intervals spanning a query point, replace the scalar counter with a balanced tree or hash set whose membership is updated at each event; the same active-set invariant proves correctness. Sweep line generalizes to rectangle area/union, line-segment intersection, and closest-pair problems, where the active set is ordered by a second coordinate and pruned by a local neighborhood bound. The property test in [`examples/05b-sweep-line-lca-and-tree-dp.test.ts`](../examples/05b-sweep-line-lca-and-tree-dp.test.ts) compares the sweep result with a brute-force cover set at every event coordinate.
+**Complexity:** sorting dominates at $O(n \log n)$ time and $O(n)$ space; the scan is $O(n)$ after sorting. If the problem asks for the actual covering set or the intervals spanning a query point, replace the scalar counter with a balanced tree or hash set whose membership is updated at each event; the same active-set invariant proves correctness. Sweep line generalizes to rectangle area/union, line-segment intersection, and closest-pair problems, where the active set is ordered by a second coordinate and pruned by a local neighborhood bound. The property test in [`examples/sweep-line-lca-and-tree-dp.test.ts`](../examples/sweep-line-lca-and-tree-dp.test.ts) compares the sweep result with a brute-force cover set at every event coordinate.
 
 ---
 
@@ -237,8 +237,8 @@ MAX_OVERLAP(intervals)
 
 ## Expert and Niche Boundary Cases
 
-- **Touching half-open intervals at shared sweep-line coordinates — Trigger:** Two intervals `[0, 2)` and `[2, 4)` sharing boundary `x = 2` alongside `[1, 3)` during overlap depth and active-set evaluation. **Observable signal:** At `x = 2`, the active set must be `['b', 'c']` (excluding `'a'`) and peak overlap must equal `2`, never `3`. **Blast radius:** Phantom double-booking alerts, inflated capacity provisioning, or off-by-one billing overlaps. **Decision/containment rule:** Order closing events (`-1`) strictly before opening events (`+1`) at tied coordinates for half-open intervals and verify active sets against brute-force point probes at `x + 0.5`. Proof: [`../examples/05b-sweep-line-lca-and-tree-dp.test.ts`](../examples/05b-sweep-line-lca-and-tree-dp.test.ts) › `"sweep-line peak and active sets match brute force including touching half-open intervals"` — asserts `swipeMaxOverlap === 2`, `activeSetAt(intervals, 2)` is `['b', 'c']`, and randomized active sets match brute force.
-- **Subarray-sum prefix map missing empty-prefix seed or negative targets — Trigger:** Omitting `{ 0: 1 }` from the prefix-sum map or using a sliding window when arrays contain negative elements and negative target sums (for example `[1, -1, -2, 2], k = -2`). **Observable signal:** Subarrays starting at index `0` or cancelling back to `0` are dropped, yielding fewer matches than the brute-force count (`6` for `[1, -1, 1, 1, 1, -1], k = 2`, and `2` for `[1, -1, -2, 2], k = -2`). **Blast radius:** Incorrect rolling-sum detections in anomaly, ledger, or telemetry windowing. **Decision/containment rule:** Seed the prefix map with `0 -> 1` before processing index `0` and query `prefix - k` before incrementing `prefix`. Proof: [`../examples/05-interview-patterns-linear.test.ts`](../examples/05-interview-patterns-linear.test.ts) › `"Subarray Sum Equals K correctly counts subarrays in arrays with negative numbers"` — asserts exact counts `6` and `2` on signed arrays including a negative target.
+- **Touching half-open intervals at shared sweep-line coordinates — Trigger:** Two intervals `[0, 2)` and `[2, 4)` sharing boundary `x = 2` alongside `[1, 3)` during overlap depth and active-set evaluation. **Observable signal:** At `x = 2`, the active set must be `['b', 'c']` (excluding `'a'`) and peak overlap must equal `2`, never `3`. **Blast radius:** Phantom double-booking alerts, inflated capacity provisioning, or off-by-one billing overlaps. **Decision/containment rule:** Order closing events (`-1`) strictly before opening events (`+1`) at tied coordinates for half-open intervals and verify active sets against brute-force point probes at `x + 0.5`. Proof: [`../examples/sweep-line-lca-and-tree-dp.test.ts`](../examples/sweep-line-lca-and-tree-dp.test.ts) › `"sweep-line peak and active sets match brute force including touching half-open intervals"` — asserts `swipeMaxOverlap === 2`, `activeSetAt(intervals, 2)` is `['b', 'c']`, and randomized active sets match brute force.
+- **Subarray-sum prefix map missing empty-prefix seed or negative targets — Trigger:** Omitting `{ 0: 1 }` from the prefix-sum map or using a sliding window when arrays contain negative elements and negative target sums (for example `[1, -1, -2, 2], k = -2`). **Observable signal:** Subarrays starting at index `0` or cancelling back to `0` are dropped, yielding fewer matches than the brute-force count (`6` for `[1, -1, 1, 1, 1, -1], k = 2`, and `2` for `[1, -1, -2, 2], k = -2`). **Blast radius:** Incorrect rolling-sum detections in anomaly, ledger, or telemetry windowing. **Decision/containment rule:** Seed the prefix map with `0 -> 1` before processing index `0` and query `prefix - k` before incrementing `prefix`. Proof: [`../examples/interview-patterns-linear.test.ts`](../examples/interview-patterns-linear.test.ts) › `"Subarray Sum Equals K correctly counts subarrays in arrays with negative numbers"` — asserts exact counts `6` and `2` on signed arrays including a negative target.
 - **Cyclic-sort infinite loop on duplicate or out-of-range keys — Trigger:** Running `cyclicSort` without guarding `nums[i] !== nums[correctIdx]` and `1 <= nums[i] <= n` when duplicates or negative numbers appear. **Observable signal:** Two equal values swap endlessly (`i` never advances), hanging the thread at 100% CPU, or out-of-range writes expand the array into holey slots. **Blast radius:** Denial of service via non-termination and corrupted array layout. **Decision/containment rule:** Gate swaps strictly on `nums[i] > 0 && nums[i] <= nums.length && nums[i] !== nums[correctIdx]` so every swap permanently fixes one slot; test permutations only after range validation. Proof: non-executable — the test suite asserts valid permutation sorting (`[3, 5, 2, 1, 4]`), not adversarial duplicate/out-of-range inputs; see [§5](#cyclic-sort-in-place-permutation).
 
 ## Continuity

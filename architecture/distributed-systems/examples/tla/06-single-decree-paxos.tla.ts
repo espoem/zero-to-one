@@ -1,7 +1,7 @@
 // Bounds: 3 acceptors (0, 1, 2); proposal 1 proposes 'A' on quorum {0,1} | {0,2} | {1,2};
 // proposal 2 prepares and accepts on any majority quorum adopting maxVal ?? 'B'.
 // Unmodeled: dueling-proposer livelock, message reordering between acceptors, and multi-decree logs.
-import { PaxosCluster } from '../lib/06-paxos.ts';
+import { PaxosCluster } from '../lib/paxos.ts';
 
 let cluster = new PaxosCluster(3);
 let p1Chosen = false;

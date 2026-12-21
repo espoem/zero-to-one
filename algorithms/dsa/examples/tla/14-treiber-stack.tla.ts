@@ -1,7 +1,7 @@
 // Bounds: values in {"a", "b"}, operations push and pop, at most 4 operations, single logical thread.
 // Unmodeled: real interleavings and ABA (the class emulates CAS sequentially; ABA is a prose-level boundary).
-// Implementation: algorithms/dsa/examples/lib/14-concurrency-and-interview.ts (TreiberStack).
-import { TreiberStack } from '../lib/14-concurrency-and-interview.ts';
+// Implementation: algorithms/dsa/examples/lib/concurrency-and-interview.ts (TreiberStack).
+import { TreiberStack } from '../lib/concurrency-and-interview.ts';
 
 let stack = new TreiberStack<string>();
 let model: string[] = [];

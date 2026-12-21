@@ -14,20 +14,20 @@
 
 | Module | State | Proof file | Tests |
 | --- | --- | --- | --- |
-| 01 System Models & Impossibility | done | `examples/01-system-models-and-bounds.test.ts` | pass |
-| 02 Networks, RPC & Failure Detection | done | `examples/02-networks-rpc-and-detectors.test.ts` | pass |
-| 03 Time, Physical Clocks & Ordering | done | `examples/03-clocks-ordering-and-fencing.test.ts` | pass |
-| 04 Consistency Models & Linearizability | done | `examples/04-linearizability-checker.test.ts` | pass |
-| 05 Replication Protocols & Quorums | done | `examples/05-replication-quorums-and-abd.test.ts` | pass |
-| 06 Consensus Foundations & Paxos | done | `examples/06-paxos-and-zab.test.ts` | pass |
-| 07 Raft Consensus Deep Dive | done | `examples/07-raft-deterministic-simulator.test.ts` | pass |
-| 08 Distributed Coordination & Locks | done | `examples/08-distributed-locks-and-coordination.test.ts` | pass |
-| 09 Distributed Transactions & Atomic Commit | done | `examples/09-distributed-transactions-2pc.test.ts` | pass |
-| 10 Messaging, Distributed Logs & Partitioning | done | `examples/10-messaging-and-logs.test.ts` | pass |
-| 11 CRDTs & Strong Eventual Consistency | done | `examples/11-crdt-convergence.test.ts` | pass |
-| 12 Verification, DST & Fault Injection | done | `examples/12-deterministic-simulation-testing.test.ts` | pass |
-| 13 Byzantine Fault Tolerance & Open Systems | done | `examples/13-byzantine-pbft-and-bounds.test.ts` | pass |
-| 14 Real-World Systems, Sharding & Capstone | done | `examples/14-sharded-kv-multi-raft.test.ts` | pass |
+| 01 System Models & Impossibility | done | `examples/system-models.test.ts` | pass |
+| 02 Networks, RPC & Failure Detection | done | `examples/rpc-and-detectors.test.ts` | pass |
+| 03 Time, Physical Clocks & Ordering | done | `examples/clocks-and-fencing.test.ts` | pass |
+| 04 Consistency Models & Linearizability | done | `examples/linearizability-checker.test.ts` | pass |
+| 05 Replication Protocols & Quorums | done | `examples/replication-quorums.test.ts` | pass |
+| 06 Consensus Foundations & Paxos | done | `examples/paxos.test.ts` | pass |
+| 07 Raft Consensus Deep Dive | done | `examples/raft.test.ts` | pass |
+| 08 Distributed Coordination & Locks | done | `examples/lock-queue.test.ts` | pass |
+| 09 Distributed Transactions & Atomic Commit | done | `examples/transactions.test.ts` | pass |
+| 10 Messaging, Distributed Logs & Partitioning | done | `examples/log-partition.test.ts` | pass |
+| 11 CRDTs & Strong Eventual Consistency | done | `examples/crdts.test.ts` | pass |
+| 12 Verification, DST & Fault Injection | done | `examples/dst.test.ts` | pass |
+| 13 Byzantine Fault Tolerance & Open Systems | done | `examples/byzantine-pbft.test.ts` | pass |
+| 14 Real-World Systems, Sharding & Capstone | done | `examples/sharded-kv.test.ts` | pass |
 
 **Tooling:**
 
@@ -41,9 +41,9 @@
 ## Challenger review (Challenger companion · Muse Spark 1.3 · 2026-10-30)
 
 - **C1 (P1 - Node 26 Type Stripping Constructor Parameter Properties)**: In test suites `02`, `03`, `11`, and `12`, TypeScript constructor parameter properties (`constructor(private readonly x: T)`) threw `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX` under Node 26's native type stripper (`--experimental-strip-types`). Refactored all classes to explicit class field declarations and assignments.
-- **C2 (P1 - $\Phi$-Accrual Failure Detector Tail Math & Clamping)**: In `examples/02-networks-rpc-and-detectors.test.ts`, when heartbeat samples had low or zero variance, clamping $P_{\text{later}}$ to a fixed minimum (`1e-12`) caused $\Phi$ to evaluate to a constant ceiling of 12 for all delays $\ge 150\text{ms}$, failing the monotonicity assertion `phiSmall < phiHigh`. Resolved by adding a realistic variance floor (`Math.max(10, Math.sqrt(variance))`), computing Gaussian upper-tail probabilities via rational approximation for moderate $z$, and directly computing logarithmic tail density $-\log_{10}(P)$ for $z > 8$.
-- **C3 (P2 - Wing-Gong Linearizability Checker Search Space Pruning)**: In `examples/04-linearizability-checker.test.ts`, verified that concurrent executions correctly explore branching linearization points while pruning redundant search paths using memoized state prefixes.
-- **C4 (P2 - Flexible Paxos Asymmetric Quorum Overlap)**: In `examples/06-paxos-and-zab.test.ts`, verified the invariant that Phase 1 (election) and Phase 2 (replication) quorums need not both be majorities as long as $Q_1 \cap Q_2 \neq \emptyset$. Tested an asymmetric 6-node cluster with $Q_1 = 5, Q_2 = 2$.
+- **C2 (P1 - $\Phi$-Accrual Failure Detector Tail Math & Clamping)**: In `examples/rpc-and-detectors.test.ts`, when heartbeat samples had low or zero variance, clamping $P_{\text{later}}$ to a fixed minimum (`1e-12`) caused $\Phi$ to evaluate to a constant ceiling of 12 for all delays $\ge 150\text{ms}$, failing the monotonicity assertion `phiSmall < phiHigh`. Resolved by adding a realistic variance floor (`Math.max(10, Math.sqrt(variance))`), computing Gaussian upper-tail probabilities via rational approximation for moderate $z$, and directly computing logarithmic tail density $-\log_{10}(P)$ for $z > 8$.
+- **C3 (P2 - Wing-Gong Linearizability Checker Search Space Pruning)**: In `examples/linearizability-checker.test.ts`, verified that concurrent executions correctly explore branching linearization points while pruning redundant search paths using memoized state prefixes.
+- **C4 (P2 - Flexible Paxos Asymmetric Quorum Overlap)**: In `examples/paxos.test.ts`, verified the invariant that Phase 1 (election) and Phase 2 (replication) quorums need not both be majorities as long as $Q_1 \cap Q_2 \neq \emptyset$. Tested an asymmetric 6-node cluster with $Q_1 = 5, Q_2 = 2$.
 - **C5 (P2 - Mermaid 11 & 12 Syntax and Layout Order)**: Across all 14 modules, verified that all Mermaid diagrams enforce strict directed flow (`flowchart TD` or `flowchart LR`), use quoted node labels `["..."]` to prevent parse failures on parentheses or special characters, and maintain correct chronological and architectural layer ordering.
 
 ---
@@ -70,18 +70,18 @@ All findings resolved before final gate. Track is verified, tested, fully docume
 - TLA-ts triage:
   - `examples/tla/01-cap-partitioned-kv.tla.ts`, `02b-rpc-watermark.tla.ts`, `03-fenced-storage.tla.ts`, `05-abd-register.tla.ts`, `06-single-decree-paxos.tla.ts`, `07-raft-election-safety.tla.ts`, `08-lock-queue.tla.ts`, `09-two-phase-commit.tla.ts`, `10-log-hw-isolation.tla.ts`, `11-crdt-or-set.tla.ts`, `13-pbft-node.tla.ts`, `14-sharded-kv-handoff.tla.ts`: modeled invariants with seeded-bug negative specs.
   - `examples/lib/prng.ts`: tla: not applicable — mulberry32 PRNG utility without protocol state invariants.
-  - `examples/lib/01-system-models.ts#simulateTwoGenerals`: tla: not applicable — randomized channel simulation helper (`PartitionedKVStore` is modeled).
-  - `examples/lib/01b-flp-bounds.ts`: tla: not applicable — exhaustive/randomized analytical checkers and simulations (knowledge depth, FloodSet, Ben-Or).
-  - `examples/lib/02-rpc-and-detectors.ts`: tla: not applicable — pure jitter math and floating-point Phi estimation; `IdempotentRpcServer` is covered by the stronger watermark `CounterServer` spec.
-  - `examples/lib/02b-rpc-sessions-swim.ts`: tla: not applicable — Monte Carlo simulators and closed-form estimators; `CounterServer` is modeled.
-  - `examples/lib/03-clocks-and-fencing.ts`: tla: not applicable — scalar/vector arithmetic counters without safety-critical transitions; `FencedStorage` is modeled.
-  - `examples/lib/04-linearizability-checker.ts`: tla: not applicable — offline batch history checker using recursive search.
-  - `examples/lib/05-replication-quorums.ts`: tla: not applicable — `ChainReplication` is a synchronous array fill without failure/reconfiguration transitions; `AbdRegister` is modeled.
-  - `examples/lib/06-paxos.ts`: tla: not applicable — `validateFlexibleQuorums` is a pure set-intersection predicate; `PaxosCluster` is modeled.
-  - `examples/lib/08-lock-queue.ts`: modeled in `08-lock-queue.tla.ts`.
-  - `examples/lib/09-transactions.ts`: tla: not applicable — `SagaOrchestrator` is a synchronous callback loop over caller-supplied closures; `TwoPhaseParticipant` is modeled.
-  - `examples/lib/10-log-partition.ts`: tla: not applicable — `hashPartitionKey` is a pure arithmetic hash; `LogPartition` is modeled.
-  - `examples/lib/11-crdts.ts`: tla: not applicable — `GCounter` is a pure monotonic max-join vector verified with fast-check; `ORSet` is modeled.
-  - `examples/lib/12-dst.ts`: tla: not applicable — deterministic RNG and network meta-simulation harness utilities.
-  - `examples/lib/13-byzantine-pbft.ts`: tla: not applicable — `canTolerateByzantine` is a pure inequality check; `PbftNode` is modeled.
-  - `examples/lib/14-sharded-kv.ts`: tla: not applicable — `ShardController` is a flat index-to-group array without multi-step transition guards; `ReplicaGroup` is modeled.
+  - `examples/lib/system-models.ts#simulateTwoGenerals`: tla: not applicable — randomized channel simulation helper (`PartitionedKVStore` is modeled).
+  - `examples/lib/flp-bounds.ts`: tla: not applicable — exhaustive/randomized analytical checkers and simulations (knowledge depth, FloodSet, Ben-Or).
+  - `examples/lib/rpc-and-detectors.ts`: tla: not applicable — pure jitter math and floating-point Phi estimation; `IdempotentRpcServer` is covered by the stronger watermark `CounterServer` spec.
+  - `examples/lib/rpc-sessions-swim.ts`: tla: not applicable — Monte Carlo simulators and closed-form estimators; `CounterServer` is modeled.
+  - `examples/lib/clocks-and-fencing.ts`: tla: not applicable — scalar/vector arithmetic counters without safety-critical transitions; `FencedStorage` is modeled.
+  - `examples/lib/linearizability-checker.ts`: tla: not applicable — offline batch history checker using recursive search.
+  - `examples/lib/replication-quorums.ts`: tla: not applicable — `ChainReplication` is a synchronous array fill without failure/reconfiguration transitions; `AbdRegister` is modeled.
+  - `examples/lib/paxos.ts`: tla: not applicable — `validateFlexibleQuorums` is a pure set-intersection predicate; `PaxosCluster` is modeled.
+  - `examples/lib/lock-queue.ts`: modeled in `08-lock-queue.tla.ts`.
+  - `examples/lib/transactions.ts`: tla: not applicable — `SagaOrchestrator` is a synchronous callback loop over caller-supplied closures; `TwoPhaseParticipant` is modeled.
+  - `examples/lib/log-partition.ts`: tla: not applicable — `hashPartitionKey` is a pure arithmetic hash; `LogPartition` is modeled.
+  - `examples/lib/crdts.ts`: tla: not applicable — `GCounter` is a pure monotonic max-join vector verified with fast-check; `ORSet` is modeled.
+  - `examples/lib/dst.ts`: tla: not applicable — deterministic RNG and network meta-simulation harness utilities.
+  - `examples/lib/byzantine-pbft.ts`: tla: not applicable — `canTolerateByzantine` is a pure inequality check; `PbftNode` is modeled.
+  - `examples/lib/sharded-kv.ts`: tla: not applicable — `ShardController` is a flat index-to-group array without multi-step transition guards; `ReplicaGroup` is modeled.

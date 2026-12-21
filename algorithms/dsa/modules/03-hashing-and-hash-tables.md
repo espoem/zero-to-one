@@ -103,7 +103,7 @@ Robin Hood hashing is an open addressing variant that minimizes the variance of 
 - During insertion, if the incoming element has a larger DIB than the element currently occupying the slot ($\text{DIB}_{\text{new}} > \text{DIB}_{\text{existing}}$), the incoming element **steals the slot** ("robs the rich to give to the poor"), and the displaced element continues probing.
 - **Result**: Guarantees very low maximum probe lengths, making search failures exit early as soon as $\text{DIB}_{\text{probe}} < \text{DIB}_{\text{slot}}$.
 
-<!-- algorithm: ROBIN_HOOD_HASH_TABLE lib=../examples/lib/03-hashing-and-hash-tables.ts#RobinHoodHashTable -->
+<!-- algorithm: ROBIN_HOOD_HASH_TABLE lib=../examples/lib/hashing-and-hash-tables.ts#RobinHoodHashTable -->
 
 ```text
 ROBIN_HOOD_HASH_TABLE(T, k, v)
@@ -128,7 +128,7 @@ ROBIN_HOOD_HASH_TABLE(T, k, v)
 
 **Optimizations:** Swapping on `T[slot].dib < curDib` caps probe-length variance so lookups stop early once `probeDib > T[slot].dib`; backward-shift deletion eliminates tombstones at the cost of shifting subsequent displaced entries until an empty slot or `dib == 0` is reached.
 
-**Implementation:** [`03-hashing-and-hash-tables.ts`](../examples/lib/03-hashing-and-hash-tables.ts) (`RobinHoodHashTable`).
+**Implementation:** [`hashing-and-hash-tables.ts`](../examples/lib/hashing-and-hash-tables.ts) (`RobinHoodHashTable`). Python: [`RobinHoodHashTable`](../examples/python/lib/hashing_and_hash_tables.py); Scala: [`RobinHoodHashTable`](../examples/scala/lib/HashingAndHashTables.scala).
 
 ![Robin Hood Hashing: Distance-to-Initial-Bucket (DIB) Swap & Early-Exit Lookup](../assets/03-robin-hood-hashing-animated.svg)
 
@@ -188,7 +188,7 @@ flowchart LR
 
 When sliding a window of length $k$ from $S[i \dots i+k-1]$ to $S[i+1 \dots i+k]$: $$H_{\text{new}} = \left( \left( H_{\text{old}} - S[i] \cdot B^{k-1} \right) \cdot B + S[i+k] \right) \pmod M$$ By precomputing $B^{k-1} \pmod M$, rolling the hash window takes $O(1)$ arithmetic operations, enabling average-case $O(n + m)$ substring search.
 
-<!-- algorithm: RABIN_KARP_SEARCH lib=../examples/lib/03-hashing-and-hash-tables.ts#rabinKarpSearch -->
+<!-- algorithm: RABIN_KARP_SEARCH lib=../examples/lib/hashing-and-hash-tables.ts#rabinKarpSearch -->
 
 ```text
 RABIN_KARP_SEARCH(T, P, B, M)
@@ -213,7 +213,7 @@ RABIN_KARP_SEARCH(T, P, B, M)
 
 **Optimizations:** Precomputing `hPow = B^(m - 1) mod M` updates the window hash in $O(1)$, and choosing a Mersenne prime $M_{31} = 2^{31} - 1$ or double hashing lowers collision rates; exact character verification after hash equality remains mandatory to prevent spurious matches (Las Vegas correctness).
 
-**Implementation:** [`03-hashing-and-hash-tables.ts`](../examples/lib/03-hashing-and-hash-tables.ts) (`rabinKarpSearch`).
+**Implementation:** [`hashing-and-hash-tables.ts`](../examples/lib/hashing-and-hash-tables.ts) (`rabinKarpSearch`). Python: [`rabin_karp_search`](../examples/python/lib/hashing_and_hash_tables.py); Scala: [`rabinKarpSearch`](../examples/scala/lib/HashingAndHashTables.scala).
 
 ![Carter-Wegman Universal Hashing & Rabin-Karp O(1) Rolling Hash (M_31)](../assets/03-universal-and-rabin-karp-rolling-hash-animated.svg)
 
@@ -237,8 +237,8 @@ Animated overview of Carter-Wegman universal hashing against Hash-Flooding DoS p
 
 ## Expert and Niche Boundary Cases
 
-- **Backward-shift deletion chain integrity across resize boundaries — Trigger:** Interleaving `set`, overwrite, `delete`, and automatic load-factor resize in a Robin Hood table when keys collide and steal slots. **Observable signal:** Lookup misses live entries or `size` drifts away from reachable keys after a deleted slot leaves a gap or stale DIB. **Blast radius:** Silent cache/dictionary data loss and violated `has(k)` / `get(k)` consistency. **Decision/containment rule:** Backward-shift occupants with `dib > 0` left by one slot on every delete and recompute DIBs cleanly from zero during rehash. Proof: [`../examples/03-hashing-and-hash-tables.test.ts`](../examples/03-hashing-and-hash-tables.test.ts) › `"Robin Hood hash table correctly sets, retrieves, and backward-shift deletes keys"` — inserts four keys, overwrites `banana`, deletes `banana`, and asserts `apple`, `cherry`, and `date` remain retrievable while `banana` is absent.
-- **Negative modulo remainder in rolling-hash updates — Trigger:** Subtracting the outgoing high-order term `T[i] * B^(m-1) mod M` in JavaScript without adding `M` back when the difference goes negative. **Observable signal:** Negative `wHash` diverges from the freshly computed `pHash` (`0 <= pHash < M`), silently missing valid matches even when substrings are identical. **Blast radius:** False negatives across Rabin-Karp substring search and content-defined chunking boundaries. **Decision/containment rule:** Normalize with `((x % M) + M) % M` (or add `M` when `< 0`) and cross-check randomized strings against a naive `indexOf` oracle. Proof: [`../examples/03-hashing-and-hash-tables.test.ts`](../examples/03-hashing-and-hash-tables.test.ts) › `"property test: Rabin-Karp matches naive string search across arbitrary strings"` — compares `rabinKarpSearch` against `String.prototype.indexOf` across 150 arbitrary string pairs including Unicode code units.
+- **Backward-shift deletion chain integrity across resize boundaries — Trigger:** Interleaving `set`, overwrite, `delete`, and automatic load-factor resize in a Robin Hood table when keys collide and steal slots. **Observable signal:** Lookup misses live entries or `size` drifts away from reachable keys after a deleted slot leaves a gap or stale DIB. **Blast radius:** Silent cache/dictionary data loss and violated `has(k)` / `get(k)` consistency. **Decision/containment rule:** Backward-shift occupants with `dib > 0` left by one slot on every delete and recompute DIBs cleanly from zero during rehash. Proof: [`../examples/hashing-and-hash-tables.test.ts`](../examples/hashing-and-hash-tables.test.ts) › `"Robin Hood hash table correctly sets, retrieves, and backward-shift deletes keys"` — inserts four keys, overwrites `banana`, deletes `banana`, and asserts `apple`, `cherry`, and `date` remain retrievable while `banana` is absent.
+- **Negative modulo remainder in rolling-hash updates — Trigger:** Subtracting the outgoing high-order term `T[i] * B^(m-1) mod M` in JavaScript without adding `M` back when the difference goes negative. **Observable signal:** Negative `wHash` diverges from the freshly computed `pHash` (`0 <= pHash < M`), silently missing valid matches even when substrings are identical. **Blast radius:** False negatives across Rabin-Karp substring search and content-defined chunking boundaries. **Decision/containment rule:** Normalize with `((x % M) + M) % M` (or add `M` when `< 0`) and cross-check randomized strings against a naive `indexOf` oracle. Proof: [`../examples/hashing-and-hash-tables.test.ts`](../examples/hashing-and-hash-tables.test.ts) › `"property test: Rabin-Karp matches naive string search across arbitrary strings"` — compares `rabinKarpSearch` against `String.prototype.indexOf` across 150 arbitrary string pairs including Unicode code units.
 - **Structural object-key lookup in JavaScript `Map` — Trigger:** Storing `{ id: 1 }` as a `Map` key and querying `map.get({ id: 1 })` expecting value equality rather than reference identity. **Observable signal:** `map.has` returns `false` and repeated inserts grow `map.size` monotonically with visually identical keys. **Blast radius:** Unbounded cache growth, 0% hit ratios, and memory leaks on composite-key caches. **Decision/containment rule:** Encode composite keys as canonical primitives (strings or packed integers) before inserting into `Map`/`Set`. Proof: non-executable — the executable test suite covers `RobinHoodHashTable` and `rabinKarpSearch` rather than JS `Map` reference identity; see [§4](#4-javascript-map--set-internals).
 
 ## Continuity

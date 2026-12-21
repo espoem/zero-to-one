@@ -1,7 +1,7 @@
 // Bounds: N = 4 nodes (f = 1); node IDs in {0, 1, 2, 3}; digest 'd1' vs forged 'bad';
 // at most 4 prepare/commit deliveries to replica 1.
 // Unmodeled: cryptographic signature verification, view-change protocol, and checkpoint GC.
-import { PbftNode } from '../lib/13-byzantine-pbft.ts';
+import { PbftNode } from '../lib/byzantine-pbft.ts';
 
 let node = new PbftNode(1, 4);
 let distinctPrepares: number[] = [];

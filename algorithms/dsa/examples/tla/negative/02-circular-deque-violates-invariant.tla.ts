@@ -3,7 +3,7 @@
 // shadow model is a plain array of length <= 4.
 // Unmodeled: capacities above 8, peek after interleaved resizes beyond 4 steps,
 // garbage-collection effects of clearing vacated slots.
-// Implementation: algorithms/dsa/examples/lib/02-linear-structures-and-deque.ts (CircularDeque).
+// Implementation: algorithms/dsa/examples/lib/linear-structures-and-deque.ts (CircularDeque).
 import { CircularDeque } from './mutants/circular-deque-resize-bug.ts';
 
 let deque = new CircularDeque<string>(1);

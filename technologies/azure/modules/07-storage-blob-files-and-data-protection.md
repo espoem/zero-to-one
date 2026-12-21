@@ -3,7 +3,7 @@
 Azure Storage is the substrate under nearly every other data service in Azure: the blob store behind Data Lake, the file share behind lift-and-shift SAP landscapes, the queue behind event fan-out, the customer-facing artefact store, and the tiering target for every on-premises backup product in the market. The service is deceptively simple at the HTTP level and unusually hostile at the edge cases: naming is globally unique, redundancy is asymmetric between primary and secondary regions, access tiers carry prorated early-deletion penalties, Archive is genuinely offline, and every SAS flavour has a different revocation story. This module develops the mechanical reasoning an architect needs to design durable, cheap, and secure storage tiers, and it stays inside the Azure delta: provider-neutral storage-class theory, durability mathematics, and replication vocabulary belong to [`architecture/cloud-foundations`](../../../architecture/cloud-foundations/README.md), and the storage-engine and indexing foundations belong to [`architecture/data-systems`](../../../architecture/data-systems/README.md).
 
 > [!NOTE]
-> **Verified against** `@azure/storage-blob` 12.34.0, Azurite 3.38.0, Terraform `hashicorp/azurerm` 5.14.0, Bicep 0.49.2, Node.js 26.13.0, and TypeScript 7.0.2 on 2026-11-20. Redundancy percentages, tier minimums, and rehydration latencies are quoted from the Microsoft Learn pages cited inline.
+> **Verified against** `@azure/storage-blob` 12.34.0, Azurite 3.38.0, Terraform `hashicorp/azurerm` 5.14.0, Bicep 0.49.2, Node.js 26.13.0, and TypeScript 7.1.2 on 2026-12-21. Redundancy percentages, tier minimums, and rehydration latencies are quoted from the Microsoft Learn pages cited inline.
 
 ---
 

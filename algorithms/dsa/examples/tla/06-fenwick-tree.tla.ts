@@ -1,7 +1,7 @@
 // Bounds: tree size 4, indices in {0, 1, 2, 3}, deltas in {-1, 1}, at most 3 add operations.
 // Unmodeled: sizes that are not powers of two beyond 4, out-of-range indices (caller contract).
-// Implementation: algorithms/dsa/examples/lib/06-trees-and-heaps.ts (FenwickTree).
-import { FenwickTree } from '../lib/06-trees-and-heaps.ts';
+// Implementation: algorithms/dsa/examples/lib/trees-and-heaps.ts (FenwickTree).
+import { FenwickTree } from '../lib/trees-and-heaps.ts';
 
 let tree = new FenwickTree(4);
 let model = [0, 0, 0, 0];

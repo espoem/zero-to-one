@@ -1,8 +1,8 @@
 # Distributed Systems: From Impossibility Proofs to Global Consensus
 
-A mathematically grounded, production-verified curriculum in distributed systems, replication protocols, consensus foundations, and fault-tolerant architecture. Every theoretical theorem is anchored in primary academic literature (Lamport, Fischer-Lynch-Paterson, Herlihy-Wing, Ongaro-Ousterhout, Gray, Shapiro, Corbett) and accompanied by deterministic, executable TypeScript test suites running directly under Node.js 26 without transpilation build steps.
+A mathematically grounded, production-verified curriculum in distributed systems, replication protocols, consensus foundations, and fault-tolerant architecture. Every theoretical theorem is anchored in primary academic literature (Lamport, Fischer-Lynch-Paterson, Herlihy-Wing, Ongaro-Ousterhout, Gray, Shapiro, Corbett) and accompanied by deterministic, executable implementations in the primary trio: TypeScript 7.1.2 (Node.js 26 + `fast-check`), Python 3.15.3 via `uv` (Hypothesis), and Scala 3.10.1 (MUnit + `munit-scalacheck`).
 
-> Verified against Node 26.12.1, TypeScript 7.1.2 on 2026-10-30
+> Verified against Node 26.12.1, TypeScript 7.1.2, Python 3.15.3, uv 0.13.9, Hypothesis 6.177.1, OpenJDK 25.0.5 LTS, Scala 3.10.1, MUnit 1.3.6, munit-scalacheck 1.3.1 on 2026-12-21
 
 ---
 
@@ -95,20 +95,24 @@ This track covers foundational graduate and undergraduate distributed systems cu
 
 ## 4. Running Tests & Verification
 
-All examples and proofs are hermetic TypeScript test suites running directly on Node 26 without external daemons:
+All examples and proofs are hermetic and run without external daemons. The TypeScript baseline lives in [`examples/lib/`](examples/lib/), the Python implementations in [`examples/python/`](examples/python/) (Python 3.15.3 via `uv` + Hypothesis), and the Scala 3 implementations in [`examples/scala/`](examples/scala/) (Scala 3.10.1 + MUnit + `munit-scalacheck`):
 
 ```bash
-# Execute pinned toolchain (node:test suites + bounded TLA-ts specs)
+# Install pinned toolchain and run TypeScript, Python, Scala, and TLA-ts suites
+mise install
 mise exec -- npm test
 
-# Run bounded TLA-ts model checks only
+# Run one language at a time
+mise exec -- npm run test:ts
+mise exec -- npm run test:py
+mise exec -- npm run test:scala
 mise exec -- npm run test:tla
 
-# Run strict static type checking
+# Run strict static type checking (TypeScript, Python mypy, Scala compile)
 mise exec -- npm run typecheck
 
 # Verify all Mermaid diagrams
 node ../../tools/mermaid-check/check.mjs .
 ```
 
-Lint and format checks run against the shared root configs: `npm run lint` and `npm run fmt:check` (`npm run fmt` applies the formatting).
+Lint and format checks run against the shared root configs plus per-language tools: `npm run lint` and `npm run fmt:check` (`npm run fmt` applies the formatting).

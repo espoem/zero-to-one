@@ -880,6 +880,7 @@ function checkMutantFidelity(negFile, posFile, errors, display) {
     const mutantDisplay = relative(REPO_ROOT, mutantFile);
     checkMutantTopLevelStatements(mutantFile, libFiles, libDeclarations, errors, mutantDisplay);
     const declarations = parseTopLevelDeclarations(mutantFile, errors, mutantDisplay);
+    const differingDeclarations = [];
     for (const declaration of declarations) {
       const real = resolveLibDeclaration(declaration.name, libDeclarations);
       if (!real) {
@@ -896,6 +897,15 @@ function checkMutantFidelity(negFile, posFile, errors, display) {
       const realNorm = normalizeDeclaration(real.text);
       const mutantNorm = normalizeDeclaration(declaration.text, declaration.name, realName);
       if (realNorm === mutantNorm) continue;
+      const declKind = declarationKindText(declaration.text);
+      if (
+        declKind === 'FunctionDeclaration' ||
+        declKind === 'VariableDeclaration' ||
+        declKind === 'ClassDeclaration' ||
+        declKind === 'TSEnumDeclaration'
+      ) {
+        differingDeclarations.push(declaration.name);
+      }
       const diff = diffLines(realNorm, mutantNorm);
       const realLines = realNorm.split('\n').length;
       const mutantLines = mutantNorm.split('\n').length;
@@ -923,7 +933,6 @@ function checkMutantFidelity(negFile, posFile, errors, display) {
           `mutant class '${declaration.name}' changes ${differingMembers} separate members of ${relative(REPO_ROOT, real.file)} '${realName}'; seed exactly one member/hunk so a second semantic change cannot hide in the fidelity budget`,
         );
       }
-      const declKind = declarationKindText(declaration.text);
       if (
         (declKind === 'FunctionDeclaration' || declKind === 'VariableDeclaration') &&
         diff.hunks > 1
@@ -934,6 +943,13 @@ function checkMutantFidelity(negFile, posFile, errors, display) {
           `mutant ${declKind === 'FunctionDeclaration' ? 'function' : 'variable declaration'} '${declaration.name}' changes ${diff.hunks} separate hunks of ${relative(REPO_ROOT, real.file)} '${realName}'; seed exactly one hunk so a second semantic change cannot hide in the fidelity budget`,
         );
       }
+    }
+    if (differingDeclarations.length > 1) {
+      fail(
+        errors,
+        mutantDisplay,
+        `mutant seeds changes in ${differingDeclarations.length} separate top-level declarations (${differingDeclarations.join(', ')}); a faithful copy may differ from the track lib by only one seeded declaration/bug`,
+      );
     }
   }
 }

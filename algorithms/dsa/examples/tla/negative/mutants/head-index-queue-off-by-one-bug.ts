@@ -1,5 +1,5 @@
 // Seeded bug for the TLA-ts invariant check: dequeue reads the slot after head instead of the head slot, skipping the FIFO front.
-// Copied from ../../../lib/02b-queues-and-min-stack.ts; only the marked defect differs.
+// Copied from ../../../lib/queues-and-min-stack.ts; only the marked defect differs.
 export class HeadIndexQueue<T> {
   private items: T[] = [];
   private head = 0;

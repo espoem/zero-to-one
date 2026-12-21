@@ -107,7 +107,7 @@ flowchart LR
 
 ---
 
-## 5.. Illustrative Composite Case Study: Solving Decode Tail Latency & Invisible Alias Drift
+## 5. Illustrative Composite Case Study: Solving Decode Tail Latency & Invisible Alias Drift
 
 _All figures and incident details in this scenario are synthetic teaching values, not benchmark results from a published deployment._
 

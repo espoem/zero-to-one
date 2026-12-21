@@ -14,20 +14,20 @@
 
 | Module | State | Proof file | Tests |
 | --- | --- | --- | --- |
-| 01 Models of Computation & Asymptotics | done | `examples/01-models-and-asymptotics.test.ts` | pass |
-| 02 Linear Structures & Memory Layout | done | `examples/02-linear-structures-and-deque.test.ts` | pass |
-| 03 Hashing & Hash Tables | done | `examples/03-hashing-and-hash-tables.test.ts` | pass |
-| 04 Sorting, Selection & Search Invariants | done | `examples/04-sorting-and-selection.test.ts` | pass |
-| 05 Interview Pattern Catalog (Linear & Pointers) | done | `examples/05-interview-patterns-linear.test.ts` | pass |
-| 06 Trees, Heaps & Priority Queues | done | `examples/06-trees-and-heaps.test.ts` | pass |
-| 07 Graph Foundations & Traversals | done | `examples/07-graph-traversals.test.ts` | pass |
-| 08 Shortest Paths, MST & Disjoint Sets | done | `examples/08-shortest-paths-and-mst.test.ts` | pass |
-| 09 Recursion, Backtracking & Divide-and-Conquer | done | `examples/09-backtracking-and-divide-conquer.test.ts` | pass |
-| 10 Dynamic Programming: Foundations to Advanced | done | `examples/10-dynamic-programming.test.ts` | pass |
-| 11 Greedy Algorithms & Exchange Arguments | done | `examples/11-greedy-algorithms.test.ts` | pass |
-| 12 String Algorithms & Pattern Matching | done | `examples/12-string-pattern-matching.test.ts` | pass |
-| 13 Probabilistic Structures, Caches & Randomization | done | `examples/13-probabilistic-and-caches.test.ts` | pass |
-| 14 Parallel Algorithms, Concurrency & Interview Execution | done | `examples/14-concurrency-and-interview.test.ts` | pass |
+| 01 Models of Computation & Asymptotics | done | `examples/models-and-asymptotics.test.ts` | pass |
+| 02 Linear Structures & Memory Layout | done | `examples/linear-structures-and-deque.test.ts` | pass |
+| 03 Hashing & Hash Tables | done | `examples/hashing-and-hash-tables.test.ts` | pass |
+| 04 Sorting, Selection & Search Invariants | done | `examples/sorting-and-selection.test.ts` | pass |
+| 05 Interview Pattern Catalog (Linear & Pointers) | done | `examples/interview-patterns-linear.test.ts` | pass |
+| 06 Trees, Heaps & Priority Queues | done | `examples/trees-and-heaps.test.ts` | pass |
+| 07 Graph Foundations & Traversals | done | `examples/graph-traversals.test.ts` | pass |
+| 08 Shortest Paths, MST & Disjoint Sets | done | `examples/shortest-paths-and-mst.test.ts` | pass |
+| 09 Recursion, Backtracking & Divide-and-Conquer | done | `examples/backtracking-and-divide-conquer.test.ts` | pass |
+| 10 Dynamic Programming: Foundations to Advanced | done | `examples/dynamic-programming.test.ts` | pass |
+| 11 Greedy Algorithms & Exchange Arguments | done | `examples/greedy-algorithms.test.ts` | pass |
+| 12 String Algorithms & Pattern Matching | done | `examples/string-pattern-matching.test.ts` | pass |
+| 13 Probabilistic Structures, Caches & Randomization | done | `examples/probabilistic-and-caches.test.ts` | pass |
+| 14 Parallel Algorithms, Concurrency & Interview Execution | done | `examples/concurrency-and-interview.test.ts` | pass |
 
 **Tooling:**
 
@@ -40,8 +40,8 @@
 
 ## Challenger review (Challenger companion · Muse Spark 1.3 · 2026-10-30)
 
-- **C1 (P1 - Kernighan 32-bit Bitwise Unsigned Truncation)**: In `examples/02-linear-structures-and-deque.test.ts`, `countSetBitsKernighan(0xffffffff)` previously evaluated `x & (x - 1)` as signed 32-bit integers, where `0xffffffff` becomes `-1` and `-1 & -2` evaluates to `-2` (signed negative), causing premature loop exit. Coerced all bitwise operations to unsigned uint32 via `(x & (x - 1)) >>> 0`.
-- **C2 (P1 - Subarray Sum Equals K Negative Counter Permutations)**: In `examples/05-interview-patterns-linear.test.ts`, verified the exact mathematical count of contiguous subarrays for `[1, -1, 1, 1, 1, -1]` with $k = 2$ and `[1, -1, -2, 2]` with $k = -2$. Fixed expected counts to 6 and 2 based on exhaustive prefix complement traces.
+- **C1 (P1 - Kernighan 32-bit Bitwise Unsigned Truncation)**: In `examples/linear-structures-and-deque.test.ts`, `countSetBitsKernighan(0xffffffff)` previously evaluated `x & (x - 1)` as signed 32-bit integers, where `0xffffffff` becomes `-1` and `-1 & -2` evaluates to `-2` (signed negative), causing premature loop exit. Coerced all bitwise operations to unsigned uint32 via `(x & (x - 1)) >>> 0`.
+- **C2 (P1 - Subarray Sum Equals K Negative Counter Permutations)**: In `examples/interview-patterns-linear.test.ts`, verified the exact mathematical count of contiguous subarrays for `[1, -1, 1, 1, 1, -1]` with $k = 2$ and `[1, -1, -2, 2]` with $k = -2$. Fixed expected counts to 6 and 2 based on exhaustive prefix complement traces.
 - **C3 (P2 - TypeScript Non-Null Index Access Assertions)**: Under `noUncheckedIndexedAccess: true`, array index mutations (`this.tree[i] += delta`, `this.rank[rootX]++`, `z[i]++`, `p[i]++`) required explicit non-null assertions `!++` to guarantee zero compiler warnings under strict TypeScript type checking.
 - **C4 (P2 - Mermaid 12 Node and Edge Ordering Constraints)**: Across all 14 modules, ensured flowchart nodes strictly follow intended chronological execution orders (e.g. topological sorting DAGs, KMP pipelines, Work-Span models) using directed layout declarations (`flowchart TD` or `flowchart LR`) and quoted edge labels `-->|"..."|` to prevent layout engine inversions.
 
@@ -69,7 +69,7 @@ All findings resolved before final gate. Track is verified, tested, fully docume
 
 - **Sources processed**: CS50 AI Lecture 0 materials — slides PDF parsed once with LiteParse (`lit parse --format markdown --ocr-language eng`, OCR route after `lit is-complex` exit 1 on sparse slide pages; 105 pages), lecture notes, transcript, and `src0/` (`maze.py`, `maze1–3.txt`). The CS50 maze demo was run as a behavioural reference (DFS stack frontier, 11 states explored on `maze1.txt`) before its fixture count was asserted in the new tests. All content was rewritten originally; no CS50 text or code was vendored.
 - **Placement decisions (delete-first audit)**: BFS/DFS already owned by Module 07, Dijkstra/A* contracts by Module 08, state-space backtracking by Module 09 — cross-linked, not rewritten. New material (formal search-problem tuple, frontier/explored loop, greedy best-first + Manhattan, adversarial search: minimax, alpha-beta pruning, depth-limited minimax) landed as Module 15, registered in `.agents/OWNERSHIP.md` with explicit disambiguation from GAN minimax (`algorithms/ml-foundations`) and the modern LLM agent (`architecture/ai-engineering`). Glossary gained 15 bilingual terms; cheatsheet gained §7; exam bank gained Domain 15 (Q-DSA-076–080, now 80 questions).
-- **Executable proofs**: `examples/15-ai-search-and-adversarial-search.test.ts` (8 tests, 0 skipped) — BFS weighted-cost counterexample, inadmissible-heuristic A* failure (cost 5 vs optimal 2) and admissible recovery, DFS non-termination without explored set, maze parity with the CS50 reference count (11 expansions), 200-run fast-check property (A* Manhattan = BFS optimum), exhaustive alpha-beta ≡ minimax equivalence over all reachable tic-tac-toe states, depth-limited exactness at full depth.
+- **Executable proofs**: `examples/ai-search-and-adversarial-search.test.ts` (8 tests, 0 skipped) — BFS weighted-cost counterexample, inadmissible-heuristic A* failure (cost 5 vs optimal 2) and admissible recovery, DFS non-termination without explored set, maze parity with the CS50 reference count (11 expansions), 200-run fast-check property (A* Manhattan = BFS optimum), exhaustive alpha-beta ≡ minimax equivalence over all reachable tic-tac-toe states, depth-limited exactness at full depth.
 - **Gates**: track `npm test` 110/110 pass, `npm run typecheck` exit 0, root `npm run check` exit 0 (format, lint, wrap/table/link/Mermaid/KaTeX/headings/questions/SVG all clean). A KaTeX failure on `$h^*(n)$` (Markdown emphasis eats the asterisk) was fixed as `$h^{\ast}(n)$`.
 - **Status**: awaiting Opus final gate and merge per AGENTS.md multi-agent rules; not merged by the authoring companion.
 
@@ -90,4 +90,4 @@ Five read-only Ember 1.1 reviewers (correctness, factual fidelity vs CS50 source
 
 - Completed all 15 modules (30 Study Cases, 49 Expert bullets, 39 pseudocode markers with full implementations linked in `examples/lib/`), created `STUDY-PATH.md`, anchored 77 exam `Ref:` lines with official URLs and a complete 82-row scoring key, upgraded 22 positive TLA-ts specs with `(): boolean` invariants, module anchor comments, and 22 seeded-bug negative specs. Track gates and scoped root checks pass.
 - TLA-ts specs: `01-binary-counter`, `02-circular-deque`, `02-min-stack`, `02-sentinel-linked-list`, `02-two-stack-queue`, `03-robin-hood-hash-table`, `06-fenwick-tree`, `06-median-finder`, `06-min-heap`, `06-trie`, `08-disjoint-set-union`, `13-bloom-filter`, `13-consistent-hash-ring`, `13-count-min-sketch`, `13-lru-cache`, `14-counting-semaphore`, `14-mutex`, `14-treiber-stack`, `01-resizing-array`, `01-shrinking-array`, `02-head-index-queue`, `05-binary-lifting`.
-- TLA-ts triage: pure one-shot algorithms and helpers in `01b-recurrences-and-amortization.ts` (pure helpers only: `classifyMaster`, `exactPowerRecurrence`, `akraBazziP`, `insertionSortChecked`; `ShrinkingArray` modeled via `01c-shrinking-array.ts`), `01-models-and-asymptotics.ts`, `02-linear-structures-and-deque.ts`, `02b-linear-structures-deep.ts`, `02b-queues-and-min-stack.ts`, `03-hashing-and-hash-tables.ts`, `04-sorting-and-selection.ts`, `05-interview-patterns-linear.ts`, `05b-sweep-line-lca-and-tree-dp.ts`, `06-trees-and-heaps.ts`, `07-graph-traversals.ts`, `08-shortest-paths-and-mst.ts`, `09-backtracking-and-divide-conquer.ts`, `10-dynamic-programming.ts`, `11-greedy-algorithms.ts`, `12-string-pattern-matching.ts`, `13-probabilistic-and-caches.ts`, `14-concurrency-and-interview.ts`, `15-ai-search-and-adversarial-search.ts` — tla: not applicable — stateless single-pass, pure arithmetic/hash/sampling, or one-shot algorithm/DP helpers verified by `node:test` + `fast-check`; modeled stateful structures are covered by the specs above. `ResizingArray`, `HeadIndexQueue`, `BinaryLifting`, and the shrink-policy `ShrinkingArray` in `01c-shrinking-array.ts` (re-exported by `01b-recurrences-and-amortization.ts`) are modeled by the positive/negative TLA-ts specs listed above.
+- TLA-ts triage: pure one-shot algorithms and helpers in `binary-counter.ts` (pure helper only: `popcount`; `BinaryCounter` modeled via the `01-binary-counter` spec), `recurrences-and-amortization.ts` (pure helpers only: `classifyMaster`, `exactPowerRecurrence`, `akraBazziP`, `insertionSortChecked`; `ShrinkingArray` modeled via `shrinking-array.ts`), `models-and-asymptotics.ts`, `linear-structures-and-deque.ts`, `linear-structures-deep.ts`, `queues-and-min-stack.ts`, `hashing-and-hash-tables.ts`, `sorting-and-selection.ts`, `interview-patterns-linear.ts`, `sweep-line-lca-and-tree-dp.ts`, `trees-and-heaps.ts`, `graph-traversals.ts`, `shortest-paths-and-mst.ts`, `backtracking-and-divide-conquer.ts`, `dynamic-programming.ts`, `greedy-algorithms.ts`, `string-pattern-matching.ts`, `probabilistic-and-caches.ts`, `concurrency-and-interview.ts`, `ai-search-and-adversarial-search.ts` — tla: not applicable — stateless single-pass, pure arithmetic/hash/sampling, or one-shot algorithm/DP helpers verified by `node:test` + `fast-check`; modeled stateful structures are covered by the specs above. `ResizingArray`, `HeadIndexQueue`, `BinaryLifting`, and the shrink-policy `ShrinkingArray` in `shrinking-array.ts` (re-exported by `recurrences-and-amortization.ts`) are modeled by the positive/negative TLA-ts specs listed above.

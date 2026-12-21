@@ -1,8 +1,8 @@
 // Bounds: m = 16 bits, k = 2 hash functions, items in {"a", "b", "c"}, at most 3 adds.
 // Unmodeled: the false-positive
 // rate (a probability over many items, checked statistically in the node:test suite).
-// Implementation: algorithms/dsa/examples/lib/13-probabilistic-and-caches.ts (BloomFilter, fnv1a).
-import { BloomFilter } from '../lib/13-probabilistic-and-caches.ts';
+// Implementation: algorithms/dsa/examples/lib/probabilistic-and-caches.ts (BloomFilter, fnv1a).
+import { BloomFilter } from '../lib/probabilistic-and-caches.ts';
 
 let filter = new BloomFilter(16, 2);
 let added: string[] = [];

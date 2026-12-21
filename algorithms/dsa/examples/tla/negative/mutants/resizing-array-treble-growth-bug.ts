@@ -1,5 +1,5 @@
 // Seeded bug for the TLA-ts invariant check: resize triples capacity instead of doubling, so capacity leaves the power-of-two growth policy.
-// Copied from ../../../lib/01-models-and-asymptotics.ts; only the marked defect differs.
+// Copied from ../../../lib/models-and-asymptotics.ts; only the marked defect differs.
 export class ResizingArray<T> {
   private buffer: (T | undefined)[];
   private size = 0;

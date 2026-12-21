@@ -4,7 +4,7 @@ Azure Resource Manager (ARM) is the control-plane front door for Azure resources
 
 This module covers Azure-specific implementation details. For provider-neutral infrastructure-as-code concepts, state, locking, and Terraform mechanics, see [Terraform](../../terraform/README.md). For cloud model and governance foundations, see [Cloud Foundations](../../../architecture/cloud-foundations/README.md). For general networking and routing concepts used by private deployment agents, see [Networking](../../../architecture/networking/README.md).
 
-**Verified tool baseline for examples and discussion:** Azure CLI 2.93.0, Bicep 0.49.2, Terraform `hashicorp/azurerm` 5.14.0, PSRule for Azure 1.47.0, Node.js 26.13.0, and TypeScript 7.0.2.
+**Verified tool baseline for examples and discussion:** Azure CLI 2.93.0, Bicep 0.49.2, Terraform `hashicorp/azurerm` 5.14.0, PSRule for Azure 1.47.0, Node.js 26.13.0, and TypeScript 7.1.2.
 
 ---
 

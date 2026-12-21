@@ -14,17 +14,17 @@
 
 | Module | State | Proof file | Tests |
 | --- | --- | --- | --- |
-| 01 Data Models & Query Languages | done | `examples/01-slotted-page.test.ts` | pass |
-| 02 Storage Engines: B-Trees & LSM | done | `examples/02-bplus-tree.test.ts`, `examples/03-mini-lsm.test.ts` | pass |
-| 03 Indexing Theory & Vector Search | done | `examples/12-vector-ann-hnsw.test.ts` | pass |
-| 04 Buffer Management & OS I/O | done | `examples/04-buffer-pool.test.ts` | pass |
-| 05 Transactions, ACID & Isolation | done | `examples/05-mvcc-transaction-manager.test.ts` | pass |
-| 06 Durability, WAL & ARIES Recovery | done | `examples/06-aries-wal-recovery.test.ts` | pass |
-| 07 Replication Mechanics & Consensus | done | `examples/07-replication-quorum.test.ts` | pass |
-| 08 Partitioning, Consistent Hashing & Routing | done | `examples/08-consistent-hashing.test.ts` | pass |
-| 09 Caching Theory & Consistency | done | `examples/09-cache-xfetch.test.ts` | pass |
-| 10 Encoding, Serialization & Schema Evolution | done | `examples/10-schema-evolution.test.ts` | pass |
-| 11 Stream Processing & Event Logs | done | `examples/11-stream-table-duality.test.ts` | pass |
+| 01 Data Models & Query Languages | done | `examples/slotted-page.test.ts` | pass |
+| 02 Storage Engines: B-Trees & LSM | done | `examples/bplus-tree.test.ts`, `examples/mini-lsm.test.ts` | pass |
+| 03 Indexing Theory & Vector Search | done | `examples/vector-ann-hnsw.test.ts` | pass |
+| 04 Buffer Management & OS I/O | done | `examples/buffer-pool.test.ts` | pass |
+| 05 Transactions, ACID & Isolation | done | `examples/mvcc-transaction-manager.test.ts` | pass |
+| 06 Durability, WAL & ARIES Recovery | done | `examples/aries-wal-recovery.test.ts` | pass |
+| 07 Replication Mechanics & Consensus | done | `examples/replication-quorum.test.ts` | pass |
+| 08 Partitioning, Consistent Hashing & Routing | done | `examples/consistent-hashing.test.ts` | pass |
+| 09 Caching Theory & Consistency | done | `examples/cache-xfetch.test.ts` | pass |
+| 10 Encoding, Serialization & Schema Evolution | done | `examples/schema-evolution.test.ts` | pass |
+| 11 Stream Processing & Event Logs | done | `examples/stream-table-duality.test.ts` | pass |
 | 12 Architectural Decision Matrix & Polyglot | done | All examples (01–12) | pass |
 
 **Tooling:**
@@ -38,10 +38,10 @@
 
 ## Challenger review (Challenger companion · Muse Spark 1.3 · 2026-10-30)
 
-- **C1 (P1 - MVCC Snapshot Read Invariant Under Concurrent Commit)**: In `05-mvcc-transaction-manager.test.ts`, a transaction starting after snapshot creation ($T_{110} > T_{105}$) was committing before $T_{105}$'s second read. Identified that the initial visibility check allowed $T_{110}$'s mutation because it was committed; corrected visibility rule to strictly check $xmin > \text{snapshot.txnId}$ and ignore younger deletions ($xmax > \text{snapshot.txnId}$).
-- **C2 (P2 - Cache Stampede Concurrency Simulation)**: In `09-cache-xfetch.test.ts`, pointed out that a synchronous loop in single-threaded JavaScript cannot simulate a stampede because the first loop iteration synchronously populates the cache. Corrected to an asynchronous `setImmediate` simulation with `Promise.all` across 100 concurrent promises observing the expired cache simultaneously before write-back occurs.
-- **C3 (P2 - Consistent Hashing Variance & FNV-1a Clustering)**: In `08-consistent-hashing.test.ts`, FNV-1a on short strings without final avalanche bit-mixing caused 29.6% variance across 64 vnodes. Introduced Murmur3 avalanche finalizer (`fmix32`) and 128 vnodes, bringing distribution variance below 20% and migration within theoretical bounds ($1/5 \approx 20\%$).
-- **C4 (P3 - Stream-Table Duality Map Iteration Order)**: In `11-stream-table-duality.test.ts`, `Map.entries()` iteration order reflects key insertion order rather than offset order, causing false assertion failure when comparing against offset-sorted compacted logs. Standardized comparison to key-value object equivalence (`Object.fromEntries`).
+- **C1 (P1 - MVCC Snapshot Read Invariant Under Concurrent Commit)**: In `mvcc-transaction-manager.test.ts`, a transaction starting after snapshot creation ($T_{110} > T_{105}$) was committing before $T_{105}$'s second read. Identified that the initial visibility check allowed $T_{110}$'s mutation because it was committed; corrected visibility rule to strictly check $xmin > \text{snapshot.txnId}$ and ignore younger deletions ($xmax > \text{snapshot.txnId}$).
+- **C2 (P2 - Cache Stampede Concurrency Simulation)**: In `cache-xfetch.test.ts`, pointed out that a synchronous loop in single-threaded JavaScript cannot simulate a stampede because the first loop iteration synchronously populates the cache. Corrected to an asynchronous `setImmediate` simulation with `Promise.all` across 100 concurrent promises observing the expired cache simultaneously before write-back occurs.
+- **C3 (P2 - Consistent Hashing Variance & FNV-1a Clustering)**: In `consistent-hashing.test.ts`, FNV-1a on short strings without final avalanche bit-mixing caused 29.6% variance across 64 vnodes. Introduced Murmur3 avalanche finalizer (`fmix32`) and 128 vnodes, bringing distribution variance below 20% and migration within theoretical bounds ($1/5 \approx 20\%$).
+- **C4 (P3 - Stream-Table Duality Map Iteration Order)**: In `stream-table-duality.test.ts`, `Map.entries()` iteration order reflects key insertion order rather than offset order, causing false assertion failure when comparing against offset-sorted compacted logs. Standardized comparison to key-value object equivalence (`Object.fromEntries`).
 - **C5 (P2 - Lehman-Yao High-Key Invariant)**: In Module 02, verified that leaf splits in Lehman-Yao B-link trees must copy the separator key to the right sibling and parent while preserving it in the leaf, unlike classic internal node splits which push (remove) the median key.
 
 ---
@@ -60,8 +60,8 @@
 
 ## Resolution of findings (2026-10-30)
 
-- **C1 resolved**: Snapshot visibility rules strictly enforce $xmin > \text{snapshot.txnId}$ check in `05-mvcc-transaction-manager.test.ts`.
-- **C2 resolved**: Cache stampede simulated concurrently via async I/O delay in `09-cache-xfetch.test.ts`.
+- **C1 resolved**: Snapshot visibility rules strictly enforce $xmin > \text{snapshot.txnId}$ check in `mvcc-transaction-manager.test.ts`.
+- **C2 resolved**: Cache stampede simulated concurrently via async I/O delay in `cache-xfetch.test.ts`.
 - **C3 resolved**: Consistent hashing avalanche bit-mixer added; variance verified.
 - **C4 resolved**: Stream-table duality dictionary equality verified.
 - **C5 resolved**: B+Tree split rules formally documented in Module 02 and CHEATSHEET.
@@ -73,8 +73,8 @@
 - Lane completed Study Cases/Expert/Continuity in all 12 modules, created `STUDY-PATH.md`, added 16 pseudocode markers, extracted 13 libraries, added 10 positive + 10 negative TLA-ts specs with faithful mutants, anchored all 65 exam `Ref:` lines and added a complete 65-row scoring key. Track gates and 9 scoped root checks passed.
 - TLA-ts triage:
   - `examples/tla/01-slotted-page.tla.ts`, `02-bplus-tree.tla.ts`, `03-mini-lsm.tla.ts`, `04-buffer-pool.tla.ts`, `05-mvcc-snapshot.tla.ts`, `06-aries-recovery.tla.ts`, `07-replication-quorum.tla.ts`, `11-stream-table-duality.tla.ts`, `13-bounded-policy-cache.tla.ts`, `13-wait-for-lock.tla.ts`: modeled invariants with seeded-bug negative specs.
-  - `examples/lib/08-consistent-hashing.ts` (`ConsistentHashRing`): tla: not applicable — deterministic hash-ring math (`Math.imul`/unsigned shifts) verified via distribution and migration tests.
-  - `examples/lib/09-cache-xfetch.ts` (`XFetchCache`): tla: not applicable — probabilistic arithmetic early-expiration estimator (`Math.log`/`Math.random`) with no finite state machine protocol.
-  - `examples/lib/10-schema-evolution.ts` (`BinarySchemaSerializer`): tla: not applicable — stateless binary wire encoder/decoder (`DataView`/`TextEncoder`) with no finite state machine.
-  - `examples/lib/12-vector-ann-hnsw.ts` (`InvertedIndexBM25`, `ToyHNSW`, `euclideanDistance`): tla: not applicable — floating-point BM25 scoring and approximate vector distance routines without discrete protocol state invariants.
-  - `examples/lib/13-caching-and-deadlocks.ts` (`SingleFlightCache`): tla: not applicable — async Promise coalescer tested directly with concurrent microtask rejection/retry assertions (`BoundedPolicyCache` and `WaitForLockManager` in the same file are modeled).
+  - `examples/lib/consistent-hashing.ts` (`ConsistentHashRing`): tla: not applicable — deterministic hash-ring math (`Math.imul`/unsigned shifts) verified via distribution and migration tests.
+  - `examples/lib/cache-xfetch.ts` (`XFetchCache`): tla: not applicable — probabilistic arithmetic early-expiration estimator (`Math.log`/`Math.random`) with no finite state machine protocol.
+  - `examples/lib/schema-evolution.ts` (`BinarySchemaSerializer`): tla: not applicable — stateless binary wire encoder/decoder (`DataView`/`TextEncoder`) with no finite state machine.
+  - `examples/lib/vector-ann-hnsw.ts` (`InvertedIndexBM25`, `ToyHNSW`, `euclideanDistance`): tla: not applicable — floating-point BM25 scoring and approximate vector distance routines without discrete protocol state invariants.
+  - `examples/lib/caching-and-deadlocks.ts` (`SingleFlightCache`): tla: not applicable — async Promise coalescer tested directly with concurrent microtask rejection/retry assertions (`BoundedPolicyCache` and `WaitForLockManager` in the same file are modeled).

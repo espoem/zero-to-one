@@ -75,7 +75,7 @@ Given a set of $n$ activities with start times $s_i$ and finish times $f_i$, sel
 - Since $f(g_1) \le f(o_1) \le s(o_2)$, $g_1$ does not conflict with $o_2$. Thus $O'$ is non-overlapping and has size $m$.
 - Continuing inductively for all steps $i = 2, \dots, k$, we replace $o_i$ with $g_i$. Hence $|G| = |O|$, proving greedy optimality in $O(n \log n)$ time.
 
-<!-- algorithm: MAX_NON_OVERLAPPING_INTERVALS lib=../examples/lib/11-greedy-algorithms.ts#maxNonOverlappingIntervals -->
+<!-- algorithm: MAX_NON_OVERLAPPING_INTERVALS lib=../examples/lib/greedy-algorithms.ts#maxNonOverlappingIntervals -->
 
 ```text
 MAX_NON_OVERLAPPING_INTERVALS(intervals)
@@ -94,7 +94,7 @@ MAX_NON_OVERLAPPING_INTERVALS(intervals)
 
 **Optimizations:** Copying before sorting preserves caller immutability; sorting strictly by `end` (breaking ties arbitrarily) works for half-open or closed non-strict intervals (`start >= lastEnd`), and when input intervals arrive pre-sorted by finish time the scan drops to $\Theta(n)$ time and $O(1)$ extra space excluding output.
 
-**Implementation:** [`11-greedy-algorithms.ts`](../examples/lib/11-greedy-algorithms.ts) (`maxNonOverlappingIntervals`).
+**Implementation:** [`greedy-algorithms.ts`](../examples/lib/greedy-algorithms.ts) (`maxNonOverlappingIntervals`). Python: [`max_non_overlapping_intervals`](../examples/python/lib/greedy_algorithms.py); Scala: [`maxNonOverlappingIntervals`](../examples/scala/lib/GreedyAlgorithms.scala).
 
 ```typescript
 export interface Interval {
@@ -183,7 +183,7 @@ Given circular arrays `gas` and `cost`, find the unique starting station to comp
   - If `tank < 0`: station `start` through `i` cannot be the start of a valid circuit (any prefix would run dry). Reset `start = i + 1` and `tank = 0`.
 - If total gas $\ge$ total cost, `start` is guaranteed to be valid!
 
-<!-- algorithm: CAN_COMPLETE_CIRCUIT lib=../examples/lib/11-greedy-algorithms.ts#canCompleteCircuit -->
+<!-- algorithm: CAN_COMPLETE_CIRCUIT lib=../examples/lib/greedy-algorithms.ts#canCompleteCircuit -->
 
 ```text
 CAN_COMPLETE_CIRCUIT(gas, cost, n)
@@ -204,7 +204,7 @@ CAN_COMPLETE_CIRCUIT(gas, cost, n)
 
 **Optimizations:** Tracking `total` and `tank` in one pass eliminates the $O(n^2)$ brute-force simulation from every starting index and avoids cloning circular arrays; the trade-off is that it returns only the unique guaranteed starting index (not all valid starts if multiple ties exist when `total >= 0`).
 
-**Implementation:** [`11-greedy-algorithms.ts`](../examples/lib/11-greedy-algorithms.ts) (`canCompleteCircuit`).
+**Implementation:** [`greedy-algorithms.ts`](../examples/lib/greedy-algorithms.ts) (`canCompleteCircuit`). Python: [`can_complete_circuit`](../examples/python/lib/greedy_algorithms.py); Scala: [`canCompleteCircuit`](../examples/scala/lib/GreedyAlgorithms.scala).
 
 ---
 
@@ -264,8 +264,8 @@ _Jump Game tracks `maxReach` in $O(1)$ space, Gas Station resets `start = i + 1`
 
 ## Expert and Niche Boundary Cases
 
-- **Arbitrary coin-change greedy counterexample vs DP optimum — Trigger:** Running greedy coin selection on non-canonical denominations `coins = [1, 3, 4]` with `target = 6`. **Observable signal:** Greedy returns `3` coins (`4 + 1 + 1`) while bottom-up DP returns `2` coins (`3 + 3`), producing `greedyResult !== dpResult`. **Blast radius:** Suboptimal payouts, excess API/transaction fees, or false unsolvability reports when no unit coin exists. **Decision/containment rule:** Treat greedy as invalid unless the denomination system is formally proven canonical; fall back to DP for arbitrary sets. Proof: [`../examples/11-greedy-algorithms.test.ts`](../examples/11-greedy-algorithms.test.ts) › `"Module 11: Greedy Algorithms and Exchange Arguments"` — asserts `coinChangeGreedy([1, 3, 4], 6) === 3`, `coinChangeDP([1, 3, 4], 6) === 2`, and `greedyResult !== dpResult`.
-- **Fractional vs 0/1 knapsack value-density boundary — Trigger:** Assuming sorting by `value / weight` ratio stays optimal when items become indivisible (0/1) rather than divisible (fractional). **Observable signal:** Fractional knapsack maximizes smoothly and monotonically with capacity, whereas indivisible items leave slack capacity unfilled so a lower-ratio pair can beat the highest-ratio item. **Blast radius:** Suboptimal packing and bin-allocation revenue loss whenever item splitting is disallowed. **Decision/containment rule:** Allow ratio-greedy only when items are continuously divisible; use 0/1 DP or branch-and-bound for indivisible items. Proof: [`../examples/11-greedy-algorithms.test.ts`](../examples/11-greedy-algorithms.test.ts) › `"Module 11: Greedy Algorithms and Exchange Arguments"` — verifies fractional knapsack yields `240` on capacity `50` and stays monotonic across 100 random capacity pairs.
+- **Arbitrary coin-change greedy counterexample vs DP optimum — Trigger:** Running greedy coin selection on non-canonical denominations `coins = [1, 3, 4]` with `target = 6`. **Observable signal:** Greedy returns `3` coins (`4 + 1 + 1`) while bottom-up DP returns `2` coins (`3 + 3`), producing `greedyResult !== dpResult`. **Blast radius:** Suboptimal payouts, excess API/transaction fees, or false unsolvability reports when no unit coin exists. **Decision/containment rule:** Treat greedy as invalid unless the denomination system is formally proven canonical; fall back to DP for arbitrary sets. Proof: [`../examples/greedy-algorithms.test.ts`](../examples/greedy-algorithms.test.ts) › `"Module 11: Greedy Algorithms and Exchange Arguments"` — asserts `coinChangeGreedy([1, 3, 4], 6) === 3`, `coinChangeDP([1, 3, 4], 6) === 2`, and `greedyResult !== dpResult`.
+- **Fractional vs 0/1 knapsack value-density boundary — Trigger:** Assuming sorting by `value / weight` ratio stays optimal when items become indivisible (0/1) rather than divisible (fractional). **Observable signal:** Fractional knapsack maximizes smoothly and monotonically with capacity, whereas indivisible items leave slack capacity unfilled so a lower-ratio pair can beat the highest-ratio item. **Blast radius:** Suboptimal packing and bin-allocation revenue loss whenever item splitting is disallowed. **Decision/containment rule:** Allow ratio-greedy only when items are continuously divisible; use 0/1 DP or branch-and-bound for indivisible items. Proof: [`../examples/greedy-algorithms.test.ts`](../examples/greedy-algorithms.test.ts) › `"Module 11: Greedy Algorithms and Exchange Arguments"` — verifies fractional knapsack yields `240` on capacity `50` and stays monotonic across 100 random capacity pairs.
 - **Zero-frequency or single-symbol degenerate Huffman tree — Trigger:** Constructing a Huffman prefix tree from an alphabet containing only one unique symbol (zero internal merge steps). **Observable signal:** Standard edge labeling assigns an empty 0-bit codeword unless special-cased, leaving encoded stream length `0` and making decoding ambiguous without an explicit symbol count. **Blast radius:** Corrupt compressed archives or infinite loops inside bit-reader decoders. **Decision/containment rule:** Assign a 1-bit codeword (`"0"`) and store original symbol count in the header whenever `|alphabet| === 1`, rejecting empty input explicitly. Proof: non-executable — Huffman tree construction is taught analytically via CLRS Lemmas 16.2–16.3 and is not implemented in the executable suite; see [§4](#4-classic-greedy-archetype-ii-huffman-coding).
 
 ## Continuity

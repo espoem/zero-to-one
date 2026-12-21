@@ -32,7 +32,7 @@ _Step-by-step Dijkstra execution: popping `(1, C)` relaxes `C -> B` from `4` to 
 
 Dijkstra relies on a **Greedy Monotonicity Invariant**: once a vertex $u$ is popped from the min-heap, its shortest path distance $\text{dist}[u]$ is permanently finalized and will never be improved. If an edge has a negative weight ($w(x, y) < 0$), a path traversing through $x$ and $y$ later could reduce $\text{dist}[u]$ after $u$ was already finalized, violating the greedy choice property and producing incorrect distances.
 
-<!-- algorithm: DIJKSTRA lib=../examples/lib/08-shortest-paths-and-mst.ts#dijkstra -->
+<!-- algorithm: DIJKSTRA lib=../examples/lib/shortest-paths-and-mst.ts#dijkstra -->
 
 ```text
 DIJKSTRA(V, E, src)
@@ -53,7 +53,7 @@ DIJKSTRA(V, E, src)
 
 **Optimizations:** Lazy duplicate heap entries plus the `if d > dist[u] continue` guard skip stale relaxations in $O(1)$ without implementing decrease-key pointers, trading slightly higher peak heap size ($O(E)$ instead of $O(V)$) for simpler, cache-friendly code.
 
-**Implementation:** [`08-shortest-paths-and-mst.ts`](../examples/lib/08-shortest-paths-and-mst.ts) (`dijkstra`).
+**Implementation:** [`shortest-paths-and-mst.ts`](../examples/lib/shortest-paths-and-mst.ts) (`dijkstra`). Python: [`dijkstra`](../examples/python/lib/shortest_paths_and_mst.py); Scala: [`dijkstra`](../examples/scala/lib/ShortestPathsAndMst.scala).
 
 ---
 
@@ -76,7 +76,7 @@ flowchart TD
 
 In a graph with $V$ vertices without negative cycles, any shortest path contains at most $V - 1$ edges. Therefore, relaxing all edges $V - 1$ times guarantees that all shortest paths are computed. If an edge can still relax on the $V$-th pass, a **negative-weight cycle** must exist, allowing an infinite loop of decreasing distances.
 
-<!-- algorithm: BELLMAN_FORD lib=../examples/lib/08-shortest-paths-and-mst.ts#bellmanFord -->
+<!-- algorithm: BELLMAN_FORD lib=../examples/lib/shortest-paths-and-mst.ts#bellmanFord -->
 
 ```text
 BELLMAN_FORD(V, E, src)
@@ -100,7 +100,7 @@ BELLMAN_FORD(V, E, src)
 
 **Optimizations:** Checking `if not changed break` terminates early as soon as shortest paths converge (often well before $V - 1$ passes), and guarding `dist[u] != INF` avoids propagating negative cycles unreachable from `src` or subtracting from `Infinity`.
 
-**Implementation:** [`08-shortest-paths-and-mst.ts`](../examples/lib/08-shortest-paths-and-mst.ts) (`bellmanFord`).
+**Implementation:** [`shortest-paths-and-mst.ts`](../examples/lib/shortest-paths-and-mst.ts) (`bellmanFord`). Python: [`bellman_ford`](../examples/python/lib/shortest_paths_and_mst.py); Scala: [`bellmanFord`](../examples/scala/lib/ShortestPathsAndMst.scala).
 
 ---
 
@@ -150,7 +150,7 @@ flowchart TD
    - If $\text{find}(u) \neq \text{find}(v)$: add $(u, v)$ to MST and call $\text{union}(u, v)$.
    - Else: discard (would create a cycle). **Complexity**: $O(E \log E) = O(E \log V)$.
 
-<!-- algorithm: KRUSKAL_MST lib=../examples/lib/08-shortest-paths-and-mst.ts#kruskalMST -->
+<!-- algorithm: KRUSKAL_MST lib=../examples/lib/shortest-paths-and-mst.ts#kruskalMST -->
 
 ```text
 KRUSKAL_MST(V, E)
@@ -169,7 +169,7 @@ KRUSKAL_MST(V, E)
 
 **Optimizations:** DSU union-by-rank plus path compression reduces cycle checks to $O(\alpha(V))$ amortized time, and early-stopping once `length(mst) == V - 1` skips remaining heavier edges on dense connected graphs.
 
-**Implementation:** [`08-shortest-paths-and-mst.ts`](../examples/lib/08-shortest-paths-and-mst.ts) (`kruskalMST`).
+**Implementation:** [`shortest-paths-and-mst.ts`](../examples/lib/shortest-paths-and-mst.ts) (`kruskalMST`). Python: [`kruskal_mst`](../examples/python/lib/shortest_paths_and_mst.py); Scala: [`kruskalMST`](../examples/scala/lib/ShortestPathsAndMst.scala).
 
 ### 2. Prim's Algorithm (Vertex Cut Expansion)
 
@@ -233,8 +233,8 @@ _Kruskal adds sorted edges while skipping cycles via DSU (whose `find(4)` path c
 
 ## Expert and Niche Boundary Cases
 
-- **Negative-weight cycle reachable from source detected on the $V$-th pass — Trigger:** Including a negative-sum directed cycle such as `1 -> 2 (1), 2 -> 3 (-3), 3 -> 1 (1)` reachable from `0 -> 1 (5)` inside Bellman-Ford. **Observable signal:** After `V - 1` passes, an edge still satisfies `dist[u] + w < dist[v]`, flipping `hasNegativeCycle` to `true`. **Blast radius:** Infinite-loop shortest-path loops, unbounded arbitrage paths, or garbage distance metrics if callers ignore the flag. **Decision/containment rule:** Always check `hasNegativeCycle` before reading `dist[]`; distinguish unreachable cycles via a super-source when global cycle freedom is required. Proof: [`../examples/08-shortest-paths-and-mst.test.ts`](../examples/08-shortest-paths-and-mst.test.ts) › `"Bellman-Ford handles negative edge weights and flags negative-weight cycles"` — verifies exact distance `2` on a negative-edge acyclic graph and `hasNegativeCycle === true` on the `1 -> 2 -> 3 -> 1` negative cycle.
-- **DSU equal-rank branch linking raw arguments instead of roots — Trigger:** Writing `this.parent[y] = x` instead of `this.parent[rootY] = rootX` inside the equal-rank merge branch of Disjoint-Set Union. **Observable signal:** Calling `union` on non-root nodes detaches `rootY` from `y`, so `find(rootY) !== find(x)` even though the sets were supposedly merged. **Blast radius:** Broken Kruskal MST cycle checks (phantom disconnected components or accidental cycles) and corrupted equivalence classes. **Decision/containment rule:** Always resolve `rootX = find(x)` and `rootY = find(y)` before mutating `parent` or `rank`, and never index `parent` by raw caller IDs. Proof: [`../examples/08-shortest-paths-and-mst.test.ts`](../examples/08-shortest-paths-and-mst.test.ts) › `"Kruskal's algorithm computes the Minimum Spanning Tree using DSU"` — asserts exact MST weight `6` and `3` edges on a `4`-node graph exercising DSU merges and cycle rejection.
+- **Negative-weight cycle reachable from source detected on the $V$-th pass — Trigger:** Including a negative-sum directed cycle such as `1 -> 2 (1), 2 -> 3 (-3), 3 -> 1 (1)` reachable from `0 -> 1 (5)` inside Bellman-Ford. **Observable signal:** After `V - 1` passes, an edge still satisfies `dist[u] + w < dist[v]`, flipping `hasNegativeCycle` to `true`. **Blast radius:** Infinite-loop shortest-path loops, unbounded arbitrage paths, or garbage distance metrics if callers ignore the flag. **Decision/containment rule:** Always check `hasNegativeCycle` before reading `dist[]`; distinguish unreachable cycles via a super-source when global cycle freedom is required. Proof: [`../examples/shortest-paths-and-mst.test.ts`](../examples/shortest-paths-and-mst.test.ts) › `"Bellman-Ford handles negative edge weights and flags negative-weight cycles"` — verifies exact distance `2` on a negative-edge acyclic graph and `hasNegativeCycle === true` on the `1 -> 2 -> 3 -> 1` negative cycle.
+- **DSU equal-rank branch linking raw arguments instead of roots — Trigger:** Writing `this.parent[y] = x` instead of `this.parent[rootY] = rootX` inside the equal-rank merge branch of Disjoint-Set Union. **Observable signal:** Calling `union` on non-root nodes detaches `rootY` from `y`, so `find(rootY) !== find(x)` even though the sets were supposedly merged. **Blast radius:** Broken Kruskal MST cycle checks (phantom disconnected components or accidental cycles) and corrupted equivalence classes. **Decision/containment rule:** Always resolve `rootX = find(x)` and `rootY = find(y)` before mutating `parent` or `rank`, and never index `parent` by raw caller IDs. Proof: [`../examples/shortest-paths-and-mst.test.ts`](../examples/shortest-paths-and-mst.test.ts) › `"Kruskal's algorithm computes the Minimum Spanning Tree using DSU"` — asserts exact MST weight `6` and `3` edges on a `4`-node graph exercising DSU merges and cycle rejection.
 - **Disconnected MST forests accepted silently as spanning trees — Trigger:** Calling `kruskalMST` on a disconnected graph and treating `mstEdges` as a single spanning tree without asserting `mstEdges.length === V - 1`. **Observable signal:** `kruskalMST` returns a minimum spanning _forest_ containing fewer than `V - 1` edges, leaving unreachable islands disconnected while returning a finite `totalWeight`. **Blast radius:** Partitioned network topologies or incomplete infrastructure plans misreported as connected. **Decision/containment rule:** Validate `mstEdges.length === V - 1` (for `V > 0`) at callers that require full connectivity, or explicitly name the output a forest. Proof: non-executable — the executable test asserts a connected `4`-node graph (`mstEdges.length === 3`) rather than a disconnected forest; see [§4](#1-kruskals-algorithm-edge-greedy--dsu).
 
 ## Continuity

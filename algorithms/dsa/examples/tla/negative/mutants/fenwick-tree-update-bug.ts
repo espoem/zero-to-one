@@ -1,5 +1,5 @@
 // Seeded bug for the TLA-ts invariant check: add walks every later slot instead of jumping by lowbit, double-counting deltas in prefix sums.
-// Copied from ../../../lib/06-trees-and-heaps.ts; only the marked defect differs.
+// Copied from ../../../lib/trees-and-heaps.ts; only the marked defect differs.
 export class FenwickTree {
   private tree: number[];
 

@@ -1,7 +1,7 @@
 // Seeded-bug spec: the equal-rank branch links the argument nodes instead of their roots, detaching the old root, so partitionMatchesModel must be violated (exit 12).
 // Bounds: 4 elements {0, 1, 2, 3}, union arguments in that domain, at most 3 union calls (enough to merge everything).
 // Unmodeled: the inverse-Ackermann amortized bound (a complexity claim, not a state invariant).
-// Implementation: algorithms/dsa/examples/lib/08-shortest-paths-and-mst.ts (DisjointSetUnion).
+// Implementation: algorithms/dsa/examples/lib/shortest-paths-and-mst.ts (DisjointSetUnion).
 import { DisjointSetUnion } from './mutants/dsu-link-non-root-bug.ts';
 
 let dsu = new DisjointSetUnion(4);

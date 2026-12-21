@@ -1,6 +1,6 @@
 # Kubernetes Curriculum & Architecture Guide
 
-Verified against Kubernetes 1.37.2 ("Garhwal"), Gateway API 1.7.0, etcd 3.7.3, containerd 2.4.2, Helm 4.3.1, Kustomize 5.8.3, kind 0.33.0, k3d 5.9.0, kubeconform 0.8.0, Chainsaw 0.2.15, Kyverno 1.19.2, KWOK 0.8.0, Node 26.13.0, TypeScript 7.1.2 on 2026-11-07.
+Verified against Kubernetes 1.37.2 ("Garhwal"), Gateway API 1.7.0, etcd 3.7.3, containerd 2.4.2, Helm 4.3.1, Kustomize 5.8.3, kind 0.33.0, k3d 5.9.0, kubeconform 0.8.0, Chainsaw 0.2.15, Kyverno 1.19.2, KWOK 0.8.0, Node 26.13.0, TypeScript 7.1.2 on 2026-12-21.
 
 ## Overview & Prerequisites
 

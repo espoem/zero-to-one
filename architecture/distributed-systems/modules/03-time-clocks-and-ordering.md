@@ -93,7 +93,7 @@ flowchart TD
     Comp -->|"exists x: V_A[x] > V_B[x] AND exists y: V_A[y] < V_B[y]"| Conc["V_A || V_B (Concurrent Conflict / Sibling branch)"]
 ```
 
-<!-- algorithm: VECTOR_CLOCK_COMPARE lib=../examples/lib/03-clocks-and-fencing.ts#VectorClock -->
+<!-- algorithm: VECTOR_CLOCK_COMPARE lib=../examples/lib/clocks-and-fencing.ts#VectorClock -->
 
 ```text
 VECTOR_CLOCK_COMPARE(v1, v2)
@@ -112,7 +112,7 @@ The loop tracks strict dominance in both coordinate directions; at termination, 
 
 **Optimizations:** Replacing fixed-size arrays with Hybrid Logical Clocks `(l, c)` cuts per-message metadata from $O(N)$ to $O(1)$ (64 bits), trading away exact concurrency detection in favor of a physical-drift-bounded causal order. Dotted Version Vectors compress sibling metadata in leaderless stores when actors outnumber servers.
 
-Runnable TypeScript implementation: [`VectorClock`](../examples/lib/03-clocks-and-fencing.ts).
+Runnable implementations: TypeScript [`VectorClock`](../examples/lib/clocks-and-fencing.ts), Python [`VectorClock`](../examples/python/lib/clocks_and_fencing.py), Scala [`VectorClock`](../examples/scala/lib/ClocksAndFencing.scala).
 
 ```typescript
 export function compareVectorClocks(
@@ -207,7 +207,7 @@ flowchart TD
 
 ---
 
-<!-- algorithm: FENCED_WRITE lib=../examples/lib/03-clocks-and-fencing.ts#FencedStorage -->
+<!-- algorithm: FENCED_WRITE lib=../examples/lib/clocks-and-fencing.ts#FencedStorage -->
 
 ```text
 FENCED_WRITE(store, token, value)
@@ -223,7 +223,7 @@ Checking `token < store.highestToken` atomically at the storage boundary rejects
 
 **Optimizations:** Persisting `highestToken` in the same atomic conditional write (CAS / SQL `WHERE fencing_token <= $1`) eliminates an extra read round-trip, trading off slightly wider row metadata for atomic storage-side enforcement.
 
-Runnable TypeScript implementation: [`FencedStorage`](../examples/lib/03-clocks-and-fencing.ts).
+Runnable implementations: TypeScript [`FencedStorage`](../examples/lib/clocks-and-fencing.ts), Python [`FencedStorage`](../examples/python/lib/clocks_and_fencing.py), Scala [`FencedStorage`](../examples/scala/lib/ClocksAndFencing.scala).
 
 ## Study Cases: Common Failure Modes vs. Production Practice
 
@@ -242,7 +242,7 @@ Runnable TypeScript implementation: [`FencedStorage`](../examples/lib/03-clocks-
 ## Expert and Niche Boundary Cases
 
 - **Equal-token retry ambiguity on strict-inequality fence — Trigger:** A storage fence checks `token < highestToken` rather than `<=` so a holder of the active token can retry after a timeout. **Observable signal:** A retried non-idempotent payload carrying the same token passes the fence check and overwrites the earlier write from that same token epoch. **Blast radius:** Intra-epoch duplicate writes break idempotency even when cross-epoch stale holders are rejected. **Decision/containment rule:** Pair `<` fences with per-operation idempotency keys, or enforce `<=` for single-use token-to-write leases. Proof: non-executable — the suite exercises a strictly lower stale token (`33 < 34`) rather than equal-token retries; see [§6](#6-distributed-leases-gc-pauses-and-fencing-tokens).
-- **Lamport scalar order hides true concurrency — Trigger:** Two isolated nodes perform local events (`P1` sends nothing; `P2` ticks locally) producing `L(a) = 1 < L(b) = 2`. **Observable signal:** Comparing scalar Lamport timestamps suggests `a -> b` even though no causal message path exists between `P1` and `P2`. **Blast radius:** Conflict-resolution logic built on scalar timestamps silently discards concurrent branches instead of surfacing siblings. **Decision/containment rule:** Use Vector Clocks (comparing coordinate-wise dominance) whenever detecting `a || b` concurrency is required. Proof: [`../examples/03-clocks-ordering-and-fencing.test.ts`](../examples/03-clocks-ordering-and-fencing.test.ts) › `"Vector Clocks accurately distinguish causal sequence from concurrency"` — asserts `VectorClock.compare` returns `'CONCURRENT'` for `[1,1,0]` vs `[0,0,1]` and `[1,0,0]` vs `[0,0,1]`.
+- **Lamport scalar order hides true concurrency — Trigger:** Two isolated nodes perform local events (`P1` sends nothing; `P2` ticks locally) producing `L(a) = 1 < L(b) = 2`. **Observable signal:** Comparing scalar Lamport timestamps suggests `a -> b` even though no causal message path exists between `P1` and `P2`. **Blast radius:** Conflict-resolution logic built on scalar timestamps silently discards concurrent branches instead of surfacing siblings. **Decision/containment rule:** Use Vector Clocks (comparing coordinate-wise dominance) whenever detecting `a || b` concurrency is required. Proof: [`../examples/clocks-and-fencing.test.ts`](../examples/clocks-and-fencing.test.ts) › `"Vector Clocks accurately distinguish causal sequence from concurrency"` — asserts `VectorClock.compare` returns `'CONCURRENT'` for `[1,1,0]` vs `[0,0,1]` and `[1,0,0]` vs `[0,0,1]`.
 - **TrueTime uncertainty spikes stall commits globally — Trigger:** GPS antenna loss, leap-second smearing drift, or datacenter network faults widen TrueTime uncertainty $\epsilon$ far above normal ~1–7 ms bounds. **Observable signal:** Commit-wait pause durations ($2\epsilon$) climb sharply, driving read-write transaction tail latency and lock hold times up across shards while `TT.now()` interval width alerts fire. **Blast radius:** Cross-shard lock queues back up and saturate concurrency limits without data corruption. **Decision/containment rule:** Preserve safety by waiting the full reported $2\epsilon$ (never bypass commit-wait), alert on uncertainty percentiles before SLA breach, and shift read-only traffic to bounded-staleness snapshots. Proof: non-executable — hardware GPS/atomic clock uncertainty widening is outside the hermetic local suite; see [§5](#5-google-spanners-truetime-and-commit-wait).
 
 ## Continuity

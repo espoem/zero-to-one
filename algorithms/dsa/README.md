@@ -1,8 +1,8 @@
 # Data Structures & Algorithms: Computational Mechanics to Staff Engineering
 
-A mathematically grounded, production-verified curriculum in algorithm design, computational complexity, and runtime data structures. Every theoretical concept is accompanied by formal proofs, invariant definitions, and deterministic, executable TypeScript test suites running directly under Node.js 26 without transpilation build steps.
+A mathematically grounded, production-verified curriculum in algorithm design, computational complexity, and runtime data structures. Every theoretical concept is accompanied by formal proofs, invariant definitions, and deterministic, executable implementations in the primary trio: TypeScript 7.1.2 (Node.js 26 + `fast-check`), Python 3.15.3 via `uv` (Hypothesis), and Scala 3.10.1 (MUnit + `munit-scalacheck`).
 
-> Verified against Node 26.12.1, TypeScript 7.1.2 on 2026-12-13
+> Verified against Node 26.12.1, TypeScript 7.1.2, Python 3.15.3, uv 0.13.9, Hypothesis 6.177.1, OpenJDK 25.0.5 LTS, Scala 3.10.1, MUnit 1.3.6, munit-scalacheck 1.3.1 on 2026-12-21
 
 ---
 
@@ -99,23 +99,27 @@ This track provides preparation for premier academic examinations and experience
 
 ## 4. Runnable Instructions & Verification
 
-All code examples and test suites run natively under Node.js 26 using Node's built-in test runner (`node:test`) and type stripping (`--experimental-strip-types` enabled by default in Node 26):
+All executable proofs ship in all three primary languages: the TypeScript baseline runs natively under Node.js 26 (`node:test` + `fast-check`), the Python implementations live in [`examples/python/`](examples/python/) (Python 3.15.3 via `uv` + Hypothesis), and the Scala 3 implementations live in [`examples/scala/`](examples/scala/) (Scala 3.10.1 + MUnit + `munit-scalacheck`). The library modules stay free of test registration so the test suites and bounded TLA-ts specs import the same implementations:
 
 ```bash
-# Enter track directory
+# Enter track directory and install pinned toolchain/dependencies
 cd algorithms/dsa
+mise install && mise exec -- npm ci
 
-# Install pinned development dependencies (fast-check property testing)
-mise exec -- npm install
-
-# Run the complete test suite (134 tests across 18 test files plus 22 positive/negative TLA-ts specs)
+# Run TypeScript, Python, Scala, and TLA-ts suites
 mise exec -- npm test
 
-# Run strict TypeScript type verification (zero emit)
+# Run one language at a time
+mise exec -- npm run test:ts
+mise exec -- npm run test:py
+mise exec -- npm run test:scala
+mise exec -- npm run test:tla
+
+# Run strict type checks for TypeScript, Python (mypy), and Scala
 mise exec -- npm run typecheck
 
 # Verify all Mermaid diagrams parse across Mermaid 11 & 12
 node ../../tools/mermaid-check/check.mjs .
 ```
 
-Lint and format checks run against the shared root configs: `npm run lint` and `npm run fmt:check` (`npm run fmt` applies the formatting).
+Lint and format checks run against the shared root configs plus per-language tools: `npm run lint` and `npm run fmt:check` (`npm run fmt` applies the formatting).

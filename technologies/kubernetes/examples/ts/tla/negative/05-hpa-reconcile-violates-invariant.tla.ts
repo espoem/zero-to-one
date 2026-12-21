@@ -1,4 +1,4 @@
-// Seeded-bug spec: the mutant drops the minReplicas lower clamp, so hpaClampsToConfiguredBounds must fail (exit 12).
+// Seeded-bug spec: the mutant inverts the minReplicas lower clamp with Math.min(min, ...), so hpaClampsToConfiguredBounds must fail (exit 12).
 // Bounds: metric states in {empty, busy}; allowZero in {no, yes}; maxReplicas 4; at most 4 reconcile actions.
 // Unmodeled: stabilization windows, tolerance band, missing-metric errors, multiple metrics, and behavior policies.
 // Implementation: technologies/kubernetes/examples/ts/lib/kubernetes-model.ts (calculateHpaDesiredReplicas).

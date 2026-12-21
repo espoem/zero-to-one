@@ -1,7 +1,7 @@
 // Bounds: initial capacity 1, values in {"a", "b"}, push operations, at most 4 pushes (capacity grows 1 -> 2 -> 4 -> 8).
 // Unmodeled: shrink/read operations (ResizingArray exposes only push), the aggregate copy bound over long sequences (covered by the node:test suite).
-// Implementation: algorithms/dsa/examples/lib/01-models-and-asymptotics.ts (ResizingArray).
-import { ResizingArray } from '../lib/01-models-and-asymptotics.ts';
+// Implementation: algorithms/dsa/examples/lib/models-and-asymptotics.ts (ResizingArray).
+import { ResizingArray } from '../lib/models-and-asymptotics.ts';
 
 let array = new ResizingArray<string>(1);
 let model: string[] = [];

@@ -1,5 +1,5 @@
 // Seeded bug for the TLA-ts invariant check: the equal-rank branch links the argument nodes instead of their roots, detaching the old root.
-// Copied from ../../../lib/08-shortest-paths-and-mst.ts; only the marked defect differs.
+// Copied from ../../../lib/shortest-paths-and-mst.ts; only the marked defect differs.
 export class DisjointSetUnion {
   private parent: number[];
   private rank: number[];

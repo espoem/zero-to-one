@@ -125,7 +125,7 @@ In a slotted page physical architecture, how does the page header organize varia
 - Why not B: Hardcoding offsets contiguously without slot indirection requires rewriting external index pointers whenever a tuple expands or deletes.
 - Why not C: Variable-length attributes cannot be constrained to fixed slots without massive internal fragmentation or pointer chasing.
 - Why not D: Growing tuples from the front would collide immediately with the growing slot array.
-- Ref: [modules/02-storage-engines-b-trees-and-lsm.md](../modules/02-storage-engines-b-trees-and-lsm.md#mechanical-layout-of-a-slotted-page), [01-slotted-page.test.ts](../examples/01-slotted-page.test.ts), https://www.postgresql.org/docs/current/storage-page-layout.html
+- Ref: [modules/02-storage-engines-b-trees-and-lsm.md](../modules/02-storage-engines-b-trees-and-lsm.md#mechanical-layout-of-a-slotted-page), [slotted-page.test.ts](../examples/slotted-page.test.ts), https://www.postgresql.org/docs/current/storage-page-layout.html
 
 </details>
 
@@ -165,7 +165,7 @@ An analytics logging engine experiences $150{,}000$ write operations per second 
 - Why not B: B+Trees easily handle strings of arbitrary length using prefix compression and overflow pages.
 - Why not C: Buffer pool managers manage concurrency with frame latches, not thread crashes.
 - Why not D: LSM-Trees perform heavy background compaction; they do not avoid compaction.
-- Ref: [modules/02-storage-engines-b-trees-and-lsm.md](../modules/02-storage-engines-b-trees-and-lsm.md#3-append-only-storage-engines-log-structured-merge-trees-lsm), [03-mini-lsm.test.ts](../examples/03-mini-lsm.test.ts), https://www.postgresql.org/docs/current/storage-page-layout.html
+- Ref: [modules/02-storage-engines-b-trees-and-lsm.md](../modules/02-storage-engines-b-trees-and-lsm.md#3-append-only-storage-engines-log-structured-merge-trees-lsm), [mini-lsm.test.ts](../examples/mini-lsm.test.ts), https://www.postgresql.org/docs/current/storage-page-layout.html
 
 </details>
 
@@ -355,7 +355,7 @@ How does the CLOCK eviction algorithm approximate Least Recently Used (LRU) whil
 - Why not A: Random eviction provides poor hit rates and does not capture temporal locality.
 - Why not C: CLOCK refers to the circular rotating hand, not physical wall-clock GPS hardware.
 - Why not D: Alphabetical eviction has zero correlation with query access patterns.
-- Ref: [modules/04-buffer-management-and-operating-system-io.md](../modules/04-buffer-management-and-operating-system-io.md#3-buffer-replacement-policies-lru-2q-clock-and-lirs), [04-buffer-pool.test.ts](../examples/04-buffer-pool.test.ts), https://man7.org/linux/man-pages/man7/io_uring.7.html
+- Ref: [modules/04-buffer-management-and-operating-system-io.md](../modules/04-buffer-management-and-operating-system-io.md#3-buffer-replacement-policies-lru-2q-clock-and-lirs), [buffer-pool.test.ts](../examples/buffer-pool.test.ts), https://man7.org/linux/man-pages/man7/io_uring.7.html
 
 </details>
 
@@ -462,7 +462,7 @@ Two doctors on call, Alice and Bob, both submit requests to take medical leave s
 - Why not A: Neither transaction wrote uncommitted values written by the other (no Dirty Write).
 - Why not C: Neither row was overwritten; both rows transitioned from active to inactive.
 - Why not D: No new rows were inserted; existing records were updated.
-- Ref: [modules/05-transactions-acid-and-isolation-levels.md](../modules/05-transactions-acid-and-isolation-levels.md#2-the-concurrency-anomaly-hierarchy-berenson-and-adya-frameworks), [05-mvcc-transaction-manager.test.ts](../examples/05-mvcc-transaction-manager.test.ts), https://www.postgresql.org/docs/current/transaction-iso.html
+- Ref: [modules/05-transactions-acid-and-isolation-levels.md](../modules/05-transactions-acid-and-isolation-levels.md#2-the-concurrency-anomaly-hierarchy-berenson-and-adya-frameworks), [mvcc-transaction-manager.test.ts](../examples/mvcc-transaction-manager.test.ts), https://www.postgresql.org/docs/current/transaction-iso.html
 
 </details>
 
@@ -530,7 +530,7 @@ Under Multi-Version Concurrency Control (MVCC), a row is updated by Transaction 
 - Why not A: Reading $T_{110}$'s commit would violate Snapshot Isolation and cause a Non-Repeatable Read.
 - Why not C: MVCC read operations do not take write locks and never trigger deadlocks.
 - Why not D: Deletions or updates by younger transactions are ignored by older active snapshots.
-- Ref: [modules/05-transactions-acid-and-isolation-levels.md](../modules/05-transactions-acid-and-isolation-levels.md#2-multi-version-concurrency-control-mvcc-and-snapshot-isolation), [05-mvcc-transaction-manager.test.ts](../examples/05-mvcc-transaction-manager.test.ts), https://www.postgresql.org/docs/current/transaction-iso.html
+- Ref: [modules/05-transactions-acid-and-isolation-levels.md](../modules/05-transactions-acid-and-isolation-levels.md#2-multi-version-concurrency-control-mvcc-and-snapshot-isolation), [mvcc-transaction-manager.test.ts](../examples/mvcc-transaction-manager.test.ts), https://www.postgresql.org/docs/current/transaction-iso.html
 
 </details>
 
@@ -592,7 +592,7 @@ Why are Compensation Log Records (CLRs) recorded during the Undo phase of ARIES,
 - Why not B: Erasing log files during crash recovery would destroy durability and corrupt data.
 - Why not C: Aborting transactions is the fundamental requirement of rollback; it cannot be disabled.
 - Why not D: Uncommitted transactions must be rolled back, never artificially committed.
-- Ref: [modules/06-durability-wal-and-crash-recovery.md](../modules/06-durability-wal-and-crash-recovery.md#3-the-aries-recovery-algorithm), [06-aries-wal-recovery.test.ts](../examples/06-aries-wal-recovery.test.ts), https://www.postgresql.org/docs/current/wal-intro.html
+- Ref: [modules/06-durability-wal-and-crash-recovery.md](../modules/06-durability-wal-and-crash-recovery.md#3-the-aries-recovery-algorithm), [aries-wal-recovery.test.ts](../examples/aries-wal-recovery.test.ts), https://www.postgresql.org/docs/current/wal-intro.html
 
 </details>
 
@@ -662,7 +662,7 @@ In a leaderless replicated storage cluster (Dynamo-style) with $N$ replicas, wri
 - Why not A: If $W + R \le N$, the read quorum may query disjoint replicas that never received the latest write, returning stale data.
 - Why not C: If $W=1, R=1$ in a cluster where $N \ge 2$, $W+R = 2 \le N$, permitting stale reads.
 - Why not D: Multiplying cluster factors is mathematically invalid for quorum intersection.
-- Ref: [modules/07-replication-mechanics-and-consensus.md](../modules/07-replication-mechanics-and-consensus.md#3-leaderless-replication-dynamo-style-quorums), [07-replication-quorum.test.ts](../examples/07-replication-quorum.test.ts), https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
+- Ref: [modules/07-replication-mechanics-and-consensus.md](../modules/07-replication-mechanics-and-consensus.md#3-leaderless-replication-dynamo-style-quorums), [replication-quorum.test.ts](../examples/replication-quorum.test.ts), https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
 
 </details>
 
@@ -743,7 +743,7 @@ What is the function of Read Repair in leaderless storage architectures?
 - Why not A: Filesystem repair is handled by `fsck`, not database read repair.
 - Why not C: JIT compilers optimize queries, not replication.
 - Why not D: Read repair operates online during standard client read operations.
-- Ref: [modules/07-replication-mechanics-and-consensus.md](../modules/07-replication-mechanics-and-consensus.md#3-leaderless-replication-dynamo-style-quorums), [07-replication-quorum.test.ts](../examples/07-replication-quorum.test.ts), https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
+- Ref: [modules/07-replication-mechanics-and-consensus.md](../modules/07-replication-mechanics-and-consensus.md#3-leaderless-replication-dynamo-style-quorums), [replication-quorum.test.ts](../examples/replication-quorum.test.ts), https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
 
 </details>
 
@@ -767,7 +767,7 @@ In consistent hashing, what is the primary benefit of introducing Virtual Nodes 
 - Why not A: Network encryption is handled by TLS/mTLS, not consistent hashing.
 - Why not C: Consistent hashing fundamentally requires hashing algorithms (Murmur3, FNV-1a, SHA).
 - Why not D: Consistent hashing is a routing abstraction; data can reside on SSD or disk.
-- Ref: [modules/08-partitioning-sharding-and-routing.md](../modules/08-partitioning-sharding-and-routing.md#3-consistent-hashing-karger-et-al-1997), [08-consistent-hashing.test.ts](../examples/08-consistent-hashing.test.ts), https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/
+- Ref: [modules/08-partitioning-sharding-and-routing.md](../modules/08-partitioning-sharding-and-routing.md#3-consistent-hashing-karger-et-al-1997), [consistent-hashing.test.ts](../examples/consistent-hashing.test.ts), https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/
 
 </details>
 
@@ -872,7 +872,7 @@ In high-throughput systems, what is the fundamental flaw of the Cache-Aside patt
 - Why not A: Cache expiration in Redis/Memcached has no direct deletion effect on database tables.
 - Why not C: Cache misses simply return null; they do not crash the cache server.
 - Why not D: Reads succeed once the database responds, but with extreme latency degradation.
-- Ref: [modules/09-caching-theory-and-consistency.md](../modules/09-caching-theory-and-consistency.md#4-cache-stampede-thundering-herd-and-the-xfetch-algorithm), [09-cache-xfetch.test.ts](../examples/09-cache-xfetch.test.ts), https://redis.io/docs/latest/develop/use/patterns/
+- Ref: [modules/09-caching-theory-and-consistency.md](../modules/09-caching-theory-and-consistency.md#4-cache-stampede-thundering-herd-and-the-xfetch-algorithm), [cache-xfetch.test.ts](../examples/cache-xfetch.test.ts), https://redis.io/docs/latest/develop/use/patterns/
 
 </details>
 
@@ -977,7 +977,7 @@ How does Protocol Buffers (Protobuf) encode integers efficiently on the wire whi
 - Why not A: Text-based key-value formats (like JSON/XML) suffer from large payloads and high CPU parsing overhead.
 - Why not C: Compression can be applied optionally, but it is not the foundational wire encoding format.
 - Why not D: Floating-point conversions introduce rounding errors and byte overhead.
-- Ref: [modules/10-encoding-serialization-and-schema-evolution.md](../modules/10-encoding-serialization-and-schema-evolution.md#2-low-level-binary-mechanics-varints-and-zigzag-encoding), [10-schema-evolution.test.ts](../examples/10-schema-evolution.test.ts), https://protobuf.dev/programming-guides/encoding/
+- Ref: [modules/10-encoding-serialization-and-schema-evolution.md](../modules/10-encoding-serialization-and-schema-evolution.md#2-low-level-binary-mechanics-varints-and-zigzag-encoding), [schema-evolution.test.ts](../examples/schema-evolution.test.ts), https://protobuf.dev/programming-guides/encoding/
 
 </details>
 
@@ -1082,7 +1082,7 @@ What core principle defines the Stream-Table Duality in distributed data systems
 - Why not A: Modern data pipelines frequently integrate stream-table operations (e.g. stream-table joins).
 - Why not C: Streaming logs (Kafka commit log) persist on disk; tables can exist in-memory or on disk.
 - Why not D: Both structures support arbitrary schemas and data types.
-- Ref: [modules/11-stream-processing-and-event-logs.md](../modules/11-stream-processing-and-event-logs.md#3-the-stream-table-duality-and-log-compaction), [11-stream-table-duality.test.ts](../examples/11-stream-table-duality.test.ts), https://kafka.apache.org/documentation/
+- Ref: [modules/11-stream-processing-and-event-logs.md](../modules/11-stream-processing-and-event-logs.md#3-the-stream-table-duality-and-log-compaction), [stream-table-duality.test.ts](../examples/stream-table-duality.test.ts), https://kafka.apache.org/documentation/
 
 </details>
 
@@ -1289,8 +1289,8 @@ In an in-memory B+Tree index implementation, a leaf node has a maximum capacity 
 - Why not A: Exceeding maximum capacity violates B+Tree node constraints.
 - Why not C: B+Trees never discard valid existing data keys during an insert.
 - Why not D: Inverted index conversion is completely unrelated to B+Tree leaf splits.
-- Verification: [`examples/02-bplus-tree.test.ts`](../examples/02-bplus-tree.test.ts) › "correctly inserts and retrieves point keys across internal node splits"
-- Ref: [modules/02-storage-engines-b-trees-and-lsm.md](../modules/02-storage-engines-b-trees-and-lsm.md#concurrency-and-the-lehman-yao-b-link-tree-algorithm), [02-bplus-tree.test.ts](../examples/02-bplus-tree.test.ts), https://www.postgresql.org/docs/current/storage-page-layout.html
+- Verification: [`examples/bplus-tree.test.ts`](../examples/bplus-tree.test.ts) › "correctly inserts and retrieves point keys across internal node splits"
+- Ref: [modules/02-storage-engines-b-trees-and-lsm.md](../modules/02-storage-engines-b-trees-and-lsm.md#concurrency-and-the-lehman-yao-b-link-tree-algorithm), [bplus-tree.test.ts](../examples/bplus-tree.test.ts), https://www.postgresql.org/docs/current/storage-page-layout.html
 
 </details>
 
@@ -1312,7 +1312,7 @@ Two concurrent transactions execute under Snapshot Isolation on an inventory tab
 - Why not A: Allowing $T_2$ to overwrite $T_1$'s update would cause a Lost Update anomaly ($P4$), which Snapshot Isolation explicitly prevents.
 - Why not C: Standard relational engines do not automatically compute operational transforms or merge mathematical business logic without explicit retry loops or atomic `UPDATE ... SET balance = balance - 30`.
 - Why not D: Write-conflict aborts are handled immediately by the transaction manager.
-- Ref: [modules/05-transactions-acid-and-isolation-levels.md](../modules/05-transactions-acid-and-isolation-levels.md#2-multi-version-concurrency-control-mvcc-and-snapshot-isolation), [05-mvcc-transaction-manager.test.ts](../examples/05-mvcc-transaction-manager.test.ts), https://www.postgresql.org/docs/current/transaction-iso.html
+- Ref: [modules/05-transactions-acid-and-isolation-levels.md](../modules/05-transactions-acid-and-isolation-levels.md#2-multi-version-concurrency-control-mvcc-and-snapshot-isolation), [mvcc-transaction-manager.test.ts](../examples/mvcc-transaction-manager.test.ts), https://www.postgresql.org/docs/current/transaction-iso.html
 
 </details>
 
@@ -1332,7 +1332,7 @@ An LSM-tree storage engine receives a deletion for key `"user_99"`. How is the d
 - Why not A: In-place disk rewriting would destroy the append-only write throughput advantage of LSM-trees.
 - Why not C: Deletions are a core primitive supported by all LSM engines (RocksDB, Cassandra, Pebble).
 - Why not D: Deleting an entire SSTable would discard all other non-deleted keys residing in that file.
-- Ref: [modules/02-storage-engines-b-trees-and-lsm.md](../modules/02-storage-engines-b-trees-and-lsm.md#3-append-only-storage-engines-log-structured-merge-trees-lsm), [03-mini-lsm.test.ts](../examples/03-mini-lsm.test.ts), https://www.postgresql.org/docs/current/storage-page-layout.html
+- Ref: [modules/02-storage-engines-b-trees-and-lsm.md](../modules/02-storage-engines-b-trees-and-lsm.md#3-append-only-storage-engines-log-structured-merge-trees-lsm), [mini-lsm.test.ts](../examples/mini-lsm.test.ts), https://www.postgresql.org/docs/current/storage-page-layout.html
 
 </details>
 
@@ -1354,8 +1354,8 @@ During ARIES crash recovery Analysis, the engine discovers:
 - Why not A: $T_1$ committed before the crash; its changes are durable and preserved during the Redo pass.
 - Why not C: Uncommitted transactions cannot be committed without violating Atomicity.
 - Why not D: Leaving $T_2$'s uncommitted writes in place would leave the database in an inconsistent state.
-- Verification: [`examples/06-aries-wal-recovery.test.ts`](../examples/06-aries-wal-recovery.test.ts) › "correctly executes Analysis, Redo, and Undo with CLR logging"
-- Ref: [modules/06-durability-wal-and-crash-recovery.md](../modules/06-durability-wal-and-crash-recovery.md#3-the-aries-recovery-algorithm), [06-aries-wal-recovery.test.ts](../examples/06-aries-wal-recovery.test.ts), https://www.postgresql.org/docs/current/wal-intro.html
+- Verification: [`examples/aries-wal-recovery.test.ts`](../examples/aries-wal-recovery.test.ts) › "correctly executes Analysis, Redo, and Undo with CLR logging"
+- Ref: [modules/06-durability-wal-and-crash-recovery.md](../modules/06-durability-wal-and-crash-recovery.md#3-the-aries-recovery-algorithm), [aries-wal-recovery.test.ts](../examples/aries-wal-recovery.test.ts), https://www.postgresql.org/docs/current/wal-intro.html
 
 </details>
 
@@ -1374,7 +1374,7 @@ In a 5-node Cassandra cluster ($N = 5$), a client executes a write with `Consist
 
 - Why not A: A quorum of 5 is 3, not 2.
 - Why not C, D: Setting $W=5$ is `ConsistencyLevel = ALL`, not `QUORUM`.
-- Ref: [modules/07-replication-mechanics-and-consensus.md](../modules/07-replication-mechanics-and-consensus.md#3-leaderless-replication-dynamo-style-quorums), [07-replication-quorum.test.ts](../examples/07-replication-quorum.test.ts), https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
+- Ref: [modules/07-replication-mechanics-and-consensus.md](../modules/07-replication-mechanics-and-consensus.md#3-leaderless-replication-dynamo-style-quorums), [replication-quorum.test.ts](../examples/replication-quorum.test.ts), https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
 
 </details>
 

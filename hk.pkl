@@ -93,6 +93,12 @@ hooks {
 				depends = "oxfmt"
 				check = "node tools/pseudocode-check/check.mjs ."
 			}
+			["language-mirror"] {
+				glob = List("**/modules/*.md", "algorithms/dsa/examples/**", "architecture/distributed-systems/examples/**", "architecture/data-systems/examples/**", "tools/language-mirror-check/**")
+				exclude = List("**/node_modules/**", "**/.venv/**", "**/.scala-build/**", "**/.bsp/**", "**/tla/**", "**/fixtures/**")
+				depends = "oxfmt"
+				check = "node tools/language-mirror-check/check.mjs ."
+			}
 			["svg-check"] {
 				glob = List("**/*.svg")
 				exclude = List("**/node_modules/**", "**/dist/**", "**/styled-system/**")
@@ -139,6 +145,42 @@ hooks {
 				exclude = List("**/.scala-build/**", "**/.bsp/**")
 				fix = "cd architecture/functional-programming && mise exec -- scala fmt examples/scala"
 				check = "cd architecture/functional-programming && mise exec -- scala fmt --check examples/scala && mise exec -- scala compile --test -Werror examples/scala"
+			}
+			["python-dsa"] {
+				glob = List("algorithms/dsa/examples/python/**/*.py")
+				exclude = List("**/.venv/**", "**/__pycache__/**")
+				fix = "cd algorithms/dsa/examples/python && mise exec -- uv run --frozen --python 3.15.3 ruff format ."
+				check = "cd algorithms/dsa/examples/python && mise exec -- uv run --frozen --python 3.15.3 ruff format --check . && mise exec -- uv run --frozen --python 3.15.3 ruff check . && mise exec -- uv run --frozen --python 3.15.3 mypy lib test_*.py"
+			}
+			["python-distributed-systems"] {
+				glob = List("architecture/distributed-systems/examples/python/**/*.py")
+				exclude = List("**/.venv/**", "**/__pycache__/**")
+				fix = "cd architecture/distributed-systems/examples/python && mise exec -- uv run --frozen --python 3.15.3 ruff format ."
+				check = "cd architecture/distributed-systems/examples/python && mise exec -- uv run --frozen --python 3.15.3 ruff format --check . && mise exec -- uv run --frozen --python 3.15.3 ruff check . && mise exec -- uv run --frozen --python 3.15.3 mypy lib test_*.py"
+			}
+			["python-data-systems"] {
+				glob = List("architecture/data-systems/examples/python/**/*.py")
+				exclude = List("**/.venv/**", "**/__pycache__/**")
+				fix = "cd architecture/data-systems/examples/python && mise exec -- uv run --frozen --python 3.15.3 ruff format ."
+				check = "cd architecture/data-systems/examples/python && mise exec -- uv run --frozen --python 3.15.3 ruff format --check . && mise exec -- uv run --frozen --python 3.15.3 ruff check . && mise exec -- uv run --frozen --python 3.15.3 mypy lib test_*.py"
+			}
+			["scala-dsa"] {
+				glob = List("algorithms/dsa/examples/scala/**/*.scala")
+				exclude = List("**/.scala-build/**", "**/.bsp/**")
+				fix = "cd algorithms/dsa && mise exec -- scala fmt examples/scala"
+				check = "cd algorithms/dsa && mise exec -- scala fmt --check examples/scala && mise exec -- scala compile --test -Werror examples/scala"
+			}
+			["scala-distributed-systems"] {
+				glob = List("architecture/distributed-systems/examples/scala/**/*.scala")
+				exclude = List("**/.scala-build/**", "**/.bsp/**")
+				fix = "cd architecture/distributed-systems && mise exec -- scala fmt examples/scala"
+				check = "cd architecture/distributed-systems && mise exec -- scala fmt --check examples/scala && mise exec -- scala compile --test -Werror examples/scala"
+			}
+			["scala-data-systems"] {
+				glob = List("architecture/data-systems/examples/scala/**/*.scala")
+				exclude = List("**/.scala-build/**", "**/.bsp/**")
+				fix = "cd architecture/data-systems && mise exec -- scala fmt examples/scala"
+				check = "cd architecture/data-systems && mise exec -- scala fmt --check examples/scala && mise exec -- scala compile --test -Werror examples/scala"
 			}
 		}
 	}

@@ -1,7 +1,7 @@
 // Seeded-bug spec: capacity triples instead of doubling, so capacity is no longer a power of two; lengthWithinCapacity must be violated (exit 12).
 // Bounds: initial capacity 1, values in {"a", "b"}, push operations, at most 4 pushes (capacity grows 1 -> 2 -> 4 -> 8).
 // Unmodeled: shrink/read operations (ResizingArray exposes only push), the aggregate copy bound over long sequences (covered by the node:test suite).
-// Implementation: algorithms/dsa/examples/lib/01-models-and-asymptotics.ts (ResizingArray).
+// Implementation: algorithms/dsa/examples/lib/models-and-asymptotics.ts (ResizingArray).
 import { ResizingArray } from './mutants/resizing-array-treble-growth-bug.ts';
 
 let array = new ResizingArray<string>(1);

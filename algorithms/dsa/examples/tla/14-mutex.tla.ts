@@ -1,7 +1,7 @@
 // Bounds: threads in {"t1", "t2"}, operations tryAcquire and release, at most 4 operations.
 // Unmodeled: blocking acquisition, recursive locking, fairness; non-owner release is attempted and must throw.
-// Implementation: algorithms/dsa/examples/lib/14-concurrency-and-interview.ts (Mutex).
-import { Mutex } from '../lib/14-concurrency-and-interview.ts';
+// Implementation: algorithms/dsa/examples/lib/concurrency-and-interview.ts (Mutex).
+import { Mutex } from '../lib/concurrency-and-interview.ts';
 
 let mutex = new Mutex();
 let owner: string | null = null;

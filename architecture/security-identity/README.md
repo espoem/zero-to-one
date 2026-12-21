@@ -1,6 +1,6 @@
 # Security & Identity Architecture Curriculum & Technical Reference
 
-> **Verified against Node 26.12.1, TypeScript 7.1.2 on 2026-10-30**
+> **Verified against Node 26.12.1, TypeScript 7.1.2 on 2026-12-21**
 
 Welcome to the **Security & Identity Systems Architecture Complete Learning Track**. This curriculum delivers an exhaustive, zero-to-one engineering reference synthesized from primary specifications (NIST SP 800-series, FIPS 203/204/205, RFC 9106, RFC 5280, RFC 6749, RFC 7636, RFC 9449, RFC 8705, RFC 9068, RFC 9901, W3C WebAuthn Level 3, OWASP ASVS 5.0, OWASP Top 10:2025, Google Zanzibar), seminal computer security literature (Saltzer & Schroeder, Bell-LaPadula, Bruce Schneier, Cynthia Dwork), and battle-tested cloud-native infrastructure architectures (AWS IAM, HashiCorp Vault, SPIFFE/SPIRE, OpenFGA, Cedar, Sigstore).
 

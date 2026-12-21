@@ -1,7 +1,7 @@
 // Bounds: 3 Raft servers (0, 1, 2); each node may start at most one election in term 1 or 2;
 // total election/vote actions bounded to 5 steps.
 // Unmodeled: AppendEntries replication, disk crash-restart amnesia, Pre-Vote, and Figure 8 commits.
-import { RaftServer } from '../lib/07-raft.ts';
+import { RaftServer } from '../lib/raft.ts';
 
 let servers = [new RaftServer(0), new RaftServer(1), new RaftServer(2)];
 let steps = 0;

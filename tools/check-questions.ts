@@ -120,6 +120,27 @@ function isScoringKeyTableHeader(headerCells: string[]): boolean {
   );
 }
 
+function hasScoringKeyTable(lines: string[]): boolean {
+  let i = 0;
+  while (i < lines.length) {
+    if (!lines[i].trim().startsWith('|')) {
+      i += 1;
+      continue;
+    }
+    const table: string[] = [];
+    let j = i;
+    while (j < lines.length && lines[j].trim().startsWith('|')) {
+      table.push(lines[j]);
+      j += 1;
+    }
+    i = j;
+    if (table.length < 2) continue;
+    const headerCells = splitTableRow(table[0]).map((cell) => cleanCell(cell).toLowerCase());
+    if (isScoringKeyTableHeader(headerCells)) return true;
+  }
+  return false;
+}
+
 const REPO_ROOT = resolvePath(dirname(fileURLToPath(import.meta.url)), '..');
 const OFFICIAL_DOC_HOSTS: Record<string, string[]> = JSON.parse(
   readFileSync(resolvePath(REPO_ROOT, 'tools/official-doc-hosts.json'), 'utf8'),
@@ -437,27 +458,40 @@ function parseDeclaredMockCount(text: string): number | null {
   if (explicit) return Number(explicit[1]);
   const total = plain.match(/total\s+questions?\s*[:=]?\s*(\d+)/i);
   if (total) return Number(total[1]);
-  const range = plain.match(/questions?\s+(\d{2,4})\s*[–-]\s*(\d{2,4})/i);
-  if (range) {
-    const a = Number(range[1]);
-    const b = Number(range[2]);
-    if (b >= a) return b - a + 1;
+  const candidates: { index: number; value: number }[] = [];
+  const add = (index: number, value: number) => candidates.push({ index, value });
+  for (const m of plain.matchAll(/questions?\s+(\d{2,4})\s*[–-]\s*(\d{2,4})/gi)) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    if (b >= a) add(m.index ?? 0, b - a + 1);
   }
-  const paren = plain.match(/questions?\s*\((\d+)\)/i);
-  if (paren) return Number(paren[1]);
-  const simple = plain.match(
-    /\b(\d+)\s+(?:[A-Za-z0-9&-]+\s+){0,5}(?:questions?|items?|tasks?|problems?|scenarios?)\b/i,
-  );
-  if (simple) return Number(simple[1]);
-  const hyphen = plain.match(/\b(\d+)-(?:question|item|task)\b/i);
-  if (hyphen) return Number(hyphen[1]);
-  const rangeAfter = plain.match(/(\d+)\s*[–-]\s*(\d+)\s+(?:questions?|items?|tasks?)\b/i);
-  if (rangeAfter) {
-    const a = Number(rangeAfter[1]);
-    const b = Number(rangeAfter[2]);
-    if (b >= a) return b - a + 1;
+  for (const m of plain.matchAll(/questions?\s*\((\d+)\)/gi)) {
+    add(m.index ?? 0, Number(m[1]));
   }
-  return null;
+  for (const m of plain.matchAll(/\b(\d+)-(?:question|item|task)\b/gi)) {
+    add(m.index ?? 0, Number(m[1]));
+  }
+  for (const m of plain.matchAll(/(\d+)\s*[–-]\s*(\d+)\s+(?:questions?|items?|tasks?)\b/gi)) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    if (b >= a) add(m.index ?? 0, b - a + 1);
+  }
+  for (const m of plain.matchAll(
+    /\b(\d+)\s+((?:[A-Za-z0-9&-]+\s+){0,5})(?:questions?|items?|tasks?|problems?|scenarios?)\b/gi,
+  )) {
+    const between = m[2] ?? '';
+    if (
+      /\b(?:points?|per|each|score|scored|scoring|grading|minutes?|mins?|hours?|seconds?|passing|weight|weights|answers?|correct)\b/i.test(
+        between,
+      )
+    ) {
+      continue;
+    }
+    add(m.index ?? 0, Number(m[1]));
+  }
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => a.index - b.index);
+  return candidates[0]!.value;
 }
 
 function collectMockQuestionRefs(
@@ -1216,6 +1250,30 @@ export function auditQuestionBanks(
           }
         }
       }
+      const duplicateOptionLetters = [
+        ...new Set(optionLetters.filter((letter, idx) => optionLetters.indexOf(letter) !== idx)),
+      ];
+      if (duplicateOptionLetters.length > 0) {
+        issues.push({
+          file,
+          line: headerLineNo,
+          id: qId,
+          type: 'duplicate-option-letter',
+          message: `Option letters must be unique; duplicated option letter(s): ${duplicateOptionLetters.join(', ')}`,
+        });
+      }
+      if (optionLetters.length > 0) {
+        const expectedLetters = optionLetters.map((_, idx) => String.fromCharCode(65 + idx));
+        if (optionLetters.some((letter, idx) => letter !== expectedLetters[idx])) {
+          issues.push({
+            file,
+            line: headerLineNo,
+            id: qId,
+            type: 'option-sequence',
+            message: `Option letters must be consecutive from A; found ${optionLetters.join(', ')}`,
+          });
+        }
+      }
       for (let k = 1; k < optionLineIndexes.length; k++) {
         const a = optionLineIndexes[k - 1];
         const b = optionLineIndexes[k];
@@ -1267,6 +1325,16 @@ export function auditQuestionBanks(
             message: `Missing '- Why not <X>:' rationale for option(s) ${missing.join(', ')}`,
           });
         }
+        const strayWhyNot = [...whyNotLetters].filter((letter) => !optionLetters.includes(letter));
+        if (strayWhyNot.length > 0) {
+          issues.push({
+            file,
+            line: headerLineNo,
+            id: qId,
+            type: 'why-not-option-mismatch',
+            message: `Why-not rationale names option letter(s) that do not exist: ${strayWhyNot.join(', ')}`,
+          });
+        }
       }
 
       // Hands-on tasks must name a runnable verification script or test in examples/.
@@ -1283,6 +1351,8 @@ export function auditQuestionBanks(
         }
       }
     }
+
+    const mockInfo = collectMockSections(scanLines);
 
     // Collect Scoring Key sections by heading level, ignoring fenced headings.
     const headingStack: { level: number; text: string }[] = [];
@@ -1316,6 +1386,16 @@ export function auditQuestionBanks(
         baseLine: i + 2,
         lines: scanLines.slice(i + 1, end),
         mockContext: ancestorMock || /mock|timed/i.test(headingText),
+      });
+    }
+    for (const mockSection of mockInfo.sections) {
+      const lines = scanLines.slice(mockSection.startLine, mockSection.endLine);
+      if (!hasScoringKeyTable(lines)) continue;
+      keySections.push({
+        heading: mockSection.heading,
+        baseLine: mockSection.startLine + 1,
+        lines,
+        mockContext: true,
       });
     }
 
@@ -1581,7 +1661,6 @@ export function auditQuestionBanks(
           }
         }
       }
-      const mockInfo = collectMockSections(scanLines);
       if (mockInfo.headings.length === 0) {
         issues.push({
           file,
@@ -1633,7 +1712,7 @@ export function auditQuestionBanks(
                 /^#{3,4}\s+(?:Q-|M-\d+|Problem\s+\d+|Scenario\s+\d+|Loop\s+[A-Z0-9])/gm,
               )?.length ?? 0;
             const itemTables = countMockItemTableRows(section.text);
-            const markedKeyRows = countMockMarkedKeyRows(scanLines.join('\n'));
+            const markedKeyRows = countMockMarkedKeyRows(section.text);
             evidence = Math.max(itemHeadings, itemTables, markedKeyRows, refs.size);
           }
           if (evidence > totalMockEvidence) totalMockEvidence = evidence;
