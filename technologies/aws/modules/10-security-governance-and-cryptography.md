@@ -96,6 +96,31 @@ If a Customer Managed Key's policy does **not** explicitly delegate control to t
 > [!IMPORTANT]
 > The principal `arn:aws:iam::<account-id>:root` in a KMS Key Policy does not mean "only the root user". It refers to the **account identity domain itself**, delegating authorization decisions for this key to the account's IAM service. Without this statement, an account administrator cannot grant access to other IAM users or roles via identity policies.
 
+Verified implementation: [`10-kms-key-policy.ts`](../examples/lib/10-kms-key-policy.ts) (`evaluateKmsKeyAccess`).
+
+<!-- algorithm: KMS_EVALUATE_ACCESS lib=../examples/lib/10-kms-key-policy.ts#evaluateKmsKeyAccess -->
+
+```text
+KMS_EVALUATE_ACCESS(key, principalArn, action, identityPolicies)
+ 1  // invariant: a disabled key denies every caller with KeyDisabled before key policy or grant evaluation
+ 2  if key.keyState ≠ "Enabled" then return denied with KeyDisabled
+ 3  rootArn ← "arn:aws:iam::" + key.account + ":root"
+ 4  evaluate each statement in key.keyPolicy whose action matches ("*", "kms:*", or exact action)
+ 5  // invariant: a matching explicit Deny in the key policy returns ExplicitDenyInKeyPolicy even if an Allow exists
+ 6  if any statement has Effect = Deny and principal matches then return denied
+ 7  if any statement has Effect = Allow and principal matches then return allowed AllowedByKeyPolicy
+ 8  rootDelegated ← any key policy Allow statement delegates to "*" or rootArn
+ 9  if rootDelegated then evaluate identity policies for matching action and resource key.arn/key.keyId
+10    // invariant: an identity policy can grant access only after the key policy delegates to the account root
+11    if matching identity Deny then return denied ExplicitDenyInIdentityPolicy
+12    if matching identity Allow then return allowed AllowedViaIamDelegation
+13  evaluate active grants with matching grantee and operation ("*", raw operation, or "kms:" + operation)
+14  if grant matches then return allowed AllowedViaGrant
+15  return denied with DefaultDeny or DeniedBecauseKeyPolicyOmitsIamDelegation
+```
+
+**Optimizations:** Checking key state, key-policy explicit deny, and key-policy allow before walking identity policies and grants short-circuits common allow and deny paths; iterating grants only after policy evaluation avoids scanning grant lists for explicitly denied calls, at the cost of ordered checks that must remain consistent with KMS precedence. **Complexity:** O(K·A + I·S + G) time for K key-policy statements, I identity policies, S statements, and G grants; O(1) auxiliary space.
+
 ### KMS Grants
 
 A KMS Grant is an advanced programmatic delegation mechanism that grants temporary, scoped permissions to a principal without modifying the Key Policy. Grants are heavily utilized by AWS services (such as Amazon EBS or Amazon RDS) when provisioning resources asynchronously:
@@ -132,6 +157,27 @@ flowchart LR
         EncryptedDEK --> Storage
     end
 ```
+
+Verified implementation: [`aws-models.ts`](../examples/lib/aws-models.ts) (`envelopeEncrypt` and `envelopeDecrypt`).
+
+<!-- algorithm: ENVELOPE_ENCRYPT lib=../examples/lib/aws-models.ts#envelopeEncrypt -->
+
+```text
+ENVELOPE_ENCRYPT(plaintext, keyId, kmsEngine, callerArn, identityPolicies)
+ 1  // invariant: the plaintext DEK is requested from KMS only through an authorized GenerateDataKey call and is wiped after local use
+ 2  (plaintextDek, encryptedDataKey) ← kmsEngine.generateDataKey(keyId, callerArn, identityPolicies)
+ 3  iv ← fresh 96-bit random nonce
+ 4  ciphertextPayload, authTag ← AES-256-GCM-Encrypt(plaintextDek, iv, plaintext)
+ 5  plaintextDek.fill(0)
+ 6  return package(ciphertextPayload, encryptedDataKey, iv, authTag)
+ 7  // invariant: payload authentication fails closed if ciphertext, IV, or authentication tag is modified
+ 8  plaintextDek ← kmsEngine.decrypt(keyId, package.encryptedDataKey, callerArn, identityPolicies)
+ 9  plaintext ← AES-256-GCM-Decrypt(plaintextDek, package.iv, package.ciphertextPayload, package.authTag)
+10  plaintextDek.fill(0)
+11  return plaintext
+```
+
+**Optimizations:** Encrypting bulk data locally with a per-object DEK keeps KMS calls constant per object instead of per block and avoids the 4 KB direct KMS payload ceiling; zeroing the DEK buffer immediately after use reduces exposure in heap dumps, and reusing a bucket-level key for S3 Bucket Keys can coalesce calls further at the cost of shared key lifetime. **Complexity:** O(L) time for plaintext length L plus O(1) KMS API calls; O(L) ciphertext space and O(1) key material space.
 
 ### Step-by-Step Envelope Encryption Protocol
 
@@ -431,6 +477,40 @@ Guarantees that sensitive data can only be reached from trusted network paths (s
   }
 }
 ```
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Disabling a KMS key instead of scheduling deletion**
+
+- **Naive assumption / failure mode:** Disabling a customer managed KMS key temporarily is a harmless way to stop accidental use, and existing ciphertext can still be decrypted when needed.
+- **Mechanism and observable signal:** While the key state is Disabled, every KMS operation using it fails with `AccessDeniedException` reason `KeyDisabled`, including decrypting existing ciphertext; applications log decrypt failures across S3, EBS, RDS, and Secrets Manager workloads simultaneously.
+- **Production practice and trade-off:** Schedule key deletion with the waiting period and alarm on key usage before taking action, keeping an encrypted backup of required data keys and key policy; the trade-off is waiting through the deletion window before irreversible removal.
+
+**Case 2: Secrets Manager rotation promotes a credential before it works**
+
+- **Naive assumption / failure mode:** The rotation Lambda can move `AWSCURRENT` to the new secret as soon as it is created, with database verification left to monitoring.
+- **Mechanism and observable signal:** Rotation should stage the new value under `AWSPENDING`, apply it to the target service, test an authenticated connection, and only then call `finishSecret`; skipping the test or promotion order causes clients to receive credentials the database has not accepted yet, producing authentication failures and a broken `AWSCURRENT` label.
+- **Production practice and trade-off:** Implement the four stages `createSecret`, `setSecret`, `testSecret`, and `finishSecret` with `AWSPREVIOUS` retained for rollback; the trade-off is a longer rotation window and code to handle secret-version rollback.
+
+**Case 3: CloudTrail data events left disabled for sensitive buckets**
+
+- **Naive assumption / failure mode:** The default CloudTrail trail captures every access to S3 objects because it logs management events across the account.
+- **Mechanism and observable signal:** S3 object-level data events such as `GetObject` and `PutObject` are disabled by default due to volume and cost, so CloudTrail shows bucket configuration changes but no object reads while GuardDuty and forensic queries lack the object-level principal trail.
+- **Production practice and trade-off:** Enable data event selectors for sensitive buckets and route logs to an immutable log archive account with log file integrity validation; the trade-off is additional data event charges and log volume management.
+
+## Expert and Niche Boundary Cases
+
+- **Key policy without root delegation defeats IAM Allows — Trigger:** A key policy names only a specific user or role and omits `arn:aws:iam::<account-id>:root`, while another principal has an IAM identity policy allowing `kms:GenerateDataKey`. **Observable signal:** The identity-policy principal is denied with `DeniedBecauseKeyPolicyOmitsIamDelegation`, whereas a principal named directly in the key policy succeeds. **Blast radius:** Administrators and automated roles can lose access to keys even with `AdministratorAccess`, and recovery requires editing the key policy through an allowed principal. **Decision/containment rule:** Keep explicit root delegation with restrictive identity policies and break-glass procedures, or name every required principal directly in the key policy. Proof: [`../examples/08-kms-envelope-encryption.test.ts`](../examples/08-kms-envelope-encryption.test.ts) › `"Key Policy Evaluation: Denies IAM identity policy if Key Policy omits root delegation"` — asserts the IAM-authorized principal is denied with the omission reason while the directly named principal is allowed.
+- **KMS Grant retirement revokes access immediately — Trigger:** A temporary KMS grant delegates `Decrypt` to a principal, then the grant is retired. **Observable signal:** Access returns `AllowedViaGrant` while the grant exists, remains denied for operations outside the grant, and is denied again immediately after retirement. **Blast radius:** Grants are used by services such as EBS and RDS during asynchronous provisioning; stale or leaked grants continue authorizing operations until retired. **Decision/containment rule:** Scope grant operations to the minimum required and retire grants during resource teardown or incident response. Proof: [`../examples/08-kms-envelope-encryption.test.ts`](../examples/08-kms-envelope-encryption.test.ts) › `"KMS Grants: Temporarily delegates cryptographic operations and revokes on retirement"` — asserts the grant allows `Decrypt`, denies other operations, and is revoked by `retireGrant`.
+- **S3 Bucket Key collapses per-object KMS calls — Trigger:** A workload uploads 1,000 objects using SSE-KMS without then with S3 Bucket Keys enabled. **Observable signal:** Without bucket keys, 1,000 uploads produce 1,000 KMS API calls; with bucket keys, the same 1,000 uploads produce exactly 1 KMS call for bucket key negotiation, a 99.9% reduction. **Blast radius:** High-throughput analytics can exhaust KMS request quotas and incur per-request charges when every object calls KMS independently. **Decision/containment rule:** Enable S3 Bucket Keys for high-volume SSE-KMS buckets and monitor KMS throttling and request costs, while retaining key rotation and policy boundaries. Proof: [`../examples/08-kms-envelope-encryption.test.ts`](../examples/08-kms-envelope-encryption.test.ts) › `"S3 Bucket Keys: Reduces KMS API requests by 99% on bulk object storage operations"` — asserts 1,000 calls without bucket keys versus 1 call with bucket keys.
+
+## Continuity
+
+- **Previous module:** [Module 09: Messaging, Integration, and Streaming](09-messaging-integration-and-streaming.md) supplies the queues and streams whose payloads and credentials KMS and Secrets Manager protect.
+- **Next module:** [Module 11: Observability, Monitoring, and Auditing](11-observability-monitoring-and-auditing.md) turns CloudTrail, metrics, and traces into continuous detection and operational visibility.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at Stage 4, stop 10 of 14 on the ordered route.
+- **Cross-track ownership:** [security-identity · Module 02 §1: Randomness: CSPRNG vs Insecure PRNGs](../../../architecture/security-identity/modules/02-crypto-primitives-for-engineers.md#1-randomness-csprng-vs-insecure-prngs) owns cryptographic primitives and randomness theory; this track adds KMS HSM boundaries, key policy delegation, grants, multi-region keys, and S3 Bucket Keys.
+- **Cross-track ownership:** [security-identity · Module 03 §5: Enterprise Secrets Management Architecture](../../../architecture/security-identity/modules/03-passwords-and-secrets-at-rest.md#5-enterprise-secrets-management-architecture) owns secrets-management architecture patterns; this track adds Secrets Manager four-stage rotation, Parameter Store comparison, and CloudTrail integrity validation mechanics.
 
 ---
 

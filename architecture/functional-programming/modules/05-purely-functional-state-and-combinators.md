@@ -307,6 +307,26 @@ flowchart LR
     Unlocked -->|"Coin (no-op)"| Unlocked
 ```
 
+<!-- algorithm: STEP_MACHINE lib=../examples/lib/02-laziness-and-state.ts#stepMachine -->
+
+```text
+STEP_MACHINE(input, m)
+1 // invariant: candies >= 0 and coins = initialCandies - candies + (0 if locked else 1)
+2 if m.candies <= 0
+3   return m
+4 if input = Coin and m.locked
+5   return { locked: false, candies: m.candies, coins: m.coins + 1 }
+6 if input = Turn and not m.locked
+7   return { locked: true, candies: m.candies - 1, coins: m.coins }
+8 return m
+```
+
+Each branch preserves both invariants: an empty machine (`candies <= 0`) returns unchanged, inserting a `Coin` while locked unlocks without altering `candies` and adds 1 to `coins`, turning while unlocked locks while decrementing `candies` by 1, and all invalid inputs are total no-ops.
+
+**Optimizations:** Returning the input record `m` untouched on no-op branches avoids unnecessary object allocation and preserves reference equality (`next === m`). Pure value transitions eliminate lock contention and allow exact trace replay, trading a small record allocation on state-changing steps against in-place mutation.
+
+**Complexity:** $O(1)$ time and $O(1)$ space per transition ($O(n)$ for `simulateMachine` over $n$ inputs). Implementation: [`../examples/lib/02-laziness-and-state.ts`](../examples/lib/02-laziness-and-state.ts).
+
 Implementing the transition function cleanly via `State.modify` and `State.get`:
 
 ```scala
@@ -408,6 +428,36 @@ export const simulateMachine =
 Observe an operational limit of encoding `State[S, A]` directly as a raw function `S => (A, S)` without heap reification: chaining $100{,}000$ sequential `flatMap` steps (for example, `inputs.foldLeft(State.unit[Machine, Unit](()))((acc, in) => acc.flatMap(_ => State.modify(step(in))))`) builds a $100{,}000$-deep nested closure call chain! Evaluating `.run(s0)` pushes one stack frame per `flatMap` layer on both the JVM and V8, throwing `StackOverflowError` / `RangeError`.
 
 Production FP libraries (`cats.data.State`, which is defined as `IndexedStateT[Eval, S, S, A]`) solve this by wrapping state transitions inside a **trampolined `Eval` / `TailRec`** monad ([Module 12](12-effects-io-trampolining-st-and-streaming.md)), trading a small per-step heap allocation for guaranteed $O(1)$ stack execution across millions of transitions.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Reused `RNG` handle silently correlating independent random draws**
+
+- **Naive assumption / failure mode:** A simulation helper passes the same immutable `rng1` value to two sequential calls (`const [a, rng2] = rng1.nextInt(); const [b, rng3] = rng1.nextInt()`) expecting two distinct random samples.
+- **Mechanism and observable signal:** Because `RNG.nextInt` is pure and referentially transparent, both calls return the exact same integer (`a === b`), collapsing Monte Carlo variance or generating identical shard keys/nonces across independent draws with zero compiler error.
+- **Production practice and trade-off:** Thread state solely through `State` combinators (`map2State`, `flatMapState`, `sequenceState`) rather than naming intermediate `rng1`/`rng2` variables manually; combinators add tiny closure allocations but eliminate accidental state aliasing structurally.
+
+**Case 2: Wall-clock reads breaking deterministic replay in a retry/circuit-breaker FSM**
+
+- **Naive assumption / failure mode:** A circuit-breaker transition reads `Date.now()` / `System.nanoTime()` inside `circuitStep` instead of accepting `nowMs` as an explicit argument.
+- **Mechanism and observable signal:** Tests covering `Open -> HalfOpen` recovery flap under CI CPU load or require real `sleep()` delays; worse, non-monotonic NTP clock steps backward make `nowMs - openedAtMs < 0`, pinning the breaker in `Open` far past `resetTimeoutMs`.
+- **Production practice and trade-off:** Inject monotonic elapsed timestamps (`nowMs` from a monotonic clock at the shell) as explicit inputs into pure `State[CircuitMode, Decision]`; this forces callers to pass time explicitly but turns multi-hour outage recovery timelines into microsecond deterministic tests immune to wall-clock jumps.
+
+## Expert and Niche Boundary Cases
+
+- **IEEE-754 53-bit overflow silently corrupting a 48-bit LCG in JavaScript — Trigger:** Implementing `SimpleRNG` with JS `number` instead of `BigInt`, computing `seed * 0x5deece66d + 0xb` where the intermediate product reaches ~83 bits. **Observable signal:** Low-order bits silently round to zero past `2^53 - 1`, causing outputs to diverge from JVM `java.util.Random` / Scala `SimpleRNG` and shortening the effective generator period. **Blast radius:** Non-reproducible cross-language property-test seeds and degraded statistical uniformity in simulations. **Decision/containment rule:** Always implement 48-bit or 64-bit modular LCG arithmetic with `BigInt` (`0x5deece66dn`) and mask with `(1n << 48n) - 1n` before shifting. Proof: [`../examples/typescript/02-laziness-and-state.test.ts`](../examples/typescript/02-laziness-and-state.test.ts) › `"Module 05: RNG is referentially transparent across repeated calls with same seed"` — asserts `simpleRng(42n)` produces deterministic equal outputs on repeated calls and advances to a distinct `b1` on the chained state (note: comparing against JVM `SimpleRNG` and statistical period loss under `number` are prose-only context in [§2](#2-pure-linear-congruential-generator-rng)).
+- **Duplicate/empty FSM transitions violating coin-conservation invariants — Trigger:** Receiving `Coin` while already unlocked, `Turn` while locked, or any input after `candies` reaches `0`. **Observable signal:** State snapshots stay completely unchanged (`coins` stops incrementing on duplicate coins, `candies` never drops below `0`, and `locked` remains unchanged once empty). **Blast radius:** Omitting any of the three guards causes double-charging, negative inventory, or mutated terminal states. **Decision/containment rule:** Enumerate every `(state, input)` guard explicitly in `stepMachine` and verify conservation across bounded action traces. Proof: [`../examples/typescript/02-laziness-and-state.test.ts`](../examples/typescript/02-laziness-and-state.test.ts) › `"Module 05: candy dispenser FSM handles valid, duplicate, and empty transitions purely"` — asserts duplicate `Coin` and locked `Turn` leave counts untouched while preserving the immutable `initial` snapshot (bounded model spec `05-candy-dispenser.tla.ts` also checks `candyCountBounded` and `coinsMatchDispensed` across 4 transitions).
+- **Deep `State.flatMap` chain overflowing the call stack — Trigger:** Folding 100,000 sequential `State.modify` transitions with bare `flatMap` on the raw `S => (A, S)` representation rather than `sequenceState`'s iterative loop or a trampolined `Eval`/`TailRec`. **Observable signal:** Constructing the composed function succeeds, yet invoking `.run(s0)` throws `StackOverflowError` / `RangeError` with repeated closure frames. **Blast radius:** Long event-sourced replays crash at runtime even though every individual transition is pure and $O(1)$. **Decision/containment rule:** Use iterative `sequenceState` for fixed batches and wrap `State` in a trampolined `Eval`/`TailRec` monad (`cats.data.State`) for unbounded dynamic chains. Proof: non-executable — the suite in `../examples/` exercises `sequenceState` on a 10-input list rather than a 100,000-deep `flatMapState` chain; see [§6 Production Warning: Stack Overflow on Deep `State.flatMap` Chains](#production-warning-stack-overflow-on-deep-stateflatmap-chains).
+
+## Continuity
+
+- **Previous module:** [Module 04: Strictness, Laziness & Corecursion](04-strictness-laziness-and-corecursion.md) supplies `unfold` and lazy evaluation that pair naturally with pure `RNG` generators.
+- **Next module:** [Module 06: Purely Functional Parallelism & Laws](06-purely-functional-parallelism-and-laws.md) lifts pure algebraic API design from sequential state threading to asynchronous parallel graphs.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-four-parts-twelve-modules) places this module at Part 1, stop 5 (pure `RNG`, `State[S, A]`, `for`-comprehension desugaring, and Mealy FSMs).
+- **Cross-track ownership:** [languages/scala · Module 05 §1: `opaque type` Aliases](../../../languages/scala/modules/05-type-level-scala-opaque-match-and-lambdas.md#1-opaque-type-aliases-zero-allocation-newtypes-on-the-jvm) owns JVM erasure mechanics for `opaque type State[S, +A]`; this track owns the `State` combinator algebra and FSM design pattern.
+- **Cross-track ownership:** [architecture/system-design · Module 08 §5.3: Circuit-Breaker State-Machine Composition](../../../architecture/system-design/modules/08-rate-limiting-load-shedding-and-resilience.md#53-circuit-breaker-state-machine-and-probe-invariant) owns production circuit-breaker admission rules, cooldowns, and probe concurrency; this track uses circuit-breaker transitions solely as a pure `State[S, A]` modeling example.
 
 ---
 

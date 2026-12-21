@@ -175,6 +175,73 @@ Other knobs: `cssVarRoot` (selector for declarations), `prefix: 'acme'` or `pref
 
 ---
 
+## 5.9 Reference procedure: token-graph resolution
+
+<!-- algorithm: RESOLVE_TOKEN_GRAPH lib=../examples/lib/05-token-graph.ts#resolveTokenGraph -->
+
+```text
+RESOLVE_TOKEN_GRAPH(dict)
+1  leaves ← FLATTEN_TO_LEAVES(dict)   // path -> raw value
+2  resolved ← empty map; errors ← empty list
+3  for each path in keys(leaves) do
+4    // invariant: VISIT descends only through the current reference stack, detecting a back edge before recursing
+5    result ← VISIT(path, empty stack, leaves, errors)
+6    if result ≠ null then resolved[path] ← {cssVar(path), result.value, result.chain}
+7  return (resolved, errors)
+
+VISIT(path, stack, leaves, errors)
+1  if path ∈ stack then record self or circular reference with the closing chain; return null
+2  raw ← leaves[path]; if raw is missing then record missing reference; return null
+3  if raw contains no reference then return (raw, [path])
+4  chain ← [path]; out ← raw
+5  for each referenced path r in raw do
+6    if r ∉ leaves then record missing reference; return null
+7    target ← VISIT(r, stack + [path], leaves, errors)
+8    if target = null then return null
+9    replace "{r}" in out with target.value; chain ← chain + target.chain
+10 return (out, chain)
+```
+
+**Complexity:** O(V + E) time with memoisation of resolved targets across a DAG (the implementation resolves each path by DFS over the flattened dictionary); O(V × depth) space for chain records and the recursion stack in the worst case.
+
+**Optimizations:** Flattening the nested dictionary once avoids repeated path traversal, and resolving references during the same DFS that detects cycles avoids a second pass; the trade-off is keeping a chain array per resolved token so diagnostics can print the closing cycle, which costs O(depth) extra space per token.
+
+Implementation: [`examples/lib/05-token-graph.ts`](../examples/lib/05-token-graph.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A semantic alias to a primitive freezes the shade in dark mode**
+
+- **Naive assumption / failure mode:** A team defines `accent.default = {colors.brand.600}` as a semantic token and assumes the semantic tier makes it switch automatically under `_dark`.
+- **Mechanism and observable signal:** The token compiles to a custom property whose value is `var(--colors-brand-600)`; the reference chain is resolved by the browser, but nothing redeclares `--colors-accent-default` under the dark selector, so the computed accent stays at brand.600 while palette primitives switch. The signal is an unchanged computed color in dark mode when only primitive tokens were made conditional.
+- **Production practice and trade-off:** Define conditional values on the semantic token itself (or reference a condition-aware semantic token) and assert both modes in a computed-style test; explicit semantic declarations add CSS declarations and duplication in exchange for predictable theming.
+
+**Case 2: `strictTokens` is bypassed by JavaScript files and casts**
+
+- **Naive assumption / failure mode:** Teams enable `strictTokens` and treat typechecking as a hard guarantee that no raw colors or spacing values ship.
+- **Mechanism and observable signal:** Strict token checking exists only in generated TypeScript types; the extractor still emits CSS for a raw value in a `.js` module or behind `as any`, so a CSS snapshot contains a literal hex or `13px` while `tsc` passes on the typed files. The signal is raw values in compiled CSS with a green typecheck.
+- **Production practice and trade-off:** Run the typecheck over every source file, add a lint rule or grep for bracket values, and review CSS snapshot diffs; this adds CI steps and review attention in exchange for keeping strictness beyond the typed surface.
+
+**Case 3: The opacity modifier relies on `color-mix()` beyond older browsers**
+
+- **Naive assumption / failure mode:** A design system applies `/40` opacity to semantic colors everywhere assuming it is a simple alpha multiplication supported wherever CSS variables work.
+- **Mechanism and observable signal:** The modifier compiles to `color-mix(in oklab, var(...) 40%, transparent)`; in browsers without `color-mix()` the declaration is invalid and the element falls back to its inherited or initial background, producing visibly transparent or wrong-colored surfaces.
+- **Production practice and trade-off:** Use the modifier for decorative states and provide a solid fallback token for critical surfaces when older browsers are in the support matrix; fallbacks cost extra declarations but keep legibility on old engines.
+
+## Expert and Niche Boundary Cases
+
+- **Token graph rejects cycles and preserves reference chains — Trigger:** A token dictionary contains chained references, a self-reference, a two-token cycle, or a reference to a missing path. **Observable signal:** Acyclic tokens resolve to a concrete raw value with a chain and `--category-path` variable name, while cycles and missing targets produce diagnostics and no resolved value. **Blast radius:** A cycle in a shared preset breaks every token depending on the cycle and can leave variables undefined at computed-value time. **Decision/containment rule:** Fail config validation on token diagnostics and keep primitive references acyclic; test the resolved chain rather than only the generated CSS. Proof: [`../examples/tests/procedures.test.ts`](../examples/tests/procedures.test.ts) › `"resolveTokenGraph resolves chained references and reports missing references and cycles"` — asserts `colors.fg.default` resolves to `#18181b` through `colors.ink.900`, produces `--colors-fg-default`, and reports missing, self and circular diagnostics while leaving cyclic tokens unresolved.
+- **`@property` registrations ship only when used, with fallback as opt-in — Trigger:** A build uses a composed utility such as `translateY` or `filter` and must support browsers before `@property` was available. **Observable signal:** By default the sheet contains `@property --translate-y { … }` and no universal reset; enabling `optimize.propertyFallback` adds the plain `*, ::before, ::after, ::backdrop` initial-value declarations. **Blast radius:** Older Safari and Firefox drop the affected composed utilities unless the fallback is enabled, while enabling it increases every build's base CSS. **Decision/containment rule:** Enable `propertyFallback` only while the support matrix includes pre-`@property` browsers and remove it after the floor advances. Proof: [`../examples/tests/negative-extraction.test.ts`](../examples/tests/negative-extraction.test.ts) › `"@property registrations ship only when used; propertyFallback re-adds plain initial values"` — asserts the `@property --translate-y` registration, absence of the universal reset by default, and presence of the fallback reset with `--translate-y: 0`.
+- **Machine-readable spec keeps token references and CSS variable names — Trigger:** A project exports the design-system spec with `panda codegen --spec` while semantic tokens reference primary tokens. **Observable signal:** The generated spec records the semantic token's `originalValue` as `{colors.brand.600}`, its `cssVar` as `--colors-accent-default` and `semantic: true`, proving the reference survives as a reference rather than a folded value. **Blast radius:** Downstream docs or design-tool sync that reads a folded literal loses the ability to rewrite semantic references when the palette changes. **Decision/containment rule:** Consume the spec for documentation and tooling, and keep semantic tokens as references instead of raw literals. Proof: [`../examples/tests/cli.test.ts`](../examples/tests/cli.test.ts) › `"writes a machine-readable design-system spec that keeps token references"` — asserts `schemaVersion: 1` and the exact semantic entry with `category`, `cssVar`, `originalValue` and `semantic` fields.
+
+## Continuity
+
+- **Previous module:** [Module 04: Patterns and Layout](04-patterns-and-layout.md)
+- **Next module:** [Module 06: Color Mode and Theming](06-color-mode-and-theming.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 5 of 12 (token model).
+- **Cross-track ownership:** [css · Module 09 §2: Strongly Typed Variables: The `@property` API](../../../languages/css/modules/09-custom-properties-registered-and-functions.md#2-strongly-typed-variables-the-property-api) owns `@property` registration semantics and browser behaviour; this track adds Panda's per-utility registrations, `optimize.propertyFallback` and the v1 universal-reset history.
+- **Cross-track ownership:** [css · Module 14 §3: The W3C Design Tokens Standard (DTCG 2025.10)](../../../languages/css/modules/14-css-architecture-and-design-tokens.md#3-the-w3c-design-tokens-standard-dtcg-202510) owns DTCG token theory and build pipelines; this track adds Panda's `defineTokens` shape, token categories and the absence of a direct DTCG importer in 2.4.0.
+
 ## Interview Drill
 
 <details><summary>1. Why do semantic tokens make dark mode a pure-CSS operation in Panda?</summary>

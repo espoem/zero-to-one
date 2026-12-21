@@ -5,7 +5,8 @@
   "description": "Executable proofs and domain model for the zero-to-one Terraform track (with OpenTofu 1.13 parity)",
   "type": "module",
   "scripts": {
-    "test": "node --test --test-reporter=spec \"examples/ts/*.test.ts\"",
+    "test": "node --test --test-reporter=spec \"examples/ts/*.test.ts\" && npm run test:tla",
+    "test:tla": "node ../../tools/tla-check/run.mjs examples/ts/tla",
     "test:integration": "node --test --test-concurrency=1 --test-reporter=spec \"examples/ts/integration/*.test.ts\"",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "oxlint -c ../../.oxlintrc.json .",

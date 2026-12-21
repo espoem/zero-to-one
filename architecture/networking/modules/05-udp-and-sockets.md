@@ -88,6 +88,26 @@ Most software engineers use UDP in its default "unconnected" mode via `sendto()`
 | **Filtering Incoming Packets** | Socket receives datagrams from ANY sender that transmits to the bound port. | Kernel automatically discards any incoming datagram whose source does not match the connected tuple. |
 | **ICMP Error Reporting** | **Asynchronous ICMP errors are silently lost**. If target is dead, `sendto()` succeeds and ICMP unreachable is dropped. | **ICMP Unreachable is routed to the socket**, causing the next `read()` or `write()` syscall to fail immediately with `ECONNREFUSED`. |
 
+Implementation: [`../examples/lib/05-udp-socket.ts`](../examples/lib/05-udp-socket.ts) exports the connected-socket filter model `SimulatedConnectedUDPSocket`.
+
+<!-- algorithm: CONNECTED_UDP_FILTER lib=../examples/lib/05-udp-socket.ts#SimulatedConnectedUDPSocket -->
+
+```text
+CONNECTED_UDP_FILTER(socket, packet, source_ip, source_port)
+  // invariant: if a peer is connected, only packets whose source IP and source port equal that peer are enqueued
+  1 if socket.connected_ip != null and socket.connected_port != null then
+  2   if source_ip != socket.connected_ip or source_port != socket.connected_port then
+  3     return REJECTED
+  4   end if
+  5 end if
+  6 enqueue(socket.rx_buffer, packet)
+  7 return ACCEPTED
+```
+
+**Complexity:** $O(1)$ per datagram (two tuple comparisons and one queue append).
+
+**Optimizations:** Comparing the cached peer tuple before touching the socket queue filters spoofed or stray datagrams with no allocation; connected mode also caches the route so senders skip per-packet LPM and ARP/NDP lookups. The trade-off is that one socket only accepts traffic from one peer tuple, so multiplexing many peers requires one socket per peer or a dispatcher.
+
 ---
 
 ## 3. Ephemeral Ports & The `SO_REUSEPORT` Revolution
@@ -231,6 +251,39 @@ On 40 Gbps and 100 Gbps networks, operating systems cannot afford to execute an 
 | **UDP Checksums** | Checksum omitted (`0x0000`) in IPv4 to save sender CPU cycles. | Checksums mandatory in IPv6; hardware offload engines calculate checksum on NIC ASIC. | Elimination of L3 checksum in IPv6 makes transport integrity checks essential to prevent memory corruption. |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Accept Queue Overflow Beneath a Healthy Event Loop**
+
+- **Naive assumption / failure mode:** A server monitors CPU and memory and assumes client connection timeouts must be caused by application processing because neither metric is saturated.
+- **Mechanism and observable signal:** A briefly blocked event loop or undersized backlog fills the accept queue; the kernel completes handshakes but drops the client's final ACK when the queue is full, so clients retransmit SYN-ACK/ACK and observe 1 to 3 second connect latency while `ss -lnt` shows `Recv-Q` at or above `Send-Q` and `nstat` increments listen overflow counters.
+- **Production practice and trade-off:** Raise `somaxconn` and the application backlog, keep accept loops non-blocking, and alert on accept-queue depth and listen overflows; a larger queue absorbs bursts but delays overload visibility and increases queued-socket memory, so admission control should shed load before the kernel queue becomes the only defense.
+
+**Case 2: Edge-Triggered `epoll` Starvation After a Partial Read**
+
+- **Naive assumption / failure mode:** An application switches its socket to edge-triggered `epoll` (`EPOLLET`) and performs a single `read()` per readiness event, assuming the next readiness callback will arrive as long as bytes remain.
+- **Mechanism and observable signal:** The first event fires when data arrives, but after reading only part of the buffer no new edge is generated; `epoll_wait` sleeps while the socket receive queue stays non-empty (`ss -nt` shows `Recv-Q` > 0) and the request times out despite available bytes.
+- **Production practice and trade-off:** Use non-blocking reads in a loop until `EAGAIN`/`EWOULDBLOCK`, and bound bytes or events processed per connection per tick to avoid starving other flows; the loop closes the missed-event hazard but an unbounded drain can skew fairness under a fast sender, so the budget must be tuned with the event loop's fairness budget.
+
+**Case 3: IPv4 UDP Checksum Zero Disguises Silent Corruption**
+
+- **Naive assumption / failure mode:** An application assumes every received UDP payload was integrity-checked, while senders leave the IPv4 UDP checksum field as `0x0000` to save CPU.
+- **Mechanism and observable signal:** When the checksum is omitted in IPv4, corruption introduced above or inside the virtualized path (for example a buggy veth or loopback path) is delivered to the socket and deserialization fails nondeterministically rather than being dropped at the receiver.
+- **Production practice and trade-off:** Compute UDP checksums or rely on IPv6 where checksum `0` is invalid and discarded, and monitor checksum-offload behavior at virtual interfaces; checksumming costs per-packet CPU unless offloaded to the NIC, while omitting it trades integrity assurance for throughput on trusted links.
+
+## Expert and Niche Boundary Cases
+
+- **Connected UDP drops datagrams from a non-connected source tuple — Trigger:** A UDP socket is connected to `192.168.1.100:5000` and a datagram arrives from a different source IP or port. **Observable signal:** `receivePacket` returns `false` for the mismatched source and subsequent `read()` returns `undefined`, while a packet matching the connected peer returns `true` and yields its payload. **Blast radius:** Applications relying on `connect()` for demultiplexing can silently lose legitimate replies if the server replies from a different source address or port than requested. **Decision/containment rule:** Use connected UDP only when the responder's source tuple is guaranteed, otherwise use unconnected sockets with explicit source validation. Proof: [`../examples/05-udp-and-socket-lifecycle.test.ts`](../examples/05-udp-and-socket-lifecycle.test.ts) › `"connected UDP socket filters out packets from non-connected sources"` — asserts the matching packet is accepted and readable while the packet from `10.0.0.99:5000` is rejected and leaves the receive buffer empty.
+- **Loopback datagram exchange preserves payload and peer metadata — Trigger:** A client sends a UDP datagram over `127.0.0.1` to a bound server socket. **Observable signal:** The server's `message` callback receives the exact payload bytes and `rinfo.address === '127.0.0.1'` while both sockets are closed afterward. **Blast radius:** If framing or address bookkeeping drops or alters peer info, local health probes and test harnesses misreport service reachability. **Decision/containment rule:** Verify payload bytes and peer tuple in socket lifecycle tests before relying on loopback as a health check proxy. Proof: [`../examples/05-udp-and-socket-lifecycle.test.ts`](../examples/05-udp-and-socket-lifecycle.test.ts) › `"exchanges UDP datagrams over loopback using node:dgram"` — sends `Zero-to-One UDP Test Message`, asserts the server received equal text and `rinfo.address === '127.0.0.1'`.
+- **`SO_REUSEPORT` rebalances flows when the socket group changes — Trigger:** Multiple worker sockets share a UDP port with `SO_REUSEPORT` and one worker restarts or joins while traffic is active. **Observable signal:** The kernel's 4-tuple hash modulo the number of listening sockets remaps some in-flight flows to a different worker; an application holding per-flow state in worker memory observes misses or duplicate processing during the rebalance. **Blast radius:** Stateful UDP protocols such as QUIC or DNS-over-flow-caches misroute or duplicate sessions across worker restarts. **Decision/containment rule:** Use `SO_REUSEPORT` only for stateless per-datagram handlers, or share state through a common store or consistent-hash CID routing before scaling worker counts. Proof: non-executable — the suite in `../examples/` models connected-socket filtering and a loopback exchange, not kernel reuseport group membership changes; see [§3](#3-ephemeral-ports--the-so_reuseport-revolution).
+
+## Continuity
+
+- **Previous module:** [Module 04: Internet Routing, BGP Path Selection & Anycast Mechanics](04-internet-routing-bgp-anycast.md) delivers packets to a host through global routing and Anycast edge selection.
+- **Next module:** [Module 06: TCP Internals, State Machine & Connection Dynamics](06-tcp-internals.md) builds reliable ordered byte streams and full connection state machines above the datagram primitives introduced here.
+- **Study path:** Stop 3 of 6 (Transport Semantics, TCP & Congestion) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-packet-foundations-to-linux-operations).
+- **Cross-track ownership:** [technologies/nodejs · Module 07 §2.1: UDP with `node:dgram`](../../../technologies/nodejs/modules/07-networking-and-http.md#21-udp-with-nodedgram) owns Node runtime UDP socket usage and event-loop integration; this track owns UDP wire layout, pseudo-header checksum rules, connected-socket filtering, backlog mechanics, and kernel multiplexing theory.
 
 ## Interview Drill
 

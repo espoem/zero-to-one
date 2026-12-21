@@ -10,11 +10,11 @@
 | OpenJS Node.js Services Developer | JSNSD | OpenJS Foundation / Linux Foundation | **Inactive** (<https://training.linuxfoundation.org/jsnsd-cert-inactive/>) | — | — |
 | JSA™ Certified Associate JavaScript Programmer | **JSA-41-01** | JS Institute (OpenEDG) | Active; sold via the OpenEDG voucher store and Pearson VUE (<https://ums.edube.org/products/jsa-exam>, <https://www.pearsonvue.com/us/en/jsinstitute.html>) | 40 items, 60 minutes, Pearson VUE test centre or OnVUE; voucher US$325; passing score not published on the pages checked; targeted ECMAScript version not stated ("Exam Version" field blank) | Low: a commercial associate-level exam; recruiters report no widely accepted JS certification authority (InfoWorld, 2026-04-27) |
 | JSE™ Certified Entry-Level JavaScript Programmer | **JSE-40-01** | JS Institute (OpenEDG) | Active; sold on the OpenEDG store with TestNow delivery (<https://ums.edube.org/products/jse-40-01>) | entry level; item count, duration and price **(unverified: the official page could not be fetched during authoring)** | Low; below this track's level |
-| W3Schools JavaScript Developer Certificate, CIW JavaScript Specialist, freeCodeCamp JavaScript Algorithms and Data Structures, Certificates.dev Senior JavaScript Developer, Mimo | — | various | active per InfoWorld (2026-04-27) | mostly unproctored online tests or course completions | Low; not used as targets |
+| W3Schools JavaScript Developer Certificate, CIW JavaScript Specialist, freeCodeCamp JavaScript Algorithms and Data Structures, Certificates.dev JavaScript Developer, Mimo | — | various | active per InfoWorld (2026-04-27) | mostly unproctored online tests or course completions | Low; not used as targets |
 
 **Decision.** Following AGENTS.md's priority order (official certification → recognised third-party exam → recognised interview format), this track targets:
 
-1. **Primary: the senior JavaScript technical interview** (knowledge questions, output prediction, live-coding of async and closure utilities), banked in [interview.md](interview.md) with a full mock (Mock A).
+1. **Primary: the JavaScript technical interview** (knowledge questions, output prediction, live-coding of async and closure utilities), banked in [interview.md](interview.md) with a full mock (Mock A).
 2. **Secondary: JSA-41-01**, the only active proctored JavaScript-core exam found. Its four published sections are mapped below and practised with a 40-item, 60-minute mock (Mock B in [interview.md](interview.md)) assembled from the same bank. No separate JSA bank is written, because its objectives are a subset of this track at a lower level; the shortfall is recorded in the review file.
 
 > **Exam delta (JSA-41-01).** The exam does not state which ECMAScript edition it targets, and its sections (classless objects, classes, built-in objects, advanced functions) predate ES2022–ES2027 features. Expect it to test ES2015–ES2020 era behaviour. Everything this track teaches about classes, objects and functions still applies; Temporal, `using`, iterator helpers, ES2026 built-ins and decorators are beyond its scope.
@@ -23,7 +23,7 @@
 
 ### Interview format (primary)
 
-There is no official weighting. The weights below are this track's estimate of how often each area appears in senior frontend/full-stack JavaScript interviews (output prediction around the event loop and `this`, async utilities, closures, prototypes, modules), cross-checked against the "Interview hot topics" in the track's research dossier.
+There is no official weighting. The weights below are this track's estimate of how often each area appears in frontend/full-stack JavaScript interviews (output prediction around the event loop and `this`, async utilities, closures, prototypes, modules), cross-checked against the "Interview hot topics" in the track's research dossier.
 
 | # | Domain / objectives | Weight | Modules | Examples | Bank questions | Status |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -31,8 +31,8 @@ There is no official weighting. The weights below are this track's estimate of h
 | D2 | Execution contexts, scope, hoisting/TDZ, closures and leaks, `this` rules, `bind`, strict mode, `eval` | 12% | [03](../modules/03-execution-contexts-scope-closures.md) | `03-…test.js` | 017–027, H4 (098) | ✅ |
 | D3 | Objects, descriptors, `[[Get]]`/`[[Set]]`, prototypes, `new`/`instanceof`, classes, private names, exotic objects, copying | 16% | [04](../modules/04-objects-prototypes-classes.md) | `04-…test.js` | 028–049, H5 (099) | ✅ |
 | D4 | Iteration protocols, generators, helpers, async iteration | 8% | [05](../modules/05-iterators-generators.md) | `05-…test.js` | 050–054 | ✅ |
-| D5 | Agents, realms, jobs, promise tick accounting, unhandled rejections, HTML event loop and rendering steps | 14% | [06](../modules/06-agents-realms-job-queue.md) | `06-…test.js`, `06-event-loop-model.js` | 055–063, H3 (097), H6 (100) | ✅ |
-| D6 | Promises, combinators, async/await semantics, cancellation, concurrency limiting, retry/backoff | 14% | [07](../modules/07-async-in-depth.md) | `07-…test.js`, `07-async-utils.ts` | 064–072, H1 (095), H2 (096) | ✅ |
+| D5 | Agents, realms, jobs, promise tick accounting, unhandled rejections, HTML event loop and rendering steps | 14% | [06](../modules/06-agents-realms-job-queue.md) | `06-…test.js`, `lib/06-event-loop-model.js` | 055–063, H3 (097), H6 (100) | ✅ |
+| D6 | Promises, combinators, async/await semantics, cancellation, concurrency limiting, retry/backoff | 14% | [07](../modules/07-async-in-depth.md) | `07-…test.js`, `lib/07-async-utils.ts` | 064–072, H1 (095), H2 (096) | ✅ |
 | D7 | ESM semantics, live bindings, cycles, TLA, import attributes, `exports` conditions | 8% | [08](../modules/08-modules.md) | `08-modules.test.js`, `fixtures/08-modules/` | 073–077 | ✅ |
 | D8 | Proxy/Reflect, weak references, decorators (Stage 2.7), binary data, `structuredClone`, shared memory and the memory model | 8% | [09](../modules/09-metaprogramming.md), [11](../modules/11-binary-data-memory-model.md) | `09-…test.js`, `11-…test.js` | 078–083 | ✅ |
 | D9 | ES2024–ES2027: Temporal, explicit resource management, ES2026 built-ins, engine support vs editions | 6% | [10](../modules/10-resource-management-temporal.md), [01](../modules/01-reading-the-spec.md), [13](../modules/13-correctness-security-pitfalls.md) | `10-…test.js`, `01-…test.js` | 084–088 | ✅ |

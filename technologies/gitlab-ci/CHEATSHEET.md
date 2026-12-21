@@ -49,18 +49,23 @@ deploy-$[[ inputs.environment ]]:
 
 ## 4. Variable Precedence Order
 
-Variables are evaluated from highest to lowest precedence (earlier overrides later):
+Variables are evaluated from highest to lowest precedence (earlier overrides later). This is a 15-tier expansion of [GitLab's 10-item variable precedence order](https://docs.gitlab.com/ci/variables/#cicd-variable-precedence), listing the four YAML sources separately and splitting project and group variables by environment scope:
 
-1. Trigger variables / Pipeline API variables (highest).
-2. Scheduled pipeline execution variables.
-3. Manual pipeline trigger variables via GitLab Web UI.
-4. Project-level CI/CD variables (Settings > CI/CD > Variables).
-5. Group-level CI/CD variables (inherited down tree).
-6. Instance-level CI/CD variables (admin settings).
-7. Job-level `variables:` defined in YAML (`job: variables:`).
-8. Pipeline root `variables:` defined in YAML (`variables:` global).
-9. Inherited variables via `extends`, `!reference`, or components.
-10. Predefined runner variables (`CI_COMMIT_SHA`, etc. - lowest).
+1. Pipeline execution policy or scan execution policy variables (policy-added jobs only) (highest).
+2. Manual job variables, set when running a manual job.
+3. Pipeline variables from the Run new pipeline page, pipeline schedules, pipelines API, triggers API, `ci.variable` push option, or an upstream pipeline.
+4. Project-level CI/CD variables with a matching environment scope.
+5. Project-level CI/CD variables with the unscoped `*` default.
+6. Group-level CI/CD variables with a matching environment scope (closest subgroup wins).
+7. Group-level CI/CD variables with the unscoped `*` default (closest subgroup wins).
+8. Instance-level CI/CD variables (admin settings).
+9. `dotenv` report variables from jobs in `dependencies` or `needs`.
+10. Job-level `rules:variables`.
+11. Job-level `variables:` defined in YAML.
+12. `workflow:rules:variables`.
+13. Root-level (global) `variables:` defined in YAML (called default variables in GitLab's precedence docs; after `extends`/`include` merge).
+14. Deployment variables.
+15. Predefined variables (`CI_COMMIT_SHA`, etc.; `CI_ENVIRONMENT_ID`, `CI_ENVIRONMENT_SLUG`, `CI_ENVIRONMENT_URL`, and `CI_PAGES_URL` cannot be overridden) (lowest).
 
 ## 5. Security & Supply-Chain CLI Cheatsheet
 
@@ -68,10 +73,10 @@ Variables are evaluated from highest to lowest precedence (earlier overrides lat
 
 ```bash
 # Generate CycloneDX JSON SBOM for a container image
-syft packages oci-registry:registry.example.com/app:v1.0.0 -o cyclonedx-json=sbom.cdx.json
+syft scan oci-registry:registry.example.com/app:v1.0.0 -o cyclonedx-json=sbom.cdx.json
 
 # Generate SPDX JSON SBOM for local directory
-syft packages dir:. -o spdx-json=sbom-spdx.json
+syft scan dir:. -o spdx-json=sbom-spdx.json
 ```
 
 ### Trivy (Vulnerability & Artifact Scanning)
@@ -95,7 +100,7 @@ cosign attest --yes --identity-token="$SIGSTORE_ID_TOKEN" --type cyclonedx --pre
 cosign attest --yes --identity-token="$SIGSTORE_ID_TOKEN" --type slsaprovenance1 --predicate provenance.json registry.example.com/app@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 
 # Verify signed image digest and attestations
-cosign verify --certificate-identity-regexp "https://gitlab.com/*" --certificate-issuer "https://gitlab.com" registry.example.com/app@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+cosign verify --certificate-identity "https://gitlab.com/<group>/<project>//.gitlab-ci.yml@refs/heads/main" --certificate-issuer "https://gitlab.com" registry.example.com/app@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ```
 
 ### `gitlab-ci-local` (Local Pipeline Execution)

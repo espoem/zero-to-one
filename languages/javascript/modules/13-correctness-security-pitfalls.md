@@ -40,7 +40,28 @@ Defences, strongest first:
 4. Check `Object.hasOwn(source, key)` and iterate with `Object.keys` (own enumerable), never `for...in` without a check.
 5. Defence in depth: `Object.freeze(Object.prototype)` at startup (breaks libraries that extend built-ins, and triggers the override mistake, [module 04](04-objects-prototypes-classes.md)); Node's `--disable-proto=delete|throw` removes the accessor.
 
-`structuredClone(JSON.parse(input))` does **not** sanitise: the own `__proto__` data property is cloned as an own data property, harmless by itself, but the next naive merge is still vulnerable.
+`structuredClone(JSON.parse(input))` does **not** sanitise: the own `__proto__` data property is cloned as an own data property, harmless by itself, but the next naive merge is still vulnerable. A guarded merge implemented in [`examples/lib/13-safe-merge-shuffle.js`](../examples/lib/13-safe-merge-shuffle.js):
+
+<!-- algorithm: SAFE_MERGE lib=../examples/lib/13-safe-merge-shuffle.js#safeMerge -->
+
+```text
+SAFE_MERGE(target, source)
+1  DANGEROUS ← {"__proto__", "constructor", "prototype"}
+2  for each key in Object.keys(source)
+3      // invariant: no key in DANGEROUS is ever read from or written to target
+4      if key ∈ DANGEROUS continue
+5      value ← source[key]
+6      if value is a non-null non-array Object
+7          next ← (Object.hasOwn(target, key) and target[key] is a non-null Object) ? target[key] : Object.create(null)
+8          target[key] ← SAFE_MERGE(next, value)
+9      else
+10         target[key] ← value
+11 return target
+```
+
+**Complexity:** O(_k_) total own keys traversed across `source`; O(_d_) recursion stack depth where _d_ is nesting depth.
+
+**Optimizations:** Using `Object.keys` avoids walking inherited properties (`for...in`), skipping `DANGEROUS` keys prevents prototype-chain traversal, and creating `Object.create(null)` intermediate targets removes the `__proto__` accessor completely; the trade-off is that merged nested objects lack `Object.prototype` methods (`toString`, `hasOwnProperty`) and deep untrusted payloads can still exhaust the stack without a depth cap.
 
 ---
 
@@ -131,8 +152,25 @@ Validate date input with Temporal (`Temporal.PlainDate.from('2026-02-30', { over
 - **Default comparator** converts elements to strings: `[10, 1, 2].sort()` is `[1, 10, 2]`. Always pass `(a, b) => a - b` for numbers (or `Intl.Collator` for human-readable text).
 - **Comparator contract** (§23.1.3.30): the comparator must be a _consistent comparator_: it must return a negative, zero or positive Number, consistently, and define a total preorder (antisymmetric, transitive). If it does not, **the sort order is implementation-defined**, which in practice means "wrong in some cases, differently per engine":
   - `(a, b) => a > b` returns a Boolean; `true`→1 and `false`→0 never say "less than". On V8 14.6, `[3, 1, 2].sort((a, b) => a > b)` returns `[3, 1, 2]` unchanged.
-  - `() => Math.random() - 0.5` is not a shuffle: inconsistent results produce a biased permutation. Use Fisher–Yates.
-  - `(a, b) => a.date - b.date` with some `undefined` dates returns `NaN`, which is treated as 0 and breaks transitivity.
+  - `() => Math.random() - 0.5` is not a shuffle: inconsistent results produce a biased permutation. Use Fisher–Yates ([`examples/lib/13-safe-merge-shuffle.js`](../examples/lib/13-safe-merge-shuffle.js)):
+
+<!-- algorithm: FISHER_YATES_SHUFFLE lib=../examples/lib/13-safe-merge-shuffle.js#shuffle -->
+
+```text
+FISHER_YATES_SHUFFLE(arr, random)
+1  a ← copy of arr (length n)
+2  for i ← n − 1 down to 1
+3      // invariant: a[i+1..n-1] holds a uniformly chosen suffix permutation; a[0..i] holds the remaining elements
+4      j ← floor(random() * (i + 1))    // 0 ≤ j ≤ i
+5      swap a[i] and a[j]
+6  return a
+```
+
+**Complexity:** O(_n_) time, O(_n_) space for the non-mutating copy (O(1) extra space if done in place).
+
+**Optimizations:** Iterating downward with `j ∈ [0, i]` produces every permutation with equal probability 1/_n_! using exactly _n_ − 1 random draws and swaps, beating sort-based shuffles (O(_n_ log _n_) and biased); the trade-off is copying `[...arr]` to stay pure and relying on an unbiased PRNG in `[0, 1)`. A bounded TLA-ts spec checks the permutation invariant on 3-element arrays across all discrete swap indices (plus a seeded-bug mutant that overwrites instead of swapping).
+
+- `(a, b) => a.date - b.date` with some `undefined` dates returns `NaN`, which is treated as 0 and breaks transitivity.
 - **Stability** is guaranteed since ES2019: elements comparing equal keep their original order. Before, V8 used an unstable quicksort for arrays longer than 10.
 - `sort` mutates and returns the same array; `toSorted` (ES2023) returns a copy. Sorting a prop or state array in place in React or Solid is a classic bug.
 - Holes and `undefined` are always sorted to the end, without calling the comparator.
@@ -195,6 +233,32 @@ Proposals at Stage 3 or below (decorators at 2.7, `import defer`, AsyncContext, 
 | UI shows mutated props | in-place `sort` | `toSorted` |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `RegExp` metacharacter injection and `lastIndex` alternation in shared validators**
+
+- **Naive assumption / failure mode:** Interpolating raw user input into `new RegExp(userText)` or reusing a module-level `/.../g` regex with `.test()` is assumed to behave like a stateless literal substring check.
+- **Mechanism and observable signal:** Unescaped metacharacters (`a.b*c`) match unrelated strings (`axbbbc`), while the `g`/`y` flag advances `lastIndex` on each match so `re.test('a')` alternates `[true, false, true]` across identical requests (intermittent validation rejections under concurrency).
+- **Production practice and trade-off:** Escape interpolated user input with `RegExp.escape(userText)` (ES2025) and drop `g`/`y` flags on shared `.test()` regexes (or reset `lastIndex` explicitly); `RegExp.escape` removes custom escaper bugs with negligible overhead while keeping patterns pure.
+
+**Case 2: Boolean sort comparator leaves arrays unsorted on V8 14.6**
+
+- **Naive assumption / failure mode:** Writing `items.sort((a, b) => a > b)` assumes a boolean predicate works like Python's `key` or a boolean ordering callback.
+- **Mechanism and observable signal:** `CompareArrayElements` (§23.1.3.30.2) converts `true` to `1` and `false` to `0`, never returning a negative number; this violates the consistent-comparator total preorder, and on V8 14.6 `[3, 1, 2].sort((a, b) => a > b)` returns `[3, 1, 2]` unchanged.
+- **Production practice and trade-off:** Always return numeric differences (`a - b`, or explicit `-1`/`0`/`1` comparisons for non-numbers) and prefer `toSorted()` to avoid mutating shared state; `toSorted()` allocates one copy array but prevents UI and cache mutation bugs.
+
+## Expert and Niche Boundary Cases
+
+- **`JSON.rawJSON` rejects objects, arrays, and whitespace-padded strings — Trigger:** Calling `JSON.rawJSON('{}')` or `JSON.rawJSON(' 1')` inside a `JSON.stringify` replacer. **Observable signal:** Throws `SyntaxError` synchronously because ES2026 §25.5.3 accepts only trimmed primitive JSON texts. **Blast radius:** Generic JSON serializers passing un-trimmed database strings or composite fragments into `JSON.rawJSON` crash request serialization. **Decision/containment rule:** Validate and trim primitive numeric strings (such as `big.toString()`) before passing them to `JSON.rawJSON`, and use `context.source` in the reviver only for primitive values. Proof: [`../examples/13-correctness-security-pitfalls.test.js`](../examples/13-correctness-security-pitfalls.test.js) › `"JSON.rawJSON serialises BigInt losslessly and rejects non-primitives"` — asserts lossless `BigInt` output and `SyntaxError` on `'{}'` and `' 1'`.
+- **`undefined` and holes are sorted to the end without invoking the comparator — Trigger:** Calling `[3, undefined, 1, , 2].sort(cmp)` with a comparator that records arguments. **Observable signal:** Result places `[1, 2, 3, undefined]` first with index `4` remaining a hole (`4 in out === false`), and `seen` contains zero `undefined` values. **Blast radius:** Sorting algorithms expecting a custom comparator to place `undefined` first (or to detect holes) silently lose control over missing entries. **Decision/containment rule:** Map or filter `undefined` and holes explicitly before calling `sort`/`toSorted` whenever custom missing-value ordering is required. Proof: [`../examples/13-correctness-security-pitfalls.test.js`](../examples/13-correctness-security-pitfalls.test.js) › `"undefined and holes go last without calling the comparator"` — asserts slice order, preserved hole at index `4`, and no `undefined` comparator arguments.
+- **V8 experimental linear RegExp engine (`l` flag) rejects backreferences — Trigger:** Enabling `--enable-experimental-regexp-engine` and compiling `new RegExp('(a)\\1', 'l')` alongside `/(a+)+$/l`. **Observable signal:** `/(a+)+$/l.test('a'.repeat(40) + '!')` returns `false` immediately instead of timing out, while `(a)\1` with flag `l` throws `SyntaxError`. **Blast radius:** Blindly appending the `l` flag to arbitrary regexes breaks patterns relying on backreferences or lookarounds, and depends on an experimental V8 flag unavailable by default. **Decision/containment rule:** Rewrite vulnerable patterns without nested quantifiers and bound input length first; use RE2 (`re2`) instead of the experimental `l` flag when guaranteed linear-time execution on arbitrary regexes is required. Proof: [`../examples/13-correctness-security-pitfalls.test.js`](../examples/13-correctness-security-pitfalls.test.js) › `"V8's experimental linear engine (l flag) runs the evil pattern instantly but rejects backreferences"` — asserts instant `false` and `SyntaxError` for backreferences.
+
+## Continuity
+
+- **Previous module:** [Module 12: Engine internals for JavaScript developers (V8 Lens)](12-engine-internals-v8.md) covers runtime performance cliffs; this final module closes the narrative with correctness, security, and the ES2015–ES2027 version timeline.
+- **Study path:** Stop 13 (capstone) in the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [technologies/nodejs · Module 13: Security](../../../technologies/nodejs/modules/13-security.md) owns Node.js `--disable-proto`, permission model, and `vm` warnings; [architecture/security-identity · Module 11: Web and API vulnerability classes](../../../architecture/security-identity/modules/11-web-and-api-vulnerability-classes.md) owns cross-cutting OWASP vulnerability taxonomy; [algorithms/dsa · Module 04: Sorting, selection and search invariants](../../../algorithms/dsa/modules/04-sorting-selection-and-search-invariants.md) owns comparison-sort bounds and TimSort invariants; this track owns ECMAScript prototype pollution, ReDoS, lossless JSON, money/date traps, and comparator semantics.
 
 ## Interview Drill
 

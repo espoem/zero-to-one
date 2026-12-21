@@ -2,7 +2,7 @@
 
 > **Verified against Node 26.12.1, TypeScript 7.0.2, Playwright 1.64.1, Chromium 156 on 2026-10-30**
 
-Welcome to the **CSS Platform, Layout Engines & Modern Architecture Learning Track**. This curriculum delivers an exhaustive, academic, and production-tested deep dive into the modern Cascading Style Sheets platform. Moving beyond cosmetic styling, this track explores the underlying mathematical specifications, browser layout and visual formatting engines, rendering pipeline stages, color science, motion primitives, and design system token architectures.
+Welcome to the **CSS Platform, Layout Engines & Modern Architecture Learning Track**. Start with the navigation layer in [`STUDY-PATH.md`](./STUDY-PATH.md) for the ordered route, mastery ladder, job routes, and ownership boundaries. This curriculum delivers an exhaustive, academic, and production-tested deep dive into the modern Cascading Style Sheets platform. Moving beyond cosmetic styling, this track explores the underlying mathematical specifications, browser layout and visual formatting engines, rendering pipeline stages, color science, motion primitives, and design system token architectures.
 
 Every module is grounded in authoritative primary specifications (W3C Working Group Recommendations, WHATWG Standards, Design Tokens Community Group) and accompanied by deterministic, headless Chromium test suites in [`examples/`](./examples/) running under native Node.js 26 test runner with Playwright.
 
@@ -12,10 +12,10 @@ Every module is grounded in authoritative primary specifications (W3C Working Gr
 
 Unlike containerization or cloud platforms with vendor certifications (such as CKA or AWS Certified Solutions Architect), CSS does not have an official vendor or foundation certification. In accordance with the repository standard ([`AGENTS.md`](../../AGENTS.md) § Certification and Exam Coverage), technical competency in CSS is evaluated against the recognised industry benchmark:
 
-- **Senior / Staff Frontend Engineering & Design Systems Technical Loop**:
+- **Staff Frontend Engineering & Design Systems Technical Loop**:
   - **Focus**: Cascade priority algorithm, cascade layers (`@layer`), donut scoping (`@scope`), Block Formatting Contexts, flex factor space distribution formulas, CSS Grid fractional unit computations, subgrid track inheritance, stacking context formation criteria, HTML Top Layer isolation, container queries (`@container`), registered properties (`@property`), perceptual uniformity in OKLCH, relative color derivation, View Transitions pseudo-trees, layout thrashing prevention, and W3C DTCG token schema architecture.
 - **[exams/README.md](./exams/README.md)**: Full examination coverage matrix mapping all 14 domains to curriculum modules and verified Playwright test suites with 100% full coverage (0 gaps).
-- **[exams/interview.md](./exams/interview.md)**: 75 original technical interview questions tagged across difficulty levels 1–3 (Single Choice, Multiple Select, Scenario Analysis, Ordering, Code Inspection, and Hands-on Tasks) plus a 60-minute mock examination with grading criteria.
+- **[exams/interview.md](./exams/interview.md)**: 75 original technical interview questions tagged across difficulty levels 1–3 (Single Choice, Multiple Select, Scenario Analysis, Ordering, and Code Inspection) plus a 60-minute mock examination with grading criteria.
 
 ---
 
@@ -126,7 +126,7 @@ cd languages/css
 # Activate pinned toolchain via mise
 mise exec -- npm install
 
-# Run all 13 test suites (concurrency limited to 4 browser instances)
+# Run all 16 test suites plus the bounded TLA-ts checks (concurrency limited to 4 browser instances)
 mise exec -- npm test
 
 # Run TypeScript typecheck

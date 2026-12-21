@@ -89,34 +89,28 @@ flowchart TD
 
 Let = {e_1, e_2, dots, e_n}$ be an ordered set of environments where $ is development and $ is production. A promotion function $mathcal{P}(v, e_i) o e_{i+1}$ is valid if and only if all integration test suites and automated analysis runs in environment $ have returned a passing status $ ext{Status}(e_i) == ext{SUCCESS}$.
 
-### Pseudocode: Automated Image Promotion Algorithm
+### Pseudocode: Environment Promotion Gate
 
-```python
-// Algorithm: PromoteImageVersion
-// Input: String imageName, String newTag, String targetEnv
-// Output: Git Commit Hash or Pull Request ID
+Automated promotion moves an immutable artifact from one environment to the next only when the current environment is the immediate predecessor in the ordered environment ladder; promotion cannot skip `staging` to reach `production` directly. The deterministic gate below is the helper implemented and tested in the suite; artifact signature and vulnerability checks are CI-side gates that must pass before calling it.
 
-function PromoteImageVersion(imageName, newTag, targetEnv):
-    // Loop Invariant: Never promote an image tag to production without verifying
-    // cryptographic signatures and vulnerability scan reports.
+<!-- algorithm: VALIDATE_ENVIRONMENT_PROMOTION lib=../examples/ts/lib/argocd-model.ts#validateEnvironmentPromotion -->
 
-    sbom = FetchSBOM(imageName, newTag)
-    vuln_report = ScanVulnerabilities(sbom)
-    if vuln_report.CriticalCount > 0:
-        RaiseError("Promotion aborted: Critical vulnerabilities detected in image")
-        return null
-
-    overlay_path = "environments/" + targetEnv + "/kustomization.yaml"
-    kustomize_content = ReadFile(overlay_path)
-
-    updated_content = UpdateImageTagInKustomize(kustomize_content, imageName, newTag)
-    WriteFile(overlay_path, updated_content)
-
-    git_commit_msg = "chore(promoter): promote " + imageName + ":" + newTag + " to " + targetEnv
-    commit_hash = GitCommitAndPush(overlay_path, git_commit_msg)
-
-    return commit_hash
+```text
+VALIDATE_ENVIRONMENT_PROMOTION(currentEnv, targetEnv, sha)
+ 1  envOrder ← [dev, staging, prod]
+ 2  currIdx ← index of currentEnv in envOrder, or -1 if absent
+ 3  targIdx ← index of targetEnv in envOrder, or -1 if absent
+ // invariant: envOrder is fixed and promotion is accepted only when currIdx is valid and targIdx = currIdx + 1
+ 4  if currIdx >= 0 and targIdx = currIdx + 1
+ 5      return (promoted ← true)
+ 6  return (promoted ← false, reason ← "Invalid promotion jump from " + currentEnv + " to " + targetEnv)
 ```
+
+**Optimizations:** Looking up both environment ranks in a fixed three-entry list is constant time and rejects skips or unknown environments before any Git write. A production promoter additionally verifies that the same `sha` passed all checks in the source environment and writes only the target overlay path; the trade-off is that adding a new environment tier requires updating the ordered list consistently everywhere.
+
+**Complexity:** $O(|envOrder|)$ time and $O(1)$ space for the fixed three-tier ladder, effectively constant.
+
+**Implementation:** [`argocd-model.ts`](../examples/ts/lib/argocd-model.ts) exports `validateEnvironmentPromotion`, verified by the suite in [`../examples/ts/08-repo-structure-promotion-and-hydrator.test.ts`](../examples/ts/08-repo-structure-promotion-and-hydrator.test.ts).
 
 ---
 
@@ -153,6 +147,40 @@ Environment promotion and image updating integrate closely with CI pipelines and
 2. **Hydrated Manifest Staleness**: If the Source Hydrator fails to run when upstream base charts change, deployed environments can silently run outdated configurations. _Mitigation_: Trigger hydrator pipelines on both source chart releases and base configuration changes.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A hotfix merged to `main` reaches production without staging because the promoter checks only the newest tag**
+
+- **Naive assumption / failure mode:** The promotion bot is configured to watch the registry for the newest semver tag and update the production overlay automatically.
+- **Mechanism and observable signal:** Image-based promotion that skips the staging verification step treats registry publication as approval; a hotfix tag appears in the production overlay while the staging deployment never ran or never passed its checks. Observable as a production overlay commit whose image tag has no matching successful staging deployment record.
+- **Production practice and trade-off:** Gate promotion on a signed record of staging verification for that exact digest and environment, and require a promotion pull request for production; the trade-off is an extra commit and human approval delay against guaranteed environment ordering.
+
+**Case 2: The Source Hydrator stops running when an upstream base chart changes**
+
+- **Naive assumption / failure mode:** The team assumes once manifests are pre-rendered, production clusters will pick up base chart security fixes automatically.
+- **Mechanism and observable signal:** Hydration runs only when its trigger fires; a base chart release changes the desired render inputs without touching the hydrator pipeline, so committed manifests remain stale. Observable as a base chart version bump with no new hydrated commit while Applications still report `Synced` to the old render.
+- **Production practice and trade-off:** Trigger hydration on both application repository changes and base chart release events, and alert when the latest hydrator run is older than a freshness budget; the trade-off is extra CI runs and commit volume for every base change.
+
+**Case 3: The image updater's write-back commit triggers another CI build and an endless loop**
+
+- **Naive assumption / failure mode:** The CI pipeline runs on every push to the environment branch and the image updater commits to that same branch; the team expects Git to settle after one bump.
+- **Mechanism and observable signal:** The updater observes the new deployment, finds the image tag matches, and stops, but the CI pipeline triggered by the updater commit may itself rebuild and push a new tag, which the updater commits again. Observable as alternating commits from the bot and CI at a steady cadence with no human merges.
+- **Production practice and trade-off:** Restrict the updater write key to overlay directories, include `[skip ci]` in its commit message, and ignore bot-authored commits in CI triggers; the trade-off is special-case configuration in both CI and the updater.
+
+## Expert and Niche Boundary Cases
+
+- **Promotion must advance exactly one environment step — Trigger:** a release requests `dev` to `staging` and another requests `dev` to `prod` with the same commit SHA. **Observable signal:** the one-step move returns `promoted: true` while the skip returns `promoted: false` with a reason naming the invalid jump. **Blast radius:** a promoter that allowed skips could bypass staging verification entirely and expose unverified builds to production traffic. **Decision/containment rule:** encode the environment order once, require adjacent promotions, and make every production promotion traceable to the same digest verified one step earlier. Proof: [`../examples/ts/08-repo-structure-promotion-and-hydrator.test.ts`](../examples/ts/08-repo-structure-promotion-and-hydrator.test.ts) › `"08-repo-structure-promotion-and-hydrator: Environment Promotion Gates"` — the assertions accept `dev` to `staging` and reject the `dev` to `prod` skip.
+- **Folder-per-environment keeps a single immutable revision lineage per overlay — Trigger:** a production hotfix needs to be backported to staging without merging long-lived environment branches. **Observable signal:** each environment overlay holds its own commit history referencing the same base, and promotion appears as a diff touching only the target overlay's image or values reference. **Blast radius:** branch-per-environment topologies create divergent histories where merge conflicts hide which commit is running. **Decision/containment rule:** keep one branch per repository and promote by committing the desired digest into the next folder, never by merging environment branches. Proof: non-executable — repository branch topology and merge-conflict behavior are not modeled by the pure promotion gate; see [§1](#1-repository-topology-anti-patterns-vs-best-practices).
+- **Hydrated manifests must be regenerated when the renderer version changes — Trigger:** the hydrator upgrades Helm or Kustomize but only reruns on source changes. **Observable signal:** rendered YAML remains byte-identical while the repo-server would now produce different output from the same chart inputs. **Blast radius:** clusters run manifests produced by an outdated renderer with known template bugs until the next source commit. **Decision/containment rule:** include renderer version in hydrator trigger inputs and fail hydration freshness checks when the pinned renderer changes. Proof: non-executable — renderer version pinning and hydration triggers run outside the hermetic promotion-gate suite; see [§2](#2-the-source-hydrator-and-gitops-promoter-patterns).
+
+## Continuity
+
+- **Previous module:** [Module 07: Multi-Tenancy, Security, and GitOps Secrets](07-multi-tenancy-rbac-and-secrets.md) constrains what each environment may access; this module defines how artifacts flow between those environments.
+- **Next module:** [Module 09: Progressive Delivery with Argo Rollouts](09-progressive-delivery-argo-rollouts.md) adds fine-grained traffic shaping and analysis within a promoted environment.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md) places repository topology and promotion at the eighth stop of the ordered route.
+- **Cross-track ownership:** [gitlab-ci · Module 07 §4: GitOps Handoff Architecture (The Clean CI/CD Boundary)](../../gitlab-ci/modules/07-deployments-environments-and-gitops-handoff.md#4-gitops-handoff-architecture-the-clean-cicd-boundary) owns the CI build and commit handoff; this track adds folder-per-environment topology, hydrator rendering, and promotion gates after the handoff.
+- **Cross-track ownership:** [gitlab-ci · Module 06 §5: In-toto and SLSA v1.0 Provenance Attestation](../../gitlab-ci/modules/06-supply-chain-security-sbom-cosign-slsa.md#5-in-toto-and-slsa-v10-provenance-attestation) owns artifact signing and provenance theory; this track adds image-updater tag constraints and promotion flow into Git overlays.
 
 ## Interview Drill
 

@@ -2,7 +2,7 @@
 
 Python is an interpreted, high-level, dynamically typed language with an explicit execution model centered around bytecode compilation, an abstract virtual machine, and a garbage-collected runtime. While commonly described as an "interpreted language," modern Python implementations—chief among them CPython—never execute raw human-readable source code directly. Instead, every Python program undergoes an ahead-of-time compilation pipeline that generates abstract syntax trees, symbol tables, and compact stack-based bytecode instructions before execution begins on the virtual machine loop.
 
-Understanding Python at a senior engineering level requires moving past the syntax into the operational reality of the CPython runtime, alternative runtimes (PyPy, GraalPy), modern packaging standards governed by Python Enhancement Proposals (PEPs), and the modern toolchain centered around `uv`, `ruff`, and strict dependency resolution.
+Understanding Python at a production engineering level requires moving past the syntax into the operational reality of the CPython runtime, alternative runtimes (PyPy, GraalPy), modern packaging standards governed by Python Enhancement Proposals (PEPs), and the modern toolchain centered around `uv`, `ruff`, and strict dependency resolution.
 
 ---
 
@@ -128,7 +128,7 @@ flowchart LR
     subgraph ModernToolchain["Modern Unified Rust Toolchain"]
         direction TB
         UV["uv (Python manager, venv manager, package resolver, lockfile generator, tool runner)"]
-        Ruff["ruff (Linter, import sorter, code formatter - 10-100x faster)"]
+        Ruff["ruff (Rust linter, import sorter, code formatter)"]
     end
 
     LegacyToolchain -.->|"Consolidated by"| ModernToolchain
@@ -227,6 +227,40 @@ When launching CPython, the runtime evaluates environment variables and command-
 | **Project Specification** | `setup.py` / `setup.cfg` / `requirements.txt` | `pyproject.toml` (PEP 517 / 518 / 621) | `setup.py` executed arbitrary code during build/inspect; `pyproject.toml` is declarative. |
 | **Parser Architecture** | LL(1) Parser with 1-token lookahead | PEG Parser (PEP 617) with arbitrary backtracking | Enables clean multi-line statements, pattern matching, and flexible modern syntax. |
 | **Default File Encoding** | Locale-dependent (e.g. `cp1252` on Windows, `ISO-8859-1`) | Standard UTF-8 everywhere (PEP 686) | Eliminates `UnicodeDecodeError` across operating systems. |
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Stale bytecode in a cache that trusts timestamps**
+
+- **Naive assumption / failure mode:** A deployment assumes a cached `.pyc` file is current because its header matches the source file's modification time and size.
+- **Mechanism and observable signal:** The loader invalidates bytecode by timestamp and size by default, so an image rebuild, archive extraction, or rsync that preserves mtime and length while changing content can validate stale bytecode; the observable signal is tracebacks, `dis` output, or branch behavior that disagrees with the checked-out source.
+- **Production practice and trade-off:** Compile bytecode from clean source in an immutable image or use hash-based `.pyc` invalidation, and rebuild caches on release; the trade-off is additional hash verification or cache-clearing cost against the risk of executing code that no longer matches source.
+
+**Case 2: Dependency drift when the lockfile is not enforced**
+
+- **Naive assumption / failure mode:** A committed `uv.lock` is treated as proof that every developer, CI job, and container runs identical dependency versions.
+- **Mechanism and observable signal:** `uv sync` can update an environment from the project constraints unless frozen or locked mode is requested, and a changed environment file or metadata triggers re-resolution; the observable signal is a different direct or transitive version set, a lockfile-update warning, or a native wheel resolved differently from CI.
+- **Production practice and trade-off:** CI and container builds run `uv sync --frozen` and a separate lock consistency check, with dependency upgrades landing only through reviewed lockfile changes; the trade-off is deliberate friction for ad hoc upgrades in exchange for reproducible deployments.
+
+**Case 3: Development mode enabled in production**
+
+- **Naive assumption / failure mode:** Teams enable `-X dev` everywhere on the assumption that extra warnings and debug hooks can only improve safety.
+- **Mechanism and observable signal:** Development mode turns on asyncio debug checks, memory-allocator debug hooks, and resource warnings, changing both allocation overhead and how unclosed resources or slow callbacks surface; the observable signal is a latency increase, a flood of ResourceWarning or debug-mode asyncio messages, or behavior differences between environments.
+- **Production practice and trade-off:** Run `-X dev` in test and verification environments while production keeps explicit `faulthandler`, `tracemalloc`, and telemetry controls; the trade-off is losing some diagnostic warnings in exchange for predictable overhead and runtime behavior.
+
+## Expert and Niche Boundary Cases
+
+- **`-O` and `-OO` strip assertions and docstrings — Trigger:** Launching a service with `-O` or `-OO` through `PYTHONOPTIMIZE` or the command line. **Observable signal:** `assert` statements compile away, `__debug__` is `False`, and `-OO` sets `__doc__` to `None`. **Blast radius:** Security or validation guards written as `assert` disappear, and help, CLI, or documentation tooling that reads docstrings silently loses content. **Decision/containment rule:** Use explicit exceptions for runtime validation, set optimization flags deliberately per environment, and run the verification suite under optimized mode. Proof: non-executable — the pytest suite has no subprocess test running Python with `-O`/`-OO` to assert that assertions, `__debug__`, and docstrings are stripped; see [§5.1](#51-critical-command-line---x-options).
+- **Mixed tabs and spaces at the tokenizer boundary — Trigger:** Generated templates or merged edits that indent one block with tabs and another with spaces at the same level. **Observable signal:** The tokenizer raises `TabError` or `IndentationError` before any bytecode executes, naming the offending line and column. **Blast radius:** Generated or templated modules fail at import time and can take down worker startup even when their logic is otherwise valid. **Decision/containment rule:** Normalize generated source through the formatter before execution and reject tab-indented templates at generation time. Proof: non-executable — the pytest suite has no test compiling mixed tabs and spaces to exercise the tokenizer's `TabError`/`IndentationError`; see [§1.1](#11-tokenizer--lexer).
+- **Ephemeral `uvx` tool versions diverge from the pinned toolchain — Trigger:** CI invokes `uvx ruff` or another tool without pinning the version that the project's `mise` and lockfile pin. **Observable signal:** A newer lint rule or formatter behavior appears in CI while local checks pass, or vice versa after an upstream release. **Blast radius:** Formatting and lint gates become nondeterministic across machines and pull requests. **Decision/containment rule:** Invoke project tooling through the pinned `mise` environment or specify an exact version with `uvx tool@version`; the trade-off is a controlled upgrade cadence instead of latest-on-demand resolution. Proof: non-executable — the pytest suite has no test asserting `uvx` version resolution or pinned-toolchain parity; see [§3.1](#31-what-is-uv).
+
+## Continuity
+
+- **Next module:** [Module 02: Names, Scopes & Object Model](02-names-scopes-and-objects.md) continues with the `PyObject` header, identity versus equality, lexical scopes, and deferred annotations.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — this is stop 01 of 15 on the ordered route; start here for the CPython compilation pipeline and toolchain baseline.
+- **Cross-track ownership:** CPython's compilation pipeline, runtime comparison, and `uv`/`ruff`/`pyproject.toml` tooling are owned by `languages/python` end to end (registry: `.agents/OWNERSHIP.md`); no external track owns these concepts.
 
 ---
 

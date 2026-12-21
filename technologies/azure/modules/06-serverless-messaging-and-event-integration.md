@@ -374,6 +374,65 @@ The integration suite skips with a clear message when the emulator or Azurite is
 
 ---
 
+## Algorithmic Core: Expired-Lock Sweep
+
+<!-- algorithm: SWEEP-EXPIRED-LOCKS lib=../examples/lib/azure-state.ts#ServiceBusQueue -->
+
+```text
+SWEEP-EXPIRED-LOCKS(messages, nowMs, maxDeliveryCount)
+1  kept = empty list; expired = 0; redelivered = 0; deadLettered = 0
+2  for each message in messages
+3      // invariant: deliveryCount is non-decreasing and every input message is either kept once or moved to the DLQ once; order of kept messages is preserved
+4      if message.state == locked and nowMs > message.lockedUntilMs then
+5          expired = expired + 1
+6          if message.deliveryCount >= maxDeliveryCount then
+7              set state deadletter and reason MaxDeliveryCountExceeded; add to DLQ; deadLettered = deadLettered + 1
+8          else
+9              clear lock token and lockedUntilMs; set state active; kept.append(message); redelivered = redelivered + 1
+10     else kept.append(message)
+11 return (kept, expired, redelivered, deadLettered)
+```
+
+Implementation: `ServiceBusQueue.sweep` in [`../examples/lib/azure-state.ts`](../examples/lib/azure-state.ts).
+
+**Optimizations:** One pass both expires and compacts the live-message array, avoiding a second filter pass; the trade-off is O(M) temporary array memory per sweep and the need to preserve FIFO order. **Complexity:** O(M) time and O(M) auxiliary space for M tracked messages.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: In-flight Durable orchestration diverges after an orchestrator deploy**
+
+- **Naive assumption / failure mode:** Orchestrator code can be deployed like any normal function update, even while instances are running.
+- **Mechanism and observable signal:** A running instance replays its recorded history against the new code; reordered or added yields no longer match history, so that instance fails or stalls with a non-determinism error while newly started instances succeed.
+- **Production practice and trade-off:** Version orchestrators by name or drain old instances before deploying incompatible changes; this keeps old code deployed longer and adds release ceremony but preserves active workflows.
+
+**Case 2: Prefetch turns a slow handler into duplicate processing**
+
+- **Naive assumption / failure mode:** Raising `prefetchCount` only improves throughput and has no correctness cost.
+- **Mechanism and observable signal:** Prefetched messages are locked while waiting in client memory, so their lock timer runs before the handler starts or finishes; settlement fails with `MessageLockLost` and the broker redelivers the message, producing duplicate side effects under high `prefetchCount`.
+- **Production practice and trade-off:** Keep prefetch at zero or small, measure handler p99 against lock duration, and renew locks within a bounded window; this limits headline throughput in exchange for predictable duplicate risk.
+
+**Case 3: Storage Queue poison message loops without a built-in DLQ**
+
+- **Naive assumption / failure mode:** Storage Queues can replace Service Bus for work queues and poison messages simply disappear after retries.
+- **Mechanism and observable signal:** Dequeue count rises but there is no built-in dead-letter queue; the same poison message returns repeatedly and consumes workers while the visible queue backlog stays stuck and no DLQ depth exists to alert on.
+- **Production practice and trade-off:** Implement a poison-queue/dequeue-count pattern or move command workloads to Service Bus; this adds application code or service cost in exchange for explicit poison handling.
+
+## Expert and Niche Boundary Cases
+
+- **Lock expiry yields `MessageLockLost` and redelivery — Trigger:** A handler runs longer than `lockDurationMs` and then tries to complete the message. **Observable signal:** Completion returns `ok: false, error: 'MessageLockLost'`; sweep expires and redelivers one message, and the next receive has `deliveryCount: 2` with settlement succeeding. **Blast radius:** The first handler may already have performed side effects before losing its lock, so the message can be processed twice. **Decision/containment rule:** Set lock duration above handler worst case with bounded renewal, keep handlers idempotent, and measure lock-lost rates. Proof: [`../examples/05-compute-and-serverless.test.ts`](../examples/05-compute-and-serverless.test.ts) › `"Negative: handler slower than lockDuration triggers MessageLockLost and redelivery"` — asserts late settlement returns `MessageLockLost` and sweep redelivers with incremented delivery count.
+- **MaxDeliveryCount moves poison to the DLQ — Trigger:** A poison message fails delivery ten times under the default `MaxDeliveryCount`. **Observable signal:** After the tenth expired sweep, `deadLetterCount()` is 1, reason is `MaxDeliveryCountExceeded`, and pending count is 0. **Blast radius:** Queue capacity is protected from infinite retries, but the message is invisible unless DLQ depth is monitored and redriven. **Decision/containment rule:** Alert on DLQ depth, separate transient failures (retry/backoff) from permanent ones (dead-letter immediately), and redrive through a controlled process. Proof: [`../examples/05-compute-and-serverless.test.ts`](../examples/05-compute-and-serverless.test.ts) › `"Negative: after MaxDeliveryCount (default 10) failures the message moves to the DLQ"` — asserts the message dead-letters with reason `MaxDeliveryCountExceeded` and leaves pending count.
+- **Duplicate detection accepts and silently drops sends — Trigger:** The same `messageId` and `partitionKey` are sent within the default 10-minute window, then again after it, and with a different partition key. **Observable signal:** Inside the window the send returns `accepted: true, deduplicated: true, message: undefined`; a different `partitionKey` is accepted as new, and outside the window it is accepted as new. **Blast radius:** A producer that retries after timeout believes the duplicate was accepted; receive-side duplicates from lock loss are unaffected by the send-side window. **Decision/containment rule:** Enable duplicate detection at entity creation, key sends by partition-aware `messageId`, and keep handlers idempotent. Proof: [`../examples/05-compute-and-serverless.test.ts`](../examples/05-compute-and-serverless.test.ts) › `"Duplicate detection accepts and silently drops repeated (messageId, partitionKey) inside 10m default window"` — asserts the window boundary, partition-key distinction, and accepted-but-dropped result.
+- **Wall-clock orchestrator fails replay deterministically — Trigger:** An orchestrator reads `Date.now()` or random numbers directly instead of context time/activities. **Observable signal:** `executeWithReplayCheck` throws `NonDeterministicWorkflowError` naming divergence on replay, while a context-time orchestrator returns `ok: true`. **Blast radius:** Every resumed instance of that orchestrator can take a different branch and fail replay or corrupt workflow history. **Decision/containment rule:** Use the deterministic context clock, move I/O and randomness into activities, and test replay with a different wall clock. Proof: [`../examples/05-compute-and-serverless.test.ts`](../examples/05-compute-and-serverless.test.ts) › `"Negative: orchestrator reading the wall clock fails replay deterministically"` — asserts the wall-clock and random variants throw `NonDeterministicWorkflowError` with a replay-divergence message.
+
+## Continuity
+
+- **Previous module:** [Module 05: Compute — VMs, App Service, Container Apps, and AKS Delta](05-compute-vms-app-service-and-containers.md) — the hosting plans and runtimes that execute Functions, handlers, and workflows.
+- **Next module:** [Module 07: Azure Storage — Blob, Files, Durability, and Access Control](07-storage-blob-files-and-data-protection.md) — the durable storage used by Functions state, queues, and event dead-lettering.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 6 of 10; integration shelf for Functions, Durable workflows, Service Bus, Event Hubs, and APIM policies.
+- **Cross-track ownership:** [cloud-foundations · Module 09 §3: Visibility Timeout, Poison Messages, and DLQs](../../../architecture/cloud-foundations/modules/09-messaging-and-event-driven-integration.md#3-visibility-timeout-poison-messages-and-dlqs) owns queue lock and poison-message theory; this track adds Service Bus peek-lock, bounded lock renewal, sessions, duplicate detection, and broker selection.
+- **Cross-track ownership:** [cloud-foundations · Module 10 §2: Durable State Machines vs. Point-to-Point Choreography](../../../architecture/cloud-foundations/modules/10-serverless-and-durable-workflows.md#2-durable-state-machines-vs-point-to-point-choreography) owns durable workflow theory; this track adds Durable Functions history replay, determinism rules, and workflow versioning.
+- **Cross-track ownership:** [distributed-systems · Module 10 §3: Delivery Semantics and Exactly-Once Processing](../../../architecture/distributed-systems/modules/10-messaging-logs-and-delivery-semantics.md#3-delivery-semantics-and-exactly-once-processing) owns delivery-semantics theory; this track adds Event Grid, Event Hubs, Storage Queues, and APIM token-limit gateway realisations.
+
 ## Interview Drill
 
 These questions are written for an experienced interviewer. Each model answer names the mechanism, the failure it prevents, and the check you would run to confirm it.

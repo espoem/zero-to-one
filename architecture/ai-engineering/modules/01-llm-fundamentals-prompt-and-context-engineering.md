@@ -138,13 +138,44 @@ Grammar-constrained decoding engines (**XGrammar**, **Outlines**, **llguidance**
 
 ---
 
-## 6. Case Study: Eliminating Silent JSON Drift in a Support Triage Service
+## 6. Illustrative Composite Case Study: Eliminating Silent JSON Drift in a Support Triage Service
+
+_All figures and incident details in this scenario are synthetic teaching values, not benchmark results from a published deployment._
 
 A SaaS billing triage pipeline migrated from `"Please reply ONLY in JSON"` prompting to grammar-constrained `json_schema` decoding, assuming parsing errors would drop to `0%`. Two weeks into production, downstream refund automation crashed on `1.8%` of traffic and mis-routed `4%` of escalations. Trace inspection uncovered three root causes:
 
 1. **Unchecked `finish_reason`**: Verbose customer threads hit `max_tokens`, emitting `finish_reason: "length"` and truncated JSON; blindly calling `JSON.parse` threw unhandled exceptions.
 2. **Schema-Order Bias**: The schema placed `"decision": "approve" | "deny"` _before_ `"reasoning"`; moving `"reasoning"` first raised triage accuracy from `86%` to `93%` on the golden eval set.
 3. **Prefix-Cache Busting**: A per-request `current_timestamp` injected at the top of the system prompt caused `0%` prefix cache hits; moving it to the final user message yielded an `84%` prefix-cache hit rate and cut input spend by `68%`.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Per-request dynamic JSON schemas saturating grammar-compile latency**
+
+- **Naive assumption / failure mode:** Teams inject tenant-specific allowed IDs or user names directly into `enum` arrays inside `response_format: json_schema` (`strict: true`), assuming compiled CFG/FSM masks are cached across requests.
+- **Mechanism and observable signal:** Every distinct schema shape forces a cold grammar compilation (`10–100 ms` per first hit) and evicts prior automata from the inference engine's compile cache; `TTFT` p95 spikes alongside grammar-cache miss counters while GPU utilization looks flat.
+- **Production practice and trade-off:** Keep the wire JSON Schema shape static across requests and validate tenant-specific ID sets post-hoc in host Zod/Pydantic code; trade strict token-time elimination of bad IDs for predictable `TTFT` and bounded retry cost.
+
+**Case 2: Multilingual BPE fertility silently breaching token reservations**
+
+- **Naive assumption / failure mode:** Input budgets and TPM admission reservations estimate tokens using an English `~4 characters/token` rule across Czech, Hindi, Thai, and minified-JSON payloads.
+- **Mechanism and observable signal:** Higher subword fertility expands actual token counts by `1.5×–4×`, causing mid-stream `finish_reason: "length"` truncations, unexpected `429` TPM rejections, and `gen_ai.usage.input_tokens` exceeding pre-reserved budgets on non-English locales.
+- **Production practice and trade-off:** Pre-count tokens with the target model's exact tokenizer (or conservative per-locale ceilings) before reserving quota and sizing `max_tokens`; trade small pre-flight CPU overhead for deterministic truncation avoidance and accurate spend accounting.
+
+## Expert and Niche Boundary Cases
+
+- **Automatic and explicit `cache_control` sharing a four-slot ceiling — Trigger:** Combining four explicit prompt-cache breakpoints with a top-level automatic `cache_control` flag in one request. **Observable signal:** API validation rejects the request outright before inference begins rather than dropping one breakpoint silently. **Blast radius:** Requests carrying the fifth implicit breakpoint fail deterministically across the affected template rollout. **Decision/containment rule:** Reserve at least one breakpoint slot when enabling automatic caching or manage all breakpoints explicitly, measuring `cache_read_input_tokens / total_input_tokens`; see [§3.1](#31-static-to-volatile-ordering-rule). Proof: non-executable — provider-side request validation depends on hosted API terms rather than a local fixture in `../examples/`.
+- **Hidden reasoning tokens starving visible JSON output — Trigger:** Setting a tight `max_tokens` ceiling on a reasoning-enabled model whose output budget includes both internal reasoning tokens and visible response text. **Observable signal:** Provider envelope reports `finish_reason: "length"` with reasoning tokens populated and empty or truncated visible text. **Blast radius:** Downstream parsers fail closed or drop responses on hard queries while healthy simple queries stay green. **Decision/containment rule:** Budget `max_tokens` separately for reasoning effort and final payload, alert on `finish_reason: "length"` by route, and inspect `finish_reason` before parsing; see [§2.1](#21-production-api-contract-discipline). Proof: non-executable — hosted reasoning-token envelopes are provider runtime behavior not simulated in `../examples/`.
+- **Trailing whitespace flipping BPE prefix merges — Trigger:** Prompt templates ending in a trailing space or newline immediately before generation begins (`"Label: "`). **Observable signal:** Next-token probabilities shift relative to whitespace-trimmed templates (`"Label:"`), degrading few-shot classification parity on identical inputs. **Blast radius:** Silent accuracy regression across prompt refactors that look semantically identical in code review. **Decision/containment rule:** Pin exact prompt byte hashes with trimmed suffixes and verify against a golden evaluation set before changing template formatting; see [§1.1](#11-byte-pair-encoding-bpe-mechanics). Proof: non-executable — merge-rank boundaries depend on the model's exact tokenizer vocabulary, which is not bundled in `../examples/`.
+
+## Continuity
+
+- **Next module:** [Module 02: RAG Pipeline & Vector Retrieval](02-rag-pipeline-and-vector-retrieval.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-seven-stages-nine-modules) — Stage 1 (Foundations & contracts).
+- **Cross-track ownership:** [system-design · Module 25 §2: The Validator Sandwich Pattern](../../system-design/modules/25-reliable-ai-systems.md#2-the-validator-sandwich-pattern-deterministic-brackets-around-probabilistic-inference) owns deterministic ingress/egress boundary enforcement; this track adds BPE, sampling, prompt-prefix ordering, and structured-output contract discipline.
+- **Cross-track ownership:** [system-design · Module 14 §6: LLM Serving & ChatGPT Architecture](../../system-design/modules/14-canonical-designs-transactional-and-staff.md#6-llm-serving--chatgpt-architecture-modern-2026-staff-design) owns KV-cache hardware math and serving mechanics; this track adds caller-side static-to-volatile prefix assembly and dated hosted cache terms.
 
 ---
 

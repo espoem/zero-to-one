@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { open, scalar, errorCode, tempDir, type Db } from './helpers.ts';
+import { open, scalar, errorCode, tempDir, type Db } from './lib/helpers.ts';
+import { WalSnapshotModel } from './lib/06-wal-model.ts';
 
 const tmp = tempDir();
 after(() => tmp.cleanup());
@@ -292,7 +293,7 @@ describe('durability settings and the WAL file format', () => {
 });
 
 describe('a checkpoint policy for applications (§ 6.4)', async () => {
-  const { walHealth, tick } = await import('./checkpointer.ts');
+  const { walHealth, tick } = await import('./lib/checkpointer.ts');
 
   test('walHealth flags starvation; tick truncates once the reader is gone', () => {
     const {
@@ -318,3 +319,24 @@ describe('a checkpoint policy for applications (§ 6.4)', async () => {
     assert.deepEqual(walHealth(w!), { pending: 0, walBytes: 0, starved: false });
   });
 });
+
+test('pure WAL snapshot model: a live reader pins the checkpoint and blocks WAL truncation', () => {
+  const m = new WalSnapshotModel();
+  m.commitWrite(1);
+  m.beginRead('r1');
+  m.commitWrite(2);
+  m.commitWrite(1);
+  assertEquals(m.checkpointPassive(), 1); // only the page visible at r1's snapshot is copied
+  assertEquals(m.dbPages, [1, 0]);
+  assertEquals(m.checkpointTruncate(), 'BUSY');
+  assertEquals(m.readPage('r1', 1), 1);
+  assertEquals(m.readPage('r1', 2), 0);
+  m.endRead('r1');
+  assertEquals(m.checkpointTruncate(), 'OK');
+  assertEquals(m.dbPages, [3, 2]);
+  assertEquals(m.frames.length, 0);
+  assert.equal(m.snapshotIsolationHolds(), true);
+});
+function assertEquals(actual: unknown, expected: unknown): void {
+  assert.deepEqual(actual, expected);
+}

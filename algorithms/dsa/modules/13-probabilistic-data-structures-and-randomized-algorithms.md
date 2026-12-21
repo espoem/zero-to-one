@@ -40,6 +40,30 @@ To minimize false positive probability $p$ for a given $m$ and $n$: $$k_{\text{o
 
 Instead of computing $k$ independent cryptographic hashes, Kirsch and Mitzenmacher (2006) proved that two independent hash functions $h_1(x)$ and $h_2(x)$ simulate $k$ hashes without increasing asymptotic error: $$g_i(x) = \left( h_1(x) + i \cdot h_2(x) \right) \pmod m, \quad \text{for } i = 0, 1, \dots, k-1$$
 
+<!-- algorithm: BLOOM_ADD lib=../examples/lib/13-probabilistic-and-caches.ts#BloomFilter -->
+
+```text
+BLOOM_ADD(B, m, k, x)
+1  h1 = HASH1(x); h2 = HASH2(x)
+2  for i = 0 to k - 1
+3      // invariant: every bit set for prior elements remains 1; indices 0..i-1 for x are now 1
+4      idx = ((h1 + i * h2) mod m + m) mod m
+5      B[idx] = 1
+BLOOM_QUERY(B, m, k, x)
+1  h1 = HASH1(x); h2 = HASH2(x)
+2  for i = 0 to k - 1
+3      // invariant: every earlier probed B[idx] was 1, so a 0 now is a definitive negative while all k bits set means probably present
+4      idx = ((h1 + i * h2) mod m + m) mod m
+5      if B[idx] == 0  return false
+6  return true
+```
+
+**Complexity:** $O(k)$ time per `add`/`has` and $m$ bits ($m/8$ bytes) of memory.
+
+**Optimizations:** Kirsch-Mitzenmacher double hashing computes only two hashes instead of $k$ without changing asymptotic false-positive rate, and packing bits into a `Uint8Array` cuts memory $8\times$ versus a boolean array; the trade-off is that standard Bloom filters cannot delete items (clearing a bit introduces false negatives — use a Counting Bloom Filter or Cuckoo Filter for deletion).
+
+**Implementation:** [`13-probabilistic-and-caches.ts`](../examples/lib/13-probabilistic-and-caches.ts) (`BloomFilter`).
+
 ---
 
 ## 2. Count-Min Sketch: Frequency Estimation
@@ -105,6 +129,29 @@ Maintains items ordered by access recency.
 
 - **Data Structure**: Hash Map + Doubly Linked List with dummy `head` and `tail` sentinels.
 - **Operations**: `get(key)` moves accessed node to head; `put(key, value)` adds node at head, evicting from tail when capacity is exceeded. Both run in strictly $O(1)$ time.
+
+<!-- algorithm: LRU_CACHE lib=../examples/lib/13-probabilistic-and-caches.ts#LRUCache -->
+
+```text
+LRU_CACHE(C, cap, op, key, val)
+1  if op == GET
+2      if key not in C.map  return NIL
+3      node = C.map[key]; MOVE_TO_HEAD(C.list, node)
+4      return node.val
+5  // invariant: C.map keys equal C.list nodes in strict MRU-to-LRU order and |C.map| <= cap
+6  if key in C.map
+7      node = C.map[key]; node.val = val; MOVE_TO_HEAD(C.list, node)
+8  else
+9      if |C.map| == cap
+10         victim = REMOVE_TAIL(C.list); DELETE(C.map, victim.key)
+11     node = NODE(key, val); INSERT_HEAD(C.list, node); C.map[key] = node
+```
+
+**Complexity:** $\Theta(1)$ worst-case time per `get`/`put` and $\Theta(\text{cap})$ space.
+
+**Optimizations:** Sentinel `head`/`tail` nodes remove empty-list branches on splice and eviction; in JS, native `Map` insertion-order iteration can emulate LRU (`delete` + `set`) with lower object overhead than hand-rolled nodes, though explicit doubly linked lists port cleanly to languages without ordered maps and make eviction explicit.
+
+**Implementation:** [`13-probabilistic-and-caches.ts`](../examples/lib/13-probabilistic-and-caches.ts) (`LRUCache`).
 
 ```mermaid
 flowchart LR
@@ -188,6 +235,25 @@ Choose $k$ items uniformly at random from a data stream of unknown, massive leng
 
 - **Proof of Uniformity**: At step $N$, the probability that item $i$ is in the reservoir is exactly $k / N$.
 
+<!-- algorithm: RESERVOIR_SAMPLE lib=../examples/lib/13-probabilistic-and-caches.ts#reservoirSample -->
+
+```text
+RESERVOIR_SAMPLE(stream, k)
+1  R = first k items of stream
+2  for i = k to length(stream) - 1
+3      // invariant: R holds k distinct items chosen uniformly from stream[0 : i-1] (each with probability k / i)
+4      r = RANDOM_INT(0, i)
+5      if r < k
+6          R[r] = stream[i]
+7  return R
+```
+
+**Complexity:** $\Theta(N)$ streaming time in one pass and $\Theta(k)$ auxiliary space.
+
+**Optimizations:** Algorithm L (geometric-skip jumps) replaces $N - k$ per-item RNG draws with $O(k(1 + \log(N/k)))$ RNG calls when sampling small `k` from huge streams; the trade-off is slightly more floating-point math per jump versus Algorithm R's trivial loop.
+
+**Implementation:** [`13-probabilistic-and-caches.ts`](../examples/lib/13-probabilistic-and-caches.ts) (`reservoirSample`).
+
 ![Consistent Hashing, Jump Hash, and Reservoir Sampling](../assets/13-consistent-hashing-jump-reservoir-animated.svg)
 
 _Randomized partitioning and stream sampling mechanics: Karger virtual-node ring relocating only $K/N$ keys on node join (left), stateless Jump Consistent Hash leaping buckets in $O(\ln k)$ time (center), and Algorithm R reservoir replacement preserving uniform $k/N$ inclusion probability (right)._
@@ -236,6 +302,35 @@ The maximum amount of flow passing from source $s$ to sink $t$ equals the minimu
 _Residual network flow comparison: Edmonds-Karp BFS shortest augmenting paths with reverse residual cancellation reaching Max-Flow = Min-Cut = `14` (left), versus Dinic's BFS layered level graph and multi-path DFS blocking flow phase (right)._
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Standard Bloom filter saturation collapsing cache hit rates and negative filtering**
+
+- **Naive assumption / failure mode:** Provisioning a fixed Bloom filter bit array `m` for an initial dataset size `n` and continuing to insert keys indefinitely without tracking fill ratio or resizing.
+- **Mechanism and observable signal:** Once `n` outgrows design capacity, bit density approaches 100%, so `p = (1 - e^{-kn/m})^k` approaches `1.0`; nearly every negative lookup passes the filter and hits the backing DB/SSTable, causing read amplification spikes while the filter still returns zero false negatives.
+- **Production practice and trade-off:** Monitor estimated fill ratio (and empirical false-positive rate via sampling) and rotate into Scalable Bloom Filters (chained filters with geometrically growing `m` and tighter error budgets) or rebuild on compaction, trading modest extra lookup probes for bounded false-positive rates.
+
+**Case 2: Scan pollution thrashing an unprotected LRU cache during batch jobs**
+
+- **Naive assumption / failure mode:** Placing an analytics table scan or one-time backfill directly in front of a hot-set LRU cache without scan resistance or admission filtering.
+- **Mechanism and observable signal:** Every single-use key inserts at MRU and pushes frequently accessed working-set entries to LRU for immediate eviction; cache hit ratio collapses abruptly even though total request rate and capacity are unchanged, pushing latency onto the backing store.
+- **Production practice and trade-off:** Use frequency-aware admission (W-TinyLFU, 2Q, or SLRU) or bypass the cache for streaming batch reads, trading extra sketch/frequency metadata bytes (Count-Min Sketch + `minFreq` buckets) for resilience against sequential scans.
+
+## Expert and Niche Boundary Cases
+
+- **Bloom filter zero-false-negative invariant broken by deletion or partial bit updates — Trigger:** Clearing bits on delete or setting fewer than `k` bits on insert while `has()` probes all `k` positions. **Observable signal:** An already-added element returns `has(x) === false` (false negative), violating the core contract that negatives are 100% definitive. **Blast radius:** Silent missed keys in LSM SSTable readers, deduplicators, and revocation lists. **Decision/containment rule:** Never clear bits in a standard Bloom filter; keep `add` and `has` bit loops strictly symmetric, and use Counting Bloom or Cuckoo filters when deletion is required. Proof: [`../examples/13-probabilistic-and-caches.test.ts`](../examples/13-probabilistic-and-caches.test.ts) › `"Module 13: Probabilistic Data Structures, Caches & Consistent Hashing"` — asserts every added item returns `has(item) === true` across deterministic inputs and 100 random `fast-check` arrays.
+- **Consistent hash ring departing-node ghost routing — Trigger:** Removing a physical node from a Karger ring's membership set without deleting all `V` of its virtual-node tokens from the sorted ring array. **Observable signal:** `ring.getNode(key)` continues returning the removed node ID for keys hashing into orphaned vnodes. **Blast radius:** Black-holed cache/shard traffic sent to decommissioned hosts after scale-down events. **Decision/containment rule:** Remove all `V` virtual-node entries atomically with membership updates and verify `getNode` returns `null` when empty or only live members otherwise (bounded check in `examples/tla/13-consistent-hash-ring.tla.ts` checks every key maps only to live members). Proof: [`../examples/13-probabilistic-and-caches.test.ts`](../examples/13-probabilistic-and-caches.test.ts) › `"Module 13: Probabilistic Data Structures, Caches & Consistent Hashing"` — removes `node3` and asserts `ring.getNode` no longer returns `node3`.
+- **Count-Min Sketch negative updates break the non-underestimation bound — Trigger:** Submitting negative increments (decrements/deletions) into a standard Count-Min Sketch whose query takes `min` across rows. **Observable signal:** Collisions cause uneven row values so subtracting from a shared bucket can drop a counter below the true frequency `a_x`, breaking `estimate(x) >= truth[x]`. **Blast radius:** Under-reported heavy hitters, missed rate-limit abusers, and broken Markov error guarantees. **Decision/containment rule:** Restrict standard CMS strictly to non-negative turnstile/cash-register streams, or switch to Count-Sketch (using median of signed hashes) when deletions are needed. Proof: [`../examples/13-probabilistic-and-caches.test.ts`](../examples/13-probabilistic-and-caches.test.ts) › `"Module 13: Probabilistic Data Structures, Caches & Consistent Hashing"` — verifies non-negative increments satisfy `estimate >= actual` for `event_a` (50), `event_b` (20), and `event_c` (5).
+- **Jump Consistent Hash arbitrary-node removal limitation — Trigger:** Using `jumpConsistentHash(key, numBuckets)` in a cluster where middle host `node_2` fails rather than shrinking strictly from the highest bucket index `N - 1`. **Observable signal:** Decrementing `numBuckets` from `N` to `N - 1` drops bucket `N - 1` (still healthy) while continuing to route traffic to dead index `2`, unless you compact/re-index buckets (which triggers massive remapping). **Blast radius:** Unroutable shards or full cache cold-start on single-host failure. **Decision/containment rule:** Use Jump Consistent Hash only for numbered immutable shards or append/truncate ranges; use a Karger virtual-node ring or Rendezvous/Maglev hashing when arbitrary hosts join and leave. Proof: non-executable — the test suite checks valid bucket range `[0, numBuckets - 1]` rather than arbitrary middle-node removal; see [§5](#2-jump-consistent-hash-lamping--veach-google-2014).
+
+## Continuity
+
+- **Previous module:** [Module 12: String Algorithms and Pattern Matching](12-string-algorithms-and-pattern-matching.md) completes exact linear string indexing before probabilistic structures and caches.
+- **Next module:** [Module 14: Parallel Algorithms, Concurrency Foundations, and Interview Execution](14-parallel-algorithms-concurrency-and-interview-execution.md) examines multicore execution, locks, lock-free structures, and live interview synthesis.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places Module 13 at stop 13 of the ordered curriculum route (probabilistic sketches, $O(1)$ caches, consistent hashing, and flow).
+- **Bounded model checks:** `examples/tla/13-bloom-filter.tla.ts`, `13-consistent-hash-ring.tla.ts`, `13-count-min-sketch.tla.ts`, and `13-lru-cache.tla.ts` bound-check deterministic invariants (paired with seeded-bug mutants under `examples/tla/negative/`).
+- **Cross-track ownership:** [data-systems · Module 09 §5: Cache Eviction Policies: LRU, LFU, and Window TinyLFU](../../../architecture/data-systems/modules/09-caching-theory-and-consistency.md#5-cache-eviction-policies-lru-lfu-and-window-tinylfu) owns system-level caching policies; [data-systems · Module 08 §1: Partitioning Strategies: Range, Hash, and Consistent Hashing](../../../architecture/data-systems/modules/08-partitioning-sharding-and-routing.md#1-partitioning-strategies-range-hash-and-consistent-hashing) owns database sharding; [redis · Module 08 §6: Probabilistic structures: Redis realisation](../../../technologies/redis/modules/08-query-engine-json-vectors-and-probabilistic.md#6-probabilistic-structures-redis-realisation) owns Redis Bloom/HLL/CMS commands; [networking · Module 13 §3: Google Maglev Consistent Hashing](../../../architecture/networking/modules/13-load-balancing-cdn-nat.md#3-google-maglev-consistent-hashing) owns L4 load-balancer Maglev lookup tables. This module owns the underlying mathematical bounds and algorithms.
 
 ## Interview Drill
 

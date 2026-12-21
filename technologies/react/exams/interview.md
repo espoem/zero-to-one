@@ -1,4 +1,4 @@
-# Senior React Interview — Question Bank
+# Experienced React Interview — Question Bank
 
 Original questions written for this track (no exam content reproduced). Format per AGENTS.md: `Q-<EXAM>-<NNN> · domain · difficulty 1–3 · type`. `EXAM` = `RI` (React interview). Difficulty 3 questions are deliberately harder than a typical interview. Answers state the React version when behaviour is version-specific (track: 19.3.1). Domain weights: [exams/README.md](README.md).
 
@@ -24,7 +24,7 @@ What does `const el = <Chart data={d} />;` do at runtime?
 - Why not A: creating ≠ rendering; calling components directly breaks hooks.
 - Why not C: fibers are created by the reconciler when the element is rendered at a position.
 - Why not D: no scheduling happens at element creation.
-- Ref: [modules/01-elements-jsx-and-render-model.md](../modules/01-elements-jsx-and-render-model.md), https://react.dev/learn/render-and-commit
+- Ref: [modules/01-elements-jsx-and-render-model.md](../modules/01-elements-jsx-and-render-model.md#4-creating-vs-rendering), https://react.dev/learn/render-and-commit
 
 </details>
 
@@ -44,7 +44,7 @@ Why can a JSON payload never be rendered as a forged React element?
 - Why not A: React does not sanitise arbitrary objects; it rejects them.
 - Why not C: freezing is irrelevant to the brand.
 - Why not D: elements from any module (or a library) are valid if branded.
-- Ref: [modules/01 §3.2](../modules/01-elements-jsx-and-render-model.md), https://react.dev/reference/react/isValidElement
+- Ref: [modules/01 §3.2](../modules/01-elements-jsx-and-render-model.md#32-why-typeof-exists-the-json-injection-defence), https://react.dev/reference/react/isValidElement
 
 </details>
 
@@ -64,7 +64,7 @@ Which changes destroy the state of `<Counter />` rendered at a given position? (
 
 - Why not A: same type at the same position keeps state.
 - Why not E: both branches put the same type in the same slot, so state is kept (tested in M02).
-- Ref: [modules/02 §4](../modules/02-fiber-reconciler-and-commit.md), https://react.dev/learn/preserving-and-resetting-state
+- Ref: [modules/02 §4](../modules/02-fiber-reconciler-and-commit.md#4-reconciliation-matching-elements-to-fibers), https://react.dev/learn/preserving-and-resetting-state
 
 </details>
 
@@ -84,7 +84,7 @@ A keyed list `[a,b,c,d,e]` is re-rendered as `[e,a,b,c,d]`. How many DOM placeme
 - Why not A: that is the minimum (LIS), which React does not compute.
 - Why not C: unmoved keyed rows are reused in place.
 - Why not D: fiber order must be reflected in the DOM with `insertBefore`.
-- Ref: [modules/02 §4.3](../modules/02-fiber-reconciler-and-commit.md), [examples/02-fiber/keyed-diff.ts](../examples/02-fiber/keyed-diff.ts)
+- Ref: [modules/02 §4.3](../modules/02-fiber-reconciler-and-commit.md#43-arrays-the-two-pass-algorithm), [examples/02-fiber/keyed-diff.ts](../examples/lib/02-keyed-diff.ts), https://react.dev/learn/preserving-and-resetting-state
 
 </details>
 
@@ -104,7 +104,7 @@ Under `<StrictMode>` in development, a component's `console.log` prints twice pe
 - Why not A: Strict Mode is dev-only already.
 - Why not B: detecting the second call hides real impurity.
 - Why not D: `memo` is about props; it does not stop the double render.
-- Ref: [modules/01 §5](../modules/01-elements-jsx-and-render-model.md), https://react.dev/reference/react/StrictMode
+- Ref: [modules/01 §5](../modules/01-elements-jsx-and-render-model.md#5-purity-idempotence-and-strict-mode), https://react.dev/reference/react/StrictMode
 
 </details>
 
@@ -112,17 +112,16 @@ Under `<StrictMode>` in development, a component's `console.log` prints twice pe
 
 Order the commit sub-phases for one commit.
 
-1. Layout effects run and refs are attached
-2. DOM mutations; insertion effects; layout-effect cleanups
-3. `root.current` is switched to the finished tree
-4. Before-mutation (snapshots, `getSnapshotBeforeUpdate`)
-5. Passive effects (usually after paint)
+- A) Before-mutation snapshots → DOM mutations, insertion effects and layout-effect cleanups → `root.current` swap → layout effects and ref attachment → passive effects
+- B) DOM mutations → `root.current` swap → before-mutation snapshots → layout effects → passive effects
+- C) Before-mutation snapshots → layout effects → DOM mutations → `root.current` swap → passive effects
+- D) Before-mutation snapshots → DOM mutations → layout effects → passive effects → `root.current` swap
 
 <details><summary>Answer</summary>
 
-**4 → 2 → 3 → 1 → 5.** Mutation completes before the tree swap; layout effects see the new DOM and the new current tree; passive effects are deferred.
+**A.** Mutation completes before the tree swap; layout effects see the new DOM and the new current tree; passive effects are deferred.
 
-- Ref: [modules/02 §6](../modules/02-fiber-reconciler-and-commit.md)
+- Ref: [modules/02 §6](../modules/02-fiber-reconciler-and-commit.md#6-the-commit-phase), https://react.dev/learn/render-and-commit
 
 </details>
 
@@ -142,7 +141,7 @@ Order the commit sub-phases for one commit.
 - Why not A: the bailout applies without `memo`.
 - Why not C: `Parent` cannot change props of an element it did not create.
 - Why not D: the bailout is independent of the lane.
-- Ref: [modules/02 §5](../modules/02-fiber-reconciler-and-commit.md)
+- Ref: [modules/02 §5](../modules/02-fiber-reconciler-and-commit.md#5-bailouts-you-can-rely-on), https://react.dev/reference/react/memo
 
 </details>
 
@@ -159,8 +158,9 @@ A library you depend on ships its own copy of React 18 and returns elements you 
 
 **B.** React 19 changed the brand to `react.transitional.element` and detects the old `react.element` symbol. Two React copies also break hooks ("Invalid hook call"). Fix the dependency graph (peer dependency, dedupe).
 
-- Why not A/D: React performs no conversion and the brand mismatch is a hard error. Why not C: the render throws before hooks would run.
-- Ref: [modules/01 §3.3](../modules/01-elements-jsx-and-render-model.md)
+- Why not A, D: React performs no conversion and the brand mismatch is a hard error.
+- Why not C: the render throws before hooks would run.
+- Ref: [modules/01 §3.3](../modules/01-elements-jsx-and-render-model.md#33-then-vs-now-the-element-brand-and-ref), https://react.dev/reference/react/isValidElement
 
 </details>
 
@@ -184,7 +184,7 @@ A library you depend on ships its own copy of React 18 and returns elements you 
 - Why not A: that requires functional updaters.
 - Why not C: the update is applied.
 - Why not D: batching affects render count, not the value.
-- Ref: [modules/03 §1](../modules/03-state-hooks-and-closures.md), https://react.dev/learn/queueing-a-series-of-state-updates
+- Ref: [modules/03 §1](../modules/03-state-hooks-and-closures.md#1-state-as-a-snapshot), https://react.dev/learn/queueing-a-series-of-state-updates
 
 </details>
 
@@ -204,7 +204,7 @@ Why must hooks be called in the same order on every render?
 - Why not A: there are no names at runtime.
 - Why not C: nonsense.
 - Why not D: effect order is a consequence, not the reason.
-- Ref: [modules/03 §2](../modules/03-state-hooks-and-closures.md)
+- Ref: [modules/03 §2](../modules/03-state-hooks-and-closures.md#2-where-hook-state-lives), https://react.dev/reference/rules/rules-of-hooks
 
 </details>
 
@@ -222,7 +222,7 @@ In React 19 with `createRoot`, which are batched into a single render? (Select a
 **A, B, C.** Automatic batching (18+) applies everywhere; `flushSync` opts out.
 
 - Why not D: each `flushSync` commits synchronously.
-- Ref: [modules/03 §4](../modules/03-state-hooks-and-closures.md)
+- Ref: [modules/03 §4](../modules/03-state-hooks-and-closures.md#4-batching), https://react.dev/learn/queueing-a-series-of-state-updates
 
 </details>
 
@@ -239,8 +239,9 @@ In React 19 with `createRoot`, which are batched into a single render? (Select a
 
 **A.** The urgent render skips the transition update (keeping it in the base queue) and applies `*2` to 0. The transition render rebases: `(0 + 10) * 2 = 20`. Updaters must be pure because they can run more than once.
 
-- Why not B: the transition's update is replayed before `*2`, not dropped. Why not C/D: the urgent render must not include the transition's update.
-- Ref: [modules/03 §3.3](../modules/03-state-hooks-and-closures.md)
+- Why not B: the transition's update is replayed before `*2`, not dropped.
+- Why not C, D: the urgent render must not include the transition's update.
+- Ref: [modules/03 §3.3](../modules/03-state-hooks-and-closures.md#33-rebasing-why-updaters-must-be-pure), https://react.dev/learn/queueing-a-series-of-state-updates
 
 </details>
 
@@ -260,7 +261,7 @@ What does `useSyncExternalStore` do when a store changes during a concurrent ren
 - Why not A: Ignoring external updates during concurrent render would lead to visual tearing and inconsistent UI state.
 - Why not C: React requires strict point-in-time snapshot consistency rather than merging disparate state versions.
 - Why not D: React handles snapshot mismatches gracefully by falling back to synchronous rendering instead of throwing.
-- Ref: [modules/03 §7](../modules/03-state-hooks-and-closures.md), https://react.dev/reference/react/useSyncExternalStore
+- Ref: [modules/03 §7](../modules/03-state-hooks-and-closures.md#7-state-react-does-not-own-usesyncexternalstore), https://react.dev/reference/react/useSyncExternalStore
 
 </details>
 
@@ -280,7 +281,7 @@ What does `useSyncExternalStore` do when a store changes during a concurrent ren
 - Why not A: an unstable `subscribe` resubscribes each render but does not loop.
 - Why not C: mutability is fine if snapshots are versioned.
 - Why not D: that matters only for SSR.
-- Ref: [modules/03 §7.3](../modules/03-state-hooks-and-closures.md)
+- Ref: [modules/03 §7.3](../modules/03-state-hooks-and-closures.md#73-the-contract), https://react.dev/reference/react/useSyncExternalStore
 
 </details>
 
@@ -288,18 +289,16 @@ What does `useSyncExternalStore` do when a store changes during a concurrent ren
 
 Order the events for a parent `P` with a child `C`, both using `useLayoutEffect` and `useEffect`, on mount.
 
-1. P layout effect
-2. C render
-3. C passive effect
-4. P render
-5. C layout effect
-6. P passive effect
+- A) P render → C render → C layout effect → P layout effect → C passive effect → P passive effect
+- B) P render → C render → P layout effect → C layout effect → C passive effect → P passive effect
+- C) C render → P render → P layout effect → C layout effect → P passive effect → C passive effect
+- D) P render → C render → P layout effect → P passive effect → C layout effect → C passive effect
 
 <details><summary>Answer</summary>
 
-**4 → 2 → 5 → 1 → 3 → 6.** Render top-down; effects bottom-up per phase.
+**A.** Render top-down (parent then child); effects run bottom-up per phase (child then parent), with layout effects before passive effects.
 
-- Ref: [modules/04 §2.1](../modules/04-effects-and-synchronization.md)
+- Ref: [modules/04 §2.1](../modules/04-effects-and-synchronization.md#21-exact-order--mount), https://react.dev/reference/react/useLayoutEffect
 
 </details>
 
@@ -319,7 +318,7 @@ In React 19.3, which statement about Strict Mode is true?
 - Why not A: that was ≤19.2 behaviour.
 - Why not C: Strict Mode is dev-only.
 - Why not D: effects have been double-invoked since 18.
-- Ref: [modules/04 §3](../modules/04-effects-and-synchronization.md), https://react.dev/blog/2026/09/09/react-19-3
+- Ref: [modules/04 §3](../modules/04-effects-and-synchronization.md#3-strict-mode-proving-effects-are-idempotent), https://react.dev/blog/2026/09/09/react-19-3
 
 </details>
 
@@ -339,7 +338,7 @@ A chat effect depends on `[roomId, theme]` only because it shows a toast with `t
 - Why not A: stale closure (tested).
 - Why not C: writing refs during render breaks purity and the Compiler.
 - Why not D: does not change dependency semantics.
-- Ref: [modules/04 §5](../modules/04-effects-and-synchronization.md), https://react.dev/reference/react/useEffectEvent
+- Ref: [modules/04 §5](../modules/04-effects-and-synchronization.md#5-reactive-vs-non-reactive-values-useeffectevent), https://react.dev/reference/react/useEffectEvent
 
 </details>
 
@@ -356,8 +355,10 @@ What does React 19 do when a ref callback returns a function?
 
 **B.**
 
-- Why not A: React 19 uses the return value. Why not C: cleanup runs on detach/replace. Why not D: returning a function is the documented protocol.
-- Ref: [modules/04 §4](../modules/04-effects-and-synchronization.md), https://react.dev/reference/react-dom/components/common#ref-callback
+- Why not A: React 19 uses the return value.
+- Why not C: cleanup runs on detach/replace.
+- Why not D: returning a function is the documented protocol.
+- Ref: [modules/04 §4](../modules/04-effects-and-synchronization.md#4-refs-and-the-react-19-cleanup-protocol), https://react.dev/reference/react-dom/components/common#ref-callback
 
 </details>
 
@@ -369,7 +370,7 @@ Make the fetch-race test pass: implement a `Profile({ id })` that fetches in an 
 Use an `ignore` flag set in the cleanup and an `AbortController` aborted in the cleanup; only call `setState` when `!ignore`.
 
 - Verification: `npm test -- examples/04-effects` → "fetching in effects: races" (3 tests).
-- Ref: [modules/04 §6](../modules/04-effects-and-synchronization.md)
+- Ref: [modules/04 §6](../modules/04-effects-and-synchronization.md#6-data-fetching-in-effects), https://react.dev/learn/synchronizing-with-effects
 
 </details>
 
@@ -390,8 +391,10 @@ What does `lanes & -lanes` compute in React's scheduler?
 
 **B.** Two's complement isolates the lowest set bit; lower bits are higher priority.
 
-- Why not A: that is a popcount. Why not C: union is `a | b`. Why not D: expiration is tracked separately per lane.
-- Ref: [modules/05 §1](../modules/05-concurrency-lanes-transitions.md)
+- Why not A: that is a popcount.
+- Why not C: union is `a | b`.
+- Why not D: expiration is tracked separately per lane.
+- Ref: [modules/05 §1](../modules/05-concurrency-lanes-transitions.md#1-the-model), https://react.dev/reference/react/startTransition
 
 </details>
 
@@ -409,8 +412,9 @@ A slow component takes 80 ms to render inside `startTransition`. Typing still la
 **B.** Concurrency hides many small costs, never one big one. Split or optimise the component.
 
 - Why not D: the slice is 5 ms.
-- Why not A: transitions work with any updates. Why not C: entanglement concerns transitions with each other, not urgent input.
-- Ref: [modules/05 §2, §6](../modules/05-concurrency-lanes-transitions.md)
+- Why not A: transitions work with any updates.
+- Why not C: entanglement concerns transitions with each other, not urgent input.
+- Ref: [modules/05 §2, §6](../modules/05-concurrency-lanes-transitions.md#2-the-scheduler), https://react.dev/reference/react/startTransition
 
 </details>
 
@@ -430,7 +434,7 @@ React 19.3. Transition A sets state that suspends on a slow promise. While A is 
 - Why not A: In React 19.3+, transitions are untangled into independent lanes rather than blocking all other concurrent transitions.
 - Why not C: Suspending within a transition preserves current content instead of replacing the page with a fallback.
 - Why not D: React schedules transitions concurrently without dropping valid pending updates.
-- Ref: [modules/05 §3.4](../modules/05-concurrency-lanes-transitions.md), https://react.dev/blog/2026/09/09/react-19-3
+- Ref: [modules/05 §3.4](../modules/05-concurrency-lanes-transitions.md#34-then-vs-now-transition-scheduling), https://react.dev/blog/2026/09/09/react-19-3
 
 </details>
 
@@ -448,7 +452,9 @@ React 19.3. Transition A sets state that suspends on a slow promise. While A is 
 **B.** No async context propagation across `await` (yet), so the update gets a default lane.
 
 - Why not A: async transitions are supported since 19.0.
-- Ref: [modules/05 §3.3](../modules/05-concurrency-lanes-transitions.md), https://react.dev/reference/react/startTransition
+- Why not C: `save` can be any async operation, not only a Server Function.
+- Why not D: updates after `await` leave the transition context, so `setDone(true)` gets a Default lane unless wrapped again.
+- Ref: [modules/05 §3.3](../modules/05-concurrency-lanes-transitions.md#33-async-transitions-react-19), https://react.dev/reference/react/startTransition
 
 </details>
 
@@ -467,7 +473,7 @@ Which are true for `<Activity mode="hidden">`? (Select all.)
 **A, C, D, E.** The DOM is kept and hidden with `display: none !important`.
 
 - Why not B: that is conditional rendering.
-- Ref: [modules/05 §5](../modules/05-concurrency-lanes-transitions.md), https://react.dev/reference/react/Activity
+- Ref: [modules/05 §5](../modules/05-concurrency-lanes-transitions.md#5--hidden-not-unmounted), https://react.dev/reference/react/Activity
 
 </details>
 
@@ -484,8 +490,10 @@ Which are true for `<Activity mode="hidden">`? (Select all.)
 
 **B.** No fixed delay; the background render restarts if `query` changes again.
 
-- Why not A: the urgent render deliberately keeps the old value. Why not C: it never returns undefined unless the value is. Why not D: there is no fixed delay.
-- Ref: [modules/05 §4](../modules/05-concurrency-lanes-transitions.md)
+- Why not A: the urgent render deliberately keeps the old value.
+- Why not C: it never returns undefined unless the value is.
+- Why not D: there is no fixed delay.
+- Ref: [modules/05 §4](../modules/05-concurrency-lanes-transitions.md#4-usedeferredvalue), https://react.dev/reference/react/useDeferredValue
 
 </details>
 
@@ -505,7 +513,7 @@ Which are true for `<Activity mode="hidden">`? (Select all.)
 - Why not A: `use` can read promises in Client Components as well as Server Components.
 - Why not C: `use` unwraps any standard Promise, regardless of whether its value is JSON or another data structure.
 - Why not D: A missing error boundary would unmount the tree on rejection rather than keeping the suspense fallback indefinitely.
-- Ref: [modules/06 §2.2](../modules/06-suspense-streaming-ssr-and-hydration.md), https://react.dev/reference/react/use
+- Ref: [modules/06 §2.2](../modules/06-suspense-streaming-ssr-and-hydration.md#22-the-promise-must-be-cached), https://react.dev/reference/react/use
 
 </details>
 
@@ -525,7 +533,7 @@ Which statement about Suspense mechanics is accurate?
 - Why not A: throwing promises is unsupported; `use` is the API.
 - Why not B: JS has no resumable continuations.
 - Why not D: `use`, RSC and libraries also suspend.
-- Ref: [modules/06 §1.1–2.1](../modules/06-suspense-streaming-ssr-and-hydration.md)
+- Ref: [modules/06 §1.1–2.1](../modules/06-suspense-streaming-ssr-and-hydration.md#11-the-algebraic-effects-analogy--and-its-limit), https://react.dev/reference/react/use
 
 </details>
 
@@ -537,7 +545,7 @@ Demonstrate with a test that a transition keeps old content visible instead of a
 Render a Suspense boundary with already-visible content; switch it to a suspending child once inside `startTransition` (old content + `isPending`) and once without (fallback).
 
 - Verification: `npm test -- examples/05-concurrency` → "useTransition: isPending is true…" and "NEGATIVE: the same update without a transition…".
-- Ref: [modules/05 §3.2](../modules/05-concurrency-lanes-transitions.md)
+- Ref: [modules/05 §3.2](../modules/05-concurrency-lanes-transitions.md#32-what-transitions-guarantee--tested), https://react.dev/reference/react/useTransition
 
 </details>
 
@@ -558,8 +566,9 @@ What is the "shell" in `renderToPipeableStream`?
 
 **B.**
 
-- Why not A/D: the shell is a rendering concept, not a file or element. Why not C: JS is loaded via bootstrap scripts, separately.
-- Ref: [modules/06 §3.2](../modules/06-suspense-streaming-ssr-and-hydration.md), https://react.dev/reference/react-dom/server/renderToPipeableStream
+- Why not A, D: the shell is a rendering concept, not a file or element.
+- Why not C: JS is loaded via bootstrap scripts, separately.
+- Ref: [modules/06 §3.2](../modules/06-suspense-streaming-ssr-and-hydration.md#32-the-shell-and-the-callbacks), https://react.dev/reference/react-dom/server/renderToPipeableStream
 
 </details>
 
@@ -576,8 +585,9 @@ A component inside a Suspense boundary throws during streaming SSR. What happens
 
 **B.** Only errors outside every boundary fail the shell (`onShellError`). Return a digest from `onError`.
 
-- Why not A/D: only errors outside all boundaries fail the shell. Why not C: `onError` is always called.
-- Ref: [modules/06 §3.2](../modules/06-suspense-streaming-ssr-and-hydration.md)
+- Why not A, D: only errors outside all boundaries fail the shell.
+- Why not C: `onError` is always called.
+- Ref: [modules/06 §3.2](../modules/06-suspense-streaming-ssr-and-hydration.md#32-the-shell-and-the-callbacks), https://react.dev/reference/react-dom/server/renderToPipeableStream
 
 </details>
 
@@ -596,7 +606,7 @@ Which commonly cause hydration mismatches? (Select all.)
 **A, C, D, E.**
 
 - Why not B: `useId` is designed to be identical on server and client (tree-position based).
-- Ref: [modules/06 §4.3](../modules/06-suspense-streaming-ssr-and-hydration.md)
+- Ref: [modules/06 §4.3](../modules/06-suspense-streaming-ssr-and-hydration.md#43-mismatches), https://react.dev/reference/react-dom/client/hydrateRoot
 
 </details>
 
@@ -613,8 +623,10 @@ On a text mismatch during hydration, React 19 …
 
 **B.** D is what `suppressHydrationWarning` does for one level.
 
-- Why not A: React stopped patching mismatches in 18. Why not C: mismatches are recoverable, not render errors. Why not D: only with `suppressHydrationWarning`.
-- Ref: [modules/06 §4.3](../modules/06-suspense-streaming-ssr-and-hydration.md)
+- Why not A: React stopped patching mismatches in 18.
+- Why not C: mismatches are recoverable, not render errors.
+- Why not D: only with `suppressHydrationWarning`.
+- Ref: [modules/06 §4.3](../modules/06-suspense-streaming-ssr-and-hydration.md#43-mismatches), https://react.dev/reference/react-dom/client/hydrateRoot
 
 </details>
 
@@ -631,8 +643,10 @@ In partial pre-rendering (19.2), what must hold for `resume(app, postponed)` to 
 
 **B.** The resume stream contains only hole segments and reveal instructions (tested).
 
+- Why not A: `postponed` is serialisable state that survives a JSON round-trip, not a live object tied to the prerender process.
+- Why not C: `resume` streams only the hole segments and reveal instructions, not the prelude shell again.
 - Why not D: `resume` (Web) and `resumeToPipeableStream` (Node) both exist.
-- Ref: [modules/06 §5](../modules/06-suspense-streaming-ssr-and-hydration.md), https://react.dev/blog/2025/10/01/react-19-2
+- Ref: [modules/06 §5](../modules/06-suspense-streaming-ssr-and-hydration.md#5-partial-pre-rendering-ppr-192), https://react.dev/blog/2025/10/01/react-19-2
 
 </details>
 
@@ -649,8 +663,10 @@ What does `use(browser("needs window"))` do during server rendering (19.3)?
 
 **B.** It requires a Suspense boundary on the server; the reason is not serialised to HTML.
 
-- Why not A: it is a bailout, not an error (`onError` is not called). Why not C: the fallback is rendered. Why not D: only the boundary is client-rendered.
-- Ref: [modules/06 §6](../modules/06-suspense-streaming-ssr-and-hydration.md), https://react.dev/reference/react-dom/browser
+- Why not A: it is a bailout, not an error (`onError` is not called).
+- Why not C: the fallback is rendered.
+- Why not D: only the boundary is client-rendered.
+- Ref: [modules/06 §6](../modules/06-suspense-streaming-ssr-and-hydration.md#6-browser-opting-out-of-ssr-193), https://react.dev/reference/react-dom/browser
 
 </details>
 
@@ -671,8 +687,10 @@ What does `"use client"` mark?
 
 **B.** Client Components are still SSR'd to HTML.
 
-- Why not A: Client Components are server-rendered by SSR too. Why not C: that is `"use server"`. Why not D: client modules are where hooks live.
-- Ref: [modules/07 §1.1](../modules/07-server-components-and-flight.md), https://react.dev/reference/rsc/use-client
+- Why not A: Client Components are server-rendered by SSR too.
+- Why not C: that is `"use server"`.
+- Why not D: client modules are where hooks live.
+- Ref: [modules/07 §1.1](../modules/07-server-components-and-flight.md#11-directives), https://react.dev/reference/rsc/use-client
 
 </details>
 
@@ -684,16 +702,15 @@ Which props can a Server Component pass to a Client Component? (Select all.)
 - B) An arrow function `() => alert(1)`
 - C) A Promise
 - D) An ORM entity class instance
-- E) A Server Function
-- F) JSX rendered on the server
+- E) A Server Function or JSX rendered on the server
 
 <details><summary>Answer</summary>
 
-**A, C, E, F.**
+**A, C, E.**
 
 - Why not B: "Event handlers cannot be passed to Client Component props" (tested).
 - Why not D: class instances are rejected; map to plain objects.
-- Ref: [modules/07 §4](../modules/07-server-components-and-flight.md)
+- Ref: [modules/07 §4](../modules/07-server-components-and-flight.md#4-serialisation-what-can-cross), https://react.dev/reference/rsc/use-client
 
 </details>
 
@@ -710,8 +727,10 @@ In a Flight row `0:["$","$L2",null,{"start":3}]`, what is `"$L2"`?
 
 **A.** `$@` is a promise; `$$` escapes a literal `$`.
 
-- Why not B: literal strings starting with `$` are escaped as `$$`. Why not C: Flight has no CSS references in this form. Why not D: promises are `$@`.
-- Ref: [modules/07 §3.1](../modules/07-server-components-and-flight.md)
+- Why not B: literal strings starting with `$` are escaped as `$$`.
+- Why not C: Flight has no CSS references in this form.
+- Why not D: promises are `$@`.
+- Ref: [modules/07 §3.1](../modules/07-server-components-and-flight.md#31-rows), https://react.dev/reference/rsc/server-components
 
 </details>
 
@@ -729,7 +748,9 @@ In a Flight row `0:["$","$L2",null,{"start":3}]`, what is `"$L2"`?
 **B.** Tested end to end in M07 (`decode-reply` scenario).
 
 - Why not A: CSRF protections don't stop an authenticated attacker calling the endpoint with their own session.
-- Ref: [modules/07 §6.1](../modules/07-server-components-and-flight.md)
+- Why not C: hiding the button with CSS changes nothing for a direct endpoint call, since the UI is not the security boundary.
+- Why not D: `"use client"` only marks a module boundary and does not authorise calls; the action still runs on the server with attacker-controlled arguments.
+- Ref: [modules/07 §6.1](../modules/07-server-components-and-flight.md#61-the-security-model), https://react.dev/reference/rsc/server-functions
 
 </details>
 
@@ -746,8 +767,10 @@ Which apps were exposed to CVE-2025-55182?
 
 **B.** Client-only apps and SSR without RSC were not affected.
 
-- Why not A: the decoder endpoint exists in any RSC setup. Why not C: apps without an RSC server were not affected. Why not D: Pages Router does not use RSC.
-- Ref: [modules/07 §7.1](../modules/07-server-components-and-flight.md), https://react.dev/blog/2025/12/03/critical-security-vulnerability-in-react-server-components
+- Why not A: the decoder endpoint exists in any RSC setup.
+- Why not C: apps without an RSC server were not affected.
+- Why not D: Pages Router does not use RSC.
+- Ref: [modules/07 §7.1](../modules/07-server-components-and-flight.md#71-what-happened), https://react.dev/blog/2025/12/03/critical-security-vulnerability-in-react-server-components
 
 </details>
 
@@ -764,8 +787,10 @@ It is October 2026. Your RSC app runs `react-server-dom-webpack@19.2.6`. Is it f
 
 **B.**
 
-- Why not A: later DoS advisories need later patches. Why not C: availability is part of security. Why not D: patched 19.x lines exist.
-- Ref: [modules/07 §7.2](../modules/07-server-components-and-flight.md), version gate in [examples/07-rsc/rsc.test.tsx](../examples/07-rsc/rsc.test.tsx)
+- Why not A: later DoS advisories need later patches.
+- Why not C: availability is part of security.
+- Why not D: patched 19.x lines exist.
+- Ref: [modules/07 §7.2](../modules/07-server-components-and-flight.md#72-the-follow-up-advisories), version gate in [examples/07-rsc/rsc.test.tsx](../examples/07-rsc/rsc.test.tsx), https://react.dev/blog/2025/12/11/denial-of-service-and-source-code-exposure-in-react-server-components
 
 </details>
 
@@ -782,8 +807,10 @@ What does `cache(fn)` provide in Server Components?
 
 **B.** `cacheSignal()` (19.2) aborts when the render completes, fails or is aborted.
 
-- Why not A: the cache lives for one request. Why not C: unrelated to HTTP caching. Why not D: it is a Server Component API.
-- Ref: [modules/07 §5](../modules/07-server-components-and-flight.md), https://react.dev/reference/react/cache
+- Why not A: the cache lives for one request.
+- Why not C: unrelated to HTTP caching.
+- Why not D: it is a Server Component API.
+- Ref: [modules/07 §5](../modules/07-server-components-and-flight.md#5-per-request-caching-cache-and-cachesignal), https://react.dev/reference/react/cache
 
 </details>
 
@@ -795,7 +822,7 @@ Run a Server Component tree through Flight without a bundler and decode it on th
 Run the server half with `node --conditions react-server`, register client references with `registerClientReference`, pipe `renderToPipeableStream(tree, manifest)` to stdout; decode with `createFromNodeStream` and a `moduleMap` plus `__webpack_require__`.
 
 - Verification: `npm test -- examples/07-rsc` → "the client decodes rows into React elements…".
-- Ref: [modules/07 §1, §3](../modules/07-server-components-and-flight.md)
+- Ref: [modules/07 §1, §3](../modules/07-server-components-and-flight.md#1-the-model), https://react.dev/reference/rsc/server-components
 
 </details>
 
@@ -816,8 +843,10 @@ Where must `useFormStatus` be called to see a form's pending state?
 
 **B.** Tested negative in M08.
 
-- Why not A: the form-rendering component is not inside the form. Why not C: status is scoped to the parent form. Why not D: it is a hook, usable only in components.
-- Ref: [modules/08 §2.2](../modules/08-actions-forms-and-optimistic-ui.md), https://react.dev/reference/react-dom/hooks/useFormStatus
+- Why not A: the form-rendering component is not inside the form.
+- Why not C: status is scoped to the parent form.
+- Why not D: it is a hook, usable only in components.
+- Ref: [modules/08 §2.2](../modules/08-actions-forms-and-optimistic-ui.md#22-useformstatus), https://react.dev/reference/react-dom/hooks/useFormStatus
 
 </details>
 
@@ -835,7 +864,7 @@ Two quick `dispatch` calls to the same `useActionState`. What happens?
 **B.**
 
 - Why not A/C/D: `useActionState` serialises dispatches and threads state through them.
-- Ref: [modules/08 §3](../modules/08-actions-forms-and-optimistic-ui.md)
+- Ref: [modules/08 §3](../modules/08-actions-forms-and-optimistic-ui.md#3-useactionstate), https://react.dev/reference/react/useActionState
 
 </details>
 
@@ -852,8 +881,10 @@ How does `useOptimistic` roll back after a failed request?
 
 **B.** If the Action never settles, the optimistic value stays — add timeouts.
 
-- Why not A: there is no rollback API. Why not C: no automatic retries. Why not D: discard happens when the Action settles.
-- Ref: [modules/08 §4](../modules/08-actions-forms-and-optimistic-ui.md), https://react.dev/reference/react/useOptimistic
+- Why not A: there is no rollback API.
+- Why not C: no automatic retries.
+- Why not D: discard happens when the Action settles.
+- Ref: [modules/08 §4](../modules/08-actions-forms-and-optimistic-ui.md#4-useoptimistic), https://react.dev/reference/react/useOptimistic
 
 </details>
 
@@ -870,8 +901,10 @@ After a save request hangs forever (no timeout), users report that tab switches 
 
 **B.** Tested in `hung-action.test.tsx`.
 
+- Why not A: JavaScript is single-threaded, but an awaiting network request does not block the event loop; urgent updates still commit.
+- Why not C: `useOptimistic` has no crash path here; the pending action scope is what holds later transitions back.
 - Why not D: untangling is about lane grouping; the hold-back comes from the action scope.
-- Ref: [modules/08 §1](../modules/08-actions-forms-and-optimistic-ui.md)
+- Ref: [modules/08 §1](../modules/08-actions-forms-and-optimistic-ui.md#1-the-model), https://react.dev/reference/react/useActionState
 
 </details>
 
@@ -888,8 +921,10 @@ After a successful form action, the uncontrolled inputs are empty again. Why?
 
 **B.**
 
-- Why not A: documented behaviour. Why not C: the action prevents navigation. Why not D: status is read-only.
-- Ref: [modules/08 §2.1](../modules/08-actions-forms-and-optimistic-ui.md)
+- Why not A: documented behaviour.
+- Why not C: the action prevents navigation.
+- Why not D: status is read-only.
+- Ref: [modules/08 §2.1](../modules/08-actions-forms-and-optimistic-ui.md#21-), https://react.dev/reference/react-dom/components/form
 
 </details>
 
@@ -910,8 +945,9 @@ What does the React Compiler emit for a component?
 
 **B.**
 
-- Why not A/D: it is a Babel transform emitting JS. Why not C: it memoises inside components, not by wrapping them in `memo`.
-- Ref: [modules/09 §2.1](../modules/09-react-compiler.md), https://react.dev/learn/react-compiler
+- Why not A, D: it is a Babel transform emitting JS.
+- Why not C: it memoises inside components, not by wrapping them in `memo`.
+- Ref: [modules/09 §2.1](../modules/09-react-compiler.md#21-the-generated-code), https://react.dev/learn/react-compiler
 
 </details>
 
@@ -928,8 +964,10 @@ A component reads `ref.current` during render. What does React Compiler 1.0 do b
 
 **B.** Default `panicThreshold` is `"none"`; use lint/logger/CI threshold to surface it.
 
-- Why not A: refs read during render are unsafe to memoise. Why not C: only with `panicThreshold` raised. Why not D: no such transformation.
-- Ref: [modules/09 §3](../modules/09-react-compiler.md)
+- Why not A: refs read during render are unsafe to memoise.
+- Why not C: only with `panicThreshold` raised.
+- Why not D: no such transformation.
+- Ref: [modules/09 §3](../modules/09-react-compiler.md#3-the-rules-of-react-are-preconditions), https://react.dev/learn/react-compiler
 
 </details>
 
@@ -949,7 +987,7 @@ Which Rules-of-React violation is NOT caught by Compiler 1.0 + `react-hooks` 7 r
 - Why not A: Conditional hook calls are strictly flagged by the `react-hooks/rules-of-hooks` linter rule.
 - Why not B: Reading or mutating `ref.current` during render is flagged as a side-effect violation.
 - Why not D: Non-deterministic calls like `Math.random()` during render violate compiler purity constraints and are flagged.
-- Ref: [modules/09 §3](../modules/09-react-compiler.md)
+- Ref: [modules/09 §3](../modules/09-react-compiler.md#3-the-rules-of-react-are-preconditions), https://react.dev/learn/react-compiler
 
 </details>
 
@@ -969,7 +1007,7 @@ Should you remove existing `useMemo`/`useCallback` when enabling the compiler?
 - Why not A: Blindly removing manual memoisation can destabilise downstream hooks or dependency arrays if callers relied on exact object identity.
 - Why not C: `useCallback` provides reference stability for event handlers and dependencies, so removing it without tests risks subtle regressions.
 - Why not D: Existing `useMemo` and `useCallback` hooks remain valid and do not cause compiler errors.
-- Ref: [modules/09 §6](../modules/09-react-compiler.md), https://react.dev/blog/2025/10/07/react-compiler-1
+- Ref: [modules/09 §6](../modules/09-react-compiler.md#6-manual-memoisation-in-the-compiler-era), https://react.dev/blog/2025/10/07/react-compiler-1
 
 </details>
 
@@ -989,7 +1027,7 @@ Should you remove existing `useMemo`/`useCallback` when enabling the compiler?
 - Why not A: `memo` works as intended, but context subscription updates bypass intermediate component memoisation when the context value changes.
 - Why not C: Context consumers only re-render if they read the specific context whose value identity changed.
 - Why not D: State setter functions returned by `useState` have stable identities across renders.
-- Ref: [modules/12 §2](../modules/12-performance-testing-and-production.md)
+- Ref: [modules/12 §2](../modules/12-performance-testing-and-production.md#2-the-techniques-that-matter-in-order), https://react.dev/learn/passing-data-deeply-with-context
 
 </details>
 
@@ -1007,7 +1045,7 @@ A list has 10,000 rows. What does virtualisation change?
 **B.**
 
 - Why not A/C/D: virtualisation reduces mounted rows; workers, caching and transitions are different techniques.
-- Ref: [modules/12 §2](../modules/12-performance-testing-and-production.md)
+- Ref: [modules/12 §2](../modules/12-performance-testing-and-production.md#2-the-techniques-that-matter-in-order), https://react.dev/reference/react/memo
 
 </details>
 
@@ -1027,7 +1065,7 @@ A list has 10,000 rows. What does virtualisation change?
 - Why not A: Calling `lazy` inside render creates a new wrapper component type on every render pass, destroying sub-tree state rather than optimizing loading.
 - Why not C: Declaring `lazy` inside a component is syntactically valid JavaScript and compiles without error.
 - Why not D: Re-creating the component type on every render causes continuous unmounting, remounting, and visual flicker.
-- Ref: [modules/12 §3](../modules/12-performance-testing-and-production.md)
+- Ref: [modules/12 §3](../modules/12-performance-testing-and-production.md#3-code-splitting-with-lazy), https://react.dev/reference/react/lazy
 
 </details>
 
@@ -1039,7 +1077,7 @@ Show that the compiler stops an expensive child from re-rendering when only unre
 Compile a `Page` with `babel-plugin-react-compiler`, run it and the uncompiled version, click an unrelated counter three times, count child renders (4 vs 1).
 
 - Verification: `npm test -- examples/09-compiler` → "runtime effect…".
-- Ref: [modules/09 §1](../modules/09-react-compiler.md)
+- Ref: [modules/09 §1](../modules/09-react-compiler.md#1-what-problem-it-solves), https://react.dev/learn/react-compiler
 
 </details>
 
@@ -1062,7 +1100,7 @@ Which errors are caught by an error boundary? (Select all.)
 **A, B, E.**
 
 - Why not C, D: they run outside rendering; forward with `setState(() => { throw e })` if needed.
-- Ref: [modules/10 §2](../modules/10-errors-and-resilience.md)
+- Ref: [modules/10 §2](../modules/10-errors-and-resilience.md#2-what-is-caught-and-what-is-not), https://react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary
 
 </details>
 
@@ -1079,8 +1117,10 @@ Which root option receives errors that no boundary handled?
 
 **B.** `onRecoverableError` is for hydration mismatches and errors that succeeded on a synchronous retry.
 
-- Why not A: that is for handled errors. Why not C: that is for errors React recovered from. Why not D: that is a boundary method.
-- Ref: [modules/10 §3](../modules/10-errors-and-resilience.md), https://react.dev/reference/react-dom/client/createRoot
+- Why not A: that is for handled errors.
+- Why not C: that is for errors React recovered from.
+- Why not D: that is a boundary method.
+- Ref: [modules/10 §3](../modules/10-errors-and-resilience.md#3-root-error-callbacks-react-19), https://react.dev/reference/react-dom/client/createRoot
 
 </details>
 
@@ -1100,7 +1140,7 @@ After upgrading to React 19, `Button.defaultProps = { size: "m" }` on a function
 - Why not A: There is no `React.defaultProps` API on the top-level React export.
 - Why not C: Downgrading avoids adopting React 19 rather than resolving the deprecated pattern in modern React code.
 - Why not D: `propTypes` are also deprecated and ignored on function components in React 19.
-- Ref: [modules/12 §5.1](../modules/12-performance-testing-and-production.md)
+- Ref: [modules/12 §5.1](../modules/12-performance-testing-and-production.md#51-removed-and-changed-apis), https://react.dev/blog/2024/04/25/react-19-upgrade-guide
 
 </details>
 
@@ -1120,7 +1160,7 @@ A test logs "An update to X inside a test was not wrapped in act(...)". What doe
 - Why not A: Unwrapped updates indicate asynchronous state changes completed after the test harness finished asserting DOM state.
 - Why not C: The warning indicates untracked concurrent state dispatch in tests, not a memory leak.
 - Why not D: Strict Mode runs effects twice in development, but does not emit `act(...)` warnings on its own.
-- Ref: [modules/12 §4.1](../modules/12-performance-testing-and-production.md), https://react.dev/reference/react/act
+- Ref: [modules/12 §4.1](../modules/12-performance-testing-and-production.md#41-act), https://react.dev/reference/react/act
 
 </details>
 
@@ -1140,7 +1180,7 @@ An error boundary around a route shows its fallback; the user navigates to anoth
 - Why not A: `forceUpdate` cannot be called on children that are unmounted while the fallback renders.
 - Why not C: Error boundaries catch errors during the render phase of descendants; wrapping children with `try/catch` cannot catch declarative JSX errors.
 - Why not D: `onUncaughtError` is a root-level callback for logging uncaught errors, not a mechanism to reset boundary UI state.
-- Ref: [modules/10 §4](../modules/10-errors-and-resilience.md)
+- Ref: [modules/10 §4](../modules/10-errors-and-resilience.md#4-recovery-strategies), https://react.dev/reference/react/Component#resetting-an-error-boundaries-state
 
 </details>
 
@@ -1161,8 +1201,10 @@ Which updates animate inside `<ViewTransition>` (19.3)?
 
 **B.** Tested with a recording stand-in for the browser API.
 
-- Why not A: urgent updates are never animated. Why not C: mounts are not transitions. Why not D: effects do not start view transitions.
-- Ref: [modules/11 §1](../modules/11-animation-and-dom-platform.md), https://react.dev/blog/2026/09/09/react-19-3
+- Why not A: urgent updates are never animated.
+- Why not C: mounts are not transitions.
+- Why not D: effects do not start view transitions.
+- Ref: [modules/11 §1.1](../modules/11-animation-and-dom-platform.md#1-), https://react.dev/blog/2026/09/09/react-19-3
 
 </details>
 
@@ -1179,8 +1221,9 @@ What is `ref.current` for `<Fragment ref={ref}>` in 19.3?
 
 **B.**
 
-- Why not A: 19.3 made Fragment refs stable. Why not C/D: it is an object with group-level methods, not a node list or a node.
-- Ref: [modules/11 §2](../modules/11-animation-and-dom-platform.md)
+- Why not A: 19.3 made Fragment refs stable.
+- Why not C, D: it is an object with group-level methods, not a node list or a node.
+- Ref: [modules/11 §2](../modules/11-animation-and-dom-platform.md#2-fragment-refs-fragmentinstance-stable-in-193), https://react.dev/reference/react/Fragment
 
 </details>
 
@@ -1200,7 +1243,7 @@ A click inside a modal rendered with `createPortal(…, document.body)` triggers
 - Why not A: Portals participate fully in the synthetic React event system rather than breaking delegation.
 - Why not C: The modal is mounted in the DOM; otherwise the click event could not have originated from it.
 - Why not D: Event propagation according to the virtual component tree is deliberate React architecture, not a browser bug.
-- Ref: [modules/11 §3](../modules/11-animation-and-dom-platform.md), https://react.dev/reference/react-dom/createPortal
+- Ref: [modules/11 §3](../modules/11-animation-and-dom-platform.md#3-portals), https://react.dev/reference/react-dom/createPortal
 
 </details>
 
@@ -1218,7 +1261,7 @@ In React 19, which of these rendered inside a deep component end up in `<head>`?
 **A, B, C.** Stylesheets with `precedence` are also deduplicated and ordered.
 
 - Why not D: ordinary elements render where they are written.
-- Ref: [modules/11 §4](../modules/11-animation-and-dom-platform.md)
+- Ref: [modules/11 §4](../modules/11-animation-and-dom-platform.md#4-document-metadata-and-resources-react-19), https://react.dev/reference/react-dom/components/link
 
 </details>
 
@@ -1235,16 +1278,90 @@ Why couldn't a React app enforce `require-trusted-types-for 'script'` before 19.
 
 **B.**
 
-- Why not A: React does not eval. Why not C: CSP works with React in general. Why not D: Chromium-based browsers implement Trusted Types.
-- Ref: [modules/11 §5](../modules/11-animation-and-dom-platform.md)
+- Why not A: React does not eval.
+- Why not C: CSP works with React in general.
+- Why not D: Chromium-based browsers implement Trusted Types.
+- Ref: [modules/11 §5](../modules/11-animation-and-dom-platform.md#5-trusted-types-193), https://react.dev/blog/2026/09/09/react-19-3
 
 </details>
+
+## Complete Scoring Key
+
+The scoring key covers all 65 questions in reading order; for `multi` questions, all listed letters must be selected with no extra options, and the four hands-on tasks are verified by the named example suites.
+
+| Question ID  | Domain | Type     | Difficulty | Key / Task    | Module    |
+| ------------ | ------ | -------- | ---------- | ------------- | --------- |
+| **Q-RI-001** | D1     | single   | 1          | B             | Module 01 |
+| **Q-RI-002** | D1     | single   | 2          | B             | Module 01 |
+| **Q-RI-003** | D1     | multi    | 2          | B, C, D       | Module 02 |
+| **Q-RI-004** | D1     | scenario | 3          | B             | Module 02 |
+| **Q-RI-005** | D1     | single   | 1          | C             | Module 01 |
+| **Q-RI-006** | D1     | ordering | 2          | A             | Module 02 |
+| **Q-RI-007** | D1     | single   | 2          | B             | Module 02 |
+| **Q-RI-008** | D1     | single   | 3          | B             | Module 01 |
+| **Q-RI-009** | D2     | single   | 1          | B             | Module 03 |
+| **Q-RI-010** | D2     | single   | 2          | B             | Module 03 |
+| **Q-RI-011** | D2     | multi    | 2          | A, B, C       | Module 03 |
+| **Q-RI-012** | D2     | scenario | 3          | A             | Module 03 |
+| **Q-RI-013** | D2     | single   | 2          | B             | Module 03 |
+| **Q-RI-014** | D2     | single   | 2          | B             | Module 03 |
+| **Q-RI-015** | D2     | ordering | 1          | A             | Module 04 |
+| **Q-RI-016** | D2     | single   | 2          | B             | Module 04 |
+| **Q-RI-017** | D2     | scenario | 2          | B             | Module 04 |
+| **Q-RI-018** | D2     | single   | 1          | B             | Module 04 |
+| **Q-RI-019** | D2     | hands-on | 3          | hands-on (H1) | Module 04 |
+| **Q-RI-020** | D3     | single   | 2          | B             | Module 05 |
+| **Q-RI-021** | D3     | single   | 2          | B             | Module 05 |
+| **Q-RI-022** | D3     | scenario | 3          | B             | Module 05 |
+| **Q-RI-023** | D3     | single   | 2          | B             | Module 05 |
+| **Q-RI-024** | D3     | multi    | 2          | A, C, D, E    | Module 05 |
+| **Q-RI-025** | D3     | single   | 1          | B             | Module 05 |
+| **Q-RI-026** | D3     | single   | 2          | B             | Module 06 |
+| **Q-RI-027** | D3     | single   | 3          | C             | Module 06 |
+| **Q-RI-028** | D3     | hands-on | 2          | hands-on (H2) | Module 05 |
+| **Q-RI-029** | D4     | single   | 1          | B             | Module 06 |
+| **Q-RI-030** | D4     | single   | 2          | B             | Module 06 |
+| **Q-RI-031** | D4     | multi    | 2          | A, C, D, E    | Module 06 |
+| **Q-RI-032** | D4     | single   | 2          | B             | Module 06 |
+| **Q-RI-033** | D4     | single   | 3          | B             | Module 06 |
+| **Q-RI-034** | D4     | single   | 2          | B             | Module 06 |
+| **Q-RI-035** | D5     | single   | 1          | B             | Module 07 |
+| **Q-RI-036** | D5     | multi    | 2          | A, C, E       | Module 07 |
+| **Q-RI-037** | D5     | single   | 2          | A             | Module 07 |
+| **Q-RI-038** | D5     | scenario | 3          | B             | Module 07 |
+| **Q-RI-039** | D5     | single   | 2          | B             | Module 07 |
+| **Q-RI-040** | D5     | single   | 3          | B             | Module 07 |
+| **Q-RI-041** | D5     | single   | 2          | B             | Module 07 |
+| **Q-RI-042** | D5     | hands-on | 2          | hands-on (H3) | Module 07 |
+| **Q-RI-043** | D6     | single   | 1          | B             | Module 08 |
+| **Q-RI-044** | D6     | single   | 2          | B             | Module 08 |
+| **Q-RI-045** | D6     | single   | 2          | B             | Module 08 |
+| **Q-RI-046** | D6     | scenario | 3          | B             | Module 08 |
+| **Q-RI-047** | D6     | single   | 2          | B             | Module 08 |
+| **Q-RI-048** | D7     | single   | 1          | B             | Module 09 |
+| **Q-RI-049** | D7     | single   | 2          | B             | Module 09 |
+| **Q-RI-050** | D7     | single   | 3          | C             | Module 09 |
+| **Q-RI-051** | D7     | single   | 2          | B             | Module 09 |
+| **Q-RI-052** | D7     | single   | 2          | B             | Module 12 |
+| **Q-RI-053** | D7     | single   | 2          | B             | Module 12 |
+| **Q-RI-054** | D7     | single   | 3          | B             | Module 12 |
+| **Q-RI-055** | D7     | hands-on | 2          | hands-on (H4) | Module 09 |
+| **Q-RI-056** | D8     | multi    | 1          | A, B, E       | Module 10 |
+| **Q-RI-057** | D8     | single   | 2          | B             | Module 10 |
+| **Q-RI-058** | D8     | single   | 2          | B             | Module 12 |
+| **Q-RI-059** | D8     | single   | 2          | B             | Module 12 |
+| **Q-RI-060** | D8     | scenario | 3          | B             | Module 10 |
+| **Q-RI-061** | D9     | single   | 1          | B             | Module 11 |
+| **Q-RI-062** | D9     | single   | 2          | B             | Module 11 |
+| **Q-RI-063** | D9     | single   | 2          | B             | Module 11 |
+| **Q-RI-064** | D9     | multi    | 2          | A, B, C       | Module 11 |
+| **Q-RI-065** | D9     | single   | 3          | B             | Module 11 |
 
 ---
 
 ## Mock interview
 
-A senior React loop is usually a **60-minute technical screen** plus separate coding and design rounds. This mock reproduces the screen: **25 questions in 45 minutes** (≈1.8 min each), then a **15-minute design discussion**, with the domain mix of the weights in [README](README.md).
+An experienced React loop is usually a **60-minute technical screen** plus separate coding and design rounds. This mock reproduces the screen: **25 questions in 45 minutes** (≈1.8 min each), then a **15-minute design discussion**, with the domain mix of the weights in [README](README.md).
 
 **Part A — questions (45 min).** Answer in order, without notes:
 
@@ -1270,7 +1387,7 @@ A senior React loop is usually a **60-minute technical screen** plus separate co
 | B: Server/Client split justified (5), boundaries placed by UX (5), PPR/streaming choice (4), Action design incl. optimistic UI, timeouts, authz, idempotency (8), hydration-safe rendering (4), measurement plan (2), security/patching (2) | 30 |
 | **Total** | **80** |
 
-**Bands:** ≥ 64 strong senior · 52–63 senior with gaps (revisit the modules of missed domains) · < 52 not yet senior on React internals.
+**Bands:** ≥ 64 strong experienced · 52–63 experienced with gaps (revisit the modules of missed domains) · < 52 not yet at experienced level on React internals.
 
 ## Coverage summary
 

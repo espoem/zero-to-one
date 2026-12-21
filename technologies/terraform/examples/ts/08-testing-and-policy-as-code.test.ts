@@ -3,6 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PolicyEvaluator,
+  evaluateTestRunBlock,
+  runMockPlan,
+  runValidationWithExpectFailures,
   type CelExpression,
   type KyvernoRule,
   type Terraform117Policy,
@@ -10,23 +13,6 @@ import {
 
 test('terraform test simulation with mock providers and assertions', () => {
   // Simulating a .tftest.hcl run with mock provider
-  interface MockInstance {
-    id: string;
-    ami: string;
-    instance_type: string;
-    tags: Record<string, string>;
-  }
-
-  const runMockPlan = (vars: { env: string; type: string }): MockInstance => {
-    // Mock provider generates synthetic values deterministically
-    return {
-      id: 'i-mock-0123456789abcdef0',
-      ami: 'ami-mock-ubuntu-2404',
-      instance_type: vars.type,
-      tags: { Environment: vars.env, ManagedBy: 'terraform-test' },
-    };
-  };
-
   const plan = runMockPlan({ env: 'staging', type: 't3.micro' });
 
   // Assertions in run block
@@ -36,25 +22,64 @@ test('terraform test simulation with mock providers and assertions', () => {
 });
 
 test('negative test in terraform test: expect_failures asserts validation failures', () => {
-  // Scenario: tftest expects failure when an invalid CIDR is provided
-  const runValidationWithExpectFailures = (cidr: string, expectFailure: boolean) => {
-    const isValidCidr = /^([0-9]{1,3}\.){3}[0-9]{1,3}\/([0-9]|[1-2][0-9]|3[0-2])$/.test(cidr);
-    if (!isValidCidr) {
-      if (expectFailure) {
-        return { passed: true, expectedError: `Invalid CIDR block '${cidr}'` };
-      }
-      throw new Error(`Validation failed for '${cidr}'`);
-    }
-    if (expectFailure) {
-      throw new Error('Test failed: expected failure but configuration passed validation!');
-    }
-    return { passed: true };
-  };
-
+  // Scenario: tftest expects failure when an invalid CIDR is provided.
   // Passing an invalid CIDR with expect_failures passes the test suite:
   const result = runValidationWithExpectFailures('999.999.999.999/99', true);
   assert.equal(result.passed, true);
   assert.match(result.expectedError!, /Invalid CIDR block/);
+
+  // An invalid CIDR without expect_failures blocks the run with the validation error:
+  assert.throws(
+    () => runValidationWithExpectFailures('999.999.999.999/99', false),
+    /Validation failed for '999\.999\.999\.999\/99'/,
+  );
+
+  // An unexpected octet above 255 is rejected even when the prefix length is valid:
+  const octetOverflow = runValidationWithExpectFailures('999.10.0.0/16', true);
+  assert.equal(octetOverflow.passed, true);
+  assert.match(octetOverflow.expectedError!, /Invalid CIDR block '999\.10\.0\.0\/16'/);
+
+  // An unexpectedly valid configuration under expect_failures fails the suite:
+  assert.throws(
+    () => runValidationWithExpectFailures('10.0.0.0/16', true),
+    /expected failure but configuration passed validation/,
+  );
+});
+
+test('terraform test-run preconditions evaluate against the node merged mock attributes', () => {
+  const evaluation = evaluateTestRunBlock(
+    {
+      name: 'precondition_own_attributes',
+      command: 'plan',
+      nodes: [
+        {
+          address: 'aws_instance.web',
+          type: 'aws_instance',
+          provider: 'aws',
+          config: { tags: { Environment: 'config-default' } },
+          preconditions: [
+            {
+              condition: (state) => {
+                const attrs = state['aws_instance.web'] as { tags?: { Environment?: string } };
+                return attrs?.tags?.Environment === 'staging';
+              },
+              errorMessage: 'expected merged mock attribute Environment=staging',
+            },
+          ],
+        },
+      ],
+    },
+    {},
+    {
+      aws: {
+        synthesize: () => ({ tags: { Environment: 'staging' } }),
+      },
+    },
+  );
+  assert.equal(evaluation.assertionsPassed, true);
+  assert.deepEqual((evaluation.state['aws_instance.web'] as { tags: unknown }).tags, {
+    Environment: 'staging',
+  });
 });
 
 test('OPA / Rego policy evaluation on plan JSON', () => {

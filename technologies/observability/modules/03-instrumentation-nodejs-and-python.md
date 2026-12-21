@@ -47,31 +47,32 @@ A powerful observability pattern is log correlation: injecting the active `trace
 
 ## Algorithmic Mechanics and CLRS Pseudocode
 
-Below is the formal CLRS-style pseudocode and loop invariant proof for the telemetry processing mechanics covered in this module.
+<!-- algorithm: CORRELATE_LOG_RECORD lib=../examples/ts/lib/observability-model.ts#correlateLogRecord -->
 
 ```text
-PROCEDURE ProcessTelemetryStream(Stream S, Integer MaxCardinality)
-    Let C be an empty Hash Set
-    Let MetricsBuffer be an empty Queue
-    FOR each telemetry record r IN S DO
-        IF Length(C) >= MaxCardinality AND r.key NOT IN C THEN
-            DISCARD r -- Cardinality limit exceeded
-            CONTINUE
-        END IF
-        INSERT r.key INTO C
-        ENQUEUE(MetricsBuffer, r)
-    END FOR
-    RETURN MetricsBuffer
-END PROCEDURE
+CORRELATE_LOG_RECORD(record, context)
+ 1  fields = copy(record.fields) or empty map
+ 2  // invariant: every caller-supplied field is preserved and only non-empty context ids are injected
+ 3  if context is present then
+ 4      if context.traceId is non-empty then fields["trace_id"] = context.traceId
+ 5      if context.spanId is non-empty then fields["span_id"] = context.spanId
+ 6  end if
+ 7  return log(message=record.message, fields=fields)
 ```
+
+**Optimizations:** Copying `f` existing fields is $O(f)$ time and space and keeps the caller's record immutable; injecting only when IDs exist avoids blank correlation keys that break backend filters. In high-volume loggers, a reused field buffer trades immutability for lower allocation pressure.
 
 ### Loop Invariant and Formal Proof
 
-**Initialization**: Prior to the first iteration of the loop, the cardinality set $C$ is empty, and no telemetry records have been processed, satisfying the cardinality bound $0 \le |C| \le \text{MaxCardinality}$.
+**Initialization**: The fields map starts as a copy of caller fields, so the preservation invariant holds before any telemetry key is added.
 
-**Maintenance**: At the start of each iteration, if an incoming record contains a label key already present in $C$ or if $|C| < \text{MaxCardinality}$, the record is safely buffered and $C$ is updated. If the cardinality threshold is reached and a novel key arrives, the record is dropped, preserving the invariant $|C| \le \text{MaxCardinality}$.
+**Maintenance**: Each conditional writes only `trace_id` or `span_id` when the corresponding context value is non-empty, so caller fields are never overwritten and absent context never inserts an empty identifier.
 
-**Termination**: When the stream $S$ is fully consumed, the algorithm terminates with all retained metrics strictly bounded within the permitted cardinality ceiling.
+**Termination**: The returned record carries the original message, every original field, and exactly the correlation IDs available in the active context.
+
+**Complexity:** $O(f)$ time and space for $f$ caller fields.
+
+Canonical runnable implementation: [`examples/ts/lib/observability-model.ts`](../examples/ts/lib/observability-model.ts) (`correlateLogRecord`).
 
 ## Production Configuration and Implementation
 
@@ -126,6 +127,40 @@ For the **OpenTelemetry Certified Associate (OTCA)** exam, candidates must demon
 3. **Log Formitter Mismatch**: Injecting trace IDs into structured JSON logs using non-standard key names (`tid` instead of `trace_id`), breaking correlation rules in log ingestion backends.
 4. **Python GIL Contention on Heavy Metric Recording**: Locking or thread-blocking synchronization in custom metric recorders running across high-concurrency Python worker threads.
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: An exception path skips span completion and leaks open spans**
+
+- **Naive assumption / failure mode:** A span is assumed to end whenever its handler returns or throws, so `span.end()` is placed only on the success path.
+- **Mechanism and observable signal:** A throw unwinds past `span.end()`, leaving the span active in the tracer and its processor queue; observable signals are a growing active-span count, exporter batches dominated by unterminated spans, and traces whose spans have no recorded end time.
+- **Production practice and trade-off:** Wrap span lifecycles in `startActiveSpan` callbacks or `try/finally` so every exit ends the span and records the error status, accepting additional nesting in exchange for bounded span lifetime.
+
+**Case 2: A long-lived worker thread never inherits the request context**
+
+- **Naive assumption / failure mode:** A pooled worker thread or pre-created background coroutine is expected to see the submitting request's active span automatically.
+- **Mechanism and observable signal:** `AsyncLocalStorage` and `contextvars` bind context to the asynchronous execution chain or task that created it, not to an already-running worker loop; work submitted to such a worker starts with no active context, observable as background spans that are new roots with no `trace_id` in their correlated logs.
+- **Production practice and trade-off:** Capture the active context at submission time and run the task inside that captured context, accepting copy and lifecycle management overhead in exchange for connected background traces.
+
+**Case 3: Resource detectors stamp volatile instance identities onto metric series**
+
+- **Naive assumption / failure mode:** All resource attributes discovered by the SDK are assumed safe as stable metric identity because they identify the process.
+- **Mechanism and observable signal:** Auto-instrumentation attaches resource attributes such as pod or container instance identity to emitted metrics; every restart produces a new resource identity and therefore a new series, observable as series count rising with each deployment while traffic stays flat.
+- **Production practice and trade-off:** Keep volatile identity attributes on traces and correlated logs, and normalize or drop them from metric resource labels, trading per-instance metric slicing for bounded series churn.
+
+## Expert and Niche Boundary Cases
+
+- **Require-order race leaves libraries unpatched — Trigger:** application code imports `express` or a database driver before the OpenTelemetry SDK bootstrap runs. **Observable signal:** the framework module is cached before the instrumentation hook registers, so requests and queries emit no auto-instrumented spans while manual spans still appear. **Blast radius:** silent tracing gaps exactly on the auto-instrumented dependency path of that service. **Decision/containment rule:** load the SDK through a preload flag or as the first import and add a startup smoke check that asserts an instrumented span exists. Proof: non-executable — module-resolution order at process startup is runtime behaviour not exercised by the hermetic examples.
+- **Async context survives an `await` hop — Trigger:** an instrumented handler reads the active trace context before and after awaiting an asynchronous operation. **Observable signal:** the trace ID observed after the await equals the trace ID observed before it, so child spans remain attached to the same request. **Blast radius:** if context is lost, every post-await child span becomes an orphaned root or attaches to an unrelated request. **Decision/containment rule:** initialize the request scope before any await and use the runtime's async context primitive rather than manual argument threading. Proof: [`../examples/ts/03-instrumentation-nodejs-and-python.test.ts`](../examples/ts/03-instrumentation-nodejs-and-python.test.ts) › "03 - AsyncLocalStorage context propagation across promises" — asserts the stored trace ID is unchanged across an awaited promise boundary.
+- **Log correlation preserves business fields and skips absent IDs — Trigger:** a structured log record already contains fields such as `service` while the active context lacks a span ID or has no active span at all. **Observable signal:** the correlated record keeps `service` unchanged and adds only the non-empty correlation keys rather than writing empty or malformed identifiers. **Blast radius:** overwriting business fields or emitting empty IDs breaks existing log search schemas and downstream correlation queries. **Decision/containment rule:** inject correlation keys into a copy of the record and only when the context value is non-empty. Proof: [`../examples/ts/03-instrumentation-nodejs-and-python.test.ts`](../examples/ts/03-instrumentation-nodejs-and-python.test.ts) › "03 - Log correlation injects trace_id and span_id into structured fields" — asserts the existing `service` field is preserved while `trace_id` and `span_id` are injected from context.
+
+## Continuity
+
+- **Previous module:** [Module 02: The OpenTelemetry Model](02-opentelemetry-model-and-propagation.md) defines the API/SDK boundary and context propagation model that this module applies in Node.js and Python.
+- **Next module:** [Module 04: OpenTelemetry Collector and Grafana Alloy](04-opentelemetry-collector-and-alloy.md) receives the telemetry these instrumented applications emit and applies collection, transformation, and sampling.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at ordered route stop 3 of 13, bridging instrumented services and collector pipelines.
+- **Cross-track ownership:** [nodejs · Module 11 §5: AsyncLocalStorage and async context](../../nodejs/modules/11-diagnostics-and-performance.md#5-asynclocalstorage-and-async-context) owns Node.js async-context mechanics; this track adds the OpenTelemetry binding, context loss boundaries, and log correlation.
+- **Cross-track ownership:** [nodejs · Module 08 §4.2: Logging with pino](../../nodejs/modules/08-building-services.md#42-logging-with-pino) owns Node.js service logging patterns; this track adds trace ID and span ID injection for log-to-trace correlation.
+
 ## Interview Drill
 
 <details><summary><strong>Q1. How does Node.js `AsyncLocalStorage` enable OpenTelemetry to maintain active trace context across asynchronous Promise chains without explicit argument passing?</strong></summary>
@@ -162,6 +197,8 @@ Auto-instrumentation intercepts numerous framework calls (HTTP request headers, 
 
 | Claim in Module | Verified in Test File | Test Case Description |
 | --- | --- | --- |
-| Node.js AsyncLocalStorage context propagation | `../examples/ts/03-instrumentation-nodejs-and-python.test.ts` | `verifies AsyncLocalStorage preserves active span across asynchronous promise boundaries` |
-| Log correlation trace ID injection | `../examples/ts/03-instrumentation-nodejs-and-python.test.ts` | `tests log formatter injector attaching trace_id and span_id to log records` |
-| Manual span creation and attribute injection | `../examples/ts/03-instrumentation-nodejs-and-python.test.ts` | `tests manual tracer span creation, status setting, and attribute population` |
+| AsyncLocalStorage context propagation | `../examples/ts/03-instrumentation-nodejs-and-python.test.ts` | `"03 - AsyncLocalStorage context propagation across promises"` — asserts the active store survives an await boundary |
+| Structured log formatter injects trace ID | `../examples/ts/03-instrumentation-nodejs-and-python.test.ts` | `"03 - Log formatter correlation with trace ID"` — asserts correlateLogRecord adds trace_id and preserves the message |
+| Unended span exposes no completion time | `../examples/ts/03-instrumentation-nodejs-and-python.test.ts` | `"03 - Unended span keeps undefined endTime and zero duration"` — asserts a span without end() has undefined endTime and zero duration |
+| Manual span attributes and status | `../examples/ts/03-instrumentation-nodejs-and-python.test.ts` | `"03 - Manual span creation and attribute setting"` — asserts user.id and ERROR status with message through SpanBuilder |
+| Log correlation injects trace and span IDs | `../examples/ts/03-instrumentation-nodejs-and-python.test.ts` | `"03 - Log correlation injects trace_id and span_id into structured fields"` — asserts trace_id/span_id are merged without dropping business fields |

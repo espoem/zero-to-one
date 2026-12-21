@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 import http from 'node:http';
 import cluster from 'node:cluster';
 import { DatabaseSync } from 'node:sqlite';
-import { WorkerPool } from './09-pool.ts';
-import { Ring, createRing } from './09-ring.ts';
+import { WorkerPool } from './lib/09-pool.ts';
+import { Ring, createRing } from './lib/09-ring.ts';
 import { startNode, runNode } from './helpers/run-node.ts';
 
 const fixture = (f: string) => new URL(`./fixtures/09-workers/${f}`, import.meta.url);
@@ -211,7 +211,7 @@ describe('SPSC ring buffer over shared memory (09-ring.ts)', () => {
     const sab = createRing(8); // much smaller than the stream: forces wrap-around and full-buffer waits
     const count = 20_000;
     const w = new Worker(fixture('ring-producer.mjs'), {
-      workerData: { sab, count, ringModule: new URL('./09-ring.ts', import.meta.url).href },
+      workerData: { sab, count, ringModule: new URL('./lib/09-ring.ts', import.meta.url).href },
     });
     const ring = new Ring(sab);
     const produced = once(w, 'message');

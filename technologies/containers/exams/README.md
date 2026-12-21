@@ -1,6 +1,6 @@
 # Certification and Exam Coverage: Containers
 
-This document establishes the exam coverage matrix, delta callouts, and preparation guidelines for container technologies, aligning with Linux Foundation / CNCF standards (CKAD v1.37 / CKS v1.34) and senior infrastructure engineering interviews.
+This document establishes the exam coverage matrix, delta callouts, and preparation guidelines for container technologies, aligning with Linux Foundation / CNCF standards (CKAD v1.37 / CKS v1.34) and infrastructure engineering interviews.
 
 ## Exam Status Table
 
@@ -8,7 +8,7 @@ This document establishes the exam coverage matrix, delta callouts, and preparat
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | **CKAD** | Linux Foundation / CNCF | Kubernetes v1.37 / Container Runtime | Active | Performance-based (15-20 tasks, 2 hours) | 66% |
 | **CKS** | Linux Foundation / CNCF | Kubernetes v1.34 / Container Security | Active | Performance-based (15-20 tasks, 2 hours) | 67% |
-| **Senior Interview** | Industry Technical Loop | OCI / Linux / BuildKit / Podman | Active | Multi-round system design & live debugging | N/A |
+| **Infrastructure Interview** | Industry Technical Loop | OCI / Linux / BuildKit / Podman | Active | Multi-round system design & live debugging | N/A |
 
 ## Exam Delta Callouts
 

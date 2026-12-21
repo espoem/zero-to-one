@@ -5,7 +5,7 @@ A single Redis command is atomic. Real operations rarely fit in one command: "de
 > [!NOTE]
 > Isolation levels and the anomaly taxonomy are owned by [data-systems M05](../../../architecture/data-systems/modules/05-transactions-acid-and-isolation-levels.md). In those terms, `MULTI/EXEC` and scripts are _serial_ executions on one node (trivially serializable), but provide **no atomicity in the "all or nothing" sense** on runtime errors and no durability beyond the persistence settings ([module 09](09-persistence-rdb-aof-and-backup.md#5-durability-guarantees-and-data-loss-windows)).
 
-**Executable proofs:** [`examples/ts/05-transactions-and-scripting.test.ts`](../examples/ts/05-transactions-and-scripting.test.ts) runs a `MULTI/WATCH` model ([`src/multi.ts`](../examples/ts/src/multi.ts)) and the track's Lua files ([`examples/lua/`](../examples/lua/)) inside an embedded Lua interpreter ([`src/lua.ts`](../examples/ts/src/lua.ts)); [`examples/ts/integration/05-transactions-scripting.test.ts`](../examples/ts/integration/05-transactions-scripting.test.ts) runs the same scripts with `EVAL` on a real server.
+**Executable proofs:** [`examples/ts/05-transactions-and-scripting.test.ts`](../examples/ts/05-transactions-and-scripting.test.ts) runs a `MULTI/WATCH` model ([`lib/multi.ts`](../examples/ts/lib/multi.ts)) and the track's Lua files ([`examples/lua/`](../examples/lua/)) inside an embedded Lua interpreter ([`lib/lua.ts`](../examples/ts/lib/lua.ts)); [`examples/ts/integration/05-transactions-scripting.test.ts`](../examples/ts/integration/05-transactions-scripting.test.ts) runs the same scripts with `EVAL` on a real server.
 
 ---
 
@@ -409,6 +409,81 @@ end
 | `BUSY`, `SCRIPT KILL`, `UNKILLABLE` | — | `long scripts block everyone …` (**integration-only, dedicated server**) |
 
 The embedded interpreter is Lua 5.3 (fengari) while Redis embeds Lua 5.1; the track's scripts avoid the syntax where they differ, and every script is also executed by the real server in the integration suite.
+
+---
+
+## Key Algorithms in Code
+
+### MULTI/EXEC with WATCH validation
+
+<!-- algorithm: MULTI_EXEC lib=../examples/ts/lib/multi.ts#Connection -->
+
+```text
+MULTI_EXEC(connection)
+1   if queue is null then error 'EXEC without MULTI'
+2   q ← queue; dirty ← dirtyFlag
+3   conflict ← any watched key with current version ≠ snapshot
+4   reset queue, dirtyFlag and watched keys
+5   // invariant: when a queue-time error or WATCH conflict occurred, no queued command is executed
+6   if dirty then error EXECABORT
+7   if conflict then return nil reply
+8   replies ← empty list
+9   for each cmd in q do
+10      // invariant: runtime errors become error replies for that command and earlier writes remain committed
+11      try append DB.EXEC(cmd) to replies catch e append errorReply(e) to replies
+12  return replies
+```
+
+The invariant holds because both abort conditions are checked before the queue is drained and EXEC always clears the queue and watch set; per-command errors are captured without rolling back earlier commands. Complexity is $O(|q| + |\text{watched}|)$ plus command costs, with no rollback. Implemented in [`../examples/ts/lib/multi.ts`](../examples/ts/lib/multi.ts).
+
+**Optimizations:** queue-time arity/unknown-command validation aborts before any side effect (trade-off: clients must inspect EXECABORT replies), and WATCH gives optimistic check-and-set without holding server locks (trade-off: contention causes retries); pipelining the MULTI/EXEC block reduces RTTs (trade-off: still no server-side branching like Lua).
+
+### Lua script execution bridge
+
+<!-- algorithm: EVAL_SCRIPT lib=../examples/ts/lib/lua.ts#evalScript -->
+
+```text
+EVAL_SCRIPT(db, source, keys, args)
+1   load script into the Lua state with redis.call and redis.pcall bound to db
+2   // invariant: Redis→Lua conversions are lossy in documented ways: false is nil, true is 1, numbers truncate
+3   result ← pcall(script, keys, args)
+4   if result is a Lua error then return RESP error reply (already-executed writes are not rolled back)
+5   // invariant: Lua→Redis conversion truncates numbers to integers and stops an array at the first nil
+6   return CONVERT_TO_RESP(result)
+```
+
+The invariants hold because the bridge functions perform explicit type conversion at both boundaries and errors raise or return structured error tables without restoring the keyspace. Script execution costs $O(\text{script work})$ of main-thread time and blocks interleaving commands. Implemented in [`../examples/ts/lib/lua.ts`](../examples/ts/lib/lua.ts).
+
+**Optimizations:** `EVALSHA` caches scripts by SHA-1 for smaller requests (trade-off: failover or restart yields `NOSCRIPT` and needs reload fallback); server-side read-decide-write removes round trips and race retries (trade-off: long scripts block every client, so bound loops and avoid unbounded collection scans).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `redis.pcall` swallows an error and the script still commits partial writes**
+
+- **Naive assumption / failure mode:** The script wraps every `redis.call` in `redis.pcall`, treats the return value as data, and assumes failure aborts the script atomically.
+- **Mechanism and observable signal:** `pcall` returns an error table rather than raising, so execution continues to later writes and the script can return a normal reply despite a failed intermediate command; the signal is a partial state (for example a decremented balance without a credit) while the script reports success.
+- **Production practice and trade-off:** Validate arguments before writing, inspect `pcall` error tables and return `redis.error_reply` when any step fails, or use `redis.call` so the error aborts the script; the trade-off is more explicit error handling against the impossibility of rollback after a write.
+
+**Case 2: A `WATCH` retry loop amplifies load when hot keys expire or contend**
+
+- **Naive assumption / failure mode:** A check-and-set loop assumes `EXEC` returning nil is rare and retries immediately with no budget or back-off.
+- **Mechanism and observable signal:** Any modification between `WATCH` and `EXEC`, including expiry or eviction of the watched key, makes `EXEC` return nil and nothing runs; on a hot key, competing writers cause repeated nil replies, raising `MULTI`/`EXEC`/`GET` command rates and tail latency without making progress.
+- **Production practice and trade-off:** Bound retries with jittered back-off, or replace the loop with an atomic script or single command when contention is high; the trade-off is a blocking script on the single thread versus retry amplification and starvation.
+
+## Expert and Niche Boundary Cases
+
+- **WATCH aborts on concurrent modification and EXEC clears watches — Trigger:** Client A watches key `k`, client B modifies `k` before A issues `EXEC`, or A simply runs `EXEC` without interference. **Observable signal:** With interference `EXEC` returns nil and the queued set is skipped; without interference `EXEC` executes and always unwatches afterwards. **Blast radius:** Missing or pooled-connection watches turn optimistic merges into silently lost updates. **Decision/containment rule:** Issue `WATCH`, `MULTI`, queued commands and `EXEC` on the same checked-out connection and always retry on nil. Proof: [`../examples/ts/05-transactions-and-scripting.test.ts`](../examples/ts/05-transactions-and-scripting.test.ts) › `"WATCH: EXEC returns nil if another client modified the watched key"` — asserts a concurrent write causes `EXEC` to return null without applying the transaction.
+- **A script that raises after writing keeps the first write — Trigger:** A Lua script performs a `SET`, then encounters an error (for example invalid data) and returns an error reply. **Observable signal:** The error is returned to the client but the earlier write remains in the keyspace; there is no rollback. **Blast radius:** Retrying a "failed" script can apply writes twice unless callers treat any script error as partial state. **Decision/containment rule:** Perform all validation before the first write and make retries idempotent or use compare-and-set checks inside the script. Proof: [`../examples/ts/05-transactions-and-scripting.test.ts`](../examples/ts/05-transactions-and-scripting.test.ts) › `"negative: a script that writes and then fails keeps its first write (no rollback)"` — asserts the earlier key write survives the error reply.
+- **Nested MULTI and WATCH inside MULTI are connection errors — Trigger:** A client enters `MULTI` then sends another `MULTI` or a `WATCH` before `EXEC`. **Observable signal:** Both commands raise `CommandError` rather than queueing, preserving transaction state semantics. **Blast radius:** Client wrappers that retry connection commands inside a transaction can leave the connection in an unexpected transaction or dirty state. **Decision/containment rule:** Keep transaction state in the client connection wrapper and never pipeline `WATCH`/`MULTI` on pooled connections. Proof: [`../examples/ts/05-transactions-and-scripting.test.ts`](../examples/ts/05-transactions-and-scripting.test.ts) › `"negative: nested MULTI and WATCH inside MULTI are errors"` — asserts both illegal commands throw while a transaction is open.
+
+## Continuity
+
+- **Previous module:** [Module 04: Caching Patterns](04-caching-patterns.md)
+- **Next module:** [Module 06: Pub/Sub, Streams and List Queues](06-messaging-pubsub-streams-and-queues.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 5 (MULTI/EXEC isolation, WATCH, Lua scripts, Functions, blocking risk).
+- **Cross-track ownership:** [data-systems · Module 05 §4: Concurrency Control Mechanisms](../../../architecture/data-systems/modules/05-transactions-acid-and-isolation-levels.md#4-concurrency-control-mechanisms) owns isolation and concurrency-control theory; this track adds Redis `MULTI`/`EXEC` without rollback, `WATCH` optimistic concurrency and Lua/Functions execution.
 
 ---
 

@@ -545,6 +545,64 @@ Everything that depends on the _global_ behaviour of Cosmos DB — the consisten
 
 ---
 
+## Algorithmic Core: Hierarchical Partition Query Routing
+
+<!-- algorithm: ROUTE-HPK-QUERY lib=../examples/lib/azure-models.ts#HierarchicalPartitionCollection -->
+
+```text
+ROUTE-HPK-QUERY(keyPaths, filter, totalPhysicalPartitions)
+1  prefixLength = count of leading keyPaths present in filter
+2  if prefixLength == 0 then return FAN-OUT over totalPhysicalPartitions
+3  matchedLogical = 0; physicalHits = empty set
+4  for each logical partition key in collection
+5      // invariant: matchedLogical counts only keys whose leading prefixLength components equal the filter prefix, and physicalHits deduplicates leading-level hash targets
+6      if key leading components == filter prefix then
+7          matchedLogical = matchedLogical + 1
+8          physicalHits.add(hash(keyPaths[0] value) mod totalPhysicalPartitions)
+9  if prefixLength == keyPaths.length then return SINGLE-PARTITION (1 physical)
+10 return PREFIX-TARGETED (physicalHits.size physical, matchedLogical logical)
+```
+
+Implementation: `HierarchicalPartitionCollection.routeQuery` in [`../examples/lib/azure-models.ts`](../examples/lib/azure-models.ts).
+
+**Optimizations:** Stopping at the first missing leading key avoids scanning the full filter, while deduplicating physical hits prevents counting co-located logical partitions twice; the trade-off is O(P) per query where P is logical partition count, reducible with a prefix index at extra metadata cost. **Complexity:** O(P·K) time and O(P) auxiliary space for P logical partitions and K key-path levels (K ≤ 3).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Serverless SQL auto-pause breaks the first connection after idle**
+
+- **Naive assumption / failure mode:** A paused serverless database resumes transparently on the first request.
+- **Mechanism and observable signal:** The first connection after the auto-pause delay must resume compute and therefore fails or times out; a connection pool handing out a half-open socket amplifies the failure, visible as periodic first-request connection errors after quiet periods, separate from query errors.
+- **Production practice and trade-off:** Retry the first connection with a fresh connection and bounded backoff, monitor resume events, and set the pause delay above quiet periods or choose provisioned compute for user-facing latency; this adds connection retry logic or compute cost.
+
+**Case 2: PostgreSQL Flexible Server Entra token expires inside a PgBouncer pool**
+
+- **Naive assumption / failure mode:** Embedding an Entra ID access token in the connection string works like a static password.
+- **Mechanism and observable signal:** The token expires after one hour, and pooled connections keep presenting an expired credential; authentication failures appear on arbitrary reused connections roughly hourly and correlate with pool churn rather than a code deploy.
+- **Production practice and trade-off:** Use managed identity authentication that the driver refreshes, or refresh tokens before expiry and choose session pooling when session state is required; this changes connection configuration in exchange for removing periodic auth outages.
+
+**Case 3: A physical partition split makes a range-scan throttle worse**
+
+- **Naive assumption / failure mode:** A split adds capacity, so the recently throttled "latest hour" query will get faster.
+- **Mechanism and observable signal:** Provisioned RU is divided across physical partitions, and the split divides a key range; the range scan still targets the same end of the key space now on one partition with a smaller share, so `429` responses increase while aggregate utilisation falls.
+- **Production practice and trade-off:** Redesign the partition key or hierarchical prefix to spread writes and convert hot access to point reads; this requires data migration or container re-creation but removes the concentration.
+
+## Expert and Niche Boundary Cases
+
+- **20 GB logical partition ceiling fails hard with 403/1014 — Trigger:** Writes push a single logical partition past 20 GB. **Observable signal:** The overflowing write returns status 403, substatus 1014, code `PartitionKeyRangeIsFull`, while `bytesUsed` remains at the last accepted size. **Blast radius:** Every further write for that partition key fails; physical splits do not raise the logical ceiling. **Decision/containment rule:** Use hierarchical partition keys or a higher-cardinality key so no logical partition exceeds 20 GB, and test the boundary during schema design. Proof: [`../examples/07-cosmos-partitioning-and-consistency.test.ts`](../examples/07-cosmos-partitioning-and-consistency.test.ts) › `"Negative: writes past 20 GB in one logical partition fail with 403/1014"` — asserts the write at 19 GB succeeds and the overflow returns 403/1014 without changing usage.
+- **Hot partition caps at 10,000 RU/s and emits 429 — Trigger:** A 50,000 RU/s container spans five physical partitions and one partition key consumes 1,000 RU repeatedly in one window. **Observable signal:** The eleventh request returns `429` with a positive `retryAfterMs`; even a single partition provisioned at 20,000 RU/s reports a 10,000 RU/s cap and throttles the next request. **Blast radius:** One hot key is throttled while the aggregate account appears at low utilisation. **Decision/containment rule:** Spread writes with a higher-cardinality key, honour `x-ms-retry-after-ms`, and keep writes idempotent. Proof: [`../examples/07-cosmos-partitioning-and-consistency.test.ts`](../examples/07-cosmos-partitioning-and-consistency.test.ts) › `"Negative: hot partition capped at its share emits 429 with x-ms-retry-after-ms"` — asserts the 10,000 RU per-partition cap, the eleventh request's 429, and the retry header.
+- **Session token loss breaks read-your-writes — Trigger:** A session write returns LSN token 2 while a replica lags by one, then reads occur without and with the token. **Observable signal:** Without the token the read returns stale `v1`; with token 2 it returns `v2` at LSN 2. **Blast radius:** Stateless services behind a load balancer silently lose read-your-writes after a write on another instance. **Decision/containment rule:** Propagate the opaque session token across the call chain, or use Strong/Bounded Staleness where the access pattern requires it. Proof: [`../examples/07-cosmos-partitioning-and-consistency.test.ts`](../examples/07-cosmos-partitioning-and-consistency.test.ts) › `"Negative: Session reads without the token break read-your-writes; with it they hold"` — asserts the tokenless read is stale and the token-carrying read returns the write.
+- **Bounded staleness rejects reads past its bound — Trigger:** Replica lag exceeds `maxStalenessVersions`. **Observable signal:** A read at lag 5 with bound 5 succeeds, while bound 4 throws `BoundedStaleness violated`. **Blast radius:** Exceeding the bound surfaces as a read error (and throttles writes near the lag limit), not as silent staleness. **Decision/containment rule:** Choose K/T against measured lag, handle the error, and avoid Bounded Staleness in multi-region write accounts where local reads should be the default. Proof: [`../examples/07-cosmos-partitioning-and-consistency.test.ts`](../examples/07-cosmos-partitioning-and-consistency.test.ts) › `"Bounded staleness: replica lag never exceeds K versions"` — asserts the bound is enforced and the tighter bound throws.
+
+## Continuity
+
+- **Previous module:** [Module 07: Azure Storage — Blob, Files, Durability, and Access Control](07-storage-blob-files-and-data-protection.md) — durable object storage that feeds data-platform pipelines and AI Search indexers.
+- **Next module:** [Module 09: Security, Key Vault, Monitoring, and Business Continuity](09-security-monitoring-and-bcdr.md) — the secrets, telemetry, backup, and DR controls that wrap these data services.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 8 of 10; data-platform shelf for SQL tiers, Cosmos DB partitioning, caching, and AI retrieval.
+- **Cross-track ownership:** [data-systems · Module 03 §4: Vector Search and Approximate Nearest Neighbors (ANN)](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#4-vector-search-and-approximate-nearest-neighbors-ann) owns ANN and BM25 theory; this track adds DiskANN in Cosmos DB and hybrid BM25/vector/RRF/semantic ranking in Azure AI Search.
+- **Cross-track ownership:** [distributed-systems · Module 04 §2: The Consistency Hierarchy](../../../architecture/distributed-systems/modules/04-consistency-models-and-linearizability.md#2-the-consistency-hierarchy) owns consistency-model theory; this track adds Cosmos DB's five consistency levels, session tokens, conflict resolution, and change feed.
+- **Cross-track ownership:** [cloud-foundations · Module 08 §4: NoSQL Key Design and the Hot Partition Trap](../../../architecture/cloud-foundations/modules/08-managed-databases.md#4-nosql-key-design-and-the-hot-partition-trap) owns hot-partition theory; this track adds Cosmos DB's 20 GB/10,000 RU ceilings, hierarchical partition keys, and RU metering.
+
 ## Interview Drill
 
 <details><summary>Model Answer</summary>

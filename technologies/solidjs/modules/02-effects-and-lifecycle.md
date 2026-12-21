@@ -365,6 +365,42 @@ Migration consequence: code that used `onMount` to read a resource's value that 
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `defer: true` on a resource-owning effect**
+
+- **Naive assumption / failure mode:** A team adds `defer: true` to every effect for consistency, including one that opens a WebSocket room in its apply half, and expects the room to be joined as soon as the component mounts.
+- **Mechanism and observable signal:** `defer: true` skips the initial apply entirely, so the compute half runs at creation but the apply half only runs on the first dependency change; the room connection log stays empty until the room signal changes, while effects without `defer` connect immediately.
+- **Production practice and trade-off:** Reserve `defer: true` for side effects that must not run on mount (focus, toasts, replay guards) and use a plain split effect or `onSettled` for resource setup; deferring saves an unwanted initial side effect but makes first ownership implicit and easy to miss.
+
+**Case 2: A `createReaction` that is never re-armed**
+
+- **Naive assumption / failure mode:** A custom primitive wraps `createReaction` and assumes the callback keeps firing on every change of the tracked source, as a plain effect would.
+- **Mechanism and observable signal:** A reaction fires once per arm and then becomes inert until `track(fn)` is called again; after the first change the listener log contains one entry and subsequent writes produce none, with no error or diagnostic.
+- **Production practice and trade-off:** Re-arm inside the callback when continuous observation is intended, or use `createEffect` for repeatable reactions; explicit re-arming gives control over what is tracked next, at the cost of one extra arm per notification and the risk of forgetting it.
+
+**Case 3: Compute-phase error without an error arm leaves the last apply in place**
+
+- **Naive assumption / failure mode:** A team treats the lack of an error boundary as acceptable because the app does not crash, assuming a failing effect leaves no visible state.
+- **Mechanism and observable signal:** Without an `error` arm a compute-phase throw is logged and that run is skipped, so the previously applied side effect stays active and no new apply runs; the DOM or subscription retains the last successful value while the console shows the error.
+- **Production practice and trade-off:** Supply an `error` arm or place an `<Errored>` boundary above the effect when failure must be visible or recoverable; handling errors adds UI and retry surface, while the default skip-and-log keeps unrelated UI alive but can silently serve stale output.
+
+## Expert and Niche Boundary Cases
+
+- **Render queue before user queue regardless of creation order — Trigger:** A user effect is created before a render effect that both depend on the same source, then the source changes in one commit. **Observable signal:** The apply order log is `render 1` then `user 1`, even though the user effect was created first. **Blast radius:** User-side instrumentation that reads the DOM inside `createEffect` can rely on DOM bindings having applied, but code assuming creation order across effect kinds observes the opposite order. **Decision/containment rule:** Treat render effects as renderer plumbing that always applies first, and keep user effects free of assumptions about relative creation order. Proof: [`../examples/typescript/02-effects-and-lifecycle.test.tsx`](../examples/typescript/02-effects-and-lifecycle.test.tsx) › `"in one flush every render-effect apply runs before any user-effect apply, regardless of creation order"` — asserts the log equals `render 1` followed by `user 1`.
+- **Primitive creation inside an apply half — Trigger:** An effect's apply callback calls `createMemo` during its first run. **Observable signal:** The apply throws `PRIMITIVE_IN_EFFECT_CALLBACK`; the effect still runs in an unowned scope, so nothing created there could ever be disposed by the component. **Blast radius:** Directives, charts and third-party adapters that create Solid primitives lazily from an effect or ref callback leak computations or fail under dev guards. **Decision/containment rule:** Create every primitive in the component body under an owner, and let apply callbacks only read handles and write to external systems. Proof: [`../examples/typescript/02-effects-and-lifecycle.test.tsx`](../examples/typescript/02-effects-and-lifecycle.test.tsx) › `"creating a primitive inside an apply half throws PRIMITIVE_IN_EFFECT_CALLBACK (apply is unowned)"` — asserts the thrown error matches `PRIMITIVE_IN_EFFECT_CALLBACK`.
+- **Apply deferred behind a pending async source — Trigger:** An effect's compute half reads a memo backed by a promise that has not resolved yet. **Observable signal:** The apply log stays empty after creation and `flush()`, then records `apply 7` only after the deferred resolves and settles. **Blast radius:** Any effect that mirrors a resource into an external system must not act on a placeholder or half-loaded value; skipping the apply avoids writing partial data but delays external synchronisation until settle. **Decision/containment rule:** Keep async reads in compute and rely on the deferred apply, or provide an explicit `loadingValue` when a provisional value is intentional. Proof: [`../examples/typescript/02-effects-and-lifecycle.test.tsx`](../examples/typescript/02-effects-and-lifecycle.test.tsx) › `"an effect whose compute reads a pending async value defers its apply until the value lands"` — asserts the log is empty before resolution and equals `apply 7` afterwards.
+
+## Continuity
+
+- **Previous module:** [Module 01: Reactive Core: Signals, Memos, Batching and Ownership](01-reactive-core.md) defines the graph, commit point and ownership tree these effects run on.
+- **Next module:** [Module 03: Components, Props and DOM Templating](03-components-props-and-dom.md) shows how compiled JSX lowers to render effects and bindings.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — stop 2 of 10, building on the reactive core.
+- **Cross-track ownership:** [languages/javascript · Module 06 §4: The HTML event loop processing model](../../../languages/javascript/modules/06-agents-realms-job-queue.md#4-the-html-event-loop-processing-model) owns microtask checkpoints; this track adds the render-effect and user-effect queues that drain inside a flush.
+- **Cross-track ownership:** [languages/javascript · Module 07 §4: Cancellation: AbortController and AbortSignal](../../../languages/javascript/modules/07-async-in-depth.md#4-cancellation-abortcontroller-and-abortsignal) owns cancellation primitives; this track wires cleanup callbacks into owner lifetimes and async computations.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Why does Solid 2.0 split effects into compute and apply halves?</summary>
@@ -415,14 +451,4 @@ It tracks inside the same callback that performs side effects, so it cannot know
 <details><summary>10. Why can't an effect's apply half create a memo?</summary>
 
 The apply half runs unowned (it is imperative code, like an event handler). A primitive created there would have no owner to dispose it, so rc.19 throws `PRIMITIVE_IN_EFFECT_CALLBACK`. Create primitives in the component body and only use them in apply.
-</details>
-
-<details><summary>11. In one flush, in what order do render effects and user effects apply, and why?</summary>
-
-All render-effect applies (DOM bindings) run, then all user-effect applies, regardless of creation order. User code should observe a DOM that already reflects the committed state.
-</details>
-
-<details><summary>12. How would you assert in a unit test that a component does not read props at the top level?</summary>
-
-Render it in the dev build and capture diagnostics with `OBSERVE.diagnostics.capture()`: a top-level read emits `STRICT_READ_UNTRACKED`. The suite does exactly this; `@solidjs/diagnostics` offers matchers for the same channel.
 </details>

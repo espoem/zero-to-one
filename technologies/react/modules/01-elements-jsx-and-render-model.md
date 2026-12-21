@@ -46,7 +46,7 @@ The rest of the track zooms into each box: render/reconcile (Modules 02–03), c
 
 ### 2.1 What JSX is
 
-JSX is not part of ECMAScript. It is a syntax extension, specified informally by the [JSX draft spec](https://facebook.github.io/jsx/), that a compiler (TypeScript, Babel, SWC, oxc, esbuild) lowers to ordinary function calls _before_ the code runs. The browser never sees JSX.
+JSX is not part of ECMAScript. It is a syntax extension, specified informally by the [JSX draft spec](https://github.com/react/jsx), that a compiler (TypeScript, Babel, SWC, oxc, esbuild) lowers to ordinary function calls _before_ the code runs. The browser never sees JSX.
 
 There are two lowering strategies:
 
@@ -374,6 +374,39 @@ This is why the element/component model is identical across platforms, and why h
 Run: `npm test -- examples/01-elements`.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Obfuscated `javascript:` URL passes an application allowlist but React blocks it at render**
+
+- **Naive assumption / failure mode:** A link allowlist checks `href.startsWith("javascript:")`, so a CMS value such as `"java\tscript:alert(1)"` or a leading-control-character variant is believed safe or expected to navigate.
+- **Mechanism and observable signal:** The sanitizer mirrors the WHATWG URL parser, which strips leading C0 controls and spaces and removes tabs and newlines before parsing the scheme, so the rendered `<a>` contains the throwing stub (`React has blocked a javascript: URL`) instead of a usable link.
+- **Production practice and trade-off:** Parse and allow-list schemes with `new URL` at the data boundary and treat React's sanitizer as a backstop; the trade-off is that `data:` and custom schemes remain the application's policy decision, since React deliberately does not block them.
+
+**Case 2: `Children.toArray` path-prefixed keys remount an element moved between nested arrays**
+
+- **Naive assumption / failure mode:** An element keeps its explicit `key="a"` when a component flattens or moves it from a top-level array into a nested array, so its state and DOM node are expected to survive.
+- **Mechanism and observable signal:** `Children.toArray` rewrites child keys as path-qualified strings (`".$a"` at the top level, `".1:$b"` inside array index 1), so changing the array position changes the effective key even though the original key prop is unchanged; the observable signal is a replaced DOM node plus cleanup/setup of its effects and lost focus or input state.
+- **Production practice and trade-off:** Keep the element at a stable sibling position or derive final rows before rendering instead of reparenting elements returned by `Children.toArray`; the trade-off is that path prefixes prevent key collisions between nested arrays at the cost of cross-array identity stability.
+
+**Case 3: `ref` becomes a normal prop and a `{...props}` wrapper spreads it onto a DOM node**
+
+- **Naive assumption / failure mode:** A wrapper such as `function Card(props) { return <div {...props} />; }` is assumed to filter `ref` out as React 18 did, or expects `forwardRef` to be required for the child input.
+- **Mechanism and observable signal:** React 19 passes `ref` inside props for function components, so spreading `{...props}` attaches the caller's ref to the wrapper's outer `<div>` rather than the intended `<input>`; observable signals are `ref.current.tagName === "DIV"` and focus or measurement calls hitting the wrong element.
+- **Production practice and trade-off:** Destructure `ref` and forward it explicitly to the intended element (or stop spreading unknown props onto host nodes); the trade-off is slightly more wrapper code against changed ref-target semantics during migration.
+
+## Expert and Niche Boundary Cases
+
+- **Production `jsx()` aliases props to the caller's config object — Trigger:** a production build creates an element without a key and the caller later mutates the config object it passed. **Observable signal:** in a production child process `element.props === config` is true and `Object.isFrozen(element)` is false, so mutations after creation leak into the element; development would freeze the object instead. **Blast radius:** reference-equality bailouts (`memo`, `useMemo`, compiler caches) silently keep stale output because the props reference never changes. **Decision/containment rule:** never mutate config or props objects after element creation, freeze untrusted data at boundaries, and do not rely on development freezing as a production guarantee. Proof: [`../examples/01-elements/elements.test.tsx`](../examples/01-elements/elements.test.tsx) › `"production jsx() reuses the config object as props when it has no key (zero-copy)"` — asserts the production build returns the same config object as props without freezing and copies when a key is present.
+- **`element.ref` reads warn while `props.ref` carries the ref — Trigger:** a library, test helper, or inspector keeps reading `element.ref` after upgrading to React 19. **Observable signal:** accessing `element.ref` logs `Accessing element.ref was removed in React 19`, while `element.props.ref` returns the supplied ref object. **Blast radius:** ref-forwarding wrappers and devtools that read the legacy field silently lose refs or trigger warning noise in every render path. **Decision/containment rule:** read `element.props.ref` and reserve `forwardRef` only for compatibility with older consumers. Proof: [`../examples/01-elements/elements.test.tsx`](../examples/01-elements/elements.test.tsx) › `"ref is readable from props and element.ref access is deprecated"` — asserts `el.props.ref` is the supplied ref and reading `el.ref` emits the removal warning.
+- **Calling a component as a plain function consumes the caller's hook slots — Trigger:** code invokes `Counter()` directly inside another component or helper instead of rendering `<Counter />`. **Observable signal:** hooks called by the inner function execute against the caller's hook list (or throw an invalid-hook-call error when invoked outside a render). **Blast radius:** the caller's hook order is corrupted or state is attached to the wrong component, producing hook-count crashes that look unrelated to the helper call. **Decision/containment rule:** never call components as functions; create an element and let React reconcile it at a real position. Proof: [`../examples/01-elements/elements.test.tsx`](../examples/01-elements/elements.test.tsx) › `"calling a component as a function is not rendering it (hooks belong to the caller)"` — asserts hooks run in the caller's context rather than creating an independent component instance.
+
+## Continuity
+
+- **Next module:** [Module 02: The Fiber Reconciler & the Commit Phase](02-fiber-reconciler-and-commit.md) turns positional identity into fibers, double buffering, reconciliation and commit.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 01 of 12, the entry point for the render model.
+- **Cross-track ownership:** [languages/typescript · Module 12 §2: React: components and props](../../../languages/typescript/modules/12-typing-ui-frameworks.md#2-react-components-and-props) owns static JSX and component typing; this track adds the runtime element record, brand check and JSX lowering.
+- **Cross-track ownership:** [architecture/security-identity · Module 11 §1: OWASP Top 10:2025 Taxonomy & Threat Landscape](../../../architecture/security-identity/modules/11-web-and-api-vulnerability-classes.md#1-owasp-top-102025-taxonomy--threat-landscape) owns injection and XSS taxonomy; this track adds React's element brand, escaped text children and `javascript:` URL sanitisation delta.
 
 ## Interview Drill
 

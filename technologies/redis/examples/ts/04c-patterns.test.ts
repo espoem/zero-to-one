@@ -1,7 +1,7 @@
 // Module 04 (hermetic): circuit breaker, write-behind, namespace versioning.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CircuitBreaker, NamespacedCache, WriteBehind } from './src/cachepatterns.ts';
+import { CircuitBreaker, NamespacedCache, WriteBehind } from './lib/cachepatterns.ts';
 
 test('breaker: opens after N consecutive failures, a success in between resets the count', () => {
   let t = 0;
@@ -94,7 +94,7 @@ test('negative: a generation counter that starts absent must be initialised to t
   assert.notEqual(version(), before);
 });
 
-import { groupBySlot } from './src/cachepatterns.ts';
+import { groupBySlot } from './lib/cachepatterns.ts';
 
 test('cluster caches: untagged keys scatter over many slots, a hash tag keeps them in one group', () => {
   const scattered = Array.from({ length: 100 }, (_, i) => `product:${i}`);
@@ -111,7 +111,7 @@ test('hash-tagged cache keys concentrate load: the price of a single-slot MGET i
   assert.equal(slots.size, 1); // all 1000 keys, one slot, one node
 });
 
-import { CacheAside, FakeKV } from './src/cache.ts';
+import { CacheAside, FakeKV } from './lib/cache.ts';
 
 test('a loader error is not cached: the next caller retries, and the failed single-flight entry is cleared', async () => {
   const kv = new FakeKV();

@@ -49,31 +49,33 @@ Writing complex PromQL alerting rules without verification frequently leads to p
 
 ## Algorithmic Mechanics and CLRS Pseudocode
 
-Below is the formal CLRS-style pseudocode and loop invariant proof for the telemetry processing mechanics covered in this module.
+<!-- algorithm: ROUTE_ALERT lib=../examples/ts/lib/observability-model.ts#AlertmanagerRouter -->
 
 ```text
-PROCEDURE ProcessTelemetryStream(Stream S, Integer MaxCardinality)
-    Let C be an empty Hash Set
-    Let MetricsBuffer be an empty Queue
-    FOR each telemetry record r IN S DO
-        IF Length(C) >= MaxCardinality AND r.key NOT IN C THEN
-            DISCARD r -- Cardinality limit exceeded
-            CONTINUE
-        END IF
-        INSERT r.key INTO C
-        ENQUEUE(MetricsBuffer, r)
-    END FOR
-    RETURN MetricsBuffer
-END PROCEDURE
+ROUTE_ALERT(alert, receivers)
+ 1  // invariant: every alert is mapped to exactly one receiver before notification dispatch
+ 2  if alert.labels["team"] == "payment" then
+ 3      return "pager-payment-team"
+ 4  end if
+ 5  if length(receivers) > 0 then
+ 6      return receivers[0]
+ 7  end if
+ 8  return "default-receiver"
 ```
+
+**Optimizations:** The rule check is $O(1)$ in the number of labels and receivers; a production routing tree evaluates ordered child matchers and stops at the first match, trading route depth for specificity. Indexing routes by high-selectivity matchers avoids evaluating broad branches first.
 
 ### Loop Invariant and Formal Proof
 
-**Initialization**: Prior to the first iteration of the loop, the cardinality set $C$ is empty, and no telemetry records have been processed, satisfying the cardinality bound $0 \le |C| \le \text{MaxCardinality}$.
+**Initialization**: Before any matcher runs, no receiver has been selected and every alert still requires exactly one destination.
 
-**Maintenance**: At the start of each iteration, if an incoming record contains a label key already present in $C$ or if $|C| < \text{MaxCardinality}$, the record is safely buffered and $C$ is updated. If the cardinality threshold is reached and a novel key arrives, the record is dropped, preserving the invariant $|C| \le \text{MaxCardinality}$.
+**Maintenance**: The payment-team branch returns the dedicated pager receiver immediately or falls through to the receiver list; the fallback preserves a single destination for every alert that matches no specialized branch.
 
-**Termination**: When the stream $S$ is fully consumed, the algorithm terminates with all retained metrics strictly bounded within the permitted cardinality ceiling.
+**Termination**: Every call returns one receiver name, and the payment branch takes precedence over the generic receiver list.
+
+**Complexity:** $O(1)$ time and space for the fixed rule set; a general routing tree costs $O(d)$ for depth $d$ of matched routes.
+
+Canonical runnable implementation: [`examples/ts/lib/observability-model.ts`](../examples/ts/lib/observability-model.ts) (`AlertmanagerRouter.route`).
 
 ## Production Configuration and Implementation
 
@@ -128,6 +130,40 @@ For the **Prometheus Certified Associate (PCA)** exam, Alertmanager routing and 
 3. **Alertmanager Routing Tree Fallthrough**: Placing a broad catch-all route at the top of an Alertmanager routing tree, causing all specific team routes below it to be ignored.
 4. **Gossip Cluster Split-Brain Partition**: Misconfiguring Alertmanager mesh peer addresses behind a restrictive firewall, preventing gossip sync and causing duplicate notifications.
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: The Watchdog heartbeat shares the route it is meant to guard**
+
+- **Naive assumption / failure mode:** The always-firing Watchdog alert can be routed and silenced like any other alert because it never needs suppression.
+- **Mechanism and observable signal:** If Watchdog passes through the same route, silence, or inhibition path as production alerts, a silence or route mistake suppresses it too, and when Alertmanager stops delivering entirely nothing distinguishes the stopped heartbeat from a quiet week; the observable signal is a gap in periodic Watchdog deliveries at an external receiver.
+- **Production practice and trade-off:** Route Watchdog directly to an external receiver with no inhibition or silence matchers and alert on absence of the periodic heartbeat, accepting an extra notification channel in exchange for detecting a dead delivery path.
+
+**Case 2: Inhibition misses suppression because one alert lacks the matching label**
+
+- **Naive assumption / failure mode:** A node-down inhibition rule is assumed to suppress all child container alerts automatically once the parent fires.
+- **Mechanism and observable signal:** Inhibition equal-label matching requires the configured label to exist and match on both source and target alerts; if relabeling drops `instance` from container alerts, the target never matches the source and suppression does not apply; the observable signal is both root-cause and child notifications arriving together during one node outage.
+- **Production practice and trade-off:** Enforce required labels in rule templates and validate inhibition fixtures in review, accepting extra label discipline in exchange for working suppression during cascading failures.
+
+**Case 3: A flapping condition resets the `for` timer before it can fire**
+
+- **Naive assumption / failure mode:** A five-minute `for` clause is assumed to fire whenever a service is failing intermittently over more than five minutes.
+- **Mechanism and observable signal:** A pending alert timer resets if the expression stops returning that alert series for even one evaluation, so a condition that disappears for a scrape interval every few minutes oscillates between pending and inactive and never fires; the observable signal is repeated pending-to-inactive transitions on the rule while error logs continue.
+- **Production practice and trade-off:** Alert on a windowed rate or ratio that stays non-zero across brief misses instead of relying on `for` alone, accepting a slower and smoother signal over a flapping instant condition.
+
+## Expert and Niche Boundary Cases
+
+- **Payment-team branch takes precedence over the receiver list — Trigger:** an alert carries `team="payment"` while the routing call is given a generic receiver list such as `["default"]`. **Observable signal:** the router returns `pager-payment-team` rather than the first receiver in the list, because the specialized branch is evaluated first. **Blast radius:** an unintended reorder makes payment incidents fall through to a default receiver that may not page the owning team. **Decision/containment rule:** keep specialized matchers ahead of generic fallbacks and cover the precedence with a routing fixture. Proof: [`../examples/ts/07-alerting-architecture-and-alertmanager.test.ts`](../examples/ts/07-alerting-architecture-and-alertmanager.test.ts) › "07 - Alertmanager routing tree and receiver matching" — asserts a payment-team alert routes to `pager-payment-team` even when only a default receiver is supplied.
+- **Alert fires exactly at the `for` boundary — Trigger:** the condition has been active for exactly the configured `for` duration, such as 300 seconds against a 300-second clause. **Observable signal:** the alert transitions from pending to firing at equality, not one evaluation interval later. **Blast radius:** evaluation cadence means real page latency is the `for` duration plus up to one evaluation interval; alert docs that promise exact seconds mislead on-call expectations. **Decision/containment rule:** treat `for` as a lower bound on delay and account for evaluation interval when budgeting detection time. Proof: [`../examples/ts/07-alerting-architecture-and-alertmanager.test.ts`](../examples/ts/07-alerting-architecture-and-alertmanager.test.ts) › "07 - PENDING to FIRING transition with for duration" — asserts a condition evaluated at 300 seconds transitions to firing when the `for` clause is 300; this is a scalar model, not real Prometheus rule evaluation cadence.
+- **Grouping collapse merges unrelated incidents — Trigger:** notifications are grouped only by `alertname` while the same alert name fires for several clusters or teams. **Observable signal:** one consolidated notification lists every instance across teams, and a silence or acknowledgment on the group affects all of them. **Blast radius:** one team's acknowledgment can mask another team's unresolved incident and ownership becomes ambiguous. **Decision/containment rule:** include discriminating labels such as cluster and team in `group_by` and verify grouping with representative alert payloads. Proof: non-executable — Alertmanager notification aggregation is server-side behaviour not exercised by the hermetic routing example.
+
+## Continuity
+
+- **Previous module:** [Module 06: PromQL Mastery and Recording Rules](06-promql-mastery-and-recording-rules.md) evaluates the PromQL conditions that this alerting architecture turns into routed notifications.
+- **Next module:** [Module 08: Service Level Objectives and Error Budgets](08-slos-error-budgets-and-burn-rates.md) supplies the burn-rate alerting mathematics that these rules and routes deliver.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at ordered route stop 7 of 13 between query evaluation and SLO burn-rate alerting.
+- **Cross-track ownership:** [distributed-systems · Module 10 §3: Delivery Semantics and Exactly-Once Processing](../../../architecture/distributed-systems/modules/10-messaging-logs-and-delivery-semantics.md#3-delivery-semantics-and-exactly-once-processing) owns delivery-semantics and deduplication theory; this track adds Alertmanager gossip HA, notification deduplication, grouping, and inhibition mechanics.
+- **Cross-track ownership:** [system-design · Module 11 §4.5: AlertManager Architecture: Deduplication, Grouping, and Kafka Routing](../../../architecture/system-design/modules/11-reliability-slos-observability-and-dr.md#45-alertmanager-architecture-deduplication-grouping-and-kafka-routing) owns the architectural composition of alert deduplication and routing; this track adds Alertmanager routing trees, timing controls, and `promtool` unit testing.
+
 ## Interview Drill
 
 <details><summary><strong>Q1. Explain the architectural separation between Prometheus rule evaluation and Alertmanager. Why is this decoupling critical?</strong></summary>
@@ -164,6 +200,9 @@ Without a `for` duration clause, an alerting rule transitions immediately from n
 
 | Claim in Module | Verified in Test File | Test Case Description |
 | --- | --- | --- |
-| Alerting rule PENDING to FIRING state transition | `../examples/ts/07-alerting-architecture-and-alertmanager.test.ts` | `simulates rule evaluation, pending state, and firing transition after 'for' duration` |
-| Alertmanager routing tree grouping and inhibition | `../examples/ts/07-alerting-architecture-and-alertmanager.test.ts` | `tests alert grouping keys, routing tree matchers, and inhibition suppression rules` |
-| promtool unit test verification logic | `../examples/ts/07-alerting-architecture-and-alertmanager.test.ts` | `validates promtool test suite assertions on synthetic input series and expected alerts` |
+| Routing precedence for payment team | `../examples/ts/07-alerting-architecture-and-alertmanager.test.ts` | `"07 - Alertmanager routing tree and receiver matching"` — asserts payment routes to pager-payment-team while search falls back to the first receiver |
+| PENDING to FIRING at the for boundary | `../examples/ts/07-alerting-architecture-and-alertmanager.test.ts` | `"07 - PENDING to FIRING transition with for duration"` — asserts 0 and 299 s remain PENDING, 300 s becomes FIRING and inactive resets |
+| Inhibition validation and suppression | `../examples/ts/07-alerting-architecture-and-alertmanager.test.ts` | `"07 - Alertmanager inhibition rule self-inhibition check (Gotcha #11)"` — asserts identical source/target matchers throw while matching instances inhibit and mismatched instances do not |
+| Dead-man Watchdog silence detection | `../examples/ts/07-alerting-architecture-and-alertmanager.test.ts` | `"07 - Dead-man s-switch Watchdog alert simulation (Gotcha #16)"` — asserts null or stale heartbeat triggers while a fresh heartbeat does not |
+
+`promtool test rules` execution requires the Prometheus binary and is not run by the hermetic suite; the suite models routing, `for` transitions, inhibition and Watchdog silence.

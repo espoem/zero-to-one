@@ -32,6 +32,27 @@ $$\langle \mathbf{q}_m, \mathbf{k}_n \rangle = \langle W_q \mathbf{x}_m,\; R^{d}
 
 In practice, RoPE evaluates cleanly as complex elementwise multiplication $(W_q\mathbf{x}_m) e^{im\theta}$ without materializing dense $d\times d$ matrices. (Proven numerically in [`examples/ts/02-nn-and-quantization.test.ts`](../examples/ts/02-nn-and-quantization.test.ts).)
 
+<!-- algorithm: APPLY_ROPE lib=../examples/ts/lib/02-nn-and-quantization.ts#applyRope -->
+
+```text
+APPLY_ROPE(vec, pos, base)
+1  d <- len(vec)
+2  if d mod 2 != 0 then error "RoPE requires even embedding dimension"
+3  out <- new array of length d
+4  for i <- 0 to (d / 2) - 1
+5      // invariant: pairs 0..i-1 are rotated by pos * base^(-2k/d), preserving Euclidean norm per 2D pair
+6      theta <- base ^ ((-2 * i) / d)
+7      angle <- pos * theta
+8      c <- cos(angle); s <- sin(angle)
+9      out[2*i] <- vec[2*i] * c - vec[2*i + 1] * s
+10     out[2*i + 1] <- vec[2*i] * s + vec[2*i + 1] * c
+11 return out
+```
+
+Time complexity: $\mathcal{O}(d)$ per token vector; space complexity: $\mathcal{O}(d)$ for the rotated output vector. Reference implementation: [`../examples/ts/lib/02-nn-and-quantization.ts`](../examples/ts/lib/02-nn-and-quantization.ts) (`applyRope`).
+
+**Optimizations:** Precomputing $\cos(m\theta_i)$ and $\sin(m\theta_i)$ lookup tables across the context window avoids repeating transcendental `cos`/`sin` calls for every layer and head, cutting decode kernel latency substantially; trade-off is an $\mathcal{O}(T \cdot d)$ cached table in SRAM/HBM and regenerating entries when dynamic context-scaling extends $T$.
+
 ---
 
 ## 2. Autoencoders & Variational Autoencoders (VAE)
@@ -141,6 +162,40 @@ Hidden layers concatenate $K$ attention heads while the output head averages the
 | **GNN (GCN/GAT)** | Fraud rings, molecules, recommender graphs | Graph permutation equivariance | $\mathcal{O}(L \lvert E\rvert d)$ | Over-smoothing & hub neighbor explosion |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Mismatched `rope_theta` base between checkpoint training and serving config**
+
+- **Naive assumption / failure mode:** Upgrading a long-context checkpoint behind an existing serving template that hardcodes `rope_theta = 10000` assumes positional encoding frequencies remain fixed across model families.
+- **Mechanism and observable signal:** Rotation angles drift at the wrong angular velocity beyond short offsets, so short-prompt perplexity looks normal (`< 2k` tokens) while long-context retrieval and coherence collapse abruptly.
+- **Production practice and trade-off:** Bind `rope_theta` and any scaling metadata directly to the immutable checkpoint config and verify it alongside tokenizer hash at server startup; trade-off is rejecting ad-hoc runtime overrides during quick experiments.
+
+**Case 2: Missing KL annealing in VAE training with a strong decoder**
+
+- **Naive assumption / failure mode:** Enabling full `beta = 1.0` KL weight at step `0` when pairing a VAE encoder with an autoregressive or high-capacity decoder assumes both loss terms balance automatically.
+- **Mechanism and observable signal:** The encoder collapses immediately to the standard-normal prior (`D_KL -> 0`) before the decoder learns to consume latent codes, leaving reconstruction loss stuck at the unconditional marginal average (posterior collapse).
+- **Production practice and trade-off:** Apply monotonic or cyclical KL warmup (or a per-dimension free-bits floor) so latent codes encode signal early; trade-off is a temporarily under-regularized latent manifold during initial epochs.
+
+**Case 3: Hub-node neighbor explosion causing batch-dependent OOM in GCN training**
+
+- **Naive assumption / failure mode:** Computing exact $k$-hop neighborhoods for every mini-batch on real social or fraud graphs assumes node degree stays near the graph mean.
+- **Mechanism and observable signal:** A single super-hub node (`degree > 10^5`) expands the $L$-hop frontier as $d_{\text{hub}}^L$, spiking GPU HBM allocation discontinuously and triggering CUDA OOM on specific shuffled mini-batches.
+- **Production practice and trade-off:** Enforce bounded per-layer fan-out sampling or `Cluster-GCN` subgraph partitioning on shallow `2–3` layer backbones; trade-off is higher mini-batch gradient variance and mild degree-sampling bias.
+
+## Expert and Niche Boundary Cases
+
+- **Odd embedding dimension or unaligned RoPE offset — Trigger:** Passing an odd-length head vector `d_h` to pairwise 2D rotary embedding, or applying unequal absolute shifts when comparing cached keys against incoming queries. **Observable signal:** `RangeError` raised immediately on odd `d_h`, while equal shifts `(m, n) -> (m + delta, n + delta)` preserve `<q_m, k_n>` within `< 1e-11` tolerance. **Blast radius:** Kernel launch failure on custom head geometries or silent relative-attention corruption when KV positions drift. **Decision/containment rule:** Validate even `head_dim` at model-config load time and run relative-offset invariance checks after any RoPE kernel change. Proof: [`../examples/ts/02-nn-and-quantization.test.ts`](../examples/ts/02-nn-and-quantization.test.ts) › `"proves RoPE dot product <q_m, k_n> depends strictly on relative offset (n - m)"` — asserts `|(q_5 · k_17) - (q_100 · k_112)| < 1e-11` while shifting offset to `n = 18` diverges by `> 1e-2`.
+- **Disjoint-support JSD saturation in early GAN training — Trigger:** Discriminator `D` cleanly separates generated samples `p_g` from real samples `p_data` supported on lower-dimensional manifolds in pixel or audio space. **Observable signal:** `D(G(z))` saturates at `0.0` (`JSD ≈ log 2`), vanishing the minimax generator gradient while discriminator loss stays flat near `0`. **Blast radius:** Stalled generator synthesis burning GPU hours with no NaN or divergence alert. **Decision/containment rule:** Monitor discriminator logit margin with the non-saturating generator objective `-E[log D(G(z))]` or choose Wasserstein/diffusion formulations when convergence stability outweighs single-step latency. Proof: non-executable — adversarial minimax dynamics require multi-step stochastic optimization over continuous manifolds outside the deterministic TypeScript suite in `../examples/`; see [§3.1](#31-minimax-objective--jsd-equilibrium-goodfellow-et-al-2014-arxiv14062661).
+- **DDPM schedule tail mismatch (`alpha_bar_T` far from zero) — Trigger:** Short noise schedules stop with `sqrt(alpha_bar_T)` non-negligible, leaving residual clean-signal mean and variance inside `x_T`. **Observable signal:** Systematic global brightness or contrast bias because training endpoints `q(x_T | x_0)` diverge from the `N(0, I)` inference prior. **Blast radius:** Degraded sample fidelity across every generated image without runtime errors. **Decision/containment rule:** Use cosine or zero-terminal-SNR rescaling and verify `sqrt(alpha_bar_T) ≈ 0` during schedule validation before launching training. Proof: non-executable — multi-step diffusion sampling fidelity requires empirical generative evaluation beyond the deterministic TypeScript suite in `../examples/`; see [§4.1](#41-forward-closed-form--reverse-objective-ho-et-al-2020-arxiv200611239).
+
+## Continuity
+
+- **Previous module:** [Module 03: Neural Networks — MLP, CNN, and LSTM](03-neural-networks-mlp-cnn-lstm.md) — introduces backpropagation, normalization, convolutional receptive fields, and gated recurrence.
+- **Next module:** [Module 05: KV-Cache Compression & Inference Math](05-kv-cache-compression-and-inference-math.md) — derives the exact Transformer decoding memory bottleneck and eight compression techniques.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-learning-route) — Stop 4 of 6 on the ordered core route.
+- **Cross-track ownership:** [algorithms/dsa · Module 07 §1: Graph Representations: Adjacency Matrix vs Adjacency List](../../dsa/modules/07-graph-foundations-and-traversals.md#1-graph-representations-adjacency-matrix-vs-adjacency-list) owns classical graph representations and traversals; this track owns GNN message passing (GCN/GAT).
+- **Cross-track ownership:** [architecture/ai-engineering · Module 08 §1.2: Sparse Mixture-of-Experts (MoE) Mechanics](../../../architecture/ai-engineering/modules/08-finetuning-alignment-and-post-training.md#12-sparse-mixture-of-experts-moe-mechanics) owns sparse MoE routing and post-training LLM architectures; this track owns core dense Transformer, RoPE, VAE, GAN, DDPM, and GNN equations.
 
 ## 7. Interview Drill
 

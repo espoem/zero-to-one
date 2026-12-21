@@ -140,17 +140,39 @@ test('Gotcha 7: missing artifacts:expire_in risks storage volume exhaustion', ()
   assert.equal(validateArtifactConfig(safeExpire).safe, true);
 });
 
-test('Variable precedence: 14-level hierarchy prioritizes trigger and pipeline variables over root/predefined', () => {
+test('Variable precedence: 15-tier hierarchy ranks policy, manual, and pipeline variables over project, YAML, and predefined', () => {
   const ctx: VariableScopeContext = {
+    policyVariables: { POLICY_FLAG: 'enforced' },
+    manualVariables: { MANUAL_TARGET: 'canary' },
     triggerVariables: { API_KEY: 'trigger-override-val' },
-    projectVariables: { API_KEY: 'project-secret-val', DB_NAME: 'prod_db' },
+    projectEnvVariables: { DEPLOY_TARGET: 'production-scoped' },
+    projectVariables: {
+      API_KEY: 'project-secret-val',
+      DB_NAME: 'prod_db',
+      DEPLOY_TARGET: 'production-default',
+    },
     rootVariables: { DB_NAME: 'root_default_db', LOG_LEVEL: 'info' },
-    predefinedVariables: { LOG_LEVEL: 'debug', CI_COMMIT_SHA: 'abc1234' },
+    deploymentVariables: { KUBECONFIG: 'deployed-context' },
+    predefinedVariables: {
+      LOG_LEVEL: 'debug',
+      KUBECONFIG: 'predefined-context',
+      CI_COMMIT_SHA: 'abc1234',
+    },
   };
 
   const resolvedApiKey = resolveVariablePrecedence('API_KEY', ctx);
   assert.equal(resolvedApiKey.value, 'trigger-override-val');
-  assert.equal(resolvedApiKey.level, 1);
+  assert.equal(resolvedApiKey.level, 3);
+
+  const resolvedPolicy = resolveVariablePrecedence('POLICY_FLAG', ctx);
+  assert.equal(resolvedPolicy.level, 1);
+
+  const resolvedManual = resolveVariablePrecedence('MANUAL_TARGET', ctx);
+  assert.equal(resolvedManual.level, 2);
+
+  const resolvedScoped = resolveVariablePrecedence('DEPLOY_TARGET', ctx);
+  assert.equal(resolvedScoped.value, 'production-scoped');
+  assert.equal(resolvedScoped.level, 4);
 
   const resolvedDb = resolveVariablePrecedence('DB_NAME', ctx);
   assert.equal(resolvedDb.value, 'prod_db');
@@ -158,7 +180,65 @@ test('Variable precedence: 14-level hierarchy prioritizes trigger and pipeline v
 
   const resolvedLogLevel = resolveVariablePrecedence('LOG_LEVEL', ctx);
   assert.equal(resolvedLogLevel.value, 'info');
-  assert.equal(resolvedLogLevel.level, 11); // Root .gitlab-ci.yml overrides predefined
+  assert.equal(resolvedLogLevel.level, 13); // Root-level (global) YAML overrides predefined
+
+  const resolvedKubeconfig = resolveVariablePrecedence('KUBECONFIG', ctx);
+  assert.equal(resolvedKubeconfig.value, 'deployed-context');
+  assert.equal(resolvedKubeconfig.level, 14); // Deployment variables override predefined
+});
+
+test('Non-overridable predefined variables keep tier 15 against pipeline and deployment overrides', () => {
+  const ctx: VariableScopeContext = {
+    policyVariables: { CI_ENVIRONMENT_URL: 'https://policy.invalid' },
+    manualVariables: { CI_ENVIRONMENT_SLUG: 'manual' },
+    triggerVariables: { CI_ENVIRONMENT_ID: '999' },
+    projectVariables: { CI_PAGES_URL: 'https://project.invalid' },
+    deploymentVariables: {
+      CI_ENVIRONMENT_URL: 'https://deployment.invalid',
+      CI_PAGES_URL: 'https://deployment.invalid',
+    },
+    predefinedVariables: {
+      CI_ENVIRONMENT_ID: '42',
+      CI_ENVIRONMENT_SLUG: 'production',
+      CI_ENVIRONMENT_URL: 'https://prod.example.com',
+      CI_PAGES_URL: 'https://pages.example.com',
+      CI_COMMIT_SHA: 'abc1234',
+    },
+  };
+
+  for (const [name, expected] of [
+    ['CI_ENVIRONMENT_ID', '42'],
+    ['CI_ENVIRONMENT_SLUG', 'production'],
+    ['CI_ENVIRONMENT_URL', 'https://prod.example.com'],
+    ['CI_PAGES_URL', 'https://pages.example.com'],
+  ] as const) {
+    const resolved = resolveVariablePrecedence(name, ctx);
+    assert.equal(resolved.value, expected);
+    assert.equal(resolved.level, 15);
+  }
+});
+
+test('Manual-run variable override diverges from automated run on the same SHA', () => {
+  const automated: VariableScopeContext = {
+    projectVariables: { DEPLOY_ENV: 'staging', DB_NAME: 'prod_db' },
+    rootVariables: { DEPLOY_ENV: 'dev' },
+    predefinedVariables: { CI_COMMIT_SHA: 'abc1234' },
+  };
+  const manual: VariableScopeContext = {
+    ...automated,
+    manualVariables: { DEPLOY_ENV: 'production' },
+  };
+
+  const automatedResolved = resolveVariablePrecedence('DEPLOY_ENV', automated);
+  assert.equal(automatedResolved.value, 'staging');
+  assert.equal(automatedResolved.level, 5);
+
+  const manualResolved = resolveVariablePrecedence('DEPLOY_ENV', manual);
+  assert.equal(manualResolved.value, 'production');
+  assert.equal(manualResolved.level, 2);
+
+  assert.equal(resolveVariablePrecedence('CI_COMMIT_SHA', manual).value, 'abc1234');
+  assert.equal(resolveVariablePrecedence('DB_NAME', manual).value, 'prod_db');
 });
 
 test('DAG topological sorting and cycle detection with Kahn algorithm', () => {
@@ -205,4 +285,39 @@ test('property test: acyclic linear chains always produce exact sequential topol
     }),
     { numRuns: 30 },
   );
+});
+
+test('needs: [] starts with no prerequisites and downloads no earlier-stage artifacts', () => {
+  const pipelineJobs: Record<string, JobDefinition> = {
+    'build:binary': {
+      name: 'build:binary',
+      stage: 'build',
+      artifacts: { paths: ['bin/app'], expireIn: '1 day' },
+    },
+    'deploy:detached': {
+      name: 'deploy:detached',
+      stage: 'deploy',
+      needs: [],
+    },
+  };
+
+  const detached = resolveArtifactPropagation(pipelineJobs, 'deploy:detached');
+  assert.deepEqual(detached.downloadedFrom, []);
+  assert.deepEqual(detached.skippedEarlierStageJobs, ['build:binary']);
+});
+
+test('needs targeting a pruned job fails DAG construction unless optional', () => {
+  assert.throws(
+    () =>
+      buildPipelineDAG({
+        deliver: { name: 'deliver', needs: ['pruned-job'] },
+      }),
+    /missing or pruned by rules/,
+  );
+
+  const optionalResult = buildPipelineDAG({
+    deliver: { name: 'deliver', needs: [{ job: 'pruned-job', optional: true }] },
+  });
+  assert.equal(optionalResult.hasCycle, false);
+  assert.deepEqual(optionalResult.executionOrder, ['deliver']);
 });

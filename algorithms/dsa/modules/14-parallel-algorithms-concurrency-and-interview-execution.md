@@ -78,6 +78,32 @@ flowchart TD
 
 A lock-free LIFO stack using atomic CAS on the `top` pointer:
 
+<!-- algorithm: TREIBER_STACK lib=../examples/lib/14-concurrency-and-interview.ts#TreiberStack -->
+
+```text
+TREIBER_STACK(S, op, val)
+1  if op == PUSH
+2      node = NODE(val, NIL)
+3      repeat
+4          // invariant: S.top heads a valid acyclic LIFO chain; node.next links to the observed snapshot
+5          oldTop = S.top
+6          node.next = oldTop
+7      until CAS(S.top, oldTop, node)
+8      return
+9  repeat
+10     oldTop = S.top
+11     if oldTop == NIL  return NIL
+12     nextNode = oldTop.next
+13 until CAS(S.top, oldTop, nextNode)
+14 return oldTop.val
+```
+
+**Complexity:** $O(1)$ uncontended step time, $O(k)$ retry steps under $k$-thread contention (lock-free: system-wide progress guaranteed), and $O(n)$ space.
+
+**Optimizations:** Exponential backoff reduces cache-line invalidation storms under heavy CAS contention; pairing pointers with version tags (`(ptr, tag)`) or using hazard pointers/epoch-based reclamation prevents ABA and use-after-free when nodes are freed or recycled, at the cost of double-width CAS or reclamation metadata.
+
+**Implementation:** [`14-concurrency-and-interview.ts`](../examples/lib/14-concurrency-and-interview.ts) (`TreiberStack`).
+
 ```typescript
 interface StackNode<T> {
   value: T;
@@ -152,7 +178,32 @@ A valid interleaving `load(T1), load(T2), add(T1), add(T2), store(T1), store(T2)
 
 **Invariants and proof obligations.** Let $P_0$ be the initial permits, $M \ge P_0$ the maximum permits, and $W(t)$ and $S(t)$ the number of completed `wait` and `signal` operations up to time $t$. Then $\text{permits}(t) = P_0 - W(t) + S(t)$, and a `wait` blocks while permits is $0$, so $\text{permits}(t) \ge 0$ holds by construction. The upper bound $\text{permits}(t) \le M$ at every quiescent point holds iff $S(t) \le W(t) + (M - P_0)$ for every $t$: for a bounded pool initialised to $N$ with $P_0 = M = N$, this reduces to $S(t) \le W(t)$, every signal must match a completed wait; for a binary signalling semaphore with $P_0 = 0$ and $M = 1$, one signal issued before any wait is retained as a credit ($S - W \le 1$) rather than lost. A second unmatched signal would over-post the bound unless the implementation rejects it; for example, an unbounded `V` on a binary semaphore initialised to 1 admits a second holder ($1 \to 0 \to 1 \to 0$) while the first still holds the critical section. For a mutex, the critical-section occupancy $c(t) \in \{0,1\}$ and an acquire succeeds only from `FREE`; therefore $c(t) \le 1$ under any interleaving. Semaphores therefore provide **safety** only under the matching discipline (bounded release, every holder signals exactly once); they do not automatically provide **fairness**: a barging thread can repeatedly reacquire before a blocked waiter is scheduled unless the runtime provides FIFO handoff.
 
-**Deadlock and Coffman's conditions.** A set of threads is deadlocked when each is waiting for an event that only another blocked thread can cause. Coffman et al. (1971) proved that deadlock requires all four conditions simultaneously: **mutual exclusion**, **hold and wait**, **no preemption**, and **circular wait**. For single-instance resources, build the wait-for graph with an edge $T_i \to T_j$ when $T_i$ waits for a resource held by $T_j$; a directed cycle is necessary and sufficient for deadlock. Deadlock prevention removes one condition (for example global lock ordering removes circular wait, `tryLock` with backoff removes hold-and-wait); detection runs cycle detection periodically and aborts a victim; avoidance (Banker's algorithm) admits a request only if a safe sequence remains. Bounded concurrency in system-design worker queues and admission control is the application-level counterpart of a counting semaphore; distributed leases and fencing tokens are covered by [`architecture/distributed-systems`](../../../architecture/distributed-systems/README.md), and queue-level backpressure by [`system-design` Module 07](../../../architecture/system-design/modules/07-asynchrony-queues-streams-and-workflows.md#5-backpressure-bounded-queues-and-poison-messages) and [`Module 08`](../../../architecture/system-design/modules/08-rate-limiting-load-shedding-and-resilience.md#45-admission-control-and-adaptive-concurrency-limits).
+**Deadlock and Coffman's conditions.** A set of threads is deadlocked when each is waiting for an event that only another blocked thread can cause. Coffman et al. (1971) proved that deadlock requires all four conditions simultaneously: **mutual exclusion**, **hold and wait**, **no preemption**, and **circular wait**. For single-instance resources, build the wait-for graph with an edge $T_i \to T_j$ when $T_i$ waits for a resource held by $T_j$; a directed cycle is necessary and sufficient for deadlock.
+
+<!-- algorithm: HAS_WAIT_CYCLE lib=../examples/lib/14-concurrency-and-interview.ts#hasWaitCycle -->
+
+```text
+HAS_WAIT_CYCLE(edges)
+1  adj = adjacency list built from directed wait edges (u -> v)
+2  color = map initializing every node to WHITE (0)
+3  procedure DFS(u):
+4      color[u] = GRAY (1)
+5      // invariant: GRAY nodes form the exact active wait chain on the current DFS path
+6      for each v in adj[u]
+7          if color[v] == GRAY   return true
+8          if color[v] == WHITE and DFS(v)  return true
+9      color[u] = BLACK (2)
+10     return false
+11 for each node u in keys(adj)
+12     if color[u] == WHITE and DFS(u)  return true
+13 return false
+```
+
+**Complexity:** $\Theta(V + E)$ time and $\Theta(V + E)$ auxiliary space.
+
+**Optimizations:** Three-color DFS stops on the first back edge rather than enumerating all cycles; in production lock managers, running cycle detection periodically (or enforcing total lock ordering upfront to prevent circular wait altogether) avoids paying DFS overhead on every single lock acquisition. Deadlock prevention removes one condition (for example global lock ordering removes circular wait, `tryLock` with backoff removes hold-and-wait); detection runs cycle detection periodically and aborts a victim; avoidance (Banker's algorithm) admits a request only if a safe sequence remains. Bounded concurrency in system-design worker queues and admission control is the application-level counterpart of a counting semaphore; distributed leases and fencing tokens are covered by [`architecture/distributed-systems`](../../../architecture/distributed-systems/README.md), and queue-level backpressure by [`system-design` Module 07](../../../architecture/system-design/modules/07-asynchrony-queues-streams-and-workflows.md#5-backpressure-bounded-queues-and-poison-messages) and [`Module 08`](../../../architecture/system-design/modules/08-rate-limiting-load-shedding-and-resilience.md#45-admission-control-and-adaptive-concurrency-limits).
+
+**Implementation:** [`14-concurrency-and-interview.ts`](../examples/lib/14-concurrency-and-interview.ts) (`hasWaitCycle`).
 
 The interleaving, semaphore permit-conservation and signalling-credit behaviour, wait-for-cycle detection, and exhaustive two-thread lock-acquisition deadlock search (including non-recursive self-deadlock) are proved deterministically in [`examples/14-concurrency-and-interview.test.ts`](../examples/14-concurrency-and-interview.test.ts). The test model uses a try-lock mutex and bounded semaphore; blocking queues, recursive re-entry, and FIFO fairness remain prose-level claims rather than modelled behaviours.
 
@@ -160,7 +211,7 @@ The interleaving, semaphore permit-conservation and signalling-credit behaviour,
 
 ## 3. The UMPIRE Interview Problem-Solving Framework
 
-For Staff-level DSA technical rounds, code correctness is only table stakes. Interviewers evaluate communication, rigorous verification, edge-case anticipation, and trade-off articulation.
+For DSA technical rounds, code correctness is only table stakes. Interviewers evaluate communication, rigorous verification, edge-case anticipation, and trade-off articulation.
 
 ```mermaid
 flowchart TD
@@ -237,6 +288,35 @@ In live coding interviews, many candidates choose Python for concise standard li
 | **Quantum Asymptotics & Post-Quantum Complexity** | 2024–2026 | Shor's algorithm ($O((\log N)^2 \cdot \log \log N)$ quantum integer factorization) breaking classical RSA/ECC hardness; Grover's algorithm providing quadratic speedup ($O(\sqrt{N})$) for unstructured search; Post-Quantum lattice cryptography (SVP/LWE) establishing quantum-resistant asymptotic lower bounds. | Classical cryptographic assumptions of polynomial hardness shattered; quantum computing error rates requiring fault-tolerant surface codes before asymptotic gains materialize in practice. |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Unbounded semaphore `release()` silently exceeding pool capacity under retry bugs**
+
+- **Naive assumption / failure mode:** Using an unbounded counting semaphore (`threading.Semaphore` style) to guard a database connection pool or worker limit, assuming error paths never double-release permits.
+- **Mechanism and observable signal:** An exception handler releases a permit that was never acquired (or releases twice on retry), pushing available permits above configured pool size $N$; active downstream concurrency climbs past capacity limits, causing connection exhaustion and tail-latency collapse.
+- **Production practice and trade-off:** Use a bounded semaphore (`BoundedSemaphore` / throwing `over-release` check) or RAII/try-finally scoped guards tied to acquisition tokens, trading an explicit runtime error on double-release bugs for hard enforcement of the $0 \le \text{permits} \le N$ pool bound.
+
+**Case 2: Global lock-ordering gap producing rare three-thread circular deadlocks in production**
+
+- **Naive assumption / failure mode:** Enforcing lock ordering on primary code paths `(lock1, lock2)` while leaving a secondary admin/reconciliation path acquiring `[3, 2, 1]` under rare load.
+- **Mechanism and observable signal:** Under low traffic threads finish sequentially, but under concurrent overlap the wait-for graph forms a directed cycle (`T1 -> T2 -> T1`); request threads hang indefinitely at 0% CPU while pool utilization saturates at 100%.
+- **Production practice and trade-off:** Assign a canonical global lock ID order across every path (including cleanup and self-reentry checks) and enforce it via static review/linting plus lock timeouts with jittered backoff, trading minor refactor discipline for structural elimination of circular wait.
+
+## Expert and Niche Boundary Cases
+
+- **Non-owner mutex release and lost-update read-modify-write interleaving — Trigger:** Two threads concurrently reading `counter = 5`, adding `1`, and storing `6`, or a non-owner thread calling `mutex.release(other)` to forcibly unlock a held critical section. **Observable signal:** Unsynchronized read-modify-write drops one increment (`6` instead of `7`), and foreign `release` throws matching `/does not own/` without clearing `heldBy`. **Blast radius:** Silent financial/counter drift or corrupted shared invariants when critical sections overlap. **Decision/containment rule:** Guard every reader and writer under the exact same mutex and verify ownership on release so only the acquiring thread can unlock. Proof: [`../examples/14-concurrency-and-interview.test.ts`](../examples/14-concurrency-and-interview.test.ts) › `"Module 14: lost-update race and mutual exclusion with ownership"` — asserts naive interleaving loses one increment (`6`), mutex serializes increments (`7`), `tryAcquire` refuses a second entrant, and foreign `release` throws `/does not own/`.
+- **Binary signalling semaphore pre-wait credit vs double-signal over-post — Trigger:** Initializing a signalling semaphore to `(initial = 0, max = 1)` and posting a signal before any waiter calls `tryAcquire()`, followed by a second unmatched signal. **Observable signal:** The first signal is retained (`permits === 1`) so the waiter consumes it immediately, whereas a second unmatched signal throws `/over-release/` while keeping `permits === 1`. **Blast radius:** Either lost-signal hangs (if reset to 0) or broken mutual exclusion (if allowed to grow to 2). **Decision/containment rule:** Distinguish pool semaphores (`P0 = M = N`) from signalling semaphores (`P0 = 0, M = 1`) and enforce upper-bound checks on every `release()`. Proof: [`../examples/14-concurrency-and-interview.test.ts`](../examples/14-concurrency-and-interview.test.ts) › `"Module 14: counting semaphore conserves permits and enforces pool bound"` — verifies pre-wait credit retention, rejects second unmatched signal with `/over-release/`, rejects invalid constructor bounds, and property-tests `permits + active === 2`.
+- **Non-recursive self-deadlock and inverted lock-acquisition orders — Trigger:** A single thread acquiring the same non-recursive lock twice (`[[1, 1], []]`), or two threads holding overlapping lock subsets in reversed order (`[[1, 2], [3, 2, 1]]`). **Observable signal:** `lockOrderCanDeadlock` returns `true` even though thread 2 starts with an uncontested lock `3`, whereas ascending sorted lock lists always return `false`. **Blast radius:** Complete process freeze with zero progress until watchdog termination. **Decision/containment rule:** Sort lock acquisition lists globally in ascending order across all threads (no duplicate non-recursive IDs), keeping `hasWaitCycle` as a diagnostic detector. Proof: [`../examples/14-concurrency-and-interview.test.ts`](../examples/14-concurrency-and-interview.test.ts) › `"Module 14: wait-for graph detects Coffman circular wait and lock ordering prevents it"` — proves cycle detection, flags `[1,2]` vs `[3,2,1]` and self-deadlock `[1,1]`, and property-tests ascending lock orders never deadlock.
+- **ABA recycling under real multi-threaded CAS interleavings — Trigger:** Thread 1 pauses after reading `oldTop = A`, Thread 2 pops `A`, frees/reuses address `A`, pushes `B`, and pushes `A` back, after which Thread 1 resumes `CAS(top, A, next)`. **Observable signal:** Raw pointer equality matches even though `A.next` now points to freed or unrelated memory, corrupting the stack list silently. **Blast radius:** Use-after-free crashes or lost concurrent pushes in native lock-free runtimes. **Decision/containment rule:** Never deploy raw single-word pointer CAS with manual node reuse; pair pointers with monotonic version tags or protect nodes with hazard pointers / epoch-based reclamation. Proof: non-executable — the TypeScript `TreiberStack` executes on single-threaded JS and cannot interleave real CPU threads; see [§2.3](#3-the-aba-problem-and-remediation).
+
+## Continuity
+
+- **Previous module:** [Module 13: Probabilistic Data Structures, Caches, and Randomized Algorithms](13-probabilistic-data-structures-and-randomized-algorithms.md) covers probabilistic summaries, $O(1)$ caches, consistent hashing, and network flow.
+- **Next module:** [Module 15: AI Search Problems, Informed Search & Adversarial Search](15-ai-search-and-adversarial-search.md) adapts formal implicit search, A* admissibility/consistency, minimax, and alpha-beta pruning.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places Module 14 at stop 14 of the ordered curriculum route (parallel Work-Span, concurrency primitives, and interview execution).
+- **Bounded model checks:** `examples/tla/14-counting-semaphore.tla.ts`, `14-mutex.tla.ts`, and `14-treiber-stack.tla.ts` bound-check safety invariants within 4 operations (paired with seeded-bug mutants under `examples/tla/negative/`).
+- **Cross-track ownership:** [javascript · Module 11 §6: The memory model](../../../languages/javascript/modules/11-binary-data-memory-model.md#6-the-memory-model) owns JS `SharedArrayBuffer`/`Atomics`; [python · Module 09 §2: Free-Threaded CPython (PEP 703 / PEP 779)](../../../languages/python/modules/09-concurrency-gil-threads-and-subinterpreters.md#2-free-threaded-cpython-pep-703--pep-779) owns Python GIL/free-threading; [distributed-systems · Module 08 §4: Fencing Tokens: Storage-Level Mutual Exclusion](../../../architecture/distributed-systems/modules/08-distributed-coordination-and-locks.md#4-fencing-tokens-storage-level-mutual-exclusion) owns distributed locks/leases; [distributed-systems · Module 12 §4: Formal Methods: TLA+ and PlusCal](../../../architecture/distributed-systems/modules/12-verification-testing-and-fault-injection.md#4-formal-methods-tla-and-pluscal) owns formal verification theory. This module owns language-neutral Work-Span, locks, semaphores, deadlocks, and lock-free foundations.
 
 ## Interview Drill
 

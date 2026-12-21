@@ -305,65 +305,44 @@ Terraform CLI exposes granular logging controls via environment variables:
 
 ## 7. CLRS-Style Provider Initialization & Verification Algorithm
 
+<!-- algorithm: SECURE_PROVIDER_INIT lib=../examples/ts/lib/terraform-model.ts#LockfileManager -->
+
 ```text
-ALGORITHM: SECURE-PROVIDER-INITIALIZATION-AND-VERIFY(Config, LockFile, Registry, CacheDir)
-INPUT: Parsed provider constraints Config, active LockFile (.terraform.lock.hcl), remote Registry client, and local CacheDir.
-OUTPUT: Installed provider binaries in .terraform/providers/ and an updated, cryptographically verified LockFile.
-
-PRECONDITIONS:
-  1. Config contains valid source strings and semantic version constraints.
-  2. Operating system network stack is functional and allows outbound TLS to Registry.
-
-1. FOR EACH ProviderReq in Config.RequiredProviders:
-2.     LOOP INVARIANT: All providers processed prior to current iteration have their binaries installed
-                      in .terraform/providers/ and their cryptographic digests recorded in LockFile.
-3.     Let P_Name = ProviderReq.Name
-4.     Let Constraint = ProviderReq.Constraint
-5.     Let TargetPlatform = CURRENT-OS-ARCH()
-
-6.     IF P_Name IN LockFile:
-7.         Let LockedVersion = LockFile[P_Name].Version
-8.         IF NOT SATISFIES(LockedVersion, Constraint):
-9.             RAISE VersionConflictError("Locked version violates new configuration constraint")
-10.        Let SelectedVersion = LockedVersion
-11.    ELSE:
-12.        // Query registry for highest compatible version
-13.        Let AvailableVersions = Registry.GetVersions(P_Name)
-14.        Let SelectedVersion = MAX_SATISFYING(AvailableVersions, Constraint)
-15.        LockFile.SetVersion(P_Name, SelectedVersion)
-
-16.    Let ArchiveFileName = FORMAT-ARCHIVE-NAME(P_Name, SelectedVersion, TargetPlatform)
-17.    Let CachePath = CacheDir + "/" + ArchiveFileName
-
-18.    IF FILE-EXISTS(CachePath):
-19.        Let ZipBytes = READ-FILE(CachePath)
-20.    ELSE:
-21.        Let Manifest = Registry.GetSignedManifest(P_Name, SelectedVersion)
-22.        VERIFY-GPG-SIGNATURE(Manifest, Registry.Keyring)
-23.        Let ZipBytes = Registry.DownloadArchive(P_Name, SelectedVersion, TargetPlatform)
-24.        Let ComputedZh = "zh:" + BASE64(SHA256(ZipBytes))
-25.        IF ComputedZh != Manifest.Lookup(TargetPlatform):
-26.            RAISE IntegrityError("Downloaded ZIP digest does not match registry signed manifest")
-27.        WRITE-FILE(CachePath, ZipBytes)
-28.        LockFile.AddHash(P_Name, ComputedZh)
-
-29.    // Unpack binary and compute h1 directory checksum
-30.    Let InstallDir = ".terraform/providers/" + P_Name + "/" + SelectedVersion + "/" + TargetPlatform
-31.    UNPACK-ZIP(ZipBytes, InstallDir)
-32.    Let ComputedH1 = "h1:" + COMPUTE-NORMALIZED-DIRECTORY-HASH(InstallDir)
-
-33.    IF P_Name IN LockFile AND LockFile[P_Name].HasH1Hashes:
-34.        IF ComputedH1 NOT IN LockFile[P_Name].Hashes:
-35.            RAISE TamperError("Unpacked provider h1 hash violates recorded lock file signature")
-36.    ELSE:
-37.        LockFile.AddHash(P_Name, ComputedH1)
-
-POSTCONDITIONS:
-  1. Target provider executable exists at InstallDir with execute permissions.
-  2. LockFile contains verified zh: and h1: hashes for the active platform.
-38. SAVE-TO-DISK(LockFile)
-39. RETURN SUCCESS
+SECURE_PROVIDER_INIT(Config, LockFile, Registry, CacheDir)
+1  for each ProviderReq in Config.required_providers
+2      // invariant: all prior providers are installed and recorded in LockFile
+3      if ProviderReq.name in LockFile
+4          if NOT satisfies(LockFile.version, ProviderReq.constraint) then raise VersionConflictError
+5          selected = LockFile.version
+6      else
+7          selected = max version in Registry.getVersions(name) satisfying constraint
+8          LockFile.setVersion(name, selected)
+9      archive = CacheDir / archiveName(name, selected, platform)
+10     if archive exists then zipBytes = read(archive)
+11     else
+12         manifest = Registry.getSignedManifest(name, selected)
+13         verifyGpg(manifest, Registry.keyring)
+14         zipBytes = Registry.downloadArchive(name, selected, platform)
+15         computedZh = "zh:" + base64(sha256(zipBytes))
+16         if computedZh != manifest.lookup(platform) then raise IntegrityError
+17         write(archive, zipBytes)
+18         LockFile.addHash(name, computedZh)
+19     unpack(zipBytes, installDir)
+20     computedH1 = "h1:" + directoryHash(installDir)
+21     if name in LockFile and LockFile.hasH1(name)
+22         // invariant: unpacked provider bytes match a locked h1: checksum before any provider RPC
+23         if computedH1 not in LockFile.hashes(name) then raise TamperError
+24     else
+25         LockFile.addHash(name, computedH1)
+26 save(LockFile)
+27 return SUCCESS
 ```
+
+**Complexity:** $O(P)$ registry lookups and archive downloads, plus $O(F \log F)$ path sorting and $O(S)$ hashing for each unpacked provider tree of $F$ files and total size $S$.
+
+**Optimizations:** the shared `TF_PLUGIN_CACHE_DIR` avoids re-downloading identical provider archives across workspaces at the cost of requiring external process coordination because Terraform does not lock the cache; pre-populating multi-platform `zh:` hashes with `terraform providers lock` avoids cross-platform CI resolution failures at the price of larger lockfiles.
+
+**Implementation:** [terraform-model.ts](../examples/ts/lib/terraform-model.ts) (`LockfileManager`, `computeSha256ZhHash`, `computeH1Hash`).
 
 ---
 
@@ -424,6 +403,33 @@ Between step 1 and step 3, an external operator could have created resources out
 In enterprise repositories with thousands of resources, running `terraform plan` opens hundreds of concurrent HTTP and gRPC sockets. If the host operating system has a restrictive `ulimit -n` (e.g., the default 1024 on macOS), Terraform aborts with `socket: too many open files`. Ensure CI runners configure `ulimit -n 65536` prior to running large plans.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Minimal refresh misses drift on untouched resources**
+
+- **Naive assumption / failure mode:** The fastest plan mode still reports every live drift because refresh always reads cloud APIs before diffing.
+- **Mechanism and observable signal:** `-minimal-refresh` skips any state address outside the modified configuration set, so the plan completes with zero reported changes while `detectedDrift` has no entry for an untouched bucket whose versioning changed out of band; a later full refresh reveals the drift.
+- **Production practice and trade-off:** Use targeted or minimal refresh for fast inner-loop plans and schedule periodic full refresh-only plans as a drift audit; this accepts temporary drift blindness in exchange for lower API latency and quota consumption.
+
+**Case 2: Stale lockfile pins a vulnerable provider version**
+
+- **Naive assumption / failure mode:** A permissive constraint such as `~> 5.0` lets `terraform init` fetch the newest compatible provider patch automatically.
+- **Mechanism and observable signal:** `init` honors the exact version recorded in `.terraform.lock.hcl` and rejects a different package hash, so the selected provider binary remains at the old version even after a patched release exists, observable in the lockfile version column and absent schema fixes.
+- **Production practice and trade-off:** Review provider upgrades through `terraform init -upgrade` in a pull request that shows the new lockfile hashes and runs the full test suite; this re-verifies checksums and may require code changes, but avoids surprise version drift.
+
+## Expert and Niche Boundary Cases
+
+- **Lockfile checksum rejection — Trigger:** A provider archive or unpacked directory hash differs from the recorded `zh:`/`h1:` value, or the provider is absent from the lockfile. **Observable signal:** Verification returns `ok: false` with `Hash mismatch` for tampered bytes and `No lockfile entry` for an unrecorded provider. **Blast radius:** Provider installation is blocked before any plan can use a tampered binary. **Decision/containment rule:** Never override checksum failures; regenerate the lockfile through a reviewed upgrade instead. Proof: [`../examples/ts/03-core-workflow-and-cli.test.ts`](../examples/ts/03-core-workflow-and-cli.test.ts) › `".terraform.lock.hcl verifies provider checksums (zh: and h1:)"` — asserts matching hashes pass while tampered and missing provider checksums are rejected.
+- **Minimal refresh scope — Trigger:** Two state resources have live drift, but only one address appears in the modified configuration set. **Observable signal:** `normal` and `refresh-only` modes refresh both resources, while `minimal-refresh` refreshes only the modified resource and omits the untouched resource's drift. **Blast radius:** Unmodified resources can drift silently during minimal-refresh plans. **Decision/containment rule:** Pair minimal refresh with scheduled full refresh audits. Proof: [`../examples/ts/03-core-workflow-and-cli.test.ts`](../examples/ts/03-core-workflow-and-cli.test.ts) › `"plan refresh modes: normal vs refresh-only vs minimal-refresh (Terraform 1.17)"` — asserts normal refresh covers both resources and minimal refresh skips the unmodified bucket.
+- **Stale saved plan rejection — Trigger:** A saved plan recorded state serial 14, but another apply advances the state serial to 15 before `terraform apply plan`. **Observable signal:** `applyWithSavedPlan` throws `saved plan is stale`, while applying without a saved plan re-plans and returns `applies_unintended_diff`. **Blast radius:** Executing an unreviewed fresh plan can mutate drift that no reviewer saw. **Decision/containment rule:** Always apply the reviewed saved plan and re-plan on serial conflict. Proof: [`../examples/ts/03-core-workflow-and-cli.test.ts`](../examples/ts/03-core-workflow-and-cli.test.ts) › `"CI gotcha: applying without a saved plan applies unreviewed drift"` — asserts the saved-plan path rejects the advanced serial and the no-plan path applies unintended diff.
+
+## Continuity
+
+- **Previous module:** [Module 02: HCL Semantics, Type System, Expressions, Dynamic Blocks, and Unknown Value Propagation](02-hcl-semantics-and-type-system.md)
+- **Next module:** [Module 04: Providers, Resources, Data Sources, Meta-Arguments, and Lifecycle Invariants](04-providers-resources-and-lifecycle.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Ordered route stop 03 of 12, connecting HCL evaluation to the CLI planning and apply lifecycle.
+- **Cross-track ownership:** [security-identity · Module 12 §3: Build-Time Integrity: Lockfiles & Script Sandboxing](../../../architecture/security-identity/modules/12-supply-chain-and-dependency-security.md#3-build-time-integrity-lockfiles--script-sandboxing) owns lockfile and build-integrity theory; this track adds Terraform's `.terraform.lock.hcl` `zh:` archive and `h1:` unpacked-directory checksum semantics.
 
 ## Interview Drill
 

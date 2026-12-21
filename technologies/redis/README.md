@@ -33,9 +33,9 @@ Redis is a single-threaded, in-memory **data-structure server**: typed values, a
 - **Redis Certified Associate Developer** (Redis Ltd.): **active**, relaunched in 2026; 65 questions, 90 minutes, 70 % to pass, online and AI-proctored, $175, valid 2 years; product version not stated (Redis 8.x/7.x core commands). Official page: [redis.io/certifications/developer](https://redis.io/certifications/developer/). Official exam guide (`guide-b.pdf`) verified 2026-11-06 with 5 domains: Data Modeling (46 %), Caching & Expiration (20 %), Persistence & Operations (15 %), Client Libraries & Connections (11 %), and Concurrency & Transactions (8 %).
 - The 2019 **Redis Certified Developer** programme is **retired** (registrations closed June 2024, certificates expired December 2024).
 - Redis Certified Associate Cloud Operator and Software Operator exams exist for the commercial products and are out of scope.
-- Interview format: the same material prepares for senior backend interviews on Redis (system-design follow-ups and failure modes); every module ends with an Interview Drill.
+- Interview format: the same material prepares for backend system-design interviews on Redis (follow-ups and failure modes); every module ends with an Interview Drill.
 
-Coverage matrix and domain specification: [exams/README.md](exams/README.md). Preparation question bank: [exams/redis-certified-associate-developer.md](exams/redis-certified-associate-developer.md) (65 questions across 5 official domains with full mock exam). Bilingual glossary: [GLOSSARY.md](GLOSSARY.md). Command & configuration reference: [CHEATSHEET.md](CHEATSHEET.md).
+Coverage matrix and domain specification: [exams/README.md](exams/README.md). Preparation question bank: [exams/redis-certified-associate-developer.md](exams/redis-certified-associate-developer.md) (65 questions across 5 official domains with full mock exam). Bilingual glossary: [GLOSSARY.md](GLOSSARY.md). Command & configuration reference: [CHEATSHEET.md](CHEATSHEET.md). Navigation, mastery ladder and job routes: [STUDY-PATH.md](STUDY-PATH.md).
 
 ## Running the examples
 

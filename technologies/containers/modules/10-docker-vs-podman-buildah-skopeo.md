@@ -196,19 +196,19 @@ Rootless execution decouples container administration from host root privileges.
 
 ### Subordinate UID and GID Allocation (`/etc/subuid` and `/etc/subgid`)
 
-When a user logs into a Linux machine, they hold a single host UID (e.g., `martinsmid` = UID `1000`). To run a container containing multiple users (e.g., `root`, `nginx`, `nobody`), the kernel must allocate a contiguous range of subordinate UIDs that the user is permitted to use inside their private user namespace.
+When a user logs into a Linux machine, they hold a single host UID (e.g., `devuser` = UID `1000`). To run a container containing multiple users (e.g., `root`, `nginx`, `nobody`), the kernel must allocate a contiguous range of subordinate UIDs that the user is permitted to use inside their private user namespace.
 
 ```text
 # /etc/subuid and /etc/subgid format:
 # <username>:<starting-subuid>:<count>
-martinsmid:100000:65536
+devuser:100000:65536
 ```
 
-This entry grants user `martinsmid` authority over 65,536 subordinate UIDs starting at `100000`:
+This entry grants user `devuser` authority over 65,536 subordinate UIDs starting at `100000`:
 
 | Inside Container Namespace | On Host Operating System | Explanation |
 | :-- | :-- | :-- |
-| `UID 0` (`root`) | `UID 1000` (`martinsmid`) | The user becomes root inside their own container. |
+| `UID 0` (`root`) | `UID 1000` (`devuser`) | The user becomes root inside their own container. |
 | `UID 1` | `UID 100000` | First subordinate UID. |
 | `UID 1000` | `UID 100999` | Mapped subuid inside container. |
 | `UID 65535` | `UID 165535` | Last allocated subordinate UID. |
@@ -221,7 +221,7 @@ flowchart LR
     end
 
     subgraph HostNS ["Host Initial User Namespace"]
-        H_User["UID 1000 (martinsmid)"]
+        H_User["UID 1000 (devuser)"]
         H_Sub["UID 100999 (subuid)"]
     end
 
@@ -282,8 +282,13 @@ Because macOS runs a Darwin/XNU kernel, Linux containers cannot run bare-metal o
 
 This algorithm models how the daemonless `conmon` monitor supervises the OCI runtime (`crun`) and reaps exit states.
 
+**Implementation:** [`examples/ts/lib/containers-model.ts`](../examples/ts/lib/containers-model.ts) exports `planConmonSupervision`.
+
+<!-- algorithm: SUPERVISE-CONTAINER-PROCESS lib=../examples/ts/lib/containers-model.ts#planConmonSupervision -->
+
 ```text
 SUPERVISE-CONTAINER-PROCESS(ContainerConfig C, OciRuntime R)
+// invariant: conmon holds the pty and ContainerPID until waitpid reports exit, then writes the exit code before exiting.
 1  PtyMaster, PtySlave = OPENPTY()
 2  SyncPipeRead, SyncPipeWrite = PIPE()
 3
@@ -313,10 +318,19 @@ SUPERVISE-CONTAINER-PROCESS(ContainerConfig C, OciRuntime R)
 27 EXIT(ExitStatus)
 ```
 
+**Optimizations:** A single poll loop multiplexes pty I/O and process exit notification instead of spawning threads or blocking readers, and the pty keeps container stdout/stderr attached after the launching CLI exits. Forks the OCI runtime only to obtain the pid file and then supervises the container directly. The trade-off is one resident conmon process per container, roughly a few megabytes, in exchange for daemonless independence.
+
+**Complexity:** $O(1)$ supervision state and one `poll` per I/O or exit event, $O(B)$ copy for $B$ log bytes written through the pty.
+
 ### Quadlet Systemd Unit Compilation Algorithm
+
+**Implementation:** [`examples/ts/lib/containers-model.ts`](../examples/ts/lib/containers-model.ts) exports `compileQuadletUnit`.
+
+<!-- algorithm: COMPILE-QUADLET-UNIT lib=../examples/ts/lib/containers-model.ts#compileQuadletUnit -->
 
 ```text
 COMPILE-QUADLET-UNIT(QuadletFile Q)
+// invariant: every emitted service carries a matching ExecStop/ExecStopPost cidfile pair and preserves declared ports and volumes.
 1  ParsedSections = PARSE-INI-FILE(Q.Path)
 2  ContainerSection = ParsedSections["Container"]
 3
@@ -345,6 +359,10 @@ COMPILE-QUADLET-UNIT(QuadletFile Q)
 26
 27 EMIT-FILE("/run/systemd/generator/" + ContainerSection.ContainerName + ".service", Service)
 ```
+
+**Optimizations:** Quadlet compiles a concise INI declaration into a native systemd service at `daemon-reload` time, so systemd owns cgroup placement, restarts, and journald capture without a wrapper script. Using `--replace --rm` makes restarts idempotent. The trade-off is that generated units live under `/run` and must be regenerated on every reload, and the declaration language is a subset of Podman flags.
+
+**Complexity:** $O(P + V)$ string assembly work for $P$ published ports and $V$ volumes, one emitted unit file per declaration.
 
 ---
 
@@ -399,6 +417,40 @@ podman-database migrate
 ```
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Minimum API version rejects older clients**
+
+- **Naive assumption / failure mode:** A client library built against an earlier Docker API contract keeps working unchanged after the engine upgrades.
+- **Mechanism and observable signal:** Docker Engine 29 enforces a minimum API version of 1.44 and rejects older numeric versions with a client-too-old error; the failure appears immediately on the first REST call from legacy SDKs or test harnesses, observable as a version error naming the minimum supported API.
+- **Production practice and trade-off:** Pin and upgrade client libraries together with engine upgrades and run compatibility tests against the target API version, accepting coordinated release work for a smaller supported surface.
+
+**Case 2: Generated Quadlet units are transient**
+
+- **Naive assumption / failure mode:** Editing the generated systemd service under the generator directory is a durable way to adjust a container unit.
+- **Mechanism and observable signal:** Quadlet regenerates units from `.container` declarations on every `daemon-reload` or boot, overwriting hand edits in the generated path; the change disappears after reload, observable as the original ExecStart returning and the service reverting behavior.
+- **Production practice and trade-off:** Treat the `.container` file as the source of truth and manage it with configuration management, accepting generator syntax limits in exchange for reproducible units.
+
+**Case 3: Socket-activated API has a cold start**
+
+- **Naive assumption / failure mode:** The Podman socket responds with the same latency and endpoint coverage as a long-running Docker daemon.
+- **Mechanism and observable signal:** The systemd socket unit starts the service on demand and may stop it when idle, so the first API request pays process startup latency and only Docker-compatible endpoints are served; observable as a slow first request and unsupported route errors from native Podman features.
+- **Production practice and trade-off:** Keep the socket service warm for latency-sensitive clients or use the native Podman CLI for features outside the compatibility API, trading resident memory for predictable API latency.
+
+## Expert and Niche Boundary Cases
+
+- **Daemon crash blast radius — Trigger:** the engine daemon terminates or restarts on a host running workloads. **Observable signal:** default Docker reports the daemon died and containers did not survive with a single point of failure, live-restore keeps them alive, and Podman reports no daemon and surviving containers monitored by conmon. **Blast radius:** an unscheduled daemon outage can terminate every tenant container on the node. **Decision/containment rule:** enable live-restore for daemon-centric engines or adopt a daemonless engine where daemon maintenance must not interrupt workloads. Proof: [`../examples/ts/10-docker-vs-podman-buildah-skopeo.test.ts`](../examples/ts/10-docker-vs-podman-buildah-skopeo.test.ts) › `"daemon vs daemonless architecture: failure of daemon stops all containers vs conmon isolation"` — the test asserts default Docker containers fail, live-restore preserves them, and Podman reports daemonDied false with conmon.
+- **Pod shared and isolated namespaces — Trigger:** two containers join one pod and communicate over loopback. **Observable signal:** the topology shares net, ipc, and uts namespaces, keeps pid and mnt isolated, marks the infra container as holding namespaces, and resolves loopback to the published port. **Blast radius:** accidentally isolating net breaks localhost sidecars; sharing pid or mnt widens container-to-container visibility. **Decision/containment rule:** keep the infra container alive as namespace anchor and share only net, ipc, and uts by default. Proof: [`../examples/ts/10-docker-vs-podman-buildah-skopeo.test.ts`](../examples/ts/10-docker-vs-podman-buildah-skopeo.test.ts) › `"pod concept: containers within a pod share network, IPC, and UTS namespaces"` — the test asserts shared net ipc uts, isolated pid mnt, infra ownership, and loopback reachability to port 8080.
+- **Quadlet command and conmon pid-file guard — Trigger:** compiling a container declaration into a systemd service or starting conmon before the runtime writes its pid file. **Observable signal:** the compiled service contains the pinned image, published ports, volumes, and stop cidfiles, while a missing pid file marks the supervision plan invalid with an explicit error. **Blast radius:** a missing pid file leaves conmon unable to track the container process, causing orphaned runtimes and lost exit codes. **Decision/containment rule:** fail fast when the runtime pid file is absent and treat generated unit content as a reviewed artifact in tests. Proof: [`../examples/ts/10-docker-vs-podman-buildah-skopeo.test.ts`](../examples/ts/10-docker-vs-podman-buildah-skopeo.test.ts) › `"quadlet compiler emits podman run command and conmon plan validates pid file"` — the test asserts compiled run and stop commands include declared flags and the conmon plan rejects a missing pid file.
+
+## Continuity
+
+- **Previous module:** [Module 09: Container Networking: veth Pairs, Bridges, nftables NAT, DNS, and Rootless Pasta](09-container-networking.md) — builds the prerequisite layer completed before this module.
+- **Next module:** [Module 11: Compose Specification in Depth: Dependency Graphs, Profiles, Merging, and Shared Stack Conventions](11-compose-in-depth.md) — continues from this module into the next layer of the stack.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — stop 10 of 12 on the ordered core route; see the mastery ladder for this module's checkpoints and shelf position.
+- **Cross-track ownership:** [kubernetes · Module 04 §1: Formal Foundations: The Pod as the Atomic Unit of Scheduling](../../../technologies/kubernetes/modules/04-pods-and-workloads.md#1-formal-foundations-the-pod-as-the-atomic-unit-of-scheduling) owns pod scheduling and shared namespace semantics; this track adds the single-node Podman pod and infra container realization.
+- **Cross-track ownership:** [nodejs · Module 14 §3: Container images for Node](../../../technologies/nodejs/modules/14-production-operations.md#3-container-images-for-node) owns Node container image and runtime guidance; this track adds the engine choice, daemonless monitoring, and rootless mapping mechanics.
 
 ## Interview Drill
 

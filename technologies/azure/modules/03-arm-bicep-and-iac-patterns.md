@@ -776,6 +776,60 @@ The integration boundary for live `what-if`, stack deployment, and ARM asynchron
 
 ---
 
+## Algorithmic Core: Deployment Plan Diff
+
+<!-- algorithm: PLAN-DEPLOYMENT lib=../examples/lib/azure-models.ts#planDeployment -->
+
+```text
+PLAN-DEPLOYMENT(existing, template, mode)
+1  existingSet = set of existing resource ids
+2  templateSet = set of template resource ids
+3  toCreate = [r in template if r not in existingSet]
+4  toKeep = [r in template if r in existingSet]
+5  toDelete = []
+6  // invariant: toDelete is empty for Incremental mode and equals existing minus template for Complete mode
+7  if mode == Complete then toDelete = [r in existing if r not in templateSet]
+8  return (toCreate, toKeep, toDelete)
+```
+
+Implementation: `planDeployment` in [`../examples/lib/azure-models.ts`](../examples/lib/azure-models.ts).
+
+**Optimizations:** Hash-set membership turns naive nested scans from O(E·T) into O(E + T); the trade-off is O(E + T) temporary set memory, and skipping deletion computation in Incremental avoids a second scan. **Complexity:** O(E + T) time and O(E + T) auxiliary space for E existing and T template resources.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: What-if Modify noise hides a real destructive change**
+
+- **Naive assumption / failure mode:** Reviewers can scan what-if output by counting Modify lines or treating recurring noise as harmless.
+- **Mechanism and observable signal:** Read-only, defaulted, or differently serialized properties produce repeated `Modify` entries, desensitising reviewers; a real delete or provider-side reset sits inside the same list, and the deployment succeeds with an unexpected change.
+- **Production practice and trade-off:** Normalize and pin API versions, bucket expected noise, and require explicit review of every delete and high-impact change plus service-specific maintenance checks; this takes review time but avoids hidden destructive updates.
+
+**Case 2: ARM `202 Accepted` treated as completion**
+
+- **Naive assumption / failure mode:** A successful deployment command response means the resource is ready for downstream configuration.
+- **Mechanism and observable signal:** The provider returns `202` with an `Azure-AsyncOperation` or `Location` URL and provisioning continues; a client that skips polling configures a half-created resource, showing deployment success alongside `InProgress` provisioning state and downstream application errors.
+- **Production practice and trade-off:** Poll the returned operation URL, retain correlation and request IDs, and gate downstream steps on terminal provisioning state plus health checks; this adds polling time and retry handling but prevents premature configuration.
+
+**Case 3: Alternating Terraform plan after a provider-ownership overlap**
+
+- **Naive assumption / failure mode:** A flapping plan can be silenced with `ignore_changes` without changing ownership.
+- **Mechanism and observable signal:** AzureRM and AzAPI (or two providers) manage the same resource or property; refresh sees the other writer's value and plans to restore its own on every run, so the plan alternates between two values.
+- **Production practice and trade-off:** Assign one provider owner per resource/property, migrate ownership through a deliberate state move, and reserve `ignore_changes` for documented external controllers; this requires refactoring state but removes perpetual diffs.
+
+## Expert and Niche Boundary Cases
+
+- **Complete mode deletes unmanaged production resources — Trigger:** A Complete-mode template lists only a subset of a shared resource group that also holds a production database. **Observable signal:** `planDeployment` returns the omitted database in `toDelete` and an empty delete set once the template matches existing resources. **Blast radius:** Every resource in the group omitted from the template, including manually created or other-team resources. **Decision/containment rule:** Ban Complete mode for production, use Incremental reconciliation or Deployment Stacks with an explicit ownership manifest. Proof: [`../examples/03-arm-bicep-and-stacks.test.ts`](../examples/03-arm-bicep-and-stacks.test.ts) › `"Negative: Complete mode deletes pre-existing production resources missing from the template"` — asserts Complete mode puts the missing production database in `toDelete`.
+- **Deployment Stack deny settings override Subscription Owner — Trigger:** A `denyWriteAndDelete` stack is targeted by a subscription Owner not in `excludedPrincipals`, and by a listed break-glass principal. **Observable signal:** Owner write and delete both return `403`, while the excluded principal is allowed. **Blast radius:** Even subscription-level Owner role assignments cannot directly mutate managed stack resources, and every excluded principal becomes a privileged bypass. **Decision/containment rule:** Keep `excludedPrincipals` minimal, use stable object IDs, and protect the excluded break-glass identity with PIM and monitoring. Proof: [`../examples/03-arm-bicep-and-stacks.test.ts`](../examples/03-arm-bicep-and-stacks.test.ts) › `"denyWriteAndDelete blocks even Subscription Owner unless in excludedPrincipals"` — asserts Owner write/delete are denied and the excluded principal is allowed.
+- **Offline compliance gate catches public blobs and weak TLS — Trigger:** A generated template contains a storage account with public blob access or TLS below 1.2 alongside a non-storage resource. **Observable signal:** `auditStorageCompliance` returns `compliant: false` with two violations naming `allowBlobPublicAccess` and `minimumTlsVersion`, and ignores the unrelated resource; a compliant account passes with no violations. **Blast radius:** If the gate is skipped, the unsafe configuration reaches deployment unchecked; offline checks still cannot prove live policy or authorization. **Decision/containment rule:** Run the gate on compiled artifacts in CI, fail closed, and pair with cloud-backed what-if/PSRule checks. Proof: [`../examples/03-arm-bicep-and-stacks.test.ts`](../examples/03-arm-bicep-and-stacks.test.ts) › `"Offline compliance gate denies public blob access and TLS below 1.2"` — asserts both violations are reported and the compliant fixture passes.
+
+## Continuity
+
+- **Previous module:** [Module 02: Microsoft Entra ID, RBAC, and Workload Identity](02-entra-id-rbac-and-workload-identity.md) — the identity and authorization boundary that deployment identities pass through.
+- **Next module:** [Module 04: Virtual Networking, Private Link, and Traffic Routing](04-virtual-networking-private-link-and-routing.md) — the network boundaries the deployed resources attach to.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 3 of 10; delivery shelf for ARM, Bicep, Deployment Stacks, and policy-as-code gates.
+- **Cross-track ownership:** [terraform · Module 01 §2: Declarative Convergence vs. Imperative Orchestration](../../../technologies/terraform/modules/01-iac-and-terraform-model.md#2-declarative-convergence-vs-imperative-orchestration) owns IaC convergence theory; this track adds ARM resource-provider API contracts, deployment scopes, Complete-mode deletion, Bicep compilation, and Deployment Stack deny settings.
+- **Cross-track ownership:** [terraform · Module 08 §2: Native HCL Testing: terraform test, Mock Providers, and Override Mechanics](../../../technologies/terraform/modules/08-testing-and-policy-as-code.md#2-native-hcl-testing-terraform-test-mock-providers-and-override-mechanics) owns provider-neutral IaC testing; this track adds AzureRM versus AzAPI ownership boundaries, PSRule for Azure, and the limits of offline validation.
+
 ## 13. Interview Drill
 
 ### Q1: A pipeline deploys one application module to a shared resource group with Complete mode. The template contains no database or monitoring resources, and the pipeline reports success after deleting both. What failed in the design, and what is the safer replacement?

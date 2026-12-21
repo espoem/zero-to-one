@@ -573,6 +573,41 @@ type TestNumber = Expect<Equal<typeof parsedNumber, number>>;
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A `void` callback hides a rejected promise**
+
+- **Naive assumption / failure mode:** An event-bus API accepts `(event: string) => void`, and a caller registers an `async` handler that throws, assuming the callback contract makes the error the caller's problem.
+- **Mechanism and observable signal:** `void` in a function type means the caller ignores the return value, not that the function returns `undefined`; the async handler still returns a rejected `Promise`, which surfaces as an `unhandledRejection` warning or process exit rather than a type error at registration.
+- **Production practice and trade-off:** Type async-capable listeners as `(event: string) => Promise<void>` or accept `void | Promise<void>` and route the promise through an error handler; the bus must now decide whether to await listeners, trading fire-and-forget latency for observable failures.
+
+**Case 2: `Map.has()` cannot narrow a later `Map.get()`**
+
+- **Naive assumption / failure mode:** A cache checks `if (cache.has(key))` and then passes `cache.get(key)` to code expecting a defined value, assuming the guard narrows the lookup.
+- **Mechanism and observable signal:** Narrowing tracks references, not separate method call results, so `get(key)` stays `V | undefined`; if the code compiles under a cast or loose setting, a stored `undefined` or an evicted entry lets `undefined` flow into downstream code and fail at a distant property access.
+- **Production practice and trade-off:** Read once into a local and check that value, or wrap the cache behind a helper returning a discriminated `Option<T>`; the trade-off is a second check or a wrapper allocation instead of duplicated lookups.
+
+**Case 3: `Promise.allSettled` rejected reasons bypass checking as `any`**
+
+- **Naive assumption / failure mode:** A batch loader catches failures with `Promise.allSettled` and treats the rejected branch's `reason` as a typed `Error`, logging `reason.message` or mapping `reason.status` directly.
+- **Mechanism and observable signal:** The standard library types `PromiseSettledResult<T>.reason` as `any`, so arbitrary property access compiles; at runtime a rejected string or object produces `undefined` messages or crashes inside error formatting, observable in logs as blank reasons or an uncaught TypeError in the catch path.
+- **Production practice and trade-off:** Treat `reason` as `unknown` immediately and normalise it through an explicit converter; this adds a small adapter per batch boundary in exchange for turning untyped rejection values into a stable error shape.
+
+## Expert and Niche Boundary Cases
+
+- **`JSON.parse` returns `any` until narrowed as `unknown` — Trigger:** Reading a field from a `JSON.parse` result without an intervening annotation or guard. **Observable signal:** `unknown` rejects property access under a `@ts-expect-error` fixture, while the same access on the un-annotated `any` result compiles and only the guarded path narrows to `number`. **Blast radius:** Every downstream expression inherits `any`, disabling checks far from the parse site. **Decision/containment rule:** Annotate parse results as `unknown` and narrow with structural checks or a schema at the boundary. Proof: [`../examples/02-essential-types/essential-types.test.ts`](../examples/02-essential-types/essential-types.test.ts) › `"JSON.parse returns any; annotate it as unknown and narrow"` — asserts property access on `unknown` is a type error and that the `typeof`/`in` guard narrows the value to `number` at runtime.
+- **`Map.has()` does not narrow `Map.get()` — Trigger:** Checking membership with `roles.has('ada')` and then reading `roles.get('ada')` in the same branch. **Observable signal:** Both before and inside the `has` guard, `get` is typed `'admin' | 'user' | undefined`; the test asserts that exact union twice. **Blast radius:** Cache lookups and permission maps silently carry an optional value into code that assumes presence. **Decision/containment rule:** Bind `const value = map.get(key)` once and narrow the binding, or use a total wrapper that encodes absence separately. Proof: [`../examples/02-essential-types/essential-types.test.ts`](../examples/02-essential-types/essential-types.test.ts) › `"Set and Map are generic; Map.get always includes undefined"` — asserts `get` keeps `undefined` inside the `has` branch and checks the stored `'admin'` value at runtime.
+- **Generator `IteratorResult` narrows on `done` with distinct yield and return types — Trigger:** Calling `next()` on a `Generator<number, 'done', undefined>` and reading `value` before checking `done`. **Observable signal:** Inside `!done` the value is `number`; in the `done` branch it is the literal `'done'`, and iterator helpers over `[1, 2, 3].values()` type as `IteratorObject<number, undefined, unknown>` with the expected `[4, 6]` output. **Blast radius:** Consumers that ignore `done` or assume a generic iterable's return type lose the distinction between yielded values and the return value. **Decision/containment rule:** Narrow on `result.done` before reading `value`, and annotate custom generators with all three type parameters. Proof: [`../examples/02-essential-types/essential-types.test.ts`](../examples/02-essential-types/essential-types.test.ts) › `"built-in iterators: IteratorObject, iterator helpers and generator types"` — asserts both `IteratorResult` branches, the helper chain's type, and the materialised `[4, 6]` array.
+
+## Continuity
+
+- **Previous module:** [Module 01: Toolchain & Compiler Model (TypeScript 7)](01-toolchain-and-compiler-model.md) established erasure, compiler defaults, and how types are checked without running.
+- **Next module:** [Module 03: Unions, Narrowing & Control-Flow Analysis](03-unions-narrowing-and-control-flow.md) turns the set model introduced here into control-flow narrowing and exhaustiveness checking.
+- **Study path:** Stop 2 of the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [javascript · Module 02 §1: The eight language types](../../../languages/javascript/modules/02-types-values-coercion.md#1-the-eight-language-types) owns runtime values and coercion; this track adds the static type set model, literal widening, and inference rules.
+- **Cross-track ownership:** [javascript · Module 05 §1: The two protocols](../../../languages/javascript/modules/05-iterators-generators.md#1-the-two-protocols) owns the runtime iterator and generator protocols; this track adds `IteratorResult`, `Generator`, and `IteratorObject` typing.
+- **Cross-track ownership:** [javascript · Module 07 §1: A promise is a state machine plus a reaction list](../../../languages/javascript/modules/07-async-in-depth.md#1-a-promise-is-a-state-machine-plus-a-reaction-list) owns Promise reactions and job semantics; this track adds `Promise<T>`, `Awaited`, and tuple inference for `Promise.all`.
+
 ## Interview Drill
 
 <details><summary>1. What is the type of <code>const method = "GET"</code> vs <code>let method = "GET"</code>, and why?</summary>

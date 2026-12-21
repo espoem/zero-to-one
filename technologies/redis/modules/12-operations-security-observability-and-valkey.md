@@ -2,7 +2,7 @@
 
 The previous modules explain how Redis works; this one is about running it without incidents. It covers network exposure and the attacks that compromised thousands of open Redis servers, ACLs and TLS, the latency-diagnosis toolkit (`SLOWLOG`, `LATENCY`, `INFO`, hot and big keys), the kernel settings Redis needs, the metrics worth alerting on, and finally a structured delta between Redis 8.x and Valkey 9.x plus the version history of both.
 
-**Executable proofs:** [`examples/ts/12-operations-and-security.test.ts`](../examples/ts/12-operations-and-security.test.ts) with [`src/ops.ts`](../examples/ts/src/ops.ts) (INFO parsing, a production lint, a subset of the ACL rule language); [`examples/ts/integration/12-operations.test.ts`](../examples/ts/integration/12-operations.test.ts) (real ACL users and `ACL DRYRUN`, `SLOWLOG`, `LATENCY`, `INFO commandstats`, `HOTKEYS` on 8.6+).
+**Executable proofs:** [`examples/ts/12-operations-and-security.test.ts`](../examples/ts/12-operations-and-security.test.ts) with [`lib/ops.ts`](../examples/ts/lib/ops.ts) (INFO parsing, a production lint, a subset of the ACL rule language); [`examples/ts/integration/12-operations.test.ts`](../examples/ts/integration/12-operations.test.ts) (real ACL users and `ACL DRYRUN`, `SLOWLOG`, `LATENCY`, `INFO commandstats`, `HOTKEYS` on 8.6+).
 
 ---
 
@@ -368,6 +368,83 @@ Dates before 2024 are given by year only; Redis 8.x quarters are from the "What'
 | Production lint rules | four `lint` tests | — |
 | `HOTKEYS` | — | `HOTKEYS (8.6+) …` (**8.6+, not executed while authoring**) |
 | Valkey behaviour | — | run the whole suite with `REDIS_IMAGE=valkey/valkey:9.1.3` (**not executed: no Docker here**) |
+
+---
+
+## Key Algorithms in Code
+
+### ACL rule evaluation
+
+<!-- algorithm: ACL_CHECK lib=../examples/ts/lib/ops.ts#check -->
+
+```text
+ACL_CHECK(user, cmd, keys)
+1   if NOT user.enabled then return DISABLED
+2   if cmd not in user.commands then return NOPERM-COMMAND
+3   // invariant: user.commands and user.patterns were built by applying rules left to right,
+4   //            so a later + or - overrides earlier rules for the same command or category
+5   write ← cmd in WRITE_COMMANDS
+6   for each key in keys do
+7       // invariant: a key is allowed only if some pattern matches it with permission for read/write
+8       if NOT any pattern p in user.patterns where MATCH(p.glob, key) AND (write ? p.write : p.read)
+9           then return NOPERM-KEY
+10  return OK
+```
+
+The invariant holds because `setUser` mutates the command set in rule order and `check` requires both command permission and a matching read/write pattern for every key. Work is $O(|\text{patterns}| \cdot |\text{keys}|)$ per check. Implemented in [`../examples/ts/lib/ops.ts`](../examples/ts/lib/ops.ts).
+
+**Optimizations:** precomputing command categories into a set makes membership $O(1)$ (trade-off: memory per user), and `%R~`/`%W~` selectors express read-only key patterns without separate users (trade-off: operators must remember older clients may not understand selectors).
+
+### Production configuration lint
+
+<!-- algorithm: LINT_CONFIG lib=../examples/ts/lib/ops.ts#lint -->
+
+```text
+LINT_CONFIG(config, host, role)
+1   findings ← empty list
+2   // invariant: each rule contributes at most its documented finding and leaves config unchanged
+3   if public bind AND protected-mode = no AND default user has no password
+4       then add CRITICAL 'exposed on all interfaces without password'
+5   if host.thp = always then add WARNING 'THP fork/COW amplification'
+6   if host.overcommitMemory ≠ 1 then add WARNING 'fork may fail'
+7   if maxmemory = 0 OR maxmemory > 0.8 · host.ramBytes then add WARNING 'memory headroom'
+8   if role = store AND policy starts with 'allkeys-' then add CRITICAL 'eviction on durable store'
+9   if role = store AND no AOF AND no RDB saves then add CRITICAL 'durable store with no persistence'
+10  if slowlog-log-slower-than < 0 then add WARNING 'slow log disabled'
+11  return findings
+```
+
+The invariant holds because every rule is a side-effect-free predicate over the supplied configuration and host facts, and findings are only appended. Execution is $O(C)$ for the configuration keys inspected. Implemented in [`../examples/ts/lib/ops.ts`](../examples/ts/lib/ops.ts).
+
+**Optimizations:** checking configuration in CI or an init job catches exposed ports, THP/overcommit and eviction/persistence mismatches before traffic arrives (trade-off: static checks cannot see runtime-only memory pressure or transient replication lag).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Upgrading to Redis 8 expands ACL categories to module commands**
+
+- **Naive assumption / failure mode:** An operator assumes an application user granted `+@read +@write` on an older server keeps the same effective command surface after upgrading to Redis 8 with bundled modules.
+- **Mechanism and observable signal:** Module commands such as `FT.SEARCH`, `JSON.SET` and probabilistic commands join ACL categories in Redis 8, so a user whose `%R~`/pattern scope or command exclusions assumed only core commands can suddenly invoke or be denied module commands; observable signal is new `NOPERM` errors or [`ACL DRYRUN`](../../../technologies/redis) showing unexpectedly allowed commands after the upgrade.
+- **Production practice and trade-off:** Re-audit ACL rules against the target version's command categories, pin users with explicit command lists where needed, and test ACL checks before rollout; the trade-off is narrower rules requiring maintenance against an expanded implicit privilege surface.
+
+**Case 2: Hot keys defeat a single-node bottleneck even with kernel tuning**
+
+- **Naive assumption / failure mode:** A team enables THP off, overcommit and larger `somaxconn`, sees kernel warnings disappear, and expects the one hot counter key to stop stalling the instance.
+- **Mechanism and observable signal:** All operations on one key still execute serially on the single command thread (and on one shard in Cluster); `HOTKEYS` (8.6+) or client latency shows one key dominating while CPU and latency violate SLO despite healthy kernel counters.
+- **Production practice and trade-off:** Split hot counters across N keys and sum client-side, use client-side caching or replicas for hot reads, or shard by tenant; the trade-off is aggregation and consistency complexity against single-core saturation and Cluster hot slots.
+
+## Expert and Niche Boundary Cases
+
+- **ACL rules apply left to right — Trigger:** A user rule list grants `+@all` then removes `-@dangerous` and later re-adds a single command such as `+keys`. **Observable signal:** The final command set reflects the last matching modifier: `KEYS` is allowed after re-adding, while a later `-@dangerous` without re-add denies it. **Blast radius:** Operators assuming rules are additive or order-independent accidentally grant dangerous commands or lock out applications. **Decision/containment rule:** Review rule order during ACL changes and use `ACL DRYRUN` to verify effective permissions before deploy. Proof: [`../examples/ts/12-operations-and-security.test.ts`](../examples/ts/12-operations-and-security.test.ts) › `"ACL: rules apply left to right; a later + re-allows what an earlier - removed"` — asserts `KEYS` is allowed when re-added after `-@dangerous` and denied when `-@dangerous` comes last.
+- **`%R~` restricts a key pattern to read-only access — Trigger:** A user has `+@read +@write` on `%R~config:*` and full access on `~cache:*`. **Observable signal:** `GET config:flags` is allowed, `SET config:flags` is denied with `NOPERM-key`, and `SET cache:x` is allowed. **Blast radius:** Without read-only selectors a shared pattern grant gives write access to sensitive configuration keys. **Decision/containment rule:** Use `%R~`/`%W~` selectors or separate key prefixes for users that read configuration but must never modify it. Proof: [`../examples/ts/12-operations-and-security.test.ts`](../examples/ts/12-operations-and-security.test.ts) › `"ACL: %R~ grants read-only access to a key pattern (7.0+ selectors)"` — asserts read allowed and write denied on the restricted pattern while a writable pattern still permits `SET`.
+- **A durable store with `allkeys-*` eviction and no persistence is flagged twice — Trigger:** Configuration lint runs with role `store`, an `allkeys-lru` policy and both AOF disabled and RDB save intervals empty. **Observable signal:** `lint` returns critical findings for eviction on durable data and for having no persistence, not just one warning. **Blast radius:** A mislabelled cache configuration on persistent data can silently evict sessions or records and lose everything on restart. **Decision/containment rule:** Use `noeviction` and enable AOF/RDB for stores; run the lint in deployment review for both role labels. Proof: [`../examples/ts/12-operations-and-security.test.ts`](../examples/ts/12-operations-and-security.test.ts) › `"negative: a durable store with allkeys-* eviction and no persistence is flagged twice"` — asserts both critical findings are reported for the misconfigured durable store.
+
+## Continuity
+
+- **Previous module:** [Module 11: Redis Cluster](11-redis-cluster.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 12 (network exposure, ACLs, TLS, latency, hot/big keys, host settings, Valkey delta, version history).
+- **Cross-track ownership:** [security-identity · Module 10 §1: Evolution of Access Control Models](../../../architecture/security-identity/modules/10-authorization-models.md#1-evolution-of-access-control-models) owns authorization model theory; this track adds Redis ACL rule order, key patterns and `%R~`/`%W~` selectors.
 
 ---
 

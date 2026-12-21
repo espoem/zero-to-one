@@ -3,7 +3,7 @@
 A system is only as good as the decisions it lets people make. The vocabulary in this module is the shared language between engineering and product design: it names the cognitive effects, research methods, information-architecture structures, onboarding mechanics, writing rules and evaluation instruments that determine whether a technically correct system is usable, learnable and honest. It complements [Module 29](29-design-vocabulary-i-software-system-architecture.md) (software, architecture and system primitives) and cross-links to the tracks that own the underlying platform mechanics.
 
 > [!NOTE]
-> **Cross-Track Knowledge Ownership.** CSS layout, color and motion mechanics are owned by [`languages/css`](../../../languages/css/README.md); component framework realisations by [`technologies/react`](../../../technologies/react/README.md) and [`technologies/solidjs`](../../../technologies/solidjs/README.md); accessibility conformance details live with the web-platform material in `languages/css` and the security/privacy bounds in [`architecture/security-identity`](../../security-identity/README.md). This module owns the **product and UX design vocabulary** used when framing requirements ([Module 01](01-framing-requirements-and-delivery.md)) and evaluating a design.
+> **Cross-Track Knowledge Ownership.** CSS layout, color and motion mechanics are owned by the `languages/css` track; component framework realisations by the `technologies/react` and `technologies/solidjs` tracks; accessibility conformance details live with the web-platform material in `languages/css` and the security/privacy bounds in the `architecture/security-identity` track. This module owns the **product and UX design vocabulary** used when framing requirements ([Module 01](01-framing-requirements-and-delivery.md)) and evaluating a design.
 
 Term entries are grouped by the design activity they support: understanding users, structuring information, shaping flows, writing the interface, and measuring the result.
 
@@ -188,7 +188,42 @@ A design is a hypothesis. These are the instruments that test it, the numbers th
 
 ---
 
-## 7. Interview Drill
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Optimistic save declares success before the server refuses the write**
+
+- **Naive assumption / failure mode:** An inline-editing flow (§4) paints the change immediately and shows a saved state, assuming the server will accept it because the client validated the same rules locally.
+- **Mechanism and observable signal:** The server rejects the write minutes later with a version conflict (another device edited meanwhile), and the silent discard violates system status visibility (§1) — observable as support reports of vanished edits and a conflict-telemetry spike while the client-side save-success rate stays at 100%.
+- **Production practice and trade-off:** Queue the mutation with its base version, render saving, saved, and conflict as three distinct persistent states, and resolve conflicts with an explicit merge choice rather than overwrite — the trade-off is visible-state complexity and occasional interruption against losing user work invisibly.
+
+**Case 2: A novelty-driven A/B lift hides an accessibility regression**
+
+- **Naive assumption / failure mode:** A variant showing a 5% conversion lift in week one is shipped, because the guardrail dashboard (latency, errors, revenue) shows no breach.
+- **Mechanism and observable signal:** Early lift is partly novelty effect (§6), and the unsegmented guardrails average away a cohort that cannot complete the new mandatory confirmation step by keyboard or screen reader — observable as assisted-technology task completion collapsing in segmented funnel data while aggregate conversion peaks.
+- **Production practice and trade-off:** Pre-register segmented guardrails by input modality, run the experiment past the novelty window, and check retention rather than first-week clicks — the trade-off is a slower ship decision against shipping a conversion win that excludes a user cohort and decays anyway.
+
+**Case 3: The permission prompt fires before there is value to justify it**
+
+- **Naive assumption / failure mode:** Asking for notification permission at first launch maximises the chance of reaching users, assuming a declined prompt can simply be re-asked later.
+- **Mechanism and observable signal:** The operating-system prompt is sticky — a launch-time request with no demonstrated value is declined and, on most platforms, cannot be re-presented in-app, so even genuinely transactional notifications (shipment, security alerts) never arrive — observable as grant rate by prompt-timing cohort and a permanent delivery-failure segment in telemetry.
+- **Production practice and trade-off:** Prime the permission in context at the moment of value (§4 permission priming) and defer registration until work needs persisting, accepting fewer early notifications — the trade-off is a smaller reachable audience on day one against a durable, consenting channel for the messages that matter.
+
+## Expert and Niche Boundary Cases
+
+- **Server-fast, perception-slow flows — Trigger:** the backend answers in 300 ms but mobile round-trip plus render pushes perceived feedback past the roughly 400 ms Doherty threshold (§1) on slow networks. **Observable signal:** abandonment and rage clicks concentrate in the low-bandwidth segment while desktop metrics stay clean. **Blast radius:** the entire mobile funnel, invisible in aggregate latency. **Decision/containment rule:** move feedback to the client with optimistic UI and honest skeletons, and measure perceived latency per network segment. Proof: non-executable — perceived-latency thresholds are human-factors measurements; `../examples/` checks that the terms are taught, not timing behaviour.
+- **Choice overload at facet scale — Trigger:** a filter surface presents dozens of equally weighted facets and values flatly, stacking Hick's Law decision cost on Miller's Law chunking limits (§§1, 3). **Observable signal:** first-click accuracy drops and zero-results searches rise in tree-test and funnel data despite a complete index behind the UI. **Blast radius:** findability for the long tail of the catalogue. **Decision/containment rule:** group facets into chunks, recommend a default path, and progressively disclose the remainder. Proof: non-executable — decision-time growth is measured with users and tree tests, not modelled in `../examples/`.
+- **Cancellation parity as a legal boundary — Trigger:** sign-up is one click in-app but cancellation requires a phone call, the asymmetry defined in §6 symmetric consent. **Observable signal:** complaint volume and regulator attention rather than product metrics; churn metrics may even improve briefly. **Blast radius:** trust plus exposure under consumer-protection regimes that mandate symmetric cancellation. **Decision/containment rule:** make cancellation the same modality and step count as enrolment, regardless of short-term retention effect. Proof: non-executable — the constraint is normative and legal, with no executable model; `../examples/` verifies the vocabulary only.
+- **Locale expansion breaks fixed layouts and plural rules — Trigger:** a launch localisation expands strings by roughly 30% (German) into fixed-width controls, and count strings are built by concatenation instead of ICU plural rules (§5 localisation-ready copy). **Observable signal:** truncated call-to-action labels in screenshot QA and grammatically wrong plural forms for locales with few, many, and other categories. **Blast radius:** every locale beyond the source language, concentrated in the highest-intent controls. **Decision/containment rule:** localise with full-sentence ICU MessageFormat, budget layout room for expansion, and screenshot-test the longest locale before release. Proof: non-executable — truncation and plural correctness are rendering and locale-data properties outside `../examples/`.
+
+## Continuity
+
+- **Previous module:** [Module 29: Design Vocabulary I](29-design-vocabulary-i-software-system-architecture.md) ends at the interface primitives; this module continues into the human-side vocabulary those interfaces must serve.
+- **Next module:** [Module 31: Canonical Designs V](31-canonical-designs-v-production-deltas.md) returns to production compositions where the regime, polling, and presence decisions named here become load-bearing.
+- **Study path:** [STUDY-PATH.md — Stop 7 practice shelf](../STUDY-PATH.md#stop-7-practice-shelf-by-archetype) places this module on the **Scaling, patterns, and vocabulary** archetype route; its mastery-ladder row is in [§2.2](../STUDY-PATH.md#22-practice-shelf-modules-19).
+- **Cross-track ownership:** [css · Module 15 §9: Accessibility and Resilience](../../../languages/css/modules/15-ui-engineering-vocabulary.md#9-accessibility-and-resilience) owns web-platform accessibility mechanics; this module adds only the product-level operability framing in §1.
+- **Cross-track ownership:** [css · Module 15 §5: Components and Interaction States](../../../languages/css/modules/15-ui-engineering-vocabulary.md#5-components-and-interaction-states) owns component and state vocabulary; this module adds only the flow, journey, and evaluation language around those components.
+
+## Interview Drill
 
 **Q1. Distinguish affordance, signifier and mental model with a concrete failure.**
 <details><summary>Model Answer</summary>

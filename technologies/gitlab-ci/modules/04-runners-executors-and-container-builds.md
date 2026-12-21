@@ -2,7 +2,7 @@
 
 > **Primary sources:** GitLab Runner Architecture Specification ([GitLab Runner Internals](https://docs.gitlab.com/runner/)); GitLab Fleeting and Docker-Autoscaler Documentation (GitLab 19.x); Linux Kernel Namespaces and Capabilities ([`user_namespaces(7)`](https://man7.org/linux/man-pages/man7/user_namespaces.7.html)); Open Container Initiative ([Runtime & Image Specs](https://opencontainers.org/)).
 >
-> **Executable proof:** [`examples/ts/04-runners-executors-and-container-builds.test.ts`](../examples/ts/04-runners-executors-and-container-builds.test.ts) asserts runner job polling dispatch state machines, fleeting autoscaling capacity algorithms, distributed S3 cache key resolution, and rootless container build security boundaries.
+> **Executable proof:** [`examples/ts/04-runners-executors-and-container-builds.test.ts`](../examples/ts/04-runners-executors-and-container-builds.test.ts) asserts executor selection mapping and container build security boundaries, including rootless BuildKit and Kaniko.
 >
 > **Cross-links:** For in-depth container building internals, BuildKit architecture, and multi-stage caching, see [Building Images with Dockerfile and BuildKit](../../containers/modules/08-building-images-dockerfile-and-buildkit.md). For rootless OCI tools, Buildah, and Skopeo, see [Docker vs. Podman, Buildah, and Skopeo](../../containers/modules/10-docker-vs-podman-buildah-skopeo.md).
 
@@ -53,7 +53,7 @@ Unlike push-based CI architectures (where a central master pushes commands into 
 
 ### 1.2 Runner Token Lifecycle and Governance
 
-Historically, GitLab used shared "Registration Tokens" which allowed anyone with the token to register arbitrary runners. In modern GitLab 19, registration tokens are completely removed in favor of **Runner Authentication Tokens** (`glrt-` prefix):
+Historically, GitLab used shared "Registration Tokens" which allowed anyone with the token to register arbitrary runners. Legacy registration tokens are deprecated and the legacy registration workflow can be disabled from GitLab 17.0, in favor of **Runner Authentication Tokens** (`glrt-` prefix):
 
 - Tokens are created explicitly in the GitLab UI or API with pre-defined metadata (tags, executor type, lock status, protected status).
 - Tokens are assigned strict security scopes: **Instance Runners** (shared across the entire organization), **Group Runners** (shared across all projects in a namespace), and **Project Runners** (locked to a single repository).
@@ -92,9 +92,9 @@ flowchart TD
 
 Managing fixed runner infrastructure leads to either idle resource waste during off-hours or severe queue congestion during peak development periods.
 
-### 3.1 The Retirement of Docker-Machine
+### 3.1 The Docker-Machine Deprecation
 
-For years, GitLab relied on `docker-machine` to autoscale cloud instances. However, Docker Inc. abandoned `docker-machine` in 2018. In modern GitLab 19, `docker-machine` is completely superseded by the **Docker-Autoscaler executor** paired with the **Fleeting plugin framework**.
+For years, GitLab relied on `docker-machine` to autoscale cloud instances. Docker Inc. deprecated its own Docker Machine; GitLab maintains a fork with critical fixes only. The `docker+machine` executor was deprecated in GitLab 17.5 and is scheduled for removal in GitLab 20.0 (May 2027), replaced by the **Docker-Autoscaler executor** paired with the **Fleeting plugin framework**.
 
 ```mermaid
 flowchart LR
@@ -358,7 +358,7 @@ CALCULATE-FLEETING-CAPACITY(QueueDepth, ActiveVMs, ScalingPolicy)
 
 | Dimension | Legacy GitLab Runner (< 15.x) | Modern GitLab 19+ Paradigm | Technical Rationale |
 | :-- | :-- | :-- | :-- |
-| **Autoscaling Engine** | Legacy `docker-machine` fork (unmaintained since 2018) | **Docker-Autoscaler** paired with modern **Fleeting** plugins | `docker-machine` had unpatched security CVEs, broken cloud drivers, and poor VM lifecycle control. |
+| **Autoscaling Engine** | Legacy `docker+machine` executor (deprecated in GitLab 17.5, scheduled removal in 20.0; GitLab fork receives critical fixes only) | **Docker-Autoscaler** paired with modern **Fleeting** plugins | `docker-machine` is in maintenance mode with no new features; Docker-Autoscaler delegates provisioning to cloud APIs with better VM lifecycle control. |
 | **Registration Protocol** | Shared plaintext Registration Tokens stored in documentation | Scoped **Runner Authentication Tokens** (`glrt-` prefix) | Registration tokens created rogue runners and could not be selectively revoked or scoped to specific executors. |
 | **Container Building** | Privileged Docker-in-Docker (`privileged = true`) | Rootless BuildKit / Buildah / Kaniko via User Namespaces | Eliminates host kernel compromise risks and prevents container breakout privilege escalations. |
 | **Cache Storage** | Local host directories or NFS shared file mounts | Direct S3 / MinIO distributed object storage with direct streaming | Host mounts created cache poisoning across branches; NFS had terrible locking performance and high I/O latency. |
@@ -405,6 +405,41 @@ CALCULATE-FLEETING-CAPACITY(QueueDepth, ActiveVMs, ScalingPolicy)
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Correct tags, pending job — on merge requests only**
+
+- **Naive assumption / failure mode:** A job's tags match registered runners, so a pending merge request job is diagnosed as a flaky or undersized fleet.
+- **Mechanism and observable signal:** Lease eligibility combines tag matching with runner access level for the ref at scheduler dispatch, so protected runners will not lease an unprotected merge request job while the identical job runs on the default branch — observable as ref-dependent pending behaviour with identical tags.
+- **Production practice and trade-off:** Register separate unprotected validator runners with the same tags for merge request work and keep protected runners for deploy jobs; the trade-off is maintaining two fleets against one confused fleet.
+
+**Case 2: Pre-warmed instances keep yesterday's runner configuration after a fleet change**
+
+- **Naive assumption / failure mode:** A fleet configuration change is deployed, and the next jobs are assumed to run under it immediately because the autoscaler reads configuration centrally.
+- **Mechanism and observable signal:** Pre-warmed pool instances under [Section 3](#3-autoscaling-fleet-mechanics-docker-autoscaler-and-fleeting) were launched before the change with the old executor image and runner configuration, and keep serving jobs until recycled — observable as intermittent old-version behaviour in job logs that correlates with which pooled instance leased the job.
+- **Production practice and trade-off:** Drain or recycle the warm pool as part of every configuration rollout and version-tag instances by configuration generation; the trade-off is a brief cold-start latency spike against split-brain fleet behaviour.
+
+**Case 3: The privileged build runner also leases ordinary merge request jobs**
+
+- **Naive assumption / failure mode:** A runner tagged for image builds is assumed to serve only platform-authored build jobs.
+- **Mechanism and observable signal:** Any job declaring the fleet's tags can lease the runner, and tags alone do not encode trust, so a merge request job that declares the build tag lands on the privileged host described in [Section 5.1](#51-docker-in-docker-dind-and-the-privileged--true-hazard) — observable as non-platform jobs in the privileged runner's recent-job list.
+- **Production practice and trade-off:** Gate privileged build jobs by protected-ref rules, keep the privileged fleet's tags distinct from the general fleet, and recycle instances after each job; the trade-off is a segregated build queue that can bottleneck image publishing.
+
+## Expert and Niche Boundary Cases
+
+- **Single-concurrency fleet serialises unrelated work — Trigger:** a runner tag is served by a fleet capped at one concurrent job while long and short jobs share the tag. **Observable signal:** short jobs stay `pending` behind one long-running job although other fleets idle. **Blast radius:** queue latency concentrates on whichever job lands first. **Decision/containment rule:** separate fleets by expected duration class instead of raising one shared concurrency limit. Proof: non-executable — lease contention on a live fleet is not modelled in the hermetic suites; see [§1.1](#11-the-polling-protocol-and-job-lease-lifecycle).
+- **Recreated runner entry silently offlines the daemon — Trigger:** an administrator recreates a runner entry in the UI, issuing a new authentication token while the existing daemon keeps the old one. **Observable signal:** the runner flips offline and its tagged jobs go pending. **Blast radius:** every job routed to that runner starves until the daemon is reconfigured. **Decision/containment rule:** manage runner tokens through configuration management so entry recreation and daemon rollout land together. Proof: non-executable — runner registration and token issuance are server-side behaviours; see [§1.2](#12-runner-token-lifecycle-and-governance).
+- **Private job image fails to pull only on the autoscaled fleet — Trigger:** a job declares a private-registry `image:` while Fleeting instances are provisioned without a credential helper for that registry. **Observable signal:** image-pull authorization failures at executor startup on autoscaled instances while the same job pulls successfully on a long-lived shell or Docker executor whose host holds registry credentials. **Blast radius:** every job using that image fails before its first script line, misread as a registry outage. **Decision/containment rule:** provision registry pull credentials on the instance template or credential helper, never as job variables echoed into logs, and smoke-pull each job image when the fleet image changes. Proof: non-executable — executor image pulling against a live registry is not exercised by the hermetic suites; see [§3.2](#32-fleeting-mechanics-and-capacity-planning).
+- **Fuse-overlayfs unavailable inside the unprivileged builder — Trigger:** a rootless Buildah job sets `STORAGE_DRIVER: fuse-overlayfs` on a Docker executor whose job container has no `/dev/fuse` access. **Observable signal:** the build fails at overlay mount before the first Dockerfile instruction, while the same Dockerfile succeeds with the `vfs` storage driver on the same executor. **Blast radius:** the rootless build fleet stalls and pressure builds to restore privileged DinD. **Decision/containment rule:** default the fleet builder image to `vfs` (or pass `/dev/fuse` where the kernel and executor allow it) and smoke-test the storage driver on every executor image change. Proof: non-executable — builder storage-driver behaviour against a live kernel is not exercised by the hermetic suites; see [§5.3](#53-modern-secure-image-building-rootless-buildkit-kaniko-and-buildah).
+
+## Continuity
+
+- **Previous module:** [Module 03: Pipeline Reuse, Components, and Child Pipelines](03-pipeline-reuse-components-and-child-pipelines.md) composes the pipelines that these runners execute.
+- **Next module:** [Module 05: Testing, Quality Gates, and Merge Trains](05-testing-quality-gates-and-merge-trains.md) spends runner capacity on parallel tests and quality gates.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md) places runner architecture after composition and before quality gates in the route.
+- **Cross-track ownership:** [containers · Module 08 §2: BuildKit Architecture and the Low-Level Builder](../../containers/modules/08-building-images-dockerfile-and-buildkit.md#2-buildkit-architecture-and-the-low-level-builder-llb) owns BuildKit and rootless build mechanics; this track adds only the GitLab Runner executor, autoscaler, and cache realisation.
+- **Cross-track ownership:** [kubernetes · Module 04 §1: The Pod as the Atomic Unit of Scheduling](../../kubernetes/modules/04-pods-and-workloads.md#1-formal-foundations-the-pod-as-the-atomic-unit-of-scheduling) owns pod lifecycle and workloads; this track adds only the GitLab Kubernetes executor pod lifecycle and service-container networking.
+
 ## Interview Drill
 
 <details><summary>1. Explain the architectural trade-offs between the Shell, Docker, and Kubernetes GitLab Runner executors.</summary>
@@ -422,9 +457,9 @@ Setting `privileged = true` completely dissolves the Linux container isolation s
 Rootless BuildKit executes the `buildkitd` daemon entirely within a Linux **User Namespace** (`CLONE_NEWUSER`). Inside the user namespace, the build process has the illusion of being root (UID 0) to manage chroots and filesystem ownership, but the host Linux kernel maps this virtual UID 0 to an unprivileged, non-root UID (such as UID 1000) on the host. If a malicious Dockerfile exploits an image parsing vulnerability to escape the BuildKit sandbox, the attacker arrives on the host operating system as an unprivileged user without kernel capabilities or raw device access, neutralizing the privilege escalation attack.
 </details>
 
-<details><summary>4. How does the Docker-Autoscaler and Fleeting architecture improve on the retired `docker-machine` executor?</summary>
+<details><summary>4. How does the Docker-Autoscaler and Fleeting architecture improve on the deprecated `docker-machine` executor?</summary>
 
-`docker-machine` was an abandoned tool with severe bugs, poor instance lifecycle management, and unpatched security issues. The modern Docker-Autoscaler executor utilizes the Fleeting plugin framework. Fleeting communicates natively with cloud provider auto-scaling APIs (AWS EC2, GCP GCE, Azure VMSS) via dedicated plugins. It supports proactive pre-warmed idle VM pools (reducing job startup delay), fine-grained instance recycling (`max_use_count = 1` ensures pristine, zero-leakage environments), scheduled time-of-day scale-to-zero capabilities, and robust instance health reaping, drastically improving stability and reducing cloud infrastructure costs.
+The legacy `docker+machine` executor (deprecated in GitLab 17.5, scheduled for removal in 20.0) relied on Docker's deprecated Docker Machine tool, which GitLab maintains as a fork with critical fixes only, and it lacked modern cloud-native lifecycle management. The modern Docker-Autoscaler executor utilizes the Fleeting plugin framework. Fleeting communicates natively with cloud provider auto-scaling APIs (AWS EC2, GCP GCE, Azure VMSS) via dedicated plugins. It supports proactive pre-warmed idle VM pools (reducing job startup delay), fine-grained instance recycling (`max_use_count = 1` ensures pristine, zero-leakage environments), scheduled time-of-day scale-to-zero capabilities, and robust instance health reaping, drastically improving stability and reducing cloud infrastructure costs.
 </details>
 
 <details><summary>5. How does distributed caching work in autoscaled runner fleets, and why does traffic bypass the GitLab coordinator?</summary>
@@ -434,7 +469,7 @@ In an autoscaled fleet, runner VMs are ephemeral and destroyed frequently, makin
 
 <details><summary>6. What is the difference between Runner Registration Tokens and modern Runner Authentication Tokens (`glrt-`)?</summary>
 
-Registration tokens were static, shared secrets associated with a project, group, or instance. Anyone who acquired a registration token could register an unvetted runner daemon against the GitLab instance, creating serious security blind spots. Modern Runner Authentication Tokens (`glrt-` prefix) invert this workflow: an administrator or project owner creates the runner entry in advance within the GitLab UI or API, assigning its tags, executor type, and security policies. GitLab generates a unique, single-use authentication token that can be revoked individually without affecting any other runners, providing strict access control and auditability.
+Registration tokens were static, shared secrets associated with a project, group, or instance. Anyone who acquired a registration token could register an unvetted runner daemon against the GitLab instance, creating serious security blind spots. Modern Runner Authentication Tokens (`glrt-` prefix) invert this workflow: an administrator or project owner creates the runner entry in advance within the GitLab UI or API, assigning its tags, executor type, and security policies. GitLab generates a reusable runner authentication token (shared across runner managers that use the same configuration, distinguished by `system_id`, and revocable independently of other runner definitions), providing strict access control and auditability.
 </details>
 
 <details><summary>7. What is the operational purpose of the `services:` block in a job definition, and how does networking function between the job and the service?</summary>
@@ -444,11 +479,11 @@ The `services:` keyword instructs the runner's container engine to spin up one o
 
 ---
 
-## 11. Proof Map and Verification
+## 10. Proof Map and Verification
 
-The architectural mechanisms, capacity algorithms, and security boundaries discussed in this module are proven by executable test suites in [`examples/ts/04-runners-executors-and-container-builds.test.ts`](../examples/ts/04-runners-executors-and-container-builds.test.ts):
+The executor selection matrix and container-build security assertions covered in this module are verified by [`examples/ts/04-runners-executors-and-container-builds.test.ts`](../examples/ts/04-runners-executors-and-container-builds.test.ts):
 
-- **Runner Polling & Lease State Machine**: Tests execute `RUNNER-POLLING-AND-DISPATCH-LOOP`, asserting that runner managers properly respect concurrency bounds (`concurrent` vs. `limit`) and transition leased jobs through heartbeat renewals.
-- **Fleeting Capacity Scaling Algorithm**: Tests execute `CALCULATE-FLEETING-CAPACITY`, proving that scaling decisions respect minimum/maximum fleet thresholds, idle target buffers, and scale-down cooldown timers.
-- **Distributed Cache Key Resolution**: Tests assert S3 cache key hashing, verifying branch-level isolation, lockfile checksum key derivation, and fallback key inheritance.
-- **Rootless Build Security Assertions**: Tests model the Linux namespace UID mapping of rootless BuildKit and Buildah, mathematically proving the containment of unprivileged build processes.
+- **Executor Selection Matrix**: Tests exercise `selectRunnerExecutor`, mapping isolated-container, Kubernetes-native, VM-scale, and host-direct requirements to docker, kubernetes, docker-autoscaler, and shell executors.
+- **Container Build Security Audit**: Tests exercise `auditContainerBuildSecurity` for privileged `docker:dind` on shared runners, dedicated privileged runners on untrusted fork code, and rootless BuildKit and Kaniko, with a property test asserting rootless BuildKit and Kaniko always yield risk level NONE across runner tags.
+
+Not executed in this suite: runner polling and lease/heartbeat state transitions, fleeting autoscaling capacity calculation with cooldown timers, and S3/MinIO cache-key hashing are conceptual algorithms.

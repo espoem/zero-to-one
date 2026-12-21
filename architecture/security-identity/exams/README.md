@@ -26,11 +26,11 @@ The CompTIA Security+ SY0-701 certification partitions cybersecurity into five c
 
 | Domain ID | Domain Description | Official Weight | Curriculum Modules | Executable Test Proofs | Coverage Status |
 | :-: | :-- | :-: | :-- | :-- | :-: |
-| **1.0** | **General Security Concepts** | **12%** | Modules 01, 02, 03, 10 | `examples/01-threat-modeling-dfd.test.ts`<br/>`examples/02-crypto-primitives.test.ts`<br/>`examples/03-password-peppering-argon2id.test.ts`<br/>`examples/10-authorization-rebac-cedar.test.ts` | ✅ Full |
-| **2.0** | **Threats, Vulnerabilities, and Mitigations** | **22%** | Modules 01, 05, 08, 11, 12 | `examples/01-threat-modeling-dfd.test.ts`<br/>`examples/05-session-cookie-browser.test.ts`<br/>`examples/08-jwt-vulnerabilities-and-dpop.test.ts`<br/>`examples/11-ssrf-dns-rebinding-cache-deception.test.ts`<br/>`examples/12-supply-chain-lockfile-verify.test.ts` | ✅ Full |
-| **3.0** | **Security Architecture** | **18%** | Modules 04, 05, 06, 09, 10, 14 | `examples/04-x509-pki-mtls.test.ts`<br/>`examples/05-session-cookie-browser.test.ts`<br/>`examples/06-oauth2-pkce-rtr.test.ts`<br/>`examples/09-webauthn-totp.test.ts`<br/>`examples/10-authorization-rebac-cedar.test.ts`<br/>`examples/14-envelope-encryption-and-crypto-shredding.test.ts` | ✅ Full |
-| **4.0** | **Security Operations** | **28%** | Modules 02, 03, 04, 07, 08, 13 | `examples/02-crypto-primitives.test.ts`<br/>`examples/04-x509-pki-mtls.test.ts`<br/>`examples/07-oidc-validation-and-noauth.test.ts`<br/>`examples/08-jwt-vulnerabilities-and-dpop.test.ts`<br/>`examples/13-secops-detection-signals.test.ts` | ✅ Full |
-| **5.0** | **Security Program Management and Oversight** | **20%** | Modules 01, 12, 13, 14 | `examples/01-threat-modeling-dfd.test.ts`<br/>`examples/12-supply-chain-lockfile-verify.test.ts`<br/>`examples/13-secops-detection-signals.test.ts`<br/>`examples/14-envelope-encryption-and-crypto-shredding.test.ts` | ✅ Full |
+| **1.0** | **General Security Concepts** | **12%** | Modules 01, 02, 03, 10 | `examples/01-threat-modeling-dfd.test.ts`<br/>`examples/02-crypto-primitives.test.ts`<br/>`examples/03-passwords-and-secrets.test.ts`<br/>`examples/10-authorization-rebac-cedar.test.ts` | ✅ Full |
+| **2.0** | **Threats, Vulnerabilities, and Mitigations** | **22%** | Modules 01, 05, 08, 11, 12 | `examples/01-threat-modeling-dfd.test.ts`<br/>`examples/05-session-and-cookie-security.test.ts`<br/>`examples/08-jwt-vulnerabilities-and-dpop.test.ts`<br/>`examples/11-vulnerability-ssrf-filter.test.ts`<br/>`examples/12-supply-chain-lockfile-verify.test.ts` | ✅ Full |
+| **3.0** | **Security Architecture** | **18%** | Modules 04, 05, 06, 09, 10, 14 | `examples/04-pki-cert-validation.test.ts`<br/>`examples/05-session-and-cookie-security.test.ts`<br/>`examples/06-oauth-pkce-flow.test.ts`<br/>`examples/09-passkey-webauthn-math.test.ts`<br/>`examples/10-authorization-rebac-cedar.test.ts`<br/>`examples/14-envelope-encryption-and-crypto-shredding.test.ts` | ✅ Full |
+| **4.0** | **Security Operations** | **28%** | Modules 02, 03, 04, 07, 08, 13 | `examples/02-crypto-primitives.test.ts`<br/>`examples/04-pki-cert-validation.test.ts`<br/>`examples/07-oidc-id-token-validation.test.ts`<br/>`examples/08-jwt-vulnerabilities-and-dpop.test.ts`<br/>`examples/13-secops-audit-and-anomaly.test.ts` | ✅ Full |
+| **5.0** | **Security Program Management and Oversight** | **20%** | Modules 01, 12, 13, 14 | `examples/01-threat-modeling-dfd.test.ts`<br/>`examples/12-supply-chain-lockfile-verify.test.ts`<br/>`examples/13-secops-audit-and-anomaly.test.ts`<br/>`examples/14-envelope-encryption-and-crypto-shredding.test.ts` | ✅ Full |
 
 ---
 
@@ -77,7 +77,7 @@ The CompTIA Security+ SY0-701 certification partitions cybersecurity into five c
 
 ## 4. Staff / Principal Security Systems Interview Loop
 
-For senior and staff engineers preparing for hyperscaler and fintech systems security design loops, the curriculum maps directly to the standard technical evaluation rounds:
+For experienced and staff engineers preparing for hyperscaler and fintech systems security design loops, the curriculum maps directly to the standard technical evaluation rounds:
 
 | Interview Round | Evaluated Topics | Curriculum Modules |
 | :-- | :-- | :-- |

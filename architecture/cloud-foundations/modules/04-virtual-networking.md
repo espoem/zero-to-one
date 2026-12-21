@@ -140,6 +140,66 @@ The CIDR subnetting math, overlap detection algorithms, and peering non-transiti
 | **Private PaaS Ingress** | Interface Endpoints (PrivateLink) | Private Service Connect (PSC) | Private Endpoints (Private Link) |
 | **Managed Egress NAT** | NAT Gateway | Cloud NAT | Azure NAT Gateway |
 
+## 10. Algorithm: CIDR Subnet Splitting and Overlap Detection
+
+<!-- algorithm: CIDR_PLAN_SPLIT lib=../examples/lib/cloud-models.ts#CidrBlock -->
+
+```text
+CIDR_PLAN_SPLIT(cidr, newPrefixLen)
+1  parse ip, prefixLen from cidr
+2  if prefixLen < 0 or prefixLen > 32 or newPrefixLen <= prefixLen or newPrefixLen > 32 then
+3      raise InvalidCidrOrPrefix
+4  end if
+5  baseIp := ipToNumber(ip) AND networkMask(prefixLen)
+6  count := 2^(newPrefixLen - prefixLen)
+7  subSize := 2^(32 - newPrefixLen)
+8  result := empty list
+9  for i := 0 to count - 1 do
+10     subBase := baseIp + i * subSize
+11     // invariant: every emitted child lies within the parent block, carries prefix newPrefixLen, and is disjoint from earlier children because each starts one subSize after the previous block ends
+12     append CidrBlock(subBase, newPrefixLen) to result
+13 end for
+14 return result
+```
+
+**Optimizations:** Bitmask normalization maps any address in the block to its network boundary in one operation, and interval arithmetic for overlap testing is $O(1)$ instead of enumerating addresses; materializing all children costs $O(C)$ memory where $C = 2^{\text{newPrefixLen}-\text{prefixLen}}$, which could be avoided by lazy iteration at the cost of a generator protocol. **Complexity:** $O(C)$ time and $O(C)$ output space for splitting into $C$ children; $O(1)$ time and space for overlap detection.
+
+Implementation: [`examples/lib/cloud-models.ts`](../examples/lib/cloud-models.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Acquisition VPC reusing the corporate `/16` blocks peering**
+
+- **Naive assumption / failure mode:** A newly acquired company's network is assumed to attach to the corporate transit hub because both sides use RFC 1918 private space.
+- **Mechanism and observable signal:** Peering and transit gateway attachments reject or misroute overlapping CIDR ranges, so route propagation fails or traffic ambiguously matches local prefixes; the signal is a failed attachment or asymmetric routing during connectivity tests.
+- **Production practice and trade-off:** Allocate every VPC from centralized IPAM before provisioning and reserve non-overlapping blocks per business domain; the trade-off is an up-front address-governance process versus a costly later re-IP or fragile NAT overlay project.
+
+**Case 2: Stateless NACL blocking return traffic on ephemeral ports**
+
+- **Naive assumption / failure mode:** Allowing inbound HTTPS on port 443 in a Network ACL is assumed sufficient because the Security Group already allows the connection.
+- **Mechanism and observable signal:** Security Groups are stateful, but NACLs are stateless and require an outbound rule covering ephemeral client ports `1024-65535`; the signal is a TCP handshake that completes while response packets are dropped, producing client timeouts and NACL reject counters.
+- **Production practice and trade-off:** Either place workload filtering in stateful Security Groups and keep NACLs broad, or explicitly configure both inbound and outbound NACL ranges including ephemeral ports; the trade-off is a wider stateless rule surface to audit.
+
+**Case 3: Instance with public IPv4 in a subnet with no IGW default route**
+
+- **Naive assumption / failure mode:** Assigning a public IP address to an instance is assumed to make its subnet public and reachable from the internet.
+- **Mechanism and observable signal:** A subnet's public identity is determined by its route table sending `0.0.0.0/0` to an Internet Gateway; without that association inbound packets never reach the interface, observed as an assigned public IPv4 with failed inbound connectivity and no traffic counters on the IGW.
+- **Production practice and trade-off:** Audit route-table associations alongside IP addressing in infrastructure tests, keeping separate public and private route tables; the trade-off is additional route tables and associations to maintain per AZ.
+
+## Expert and Niche Boundary Cases
+
+- **CIDR split conservation and pairwise disjointness — Trigger:** A `/16` VPC block is split into four `/18` subnets for tiering across Availability Zones. **Observable signal:** The four child CIDRs have exact expected boundaries and no pair tests as overlapping. **Blast radius:** An off-by-one split overlaps routing domains and causes peering or transit failures and ambiguous destination matching. **Decision/containment rule:** Assert child prefix length, containment inside the parent, pairwise disjointness, and total address conservation before committing a subnet plan. Proof: [`../examples/04-cidr-planning-and-vpc-peering.test.ts`](../examples/04-cidr-planning-and-vpc-peering.test.ts) › `"correctly splits /16 VPC into non-overlapping subnets across availability zones"` — asserts four `/18` boundaries and pairwise non-overlap.
+- **Overlap detection for contained prefixes — Trigger:** A `/16` corporate network must be compared with a contained `/18` acquisition range and a disjoint `/16` range. **Observable signal:** The contained range reports overlap while the disjoint range reports none. **Blast radius:** Treating containment as non-overlap mistakenly approves a peering that cannot route, while false positives block valid connections. **Decision/containment rule:** Test interval intersection on normalized network base and size, and reject any peering plan with an overlapping pair. Proof: [`../examples/04-cidr-planning-and-vpc-peering.test.ts`](../examples/04-cidr-planning-and-vpc-peering.test.ts) › `"detects overlapping CIDRs that prevent VPC peering"` — asserts the `/16` overlaps the contained `/18` and does not overlap the separate `/16`.
+- **Non-transitive peering reachability — Trigger:** Spoke A peers with hub B and hub B peers with spoke C, with no transit gateway configured. **Observable signal:** Direct reachability is true for A–B and B–C but false for A–C. **Blast radius:** Assuming transitivity silently drops spoke-to-spoke traffic and hides behind successful point-to-point tests. **Decision/containment rule:** Model peering as a direct edge-only relationship and require an explicit transit router for spoke-to-spoke paths. Proof: [`../examples/04-cidr-planning-and-vpc-peering.test.ts`](../examples/04-cidr-planning-and-vpc-peering.test.ts) › `"proves non-transitivity of VPC peering requiring transit hub"` — asserts A–B and B–C route directly while A–C does not.
+
+## Continuity
+
+- **Previous module:** [Module 03: Identity and Authorization Models](03-identity-and-authorization-models.md)
+- **Next module:** [Module 05: Load Balancing, Edge and DNS](05-load-balancing-edge-and-dns.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 4 of 14 on the ordered route: establishes address planning and packet filtering before traffic distribution.
+- **Cross-track ownership:** [networking · Module 03 §2: CIDR Mathematics & Subnetting Mechanics](../../../architecture/networking/modules/03-ip-addressing-and-routing.md#2-cidr-mathematics--subnetting-mechanics) owns RFC 4632 CIDR and subnetting mathematics; this track adds cloud reserved addresses, peering constraints, and VPC subnet planning.
+- **Cross-track ownership:** [networking · Module 13 §6: Network Address Translation (NAT) & Traversal (STUN / TURN / ICE)](../../../architecture/networking/modules/13-load-balancing-cdn-nat.md#6-network-address-translation-nat--traversal-stun--turn--ice) owns NAT mechanics; this track adds managed NAT Gateway egress and VPC endpoint routing trade-offs.
+
 ---
 
 ## Interview Drill

@@ -1,7 +1,8 @@
 // Module 07: VDBE bytecode, EXPLAIN QUERY PLAN, index selection, ANALYZE, LIKE optimisation.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { open, scalar, plan, type Db } from './helpers.ts';
+import { open, scalar, plan, type Db } from './lib/helpers.ts';
+import { compositeAccessPath } from './lib/07-plan-tuning.ts';
 
 function orders(): Db {
   const db = open();
@@ -281,5 +282,22 @@ describe('the LIKE and GLOB optimisation', () => {
     db.pragma('case_sensitive_like = ON');
     assert.match(plan(db, "SELECT * FROM p WHERE name LIKE 'abc%'"), /USING COVERING INDEX p_bin/);
     assert.equal(scalar(db, "SELECT 'ABC' LIKE 'abc'"), 0);
+  });
+});
+
+test('composite prefix rule: leftmost equalities then at most one range', () => {
+  const idx = ['a', 'b', 'c'];
+  assert.deepEqual(compositeAccessPath(idx, ['a'], 'c'), {
+    equalityPrefix: ['a'],
+    rangeColumn: null,
+  });
+  assert.deepEqual(compositeAccessPath(idx, [], 'b'), { equalityPrefix: [], rangeColumn: null });
+  assert.deepEqual(compositeAccessPath(idx, ['a'], 'b'), {
+    equalityPrefix: ['a'],
+    rangeColumn: 'b',
+  });
+  assert.deepEqual(compositeAccessPath(idx, ['a', 'b'], null), {
+    equalityPrefix: ['a', 'b'],
+    rangeColumn: null,
   });
 });

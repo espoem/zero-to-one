@@ -1,6 +1,6 @@
 # Data Structures & Algorithms Question Bank & Mock Examination
 
-This bank contains 80 rigorous questions covering algorithmic theory, runtime mechanics, invariant proofs, and senior/staff-level problem solving, aligned with **MIT 6.1210**, **MIT 6.1220J**, and **FAANG Senior/Staff Technical Interview Loops**.
+This bank contains 80 rigorous questions covering algorithmic theory, runtime mechanics, invariant proofs, and L5/staff-level problem solving, aligned with **MIT 6.1210**, **MIT 6.1220J**, and **FAANG L5/Staff Technical Interview Loops**.
 
 ---
 
@@ -24,7 +24,7 @@ In the Word-RAM model of computation with word size $w$ bits, what is the requir
 - Why not A: A constant word size restricts addressable memory to $2^c$ cells, violating arbitrary input sizing.
 - Why not C: $\sqrt{n}$ is unnecessarily large; only logarithmic bits are needed.
 - Why not D: A word size of $n$ bits would allow $O(1)$ exponential operations, violating physical realism.
-- Ref: [modules/01-models-of-computation-and-asymptotics.md](../modules/01-models-of-computation-and-asymptotics.md), MIT 6.1210 Lecture 1
+- Ref: [modules/01-models-of-computation-and-asymptotics.md](../modules/01-models-of-computation-and-asymptotics.md#1-models-of-computation-turing-machine-vs-word-ram), https://toc.csail.mit.edu/node/1802
 
 </details>
 
@@ -44,7 +44,7 @@ Given the recurrence $T(n) = 3T(n/4) + n \log n$, what is the asymptotic bound v
 - Why not A: Case 1 applies only when the subproblem work dominates, which is not true here ($0.792 < 1$).
 - Why not C: $n^2$ strictly overestimates the linearithmic driving function.
 - Why not D: $\sqrt{n} = n^{0.5}$, which is strictly smaller than the subproblem bound.
-- Ref: [modules/01-models-of-computation-and-asymptotics.md](../modules/01-models-of-computation-and-asymptotics.md), CLRS 4e Chapter 4
+- Ref: [modules/01-models-of-computation-and-asymptotics.md](../modules/01-models-of-computation-and-asymptotics.md#the-master-theorem-clrs-4th-edition), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -63,7 +63,7 @@ In the Potential Method of amortized analysis, potential function $\Phi$ is defi
 
 - Why not A: Actual insertion plus future copy prepayment requires 3 amortized credits.
 - Why not C or D: Unamortized actual cost is $O(C)$, but amortized cost is $O(1)$.
-- Ref: [modules/01-models-of-computation-and-asymptotics.md](../modules/01-models-of-computation-and-asymptotics.md), CLRS 4e Chapter 17
+- Ref: [modules/01-models-of-computation-and-asymptotics.md](../modules/01-models-of-computation-and-asymptotics.md#4-amortized-analysis-aggregate-accounting-and-potential-methods), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -81,7 +81,7 @@ Which of the following conditions MUST hold for a binary search lower_bound inva
 **A, B, C.** A, B, and C formally define the loop invariant of half-open binary search `[lo, hi)`.
 
 - Why not D: Calculating midpoint as $(lo + hi) / 2$ in 32-bit signed arithmetic causes integer overflow when $lo + hi > 2^{31} - 1$. The correct formulation is $lo + ((hi - lo) >>> 1)$.
-- Ref: [modules/01-models-of-computation-and-asymptotics.md](../modules/01-models-of-computation-and-asymptotics.md)
+- Ref: [modules/01-models-of-computation-and-asymptotics.md](../modules/01-models-of-computation-and-asymptotics.md#5-loop-invariants--correctness-proofs), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -101,7 +101,7 @@ If an array dynamically expands by a constant additive term $k$ (e.g. adding 100
 - Why not A: Additive resizing fails to achieve $O(1)$ amortized time.
 - Why not B: Logarithmic amortized time occurs in tree structures, not linear additive reallocation.
 - Why not D: Total work is $O(N^2)$, so the per-operation amortized cost is $O(N)$.
-- Ref: [modules/01-models-of-computation-and-asymptotics.md](../modules/01-models-of-computation-and-asymptotics.md)
+- Ref: [modules/01-models-of-computation-and-asymptotics.md](../modules/01-models-of-computation-and-asymptotics.md#3-potential-method-physicists-method), https://toc.csail.mit.edu/node/1803
 
 </details>
 
@@ -125,7 +125,7 @@ Why does `array.shift()` on a standard JavaScript Array in Node.js/V8 exhibit $O
 - Why not A: V8 arrays are flat vectors, not linked lists.
 - Why not C: GC runs periodically when heap thresholds are crossed, not deterministically on every shift.
 - Why not D: Arrays are never sorted automatically upon deletion.
-- Ref: [modules/02-linear-structures-and-memory-layout.md](../modules/02-linear-structures-and-memory-layout.md)
+- Ref: [modules/02-linear-structures-and-memory-layout.md](../modules/02-linear-structures-and-memory-layout.md#3-the-arrayprototypeshift-trap--the-circular-ring-buffer-deque), https://tc39.es/ecma262/
 
 </details>
 
@@ -145,7 +145,7 @@ In a circular ring-buffer Deque of capacity $C = 2^k$, what is the bitwise formu
 - Why not A: While mathematically equivalent for non-negatives, modulo `%` is significantly slower than bitwise AND.
 - Why not C: Bitwise OR sets bits rather than restricting the range to $[0, C-1]$.
 - Why not D: Bitwise XOR does not produce circular modular indexing.
-- Ref: [modules/02-linear-structures-and-memory-layout.md](../modules/02-linear-structures-and-memory-layout.md)
+- Ref: [modules/02-linear-structures-and-memory-layout.md](../modules/02-linear-structures-and-memory-layout.md#invariants--wrap-around-math), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -165,7 +165,7 @@ What is the mathematical effect of the expression `x & (-x)` in two's complement
 - Why not A: Clearing the lowest set bit is `x & (x - 1)`.
 - Why not C: Population count requires Kernighan's loop or a hardware `POPCNT` instruction.
 - Why not D: Inverting all bits is `~x`.
-- Ref: [modules/02-linear-structures-and-memory-layout.md](../modules/02-linear-structures-and-memory-layout.md)
+- Ref: [modules/02-linear-structures-and-memory-layout.md](../modules/02-linear-structures-and-memory-layout.md#5-bitwise-arithmetic-on-the-word-ram-model), https://tc39.es/ecma262/
 
 </details>
 
@@ -185,7 +185,7 @@ What primary architectural advantage does a Doubly Linked List with dummy Sentin
 - Why not A: Sentinels add two dummy node allocations.
 - Why not C: Nodes remain independently heap-allocated and fragmented across memory.
 - Why not D: Traversing to index $k$ still requires $O(k)$ pointer chasing.
-- Ref: [modules/02-linear-structures-and-memory-layout.md](../modules/02-linear-structures-and-memory-layout.md)
+- Ref: [modules/02-linear-structures-and-memory-layout.md](../modules/02-linear-structures-and-memory-layout.md#the-sentinel-dummy-headtail-pattern), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -205,7 +205,7 @@ In JavaScript, why does executing `x = (x & (x - 1))` on a 32-bit unsigned integ
 - Why not A: V8 supports 32-bit integers (Smis) and 64-bit BigInts.
 - Why not C: Bitwise operators coerce _from_ floats _to_ 32-bit integers, not the reverse.
 - Why not D: It is a valid numeric literal ($2^{32} - 1$).
-- Ref: [modules/02-linear-structures-and-memory-layout.md](../modules/02-linear-structures-and-memory-layout.md)
+- Ref: [modules/02-linear-structures-and-memory-layout.md](../modules/02-linear-structures-and-memory-layout.md#10-bit-manipulation-with-proofs), https://tc39.es/ecma262/
 
 </details>
 
@@ -229,7 +229,7 @@ What is the primary difference between Separate Chaining and Open Addressing in 
 - Why not A: Open addressing does not use binary trees; it probes contiguous table slots.
 - Why not C: Open addressing strictly requires $\alpha < 1$ because table capacity cannot be exceeded. Chaining supports $\alpha > 1$.
 - Why not D: Neither requires cryptographic hash functions.
-- Ref: [modules/03-hashing-and-hash-tables.md](../modules/03-hashing-and-hash-tables.md)
+- Ref: [modules/03-hashing-and-hash-tables.md](../modules/03-hashing-and-hash-tables.md#2-collision-resolution-chaining-vs-open-addressing), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -249,7 +249,7 @@ What invariant does Robin Hood Hashing maintain during open addressing insertion
 - Why not A: Sorting by hash values is not maintained in open addressing.
 - Why not C: That describes Cuckoo hashing, not Robin Hood hashing.
 - Why not D: Deletion uses tombstones or backward-shift deletion, not full zeroing.
-- Ref: [modules/03-hashing-and-hash-tables.md](../modules/03-hashing-and-hash-tables.md)
+- Ref: [modules/03-hashing-and-hash-tables.md](../modules/03-hashing-and-hash-tables.md#d-robin-hood-hashing), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -269,7 +269,7 @@ How does an adversary execute a Hash Flooding Denial of Service (HashDoS) attack
 - Why not A: That is a SYN flood attack on networking transport layers.
 - Why not C: Malformed UTF-8 is handled safely by string decoders.
 - Why not D: WebSocket churn is an application resource exhaustion attack, not algorithmic HashDoS.
-- Ref: [modules/03-hashing-and-hash-tables.md](../modules/03-hashing-and-hash-tables.md)
+- Ref: [modules/03-hashing-and-hash-tables.md](../modules/03-hashing-and-hash-tables.md#3-universal-hashing--hash-flooding-dos-defenses), https://toc.csail.mit.edu/node/1803
 
 </details>
 
@@ -289,7 +289,7 @@ In the Rabin-Karp rolling hash algorithm for base $B$ and prime modulus $M$, whe
 - Why not A: Fails to subtract the outgoing character $S[i]$.
 - Why not C: Treats all characters with equal positional weight, causing extreme collision rates across anagrams.
 - Why not D: Bitwise XOR cannot represent polynomial rolling base positions.
-- Ref: [modules/03-hashing-and-hash-tables.md](../modules/03-hashing-and-hash-tables.md)
+- Ref: [modules/03-hashing-and-hash-tables.md](../modules/03-hashing-and-hash-tables.md#5-the-rabin-karp-rolling-hash-algorithm), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -309,7 +309,7 @@ What equality algorithm does JavaScript `Map.prototype.get(key)` use to compare 
 - Why not A: Under `===`, `NaN === NaN` is `false`, which would make `NaN` keys un-retrievable in a Map.
 - Why not B: Abstract equality performs implicit type coercion, which `Map` never does.
 - Why not D: `SameValue` (`Object.is`) distinguishes `+0` and `-0`, whereas `Map` treats `+0` and `-0` as the identical key.
-- Ref: [modules/03-hashing-and-hash-tables.md](../modules/03-hashing-and-hash-tables.md)
+- Ref: [modules/03-hashing-and-hash-tables.md](../modules/03-hashing-and-hash-tables.md#4-javascript-map--set-internals), https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map
 
 </details>
 
@@ -333,7 +333,7 @@ What is the theoretical worst-case lower bound for any comparison-based sorting 
 - Why not A: $\Omega(n)$ is achievable only with non-comparison algorithms (counting/radix sort).
 - Why not C: Comparison sorts like Merge Sort achieve $O(n \log n)$, disproving $\Omega(n^2)$ as a lower bound.
 - Why not D: $2^n$ is an exponential upper bound for brute-force permutations, not a lower bound for comparison sorting.
-- Ref: [modules/04-sorting-selection-and-search-invariants.md](../modules/04-sorting-selection-and-search-invariants.md)
+- Ref: [modules/04-sorting-selection-and-search-invariants.md](../modules/04-sorting-selection-and-search-invariants.md#1-information-theoretic-lower-bound-for-comparison-sorting), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -353,7 +353,7 @@ Why does Dijkstra's 3-Way Partitioning (Dutch National Flag) outperform standard
 - Why not A: Recursion is still required for the $< \text{pivot}$ and $> \text{pivot}$ subproblems.
 - Why not C: It remains an in-place partition, not merge sort.
 - Why not D: It operates on any comparable type, not just strings.
-- Ref: [modules/04-sorting-selection-and-search-invariants.md](../modules/04-sorting-selection-and-search-invariants.md)
+- Ref: [modules/04-sorting-selection-and-search-invariants.md](../modules/04-sorting-selection-and-search-invariants.md#2-quicksort-partitioning-lomuto-vs-hoare-vs-3-way), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -373,7 +373,7 @@ What is the average time complexity and worst-case time complexity of Quickselec
 - Why not A: Quickselect recurses on only one partition branch, avoiding the $O(n \log n)$ sorting cost.
 - Why not C: Worst-case is quadratic, not linearithmic (unless Median-of-Medians BFPRT is used).
 - Why not D: Scanning an array requires at least $O(n)$ work.
-- Ref: [modules/04-sorting-selection-and-search-invariants.md](../modules/04-sorting-selection-and-search-invariants.md)
+- Ref: [modules/04-sorting-selection-and-search-invariants.md](../modules/04-sorting-selection-and-search-invariants.md#4-linear-time-selection-quickselect--median-of-medians), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -393,7 +393,7 @@ When applying "Binary Search on Answer" to an optimization problem, what mathema
 - Why not A: Discrete integer domains are non-differentiable.
 - Why not C: Periodic functions have multiple roots, breaking the binary halving invariant.
 - Why not D: Distribution does not matter; only the monotonicity of the feasibility test matters.
-- Ref: [modules/04-sorting-selection-and-search-invariants.md](../modules/04-sorting-selection-and-search-invariants.md)
+- Ref: [modules/04-sorting-selection-and-search-invariants.md](../modules/04-sorting-selection-and-search-invariants.md#5-binary-search-as-a-monotone-predicate), https://toc.csail.mit.edu/node/1802
 
 </details>
 
@@ -413,7 +413,7 @@ What architectural technique does TimSort (used by Python and V8's `Array.protot
 - Why not B: TimSort is an in-place merge sort derivative, not a B-tree.
 - Why not C: Radix sort requires digit representations; TimSort is a general comparison sort.
 - Why not D: Bitonic networks are specialized hardware sorters, not TimSort's software architecture.
-- Ref: [modules/04-sorting-selection-and-search-invariants.md](../modules/04-sorting-selection-and-search-invariants.md)
+- Ref: [modules/04-sorting-selection-and-search-invariants.md](../modules/04-sorting-selection-and-search-invariants.md#3-industrial-hybrid-sorting-timsort-mechanics), https://tc39.es/ecma262/
 
 </details>
 
@@ -437,7 +437,7 @@ Why does the variable-size sliding window pattern ("expand right, shrink left wh
 - Why not A: Numbers are standard 64-bit floats or 32-bit integers; negative values do not trigger underflow.
 - Why not C: JavaScript arrays handle signed floats and integers natively.
 - Why not D: Monotonic queues can store negative numbers without issue.
-- Ref: [modules/05-interview-patterns-linear-and-pointers.md](../modules/05-interview-patterns-linear-and-pointers.md)
+- Ref: [modules/05-interview-patterns-linear-and-pointers.md](../modules/05-interview-patterns-linear-and-pointers.md#2-sliding-window-monotonicity--the-negative-numbers-trap), https://toc.csail.mit.edu/node/1802
 
 </details>
 
@@ -457,7 +457,7 @@ In Floyd's Cycle-Finding Algorithm (Tortoise and Hare), when slow and fast point
 - Why not A: Cycle length $C$ can be any positive integer.
 - Why not C: The fast pointer travels strictly forward at speed 2.
 - Why not D: The list length can be even or odd.
-- Ref: [modules/05-interview-patterns-linear-and-pointers.md](../modules/05-interview-patterns-linear-and-pointers.md)
+- Ref: [modules/05-interview-patterns-linear-and-pointers.md](../modules/05-interview-patterns-linear-and-pointers.md#fast--slow-pointers-floyds-tortoise--hare), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -477,7 +477,7 @@ Given an array of zeros of length $n$, what data structure executes $m$ arbitrar
 - Why not A: Monotonic stacks find next greater elements, not range additions.
 - Why not C: DSU manages disjoint connectivity components.
 - Why not D: Tries store strings by character prefixes.
-- Ref: [modules/05-interview-patterns-linear-and-pointers.md](../modules/05-interview-patterns-linear-and-pointers.md)
+- Ref: [modules/05-interview-patterns-linear-and-pointers.md](../modules/05-interview-patterns-linear-and-pointers.md#difference-array-o1-range-additions), https://toc.csail.mit.edu/node/1802
 
 </details>
 
@@ -497,7 +497,7 @@ What is the amortized time complexity of finding the Next Greater Element for al
 - Why not A: Processing $n$ elements requires at least $\Omega(n)$ operations.
 - Why not C: No sorting or tree operations are used; linear time is achieved.
 - Why not D: $O(n^2)$ is the naive brute force, but the stack achieves $O(n)$.
-- Ref: [modules/05-interview-patterns-linear-and-pointers.md](../modules/05-interview-patterns-linear-and-pointers.md)
+- Ref: [modules/05-interview-patterns-linear-and-pointers.md](../modules/05-interview-patterns-linear-and-pointers.md#4-monotonic-stack--monotonic-queue), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -517,7 +517,7 @@ For an array of length $n$ containing numbers from $1$ to $n$, what is the termi
 - Why not B: It sorts in ascending order, not reverse.
 - Why not C: It operates strictly in-place in the array without hash maps.
 - Why not D: The arithmetic sum can match even if elements are scrambled.
-- Ref: [modules/05-interview-patterns-linear-and-pointers.md](../modules/05-interview-patterns-linear-and-pointers.md)
+- Ref: [modules/05-interview-patterns-linear-and-pointers.md](../modules/05-interview-patterns-linear-and-pointers.md#cyclic-sort-in-place-permutation), https://toc.csail.mit.edu/node/1802
 
 </details>
 
@@ -541,7 +541,7 @@ How does Morris In-Order Traversal achieve $O(1)$ auxiliary space without recurs
 - Why not A: Morris traversal allocates zero auxiliary heap memory.
 - Why not C: It leaves the binary tree unmodified upon completion.
 - Why not D: Pointers are standard object references, not floating point numbers.
-- Ref: [modules/06-trees-heaps-and-priority-queues.md](../modules/06-trees-heaps-and-priority-queues.md)
+- Ref: [modules/06-trees-heaps-and-priority-queues.md](../modules/06-trees-heaps-and-priority-queues.md#morris-in-order-traversal-threaded-binary-tree), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -558,7 +558,7 @@ Which of the following are mandatory invariants of a valid Red-Black Tree? (Sele
 
 **A, B, C, D.** All four statements are part of the five classical Red-Black Tree invariants (along with the fifth property that NIL leaves are black), which together guarantee that the tree's height cannot exceed $2 \log_2(n + 1)$.
 
-- Ref: [modules/06-trees-heaps-and-priority-queues.md](../modules/06-trees-heaps-and-priority-queues.md), CLRS 4e Chapter 13
+- Ref: [modules/06-trees-heaps-and-priority-queues.md](../modules/06-trees-heaps-and-priority-queues.md#red-black-trees-relaxed-balance), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -578,7 +578,7 @@ Why is `buildHeap` (calling `siftDown` bottom-up from index $\lfloor n/2 \rfloor
 - Why not A: Both `siftDown` and `siftUp` use the same index arithmetic.
 - Why not C: Memory pre-allocation does not change asymptotic comparison complexity.
 - Why not D: Binary heaps are complete binary trees in flat arrays, not circular queues.
-- Ref: [modules/06-trees-heaps-and-priority-queues.md](../modules/06-trees-heaps-and-priority-queues.md), CLRS 4e Chapter 6
+- Ref: [modules/06-trees-heaps-and-priority-queues.md](../modules/06-trees-heaps-and-priority-queues.md#linear-time-heapify-proof-on-buildheap), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -598,7 +598,7 @@ In a 1-indexed Fenwick Tree (Binary Indexed Tree) of size $n$, how do you advanc
 - Why not A: Subtracting `i & -i` is used for prefix sum queries, not updates.
 - Why not C: Right shift navigates a standard binary heap, not a Fenwick tree.
 - Why not D: Navigates a Segment Tree child index.
-- Ref: [modules/06-trees-heaps-and-priority-queues.md](../modules/06-trees-heaps-and-priority-queues.md)
+- Ref: [modules/06-trees-heaps-and-priority-queues.md](../modules/06-trees-heaps-and-priority-queues.md#fenwick-tree-binary-indexed-tree--bit), https://toc.csail.mit.edu/node/1803
 
 </details>
 
@@ -618,7 +618,7 @@ How can the running median of a numerical stream be retrieved in $O(1)$ time wit
 - Why not A: Inserting into a sorted linked list takes $O(n)$ time.
 - Why not C: Bloom filters test set membership, not numeric ranking or medians.
 - Why not D: Quickselect takes $O(n)$ time per query, which is unacceptably slow for high-frequency stream requests.
-- Ref: [modules/06-trees-heaps-and-priority-queues.md](../modules/06-trees-heaps-and-priority-queues.md)
+- Ref: [modules/06-trees-heaps-and-priority-queues.md](../modules/06-trees-heaps-and-priority-queues.md#3-binary-heaps--priority-queues), https://toc.csail.mit.edu/node/1802
 
 </details>
 
@@ -642,7 +642,7 @@ Why is recursive Depth-First Search (DFS) dangerous on large graph inputs (e.g. 
 - Why not A: The issue is stack frame limits, not general RAM exhaustion.
 - Why not C: Graph traversal uses integer node IDs.
 - Why not D: Synchronous execution does not trigger timeout cancellations.
-- Ref: [modules/07-graph-foundations-and-traversals.md](../modules/07-graph-foundations-and-traversals.md)
+- Ref: [modules/07-graph-foundations-and-traversals.md](../modules/07-graph-foundations-and-traversals.md#2-iterative-graph-traversals--call-stack-protection), https://toc.csail.mit.edu/node/1802
 
 </details>
 
@@ -662,7 +662,7 @@ In a directed graph, which edge type indicates the presence of a directed cycle 
 - Why not A: Tree edges discover new unvisited vertices.
 - Why not B: Forward edges connect an ancestor to an already finished descendant.
 - Why not D: Cross edges connect vertices across different branches of the DFS forest without creating cycles.
-- Ref: [modules/07-graph-foundations-and-traversals.md](../modules/07-graph-foundations-and-traversals.md), CLRS 4e Chapter 20
+- Ref: [modules/07-graph-foundations-and-traversals.md](../modules/07-graph-foundations-and-traversals.md#3-dfs-edge-classification--directed-cycle-detection), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -682,7 +682,7 @@ Which algorithm detects cycles while computing a topological sort of a Directed 
 - Why not A: Tarjan's algorithm uses DFS stack low-link values.
 - Why not C: Bellman-Ford finds shortest paths with negative weights.
 - Why not D: Prim's algorithm finds Minimum Spanning Trees on undirected graphs.
-- Ref: [modules/07-graph-foundations-and-traversals.md](../modules/07-graph-foundations-and-traversals.md)
+- Ref: [modules/07-graph-foundations-and-traversals.md](../modules/07-graph-foundations-and-traversals.md#4-topological-sorting-kahns-algorithm-vs-dfs-post-order-reversal), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -702,7 +702,7 @@ When finding shortest paths in a graph where edge weights are restricted to $\{0
 - Why not B: 1-weight edges must be explored to find valid paths.
 - Why not C: Logarithmic conversion is for multiplying probabilities, not 0-1 BFS.
 - Why not D: Fibonacci heaps add large constant factor overhead ($O(E + V \log V)$), whereas 0-1 BFS runs in strictly linear $O(V + E)$ time.
-- Ref: [modules/07-graph-foundations-and-traversals.md](../modules/07-graph-foundations-and-traversals.md)
+- Ref: [modules/07-graph-foundations-and-traversals.md](../modules/07-graph-foundations-and-traversals.md#6-0-1-breadth-first-search-dijkstra-optimization), https://toc.csail.mit.edu/node/1802
 
 </details>
 
@@ -722,7 +722,7 @@ What condition triggers the extraction of a Strongly Connected Component (SCC) i
 - Why not A: SCCs can have non-zero in-degrees.
 - Why not C: Encountering a back-edge updates `low[u]`, but does not trigger component extraction.
 - Why not D: SCCs are extracted incrementally during traversal, not all at once at the end.
-- Ref: [modules/07-graph-foundations-and-traversals.md](../modules/07-graph-foundations-and-traversals.md)
+- Ref: [modules/07-graph-foundations-and-traversals.md](../modules/07-graph-foundations-and-traversals.md#5-strongly-connected-components-tarjans-algorithm), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -746,7 +746,7 @@ Why does Dijkstra's algorithm fail to produce correct shortest paths on graphs c
 - Why not A: Dijkstra executes without throwing exceptions, silently returning incorrect distances.
 - Why not C: In a DAG with negative edges, it terminates without looping, but still yields wrong results.
 - Why not D: Binary heaps handle negative numbers without corruption.
-- Ref: [modules/08-shortest-paths-mst-and-disjoint-sets.md](../modules/08-shortest-paths-mst-and-disjoint-sets.md)
+- Ref: [modules/08-shortest-paths-mst-and-disjoint-sets.md](../modules/08-shortest-paths-mst-and-disjoint-sets.md#why-negative-edge-weights-break-dijkstra), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -766,7 +766,7 @@ In a graph with $V$ vertices, why does Bellman-Ford relax all edges exactly $V -
 - Why not B: The graph does not need to be a binary tree.
 - Why not C: Each pass relaxes all $|E|$ edges.
 - Why not D: Bellman-Ford works on arbitrary directed graphs.
-- Ref: [modules/08-shortest-paths-mst-and-disjoint-sets.md](../modules/08-shortest-paths-mst-and-disjoint-sets.md)
+- Ref: [modules/08-shortest-paths-mst-and-disjoint-sets.md](../modules/08-shortest-paths-mst-and-disjoint-sets.md#2-negative-cycles--bellman-ford-algorithm), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -786,7 +786,7 @@ What is the amortized time complexity per operation of a Disjoint Set Union (DSU
 - Why not A: Strictly speaking it is $O(\alpha(n))$, not pure $O(1)$.
 - Why not C: $O(\log n)$ is the bound when using Union by Rank _without_ Path Compression.
 - Why not D: $O(n)$ is the worst-case bound when _neither_ optimization is used.
-- Ref: [modules/08-shortest-paths-mst-and-disjoint-sets.md](../modules/08-shortest-paths-mst-and-disjoint-sets.md)
+- Ref: [modules/08-shortest-paths-mst-and-disjoint-sets.md](../modules/08-shortest-paths-mst-and-disjoint-sets.md#5-disjoint-set-union-dsu--union-find--the-inverse-ackermann-bound), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -806,7 +806,7 @@ When should Kruskal's algorithm be chosen over Prim's algorithm for finding a Mi
 - Why not A: On dense graphs, Prim's algorithm ($O(V^2)$ or $O(E + V \log V)$) outperforms Kruskal.
 - Why not C: MST algorithms operate on undirected graphs.
 - Why not D: MST is undefined for graphs with directed negative cycles.
-- Ref: [modules/08-shortest-paths-mst-and-disjoint-sets.md](../modules/08-shortest-paths-mst-and-disjoint-sets.md)
+- Ref: [modules/08-shortest-paths-mst-and-disjoint-sets.md](../modules/08-shortest-paths-mst-and-disjoint-sets.md#4-minimum-spanning-trees-cut--cycle-properties), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -825,7 +825,7 @@ In the Floyd-Warshall all-pairs shortest paths algorithm, what is the meaning of
 
 - Why not A: Path length in edges is the Bellman-Ford parameter, not Floyd-Warshall.
 - Why not C or D: Source and destination are $i$ and $j$, while $k$ is the intermediate bridge node.
-- Ref: [modules/08-shortest-paths-mst-and-disjoint-sets.md](../modules/08-shortest-paths-mst-and-disjoint-sets.md)
+- Ref: [modules/08-shortest-paths-mst-and-disjoint-sets.md](../modules/08-shortest-paths-mst-and-disjoint-sets.md#3-all-pairs-shortest-paths-the-floyd-warshall-algorithm), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -849,7 +849,7 @@ What are the three canonical stages of the recursive Backtracking state-space ex
 - Why not A: Read/write are I/O operations, not search algorithms.
 - Why not C: Push/pop are stack operations.
 - Why not D: Map/filter/reduce are functional programming idioms.
-- Ref: [modules/09-recursion-backtracking-and-divide-and-conquer.md](../modules/09-recursion-backtracking-and-divide-and-conquer.md)
+- Ref: [modules/09-recursion-backtracking-and-divide-and-conquer.md](../modules/09-recursion-backtracking-and-divide-and-conquer.md#1-the-backtracking-framework-universal-state-space-search), https://toc.csail.mit.edu/node/1802
 
 </details>
 
@@ -869,7 +869,7 @@ In the N-Queens problem, how can column and diagonal attacks be checked in $O(1)
 - Why not B: An AVL tree incurs $O(\log N)$ lookup overhead per queen check, whereas bitmask operations evaluate in single-cycle $O(1)$ CPU operations.
 - Why not C: Primality of $N$ has no bearing on column or diagonal attack geometry.
 - Why not D: Matrix transposition changes axes but still requires traversal scanning.
-- Ref: [modules/09-recursion-backtracking-and-divide-and-conquer.md](../modules/09-recursion-backtracking-and-divide-and-conquer.md)
+- Ref: [modules/09-recursion-backtracking-and-divide-and-conquer.md](../modules/09-recursion-backtracking-and-divide-and-conquer.md#the-o1-bitmask-optimization), https://toc.csail.mit.edu/node/1802
 
 </details>
 
@@ -889,7 +889,7 @@ How does the Meet-in-the-Middle technique reduce the complexity of the $O(2^N)$ 
 - Why not A: Sorting the original array does not change the exponential number of subsets.
 - Why not C: Subset sum is NP-complete.
 - Why not D: Meet-in-the-Middle provides an exact deterministic answer, not an approximation.
-- Ref: [modules/09-recursion-backtracking-and-divide-and-conquer.md](../modules/09-recursion-backtracking-and-divide-and-conquer.md)
+- Ref: [modules/09-recursion-backtracking-and-divide-and-conquer.md](../modules/09-recursion-backtracking-and-divide-and-conquer.md#5-meet-in-the-middle-taming-exponential-explosions), https://toc.csail.mit.edu/node/1803
 
 </details>
 
@@ -909,7 +909,7 @@ What is the asymptotic time complexity of Karatsuba's divide-and-conquer multipl
 - Why not A: $O(n \log n)$ is achieved by the Schönhage–Strassen or Harvey-Hoeven FFT algorithms, not Karatsuba.
 - Why not C: Sub-multiplication still requires non-linear work.
 - Why not D: It strictly beats $O(n^2)$.
-- Ref: [modules/09-recursion-backtracking-and-divide-and-conquer.md](../modules/09-recursion-backtracking-and-divide-and-conquer.md)
+- Ref: [modules/09-recursion-backtracking-and-divide-and-conquer.md](../modules/09-recursion-backtracking-and-divide-and-conquer.md#3-divide-and-conquer-karatsuba-integer-multiplication), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -928,7 +928,7 @@ In the $O(n \log n)$ divide-and-conquer algorithm for finding the Closest Pair o
 
 - Why not A: Comparing against all points in the strip would degrade worst-case time to $O(n^2)$.
 - Why not C or D: Geometric sphere-packing bounds the candidate count to a small constant.
-- Ref: [modules/09-recursion-backtracking-and-divide-and-conquer.md](../modules/09-recursion-backtracking-and-divide-and-conquer.md), CLRS 4e Chapter 33
+- Ref: [modules/09-recursion-backtracking-and-divide-and-conquer.md](../modules/09-recursion-backtracking-and-divide-and-conquer.md#4-divide-and-conquer-closest-pair-of-points), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -952,7 +952,7 @@ When optimizing the space of 0/1 Knapsack to a 1-D array `dp[w]`, why MUST capac
 - Why not B: Array size $W + 1$ is pre-allocated and fixed.
 - Why not C: Directional execution differences in V8 are micro-optimizations unrelated to recurrence correctness.
 - Why not D: Items are processed by index, not sorted values.
-- Ref: [modules/10-dynamic-programming-foundations-to-advanced.md](../modules/10-dynamic-programming-foundations-to-advanced.md)
+- Ref: [modules/10-dynamic-programming-foundations-to-advanced.md](../modules/10-dynamic-programming-foundations-to-advanced.md#1-01-knapsack-vs-unbounded-knapsack), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -972,7 +972,7 @@ In the $O(n \log n)$ Longest Increasing Subsequence algorithm using Patience Sor
 - Why not A: `tails` does not hold the actual subsequence elements because later replacements can mix elements from different candidate subsequences.
 - Why not C: It stores values, not counts.
 - Why not D: It stores values across all lengths, not a single index.
-- Ref: [modules/10-dynamic-programming-foundations-to-advanced.md](../modules/10-dynamic-programming-foundations-to-advanced.md)
+- Ref: [modules/10-dynamic-programming-foundations-to-advanced.md](../modules/10-dynamic-programming-foundations-to-advanced.md#the-on-log-n-patience-sorting-algorithm), https://toc.csail.mit.edu/node/1802
 
 </details>
 
@@ -992,7 +992,7 @@ What is the recurrence relation for Levenshtein Edit Distance $DP[i][j]$ when ch
 - Why not A: That applies when characters match ($S_1[i-1] === S_2[j-1]$), incurring zero cost.
 - Why not C: Summing options counts paths rather than minimizing operation cost.
 - Why not D: Max is used in Longest Common Subsequence (LCS), not Edit Distance minimization.
-- Ref: [modules/10-dynamic-programming-foundations-to-advanced.md](../modules/10-dynamic-programming-foundations-to-advanced.md)
+- Ref: [modules/10-dynamic-programming-foundations-to-advanced.md](../modules/10-dynamic-programming-foundations-to-advanced.md#levenshtein-edit-distance), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -1009,8 +1009,10 @@ For the Traveling Salesperson Problem on $n = 20$ vertices, what are the time co
 
 **A.** Naive brute force evaluates all permutations of cities: $n! \approx 2.4 \times 10^{18}$ for $n = 20$, which is impossible. Held-Karp represents visited cities as an $n$-bit mask with state $DP(\text{mask}, u)$ representing the minimum cost ending at city $u$. There are $2^n \cdot n$ states with $n$ transitions per state, totaling $O(n^2 2^n) \approx 4 \times 10^8$ operations, executable in ~1 second.
 
-- Why not B or D: TSP is NP-hard; no polynomial $O(n)$ or $O(n^3)$ algorithm is known.
-- Ref: [modules/10-dynamic-programming-foundations-to-advanced.md](../modules/10-dynamic-programming-foundations-to-advanced.md)
+- Why not B: TSP has no known linear $O(n)$ solution and brute force checks $n!$ permutations rather than $O(n^2)$.
+- Why not C: Held-Karp evaluates $2^n \cdot n$ states with $n$ transitions each ($O(n^2 2^n)$, not $O(2^n)$), and brute force enumerates $n!$ permutations rather than $n^n$.
+- Why not D: No polynomial $O(n^3)$ algorithm is known for TSP, and brute force evaluates $n!$ permutations rather than $O(2^n)$.
+- Ref: [modules/10-dynamic-programming-foundations-to-advanced.md](../modules/10-dynamic-programming-foundations-to-advanced.md#5-bitmask-dp-the-traveling-salesperson-problem-tsp), https://toc.csail.mit.edu/node/1803
 
 </details>
 
@@ -1030,7 +1032,7 @@ In the Longest Common Subsequence (LCS) recurrence $DP[i][j]$, why can the space
 - Why not A: Early termination does not compute the global LCS.
 - Why not C: String immutability does not affect DP table matrix allocation.
 - Why not D: Tabulation is standard; rolling rows optimize the memory footprint.
-- Ref: [modules/10-dynamic-programming-foundations-to-advanced.md](../modules/10-dynamic-programming-foundations-to-advanced.md)
+- Ref: [modules/10-dynamic-programming-foundations-to-advanced.md](../modules/10-dynamic-programming-foundations-to-advanced.md#longest-common-subsequence-lcs), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -1054,7 +1056,7 @@ What is the core logical mechanism of an Exchange Argument proof in greedy algor
 - Why not A: That is loop unrolling or recursion elimination.
 - Why not C: That describes space-time trade-offs.
 - Why not D: That describes Cook-Levin reductions.
-- Ref: [modules/11-greedy-algorithms-and-exchange-arguments.md](../modules/11-greedy-algorithms-and-exchange-arguments.md)
+- Ref: [modules/11-greedy-algorithms-and-exchange-arguments.md](../modules/11-greedy-algorithms-and-exchange-arguments.md#2-the-exchange-argument-formal-proof-technique), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -1074,7 +1076,7 @@ In the Interval Scheduling problem (selecting the maximum number of mutually non
 - Why not B: All sorting criteria take $O(n \log n)$ time.
 - Why not C: Auxiliary space is identical.
 - Why not D: Negative start times would not alter the validity of finish time sorting.
-- Ref: [modules/11-greedy-algorithms-and-exchange-arguments.md](../modules/11-greedy-algorithms-and-exchange-arguments.md)
+- Ref: [modules/11-greedy-algorithms-and-exchange-arguments.md](../modules/11-greedy-algorithms-and-exchange-arguments.md#3-classic-greedy-archetype-i-activity-selection--interval-scheduling), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -1094,7 +1096,7 @@ What data structure is used to build a Huffman Coding tree in $O(n \log n)$ time
 - Why not A: Hash tables cannot extract running minimums in $O(\log n)$ time.
 - Why not C: Suffix automata are for string substring matching.
 - Why not D: Monotonic stacks do not maintain running global multi-element sums.
-- Ref: [modules/11-greedy-algorithms-and-exchange-arguments.md](../modules/11-greedy-algorithms-and-exchange-arguments.md)
+- Ref: [modules/11-greedy-algorithms-and-exchange-arguments.md](../modules/11-greedy-algorithms-and-exchange-arguments.md#4-classic-greedy-archetype-ii-huffman-coding), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -1114,7 +1116,7 @@ For coin denominations $[1, 3, 4]$ and target $6$, what does the standard greedy
 - Why not B: Greedy starts by choosing the largest denomination ($4$), resulting in $4 + 1 + 1$ rather than picking $3 + 3$.
 - Why not C: Greedy chooses the local optimum $4$, missing the global optimum of two $3$ coins.
 - Why not D: Greedy finds the valid combination $4 + 1 + 1 = 6$, but it uses more coins than necessary.
-- Ref: [modules/11-greedy-algorithms-and-exchange-arguments.md](../modules/11-greedy-algorithms-and-exchange-arguments.md)
+- Ref: [modules/11-greedy-algorithms-and-exchange-arguments.md](../modules/11-greedy-algorithms-and-exchange-arguments.md#the-arbitrary-coin-change-counterexample), https://toc.csail.mit.edu/node/1802
 
 </details>
 
@@ -1134,7 +1136,7 @@ What does the Rado-Edmonds Theorem prove regarding matroids?
 - Why not A: Matroids are combinatorial structures, not invertible functions.
 - Why not C: Matroids define independence systems, not universal computation.
 - Why not D: Kruskal's MST algorithm is a direct instance of the greedy algorithm operating on a graphic matroid.
-- Ref: [modules/11-greedy-algorithms-and-exchange-arguments.md](../modules/11-greedy-algorithms-and-exchange-arguments.md)
+- Ref: [modules/11-greedy-algorithms-and-exchange-arguments.md](../modules/11-greedy-algorithms-and-exchange-arguments.md#6-theoretical-boundary-matroids-and-when-greedy-provably-works), https://toc.csail.mit.edu/node/1803
 
 </details>
 
@@ -1158,7 +1160,7 @@ What does the $\pi$ (LPS) array in the Knuth-Morris-Pratt (KMP) algorithm repres
 - Why not A: The $\pi$ array measures prefix-suffix character equality rather than linguistic properties like vowel counts.
 - Why not C: Character frequencies are tracked by histogram arrays or frequency maps, not KMP prefix arrays.
 - Why not D: The index of the first mismatch depends on the searched text at runtime, whereas $\pi$ is computed solely from the pattern.
-- Ref: [modules/12-string-algorithms-and-pattern-matching.md](../modules/12-string-algorithms-and-pattern-matching.md)
+- Ref: [modules/12-string-algorithms-and-pattern-matching.md](../modules/12-string-algorithms-and-pattern-matching.md#the-pi-lps-array), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -1178,7 +1180,7 @@ Why is the matching phase of KMP strictly bounded by $O(n)$ time even though the
 - Why not A: KMP is a single-threaded sequential algorithm that requires no parallel execution.
 - Why not C: The $O(n)$ bound is an algorithmic property of pointer amortisation, independent of V8 string engine optimizations.
 - Why not D: KMP does not use modular arithmetic; text sliding is guided strictly by precomputed failure transitions.
-- Ref: [modules/12-string-algorithms-and-pattern-matching.md](../modules/12-string-algorithms-and-pattern-matching.md)
+- Ref: [modules/12-string-algorithms-and-pattern-matching.md](../modules/12-string-algorithms-and-pattern-matching.md#matching-mechanics--on--m-amortized-proof), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -1198,7 +1200,7 @@ What does $Z[i]$ represent in the Z-Algorithm for string $S$?
 - Why not A: $Z[i]$ measures substring match lengths from the start of the string rather than character classifications.
 - Why not C: Substring hash codes are used in Rabin-Karp rolling hashes, not the integer lengths stored in the Z-array.
 - Why not D: Edit distance accounts for insertions and deletions, whereas $Z[i]$ counts exact character matches.
-- Ref: [modules/12-string-algorithms-and-pattern-matching.md](../modules/12-string-algorithms-and-pattern-matching.md)
+- Ref: [modules/12-string-algorithms-and-pattern-matching.md](../modules/12-string-algorithms-and-pattern-matching.md#3-the-z-algorithm), https://toc.csail.mit.edu/node/1803
 
 </details>
 
@@ -1218,7 +1220,7 @@ Why does Kasai's algorithm construct the Longest Common Prefix (LCP) array from 
 - Why not A: Alphabet adjacency does not bound prefix matching lengths across arbitrary string suffixes.
 - Why not C: Kasai's algorithm operates deterministically on suffix arrays and inverse suffix arrays without Bloom filters.
 - Why not D: Suffix prefix lengths are compared directly using character indices rather than Fourier transforms.
-- Ref: [modules/12-string-algorithms-and-pattern-matching.md](../modules/12-string-algorithms-and-pattern-matching.md)
+- Ref: [modules/12-string-algorithms-and-pattern-matching.md](../modules/12-string-algorithms-and-pattern-matching.md#kasais-algorithm-for-on-lcp-array), https://toc.csail.mit.edu/node/1803
 
 </details>
 
@@ -1238,7 +1240,7 @@ How does Manacher's Algorithm handle both odd-length (`"aba"`) and even-length (
 - Why not B: Rabin-Karp computes rolling hashes and does not eliminate distinct branch logic for even vs odd palindrome centers.
 - Why not C: Squaring character codes produces large numeric values without unifying palindrome parity.
 - Why not D: Running KMP backwards searches for reversed substrings but does not find all maximal palindromic radii.
-- Ref: [modules/12-string-algorithms-and-pattern-matching.md](../modules/12-string-algorithms-and-pattern-matching.md)
+- Ref: [modules/12-string-algorithms-and-pattern-matching.md](../modules/12-string-algorithms-and-pattern-matching.md#6-manachers-algorithm-linear-time-palindromic-substrings), https://toc.csail.mit.edu/node/1803
 
 </details>
 
@@ -1262,7 +1264,7 @@ What guarantees does a standard Bloom Filter make regarding False Positives and 
 - Why not A: A standard Bloom filter can produce false positives due to bit-level hash collisions across keys.
 - Why not C: Hash collisions in finite bit arrays prevent Bloom filters from offering zero false positives.
 - Why not D: True members always match all set hash positions, guaranteeing zero false negatives.
-- Ref: [modules/13-probabilistic-data-structures-and-randomized-algorithms.md](../modules/13-probabilistic-data-structures-and-randomized-algorithms.md)
+- Ref: [modules/13-probabilistic-data-structures-and-randomized-algorithms.md](../modules/13-probabilistic-data-structures-and-randomized-algorithms.md#1-bloom-filters-zero-false-negatives-and-error-math), https://toc.csail.mit.edu/node/1803
 
 </details>
 
@@ -1282,7 +1284,7 @@ In a Count-Min Sketch of depth $d$ and width $w$, why does the query operation t
 - Why not A: Computing the minimum requires visiting all $d$ array rows, which does not reduce CPU instruction counts.
 - Why not C: Standard Count-Min sketches track non-negative frequency counts from increment streams.
 - Why not D: Count-Min sketch matrix cells store integer counter increments rather than IEEE-754 floating-point numbers.
-- Ref: [modules/13-probabilistic-data-structures-and-randomized-algorithms.md](../modules/13-probabilistic-data-structures-and-randomized-algorithms.md)
+- Ref: [modules/13-probabilistic-data-structures-and-randomized-algorithms.md](../modules/13-probabilistic-data-structures-and-randomized-algorithms.md#2-count-min-sketch-frequency-estimation), https://toc.csail.mit.edu/node/1803
 
 </details>
 
@@ -1302,7 +1304,7 @@ Why does HyperLogLog use the Harmonic Mean rather than the Geometric or Arithmet
 - Why not A: The harmonic mean requires computing reciprocal sums and a division, which is not faster than arithmetic averages.
 - Why not C: Arithmetic means operate directly on integer values and sum counts.
 - Why not D: Geometric means of positive real numbers do not require complex numbers.
-- Ref: [modules/13-probabilistic-data-structures-and-randomized-algorithms.md](../modules/13-probabilistic-data-structures-and-randomized-algorithms.md)
+- Ref: [modules/13-probabilistic-data-structures-and-randomized-algorithms.md](../modules/13-probabilistic-data-structures-and-randomized-algorithms.md#3-hyperloglog-cardinality-estimation), https://toc.csail.mit.edu/node/1803
 
 </details>
 
@@ -1322,7 +1324,7 @@ In a Consistent Hash Ring with $N$ nodes and $K$ keys, what fraction of keys mus
 - Why not B: Remapping half of all keys would be prohibitively expensive during cluster rebalancing.
 - Why not C: Relocating $(N - 1)/N$ keys is the worst-case behavior of standard modular hashing (`hash % N`), which consistent hashing avoids.
 - Why not D: $K / 2$ scales proportionally with total keys rather than distributing remapped partitions across $N$ nodes.
-- Ref: [modules/13-probabilistic-data-structures-and-randomized-algorithms.md](../modules/13-probabilistic-data-structures-and-randomized-algorithms.md)
+- Ref: [modules/13-probabilistic-data-structures-and-randomized-algorithms.md](../modules/13-probabilistic-data-structures-and-randomized-algorithms.md#5-consistent-hashing-algorithms), https://toc.csail.mit.edu/node/1803
 
 </details>
 
@@ -1342,7 +1344,7 @@ In Reservoir Sampling of $k$ items from a stream of unknown size $N$, when item 
 - Why not A: $1 / N$ requires knowing total stream size $N$ in advance, which is unknown in streaming reservoir sampling.
 - Why not C: A constant replacement probability of $1 / 2$ would heavily bias the reservoir toward later stream items.
 - Why not D: Exponential decay $k / 2^i$ under-samples later items and violates uniform selection.
-- Ref: [modules/13-probabilistic-data-structures-and-randomized-algorithms.md](../modules/13-probabilistic-data-structures-and-randomized-algorithms.md)
+- Ref: [modules/13-probabilistic-data-structures-and-randomized-algorithms.md](../modules/13-probabilistic-data-structures-and-randomized-algorithms.md#reservoir-sampling-algorithm-r), https://toc.csail.mit.edu/node/1803
 
 </details>
 
@@ -1366,7 +1368,7 @@ In the Work-Span model of parallel computing, what do $T_1$ and $T_\infty$ repre
 - Why not A: Clock frequency and memory latency are physical hardware specifications, not algorithmic DAG metrics.
 - Why not C: Initialization and garbage collection are runtime lifecycle phases rather than computational complexity bounds.
 - Why not D: $T_1$ and $T_\infty$ characterize total work and critical path depth across the entire DAG, not specific loop iterations.
-- Ref: [modules/14-parallel-algorithms-concurrency-and-interview-execution.md](../modules/14-parallel-algorithms-concurrency-and-interview-execution.md)
+- Ref: [modules/14-parallel-algorithms-concurrency-and-interview-execution.md](../modules/14-parallel-algorithms-concurrency-and-interview-execution.md#1-parallel-computation-the-work-span-model-and-brents-theorem), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -1386,7 +1388,7 @@ According to Brent's Theorem, what is the upper bound on execution time $T_p$ fo
 - Why not A: $T_1 \cdot p$ represents total processor-capacity rather than an execution time bound.
 - Why not C: Execution time can never be faster than the critical path span $T_\infty$, even with infinite processors.
 - Why not D: Parallel execution under greedy scheduling scales with work divided by processors, not logarithmic processor steps.
-- Ref: [modules/14-parallel-algorithms-concurrency-and-interview-execution.md](../modules/14-parallel-algorithms-concurrency-and-interview-execution.md)
+- Ref: [modules/14-parallel-algorithms-concurrency-and-interview-execution.md](../modules/14-parallel-algorithms-concurrency-and-interview-execution.md#2-brents-theorem-greedy-scheduler-bound), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -1406,7 +1408,7 @@ What does the atomic Compare-And-Swap (CAS) instruction do?
 - Why not A: CAS performs a conditional swap based on value comparison rather than an unconditional swap.
 - Why not C: CAS is an atomic CPU instruction that executes entirely in user space without kernel mutex acquisition.
 - Why not D: CAS updates a specific cache line via hardware cache coherence protocols rather than invalidating the entire L1 cache.
-- Ref: [modules/14-parallel-algorithms-concurrency-and-interview-execution.md](../modules/14-parallel-algorithms-concurrency-and-interview-execution.md)
+- Ref: [modules/14-parallel-algorithms-concurrency-and-interview-execution.md](../modules/14-parallel-algorithms-concurrency-and-interview-execution.md#1-hardware-primitives-compare-and-swap-cas), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -1426,7 +1428,7 @@ How does the ABA Problem manifest in lock-free concurrent programming, and how i
 - Why not A: The ABA problem concerns subtle logical state mutations between identical values, not integer pointer overflows.
 - Why not C: ABA is a data corruption bug in lock-free algorithms, not a thread deadlock condition.
 - Why not D: Memory fences prevent instruction reordering but do not prevent another thread from restoring an earlier pointer value.
-- Ref: [modules/14-parallel-algorithms-concurrency-and-interview-execution.md](../modules/14-parallel-algorithms-concurrency-and-interview-execution.md)
+- Ref: [modules/14-parallel-algorithms-concurrency-and-interview-execution.md](../modules/14-parallel-algorithms-concurrency-and-interview-execution.md#3-the-aba-problem-and-remediation), https://toc.csail.mit.edu/node/1803
 
 </details>
 
@@ -1453,7 +1455,7 @@ In the UMPIRE technical interview framework, what do the letters stand for?
 - Why not B: Universal, Monadic, and Primitive describe programming language type theory concepts rather than interview steps.
 - Why not C: Unit, Module, Integration, and Regression are software testing hierarchy terms.
 - Why not D: Update, Mutate, Process, and Retrieve describe database transaction lifecycle phases.
-- Ref: [modules/14-parallel-algorithms-concurrency-and-interview-execution.md](../modules/14-parallel-algorithms-concurrency-and-interview-execution.md)
+- Ref: [modules/14-parallel-algorithms-concurrency-and-interview-execution.md](../modules/14-parallel-algorithms-concurrency-and-interview-execution.md#3-the-umpire-interview-problem-solving-framework), https://toc.csail.mit.edu/node/1802
 
 </details>
 
@@ -1473,7 +1475,7 @@ What is the formal definition of a **data race** in concurrent memory models?
 - Why not A: Variable processor clock speeds across cores are normal hardware behaviors that do not define data races.
 - Why not C: Thread pool exhaustion causes task starvation or queuing delays, not data races.
 - Why not D: Lock hold durations affect latency and contention, but holding a valid lock explicitly prevents data races.
-- Ref: [modules/14-parallel-algorithms-concurrency-and-interview-execution.md](../modules/14-parallel-algorithms-concurrency-and-interview-execution.md)
+- Ref: [modules/14-parallel-algorithms-concurrency-and-interview-execution.md](../modules/14-parallel-algorithms-concurrency-and-interview-execution.md#4-mutual-exclusion-semaphores-and-shared-state-races), https://toc.csail.mit.edu/node/1803
 
 </details>
 
@@ -1493,7 +1495,7 @@ In a live coding interview, why is Python's `heapq` preferred over JavaScript fo
 - Why not A: Standard Python executes via an interpreted runtime (CPython) and is generally slower than compiled C++.
 - Why not C: Priority queue operations (`heappop`, `heappush`) take logarithmic $O(\log n)$ time, not $O(1)$.
 - Why not D: JavaScript fully supports recursive functions and standard call stack mechanics.
-- Ref: [modules/14-parallel-algorithms-concurrency-and-interview-execution.md](../modules/14-parallel-algorithms-concurrency-and-interview-execution.md)
+- Ref: [modules/14-parallel-algorithms-concurrency-and-interview-execution.md](../modules/14-parallel-algorithms-concurrency-and-interview-execution.md#4-typescript-to-python-interview-translation-matrix), https://docs.python.org/3/library/collections.html
 
 </details>
 
@@ -1513,7 +1515,7 @@ When tracking visited cells in a 2D grid graph of size $R \times C$ ($C \le 1000
 - Why not A: Integer arithmetic can overflow if bounds are violated, whereas strings guarantee uniqueness across comma-separated values.
 - Why not C: V8 provides optimized internal string hashing mechanisms for object property access.
 - Why not D: Template strings can format arbitrary numerical coordinates without a cap of 100.
-- Ref: [modules/14-parallel-algorithms-concurrency-and-interview-execution.md](../modules/14-parallel-algorithms-concurrency-and-interview-execution.md)
+- Ref: [modules/14-parallel-algorithms-concurrency-and-interview-execution.md](../modules/14-parallel-algorithms-concurrency-and-interview-execution.md#4-typescript-to-python-interview-translation-matrix), https://tc39.es/ecma262/
 
 </details>
 
@@ -1533,7 +1535,7 @@ In Parallel Merge Sort, why does parallelizing only the two recursive sort calls
 - Why not B: Standard Merge Sort is a stable sorting algorithm.
 - Why not C: Processor throttling is a thermal management mechanism unrelated to theoretical algorithm span limits.
 - Why not D: Multi-threaded runtimes allow threads to share memory in the same address space.
-- Ref: [modules/14-parallel-algorithms-concurrency-and-interview-execution.md](../modules/14-parallel-algorithms-concurrency-and-interview-execution.md)
+- Ref: [modules/14-parallel-algorithms-concurrency-and-interview-execution.md](../modules/14-parallel-algorithms-concurrency-and-interview-execution.md#3-parallel-merge-sort-analysis), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -1551,7 +1553,7 @@ Which of the following test inputs represent critical boundary edge cases that c
 
 **A, B, C, D, E.** All five represent classical structural and mathematical edge cases that reveal off-by-one errors, infinite loops, null pointer dereferences, worst-case partitioning degradation, and 32-bit arithmetic overflows.
 
-- Ref: [modules/14-parallel-algorithms-concurrency-and-interview-execution.md](../modules/14-parallel-algorithms-concurrency-and-interview-execution.md)
+- Ref: [modules/14-parallel-algorithms-concurrency-and-interview-execution.md](../modules/14-parallel-algorithms-concurrency-and-interview-execution.md#step-by-step-execution-protocol), https://toc.csail.mit.edu/node/1802
 
 </details>
 
@@ -1679,7 +1681,7 @@ An in-place selection sort runs on `[(2,a),(2,b),(1,c)]` and moves the minimum i
 - Why not A: selection sort's inner loop always compares every suffix pair; instability is shown by the counterexample.
 - Why not C: selection sort is not adaptive; bubble/insertion sort are adaptive.
 - Why not D: adjacent equal-key pairs are never swapped by bubble sort, so equal-key order is preserved.
-- Ref: [modules/04-sorting-selection-and-search-invariants.md](../modules/04-sorting-selection-and-search-invariants.md#11-elementary-sorts-bubble-and-selection-invariants-clrs-2), CLRS §2
+- Ref: [modules/04-sorting-selection-and-search-invariants.md](../modules/04-sorting-selection-and-search-invariants.md#11-elementary-sorts-bubble-and-selection-invariants-clrs-2), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
 
@@ -1699,9 +1701,98 @@ Which pairing of invariant and complexity is correct for a half-open interval sw
 - Why not A: sweep line is not a sorted-suffix invariant, binary lifting requires $O(n \log n)$ preprocessing for $O(\log n)$ queries, and tree DP is linear.
 - Why not C: for half-open intervals closing events must be processed before opening events at ties; binary lifting uses a jump table, not a BST.
 - Why not D: these are linearithmic/linear algorithms with explicit invariants.
-- Ref: [modules/05-interview-patterns-linear-and-pointers.md](../modules/05-interview-patterns-linear-and-pointers.md#6-sweep-line-event-order-active-set-invariant), [modules/06-trees-heaps-and-priority-queues.md](../modules/06-trees-heaps-and-priority-queues.md#lowest-common-ancestor-lca-parent-climbing-binary-lifting-and-euler-tour-rmq), [modules/10-dynamic-programming-foundations-to-advanced.md](../modules/10-dynamic-programming-foundations-to-advanced.md#2-tree-dp-subtree-dp-and-rerooting)
+- Ref: [modules/05-interview-patterns-linear-and-pointers.md](../modules/05-interview-patterns-linear-and-pointers.md#6-sweep-line-event-order-active-set-invariant), [modules/06-trees-heaps-and-priority-queues.md](../modules/06-trees-heaps-and-priority-queues.md#lowest-common-ancestor-lca-parent-climbing-binary-lifting-and-euler-tour-rmq), [modules/10-dynamic-programming-foundations-to-advanced.md](../modules/10-dynamic-programming-foundations-to-advanced.md#2-tree-dp-subtree-dp-and-rerooting), https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
 
 </details>
+
+---
+
+## Complete Scoring Key
+
+| Question ID | Domain | Type | Difficulty | Answer | Module |
+| --- | --- | --- | --- | --- | --- |
+| Q-DSA-001 | Models of Computation | single | 1 | B | Module 01 |
+| Q-DSA-002 | Asymptotic Analysis | single | 2 | B | Module 01 |
+| Q-DSA-003 | Amortized Analysis | scenario | 2 | B | Module 01 |
+| Q-DSA-004 | Invariant Verification | multi | 2 | A,B,C | Module 01 |
+| Q-DSA-005 | Amortized Bounds | single | 3 | C | Module 01 |
+| Q-DSA-006 | JavaScript Runtime | single | 1 | B | Module 02 |
+| Q-DSA-007 | Ring Buffer Mechanics | single | 2 | B | Module 02 |
+| Q-DSA-008 | Bitwise Math | single | 2 | B | Module 02 |
+| Q-DSA-009 | Linked List Design | single | 2 | B | Module 02 |
+| Q-DSA-010 | Bitwise Operations | scenario | 3 | B | Module 02 |
+| Q-DSA-011 | Hash Table Collisions | single | 1 | B | Module 03 |
+| Q-DSA-012 | Robin Hood Hashing | single | 2 | B | Module 03 |
+| Q-DSA-013 | HashDoS Vulnerability | single | 2 | B | Module 03 |
+| Q-DSA-014 | Rolling Hash Mechanics | single | 2 | B | Module 03 |
+| Q-DSA-015 | ECMAScript Map Semantics | single | 2 | C | Module 03 |
+| Q-DSA-016 | Comparison Sort Lower Bound | single | 1 | B | Module 04 |
+| Q-DSA-017 | Quicksort Partitioning | single | 2 | B | Module 04 |
+| Q-DSA-018 | Quickselect Complexity | single | 2 | B | Module 04 |
+| Q-DSA-019 | Binary Search on Answer | single | 2 | B | Module 04 |
+| Q-DSA-020 | TimSort Mechanics | single | 3 | A | Module 04 |
+| Q-DSA-021 | Sliding Window Preconditions | single | 2 | B | Module 05 |
+| Q-DSA-022 | Cycle Detection | single | 2 | B | Module 05 |
+| Q-DSA-023 | Difference Arrays | single | 2 | B | Module 05 |
+| Q-DSA-024 | Monotonic Stack Complexity | single | 2 | B | Module 05 |
+| Q-DSA-025 | Cyclic Sort Invariant | single | 2 | A | Module 05 |
+| Q-DSA-026 | Morris Traversal | single | 3 | B | Module 06 |
+| Q-DSA-027 | Red-Black Tree Invariants | multi | 2 | A,B,C,D | Module 06 |
+| Q-DSA-028 | Linear Heap Construction | single | 2 | B | Module 06 |
+| Q-DSA-029 | Fenwick Tree Lowbit | single | 2 | B | Module 06 |
+| Q-DSA-030 | Median from Data Stream | scenario | 2 | B | Module 06 |
+| Q-DSA-031 | Stack Safety in Graph Traversals | single | 2 | B | Module 07 |
+| Q-DSA-032 | DFS Edge Classification | single | 2 | C | Module 07 |
+| Q-DSA-033 | Topological Sorting | single | 1 | B | Module 07 |
+| Q-DSA-034 | 0-1 BFS Mechanics | single | 2 | A | Module 07 |
+| Q-DSA-035 | Strongly Connected Components | single | 3 | B | Module 07 |
+| Q-DSA-036 | Dijkstra Failure Modes | single | 2 | B | Module 08 |
+| Q-DSA-037 | Bellman-Ford Invariant | single | 2 | A | Module 08 |
+| Q-DSA-038 | Disjoint Set Union Complexity | single | 2 | B | Module 08 |
+| Q-DSA-039 | Kruskal vs Prim | single | 2 | B | Module 08 |
+| Q-DSA-040 | Floyd-Warshall DP Formulation | single | 2 | B | Module 08 |
+| Q-DSA-041 | Backtracking Template | single | 1 | B | Module 09 |
+| Q-DSA-042 | Bitmask Pruning in N-Queens | single | 2 | A | Module 09 |
+| Q-DSA-043 | Meet-in-the-Middle | single | 2 | B | Module 09 |
+| Q-DSA-044 | Karatsuba Multiplication | single | 2 | B | Module 09 |
+| Q-DSA-045 | Closest Pair of Points | single | 3 | B | Module 09 |
+| Q-DSA-046 | Knapsack Loops | single | 2 | A | Module 10 |
+| Q-DSA-047 | LIS Patience Sorting | single | 2 | B | Module 10 |
+| Q-DSA-048 | Edit Distance Recurrence | single | 2 | B | Module 10 |
+| Q-DSA-049 | Bitmask DP Complexity | single | 2 | A | Module 10 |
+| Q-DSA-050 | Space Optimization | single | 1 | B | Module 10 |
+| Q-DSA-051 | Exchange Argument Principle | single | 2 | B | Module 11 |
+| Q-DSA-052 | Interval Scheduling Sorting Criterion | single | 2 | A | Module 11 |
+| Q-DSA-053 | Huffman Tree Construction | single | 2 | B | Module 11 |
+| Q-DSA-054 | Coin Change Counterexample | single | 1 | A | Module 11 |
+| Q-DSA-055 | Matroid Theory & Greed | single | 3 | B | Module 11 |
+| Q-DSA-056 | KMP Failure Function | single | 2 | B | Module 12 |
+| Q-DSA-057 | KMP Linear Running Time | single | 2 | B | Module 12 |
+| Q-DSA-058 | Z-Algorithm Definition | single | 2 | B | Module 12 |
+| Q-DSA-059 | Kasai's LCP Invariant | single | 3 | B | Module 12 |
+| Q-DSA-060 | Manacher's Linear Palindrome Trick | single | 2 | A | Module 12 |
+| Q-DSA-061 | Bloom Filter Guarantees | single | 1 | B | Module 13 |
+| Q-DSA-062 | Count-Min Sketch Query | single | 2 | B | Module 13 |
+| Q-DSA-063 | HyperLogLog Aggregation | single | 2 | B | Module 13 |
+| Q-DSA-064 | Consistent Hashing Node Churn | single | 2 | A | Module 13 |
+| Q-DSA-065 | Reservoir Sampling Uniformity | single | 2 | B | Module 13 |
+| Q-DSA-066 | Work-Span Definitions | single | 1 | B | Module 14 |
+| Q-DSA-067 | Brent's Theorem Upper Bound | single | 2 | B | Module 14 |
+| Q-DSA-068 | Lock-Free CAS Mechanics | single | 2 | B | Module 14 |
+| Q-DSA-069 | The ABA Problem | single | 2 | B | Module 14 |
+| Q-DSA-070 | UMPIRE Framework | single | 1 | A | Module 14 |
+| Q-DSA-071 | Multi-Threaded Data Race | single | 2 | B | Module 14 |
+| Q-DSA-072 | Python vs JS Interview Idioms | single | 1 | B | Module 14 |
+| Q-DSA-073 | Coordinate Encoding Optimization | single | 2 | B | Module 14 |
+| Q-DSA-074 | Parallel Merge Sort Scalability | single | 3 | A | Module 14 |
+| Q-DSA-075 | Boundary Testing Rigor | multi | 2 | A,B,C,D,E | Module 14 |
+| Q-DSA-076 | Frontier and Explored Set | single | 1 | B | Module 15 |
+| Q-DSA-077 | BFS Optimality Precondition | scenario | 2 | B | Module 15 |
+| Q-DSA-078 | Admissible vs Consistent Heuristics | single | 2 | B | Module 15 |
+| Q-DSA-079 | Alpha-Beta Pruning Invariant | single | 3 | B | Module 15 |
+| Q-DSA-080 | Depth-Limited Minimax Horizon | scenario | 2 | B | Module 15 |
+| Q-DSA-081 | Sorting, Selection & Search Invariants | single | 2 | B | Module 04 |
+| Q-DSA-082 | Interview Patterns, Trees & DP | single | 2 | B | Module 05 |
 
 ---
 
@@ -1923,6 +2014,6 @@ Design a production-grade Consistent Hash Ring data structure:
 | Total Score | Level Equivalent | Readiness Assessment |
 | --- | --- | --- |
 | **90–100 Points** | **Staff / Principal SWE** | Flawless invariant formulation, $O(1)$ memory consciousness, robust concurrent & distributed theory. |
-| **75–89 Points** | **Senior SWE (L5)** | Strong algorithmic intuition, clean implementation, handles edge cases with minimal prompting. |
+| **75–89 Points** | **SWE L5** | Strong algorithmic intuition, clean implementation, handles edge cases with minimal prompting. |
 | **60–74 Points** | **Mid-Level SWE (L4)** | Correct core logic, but minor gaps in formal proofs or asymptotic edge cases. |
-| **< 60 Points** | **Needs Additional Practice** | Revisit Modules 01–14, re-verify proofs, and practice timed problem sets. |
+| **< 60 Points** | **Needs Additional Practice** | Revisit Modules 01–15, re-verify proofs, and practice timed problem sets. |

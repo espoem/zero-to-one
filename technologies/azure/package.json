@@ -5,8 +5,9 @@
   "description": "Executable proofs, Azure RBAC/Policy/networking models, Cosmos DB and Service Bus simulators for the Zero-to-One Azure track",
   "type": "module",
   "scripts": {
-    "test": "node --experimental-strip-types --test \"examples/0[1-8]-*.test.ts\"",
-    "test:integration": "node --experimental-strip-types --test \"examples/09-*.test.ts\"",
+    "test": "node ../../tools/test-glob/run.mjs hermetic && npm run test:tla",
+    "test:tla": "node ../../tools/tla-check/run.mjs examples/tla",
+    "test:integration": "node ../../tools/test-glob/run.mjs integration",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "oxlint -c ../../.oxlintrc.json .",
     "fmt": "oxfmt -c ../../.oxfmtrc.json .",
@@ -21,5 +22,16 @@
   },
   "engines": {
     "node": ">=26"
+  },
+  "zeroToOneTestGlobs": {
+    "hermetic": [
+      "examples/**/*.test.ts",
+      "!examples/**/*-integration.test.ts",
+      "!examples/integration/**"
+    ],
+    "integration": [
+      "examples/*-integration.test.ts",
+      "examples/integration/**/*.test.ts"
+    ]
   }
 }

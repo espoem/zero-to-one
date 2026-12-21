@@ -44,5 +44,5 @@ The Professional Cloud Architect exam includes 20–30% scenario questions based
 
 ## 4. Question Bank Inventory
 
-- **ACE Question Bank**: [`ace.md`](ace.md) — 65 scenario-based, single-choice, and multiple-select questions covering all 4 Associate Cloud Engineer domains, complete 65-question mock exam with official domain weighting and scoring key, formatted to `AGENTS.md` specifications with full distractor rationales and module citations.
+- **ACE Question Bank**: [`ace.md`](ace.md) — 65 scenario-based, single-choice, and multiple-select questions covering all 4 Associate Cloud Engineer domains, complete 65-question mock exam with official domain weighting and scoring key, plus a non-mock complete scoring key covering every question, formatted to `AGENTS.md` specifications with full distractor rationales and module citations.
 - **PCA Exam Coverage**: PCA domain objectives and the four case studies are taught across all 10 core syllabus modules, analyzed in detail in [Module 09](../modules/09-pca-architecture-case-studies-and-disaster-recovery.md), and evaluated through 100 scenario-based Interview Drill questions across the syllabus and executable simulation proofs in `examples/`.

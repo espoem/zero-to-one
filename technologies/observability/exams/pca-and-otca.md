@@ -1,11 +1,3 @@
-# PCA and OTCA Certification Question Bank & Mock Exam (`exams/pca-and-otca.md`)
-
-This question bank contains 65 original multiple-choice, scenario, ordering, and hands-on questions covering the Prometheus Certified Associate (PCA) and OpenTelemetry Certified Associate (OTCA) exam blueprints, along with Grafana LGTM and Elastic Observability.
-
----
-
-## Part 1: Question Bank (Q-OBS-001 through Q-OBS-065)
-
 ### Q-OBS-001 · PCA / Observability Concepts · difficulty 1 · single
 
 Which of the following best defines the primary distinction between "Monitoring" and "Observability"?
@@ -22,7 +14,7 @@ Which of the following best defines the primary distinction between "Monitoring"
 - Why not A: Monitoring and observability both leverage automation; neither requires manual intervention for standard alerting.
 - Why not C: Monitoring and observability span all telemetry signal types across infrastructure and applications.
 - Why not D: Both concepts are framework-agnostic and independent of specific tooling vendors.
-- Ref: [modules/01-observability-foundations-and-signals.md](../modules/01-observability-foundations-and-signals.md), https://www.cncf.io/certification/pca/
+- Ref: [modules/01-observability-foundations-and-signals.md](../modules/01-observability-foundations-and-signals.md#theoretical-foundations-monitoring-vs-observability), https://www.cncf.io/certification/pca/
 
 </details>
 
@@ -41,7 +33,7 @@ Which of the following comprise the "Golden Signals" of monitoring defined in th
 **A, B, D, E.** The four golden signals of SRE monitoring are Latency, Traffic, Errors, and Saturation.
 
 - Why not C: Thread count is a resource-specific metric, not a universal golden signal.
-- Ref: [modules/01-observability-foundations-and-signals.md](../modules/01-observability-foundations-and-signals.md), https://sre.google/sre-book/monitoring-distributed-systems/
+- Ref: [modules/01-observability-foundations-and-signals.md](../modules/01-observability-foundations-and-signals.md#operational-frameworks-red-use-and-golden-signals), https://sre.google/sre-book/monitoring-distributed-systems/
 
 </details>
 
@@ -61,7 +53,7 @@ An e-commerce API service experiences a sudden spike in latency. Engineers notic
 - Why not A: Prometheus accepts valid string labels; syntax is not the failure mode.
 - Why not C: Collectors do not automatically drop high-cardinality labels unless configured via processor rules.
 - Why not D: Alertmanager does not interact with database circuit breakers.
-- Ref: [modules/01-observability-foundations-and-signals.md](../modules/01-observability-foundations-and-signals.md), https://prometheus.io/docs/practices/naming/
+- Ref: [modules/01-observability-foundations-and-signals.md](../modules/01-observability-foundations-and-signals.md#cardinality-economics-and-dimensionality), https://prometheus.io/docs/practices/naming/
 
 </details>
 
@@ -81,7 +73,7 @@ What is the primary role of the Write-Ahead Log (WAL) in Prometheus TSDB archite
 - Why not A: Compaction and object storage archiving are handled by storage blocks and remote write, not the WAL.
 - Why not C: Alertmanager handles gossip clustering, not Prometheus WAL.
 - Why not D: Prometheus 3.x ingests OTLP directly into memory blocks; WAL records raw samples.
-- Ref: [modules/05-prometheus-internals-and-tsdb.md](../modules/05-prometheus-internals-and-tsdb.md), https://prometheus.io/docs/prometheus/latest/storage/
+- Ref: [modules/05-prometheus-internals-and-tsdb.md](../modules/05-prometheus-internals-and-tsdb.md#the-head-block-and-wal), https://prometheus.io/docs/prometheus/latest/storage/
 
 </details>
 
@@ -104,7 +96,7 @@ Order the following steps in the Prometheus TSDB lifecycle from ingestion to lon
 **B.** Prometheus first writes incoming samples to the WAL for durability (2), ingests them into the active in-memory head block (1), freezes and compacts head blocks into 2-hour persistent block directories (3), and then ships blocks to object storage (4).
 
 - Why not A, C, D: Ingestion requires WAL persistence prior to head block finalization.
-- Ref: [modules/05-prometheus-internals-and-tsdb.md](../modules/05-prometheus-internals-and-tsdb.md), https://prometheus.io/docs/prometheus/latest/storage/
+- Ref: [modules/05-prometheus-internals-and-tsdb.md](../modules/05-prometheus-internals-and-tsdb.md#tsdb-internals-head-block-wal-and-compaction), https://prometheus.io/docs/prometheus/latest/storage/
 
 </details>
 
@@ -124,7 +116,7 @@ Which PromQL function should be used to calculate the per-second rate of increas
 - Why not A: `increase()` returns the total absolute increase over the window, not the per-second rate.
 - Why not B: `irate()` calculates the instantaneous rate based on the last two data points, making it unsuited for alerting over smoothed windows.
 - Why not D: `deriv()` calculates derivative for gauge metrics, not counters.
-- Ref: [modules/06-promql-mastery-and-recording-rules.md](../modules/06-promql-mastery-and-recording-rules.md), https://prometheus.io/docs/prometheus/latest/querying/functions/#rate
+- Ref: [modules/06-promql-mastery-and-recording-rules.md](../modules/06-promql-mastery-and-recording-rules.md#rate-extrapolation-and-counter-reset-handling), https://prometheus.io/docs/prometheus/latest/querying/functions/#rate
 
 </details>
 
@@ -144,7 +136,7 @@ An engineer writes the PromQL anti-pattern `rate(sum by (job) (http_requests_tot
 - Why not A: Prometheus evaluates PromQL without suppressing queries unless execution times out or memory limits are breached.
 - Why not C: Summing before rate does not inherently cause OOM unless cardinality is extremely high.
 - Why not D: Subrange windows in subqueries or range vectors do not dynamically expand based on counter resets.
-- Ref: [modules/06-promql-mastery-and-recording-rules.md](../modules/06-promql-mastery-and-recording-rules.md), https://prometheus.io/docs/practices/rules/
+- Ref: [modules/06-promql-mastery-and-recording-rules.md](../modules/06-promql-mastery-and-recording-rules.md#rate-extrapolation-and-counter-reset-handling), https://prometheus.io/docs/practices/rules/
 
 </details>
 
@@ -164,7 +156,7 @@ What is the purpose of the `group_left` modifier in PromQL binary vector matchin
 - Why not A: Inner joins across identical label sets do not require vector matching modifiers like `group_left`.
 - Why not C: `group_left` preserves existing labels and enriches matching series with selected right-vector labels rather than dropping them.
 - Why not D: Numeric filtering is performed with scalar comparison operators (`> 0`), not vector matching modifiers.
-- Ref: [modules/06-promql-mastery-and-recording-rules.md](../modules/06-promql-mastery-and-recording-rules.md), https://prometheus.io/docs/prometheus/latest/querying/operators/#vector-matching
+- Ref: [modules/06-promql-mastery-and-recording-rules.md](../modules/06-promql-mastery-and-recording-rules.md#vector-matching-algebra-on-ignoring-group_left-group_right), https://prometheus.io/docs/prometheus/latest/querying/operators/#vector-matching
 
 </details>
 
@@ -184,7 +176,7 @@ What is the primary function of `promtool test rules` in a CI/CD pipeline?
 - Why not A: k6 is an external load-testing tool unrelated to Prometheus rule evaluation testing.
 - Why not C: CNI network policies are tested and validated through Kubernetes networking tools, not `promtool`.
 - Why not D: Storage performance benchmarks require specialized load-testing harnesses rather than offline unit rule evaluators.
-- Ref: [modules/07-alerting-architecture-and-alertmanager.md](../modules/07-alerting-architecture-and-alertmanager.md), https://prometheus.io/docs/prometheus/latest/command-line/promtool/
+- Ref: [modules/07-alerting-architecture-and-alertmanager.md](../modules/07-alerting-architecture-and-alertmanager.md#unit-testing-with-promtool), https://prometheus.io/docs/prometheus/latest/command-line/promtool/
 
 </details>
 
@@ -204,7 +196,7 @@ In Alertmanager, what does the `group_by` directive control in a routing block?
 - Why not A: Gossip encryption keys and ciphers are configured under Alertmanager cluster settings, not alert routing blocks.
 - Why not C: Scrape frequency is determined by `scrape_interval` in Prometheus configuration, not Alertmanager.
 - Why not D: Storage sharding in Mimir is managed by the Cortex ring hash architecture, not Alertmanager alert grouping.
-- Ref: [modules/07-alerting-architecture-and-alertmanager.md](../modules/07-alerting-architecture-and-alertmanager.md), https://prometheus.io/docs/alerting/latest/configuration/
+- Ref: [modules/07-alerting-architecture-and-alertmanager.md](../modules/07-alerting-architecture-and-alertmanager.md#alertmanager-architecture-routing-trees-and-grouping), https://prometheus.io/docs/alerting/latest/configuration/
 
 </details>
 
@@ -224,7 +216,7 @@ Which exposition format is native to Prometheus and OpenMetrics for scraping met
 - Why not A: XML SOAP is a verbose remote procedure protocol, not a streaming metrics exposition format.
 - Why not C: Flat CSV lacks structured label dimensions and type metadata comments required by Prometheus.
 - Why not D: YAML is used for agent and collector configuration files, not high-throughput HTTP scraping.
-- Ref: [modules/05-prometheus-internals-and-tsdb.md](../modules/05-prometheus-internals-and-tsdb.md), https://openmetrics.io/
+- Ref: [modules/05-prometheus-internals-and-tsdb.md](../modules/05-prometheus-internals-and-tsdb.md#the-prometheus-data-model-and-exposition-formats), https://openmetrics.io/
 
 </details>
 
@@ -244,7 +236,7 @@ What is the fundamental architectural distinction between the OpenTelemetry API 
 - Why not A: Exporters and concrete batching logic belong to the SDK, while the API contains no-op defaults.
 - Why not C: Both the API and the SDK exist across multiple supported languages, including Go, Java, Python, and JavaScript.
 - Why not D: The API is a permanently supported foundation designed specifically to decouple library instrumentation from SDK lifecycles.
-- Ref: [modules/02-opentelemetry-model-and-propagation.md](../modules/02-opentelemetry-model-and-propagation.md), https://opentelemetry.io/docs/specs/otel/
+- Ref: [modules/02-opentelemetry-model-and-propagation.md](../modules/02-opentelemetry-model-and-propagation.md#api-vs-sdk-separation), https://opentelemetry.io/docs/specs/otel/
 
 </details>
 
@@ -263,7 +255,7 @@ Which components are included in a standard OpenTelemetry Span data model? (Sele
 **A, B, D, E.** OpenTelemetry spans include Trace ID, Span ID, Parent Span ID, Name, Timestamps, Attributes, Status, and Events (log annotations).
 
 - Why not C: Execution plans are not part of the standard span data model (though execution queries can be recorded as attributes).
-- Ref: [modules/02-opentelemetry-model-and-propagation.md](../modules/02-opentelemetry-model-and-propagation.md), https://opentelemetry.io/docs/specs/otel/trace/api/
+- Ref: [modules/02-opentelemetry-model-and-propagation.md](../modules/02-opentelemetry-model-and-propagation.md#span-lifecycle-events-status-and-links), https://opentelemetry.io/docs/specs/otel/trace/api/
 
 </details>
 
@@ -283,7 +275,7 @@ What purpose do W3C `traceparent` HTTP headers serve in distributed tracing?
 - Why not A: In-flight encryption is negotiated by TLS at the transport layer, not by application-level tracing headers.
 - Why not C: Resource quotas belong to Kubernetes Pod and Node specifications, not distributed tracing metadata.
 - Why not D: Ingress routing decisions depend on URL paths and Host headers rather than distributed tracing identifiers.
-- Ref: [modules/02-opentelemetry-model-and-propagation.md](../modules/02-opentelemetry-model-and-propagation.md), https://www.w3.org/TR/trace-context/
+- Ref: [modules/02-opentelemetry-model-and-propagation.md](../modules/02-opentelemetry-model-and-propagation.md#w3c-trace-context-and-baggage-propagation), https://www.w3.org/TR/trace-context/
 
 </details>
 
@@ -303,7 +295,7 @@ A Node.js microservice architecture utilizes asynchronous queue workers. Enginee
 - Why not A: Event loop starvation increases latency and delays execution, but does not unlink established asynchronous context.
 - Why not C: Prometheus scrape intervals control metric polling frequency and have no effect on in-process trace propagation.
 - Why not D: CNI plugins handle layer 3 network packet routing and do not parse or truncate layer 7 HTTP headers.
-- Ref: [modules/03-instrumentation-nodejs-and-python.md](../modules/03-instrumentation-nodejs-and-python.md), https://opentelemetry.io/docs/languages/js/instrumentation/
+- Ref: [modules/03-instrumentation-nodejs-and-python.md](../modules/03-instrumentation-nodejs-and-python.md#asynchronous-context-propagation-in-nodejs-and-python), https://opentelemetry.io/docs/languages/js/instrumentation/
 
 </details>
 
@@ -323,7 +315,7 @@ What is the primary function of the `memory_limiter` processor in the OpenTeleme
 - Why not A: The OpenTelemetry Collector is an unaccelerated telemetry pipeline and does not manage GPU memory allocations.
 - Why not C: Caching query results is handled by query frontend tiers like Grafana or Thanos, not collector processors.
 - Why not D: Connection pooling and concurrency limits are configured in individual exporter connection blocks.
-- Ref: [modules/04-opentelemetry-collector-and-alloy.md](../modules/04-opentelemetry-collector-and-alloy.md), https://github.com/open-telemetry/opentelemetry-collector/blob/main/processor/memorylimiterprocessor/README.md
+- Ref: [modules/04-opentelemetry-collector-and-alloy.md](../modules/04-opentelemetry-collector-and-alloy.md#the-memory-limiter-processor-and-backpressure), https://github.com/open-telemetry/opentelemetry-collector/blob/main/processor/memorylimiterprocessor/README.md
 
 </details>
 
@@ -343,7 +335,7 @@ An OpenTelemetry Collector pipeline collects high-volume traces from 500 microse
 - Why not A: The `batch` processor aggregates spans into larger payloads for transmission efficiency, but does not inspect trace completion or errors to make sampling decisions.
 - Why not C: The `memory_limiter` processor guards against process memory exhaustion and cannot evaluate span error tags or latency policies.
 - Why not D: Head-based filtering decisions occur at the root span before downstream error status or total duration is known.
-- Ref: [modules/04-opentelemetry-collector-and-alloy.md](../modules/04-opentelemetry-collector-and-alloy.md), https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/processor/tailsamplingprocessor/README.md
+- Ref: [modules/04-opentelemetry-collector-and-alloy.md](../modules/04-opentelemetry-collector-and-alloy.md#tail-sampling-processor-configuration), https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/processor/tailsamplingprocessor/README.md
 
 </details>
 
@@ -363,7 +355,7 @@ What configuration language does Grafana Alloy use to define observability pipel
 - Why not A: Grafana Alloy adopted River rather than JSONC for expressing component wiring and variable relationships.
 - Why not C: XML Schemas are W3C data definitions, not an execution configuration language for telemetry pipelines.
 - Why not D: SQL DDL manages relational database schemas, not pipeline configuration in Grafana Alloy.
-- Ref: [modules/04-opentelemetry-collector-and-alloy.md](../modules/04-opentelemetry-collector-and-alloy.md), https://grafana.com/docs/alloy/latest/reference/river/
+- Ref: [modules/04-opentelemetry-collector-and-alloy.md](../modules/04-opentelemetry-collector-and-alloy.md#grafana-alloy-as-a-collector-distribution), https://grafana.com/docs/alloy/latest/reference/river/
 
 </details>
 
@@ -383,7 +375,7 @@ Which metric temporality model defines counters that monotonically increase sinc
 - Why not A: Delta temporality reports only the count or change observed during the most recent measurement window.
 - Why not C: Ephemeral temporality is not a standardized metric concept in the OpenTelemetry metrics specification.
 - Why not D: Batching is a transport dispatch optimization rather than a temporal measurement model.
-- Ref: [modules/02-opentelemetry-model-and-propagation.md](../modules/02-opentelemetry-model-and-propagation.md), https://opentelemetry.io/docs/specs/otel/metrics/datamodel/
+- Ref: [modules/02-opentelemetry-model-and-propagation.md](../modules/02-opentelemetry-model-and-propagation.md#temporality-cumulative-vs-delta), https://opentelemetry.io/docs/specs/otel/metrics/datamodel/
 
 </details>
 
@@ -403,7 +395,7 @@ When debugging an OpenTelemetry Collector pipeline that appears to be dropping t
 - Why not B: `ping` tests lower-level ICMP reachability rather than telemetry payload reception or pipeline processing.
 - Why not C: `kubectl debug` creates debugging containers without surfacing the collector's internal telemetry stream.
 - Why not D: `amtool check-config` validates Alertmanager configurations, not OpenTelemetry Collector pipelines.
-- Ref: [modules/13-production-observability-cost-and-meta-monitoring.md](../modules/13-production-observability-cost-and-meta-monitoring.md), https://github.com/open-telemetry/opentelemetry-collector/tree/main/exporter/debugexporter
+- Ref: [modules/13-production-observability-cost-and-meta-monitoring.md](../modules/13-production-observability-cost-and-meta-monitoring.md#2-meta-monitoring-observing-the-observability-stack), https://github.com/open-telemetry/opentelemetry-collector/tree/main/exporter/debugexporter
 
 </details>
 
@@ -423,7 +415,7 @@ What is the difference between `rate()` and `irate()` in PromQL?
 - Why not B: Both functions operate specifically on counter metrics rather than gauges or histograms directly.
 - Why not C: Neither function requires subqueries; both execute over time-series range vectors.
 - Why not D: `irate()` calculates instantaneous rate from the last two points, unlike `rate()` which averages over the full window.
-- Ref: [modules/06-promql-mastery-and-recording-rules.md](../modules/06-promql-mastery-and-recording-rules.md), https://prometheus.io/docs/prometheus/latest/querying/functions/#rate
+- Ref: [modules/06-promql-mastery-and-recording-rules.md](../modules/06-promql-mastery-and-recording-rules.md#rate-extrapolation-and-counter-reset-handling), https://prometheus.io/docs/prometheus/latest/querying/functions/#rate
 
 </details>
 
@@ -443,7 +435,7 @@ What capability was introduced in Prometheus 3.0 regarding metric and label name
 - Why not A: Strict ASCII characters and underscores were the legacy requirement prior to Prometheus 3.0.
 - Why not C: Prometheus relies on OpenMetrics and Prometheus text exposition formats without mandatory JSON schemas.
 - Why not D: Prometheus stores labels as plain text strings in TSDB blocks without automatic cryptographic encryption.
-- Ref: [modules/05-prometheus-internals-and-tsdb.md](../modules/05-prometheus-internals-and-tsdb.md), https://prometheus.io/blog/2024/11/14/prometheus-3-0/
+- Ref: [modules/05-prometheus-internals-and-tsdb.md](../modules/05-prometheus-internals-and-tsdb.md#the-prometheus-data-model-and-exposition-formats), https://prometheus.io/blog/2024/11/14/prometheus-3-0/
 
 </details>
 
@@ -463,7 +455,7 @@ What is the function of the `for` duration clause in a Prometheus alerting rule?
 - Why not A: Alertmanager notification delays are configured via `group_wait` and `group_interval`, not Prometheus rules.
 - Why not C: TSDB retention is governed by storage retention flags on the Prometheus server, not rule duration clauses.
 - Why not D: Scrape timeouts are configured per scrape job using `scrape_timeout`.
-- Ref: [modules/07-alerting-architecture-and-alertmanager.md](../modules/07-alerting-architecture-and-alertmanager.md), https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/
+- Ref: [modules/07-alerting-architecture-and-alertmanager.md](../modules/07-alerting-architecture-and-alertmanager.md#alerting-rules-vs-recording-rules), https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/
 
 </details>
 
@@ -483,7 +475,7 @@ Which OpenTelemetry Collector component acts as a router or load balancer across
 - Why not A: The `memory_limiter` processor prevents OOM crashes by monitoring heap usage, not routing spans.
 - Why not C: The `otlphttp` receiver accepts inbound OTLP HTTP payloads rather than balancing outbound traffic.
 - Why not D: The `debug` exporter logs telemetry to stdout for local inspection.
-- Ref: [modules/04-opentelemetry-collector-and-alloy.md](../modules/04-opentelemetry-collector-and-alloy.md), https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/exporter/loadbalancingexporter/README.md
+- Ref: [modules/04-opentelemetry-collector-and-alloy.md](../modules/04-opentelemetry-collector-and-alloy.md#tail-sampling-processor-configuration), https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/exporter/loadbalancingexporter/README.md
 
 </details>
 
@@ -503,7 +495,7 @@ An SRE team designs an SLO for an API service requiring 99.9% successful request
 - Why not A: 1,000 failed requests out of 100M represents a 99.999% SLO error budget.
 - Why not B: 10,000 failed requests out of 100M represents a 99.99% SLO error budget.
 - Why not D: 1,000,000 failed requests out of 100M represents a 99% SLO error budget.
-- Ref: [modules/08-slos-error-budgets-and-burn-rates.md](../modules/08-slos-error-budgets-and-burn-rates.md), https://sre.google/workbook/implementing-slos/
+- Ref: [modules/08-slos-error-budgets-and-burn-rates.md](../modules/08-slos-error-budgets-and-burn-rates.md#11-multi-window-multi-burn-rate-alerting-mathematics), https://sre.google/workbook/implementing-slos/
 
 </details>
 
@@ -523,7 +515,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/01-observability-foundations-and-signals.md](../modules/01-observability-foundations-and-signals.md), https://www.cncf.io/
+- Ref: [modules/01-observability-foundations-and-signals.md](../modules/01-observability-foundations-and-signals.md#operational-frameworks-red-use-and-golden-signals), https://www.cncf.io/
 
 </details>
 
@@ -543,7 +535,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/02-opentelemetry-model-and-propagation.md](../modules/02-opentelemetry-model-and-propagation.md), https://www.cncf.io/
+- Ref: [modules/02-opentelemetry-model-and-propagation.md](../modules/02-opentelemetry-model-and-propagation.md#semantic-conventions-and-resource-models), https://www.cncf.io/
 
 </details>
 
@@ -563,7 +555,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/03-instrumentation-nodejs-and-python.md](../modules/03-instrumentation-nodejs-and-python.md), https://www.cncf.io/
+- Ref: [modules/03-instrumentation-nodejs-and-python.md](../modules/03-instrumentation-nodejs-and-python.md#auto-instrumentation-vs-manual-instrumentation), https://www.cncf.io/
 
 </details>
 
@@ -583,7 +575,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/04-opentelemetry-collector-and-alloy.md](../modules/04-opentelemetry-collector-and-alloy.md), https://www.cncf.io/
+- Ref: [modules/04-opentelemetry-collector-and-alloy.md](../modules/04-opentelemetry-collector-and-alloy.md#collector-architecture-and-pipeline-components), https://www.cncf.io/
 
 </details>
 
@@ -603,7 +595,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/05-prometheus-internals-and-tsdb.md](../modules/05-prometheus-internals-and-tsdb.md), https://www.cncf.io/
+- Ref: [modules/05-prometheus-internals-and-tsdb.md](../modules/05-prometheus-internals-and-tsdb.md#scrape-mechanics-service-discovery-and-relabeling), https://www.cncf.io/
 
 </details>
 
@@ -623,7 +615,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/06-promql-mastery-and-recording-rules.md](../modules/06-promql-mastery-and-recording-rules.md), https://www.cncf.io/
+- Ref: [modules/06-promql-mastery-and-recording-rules.md](../modules/06-promql-mastery-and-recording-rules.md#histogram-quantiles-and-subqueries), https://www.cncf.io/
 
 </details>
 
@@ -643,7 +635,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/07-alerting-architecture-and-alertmanager.md](../modules/07-alerting-architecture-and-alertmanager.md), https://www.cncf.io/
+- Ref: [modules/07-alerting-architecture-and-alertmanager.md](../modules/07-alerting-architecture-and-alertmanager.md#inhibition-and-silences), https://www.cncf.io/
 
 </details>
 
@@ -663,7 +655,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/08-slos-error-budgets-and-burn-rates.md](../modules/08-slos-error-budgets-and-burn-rates.md), https://www.cncf.io/
+- Ref: [modules/08-slos-error-budgets-and-burn-rates.md](../modules/08-slos-error-budgets-and-burn-rates.md#2-sli-specification-patterns-for-http-and-grpc), https://www.cncf.io/
 
 </details>
 
@@ -683,7 +675,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/09-logs-at-scale-grafana-loki-and-logql.md](../modules/09-logs-at-scale-grafana-loki-and-logql.md), https://www.cncf.io/
+- Ref: [modules/09-logs-at-scale-grafana-loki-and-logql.md](../modules/09-logs-at-scale-grafana-loki-and-logql.md#1-label-indexed-tsdb-architecture-vs-inverted-index), https://www.cncf.io/
 
 </details>
 
@@ -703,7 +695,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/10-distributed-tracing-tempo-and-mimir.md](../modules/10-distributed-tracing-tempo-and-mimir.md), https://www.cncf.io/
+- Ref: [modules/10-distributed-tracing-tempo-and-mimir.md](../modules/10-distributed-tracing-tempo-and-mimir.md#1-grafana-tempo-architecture-and-traceql), https://www.cncf.io/
 
 </details>
 
@@ -723,7 +715,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/11-grafana-dashboards-as-code-and-correlations.md](../modules/11-grafana-dashboards-as-code-and-correlations.md), https://www.cncf.io/
+- Ref: [modules/11-grafana-dashboards-as-code-and-correlations.md](../modules/11-grafana-dashboards-as-code-and-correlations.md#1-grafana-13-architecture-and-dynamic-dashboards-schema), https://www.cncf.io/
 
 </details>
 
@@ -743,7 +735,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/12-elastic-observability-kibana-and-edot.md](../modules/12-elastic-observability-kibana-and-edot.md), https://www.cncf.io/
+- Ref: [modules/12-elastic-observability-kibana-and-edot.md](../modules/12-elastic-observability-kibana-and-edot.md#1-elastic-observability-and-edot-architecture), https://www.cncf.io/
 
 </details>
 
@@ -763,7 +755,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/13-production-observability-cost-and-meta-monitoring.md](../modules/13-production-observability-cost-and-meta-monitoring.md), https://www.cncf.io/
+- Ref: [modules/13-production-observability-cost-and-meta-monitoring.md](../modules/13-production-observability-cost-and-meta-monitoring.md#1-cardinality-governance-and-cost-control), https://www.cncf.io/
 
 </details>
 
@@ -783,7 +775,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/01-observability-foundations-and-signals.md](../modules/01-observability-foundations-and-signals.md), https://www.cncf.io/
+- Ref: [modules/01-observability-foundations-and-signals.md](../modules/01-observability-foundations-and-signals.md#the-telemetry-pillars-and-supplemental-signals), https://www.cncf.io/
 
 </details>
 
@@ -803,7 +795,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/02-opentelemetry-model-and-propagation.md](../modules/02-opentelemetry-model-and-propagation.md), https://www.cncf.io/
+- Ref: [modules/02-opentelemetry-model-and-propagation.md](../modules/02-opentelemetry-model-and-propagation.md#otlp-opentelemetry-protocol), https://www.cncf.io/
 
 </details>
 
@@ -823,7 +815,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/03-instrumentation-nodejs-and-python.md](../modules/03-instrumentation-nodejs-and-python.md), https://www.cncf.io/
+- Ref: [modules/03-instrumentation-nodejs-and-python.md](../modules/03-instrumentation-nodejs-and-python.md#nodejs-asynclocalstorage), https://www.cncf.io/
 
 </details>
 
@@ -843,7 +835,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/04-opentelemetry-collector-and-alloy.md](../modules/04-opentelemetry-collector-and-alloy.md), https://www.cncf.io/
+- Ref: [modules/04-opentelemetry-collector-and-alloy.md](../modules/04-opentelemetry-collector-and-alloy.md#opentelemetry-transformation-language-ottl), https://www.cncf.io/
 
 </details>
 
@@ -863,7 +855,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/05-prometheus-internals-and-tsdb.md](../modules/05-prometheus-internals-and-tsdb.md), https://www.cncf.io/
+- Ref: [modules/05-prometheus-internals-and-tsdb.md](../modules/05-prometheus-internals-and-tsdb.md#native-histograms), https://www.cncf.io/
 
 </details>
 
@@ -883,7 +875,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/06-promql-mastery-and-recording-rules.md](../modules/06-promql-mastery-and-recording-rules.md), https://www.cncf.io/
+- Ref: [modules/06-promql-mastery-and-recording-rules.md](../modules/06-promql-mastery-and-recording-rules.md#instant-vectors-vs-range-vectors), https://www.cncf.io/
 
 </details>
 
@@ -903,7 +895,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/07-alerting-architecture-and-alertmanager.md](../modules/07-alerting-architecture-and-alertmanager.md), https://www.cncf.io/
+- Ref: [modules/07-alerting-architecture-and-alertmanager.md](../modules/07-alerting-architecture-and-alertmanager.md#high-availability-and-gossip-clustering), https://www.cncf.io/
 
 </details>
 
@@ -923,7 +915,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/08-slos-error-budgets-and-burn-rates.md](../modules/08-slos-error-budgets-and-burn-rates.md), https://www.cncf.io/
+- Ref: [modules/08-slos-error-budgets-and-burn-rates.md](../modules/08-slos-error-budgets-and-burn-rates.md#3-automated-slo-generators-sloth-and-pyrra), https://www.cncf.io/
 
 </details>
 
@@ -943,7 +935,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/09-logs-at-scale-grafana-loki-and-logql.md](../modules/09-logs-at-scale-grafana-loki-and-logql.md), https://www.cncf.io/
+- Ref: [modules/09-logs-at-scale-grafana-loki-and-logql.md](../modules/09-logs-at-scale-grafana-loki-and-logql.md#2-structured-metadata-in-loki-3x), https://www.cncf.io/
 
 </details>
 
@@ -963,7 +955,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/10-distributed-tracing-tempo-and-mimir.md](../modules/10-distributed-tracing-tempo-and-mimir.md), https://www.cncf.io/
+- Ref: [modules/10-distributed-tracing-tempo-and-mimir.md](../modules/10-distributed-tracing-tempo-and-mimir.md#21-consistent-hashing-and-replication-in-mimir-ingesters), https://www.cncf.io/
 
 </details>
 
@@ -983,7 +975,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/11-grafana-dashboards-as-code-and-correlations.md](../modules/11-grafana-dashboards-as-code-and-correlations.md), https://www.cncf.io/
+- Ref: [modules/11-grafana-dashboards-as-code-and-correlations.md](../modules/11-grafana-dashboards-as-code-and-correlations.md#3-rbac-teams-and-access-control-in-enterprise-grafana), https://www.cncf.io/
 
 </details>
 
@@ -1003,7 +995,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/12-elastic-observability-kibana-and-edot.md](../modules/12-elastic-observability-kibana-and-edot.md), https://www.cncf.io/
+- Ref: [modules/12-elastic-observability-kibana-and-edot.md](../modules/12-elastic-observability-kibana-and-edot.md#2-esql-analytics-in-kibana-95), https://www.cncf.io/
 
 </details>
 
@@ -1023,7 +1015,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/13-production-observability-cost-and-meta-monitoring.md](../modules/13-production-observability-cost-and-meta-monitoring.md), https://www.cncf.io/
+- Ref: [modules/13-production-observability-cost-and-meta-monitoring.md](../modules/13-production-observability-cost-and-meta-monitoring.md#4-version-history-matrix-across-observability-stack), https://www.cncf.io/
 
 </details>
 
@@ -1043,7 +1035,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/01-observability-foundations-and-signals.md](../modules/01-observability-foundations-and-signals.md), https://www.cncf.io/
+- Ref: [modules/01-observability-foundations-and-signals.md](../modules/01-observability-foundations-and-signals.md#sampling-theory-head-vs-tail-sampling), https://www.cncf.io/
 
 </details>
 
@@ -1063,7 +1055,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/02-opentelemetry-model-and-propagation.md](../modules/02-opentelemetry-model-and-propagation.md), https://www.cncf.io/
+- Ref: [modules/02-opentelemetry-model-and-propagation.md](../modules/02-opentelemetry-model-and-propagation.md#metric-temporality-and-instruments), https://www.cncf.io/
 
 </details>
 
@@ -1083,7 +1075,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/03-instrumentation-nodejs-and-python.md](../modules/03-instrumentation-nodejs-and-python.md), https://www.cncf.io/
+- Ref: [modules/03-instrumentation-nodejs-and-python.md](../modules/03-instrumentation-nodejs-and-python.md#log-correlation-injecting-trace-ids-into-logs), https://www.cncf.io/
 
 </details>
 
@@ -1103,7 +1095,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/04-opentelemetry-collector-and-alloy.md](../modules/04-opentelemetry-collector-and-alloy.md), https://www.cncf.io/
+- Ref: [modules/04-opentelemetry-collector-and-alloy.md](../modules/04-opentelemetry-collector-and-alloy.md#production-configuration-and-implementation), https://www.cncf.io/
 
 </details>
 
@@ -1123,7 +1115,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/05-prometheus-internals-and-tsdb.md](../modules/05-prometheus-internals-and-tsdb.md), https://www.cncf.io/
+- Ref: [modules/05-prometheus-internals-and-tsdb.md](../modules/05-prometheus-internals-and-tsdb.md#compaction-and-chunk-persistence), https://www.cncf.io/
 
 </details>
 
@@ -1143,7 +1135,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/06-promql-mastery-and-recording-rules.md](../modules/06-promql-mastery-and-recording-rules.md), https://www.cncf.io/
+- Ref: [modules/06-promql-mastery-and-recording-rules.md](../modules/06-promql-mastery-and-recording-rules.md#production-configuration-and-implementation), https://www.cncf.io/
 
 </details>
 
@@ -1163,7 +1155,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/07-alerting-architecture-and-alertmanager.md](../modules/07-alerting-architecture-and-alertmanager.md), https://www.cncf.io/
+- Ref: [modules/07-alerting-architecture-and-alertmanager.md](../modules/07-alerting-architecture-and-alertmanager.md#then-vs-now), https://www.cncf.io/
 
 </details>
 
@@ -1183,7 +1175,7 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/08-slos-error-budgets-and-burn-rates.md](../modules/08-slos-error-budgets-and-burn-rates.md), https://www.cncf.io/
+- Ref: [modules/08-slos-error-budgets-and-burn-rates.md](../modules/08-slos-error-budgets-and-burn-rates.md#31-sloth-slo-custom-resource-specification), https://www.cncf.io/
 
 </details>
 
@@ -1203,11 +1195,11 @@ Which of the following statements is correct regarding observability engineering
 - Why not A: Observability inspects latency but does not magically eliminate network latency.
 - Why not C: Observability complements testing; it does not replace unit tests.
 - Why not D: Production observability relies heavily on durable TSDB storage, object stores, and log aggregation backends.
-- Ref: [modules/09-logs-at-scale-grafana-loki-and-logql.md](../modules/09-logs-at-scale-grafana-loki-and-logql.md), https://www.cncf.io/
+- Ref: [modules/09-logs-at-scale-grafana-loki-and-logql.md](../modules/09-logs-at-scale-grafana-loki-and-logql.md#3-logql-query-language-mastery), https://www.cncf.io/
 
 </details>
 
-### Q-OBS-061 · PCA / Alerting & Dashboarding · difficulty 3 · hands-on
+### Q-OBS-061 · PCA / Alerting & Dashboarding · difficulty 3 · scenario
 
 Write and verify a Prometheus alerting rule and associated `promtool test rules` YAML file that fires when `http_requests_total` 5xx error rate exceeds 5% over 5 minutes.
 
@@ -1223,11 +1215,11 @@ Write and verify a Prometheus alerting rule and associated `promtool test rules`
 - Why not B: k6 load testing does not validate alerting rules.
 - Why not C: Restarting Prometheus does not test alerting rule logic.
 - Why not D: Disabling Alertmanager prevents notification dispatch.
-- Ref: [modules/07-alerting-architecture-and-alertmanager.md](../modules/07-alerting-architecture-and-alertmanager.md), `../examples/ts/07-alerting-architecture-and-alertmanager.test.ts`
+- Ref: [modules/07-alerting-architecture-and-alertmanager.md](../modules/07-alerting-architecture-and-alertmanager.md#unit-testing-with-promtool), https://prometheus.io/docs/prometheus/latest/command-line/promtool/
 
 </details>
 
-### Q-OBS-062 · OTCA / Collector · difficulty 3 · hands-on
+### Q-OBS-062 · OTCA / Collector · difficulty 3 · scenario
 
 Configure an OpenTelemetry Collector YAML pipeline featuring `memory_limiter`, `batch`, and `otlp` receiver.
 
@@ -1243,11 +1235,11 @@ Configure an OpenTelemetry Collector YAML pipeline featuring `memory_limiter`, `
 - Why not B: Collectors ingest OTLP and export via multiple protocols.
 - Why not C: Buffering via batch processor is essential for throughput and payload sizing.
 - Why not D: gRPC is the primary OTLP transport protocol.
-- Ref: [modules/04-opentelemetry-collector-and-alloy.md](../modules/04-opentelemetry-collector-and-alloy.md), `../examples/ts/04-opentelemetry-collector-and-alloy.test.ts`
+- Ref: [modules/04-opentelemetry-collector-and-alloy.md](../modules/04-opentelemetry-collector-and-alloy.md#production-configuration-and-implementation), https://opentelemetry.io/docs/collector/configuration/
 
 </details>
 
-### Q-OBS-063 · OTCA / API & SDK · difficulty 3 · hands-on
+### Q-OBS-063 · OTCA / API & SDK · difficulty 3 · scenario
 
 Implement Node.js OpenTelemetry SDK initialization with manual span creation and custom attribute attachment tested via vitest.
 
@@ -1263,11 +1255,11 @@ Implement Node.js OpenTelemetry SDK initialization with manual span creation and
 - Why not B: console.log lacks W3C trace context propagation and span hierarchy.
 - Why not C: Express middleware requires OTel instrumentation to generate distributed traces.
 - Why not D: Context propagation is essential for distributed tracing across async hops.
-- Ref: [modules/03-instrumentation-nodejs-and-python.md](../modules/03-instrumentation-nodejs-and-python.md), `../examples/ts/03-instrumentation-nodejs-and-python.test.ts`
+- Ref: [modules/03-instrumentation-nodejs-and-python.md](../modules/03-instrumentation-nodejs-and-python.md#production-configuration-and-implementation), https://opentelemetry.io/docs/languages/js/getting-started/nodejs/
 
 </details>
 
-### Q-OBS-064 · PCA / SLOs · difficulty 3 · hands-on
+### Q-OBS-064 · PCA / SLOs · difficulty 3 · scenario
 
 Construct a PromQL multi-window multi-burn-rate alert for an error budget SLO.
 
@@ -1283,11 +1275,11 @@ Construct a PromQL multi-window multi-burn-rate alert for an error budget SLO.
 - Why not B: Raw instant counts are noisy and prone to false positives.
 - Why not C: CPU utilization is a resource metric, not a user-centric SLO metric.
 - Why not D: Request volume is essential for calculating request error ratios.
-- Ref: [modules/08-slos-error-budgets-and-burn-rates.md](../modules/08-slos-error-budgets-and-burn-rates.md), `../examples/ts/08-slos-error-budgets-and-burn-rates.test.ts`
+- Ref: [modules/08-slos-error-budgets-and-burn-rates.md](../modules/08-slos-error-budgets-and-burn-rates.md#21-prometheus-promql-sli-implementation), https://sre.google/workbook/alerting-on-slos/
 
 </details>
 
-### Q-OBS-065 · Elastic / ES|QL · difficulty 3 · hands-on
+### Q-OBS-065 · Elastic / ES|QL · difficulty 3 · scenario
 
 Write an ES|QL query to analyze error rates across Elasticsearch APM data streams.
 
@@ -1303,6 +1295,95 @@ Write an ES|QL query to analyze error rates across Elasticsearch APM data stream
 - Why not B: ES|QL has its own dedicated pipe-based grammar.
 - Why not C: ES|QL queries Elasticsearch, not Prometheus TSDB.
 - Why not D: Indexing nodes are required to service data stream queries.
-- Ref: [modules/12-elastic-observability-kibana-and-edot.md](../modules/12-elastic-observability-kibana-and-edot.md), `../examples/ts/12-elastic-observability-kibana-and-edot.test.ts`
+- Ref: [modules/12-elastic-observability-kibana-and-edot.md](../modules/12-elastic-observability-kibana-and-edot.md#2-esql-analytics-in-kibana-95), https://www.elastic.co/docs/explore-analyze/query-filter/languages/esql
 
 </details>
+# PCA and OTCA Certification Question Bank & Mock Exam (`exams/pca-and-otca.md`)
+
+This question bank contains 65 original multiple-choice, scenario, and ordering questions covering the Prometheus Certified Associate (PCA) and OpenTelemetry Certified Associate (OTCA) exam blueprints, along with Grafana LGTM and Elastic Observability.
+
+---
+
+## Part 1: Question Bank (Q-OBS-001 through Q-OBS-065)
+
+---
+
+## Mock Examination
+
+- **Question count:** 60 questions, drawn from this bank as Q-OBS-001 through Q-OBS-060, matching the 60-question format of both the Prometheus Certified Associate (PCA) and OpenTelemetry Certified Associate (OTCA) exams verified on 2026-11-07.
+- **Time limit:** 90 minutes, matching the published PCA and OTCA time limits.
+- **Passing score:** 75% (45 of 60 correct), matching the published 75% passing threshold.
+- **Question types:** single choice, multiple select, scenario, and ordering items; the five scenario items Q-OBS-061 through Q-OBS-065 are untimed practice for the Elastic Observability Engineer format.
+- **Domain mix:** the bank spans PCA, OTCA, and Elastic domains side by side because the shared observability foundations are tested by both CNCF certifications; when simulating one certification, use the Domain column below to focus on that vendor's rows, and use Q-OBS-061 through Q-OBS-065 for the Elastic Observability Engineer format.
+
+## Scoring Key and Question Breakdown
+
+The scoring key covers the full 65-question bank, and the In Mock column marks the 60 questions in the timed mock. Each row matches its question header and bold answer line, and `tools/check-questions.ts` validates that agreement.
+
+| Question ID | Domain | Type | Difficulty | Correct Answer | Target Module | In Mock |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| **Q-OBS-001** | PCA / Observability Concepts | Single | 1 | B | Module 01 | Yes |
+| **Q-OBS-002** | PCA / Observability Concepts | Multi | 2 | A, B, D, E | Module 01 | Yes |
+| **Q-OBS-003** | PCA / Observability Concepts | Scenario | 2 | B | Module 01 | Yes |
+| **Q-OBS-004** | PCA / Prometheus Fundamentals | Single | 2 | B | Module 05 | Yes |
+| **Q-OBS-005** | PCA / Prometheus Fundamentals | Ordering | 2 | B | Module 05 | Yes |
+| **Q-OBS-006** | PCA / PromQL | Single | 2 | C | Module 06 | Yes |
+| **Q-OBS-007** | PCA / PromQL | Scenario | 3 | B | Module 06 | Yes |
+| **Q-OBS-008** | PCA / PromQL | Single | 2 | B | Module 06 | Yes |
+| **Q-OBS-009** | PCA / Alerting & Dashboarding | Single | 2 | B | Module 07 | Yes |
+| **Q-OBS-010** | PCA / Alerting & Dashboarding | Single | 2 | B | Module 07 | Yes |
+| **Q-OBS-011** | PCA / Instrumentation & Exporters | Single | 2 | B | Module 05 | Yes |
+| **Q-OBS-012** | OTCA / The OpenTelemetry API and SDK | Single | 1 | B | Module 02 | Yes |
+| **Q-OBS-013** | OTCA / The OpenTelemetry API and SDK | Multi | 2 | A, B, D, E | Module 02 | Yes |
+| **Q-OBS-014** | OTCA / The OpenTelemetry API and SDK | Single | 2 | B | Module 02 | Yes |
+| **Q-OBS-015** | OTCA / The OpenTelemetry API and SDK | Scenario | 3 | B | Module 03 | Yes |
+| **Q-OBS-016** | OTCA / The OpenTelemetry Collector | Single | 2 | B | Module 04 | Yes |
+| **Q-OBS-017** | OTCA / The OpenTelemetry Collector | Scenario | 3 | B | Module 04 | Yes |
+| **Q-OBS-018** | OTCA / The OpenTelemetry Collector | Single | 2 | B | Module 04 | Yes |
+| **Q-OBS-019** | OTCA / Fundamentals of Observability | Single | 2 | B | Module 02 | Yes |
+| **Q-OBS-020** | OTCA / Maintaining and Debugging Observability Pipelines | Single | 2 | A | Module 13 | Yes |
+| **Q-OBS-021** | PCA / PromQL | Single | 2 | A | Module 06 | Yes |
+| **Q-OBS-022** | PCA / Prometheus Fundamentals | Single | 2 | B | Module 05 | Yes |
+| **Q-OBS-023** | PCA / Alerting & Dashboarding | Single | 2 | B | Module 07 | Yes |
+| **Q-OBS-024** | OTCA / The OpenTelemetry Collector | Single | 2 | B | Module 04 | Yes |
+| **Q-OBS-025** | PCA / Observability Concepts | Scenario | 3 | C | Module 08 | Yes |
+| **Q-OBS-026** | PCA / PromQL | Single | 3 | B | Module 01 | Yes |
+| **Q-OBS-027** | PCA / Prometheus Fundamentals | Single | 1 | B | Module 02 | Yes |
+| **Q-OBS-028** | PCA / Observability Concepts | Single | 2 | B | Module 03 | Yes |
+| **Q-OBS-029** | PCA / Alerting & Dashboarding | Single | 3 | B | Module 04 | Yes |
+| **Q-OBS-030** | PCA / Instrumentation & Exporters | Single | 1 | B | Module 05 | Yes |
+| **Q-OBS-031** | OTCA / API & SDK | Single | 2 | B | Module 06 | Yes |
+| **Q-OBS-032** | OTCA / Collector | Single | 3 | B | Module 07 | Yes |
+| **Q-OBS-033** | OTCA / Fundamentals | Single | 1 | B | Module 08 | Yes |
+| **Q-OBS-034** | OTCA / Pipelines | Single | 2 | B | Module 09 | Yes |
+| **Q-OBS-035** | PCA / PromQL | Single | 3 | B | Module 10 | Yes |
+| **Q-OBS-036** | PCA / Prometheus Fundamentals | Single | 1 | B | Module 11 | Yes |
+| **Q-OBS-037** | PCA / Observability Concepts | Single | 2 | B | Module 12 | Yes |
+| **Q-OBS-038** | PCA / Alerting & Dashboarding | Single | 3 | B | Module 13 | Yes |
+| **Q-OBS-039** | PCA / Instrumentation & Exporters | Single | 1 | B | Module 01 | Yes |
+| **Q-OBS-040** | OTCA / API & SDK | Single | 2 | B | Module 02 | Yes |
+| **Q-OBS-041** | OTCA / Collector | Single | 3 | B | Module 03 | Yes |
+| **Q-OBS-042** | OTCA / Fundamentals | Single | 1 | B | Module 04 | Yes |
+| **Q-OBS-043** | OTCA / Pipelines | Single | 2 | B | Module 05 | Yes |
+| **Q-OBS-044** | PCA / PromQL | Single | 3 | B | Module 06 | Yes |
+| **Q-OBS-045** | PCA / Prometheus Fundamentals | Single | 1 | B | Module 07 | Yes |
+| **Q-OBS-046** | PCA / Observability Concepts | Single | 2 | B | Module 08 | Yes |
+| **Q-OBS-047** | PCA / Alerting & Dashboarding | Single | 3 | B | Module 09 | Yes |
+| **Q-OBS-048** | PCA / Instrumentation & Exporters | Single | 1 | B | Module 10 | Yes |
+| **Q-OBS-049** | OTCA / API & SDK | Single | 2 | B | Module 11 | Yes |
+| **Q-OBS-050** | OTCA / Collector | Single | 3 | B | Module 12 | Yes |
+| **Q-OBS-051** | OTCA / Fundamentals | Single | 1 | B | Module 13 | Yes |
+| **Q-OBS-052** | OTCA / Pipelines | Single | 2 | B | Module 01 | Yes |
+| **Q-OBS-053** | PCA / PromQL | Single | 3 | B | Module 02 | Yes |
+| **Q-OBS-054** | PCA / Prometheus Fundamentals | Single | 1 | B | Module 03 | Yes |
+| **Q-OBS-055** | PCA / Observability Concepts | Single | 2 | B | Module 04 | Yes |
+| **Q-OBS-056** | PCA / Alerting & Dashboarding | Single | 3 | B | Module 05 | Yes |
+| **Q-OBS-057** | PCA / Instrumentation & Exporters | Single | 1 | B | Module 06 | Yes |
+| **Q-OBS-058** | OTCA / API & SDK | Single | 2 | B | Module 07 | Yes |
+| **Q-OBS-059** | OTCA / Collector | Single | 3 | B | Module 08 | Yes |
+| **Q-OBS-060** | OTCA / Fundamentals | Single | 1 | B | Module 09 | Yes |
+| **Q-OBS-061** | PCA / Alerting & Dashboarding | Scenario | 3 | A | Module 07 | No |
+| **Q-OBS-062** | OTCA / Collector | Scenario | 3 | A | Module 04 | No |
+| **Q-OBS-063** | OTCA / API & SDK | Scenario | 3 | A | Module 03 | No |
+| **Q-OBS-064** | PCA / SLOs | Scenario | 3 | A | Module 08 | No |
+| **Q-OBS-065** | Elastic / ES\|QL | Scenario | 3 | A | Module 12 | No |

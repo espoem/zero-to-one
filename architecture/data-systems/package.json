@@ -5,7 +5,8 @@
   "description": "Executable proofs and models for the Zero-to-One Data Systems Architecture track",
   "type": "module",
   "scripts": {
-    "test": "node --test --test-reporter=spec \"examples/**/*.test.ts\"",
+    "test": "node --test --test-reporter=spec \"examples/**/*.test.ts\" && npm run test:tla",
+    "test:tla": "node ../../tools/tla-check/run.mjs examples/tla",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "oxlint -c ../../.oxlintrc.json .",
     "fmt": "oxfmt -c ../../.oxfmtrc.json .",

@@ -354,6 +354,42 @@ Micro-benchmarks of signals in isolation (millions of writes per second) say lit
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Wall-clock performance thresholds in jsdom**
+
+- **Naive assumption / failure mode:** A regression test renders a list in jsdom under the dev build and fails when a millisecond threshold is exceeded, assuming the measurement reflects browser update cost.
+- **Mechanism and observable signal:** jsdom has no layout or paint, the dev build carries diagnostics and guards, and wall-clock timings vary with CI load; the threshold flakes without any change in run counts, while tracing the same interaction shows the same number of scope runs.
+- **Production practice and trade-off:** Assert deterministic counts (`costs()`, `why()`, run counters) and keep wall-clock measurements for production or observe builds in a real browser with repeated medians; deterministic assertions are stable but do not capture rendering or paint cost.
+
+**Case 2: `graphSize()` returning zeros under default test conditions**
+
+- **Naive assumption / failure mode:** A leak test enables attribution under Vitest and asserts `graphSize().computations` stops growing, assuming the zero baseline is a clean graph.
+- **Mechanism and observable signal:** Under the default test conditions the attribution module resolves to its inert production stub and returns zeros for every counter; the assertion passes even when an effect created after an `await` keeps running after unmount.
+- **Production practice and trade-off:** Use a behavioural leak test (mount, unmount, write, assert nothing runs) or run with the observe/development attribution conditions; behavioural tests prove lifetime without internal counters, while `graphSize` remains useful in an observe browser build.
+
+**Case 3: Importing attribution unconditionally into the app entry**
+
+- **Naive assumption / failure mode:** An application imports `solid-js/attribution` at module top level to have `why()` available from the console, assuming production treeshaking removes the whole engine.
+- **Mechanism and observable signal:** Even though the production build exposes an inert stub surface, the import keeps the module in the bundle graph and increases shipped bytes; the app ships debugging code that no user path needs.
+- **Production practice and trade-off:** Gate attribution behind `observe` builds or a development-only dynamic import and keep production bundles lean; an extra build configuration or conditional loader buys back bundle size at the cost of setup complexity.
+
+## Expert and Niche Boundary Cases
+
+- **Attribution ranking with `costs()` and `why()` — Trigger:** An expensive memo and a reader depend on a named signal, the signal is written three times, and attribution is enabled with logging disabled. **Observable signal:** `costs().scopes[0].name` is the expensive memo, `costs().writes[0].name` is the signal, and the last `why()` record names that write as the cause. **Blast radius:** Attribution code left enabled in production adds runtime overhead; tests that assert run counts instead of milliseconds depend on stable graph identity and names. **Decision/containment rule:** Name hot primitives, use attribution in dev or observe builds, and assert run counts or cause names rather than timings. Proof: [`../examples/typescript/09-testing-debugging-performance.test.tsx`](../examples/typescript/09-testing-debugging-performance.test.tsx) › `"costs() ranks scopes by self time and writes by downstream time; why() gives the cause chain"` — asserts the top scope, top write and cause kind and name.
+- **Owned-write guard compiled out of production — Trigger:** A probe loads `solid-js` with only the `browser` condition, versus `browser` plus `development`. **Observable signal:** Production resolves `solid-js/dist/solid.js` with `DEV` and `OBSERVE` false and an owned-write probe reports allowed; development resolves `solid-js/dist/solid.dev.js` and throws on the owned write. **Blast radius:** Bugs caught only in dev can be hidden in production, and code that branches on `NODE_ENV` instead of the build variant misdetects the guard tier. **Decision/containment rule:** Treat dev diagnostics as mandatory CI gates and decide build behaviour by export conditions; never use production silence as evidence that a write is legal. Proof: [`../examples/typescript/09-testing-debugging-performance.test.tsx`](../examples/typescript/09-testing-debugging-performance.test.tsx) › `"production: no DEV/OBSERVE objects and the owned-write guard is compiled out"` — asserts resolution to `solid-js/dist/solid.js` and `ownedWrite: 'allowed'`.
+- **Zero diagnostics as a CI gate — Trigger:** A well-formed todo component renders, updates its checkbox and unmounts inside a diagnostics capture. **Observable signal:** The capture returns an empty `codes` array; any lifecycle warning or guard would add a code and fail the assertion. **Blast radius:** An anti-pattern introduced into a shared component would otherwise pass typecheck and functional tests while emitting warnings or dev errors only at runtime. **Decision/containment rule:** Keep paired positive gate tests and negative guard tests in development builds so a dropped diagnostic is detected alongside new warnings. Proof: [`../examples/typescript/09-testing-debugging-performance.test.tsx`](../examples/typescript/09-testing-debugging-performance.test.tsx) › `"rendering, updating and unmounting a well-formed component produces zero diagnostic events"` — asserts the captured codes are empty.
+
+## Continuity
+
+- **Previous module:** [Module 08: Full Stack: SSR, Start Mode, Request Isolation and Server Functions](08-ssr-and-start-mode.md) supplies the server and hydration behaviours these tests and build probes verify.
+- **Next module:** [Module 10: Solid 1.x to 2.0 Migration and React Comparison](10-migration-and-react-comparison.md) applies the diagnostics, build-variant checks and tests to a full migration and compares the React mental model.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — stop 9 of 10, the verification layer over all earlier modules.
+- **Cross-track ownership:** [languages/css · Module 13 §1: The Rendering Pipeline (Chromium RenderingNG)](../../../languages/css/modules/13-rendering-pipeline-and-performance.md#1-the-rendering-pipeline-chromium-renderingng) owns style, layout, paint and composite internals; this track measures only the reactive update path and Chrome track spans around it.
+- **Cross-track ownership:** [technologies/nodejs · Module 03 §5.2: Conditions](../../../technologies/nodejs/modules/03-modules-and-packages.md#52-conditions) owns Node's package condition resolution mechanics; this track owns Solid's build variants and the probe suite that tests each posture.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. How do you unit-test a memo in Solid 2.0?</summary>

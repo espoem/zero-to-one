@@ -6,7 +6,8 @@ import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { createClient } from '@libsql/client';
 import { connect } from '@tursodatabase/database';
-import { BUNDLED, open, scalar, tempDir, errorCode } from './helpers.ts';
+import { BUNDLED, open, scalar, tempDir, errorCode } from './lib/helpers.ts';
+import { chooseEngine } from './lib/01-choose-engine.ts';
 
 const tmp = tempDir();
 after(() => tmp.cleanup());
@@ -170,7 +171,7 @@ describe('serverless: two processes share one file with no daemon', () => {
 });
 
 describe('startup version gate (Module 01 § 3.2)', async () => {
-  const { versionNumber, requireSqlite } = await import('./version-gate.ts');
+  const { versionNumber, requireSqlite } = await import('./lib/version-gate.ts');
 
   test('versionNumber encodes like SQLITE_VERSION_NUMBER', () => {
     assert.equal(versionNumber('3.54.1'), 3054001);
@@ -192,4 +193,16 @@ describe('startup version gate (Module 01 § 3.2)', async () => {
     const old = { prepare: () => ({ pluck: () => ({ get: () => '3.45.1' }) }) };
     assert.throws(() => requireSqlite(old as never, '3.40.0'), /WAL-reset/);
   });
+});
+
+test('chooseEngine applies the three disqualifying checklist conditions in order', () => {
+  const base = {
+    dataSharedOverNetwork: false,
+    writersCannotTakeTurns: false,
+    datasetNearTerabytes: false,
+  };
+  assert.equal(chooseEngine(base), 'SQLITE');
+  assert.equal(chooseEngine({ ...base, writersCannotTakeTurns: true }), 'CLIENT/SERVER');
+  assert.equal(chooseEngine({ ...base, dataSharedOverNetwork: true }), 'CLIENT/SERVER');
+  assert.equal(chooseEngine({ ...base, datasetNearTerabytes: true }), 'CLIENT/SERVER');
 });

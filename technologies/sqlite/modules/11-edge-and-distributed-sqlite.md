@@ -338,8 +338,11 @@ The idea that unifies these products is **one small database per tenant, per use
 
 ## 6. When to graduate to PostgreSQL
 
+<!-- algorithm: SHOULD-LEAVE-SQLITE lib=../examples/ts/lib/11-decision.ts#shouldLeaveSqlite -->
+
 ```text
 SHOULD-LEAVE-SQLITE(system)
+  // invariant: the first enabled trigger decides the verdict; request rate is never a trigger
   1  if writers on several hosts must commit to the SAME data with strong consistency
   2      return YES                      ▹ or adopt a consensus layer (rqlite) and accept its latency
   3  if one write transaction must hold locks while waiting on slow work, at high concurrency
@@ -352,6 +355,8 @@ SHOULD-LEAVE-SQLITE(system)
  10      return PROBABLY
  11  return NO                           ▹ SQLite (WAL, one writer, backups) remains simpler and faster
 ```
+
+**Optimizations:** the checklist is a short-circuit O(1) decision over the five hard triggers; it deliberately omits request rate because one writer serves thousands of short transactions per second. The trade-off is that a `YES` buys multi-host coordination or richer security at the cost of network latency and a server process. Implemented in [`../examples/ts/lib/11-decision.ts`](../examples/ts/lib/11-decision.ts).
 
 Notice what is _not_ on the list: request rate alone, "it is a production system", or "we might scale later". A single SQLite writer handles thousands of short transactions per second ([Module 09 § 1](./09-application-concurrency.md#1-a-capacity-model-for-one-writer)), and reads scale with cores. The trigger is almost always _multiple writer hosts_ or _long-held write locks_.
 
@@ -381,6 +386,39 @@ Migration path: the dialect differences that bite are covered in this track (aff
 7. **Statement-based replication with non-deterministic SQL** (random IDs, current time) diverging between nodes.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: The WASM build is assumed to share native compile-time defaults**
+
+- **Naive assumption / failure mode:** A browser app written against a native SQLite test expects 4 KiB pages, thread-safe connections or `loadExtension()` to work in the WebAssembly build.
+- **Mechanism and observable signal:** The official WASM build uses `THREADSAFE=0`, `OMIT_LOAD_EXTENSION`, `DEFAULT_PAGE_SIZE=8192` and enables `bytecode()`/session; `PRAGMA compile_options` shows the differences and an attempted extension load fails.
+- **Production practice and trade-off:** Inspect `PRAGMA compile_options` at startup and keep browser-specific code paths (workers for concurrency, no loadable extensions, 8 KiB pages) separate; larger pages reduce storage API calls but change page-size assumptions in raw tooling.
+
+**Case 2: A FUSE leaseholder loses its lease while still writing**
+
+- **Naive assumption / failure mode:** A LiteFS primary is assumed to keep exclusive write ownership until its process exits, so no fencing is needed around lease expiry.
+- **Mechanism and observable signal:** If the lease renewal heartbeat lapses under latency or CPU starvation, another node can claim the lease and start accepting writes while the old primary continues committing; the result is two diverging database forks that require manual recovery.
+- **Production practice and trade-off:** Treat lease expiry as a fencing event: stop writes on the old primary before lease loss and verify a monotonic lease/epoch token with the coordinator; fencing adds a coordinator dependency and latency but prevents split-brain forks.
+
+**Case 3: D1 session bookmarks are not propagated across requests**
+
+- **Naive assumption / failure mode:** A Worker writes a row on the primary and then reads from any edge replica assuming the write is immediately visible.
+- **Mechanism and observable signal:** Replicas sync asynchronously; without passing the session bookmark, the read can hit a replica that has not applied the write yet. Binding `withSession(bookmark)` routes the query only to a replica that has caught up to that bookmark.
+- **Production practice and trade-off:** Return the bookmark to the client and thread it through subsequent requests that need read-your-writes; the token adds a round-trip header and sticky routing constraints, while reads that tolerate staleness can skip it for lower latency.
+
+## Expert and Niche Boundary Cases
+
+- **A torn WAL shipment is cut at the last valid commit frame — Trigger:** Replicate a primary by copying the main file snapshot and then the `-wal` file minus its final 100 bytes. **Observable signal:** The replica contains the first transaction only, drops the incomplete second transaction, and passes `integrity_check`; the WAL checksum/salt boundary defines the last valid commit. **Blast radius:** Partial uploads look like data loss of only the in-flight transaction, never corruption, provided recovery stops at the valid boundary. **Decision/containment rule:** Rely on the commit-frame boundary for crash-safe shipping, upload WAL files atomically, and alert on missing generations instead of truncating files by hand. Proof: [`../examples/ts/11-edge-and-distributed.test.ts`](../examples/ts/11-edge-and-distributed.test.ts) › `"negative: a torn WAL copy is cut at the last valid commit frame, not corrupted"` — truncates the shipped WAL by 100 bytes and asserts only `'tx1'` survives with `integrity_check = ok`.
+- **A WASM-built image opens natively with its own page size — Trigger:** Export a database created in the WebAssembly build and open the bytes with native better-sqlite3. **Observable signal:** The table data is readable, `PRAGMA page_size` reports `8192`, and `integrity_check` returns `ok`. **Blast radius:** Native tools or copy scripts that hard-code 4096-byte pages or assume the WASM build is incompatible misread the file. **Decision/containment rule:** Treat the file format as the interchange boundary and carry the page size from the header; verify with `integrity_check` after crossing engines. Proof: [`../examples/ts/11-edge-and-distributed.test.ts`](../examples/ts/11-edge-and-distributed.test.ts) › `"the file format is portable: a WASM-built image opens in better-sqlite3"` — exports a WASM database, opens it natively, asserts the row, 8192-byte page size and integrity.
+- **The OPFS VFS does not exist outside a browser worker — Trigger:** Code probes or opens the `opfs` VFS in Node or on a main browser thread. **Observable signal:** In Node, `sqlite3_vfs_find('opfs')` returns `0`; in a browser without a dedicated Worker/COOP-COEP headers, the OPFS VFS is unavailable or fails to start. **Blast radius:** Tests or startup paths assuming persistent OPFS storage crash on Node or misconfigured pages. **Decision/containment rule:** Feature-detect the VFS and fall back to in-memory/kvvfs in Node or non-worker contexts; keep OPFS access inside a Worker and verify headers in deployment configuration. Proof: [`../examples/ts/11-edge-and-distributed.test.ts`](../examples/ts/11-edge-and-distributed.test.ts) › `"negative: the OPFS VFS is not available outside a browser worker"` — asserts `sqlite3_vfs_find('opfs')` returns `0` in Node.
+
+## Continuity
+
+- **Previous module:** [Module 10: Durability, Backup and Operations](10-durability-backup-and-operations.md)
+- **Next module:** [Module 12: libSQL and Turso](12-libsql-and-turso.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 11, browser WASM and distributed SQLite lineage.
+- **Cross-track ownership:** [data-systems · Module 07 §3: Replication Lag Anomalies](../../../architecture/data-systems/modules/07-replication-mechanics-and-consensus.md#3-replication-lag-anomalies) owns replication-lag theory; [cloudflare · Module 06 §3: Storage Engine: Embedded SQLite and Transactional Rollback](../../cloudflare/modules/06-durable-objects-and-actor-model.md#3-storage-engine-embedded-sqlite-and-transactional-rollback) and [cloudflare · Module 07 §1: Cloudflare D1 Architecture: Distributed Serverless SQLite](../../cloudflare/modules/07-d1-sql-and-hyperdrive.md#1-cloudflare-d1-architecture-distributed-serverless-sqlite) own D1 and Durable Objects internals. This track owns WASM/OPFS, Litestream, LiteFS, rqlite and cr-sqlite comparisons.
 
 ## Interview Drill
 

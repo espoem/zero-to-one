@@ -8,7 +8,6 @@ test('08 - Error budget burn rate calculation', () => {
 });
 
 test('08 - Multi-window burn rate alert evaluation (Gotcha #12)', () => {
-  // Test scenario where 1h burn rate triggers but 5m short window does not (or vice versa)
   const eval1 = ErrorBudgetEngine.evaluateBurnRateAlert(0.001, 0.15, 0.99);
   assert.strictEqual(eval1.firing1h, true);
   assert.strictEqual(eval1.pagerTriggered, true);
@@ -20,8 +19,6 @@ test('08 - Error budget consumption rate for 99.9% SLO', () => {
 });
 
 test('08 - Availability SLI query validation', () => {
-  const numerator = 995;
-  const denominator = 1000;
-  const sli = numerator / denominator;
-  assert.strictEqual(sli, 0.995);
+  assert.strictEqual(ErrorBudgetEngine.availabilitySli(995, 1000), 0.995);
+  assert.strictEqual(ErrorBudgetEngine.availabilitySli(0, 0), 0);
 });

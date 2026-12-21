@@ -238,6 +238,33 @@ Stylelint 17 provides static analysis to enforce design system rules and catch i
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Lightning CSS target matrix drifts from the runtime @supports guard**
+
+- **Naive assumption / failure mode:** Teams assume the Lightning CSS `targets` configuration and hand-written `@supports` blocks always agree because both are checked in the same repository.
+- **Mechanism and observable signal:** Lightning CSS decides prefixing and nesting lowering from `browserslist`/Baseline targets at build time, while `@supports` is evaluated by whichever engine loads the emitted CSS; when the matrix widens, old WebView builds receive lowered selectors that still contain an unguarded feature or a discarded conditional block, visible as a computed-style mismatch in the target bundle's smoke test.
+- **Production practice and trade-off:** Generate both Lightning CSS targets and the Stylelint baseline rule from one shared Baseline configuration and snapshot the transformed output for the oldest supported target in CI; keeping explicit fallbacks adds duplicate CSS bytes for every guarded feature.
+
+**Case 2: Baseline Widely Available still outruns LTS embedded webviews**
+
+- **Naive assumption / failure mode:** Passing a Stylelint `use-baseline` rule with `available: "widely"` is treated as proof that every visitor can render the layout.
+- **Mechanism and observable signal:** Widely Available is a 30-month clock from cross-engine release, not a guarantee for unpatched enterprise images or embedded webviews; affected clients drop the rule block silently and telemetry shows style-dependent controls rendering unstyled or refusing clicks.
+- **Production practice and trade-off:** Pair the lint gate with `@supports` feature queries for layout-critical capabilities and client capability telemetry, then choose per feature between a fallback and a hard cutoff; each fallback path carries long-term test and maintenance cost.
+
+## Expert and Niche Boundary Cases
+
+- **@supports selector() gates relational selectors while property checks cannot express selector support — Trigger:** Enabling `:has(> span)` or grid-dependent styling only in engines that can parse the selector. **Observable signal:** `@supports (display: grid)` applies the green color and `@supports selector(:has(> span))` applies the blue background in Chromium, while a property-style `@supports (:has(*))` form would be invalid condition syntax and drop the block. **Blast radius:** A malformed condition silently disables an entire enhancement block for every engine, including ones that support the selector. **Decision/containment rule:** Use `@supports selector(<selector>)` for selector features, `@supports (<property>: <value>)` for declaration features, and keep an unconditional baseline rule before the block. Proof: [`../examples/01-platform-and-lightningcss.test.ts`](../examples/01-platform-and-lightningcss.test.ts) › `"verifies @supports conditional queries in Chromium"` — asserts the computed color is green under `@supports (display: grid)` and the background is blue under `@supports selector(:has(> span))`.
+- **Lightning CSS transform preserves nested selector identities but does not prove specificity equivalence — Trigger:** Shipping a nested `.card { & .title { ... } &:hover { ... } }` rule through the Lightning CSS transform. **Observable signal:** The transformed output still contains `.card`, `.title`, and `:hover`, yet legacy lowering may wrap parent selectors in `:is(...)`, which changes the weight of a nested rule that originally had an implicit `:is(.card)` or `&` form. **Blast radius:** Overrides that won before across a whole component family can start losing to single-class utilities after lowering, creating target-only cascade regressions. **Decision/containment rule:** Prefer explicit `&` where the parent weight matters, inspect the transformed output for each supported target, and pin the nesting-lowering expectations in the build contract. Proof: [`../examples/01-platform-and-lightningcss.test.ts`](../examples/01-platform-and-lightningcss.test.ts) › `"compiles and lowers native nesting using Lightning CSS"` — asserts Lightning CSS parses and retains the `.card`, `.title`, and `:hover` selectors in its emitted CSS.
+- **A Candidate Recommendation listed in CSS Snapshot is not automatically Widely Available — Trigger:** Adopting a module because it appears in the CSS Snapshot table without checking the web-features Baseline entry. **Observable signal:** The module is still CR or lacks the 30-month stability window, so a `use-baseline: widely` lint rule rejects it or an older engine discards its declarations. **Blast radius:** Layout and theming depend on a feature that is absent on a measurable slice of enterprise and mobile browsers. **Decision/containment rule:** Treat Snapshot status and Baseline status as separate gates; verify the feature against web-features before removing a fallback. Proof: non-executable — the suite cannot query the external web-features registry or force an older engine; see [§2](#2-the-baseline-compatibility-standard--web-features).
+
+## Continuity
+
+- **Next module:** [Module 02: Syntax, Selectors & Specificity](02-syntax-selectors-and-specificity.md) starts with the tokenization and selector-matching engine that consumes the stylesheet produced by this tooling pipeline.
+- **Study path:** Stop 01 of 15 in the ordered route in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route); mastery ladder row in [Mastery Ladder](../STUDY-PATH.md#mastery-ladder).
+- **Cross-track ownership:** [panda-css · Module 10 §10.1: The pipeline](../../../technologies/panda-css/modules/10-compiler-internals-and-debugging.md#101-the-pipeline) owns static style-extraction compiler internals; this track owns CSS parsing, nesting lowering, Baseline targeting, and Lightning CSS configuration.
+- **Cross-track ownership:** pending owning-module gap (see .agents/OWNERSHIP.md) — browser parser and W3C process internals have no separate owning module; this track owns the CSSWG lifecycle, Snapshot, and `@supports` semantics.
+
 ## Interview Drill
 
 <details><summary>1. Why does the term "CSS4" have no formal technical meaning in web standards?</summary>

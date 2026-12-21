@@ -67,3 +67,14 @@
 - **C5 resolved**: B+Tree split rules formally documented in Module 02 and CHEATSHEET.
 - **Tooling resolved**: `mise.lock` committed with dual-platform hashes.
 - **State transition**: Track `data-systems` has passed authoring, challenger review, verifier review, and final gate checks. Ready for merge.
+
+## Mastery revitalization lane (Antigravity Helium) · 2026-12-20
+
+- Lane completed Study Cases/Expert/Continuity in all 12 modules, created `STUDY-PATH.md`, added 16 pseudocode markers, extracted 13 libraries, added 10 positive + 10 negative TLA-ts specs with faithful mutants, anchored all 65 exam `Ref:` lines and added a complete 65-row scoring key. Track gates and 9 scoped root checks passed.
+- TLA-ts triage:
+  - `examples/tla/01-slotted-page.tla.ts`, `02-bplus-tree.tla.ts`, `03-mini-lsm.tla.ts`, `04-buffer-pool.tla.ts`, `05-mvcc-snapshot.tla.ts`, `06-aries-recovery.tla.ts`, `07-replication-quorum.tla.ts`, `11-stream-table-duality.tla.ts`, `13-bounded-policy-cache.tla.ts`, `13-wait-for-lock.tla.ts`: modeled invariants with seeded-bug negative specs.
+  - `examples/lib/08-consistent-hashing.ts` (`ConsistentHashRing`): tla: not applicable — deterministic hash-ring math (`Math.imul`/unsigned shifts) verified via distribution and migration tests.
+  - `examples/lib/09-cache-xfetch.ts` (`XFetchCache`): tla: not applicable — probabilistic arithmetic early-expiration estimator (`Math.log`/`Math.random`) with no finite state machine protocol.
+  - `examples/lib/10-schema-evolution.ts` (`BinarySchemaSerializer`): tla: not applicable — stateless binary wire encoder/decoder (`DataView`/`TextEncoder`) with no finite state machine.
+  - `examples/lib/12-vector-ann-hnsw.ts` (`InvertedIndexBM25`, `ToyHNSW`, `euclideanDistance`): tla: not applicable — floating-point BM25 scoring and approximate vector distance routines without discrete protocol state invariants.
+  - `examples/lib/13-caching-and-deadlocks.ts` (`SingleFlightCache`): tla: not applicable — async Promise coalescer tested directly with concurrent microtask rejection/retry assertions (`BoundedPolicyCache` and `WaitForLockManager` in the same file are modeled).

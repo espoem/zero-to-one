@@ -1,6 +1,6 @@
 # Exam & Interview Coverage Matrix: Data Structures & Algorithms
 
-This directory contains the certification and technical examination mapping for the `algorithms/dsa` curriculum, covering university computer science curricula (**MIT 6.1210** / **MIT 6.1220J**) and **FAANG Senior/Staff Technical Interview Loops**.
+This directory contains the certification and technical examination mapping for the `algorithms/dsa` curriculum, covering university computer science curricula (**MIT 6.1210** / **MIT 6.1220J**) and **FAANG L5/Staff Technical Interview Loops**.
 
 ---
 
@@ -10,7 +10,7 @@ This directory contains the certification and technical examination mapping for 
 | --- | --- | --- | --- |
 | **MIT 6.1210 (formerly 6.006)** | MIT EECS / CSAIL | Spring 2020 / Current | [MIT 6.1210 Introduction to Algorithms](https://toc.csail.mit.edu/node/1802) |
 | **MIT 6.1220J (formerly 6.046)** | MIT EECS / Mathematics | Spring 2015 / Current | [MIT 6.1220J Design and Analysis of Algorithms](https://toc.csail.mit.edu/node/1803) |
-| **Senior/Staff DSA Coding Loop** | Industry Standard (Google, Meta, Apple, Amazon) | 2026 Baseline | Comprehensive Algorithm Design, Verification & Complexity |
+| **L5/Staff DSA Coding Loop** | Industry Standard (Google, Meta, Apple, Amazon) | 2026 Baseline | Comprehensive Algorithm Design, Verification & Complexity |
 
 ---
 
@@ -26,7 +26,7 @@ This directory contains the certification and technical examination mapping for 
 | **6. Trees, Balanced BSTs & Priority Queues**<br>Morris in-order traversal $O(1)$ space, LCA (parent climbing, binary lifting, Euler-tour RMQ), AVL vs Red-Black 5 invariants, Binary Heap $O(n)$ `buildHeap` proof, Two-heaps median, Fenwick tree, Tries | 9% | [Module 06](../modules/06-trees-heaps-and-priority-queues.md) | `06-trees-and-heaps.test.ts`, `05b-sweep-line-lca-and-tree-dp.test.ts` | ✅ Full |
 | **7. Graph Foundations & Traversals**<br>Adjacency representations, Stack-safe iterative BFS/DFS, DFS tree/back/forward/cross edge classification, Kahn's algorithm, Tarjan's SCC, 0-1 BFS, Bipartite coloring | 9% | [Module 07](../modules/07-graph-foundations-and-traversals.md) | `07-graph-traversals.test.ts` | ✅ Full |
 | **8. Shortest Paths, MST & Disjoint-Set Union**<br>Dijkstra greedy invariant, Bellman-Ford negative cycle detection, Floyd-Warshall all-pairs, Kruskal's MST, Prim's MST, DSU with path compression + rank ($O(\alpha(n))$ bound) | 8% | [Module 08](../modules/08-shortest-paths-mst-and-disjoint-sets.md) | `08-shortest-paths-and-mst.test.ts` | ✅ Full |
-| **9. Recursion, Backtracking & Divide-and-Conquer**<br>State-space tree template, N-Queens $O(1)$ bitmask pruning, Karatsuba multiplication $O(n^{1.585})$, Meet-in-the-Middle $O(2^{n/2} \cdot n)$ | 6% | [Module 09](../modules/09-recursion-backtracking-and-divide-and-conquer.md) | `09-backtracking-and-divide-conquer.test.ts` | ✅ Full |
+| **9. Recursion, Backtracking & Divide-and-Conquer**<br>State-space tree template, N-Queens $O(1)$ bitmask pruning, Closest Pair divide-and-conquer $\Theta(n \log n)$, Karatsuba multiplication $O(n^{1.585})$, Meet-in-the-Middle $O(2^{n/2} \cdot n)$ | 6% | [Module 09](../modules/09-recursion-backtracking-and-divide-and-conquer.md) | `09-backtracking-and-divide-conquer.test.ts` | ✅ Full |
 | **10. Dynamic Programming: Foundations to Advanced Dimensions**<br>Optimal substructure, overlapping subproblems DAG, 0/1 vs unbounded knapsack, LIS via Patience Sorting $O(n \log n)$, LCS & Edit Distance, Word Break prefix DP with trie acceleration, Tree DP (MWIS/rerooting), TSP Bitmask DP $O(n^2 2^n)$ | 9% | [Module 10](../modules/10-dynamic-programming-foundations-to-advanced.md) | `10-dynamic-programming.test.ts`, `05b-sweep-line-lca-and-tree-dp.test.ts` | ✅ Full |
 | **11. Greedy Algorithms & Exchange Arguments**<br>Greedy-choice property, formal exchange argument proof schema, Interval scheduling, Huffman coding proof, Jump Game, Gas Station, Matroid theory & Rado-Edmonds, Coin change counterexample | 5% | [Module 11](../modules/11-greedy-algorithms-and-exchange-arguments.md) | `11-greedy-algorithms.test.ts` | ✅ Full |
 | **12. String Algorithms & Pattern Matching**<br>KMP prefix function $\pi$, Z-algorithm, Aho-Corasick multi-pattern automaton, Suffix Array & Kasai's $O(n)$ LCP, Manacher's linear $O(n)$ palindrome algorithm | 5% | [Module 12](../modules/12-string-algorithms-and-pattern-matching.md) | `12-string-pattern-matching.test.ts` | ✅ Full |

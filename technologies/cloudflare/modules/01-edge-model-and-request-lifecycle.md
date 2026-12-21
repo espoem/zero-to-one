@@ -16,7 +16,7 @@ flowchart TD
 
     subgraph NearestPoP ["Edge Point of Presence Cluster"]
         L4["Unimog / L4 Load Balancer"] --> L7["Edge Proxy (Envoy / Pingora)"]
-        L7 --> Pipeline["Execution Pipeline (WAF -> Cache -> Worker)"]
+        L7 --> Pipeline["Execution Pipeline (WAF -> Worker (routed) -> Cache)"]
     end
 ```
 
@@ -253,6 +253,41 @@ async function logAuditEntry(
   });
 }
 ```
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Fail-open gateway bypasses authentication on a binding failure**
+
+- **Naive assumption / failure mode:** `ctx.passThroughOnException()` is treated as a free availability upgrade on every route, including API-key revocation checks.
+- **Mechanism and observable signal:** an unhandled exception or failed binding lookup throws before header sanitization, so the runtime proxies the original request to the origin; origin logs show requests without `X-Gateway-Verified` while the Worker error rate spikes, and `ctx.waitUntil` audit entries are missing for those requests.
+- **Production practice and trade-off:** fail open only for augmentative proxy behavior and fail closed for authentication, authorization, and billing gates, with the origin still enforcing its own auth; the trade-off is accepting client-visible errors during a Worker fault instead of exposing the origin to unverified traffic.
+
+**Case 2: A broad Worker route adds isolate work to every static asset request**
+
+- **Naive assumption / failure mode:** attaching a Worker route for one API rewrite leaves static asset delivery on the untouched zone cache path.
+- **Mechanism and observable signal:** a route such as `example.com/*` matches stylesheets and images too, so the pipeline enters the isolate before the zone cache decision; request metrics show Worker invocations and CPU-ms rising on static paths, and early synthetic responses bypass the zone cache entirely.
+- **Production practice and trade-off:** narrow the route to the API prefix or use a dedicated custom domain for Worker logic, keeping cacheable assets on the zone cache path; the trade-off is fewer shared route rules in exchange for predictable cache and isolate cost.
+
+**Case 3: Smart Placement adds a cross-region hop to edge-local responses**
+
+- **Naive assumption / failure mode:** enabling Smart Placement improves every request because the Worker executes closer to the database.
+- **Mechanism and observable signal:** placement telemetry relocates execution to an origin-adjacent data center, so synthetic responses and local-cache hits now pay one long-haul hop; client TTFB rises while origin subrequest latency stays flat and the subrequest-wait ratio falls.
+- **Production practice and trade-off:** split origin-heavy routes into a Smart Placement Worker and keep edge-local reads and synthetic responses in a separate Worker or route; the trade-off is an extra deployment boundary for lower and more predictable client latency.
+
+## Expert and Niche Boundary Cases
+
+- **Registered `waitUntil` work outlives the response — Trigger:** a handler flushes the HTTP response while telemetry or cache writes are still pending. **Observable signal:** the client receives the response before the background task completes, and the isolate stays alive until the registered promise settles. **Blast radius:** unregistered work is dropped when the isolate suspends, while registered work can still hit the post-response wall-clock ceiling. **Decision/containment rule:** register every post-response promise with `ctx.waitUntil()` and keep the work idempotent and bounded. Proof: [`../examples/01-edge-lifecycle.test.ts`](../examples/01-edge-lifecycle.test.ts) › `"simulates waitUntil async work extending beyond response return"` — asserts the background task has not run when the response returns and completes only after the registered promise is awaited.
+- **Module-scope mutable state leaks across tenants — Trigger:** a warm isolate reuses a top-level mutable variable across requests from different clients. **Observable signal:** a later response returns another tenant's cached value or counter state without any shared binding. **Blast radius:** cross-request and cross-tenant data exposure inside one isolate. **Decision/containment rule:** keep request state on the request stack or in explicit bindings and treat top-level values as immutable. Proof: non-executable — the hermetic suite drives one request flow per test and never reuses a warm isolate across tenants; see [§7 Production Gotchas and Edge Failure Modes](#7-production-gotchas-and-edge-failure-modes).
+- **Concurrent subrequests queue silently at six sockets — Trigger:** a handler fans out more than six parallel outbound `fetch` calls waiting for response headers. **Observable signal:** client latency grows in steps while origin latency and CPU-ms stay flat, because queued sockets delay header arrival rather than failing fast. **Blast radius:** request tail latency, client timeouts, and 524 responses during fan-out bursts. **Decision/containment rule:** cap outbound concurrency below the socket ceiling, batch work, or use a queue for high fan-out. Proof: non-executable — the suite models isolate lifetime but not outbound socket scheduling; see [§7 Production Gotchas and Edge Failure Modes](#7-production-gotchas-and-edge-failure-modes).
+
+## Continuity
+
+- **Next module:** [Module 02: Runtime Internals and workerd](02-runtime-internals-and-workerd.md) explains the V8 isolate boundaries and `workerd` capability model behind the request lifecycle.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Module 01 is route stop 1 of 12 and the start of the ordered route.
+- **Cross-track ownership:** [networking · Module 04 §6: Anycast Routing Architecture & TCP Dynamics](../../../architecture/networking/modules/04-internet-routing-bgp-anycast.md#6-anycast-routing-architecture--tcp-dynamics) owns BGP Anycast, TCP convergence, and multi-PoP routing mechanics; this track adds Cloudflare PoP ingress and the WAF → routed Worker → Cache pipeline.
+- **Cross-track ownership:** [security-identity · Module 11 §5: A10:2025 — Mishandling of Exceptional Conditions (Fail-Open)](../../../architecture/security-identity/modules/11-web-and-api-vulnerability-classes.md#5-a102025--mishandling-of-exceptional-conditions-fail-open) owns the general fail-open versus fail-closed pattern; this track adds `ctx.passThroughOnException()` semantics at the edge boundary.
 
 ---
 

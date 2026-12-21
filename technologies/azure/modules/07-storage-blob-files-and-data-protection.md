@@ -501,6 +501,61 @@ What Azurite does **not** emulate must be stated explicitly in a design review, 
 
 ---
 
+## Algorithmic Core: Unplanned Geo-Failover
+
+<!-- algorithm: PLAN-GEO-FAILOVER lib=../examples/lib/azure-state.ts#GeoReplicatedBlob -->
+
+```text
+PLAN-GEO-FAILOVER(writes, lastSyncTimeMs, redundancy)
+1  kept = empty list; lost = 0
+2  for each write in writes
+3      // invariant: kept contains exactly writes at or before lastSyncTimeMs and lost counts every write strictly after it
+4      if write.atMs > lastSyncTimeMs then lost = lost + 1
+5      else kept.append(write)
+6  demoted = redundancy in {GZRS, RA-GZRS} ? ZRS : LRS
+7  replace writes with kept; clear secondary content; set redundancy = demoted
+8  return (lost, demoted)
+```
+
+Implementation: `GeoReplicatedBlob.unplannedFailover` in [`../examples/lib/azure-state.ts`](../examples/lib/azure-state.ts).
+
+**Optimizations:** A single linear partition avoids sorting and computes the demotion from a constant-time rule; the trade-off is that dropped writes are counted rather than retained for reconciliation. **Complexity:** O(W) time and O(W) auxiliary space for W writes.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Bulk Archive rehydration hits the account-level throughput ceiling**
+
+- **Naive assumption / failure mode:** A multi-terabyte Archive restore takes roughly the per-object 15-hour Standard rehydration latency.
+- **Mechanism and observable signal:** Priority rehydration is capped at 10 GiB per hour for the whole storage account, so bulk restores queue for days or weeks; `BlobTierChanged` events arrive slowly and pending rehydration counts stay high while individual objects look healthy.
+- **Production practice and trade-off:** Plan rehydration windows from the account-level cap, split archives across accounts when acceptable, or pre-rehydrate before failover; this adds account sprawl or storage cost to meet recovery time.
+
+**Case 2: Azure Files SMB mount hangs because outbound port 445 is blocked**
+
+- **Naive assumption / failure mode:** If HTTPS to the storage account works, mounting the file share from a build agent will also work once credentials are correct.
+- **Mechanism and observable signal:** Many ISPs and corporate firewalls block outbound TCP 445, causing the SMB handshake to hang rather than return an authentication error while HTTPS to the blob endpoint succeeds.
+- **Production practice and trade-off:** Reach the file endpoint through a Private Endpoint plus VPN/ExpressRoute tunnel or move the workflow to Blob REST over HTTPS; this preserves SMB/POSIX semantics only at network-infrastructure cost, or gives them up for a simpler endpoint.
+
+**Case 3: Toggling the account default access tier re-bills inferred blobs**
+
+- **Naive assumption / failure mode:** Changing the default access tier only affects future writes.
+- **Mechanism and observable signal:** Existing blobs without an explicit tier are inferred and follow the default, so a console toggle triggers write or read/retrieval transactions across millions of inferred blobs, visible as a transaction and cost spike.
+- **Production practice and trade-off:** Choose the default deliberately at account creation and set explicit tiers on writes whose tier matters; this adds per-write metadata discipline but prevents retroactive billing events.
+
+## Expert and Niche Boundary Cases
+
+- **Shared key disabled rejects Account and Service SAS — Trigger:** `allowSharedKeyAccess` is false while a client presents a Service SAS or Account SAS. **Observable signal:** Service SAS returns `403 SharedKeyDisabled`; a User Delegation SAS with the required permission is allowed, and an expired SAS returns `403` mentioning expiry. **Blast radius:** Legacy ETL, Storage Explorer shared-key mode, and `azcopy --auth-type SharedKey` break until migrated. **Decision/containment rule:** Inventory consumers, migrate to Entra RBAC and user delegation or stored access policies before flipping the flag, and rotate keys afterward. Proof: [`../examples/06-storage-sas-and-durability.test.ts`](../examples/06-storage-sas-and-durability.test.ts) › `"Negative: account/service SAS rejected when shared key is disabled; user-delegation SAS works"` — asserts Service SAS is rejected with `SharedKeyDisabled`, User Delegation SAS is allowed, and expired tokens fail.
+- **Stale `If-Match` returns 412 without overwriting — Trigger:** Two writers update the same blob and the second presents the first writer's old ETag. **Observable signal:** The conditional write returns `412 PreconditionFailed` and the stored content remains the newer value; `If-None-Match: *` returns 409 on an existing blob while create returns 201. **Blast radius:** Without preconditions, the second write silently overwrites; with preconditions, clients must implement bounded re-read/recompute retry. **Decision/containment rule:** Use ETag compare-and-swap for single-blob consistency and `If-None-Match: *` for create-once. Proof: [`../examples/06-storage-sas-and-durability.test.ts`](../examples/06-storage-sas-and-durability.test.ts) › `"Negative: concurrent blob write with a stale If-Match ETag fails with 412"` — asserts the stale write returns 412 and the newer content is preserved.
+- **GRS secondary is unreadable and failover demotes to LRS — Trigger:** A GRS account replicates once, receives two unreplicated writes, and is failed over unplanned. **Observable signal:** Secondary reads return `403 SecondaryReadNotAllowed` before failover; failover reports `lostWrites: 2`, new redundancy `LRS`, primary content at the last replicated value, and later secondary reads return `409 SecondaryNotAvailable`. **Blast radius:** Writes inside the asynchronous replication lag are lost and regional protection is absent until re-protection completes. **Decision/containment rule:** Treat the typical lag as an unguaranteed RPO, use Geo Priority Replication or application-level multi-region writes where required, and re-protect the account after failover. Proof: [`../examples/06-storage-sas-and-durability.test.ts`](../examples/06-storage-sas-and-durability.test.ts) › `"Negative: GRS secondary reads fail (403); unplanned failover loses unreplicated writes and demotes to LRS"` — asserts secondary-read rejection, two lost writes, LRS demotion, and no secondary endpoint after failover.
+- **Early-deletion penalty decreases with elapsed retention — Trigger:** A blob is moved to Cool, Cold, or Archive and evaluated at varying elapsed days. **Observable signal:** Chargeable days are monotonically non-increasing as elapsed days increase and reach zero once the tier minimum has passed (30/90/180 days). **Blast radius:** Full-object writes and early deletes re-bill retention; a nightly rewrite job pays the penalty repeatedly. **Decision/containment rule:** Avoid full-object rewrites of cool/archive blobs and retain them past the destination tier minimum. Proof: [`../examples/06-storage-sas-and-durability.test.ts`](../examples/06-storage-sas-and-durability.test.ts) › `"property: early-deletion penalty is monotonically non-increasing with retention elapsed"` — asserts the tier minimums and the monotonic charge property over elapsed days.
+
+## Continuity
+
+- **Previous module:** [Module 06: Serverless, Messaging, and Event Integration](06-serverless-messaging-and-event-integration.md) — the functions, queues, and event pipelines that write to and react to storage.
+- **Next module:** [Module 08: Data Platforms — Azure SQL, PostgreSQL, Cosmos DB, and AI Data](08-data-platforms-sql-cosmos-and-ai-data.md) — structured and document data services built beside blob storage.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 7 of 10; data-durability shelf for redundancy, tiers, SAS, and WORM protection.
+- **Cross-track ownership:** [cloud-foundations · Module 07 §1: Object Storage: Durability vs. Availability](../../../architecture/cloud-foundations/modules/07-storage-classes-and-durability.md#1-object-storage-durability-vs-availability) owns durability-versus-availability theory; this track adds the six Azure redundancy options, customer-initiated failover, and tier rehydration constraints.
+- **Cross-track ownership:** [cloud-foundations · Module 07 §4: Object Lock: WORM Compliance Architecture](../../../architecture/cloud-foundations/modules/07-storage-classes-and-durability.md#4-object-lock-worm-compliance-architecture) owns WORM theory; this track adds Azure immutability policies, legal hold, version-level immutability, and soft delete/PITR.
+
 ## Interview Drill
 
 <details><summary>Model Answer</summary>

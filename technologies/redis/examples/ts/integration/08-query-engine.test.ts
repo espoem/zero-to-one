@@ -4,8 +4,8 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { connect, needVersion, k, shutdown } from './harness.ts';
-import { float32Blob, knn, tagQuery, HLL_STD_ERROR } from '../src/query.ts';
-import { mulberry32 } from '../src/zset.ts';
+import { float32Blob, knn, tagQuery, HLL_STD_ERROR } from '../lib/query.ts';
+import { mulberry32 } from '../lib/zset.ts';
 
 after(shutdown);
 

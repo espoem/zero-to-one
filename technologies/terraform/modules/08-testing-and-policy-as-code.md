@@ -150,37 +150,31 @@ run "reject_invalid_cidr_format" {
 
 ### Mock Provider Resolution Algorithm
 
-```
-Algorithm: EvaluateTestRunBlock
-Input: TestRunBlock Run, State S_current, MockRegistry M, OverrideMap O
-Output: State S_next, DiagnosticReport Report
+<!-- algorithm: EVALUATE_TEST_RUN_BLOCK lib=../examples/ts/lib/terraform-model.ts#evaluateTestRunBlock -->
 
-1. Initialize State S_next = Clone(S_current)
-2. Initialize PlanGraph G = BuildDependencyGraph(Run.Config, S_next)
-3. for each node N in TopologicalSort(G) do:
-4.     if N in O then:
-5.         // Apply explicit override attributes
-6.         N.Attributes = Merge(N.Attributes, O[N].Values)
-7.         N.Status = RESOLVED
-8.     else if N.Provider in M then:
-9.         // Synthesize mock provider responses
-10.        MockDef = M[N.Provider]
-11.        N.Attributes = SynthesizeMockAttributes(N.Type, N.Config, MockDef)
-12.        N.Status = RESOLVED
-13.    else:
-14.        // Execute live provider RPC call
-15.        N.Attributes = ProviderRPC(Run.Command, N)
-16.    end if
-17.    EvaluateConditions(N.Preconditions, N.Attributes)
-18. end for
-19. for each assertion A in Run.Assertions do:
-20.    Result = EvaluateExpression(A.Condition, S_next)
-21.    if Result == false then:
-22.        Report.AddFailure(A.ErrorMessage)
-23.    end if
-24. end for
-25. return (S_next, Report)
+```text
+EVALUATE_TEST_RUN_BLOCK(Run, StateCurrent, MockRegistry, OverrideMap)
+1  stateNext = clone(StateCurrent)
+2  graph = buildDependencyGraph(Run.config, stateNext)
+3  for each node N in TOPOLOGICAL_SORT(graph)
+4      // invariant: every node already resolved has attributes deterministically populated from overrides, mocks, or live RPC
+5      if N in OverrideMap then N.attributes = merge(N.attributes, OverrideMap[N].values)
+6      else if N.provider in MockRegistry then N.attributes = synthesizeMockAttributes(N.type, N.config, MockRegistry[N.provider])
+7      else N.attributes = ProviderRPC(Run.command, N)
+8      evaluateConditions(N.preconditions, N.attributes)
+9  report = []
+10 for each Assertion A in Run.assertions
+11     // invariant: report collects exactly the failed assertions evaluated against stateNext
+12     result = evaluateExpression(A.condition, stateNext)
+13     if result is false then report.addFailure(A.errorMessage)
+14 return (stateNext, report)
 ```
+
+**Complexity:** $O(|V| + |E| + |A|)$ per test run over the resource graph and assertion list, with mock provider calls eliminating network latency and cloud cost.
+
+**Optimizations:** in-memory mock provider synthesis and explicit `override_resource` injection turn cloud integration checks into millisecond deterministic runs; separating negative tests with `expect_failures` proves validation contracts without provisioning, while periodic live acceptance tests remain necessary to catch drift between mock defaults and real provider schemas.
+
+**Implementation:** [terraform-model.ts](../examples/ts/lib/terraform-model.ts) (`evaluateTestRunBlock`, `runMockPlan`, `runValidationWithExpectFailures`, plus policy gates in `PolicyEvaluator.evaluateRego`, `PolicyEvaluator.evaluateCel`, `PolicyEvaluator.evaluateKyverno`, and `PolicyEvaluator.evaluateTerraform117Policies`).
 
 ---
 
@@ -531,6 +525,33 @@ policy "enforce_s3_encryption" {
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Mock provider defaults drift from the real provider**
+
+- **Naive assumption / failure mode:** A green hermetic `terraform test` run with `mock_provider` proves the module behaves correctly against the cloud provider.
+- **Mechanism and observable signal:** A mock provider synthesizes only the declared default and override attributes without consulting the real provider schema, so when the real provider adds a computed attribute or changes a default, the hermetic test stays green while the staging plan or apply fails with a schema or inconsistent-result error.
+- **Production practice and trade-off:** Keep a small live acceptance suite in a sandbox account alongside hermetic mock tests and update mock defaults whenever provider schemas change; acceptance runs cost money and time but catch mock-reality drift.
+
+**Case 2: Shift-left policy checks are bypassed by direct cloud changes**
+
+- **Naive assumption / failure mode:** Passing Conftest or Terraform Policy in every CI pipeline guarantees no non-compliant infrastructure can exist.
+- **Mechanism and observable signal:** Plan-time tools inspect only artifacts produced by that pipeline, so an operator using cloud credentials to edit a bucket or security group directly creates non-compliant infrastructure that never appears in a plan; a continuous audit or cloud trail later reveals the resource with no matching CI run.
+- **Production practice and trade-off:** Pair shift-left policy checks with cloud guardrails or Kubernetes admission control plus scheduled drift audits; defense in depth adds control-plane complexity and possible deployment latency, but closes the credential-bypass path.
+
+## Expert and Niche Boundary Cases
+
+- **Negative test with expect_failures — Trigger:** A `.tftest.hcl` run supplies an invalid CIDR and declares `expect_failures = [var.cidr_block]`. **Observable signal:** The run reports `passed: true` with an error string `Invalid CIDR block ...`, whereas an unexpectedly valid configuration under `expect_failures` throws a test failure. **Blast radius:** Without negative tests a broken validation rule can silently accept malformed inputs. **Decision/containment rule:** Add an `expect_failures` run block for every validation contract. Proof: [`../examples/ts/08-testing-and-policy-as-code.test.ts`](../examples/ts/08-testing-and-policy-as-code.test.ts) › `"negative test in terraform test: expect_failures asserts validation failures"` — asserts the invalid CIDR marks the expected-failure path passed and carries the validation error.
+- **Rego plan-policy violations — Trigger:** A plan JSON contains an open port 22 ingress rule and an S3 bucket without server-side encryption. **Observable signal:** Both Rego rules return `allowed: false` with violation messages naming unrestricted SSH and missing `server_side_encryption`. **Blast radius:** Non-compliant network and storage resources are blocked before apply when the gate is enforced. **Decision/containment rule:** Run plan JSON through OPA/Conftest before apply and fail the pipeline on any deny rule. Proof: [`../examples/ts/08-testing-and-policy-as-code.test.ts`](../examples/ts/08-testing-and-policy-as-code.test.ts) › `"OPA / Rego policy evaluation on plan JSON"` — asserts both the SSH and encryption rules report violations.
+- **Terraform 1.17 advisory versus mandatory policy — Trigger:** A plan violates an advisory cost policy and a mandatory TLS policy in separate runs. **Observable signal:** Advisory failure yields `allowedToApply: true` with one warning, while mandatory failure yields `allowedToApply: false` with one mandatory failure. **Blast radius:** Advisory-only failures can ship non-compliant plans, so security-critical checks must be mandatory. **Decision/containment rule:** Reserve advisory enforcement for informational budgets and mark security invariants mandatory. Proof: [`../examples/ts/08-testing-and-policy-as-code.test.ts`](../examples/ts/08-testing-and-policy-as-code.test.ts) › `"Terraform 1.17 Policy GA: advisory warnings vs mandatory failures"` — asserts advisory failures allow apply with a warning and mandatory failures block apply.
+
+## Continuity
+
+- **Previous module:** [Module 07: Module Design, Scoping, Versioning, OCI Sources, and Declarative Refactoring](07-module-design-and-composition.md)
+- **Next module:** [Module 09: Infrastructure Import, Config Generation, Removed Blocks, Terraform Query, and Drift Remediation](09-import-refactoring-and-drift.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Ordered route stop 08 of 12, the testing and policy-as-code verification layer.
+- **Cross-track ownership:** [kubernetes · Module 02 §2.5: Stage 5: Validating Admission](../../kubernetes/modules/02-control-plane-internals.md#25-stage-5-validating-admission) owns the Kubernetes admission pipeline; this track adds Rego, CEL, Kyverno, and Terraform Policy evaluation mechanics and their shift-left placement.
+
 ## Interview Drill
 
 <details><summary>1. Why is the Common Expression Language (CEL) intentionally designed to be non-Turing-complete, and why is this critical for Kubernetes admission control?</summary>
@@ -619,7 +640,9 @@ policy "enforce_s3_encryption" {
 Every theoretical assertion and design pattern in this module is verified deterministically in the local test suite:
 
 - **Hermetic Test File**: [`../examples/ts/08-testing-and-policy-as-code.test.ts`](../examples/ts/08-testing-and-policy-as-code.test.ts)
-  - `testMockProviderResolution()`: Validates mock attribute synthesis, resource override injection, and execution graph compilation without external cloud connectivity.
-  - `testRegoPlanEvaluation()`: Proves OPA Rego evaluation over `tfplan.json` payloads, verifying tag enforcement, open SSH ingress rejection, and S3 encryption checks.
-  - `testCelEvaluationEngine()`: Demonstrates non-Turing-complete linear evaluation of CEL expressions against cloud resource configurations.
-  - `testValidatingAdmissionPolicyParsing()`: Verifies Kubernetes in-tree VAP specification matching and CEL rule verification logic.
+  - `terraform test simulation with mock providers and assertions`: Validates deterministic mock provider planning and assertions.
+  - `negative test in terraform test: expect_failures asserts validation failures`: Proves `expect_failures` passes only when validation rejects invalid input.
+  - `OPA / Rego policy evaluation on plan JSON`: Verifies open SSH ingress and unencrypted S3 violations.
+  - `CEL admission expressions for cloud infrastructure tags`: Verifies tag admission success and dual failure cases.
+  - `Kyverno validate rules on container workload infrastructure`: Verifies `readOnlyRootFilesystem` validation.
+  - `Terraform 1.17 Policy GA: advisory warnings vs mandatory failures`: Asserts advisory failure allows apply with warning and mandatory failure blocks apply.

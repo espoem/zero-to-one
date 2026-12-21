@@ -2,8 +2,6 @@
 // Implements verified models of Kubernetes v1.37 semantics, control-plane internals,
 // kubelet cgroup v2/QoS behavior, scheduler pipeline, networking, Gateway API, and security gates.
 
-import { createHash } from 'node:crypto';
-
 // ============================================================================
 // 1. Core Object Model & Metadata
 // ============================================================================
@@ -53,6 +51,30 @@ export interface K8sObject<TSpec = any, TStatus = any> {
 // 2. Server-Side Apply vs Client-Side Apply
 // ============================================================================
 
+function utf8ByteLength(value: string): number {
+  let bytes = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (
+      code >= 0xd800 &&
+      code <= 0xdbff &&
+      i + 1 < value.length &&
+      value.charCodeAt(i + 1) >= 0xdc00 &&
+      value.charCodeAt(i + 1) <= 0xdfff
+    ) {
+      bytes += 4;
+      i += 1;
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
 export const ANNOTATION_SIZE_LIMIT_BYTES = 256 * 1024; // 262,144 bytes
 export const LAST_APPLIED_CONFIG_ANNOTATION = 'kubectl.kubernetes.io/last-applied-configuration';
 
@@ -91,7 +113,7 @@ export class FieldOwnershipConflictError extends Error {
  */
 export function applyClientSide<T extends K8sObject>(existing: T | null, manifest: T): T {
   const serialized = JSON.stringify(manifest);
-  const byteLength = Buffer.byteLength(serialized, 'utf-8');
+  const byteLength = utf8ByteLength(serialized);
 
   if (byteLength > ANNOTATION_SIZE_LIMIT_BYTES) {
     throw new MetadataAnnotationsTooLongError(byteLength);
@@ -108,7 +130,7 @@ export function applyClientSide<T extends K8sObject>(existing: T | null, manifes
       ...manifest.metadata,
       annotations,
       generation: (existing?.metadata.generation ?? 0) + 1,
-      resourceVersion: String(Date.now()),
+      resourceVersion: String((existing?.metadata.generation ?? 0) + 1),
     },
   };
 
@@ -170,7 +192,7 @@ export function applyServerSide<T extends K8sObject>(
     manager: fieldManager,
     operation: 'Apply',
     apiVersion: patch.apiVersion,
-    time: new Date().toISOString(),
+    time: '1970-01-01T00:00:00.000Z',
     fieldsV1: patchFields,
   });
 
@@ -183,7 +205,7 @@ export function applyServerSide<T extends K8sObject>(
       ...existing?.metadata,
       ...patch.metadata,
       generation: (existing?.metadata.generation ?? 0) + 1,
-      resourceVersion: String(Date.now()),
+      resourceVersion: String((existing?.metadata.generation ?? 0) + 1),
       managedFields: updatedManagedFields,
     },
     spec: mergedSpec,
@@ -348,7 +370,7 @@ export function paginateList<T>(
   const startIndex = options.continueToken ? parseInt(options.continueToken, 10) : 0;
   const pageItems = items.slice(startIndex, startIndex + limit);
   const nextToken = startIndex + limit < items.length ? String(startIndex + limit) : undefined;
-  const memoryPayloadBytes = Buffer.byteLength(JSON.stringify(pageItems), 'utf-8');
+  const memoryPayloadBytes = utf8ByteLength(JSON.stringify(pageItems));
 
   return {
     items: pageItems,
@@ -374,7 +396,7 @@ export class EtcdMvccEngine {
       throw new Error('etcdserver: mvcc: database space exceeded');
     }
 
-    const valSize = Buffer.byteLength(value, 'utf-8');
+    const valSize = utf8ByteLength(value);
     if (this.currentSizeBytes + valSize >= this.quotaBytes) {
       this.alarmNoSpace = true;
       throw new Error('etcdserver: mvcc: database space exceeded');
@@ -558,6 +580,92 @@ export function determineEvictionOrder(
     .map((p) => p.name);
 }
 
+export interface PlegContainer {
+  id: string;
+  podId: string;
+  state: 'Created' | 'Running' | 'Exited' | 'Unknown';
+}
+
+export interface PlegEvent {
+  type: 'ContainerStarted' | 'ContainerDied';
+  podId: string;
+  containerId: string;
+}
+
+/**
+ * Models one PLEG relist iteration: diff live CRI container state against the cached map,
+ * emit only lifecycle transitions, and flag PLEGUnhealthy when relist exceeds 3 minutes.
+ */
+export function evaluatePlegRelist(
+  cachedContainers: Record<string, PlegContainer>,
+  liveContainers: PlegContainer[],
+  relistDurationMs: number,
+): {
+  events: PlegEvent[];
+  cachedContainers: Record<string, PlegContainer>;
+  plegUnhealthy: boolean;
+  nodeCondition: 'PLEGUnhealthy' | 'Healthy';
+} {
+  const events: PlegEvent[] = [];
+  const nextCache: Record<string, PlegContainer> = { ...cachedContainers };
+
+  for (const container of liveContainers) {
+    const prev = cachedContainers[container.id];
+    if (!prev && container.state === 'Running') {
+      events.push({
+        type: 'ContainerStarted',
+        podId: container.podId,
+        containerId: container.id,
+      });
+    } else if (prev && prev.state === 'Running' && container.state === 'Exited') {
+      events.push({
+        type: 'ContainerDied',
+        podId: container.podId,
+        containerId: container.id,
+      });
+    }
+    nextCache[container.id] = container;
+  }
+
+  const plegUnhealthy = relistDurationMs > 180_000;
+  return {
+    events,
+    cachedContainers: nextCache,
+    plegUnhealthy,
+    nodeCondition: plegUnhealthy ? 'PLEGUnhealthy' : 'Healthy',
+  };
+}
+
+/**
+ * Models the kubelet SyncLoop queue fan-in: PLEG events, pod config updates, and eviction tick
+ * each enqueue affected Pod UIDs, deduplicated so one active worker processes each pod.
+ */
+export function dispatchPodSyncEvents(
+  plegEvents: PlegEvent[],
+  configPodIds: string[],
+  evictionTick = false,
+  evictedPodIds: string[] = [],
+): { workQueue: string[]; evictionChecked: boolean; evictedPodIds: string[] } {
+  const seen = new Set<string>();
+  const workQueue: string[] = [];
+  const enqueue = (podId: string) => {
+    if (!seen.has(podId)) {
+      seen.add(podId);
+      workQueue.push(podId);
+    }
+  };
+  for (const event of plegEvents) enqueue(event.podId);
+  for (const podId of configPodIds) enqueue(podId);
+  if (evictionTick) {
+    for (const podId of evictedPodIds) enqueue(podId);
+  }
+  return {
+    workQueue,
+    evictionChecked: evictionTick,
+    evictedPodIds: evictionTick ? [...evictedPodIds] : [],
+  };
+}
+
 // ============================================================================
 // 5. Pod Lifecycle, Probes, Rollouts, and Termination Races
 // ============================================================================
@@ -671,6 +779,113 @@ export function calculateRolloutBounds(
   const minAvailablePods = Math.max(0, replicas - unavailableCount);
 
   return { maxAllowedPods, minAvailablePods, surgeCount, unavailableCount };
+}
+
+export interface RolloutReplicaSet {
+  name: string;
+  templateHash: string;
+  creationTimestamp: string;
+  replicas: number;
+  readyReplicas: number;
+}
+
+export interface RolloutDeployment {
+  name: string;
+  replicas: number;
+  templateHash: string;
+  strategy: {
+    maxSurge: number | string;
+    maxUnavailable: number | string;
+  };
+}
+
+export interface ReplicaSetScaleMutation {
+  name: string;
+  previousReplicas: number;
+  nextReplicas: number;
+  reason: 'scale-up-target' | 'scale-down-old';
+}
+
+export interface RolloutReconcileResult {
+  replicaSets: RolloutReplicaSet[];
+  mutations: ReplicaSetScaleMutation[];
+  bounds: ReturnType<typeof calculateRolloutBounds>;
+  complete: boolean;
+}
+
+/**
+ * Reconciles one pass of a Deployment rolling update:
+ * creates/finds the target ReplicaSet, scales it up within maxSurge, then scales
+ * down oldest ReplicaSets within maxUnavailable.
+ */
+export function reconcileDeploymentRollingUpdate(
+  deployment: RolloutDeployment,
+  allReplicaSets: readonly RolloutReplicaSet[],
+): RolloutReconcileResult {
+  const replicaSets = allReplicaSets.map((rs) => ({ ...rs }));
+  let target = replicaSets.find((rs) => rs.templateHash === deployment.templateHash);
+  if (!target) {
+    target = {
+      name: `${deployment.name}-${deployment.templateHash}`,
+      templateHash: deployment.templateHash,
+      creationTimestamp: new Date(0).toISOString(),
+      replicas: 0,
+      readyReplicas: 0,
+    };
+    replicaSets.push(target);
+  }
+  const oldReplicaSets = replicaSets
+    .filter((rs) => rs !== target)
+    .sort(
+      (a, b) =>
+        a.creationTimestamp.localeCompare(b.creationTimestamp) || a.name.localeCompare(b.name),
+    );
+  const bounds = calculateRolloutBounds(
+    deployment.replicas,
+    deployment.strategy.maxSurge,
+    deployment.strategy.maxUnavailable,
+  );
+  const currentTotal = replicaSets.reduce((sum, rs) => sum + rs.replicas, 0);
+  const currentReady = replicaSets.reduce((sum, rs) => sum + rs.readyReplicas, 0);
+  const mutations: ReplicaSetScaleMutation[] = [];
+  const complete =
+    target.replicas === deployment.replicas && target.readyReplicas === deployment.replicas;
+
+  // Step 1: scale up the target ReplicaSet within surge boundaries.
+  if (currentTotal < bounds.maxAllowedPods && target.replicas < deployment.replicas) {
+    const previous = target.replicas;
+    const scaleUp = Math.min(
+      bounds.maxAllowedPods - currentTotal,
+      deployment.replicas - target.replicas,
+    );
+    target.replicas += scaleUp;
+    mutations.push({
+      name: target.name,
+      previousReplicas: previous,
+      nextReplicas: target.replicas,
+      reason: 'scale-up-target',
+    });
+    return { replicaSets, mutations, bounds, complete };
+  }
+
+  // Step 2: scale down old ReplicaSets within availability boundaries.
+  if (currentReady > bounds.minAvailablePods) {
+    let availableScaleDown = currentReady - bounds.minAvailablePods;
+    for (const old of oldReplicaSets) {
+      if (old.replicas <= 0 || availableScaleDown <= 0) continue;
+      const previous = old.replicas;
+      const scaleDown = Math.min(availableScaleDown, old.replicas);
+      old.replicas -= scaleDown;
+      availableScaleDown -= scaleDown;
+      mutations.push({
+        name: old.name,
+        previousReplicas: previous,
+        nextReplicas: old.replicas,
+        reason: 'scale-down-old',
+      });
+    }
+  }
+  return { replicaSets, mutations, bounds, complete };
 }
 
 // ============================================================================
@@ -816,6 +1031,157 @@ export function filterNodes(
   }
 
   return { eligible, failures };
+}
+
+export interface SchedulingPlugin {
+  name: string;
+  weight?: number;
+  preFilter?: (pod: SchedulingPod) => boolean;
+  filter?: (pod: SchedulingPod, node: NodeInfo) => boolean;
+  postFilter?: (
+    pod: SchedulingPod,
+    nodes: NodeInfo[],
+    feasible: NodeInfo[],
+  ) => { victimNode?: NodeInfo; victims?: string[] } | undefined;
+  preScore?: (pod: SchedulingPod, feasible: NodeInfo[]) => void;
+  score?: (pod: SchedulingPod, node: NodeInfo) => number;
+  reserve?: (pod: SchedulingPod, node: NodeInfo) => boolean;
+  permit?: (pod: SchedulingPod, node: NodeInfo) => boolean;
+  preBind?: (pod: SchedulingPod, node: NodeInfo) => boolean;
+  bind?: (pod: SchedulingPod, node: NodeInfo) => boolean;
+  postBind?: (pod: SchedulingPod, node: NodeInfo) => void;
+  unreserve?: (pod: SchedulingPod, node: NodeInfo) => void;
+}
+
+export interface SchedulingFrameworkResult {
+  status: 'Scheduled' | 'Rejected' | 'Unschedulable' | 'ReserveFailed' | 'BindFailed';
+  selectedNode?: string;
+  feasibleNodes: string[];
+  scores: Record<string, number>;
+  evictedVictims: string[];
+  reserved: boolean;
+  unreserved: boolean;
+  bound: boolean;
+}
+
+/**
+ * Runs the Kubernetes scheduling framework pipeline:
+ * PreFilter -> Filter -> PostFilter preemption -> PreScore/Score -> ArgMax ->
+ * Reserve -> Permit/PreBind/Bind/PostBind with Unreserve on bind failure.
+ */
+export function runSchedulingFramework(
+  pod: SchedulingPod,
+  allNodes: readonly NodeInfo[],
+  plugins: readonly SchedulingPlugin[],
+  tieBreak: (nodeNames: string[]) => string = (names) => names.slice().sort()[0]!,
+): SchedulingFrameworkResult {
+  const empty = (status: SchedulingFrameworkResult['status']): SchedulingFrameworkResult => ({
+    status,
+    feasibleNodes: [],
+    scores: {},
+    evictedVictims: [],
+    reserved: false,
+    unreserved: false,
+    bound: false,
+  });
+  if (plugins.some((plugin) => plugin.preFilter && !plugin.preFilter(pod))) {
+    return empty('Rejected');
+  }
+
+  let feasible = allNodes.filter((node) =>
+    plugins.every((plugin) => !plugin.filter || plugin.filter(pod, node)),
+  );
+  const evictedVictims: string[] = [];
+  if (feasible.length === 0) {
+    let preempted: { victimNode?: NodeInfo; victims?: string[] } | undefined;
+    for (const plugin of plugins) {
+      if (!plugin.postFilter) continue;
+      preempted = plugin.postFilter(pod, [...allNodes], feasible);
+      if (preempted?.victimNode) break;
+    }
+    if (!preempted?.victimNode) {
+      return { ...empty('Unschedulable'), feasibleNodes: [] };
+    }
+    evictedVictims.push(...(preempted.victims ?? []));
+    feasible = [preempted.victimNode];
+  }
+
+  for (const plugin of plugins) plugin.preScore?.(pod, feasible);
+  const scores: Record<string, number> = {};
+  for (const node of feasible) {
+    let totalScore = 0;
+    for (const plugin of plugins) {
+      if (!plugin.score) continue;
+      totalScore += plugin.score(pod, node) * (plugin.weight ?? 1);
+    }
+    scores[node.name] = totalScore;
+  }
+  const topScore = Math.max(...Object.values(scores));
+  const bestNodeName = tieBreak(
+    Object.entries(scores)
+      .filter(([, score]) => score === topScore)
+      .map(([name]) => name),
+  );
+  const bestNode = feasible.find((node) => node.name === bestNodeName)!;
+
+  let reserved = true;
+  for (const plugin of plugins) {
+    if (plugin.reserve && !plugin.reserve(pod, bestNode)) {
+      reserved = false;
+      break;
+    }
+  }
+  if (!reserved) {
+    for (const plugin of plugins) plugin.unreserve?.(pod, bestNode);
+    return {
+      status: 'ReserveFailed',
+      selectedNode: bestNode.name,
+      feasibleNodes: feasible.map((node) => node.name),
+      scores,
+      evictedVictims,
+      reserved: false,
+      unreserved: true,
+      bound: false,
+    };
+  }
+
+  let attempt = true;
+  for (const plugin of plugins) {
+    if (plugin.permit && !plugin.permit(pod, bestNode)) attempt = false;
+    if (plugin.preBind && !plugin.preBind(pod, bestNode)) attempt = false;
+  }
+  if (attempt) {
+    for (const plugin of plugins) {
+      if (plugin.bind && !plugin.bind(pod, bestNode)) {
+        attempt = false;
+        break;
+      }
+    }
+  }
+  if (!attempt) {
+    for (const plugin of plugins) plugin.unreserve?.(pod, bestNode);
+    return {
+      status: 'BindFailed',
+      selectedNode: bestNode.name,
+      feasibleNodes: feasible.map((node) => node.name),
+      scores,
+      evictedVictims,
+      reserved: true,
+      unreserved: true,
+      bound: false,
+    };
+  }
+  for (const plugin of plugins) plugin.postBind?.(pod, bestNode);
+  return {
+    status: 'Scheduled',
+    selectedNode: bestNode.name,
+    feasibleNodes: feasible.map((node) => node.name),
+    scores,
+    evictedVictims,
+    reserved: true,
+    unreserved: false,
+    bound: true,
+  };
 }
 
 export interface PodDisruptionBudget {
@@ -1034,6 +1400,167 @@ export interface HTTPRouteBackendRef {
   name: string;
   namespace?: string;
   port: number;
+}
+
+export interface HTTPRouteRequest {
+  host: string;
+  path: string;
+  headers?: Record<string, string>;
+  queryParams?: Record<string, string>;
+}
+
+export interface HTTPRouteMatchCriteria {
+  path?: { type: 'Exact' | 'PathPrefix' | 'RegularExpression'; value: string };
+  headers?: Array<{ name: string; value: string }>;
+  queryParams?: Array<{ name: string; value: string }>;
+}
+
+export interface HTTPRouteRule {
+  matches?: HTTPRouteMatchCriteria[];
+  backendRefs?: HTTPRouteBackendRef[];
+}
+
+export interface HTTPRouteResource {
+  metadata: { name: string; namespace: string; creationTimestamp: string };
+  spec: { hostnames?: string[]; rules: HTTPRouteRule[] };
+}
+
+function hostnameMatch(
+  user: HTTPRouteRequest,
+  hostnames: string[] | undefined,
+): {
+  matched: boolean;
+  specificity: 1 | 2 | 3;
+} {
+  if (!hostnames || hostnames.length === 0) {
+    return { matched: true, specificity: 1 };
+  }
+  let best: 0 | 1 | 2 | 3 = 0;
+  for (const hostname of hostnames) {
+    if (hostname === user.host) {
+      // Exact hostnames beat wildcards. Putting both in a list is unusual, but handle it.
+      return { matched: true, specificity: 3 };
+    }
+    if (hostname.startsWith('*.')) {
+      const suffix = hostname.slice(1); // ".example.com"
+      if (user.host.endsWith(suffix) && user.host.length > suffix.length) {
+        best = Math.max(best, 2) as 2;
+      }
+    } else if (hostname === '*') {
+      // Bare '*' has the same specificity as an omitted hostname.
+      best = Math.max(best, 1) as 1;
+    }
+  }
+  return best === 0 ? { matched: false, specificity: 1 } : { matched: true, specificity: best };
+}
+
+function pathMatch(requestPath: string, path: HTTPRouteMatchCriteria['path']): boolean {
+  if (!path) return true;
+  if (path.type === 'Exact') return requestPath === path.value;
+  if (path.type === 'RegularExpression') {
+    try {
+      return new RegExp(path.value).test(requestPath);
+    } catch {
+      return false;
+    }
+  }
+  // PathPrefix is element-wise in Gateway API: "/" matches everything, "/foo" matches
+  // "/foo" and "/foo/bar" but not "/foobar".
+  if (path.value === '/' || path.value === '') return requestPath.startsWith('/');
+  const normalized = path.value.endsWith('/') ? path.value.slice(0, -1) : path.value;
+  return requestPath === normalized || requestPath.startsWith(`${normalized}/`);
+}
+
+function matchCriteriaSatisfied(request: HTTPRouteRequest, match: HTTPRouteMatchCriteria): boolean {
+  if (!pathMatch(request.path, match.path)) return false;
+  for (const header of match.headers ?? []) {
+    const actual = request.headers?.[header.name] ?? request.headers?.[header.name.toLowerCase()];
+    if (actual !== header.value) return false;
+  }
+  for (const query of match.queryParams ?? []) {
+    if (request.queryParams?.[query.name] !== query.value) return false;
+  }
+  return true;
+}
+
+/**
+ * Models HTTPRoute match collection and Gateway API precedence tuple ordering:
+ * (hostname specificity, path type, path length, header count, query count,
+ *  create timestamp, namespace/name).
+ */
+export function evaluateGatewayRouteMatch(
+  request: HTTPRouteRequest,
+  routes: HTTPRouteResource[],
+):
+  | {
+      status: 200;
+      winner: { routeNamespace: string; routeName: string; ruleIndex: number };
+      backendRefs: HTTPRouteBackendRef[];
+    }
+  | { status: 404; reason: 'Not Found' } {
+  interface Candidate {
+    route: HTTPRouteResource;
+    rule: HTTPRouteRule;
+    ruleIndex: number;
+    hostnameSpecificity: number;
+    pathTypeScore: number;
+    pathLength: number;
+    headerCount: number;
+    queryCount: number;
+    createdAt: number;
+    resourceKey: string;
+  }
+  const candidates: Candidate[] = [];
+
+  for (const route of routes) {
+    const host = hostnameMatch(request, route.spec.hostnames);
+    if (!host.matched) continue;
+    route.spec.rules.forEach((rule, ruleIndex) => {
+      for (const match of rule.matches ?? [{ path: { type: 'PathPrefix', value: '/' } }]) {
+        if (!matchCriteriaSatisfied(request, match)) continue;
+        const pathType = match.path?.type ?? 'PathPrefix';
+        candidates.push({
+          route,
+          rule,
+          ruleIndex,
+          hostnameSpecificity: host.specificity,
+          pathTypeScore: pathType === 'Exact' ? 3 : pathType === 'PathPrefix' ? 2 : 1,
+          pathLength: match.path?.value.length ?? 0,
+          headerCount: match.headers?.length ?? 0,
+          queryCount: match.queryParams?.length ?? 0,
+          createdAt: Date.parse(route.metadata.creationTimestamp),
+          resourceKey: `${route.metadata.namespace}/${route.metadata.name}`,
+        });
+      }
+    });
+  }
+
+  if (candidates.length === 0) {
+    return { status: 404, reason: 'Not Found' };
+  }
+
+  candidates.sort((a, b) => {
+    if (a.hostnameSpecificity !== b.hostnameSpecificity) {
+      return b.hostnameSpecificity - a.hostnameSpecificity;
+    }
+    if (a.pathTypeScore !== b.pathTypeScore) return b.pathTypeScore - a.pathTypeScore;
+    if (a.pathLength !== b.pathLength) return b.pathLength - a.pathLength;
+    if (a.headerCount !== b.headerCount) return b.headerCount - a.headerCount;
+    if (a.queryCount !== b.queryCount) return b.queryCount - a.queryCount;
+    if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+    return a.resourceKey.localeCompare(b.resourceKey);
+  });
+
+  const winner = candidates[0]!;
+  return {
+    status: 200,
+    winner: {
+      routeNamespace: winner.route.metadata.namespace,
+      routeName: winner.route.metadata.name,
+      ruleIndex: winner.ruleIndex,
+    },
+    backendRefs: winner.rule.backendRefs ?? [],
+  };
 }
 
 export function evaluateCrossNamespaceRouting(
@@ -1274,6 +1801,374 @@ export function evaluatePodSecurity(
   return { allowed: violations.length === 0, violations };
 }
 
+export interface ValidatingAdmissionPolicy {
+  spec: {
+    failurePolicy?: 'Fail' | 'Ignore';
+    matchConstraints?: {
+      resourceRules?: Array<{
+        apiGroups?: string[];
+        apiVersions?: string[];
+        operations?: string[];
+        resources?: string[];
+      }>;
+    };
+    validations: Array<{ expression: string; message?: string }>;
+  };
+}
+
+export interface AdmissionRequest {
+  operation: 'CREATE' | 'UPDATE' | 'DELETE' | 'CONNECT';
+  resource: { group: string; version: string; resource: string };
+  namespace?: string;
+  name?: string;
+  object?: Record<string, unknown>;
+  oldObject?: Record<string, unknown>;
+  userInfo?: { username?: string; groups?: string[] };
+  params?: Record<string, unknown>;
+}
+
+type CelEnv = Record<string, unknown>;
+type CelExprFn = (env: CelEnv) => unknown;
+
+type CelToken =
+  | { type: 'number'; value: number; pos: number }
+  | { type: 'string'; value: string; pos: number }
+  | { type: 'identifier'; value: string; pos: number }
+  | { type: 'operator'; value: string; pos: number }
+  | { type: 'eof'; pos: number };
+
+function tokenizeCel(expression: string): CelToken[] {
+  const tokens: CelToken[] = [];
+  let i = 0;
+  const twoCharOps = ['||', '&&', '>=', '<=', '==', '!='];
+  while (i < expression.length) {
+    const ch = expression[i]!;
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      let start = i++;
+      let value = '';
+      while (i < expression.length && expression[i] !== quote) {
+        if (expression[i] === '\\' && i + 1 < expression.length) {
+          i++;
+          const escaped = expression[i]!;
+          value +=
+            escaped === 'n' ? '\n' : escaped === 't' ? '\t' : escaped === 'r' ? '\r' : escaped;
+          i++;
+        } else {
+          value += expression[i]!;
+          i++;
+        }
+      }
+      if (i >= expression.length) {
+        throw new Error(`Unterminated string literal at position ${start}`);
+      }
+      i++;
+      tokens.push({ type: 'string', value, pos: start });
+      continue;
+    }
+    if (/[0-9]/.test(ch)) {
+      const start = i;
+      while (i < expression.length && /[0-9]/.test(expression[i]!)) i++;
+      if (expression[i] === '.') {
+        i++;
+        while (i < expression.length && /[0-9]/.test(expression[i]!)) i++;
+      }
+      tokens.push({ type: 'number', value: Number(expression.slice(start, i)), pos: start });
+      continue;
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      const start = i;
+      while (i < expression.length && /[A-Za-z0-9_]/.test(expression[i]!)) i++;
+      tokens.push({ type: 'identifier', value: expression.slice(start, i), pos: start });
+      continue;
+    }
+    const two = expression.slice(i, i + 2);
+    if (twoCharOps.includes(two)) {
+      tokens.push({ type: 'operator', value: two, pos: i });
+      i += 2;
+      continue;
+    }
+    if ('()[].,!<>=+-*/'.includes(ch)) {
+      tokens.push({ type: 'operator', value: ch, pos: i });
+      i++;
+      continue;
+    }
+    throw new Error(`Unexpected character '${ch}' at position ${i}`);
+  }
+  tokens.push({ type: 'eof', pos: i });
+  return tokens;
+}
+
+class CelParser {
+  private tokens: CelToken[];
+  private index = 0;
+
+  constructor(expression: string) {
+    this.tokens = tokenizeCel(expression);
+  }
+
+  private peek(): CelToken {
+    return this.tokens[this.index]!;
+  }
+
+  private next(): CelToken {
+    return this.tokens[this.index++]!;
+  }
+
+  private matchOperator(value: string): boolean {
+    const token = this.peek();
+    if (token.type === 'operator' && token.value === value) {
+      this.index++;
+      return true;
+    }
+    return false;
+  }
+
+  private expectOperator(value: string): void {
+    if (!this.matchOperator(value)) {
+      throw new Error(`Expected '${value}' at position ${this.peek().pos}`);
+    }
+  }
+
+  private expectIdentifier(): string {
+    const token = this.next();
+    if (token.type !== 'identifier') {
+      throw new Error(`Expected identifier at position ${token.pos}`);
+    }
+    return token.value;
+  }
+
+  parse(): CelExprFn {
+    const expr = this.parseOr();
+    if (this.peek().type !== 'eof') {
+      throw new Error(`Unexpected token at position ${this.peek().pos}`);
+    }
+    return expr;
+  }
+
+  private parseOr(): CelExprFn {
+    let left = this.parseAnd();
+    while (this.matchOperator('||')) {
+      const right = this.parseAnd();
+      const prev = left;
+      left = (env) => Boolean(prev(env)) || Boolean(right(env));
+    }
+    return left;
+  }
+
+  private parseAnd(): CelExprFn {
+    let left = this.parseComparison();
+    while (this.matchOperator('&&')) {
+      const right = this.parseComparison();
+      const prev = left;
+      left = (env) => Boolean(prev(env)) && Boolean(right(env));
+    }
+    return left;
+  }
+
+  private parseComparison(): CelExprFn {
+    let left = this.parseUnary();
+    const token = this.peek();
+    if (token.type === 'operator' && ['==', '!=', '<', '<=', '>', '>='].includes(token.value)) {
+      const op = token.value;
+      this.next();
+      const right = this.parseUnary();
+      const prev = left;
+      left = (env) => {
+        const l = prev(env) as any;
+        const r = right(env) as any;
+        switch (op) {
+          case '==':
+            return l === r;
+          case '!=':
+            return l !== r;
+          case '<':
+            return l < r;
+          case '<=':
+            return l <= r;
+          case '>':
+            return l > r;
+          case '>=':
+            return l >= r;
+        }
+        return false;
+      };
+    }
+    return left;
+  }
+
+  private parseUnary(): CelExprFn {
+    if (this.matchOperator('!')) {
+      const operand = this.parseUnary();
+      return (env) => !operand(env);
+    }
+    return this.parsePostfix();
+  }
+
+  private parsePostfix(): CelExprFn {
+    let expr = this.parsePrimary();
+    while (this.matchOperator('.')) {
+      const name = this.expectIdentifier();
+      if (this.matchOperator('(')) {
+        if (name === 'all' || name === 'exists') {
+          const variable = this.expectIdentifier();
+          this.expectOperator(',');
+          const predicate = this.parseOr();
+          this.expectOperator(')');
+          const base = expr;
+          const isAll = name === 'all';
+          expr = (env) => {
+            const value = base(env);
+            if (!Array.isArray(value)) return false;
+            return isAll
+              ? value.every((item) => predicate({ ...env, [variable]: item }) === true)
+              : value.some((item) => predicate({ ...env, [variable]: item }) === true);
+          };
+        } else if (name === 'size' && this.matchOperator(')')) {
+          const base = expr;
+          expr = (env) => {
+            const value = base(env);
+            if (Array.isArray(value) || typeof value === 'string') return value.length;
+            if (value && typeof value === 'object') return Object.keys(value).length;
+            return 0;
+          };
+        } else {
+          throw new Error(`Unsupported CEL member function '${name}'`);
+        }
+      } else {
+        const base = expr;
+        expr = (env) => {
+          const value = base(env);
+          if (value === null || value === undefined || typeof value !== 'object') return undefined;
+          return (value as Record<string, unknown>)[name];
+        };
+      }
+    }
+    return expr;
+  }
+
+  private parsePrimary(): CelExprFn {
+    const token = this.next();
+    if (token.type === 'number') return () => token.value;
+    if (token.type === 'string') return () => token.value;
+    if (token.type === 'identifier') {
+      if (this.matchOperator('(')) {
+        if (token.value === 'has') {
+          const argument = this.parseOr();
+          this.expectOperator(')');
+          return (env) => argument(env) !== undefined;
+        }
+        if (token.value === 'size') {
+          const argument = this.parseOr();
+          this.expectOperator(')');
+          return (env) => {
+            const value = argument(env);
+            if (Array.isArray(value) || typeof value === 'string') return value.length;
+            if (value && typeof value === 'object') return Object.keys(value).length;
+            return 0;
+          };
+        }
+        throw new Error(`Unsupported CEL function '${token.value}'`);
+      }
+      if (token.value === 'true') return () => true;
+      if (token.value === 'false') return () => false;
+      if (token.value === 'null') return () => null;
+      const name = token.value;
+      return (env) => env[name];
+    }
+    if (token.type === 'operator' && token.value === '(') {
+      const expr = this.parseOr();
+      this.expectOperator(')');
+      return expr;
+    }
+    throw new Error(`Unexpected token at position ${token.pos}`);
+  }
+}
+
+export function evaluateCelExpression(
+  expression: string,
+  context: Record<string, unknown>,
+): unknown {
+  return new CelParser(expression).parse()(context);
+}
+
+function admissionRequestMatchesConstraints(
+  req: AdmissionRequest,
+  policy: ValidatingAdmissionPolicy,
+): boolean {
+  const rules = policy.spec.matchConstraints?.resourceRules;
+  if (!rules || rules.length === 0) return true;
+  return rules.some((rule) => {
+    const groupMatch =
+      !rule.apiGroups ||
+      rule.apiGroups.includes('*') ||
+      rule.apiGroups.includes(req.resource.group);
+    const versionMatch =
+      !rule.apiVersions ||
+      rule.apiVersions.includes('*') ||
+      rule.apiVersions.includes(req.resource.version);
+    const operationMatch =
+      !rule.operations ||
+      rule.operations.includes('*') ||
+      rule.operations.map((op) => op.toUpperCase()).includes(req.operation);
+    const resourceMatch =
+      !rule.resources ||
+      rule.resources.includes('*') ||
+      rule.resources.includes(req.resource.resource) ||
+      rule.resources.includes(`${req.resource.resource}/*`);
+    return groupMatch && versionMatch && operationMatch && resourceMatch;
+  });
+}
+
+/**
+ * Models in-tree ValidatingAdmissionPolicy evaluation: check matchConstraints, build the CEL
+ * context (object, oldObject, request, params), then evaluate validations in order and stop at
+ * the first expression whose result is not boolean true.
+ */
+export function evaluateAdmissionPolicy(
+  req: AdmissionRequest,
+  policy: ValidatingAdmissionPolicy,
+): { decision: 'Admit' | 'Deny'; message?: string; failedValidationIndex?: number } {
+  if (!admissionRequestMatchesConstraints(req, policy)) {
+    return { decision: 'Admit' };
+  }
+
+  const evalContext: CelEnv = {
+    object: req.object,
+    oldObject: req.oldObject,
+    request: req,
+    params: req.params,
+  };
+
+  for (let i = 0; i < policy.spec.validations.length; i++) {
+    const validation = policy.spec.validations[i]!;
+    let result: unknown;
+    try {
+      result = evaluateCelExpression(validation.expression, evalContext);
+    } catch (error) {
+      if (policy.spec.failurePolicy === 'Ignore') continue;
+      return {
+        decision: 'Deny',
+        message: `CEL evaluation error: ${error instanceof Error ? error.message : String(error)}`,
+        failedValidationIndex: i,
+      };
+    }
+    if (result !== true) {
+      return {
+        decision: 'Deny',
+        message: validation.message ?? `validation ${i} failed`,
+        failedValidationIndex: i,
+      };
+    }
+  }
+
+  return { decision: 'Admit' };
+}
+
 // ============================================================================
 // 12. Extending Kubernetes: CRDs, Controller Reconcile & Finalizers
 // ============================================================================
@@ -1388,6 +2283,14 @@ export function diagnosePod(pod: {
 // 14. Scale & API Priority and Fairness (APF)
 // ============================================================================
 
+function apfHash(input: string): number {
+  let hash = 0;
+  for (let i = 0; i < input.length; i += 1) {
+    hash = (hash * 31 + input.charCodeAt(i)) % 2147483647;
+  }
+  return hash;
+}
+
 export class ApfQueueSimulator {
   private queues: Array<{ requests: string[] }>;
   private totalQueues: number;
@@ -1407,8 +2310,7 @@ export class ApfQueueSimulator {
     let salt = 0;
 
     while (queueIndices.length < this.handSize) {
-      const hash = createHash('sha256').update(`${requesterKey}:${salt}`).digest('hex');
-      const idx = parseInt(hash.slice(0, 8), 16) % this.totalQueues;
+      const idx = apfHash(`${requesterKey}:${salt}`) % this.totalQueues;
       if (!queueIndices.includes(idx)) {
         queueIndices.push(idx);
       }
@@ -1434,4 +2336,98 @@ export class ApfQueueSimulator {
   getQueueDepth(index: number): number {
     return this.queues[index]?.requests.length ?? 0;
   }
+}
+
+export interface UpgradeClusterState {
+  apiserverMinor: number;
+  controlPlaneMembers: Array<{ name: string; healthy: boolean }>;
+  workers: Array<{ name: string; kubeletMinor: number }>;
+}
+
+export interface ClusterUpgradeEvaluation {
+  safe: boolean;
+  error?: string;
+  requiredQuorum: number;
+  toleratedFailures: number;
+}
+
+/**
+ * Evaluates whether a target Kubernetes minor upgrade preserves the
+ * no-minor-skip rule, etcd quorum during a single-node drain, and kubelet skew <= 3.
+ */
+export function evaluateClusterUpgradeSafety(
+  cluster: UpgradeClusterState,
+  targetMinor: number,
+): ClusterUpgradeEvaluation {
+  const totalMembers = cluster.controlPlaneMembers.length;
+  const requiredQuorum = Math.floor(totalMembers / 2) + 1;
+  const toleratedFailures = Math.floor((totalMembers - 1) / 2);
+  if (targetMinor > cluster.apiserverMinor + 1) {
+    return {
+      safe: false,
+      error: 'Violation: Minor version skipping is prohibited.',
+      requiredQuorum,
+      toleratedFailures,
+    };
+  }
+  const activeMembers = cluster.controlPlaneMembers.filter((member) => member.healthy).length;
+  if (activeMembers - 1 < requiredQuorum) {
+    return {
+      safe: false,
+      error: 'Unsafe: Upgrading a node would violate etcd quorum.',
+      requiredQuorum,
+      toleratedFailures,
+    };
+  }
+  for (const worker of cluster.workers) {
+    if (targetMinor - worker.kubeletMinor > 3) {
+      return {
+        safe: false,
+        error: 'Violation: Worker node exceeds 3-minor-version skew.',
+        requiredQuorum,
+        toleratedFailures,
+      };
+    }
+  }
+  return { safe: true, requiredQuorum, toleratedFailures };
+}
+
+export interface EtcdRestorePlanInput {
+  snapshotPath: string;
+  dataDir: string;
+  manifestsDir: string;
+  backupDir: string;
+  manifestPath: string;
+}
+
+export interface EtcdRestorePlan {
+  safe: boolean;
+  steps: string[];
+  restoreArgs: string[];
+  manifestHostPath: string;
+}
+
+/**
+ * Builds the quiesce-restore-repoint sequence for recovering a stacked etcd member.
+ */
+export function planEtcdSnapshotRestore(input: EtcdRestorePlanInput): EtcdRestorePlan {
+  const safe =
+    input.dataDir !== '/var/lib/etcd' &&
+    input.dataDir.startsWith('/var/lib/') &&
+    input.manifestsDir !== input.backupDir &&
+    input.manifestPath.startsWith(input.manifestsDir);
+  const steps = [
+    'move-control-plane-manifests-to-backup',
+    'wait-for-static-pods-stopped',
+    'restore-snapshot-into-new-data-dir',
+    'repoint-etcd-static-pod-hostPath',
+    'restore-control-plane-manifests',
+    'verify-cluster-and-etcd-health',
+  ];
+  return {
+    safe,
+    steps,
+    restoreArgs: ['snapshot', 'restore', input.snapshotPath, `--data-dir=${input.dataDir}`],
+    manifestHostPath: input.dataDir,
+  };
 }

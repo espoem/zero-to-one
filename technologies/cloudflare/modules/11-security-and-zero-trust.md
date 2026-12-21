@@ -259,6 +259,42 @@ export default {
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Access token from a sibling application passes signature checks**
+
+- **Naive assumption / failure mode:** validating only the JWT signature and the corporate email domain is sufficient because every application shares the same Access team domain.
+- **Mechanism and observable signal:** a user obtains a valid JWT for a less-sensitive Access application and replays it against the sensitive API; signature and issuer checks pass because the worker never pins the application audience tag, so authorization logs show access from a token issued for a different app.
+- **Production practice and trade-off:** verify signature, issuer, expiration, and the exact application audience (`ACCESS_POLICY_AUD`) per Worker; the trade-off is per-application configuration and rotation discipline in exchange for preventing cross-application token reuse.
+
+**Case 2: IP rate limiting throttles an entire office behind CGNAT**
+
+- **Naive assumption / failure mode:** an IP-keyed edge rate limit counts abusive clients without affecting legitimate users.
+- **Mechanism and observable signal:** hundreds of employees share one carrier-grade NAT address, so a modest per-IP threshold turns normal login or API traffic into a burst of 429 responses for the whole office while other regions look healthy; the signal is a sharp 429 spike concentrated on one client IP.
+- **Production practice and trade-off:** combine IP limits with user, session, or API-key dimensions and tune thresholds for shared egress, or challenge rather than hard-block at the edge; the trade-off is more complex rule logic and key storage versus fairness for NAT users.
+
+**Case 3: Turnstile verification failure fails open during an outage**
+
+- **Naive assumption / failure mode:** wrapping `siteverify` in `try/catch` and proceeding on network errors only affects availability during a Cloudflare outage.
+- **Mechanism and observable signal:** a timeout or non-JSON error from the verification endpoint is caught and treated as verification success, allowing automated clients to submit forms without a valid token; metrics show a spike in form submissions without matching Turnstile successes.
+- **Production practice and trade-off:** fail closed on verification errors or fall back to a lower-risk challenge with alerting, and time out the verification call explicitly; the trade-off is rejecting some legitimate users during a dependency outage versus leaving the form unprotected.
+
+## Expert and Niche Boundary Cases
+
+- **Access JWT verification depends on key rotation and claim checks — Trigger:** an application accepts `Cf-Access-Jwt-Assertion` from a browser session while the team's signing keys rotate or a request arrives without the header. **Observable signal:** missing assertions receive 401 while stale keys cause verification failures during rotation until the JWKS cache refreshes. **Blast radius:** a worker that skips verification or caches keys indefinitely either admits forged requests or rejects legitimate users after key rotation. **Decision/containment rule:** validate signature against the issuer JWKS with bounded cache lifetime and enforce issuer, audience, and expiration on every request. Proof: non-executable — the hermetic suite has no JWT fixture, signing keys, or JWKS endpoint; see [§2 Cloudflare Access: Identity-Aware Proxy (IAP)](#2-cloudflare-access-identity-aware-proxy-iap).
+- **mTLS terminates at the Anycast edge before Worker code runs — Trigger:** a B2B client presents an invalid, expired, or missing certificate to an API Shield mTLS endpoint. **Observable signal:** the TLS handshake aborts at the edge before the Worker is invoked or `request.cf.tlsClientAuth` metadata is populated with a verified subject. **Blast radius:** an origin reachable outside the edge could accept clients that never passed the mTLS handshake. **Decision/containment rule:** keep the origin behind the edge or tunnel and inspect `certVerified` in the Worker as defense in depth. Proof: non-executable — the suites do not perform TLS handshakes or expose `request.cf.tlsClientAuth`; see [§4 Mutual TLS (mTLS) and API Shield](#4-mutual-tls-mtls-and-api-shield).
+- **Tunnel connectivity is outbound-only and fails closed by design — Trigger:** an internal application has no public inbound firewall port and relies on `cloudflared` for ingress. **Observable signal:** public clients reach the edge hostname while direct connections to the private origin address fail; if the tunnel daemon loses its outbound connection, requests return 5xx at the edge rather than falling back to direct origin exposure. **Blast radius:** tunnel daemon resource exhaustion (for example file descriptors) breaks all routes mapped to that daemon. **Decision/containment rule:** run redundant tunnel connections or replicas per host and monitor daemon resource limits rather than opening inbound ports. Proof: non-executable — the hermetic suite models no network tunnel, QUIC connection, or firewall state; see [§3 Cloudflare Tunnel (`cloudflared`): Outbound-Only Micro-Tunnels](#3-cloudflare-tunnel-cloudflared-outbound-only-micro-tunnels).
+
+## Continuity
+
+- **Previous module:** [Module 10: Service Bindings and Composition](10-service-bindings-and-composition.md) builds private service-to-service capability boundaries; Zero Trust secures human, machine, and public ingress boundaries.
+- **Next module:** [Module 12: Observability, Limits, and Cost](12-observability-limits-and-cost.md) covers telemetry, platform quotas, pricing, and migration operations needed to run these controls in production.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Module 11 is route stop 11 of 12.
+- **Cross-track ownership:** [security-identity · Module 07 §3: ID Token Validation Invariants (OIDC Core §3.1.3.7)](../../../architecture/security-identity/modules/07-oidc-and-federation.md#3-id-token-validation-invariants-oidc-core-3137) owns OIDC/JWT validation invariants and JWKS theory; this track adds Cloudflare Access header handling and audience configuration.
+- **Cross-track ownership:** [security-identity · Module 04 §5: Mutual TLS (mTLS) & Workload Identity (SPIFFE/SPIRE)](../../../architecture/security-identity/modules/04-pki-x509-and-mtls.md#5-mutual-tls-mtls--workload-identity-spiffespire) owns PKI, X.509 validation, and mTLS identity; this track adds API Shield client certificate metadata in `request.cf.tlsClientAuth`.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Why is checking plaintext Access headers (such as `Cf-Access-Authenticated-User-Email`) insufficient for security, and how does `Cf-Access-Jwt-Assertion` resolve this?</summary>

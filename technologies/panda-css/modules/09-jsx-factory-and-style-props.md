@@ -135,6 +135,63 @@ The extraction-visible rule is about **names at the call site**: `<Carousel elem
 
 ---
 
+## 9.6 Reference procedure: JSX style-prop partition
+
+<!-- algorithm: SPLIT_CSS_PROPS lib=../examples/lib/09-jsx-props.ts#splitCssProps -->
+
+```text
+SPLIT_CSS_PROPS(props, mode, variantKeys)
+1  styleProps ← {}; variantProps ← {}; rest ← {}; cssProp ← undefined
+2  for each (key, value) in props do
+3    // invariant: each processed key is placed in exactly one of styleProps, variantProps, cssProp or rest
+4    if key = "css" then cssProp ← value
+5    else if key ends with "Css" then cssProp ← merge(cssProp, value)
+6    else if key ∈ variantKeys then variantProps[key] ← value
+7    else if mode = "all" and key ∈ CSS_PROPERTIES then styleProps[key] ← value
+8    else rest[key] ← value
+9  return { styleProps, cssProp, variantProps, rest }
+```
+
+**Complexity:** O(number of props) time with set lookups; O(number of props) output space.
+
+**Optimizations:** One pass partitions props using O(1) set membership for variant keys and utility names, and merges the `css` and `*Css` objects into a single override object before the factory calls `css()` once; the trade-off is one partition object and one merged override object per render, which can be cached by a component if profiling shows allocation pressure.
+
+Implementation: [`examples/lib/09-jsx-props.ts`](../examples/lib/09-jsx-props.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Composing two recipes of different kinds with `styled()`**
+
+- **Naive assumption / failure mode:** A developer wraps an existing `cva` button with `styled(Button, configRecipe)` and expects both recipe layers to compose like two atomic recipe objects.
+- **Mechanism and observable signal:** The styled factory composes two recipes of the same kind (two `cva` or two config recipes); mixing kinds either fails typechecking or leaves the second recipe's variant lookup mismatched, so variant props do not map cleanly and classes diverge from the declared union. The signal is missing variant styles or a type error at the factory call.
+- **Production practice and trade-off:** Keep composed recipes in the same implementation family and merge defaults deliberately, or switch both to config recipes before composing; consistency costs a migration step but makes variant precedence and extraction predictable.
+
+**Case 2: `forwardProps` removes a key from recipe variant resolution**
+
+- **Naive assumption / failure mode:** A headless component needs `orientation` mirrored to `aria-orientation`, so the team adds `orientation` to `forwardProps` while also declaring an `orientation` variant in the recipe.
+- **Mechanism and observable signal:** Forwarding allowlist keys are no longer fed into the recipe resolver, so the forwarded prop reaches the wrapped component but the recipe variant class for `orientation` disappears; computed styles stay at the default orientation even though the attribute changes.
+- **Production practice and trade-off:** Avoid reusing one prop name for both a DOM mirror and a recipe variant; split or rename the variant, or use `splitProps` before passing values, accepting a small API indirection instead of silently dropped styles.
+
+**Case 3: `jsxMatchTag` rule ordering changes which components are scanned**
+
+- **Naive assumption / failure mode:** A team adds an ignore rule for a third-party table library before a broad tag-matching rule, assuming ignore rules always take precedence.
+- **Mechanism and observable signal:** Declarative `jsxMatchTag` rules are evaluated in order and the last matching rule wins; the later broad rule re-enables scanning of the ignored library, so non-style props on its components are read as style props or typechecked against utility names, producing spurious atoms or type errors.
+- **Production practice and trade-off:** Put the most specific overrides last and test that ignored libraries emit no atoms; ordering rules explicitly is clear but requires a small lint/test fixture when dependencies change.
+
+## Expert and Niche Boundary Cases
+
+- **`jsxStyleProps: 'minimal'` lowers TypeScript type work — Trigger:** A project with identical component source switches from `jsxStyleProps: 'all'` to `'minimal'`. **Observable signal:** Extended diagnostics report fewer types and more than 20 % fewer type instantiations for the minimal project, while `css` and recipe props keep working. **Blast radius:** Components that relied on generic style props such as `bg` directly on JSX elements lose both typing and extraction after switching. **Decision/containment rule:** Adopt `minimal` with explicit `css`/`*Css` override props and migrate direct style-prop call sites before flipping the flag. Proof: [`../examples/tests/type-cost.test.ts`](../examples/tests/type-cost.test.ts) › `"jsxStyleProps: 'minimal' type-checks with fewer types and instantiations than 'all'"` — asserts minimal uses fewer types and below 80 % of the `all` instantiation count.
+- **Caller `css` prop merges over a recipe while keeping recipe variant classes — Trigger:** A recipe-backed component receives a shared variant from a `PropsProvider` and one instance passes its own variant plus a `css` prop. **Observable signal:** The first component keeps the provider's variant class, while the second swaps to its own variant class and appends the `css` utility class instead of discarding the recipe surface. **Blast radius:** Concatenating class strings instead of merging style objects would make one atom win by stylesheet order and silently drop the other. **Decision/containment rule:** Expose `css`/`*Css` style-object overrides and merge them last in the factory or component wrapper. Proof: [`../examples/tests/recipe-context.test.ts`](../examples/tests/recipe-context.test.ts) › `"PropsProvider shares variant props; incoming props and css win"` — asserts the first button renders `button--size_lg` and the second renders `button--size_sm` plus `c_red.500`.
+- **Style-prop partition respects mode and merges `css`/`*Css` — Trigger:** Props contain direct style props, `css`, `rootCss`, a variant key and a DOM id under both `all` and `minimal` modes. **Observable signal:** In `all` mode style props land in `styleProps`; in `minimal` mode they fall through to `rest`, while the merged `cssProp` and the variant partition stay identical. **Blast radius:** A wrapper that forwards unmatched style props to the DOM can leak invalid attributes or lose styling under the wrong mode. **Decision/containment rule:** Partition props with the generated helper semantics and keep the override surface to `css`/`*Css` for minimal designs. Proof: [`../examples/tests/procedures.test.ts`](../examples/tests/procedures.test.ts) › `"splitCssProps partitions style props, css and variants by jsxStyleProps mode"` — asserts `all` extracts `bg`/`px`, `minimal` moves them to `rest`, and both merge `css` with `rootCss` while keeping `size` in `variantProps`.
+
+## Continuity
+
+- **Previous module:** [Module 08: Slot Recipes and Recipe Contexts](08-slot-recipes-and-recipe-contexts.md)
+- **Next module:** [Module 10: Compiler Internals and Static-Analysis Debugging](10-compiler-internals-and-debugging.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 9 of 12 (JSX factory and style props).
+- **Cross-track ownership:** [typescript · Module 12 §1: How TypeScript checks a JSX expression](../../../languages/typescript/modules/12-typing-ui-frameworks.md#1-how-typescript-checks-a-jsx-expression) owns JSX typing and polymorphic component types; this track adds generated `styled-system/jsx` types and `jsxStyleProps` type cost.
+- **Cross-track ownership:** [solidjs · Module 03 §2: Props: values at the call site, property reads in the child](../../../technologies/solidjs/modules/03-components-props-and-dom.md#2-props-values-at-the-call-site-property-reads-in-the-child) owns Solid props, getters and reactivity; this track adds the generated Solid factory's `splitProps`/`createMemo` idiom.
+
 ## Interview Drill
 
 <details><summary>1. Are style props a runtime feature? What actually happens with `<Box bg="red.500" />`?</summary>

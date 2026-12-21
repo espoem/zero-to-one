@@ -169,6 +169,39 @@ The **CSS Functions and Mixins Module Level 1** standardizes custom author-defin
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A derived custom property poisons every downstream consumer when its source is missing**
+
+- **Naive assumption / failure mode:** `--surface: var(--brand, transparent)` is assumed to guarantee a usable value for elements that later read `var(--surface)`.
+- **Mechanism and observable signal:** If the fallback is invalid for the consuming property or the derived property itself resolves to a guaranteed-invalid token, every declaration substituting it becomes invalid at computed-value time and resolves to unset, producing unexpected inherited or initial colors across the component tree.
+- **Production practice and trade-off:** Put fallbacks at the consumption point or register the variable with `@property` and a valid `initial-value`, and avoid chaining untrusted values without validation; explicit registration adds setup rules but turns silent poisoning into deterministic fallback.
+
+**Case 2: An invalid registered property assignment snaps to initial-value instead of a previous declaration**
+
+- **Naive assumption / failure mode:** Assigning a runtime token such as `--brand: 42px` is assumed to fall back to the earlier `--brand` declaration or to the inherited parent value.
+- **Mechanism and observable signal:** Registered syntax validation rejects the invalid assignment at parse time, so the property uses its registered `initial-value`; the element visibly flashes to the initial color or length instead of preserving the component theme.
+- **Production practice and trade-off:** Validate theme inputs before writing custom properties and choose an initial value that matches the neutral state rather than an accent; validation code adds a boundary layer but avoids surprising resets.
+
+**Case 3: Animating a registered angle to 360deg restarts with a visible seam**
+
+- **Naive assumption / failure mode:** A conic-gradient angle animated from `0deg` to `360deg` in a looping keyframe is assumed to wrap seamlessly because the endpoints look equivalent.
+- **Mechanism and observable signal:** The registered property interpolates smoothly to 360deg and then jumps back to the initial 0deg at iteration restart; any gradient that is not identical at both endpoints shows a one-frame color snap at each loop boundary.
+- **Production practice and trade-off:** Match the gradient stop colors at both endpoints or alternate the animation direction; matching endpoints constrains palette design, while alternating direction changes the perceived motion.
+
+## Expert and Niche Boundary Cases
+
+- **Invalid syntax assigned to a registered property falls back to initial-value — Trigger:** Registering `--typed-color` as `<color>` with a green initial value and then assigning `--typed-color: 42px` to an element. **Observable signal:** The computed text color is the registered green `rgb(0, 128, 0)`, not the invalid assignment and not an IACVT unset. **Blast radius:** Theme values arriving from user content or unvalidated CMS data snap to initial tokens instead of failing loudly. **Decision/containment rule:** Validate or sanitize registered custom properties at the boundary and pick neutral initial values; keep fallbacks at the consumer only for unregistered properties. Proof: [`../examples/09-registered-properties.test.ts`](../examples/09-registered-properties.test.ts) › `"demonstrates @property type enforcement and initial-value fallback under invalid syntax"` — asserts the target color equals `rgb(0, 128, 0)` from the registered initial value.
+- **Registered length custom properties compute relative units to pixels — Trigger:** A `--box-width` registered as `<length>` with a `15rem` assignment used as `width` in a 16px root context. **Observable signal:** The computed width is 240px, proving the registered property participates in normal computed-value resolution. **Blast radius:** Treating registered lengths as raw strings breaks transitions and `calc()` composition that depend on resolved typed values. **Decision/containment rule:** Register custom properties that carry dimensions or angles and let the engine compute them; keep purely tokenized strings unregistered only when they are not animated or arithmetically combined. Proof: [`../examples/09-registered-properties.test.ts`](../examples/09-registered-properties.test.ts) › `"proves that registered length property resolves to computed pixel units"` — asserts the box width is 240px from `15rem`.
+- **Registration scope is document-global and behaves differently across @property rules versus registerProperty() — Trigger:** Two libraries register the same `@property --accent` name with different syntax or initial values, or one calls `CSS.registerProperty()` for an already registered name. **Observable signal:** Stylesheet `@property` conflicts resolve by document order while the JavaScript registration call throws `InvalidModificationError`, leaving one component styled with unexpected syntax. **Blast radius:** Third-party component bundles collide inside the flat document namespace and fail at runtime or silently change token behavior. **Decision/containment rule:** Namespace registered property names per design system and register each property once at the application entry point. Proof: non-executable — the suite tests only single-property registration and does not load duplicate registrations; see [§2](#critical-property-gotchas).
+
+## Continuity
+
+- **Previous module:** [Module 08: Containment & Container Queries](08-containment-and-container-queries.md) used untyped custom properties for style queries; this module adds validation, typing, and animation.
+- **Next module:** [Module 10: Color, Theming & Typography](10-color-theming-and-typography.md) builds wide-gamut color systems and theming on these dynamic custom properties.
+- **Study path:** Stop 09 of 15 in the ordered route in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route); mastery ladder row in [Mastery Ladder](../STUDY-PATH.md#mastery-ladder).
+- **Cross-track ownership:** [panda-css · Module 05 §5.4: Registered variables](../../../technologies/panda-css/modules/05-design-tokens.md#54-registered-variables-property-and-propertyfallback) adds framework `@property` and `propertyFallback` conventions; this track owns custom-property substitution, IACVT semantics, and typed registration mechanics.
+
 ## Interview Drill
 
 <details><summary>1. What is the "Invalid at Computed-Value Time" (IACVT) rule, and why does `color: var(--missing, bad-value)` cause an element to inherit its parent's color instead of using a previous CSS rule?</summary>
@@ -183,7 +216,7 @@ Without `@property`, the browser treats custom properties as raw, untyped string
 
 <details><summary>3. What happens if two different third-party component libraries declare an `@property` rule for the same variable name `--accent` with conflicting syntax?</summary>
 
-Registered custom properties share a single global registration namespace in the document. The specification dictates a "first registration wins" rule: the first `@property --accent` definition parsed by the browser becomes active, and all subsequent `@property --accent` declarations are discarded and ignored. This can cause the second component library to malfunction if it expected a different syntax or initial value.
+Registered custom properties share a single global registration namespace in the document. For declarative `@property` rules, conflicts resolve by document order: the last valid `@property --accent` rule in the stylesheet wins and earlier rules are overridden. By contrast, the imperative `CSS.registerProperty()` API throws an `InvalidModificationError` on a duplicate name. This can cause the second component library to malfunction if it expected a different syntax or initial value.
 </details>
 
 <details><summary>4. If an `@property` definition sets `inherits: false`, how does that affect child elements accessing that custom property?</summary>

@@ -11,7 +11,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep, setImmediate as tick } from 'node:timers/promises';
-import { countNodesByName } from './11-heap-snapshot.ts';
+import { countNodesByName } from './lib/11-heap-snapshot.ts';
 import { runNode } from './helpers/run-node.ts';
 
 const busy = (ms: number) => {

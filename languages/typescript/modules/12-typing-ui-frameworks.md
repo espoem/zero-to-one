@@ -324,7 +324,7 @@ Augment `React.JSX`, not the global `JSX` namespace: `@types/react` 19 removed t
 
 ## 4. Solid 2.0 (release candidate): primitives and components
 
-Solid 2.0 is at `2.0.0-rc.19` on npm (`next` tag; `latest` is still 1.9.17). Everything in this section is pinned to rc.19 and may change before 2.0.0. Runtime semantics are in the solidjs track.
+Solid 2.0 has since reached GA at `2.0.3`, which is taught and pinned in Module 14. This section is a historical release-candidate migration fixture pinned to `2.0.0-rc.19`; its type assertions were verified against that RC and may differ from the final 2.0.3 APIs. Runtime semantics are in the solidjs track.
 
 ### 4.1 Accessors and setters
 
@@ -428,6 +428,41 @@ Pitfall of mixing: libraries built against 1.x types import `JSX` from `solid-js
 8. **Assuming server-function argument types are enforced at runtime.** They are erased; validate with a schema.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: React 19 requires an argument for `useRef`**
+
+- **Naive assumption / failure mode:** Code upgraded to React 19 types keeps `useRef<number>()` from the React 18 era, assuming the no-argument overload still creates a mutable ref.
+- **Mechanism and observable signal:** React 19's `useRef` overloads require an initial value, so the no-argument call becomes a compile error while a call with `null` returns `RefObject<T | null>`; builds fail at every legacy call site during the upgrade.
+- **Production practice and trade-off:** Pass `null` or `undefined` explicitly and use `RefObject<T | null>` where absence is real; the explicit initial value documents runtime behavior but forces null checks until the ref is assigned.
+
+**Case 2: A default-less Solid 2.0 context throws when the provider is missing**
+
+- **Naive assumption / failure mode:** A component reads `useContext(createContext<Theme>())` and trusts the `Theme` return type as proof that a provider exists somewhere above it.
+- **Mechanism and observable signal:** `createContext<T>()` without a default yields `T` statically but throws `ContextNotFoundError` at runtime when rendered outside a provider, observable as a render crash only in isolated stories or tests.
+- **Production practice and trade-off:** Create genuinely optional context as `createContext<T | null>(null)` and narrow, or wrap the hook to throw a descriptive error and cover consumers with a provider; the explicit null branch costs a check but makes provider requirements testable.
+
+**Case 3: React 19 `useReducer` infers actions and rejects old explicit type arguments**
+
+- **Naive assumption / failure mode:** A reducer migrated to React 19 types retains the React 18 form `useReducer<Reducer<State, Action>>(reducer, initial)`, assuming explicit generic arguments are still accepted.
+- **Mechanism and observable signal:** React 19 infers the action type from the reducer's second parameter (`useReducer<S, A extends AnyActionArg>`), and the old single-type-argument form no longer matches; the call fails to type-check and dispatch argument checking breaks.
+- **Production practice and trade-off:** Let inference derive the action type from a typed reducer, or annotate the reducer function directly; removing explicit generics simplifies the call site but requires the reducer signature itself to be explicit and exhaustive.
+
+## Expert and Niche Boundary Cases
+
+- **Solid 1.x `jsxImportSource` cannot resolve a 2.0 JSX runtime — Trigger:** Type-checking a Solid project whose `jsxImportSource` still points at `solid-js` while the installed packages are Solid 2.0 RC. **Observable signal:** `tsc` fails with **TS2875** ("requires the module path 'solid-js/jsx-runtime' to exist") and every JSX tag errors afterward. **Blast radius:** Mass compile failures on every component file and inconsistent JSX namespaces if only some packages upgrade. **Decision/containment rule:** Set `jsxImportSource` to `@solidjs/web` and align every UI dependency to 2.0, keeping a single JSX namespace across the workspace. Proof: [`../examples/12-typing-ui-frameworks/ui-typing.test.ts`](../examples/12-typing-ui-frameworks/ui-typing.test.ts) › `"Solid 1.x jsxImportSource 'solid-js' no longer resolves a JSX runtime in 2.0 RC"` — compiles the old-jsx-source fixture and asserts it fails with `TS2875`.
+- **React 19 ref callbacks must return `void` or a cleanup function — Trigger:** Writing `ref={(el) => (node = el)}` on a React 19 element. **Observable signal:** The assignment expression returns `HTMLDivElement | null`, rejected by the `@ts-expect-error` in the React typing fixture, whereas a block body with no return compiles. **Blast radius:** Concise ref callbacks inherited from React 18 stop compiling and must be rewritten during the upgrade. **Decision/containment rule:** Use a block body for side-effect refs and return an explicit cleanup function when detach work is required. Proof: [`../examples/12-typing-ui-frameworks/ui-typing.test.ts`](../examples/12-typing-ui-frameworks/ui-typing.test.ts) › `"React 19 typing tests compile (including every @ts-expect-error negative)"` — runs `tsc` over the React fixture and asserts exit 0 with the implicit-return assignment marked as an expected error.
+- **Solid 2.0 keying modes change callback parameter shapes — Trigger:** Rendering `<For each={todos} keyed={false}>` alongside `<Show when={current()}>` and reading the callback parameters. **Observable signal:** Default `<For>` passes `Todo` and `Accessor<number>`; `keyed={false}` swaps them to `Accessor<Todo>` and `number`; unkeyed `<Show>` passes `Accessor<Todo>` while `keyed` passes `Todo`, all asserted by `expectTypeOf` in the Solid fixture. **Blast radius:** Migrating `<Index>` or `keyed` usage without updating callback shapes leads to calling an accessor as a value or reading stale values. **Decision/containment rule:** Choose the keying mode from whether item identity or index identity drives updates, and call accessors explicitly in unkeyed callbacks. Proof: [`../examples/12-typing-ui-frameworks/ui-typing.test.ts`](../examples/12-typing-ui-frameworks/ui-typing.test.ts) › `"Solid 2.0 RC typing tests compile (including every @ts-expect-error negative)"` — compiles the Solid fixture with those `expectTypeOf` assertions and negative directives, asserting exit 0.
+
+## Continuity
+
+- **Previous module:** [Module 11: Runtime Boundaries — Validation, Zod 4 & Standard Schema](11-runtime-boundaries-validation.md) covered validating external data; this module types how validated values flow through JSX props, hooks, and components.
+- **Next module:** [Module 13: Library Authoring, Type Performance, Type Tests & Migration](13-library-authoring-performance-and-type-tests.md) turns the public component and API types into shippable declarations and type-test suites.
+- **Study path:** Stop 12 of the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [react · Module 01 §2: JSX is syntax for element construction](../../../technologies/react/modules/01-elements-jsx-and-render-model.md#2-jsx-is-syntax-for-element-construction) owns JSX runtime element construction; this track adds `JSX` namespace resolution, props checking, and component signatures.
+- **Cross-track ownership:** [react · Module 03 §5: Closures and stale values](../../../technologies/react/modules/03-state-hooks-and-closures.md#5-closures-and-stale-values) owns hook state and stale closure runtime behavior; this track adds hook, reducer, and action typing.
+- **Cross-track ownership:** [solidjs · Module 03 §1: From JSX to DOM: what the compiler emits](../../../technologies/solidjs/modules/03-components-props-and-dom.md#1-from-jsx-to-dom-what-the-compiler-emits) owns the Solid JSX compiler output; this track adds `@solidjs/web` JSX typings and component prop types.
 
 ## Interview Drill
 

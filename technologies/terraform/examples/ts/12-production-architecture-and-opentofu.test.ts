@@ -1,37 +1,44 @@
 // Module 12: Production State Architecture, Blast Radius, BSL Licensing, OpenTofu 1.13 Parity, and Version History
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { encryptOpenTofuState, decryptOpenTofuState, type StateV4 } from './lib/terraform-model.ts';
+import { type StateV4, computeBlastRadius, evaluatePreventDestroy } from './lib/terraform-model.ts';
+import {
+  encryptOpenTofuState,
+  decryptOpenTofuState,
+  readStateWithTerraformBinary,
+} from './lib/terraform-crypto.ts';
 
 test('blast radius comparison: monolithic state vs segmented per-environment state', () => {
-  interface StatePartition {
-    name: string;
-    resourceCount: number;
-    failureBlastRadiusPercent: number;
-  }
-
-  // Monolithic state holds all 500 company resources in one state file
-  const monolithic: StatePartition = {
-    name: 'monolith-all-infra',
-    resourceCount: 500,
-    failureBlastRadiusPercent: 100, // A single lock contention, corrupt state, or bad plan blocks whole company!
-  };
-
-  // Segmented architecture: blast radius strictly partitioned
-  const segmented: StatePartition[] = [
-    { name: 'prod-network', resourceCount: 40, failureBlastRadiusPercent: 8 },
-    { name: 'prod-database', resourceCount: 30, failureBlastRadiusPercent: 6 },
-    { name: 'prod-k8s-apps', resourceCount: 150, failureBlastRadiusPercent: 30 },
-    { name: 'dev-network', resourceCount: 40, failureBlastRadiusPercent: 8 },
+  // Segment the same 500 resources across independently locked state files.
+  const partitions = [
+    { name: 'prod-network', resourceCount: 40 },
+    { name: 'prod-database', resourceCount: 30 },
+    { name: 'prod-k8s-apps', resourceCount: 150 },
+    { name: 'dev-network', resourceCount: 40 },
+    { name: 'dev-data', resourceCount: 80 },
+    { name: 'dev-k8s-apps', resourceCount: 120 },
+    { name: 'shared-observability', resourceCount: 40 },
   ];
 
-  assert.equal(monolithic.failureBlastRadiusPercent, 100);
-  for (const part of segmented) {
+  const report = computeBlastRadius(partitions);
+  assert.equal(report.totalResourceCount, 500);
+  assert.equal(report.monolithic.failureBlastRadiusPercent, 100);
+
+  for (const part of report.segmented) {
     assert.ok(
-      part.failureBlastRadiusPercent < monolithic.failureBlastRadiusPercent,
+      part.failureBlastRadiusPercent < report.monolithic.failureBlastRadiusPercent,
       'Segmented state blast radius must be strictly smaller than monolith',
     );
+    assert.ok(
+      Math.abs(part.failureBlastRadiusPercent - (part.resourceCount / 500) * 100) < 1e-9,
+      'Each segment percentage equals its share of total resources',
+    );
   }
+  const segmentedTotal = report.segmented.reduce(
+    (sum, part) => sum + part.failureBlastRadiusPercent,
+    0,
+  );
+  assert.ok(Math.abs(segmentedTotal - 100) < 1e-9, 'Segmented blast radiuses partition 100%');
 });
 
 test('OpenTofu 1.13 native state encryption with AES-256-GCM and PBKDF2', () => {
@@ -90,20 +97,6 @@ test('OpenTofu 1.13 native state encryption with AES-256-GCM and PBKDF2', () => 
 test('OpenTofu dynamic prevent_destroy evaluation vs Terraform static constraint', () => {
   // In standard Terraform <= 1.16, lifecycle { prevent_destroy = ... } MUST be a literal boolean.
   // In OpenTofu, dynamic expressions are supported!
-
-  const evaluatePreventDestroy = (
-    tool: 'terraform_legacy' | 'opentofu',
-    expression: { isLiteral: boolean; evaluatesTo: (env: string) => boolean },
-    env: string,
-  ): boolean => {
-    if (tool === 'terraform_legacy' && !expression.isLiteral) {
-      throw new Error(
-        'Terraform syntax error: lifecycle.prevent_destroy must be a literal boolean true or false',
-      );
-    }
-    return expression.evaluatesTo(env);
-  };
-
   const dynamicExpr = {
     isLiteral: false,
     evaluatesTo: (env: string) => env === 'production',
@@ -127,21 +120,12 @@ test('production gotcha: state divergence when mixing Terraform >= 1.6 and OpenT
   // Scenario:
   // OpenTofu creates an encrypted state file.
   // Standard Terraform binary is invoked on the same backend state file.
-
-  const simulateTerraformRead = (rawContent: string) => {
-    const parsed = JSON.parse(rawContent) as Record<string, unknown>;
-    // Standard Terraform expects top-level `format_version` equal to "1.0"
-    if (parsed.format === 'opentofu.state.encrypted.v1') {
-      throw new Error(
-        'Terraform error: state file is encrypted with OpenTofu state encryption format and cannot be read by Terraform',
-      );
-    }
-    return parsed;
-  };
-
   const encryptedEnvelope = encryptOpenTofuState('{"format_version": "1.0"}', 'test-key');
   const envelopeJson = JSON.stringify(encryptedEnvelope);
 
   // Terraform rejects OpenTofu encrypted state!
-  assert.throws(() => simulateTerraformRead(envelopeJson), /state file is encrypted with OpenTofu/);
+  assert.throws(
+    () => readStateWithTerraformBinary(envelopeJson),
+    /state file is encrypted with OpenTofu/,
+  );
 });

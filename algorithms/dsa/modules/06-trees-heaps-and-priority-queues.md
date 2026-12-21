@@ -49,6 +49,36 @@ flowchart TD
 
 Every edge is traversed at most three times: once to find the predecessor and create the thread, once to traverse into the left subtree, and once to find the predecessor and delete the thread. Overall time is $\Theta(n)$ with $O(1)$ memory.
 
+<!-- algorithm: MORRIS_INORDER lib=../examples/lib/06-trees-and-heaps.ts#morrisInOrder -->
+
+```text
+MORRIS_INORDER(root)
+1  cur = root; result = []
+2  while cur != NIL
+3      // invariant: every node already strictly left of cur in in-order is visited; temporary threads only point to ancestors of cur
+4      if cur.left == NIL
+5          APPEND(result, cur.val)
+6          cur = cur.right
+7      else
+8          pred = cur.left
+9          while pred.right != NIL and pred.right != cur
+10             pred = pred.right
+11         if pred.right == NIL
+12             pred.right = cur
+13             cur = cur.left
+14         else
+15             pred.right = NIL
+16             APPEND(result, cur.val)
+17             cur = cur.right
+18 return result
+```
+
+**Complexity:** $\Theta(n)$ time and $O(1)$ auxiliary space (excluding output).
+
+**Optimizations:** Reusing empty `pred.right` pointers eliminates the $O(h)$ recursion/explicit stack; however, temporary pointer mutations make the tree unsafe for concurrent readers unless exclusive access is guaranteed, and throwing mid-traversal leaks cycles until manually unwound.
+
+**Implementation:** [`06-trees-and-heaps.ts`](../examples/lib/06-trees-and-heaps.ts) (`morrisInOrder`).
+
 ### Lowest Common Ancestor (LCA): Parent Climbing, Binary Lifting, and Euler-Tour RMQ
 
 The **lowest common ancestor** of nodes $u$ and $v$ in a rooted tree is the deepest node that is an ancestor of both. Three standard realizations trade preprocessing for query time:
@@ -57,26 +87,32 @@ The **lowest common ancestor** of nodes $u$ and $v$ in a rooted tree is the deep
 2. **Binary lifting:** preprocess `up[k][v]` = the $2^k$-th ancestor of $v$ in $O(n \log n)$ time/space. To query, lift $u$ and $v$ to equal depth, then for $k$ descending from $\lfloor\log_2 n\rfloor$ to $0$, move both up when `up[k][u] != up[k][v]`; their parent is the LCA. **Invariant:** after the lifting loop, the parents of $u$ and $v$ are the same node and neither $u$ nor $v$ is above the LCA; each bit of the depth difference is consumed once, giving $O(\log n)$ per query.
 3. **Euler tour + RMQ:** record the Euler walk of node visits with depth; the LCA is the minimum-depth node between the first occurrences of $u$ and $v$. Sparse-table RMQ answers in $O(1)$ after $O(n \log n)$ preprocessing (or $O(n)$ with ±1 RMQ), useful when queries are online and numerous.
 
-```text
-PROCEDURE BINARY-LIFTING-PREPROCESS(root)
-  depth[root] ← 0
-  up[0][root] ← root
-  DFS from root: for each child c of v:
-    depth[c] ← depth[v] + 1
-    up[0][c] ← v
-  for k in 1..floor(log2 n):
-    for v in 1..n:
-      up[k][v] ← up[k-1][ up[k-1][v] ]
+<!-- algorithm: BINARY_LIFTING_LCA lib=../examples/lib/05b-sweep-line-lca-and-tree-dp.ts#BinaryLifting -->
 
-PROCEDURE LCA(u, v)
-  if depth[u] < depth[v]: SWAP(u, v)
-  lift u by depth[u] - depth[v] bits
-  if u == v: return u
-  for k from floor(log2 n) down to 0:
-    if up[k][u] != up[k][v]:
-      u ← up[k][u]; v ← up[k][v]
-  return up[0][u]
+```text
+BINARY_LIFTING_LCA(root, u, v)
+1  depth[root] = 0; up[0][root] = root
+2  DFS from root setting depth[c] = depth[p] + 1 and up[0][c] = p
+3  for k = 1 to floor(log2 n)
+4      for x = 0 to n - 1
+5          up[k][x] = up[k - 1][up[k - 1][x]]
+6  if depth[u] < depth[v]  SWAP(u, v)
+7  diff = depth[u] - depth[v]
+8  for k = 0 to floor(log2 n)
+9      if (diff >> k) & 1 == 1  u = up[k][u]
+10 if u == v  return u
+11 for k = floor(log2 n) down to 0
+12     // invariant: u != v, depth[u] == depth[v], and neither u nor v is an ancestor of the other
+13     if up[k][u] != up[k][v]
+14         u = up[k][u]; v = up[k][v]
+15 return up[0][u]
 ```
+
+**Complexity:** $O(n \log n)$ preprocessing time and space; $O(\log n)$ time per LCA query.
+
+**Optimizations:** Power-of-two jump tables reduce skewed-tree queries from $O(n)$ parent climbing to $O(\log n)$; Euler-tour + sparse-table RMQ improves queries to $O(1)$ while keeping $O(n \log n)$ preprocessing at the cost of higher constant memory and no online node insertions.
+
+**Implementation:** [`05b-sweep-line-lca-and-tree-dp.ts`](../examples/lib/05b-sweep-line-lca-and-tree-dp.ts) (`BinaryLifting`).
 
 The executable tests in [`examples/05b-sweep-line-lca-and-tree-dp.test.ts`](../examples/05b-sweep-line-lca-and-tree-dp.test.ts) compare binary lifting against parent climbing on random trees and assert the ancestor invariant for every query.
 
@@ -201,6 +237,23 @@ flowchart TD
 - **Prefix Sum**: $i \leftarrow i - \text{lowbit}(i)$ (takes $O(\log n)$).
 - Memory: Exactly $n$ words ($O(n)$ space, zero pointer overhead).
 
+<!-- algorithm: FENWICK_ADD lib=../examples/lib/06-trees-and-heaps.ts#FenwickTree -->
+
+```text
+FENWICK_ADD(T, n, idx, delta)
+1  i = idx + 1
+2  while i <= n
+3      // invariant: every visited slot i covers idx within [i - lowbit(i) + 1, i]
+4      T[i] = T[i] + delta
+5      i = i + (i & -i)
+```
+
+**Complexity:** $O(\log n)$ time per update or prefix query, $O(n)$ space ($n + 1$ words).
+
+**Optimizations:** Advancing by `lowbit(i) = i & -i` updates only the $O(\log n)$ covering intervals with zero pointers; building in $O(n)$ via `T[i + lowbit(i)] += T[i]` beats $n$ individual `add` calls ($O(n \log n)$), while trading away support for non-invertible operations like Range Minimum Query.
+
+**Implementation:** [`06-trees-and-heaps.ts`](../examples/lib/06-trees-and-heaps.ts) (`FenwickTree`).
+
 ![Animated Fenwick Tree lowbit coverage map, upward point updates, and downward prefix sums](../assets/06-fenwick-bit-lowbit-animated.svg)
 
 _Animation: Each slot `T[i]` aggregates `[i - lowbit(i) + 1, i]`, so `add(3, +5)` climbs `3 -> 4 -> 8` via `i += i & -i` and `prefixSum(7)` sums disjoint intervals `7 -> 6 -> 4 -> 0` via `i -= i & -i`._
@@ -232,6 +285,34 @@ flowchart TD
 _Animation: Segment Tree range updates park deferred `lazy` tags on fully covered intervals and execute `pushDown` only on partial-overlap queries, while a Trie walks shared character edges `'c' -> 'a' -> 'r' -> 't'` in $O(L)$ time independent of dictionary size._
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Morris traversal corrupting shared read-only trees on exception or concurrent read**
+
+- **Naive assumption / failure mode:** Running $O(1)$-space Morris in-order traversal against a cached BST served concurrently to reader threads or wrapped in a visitor callback that can throw.
+- **Mechanism and observable signal:** While `pred.right = cur` is installed, the tree temporarily contains a cycle; a concurrent reader enters an infinite loop or reads duplicated subtrees, and an exception escaping before `pred.right = null` leaves the cycle permanently baked into the tree structure.
+- **Production practice and trade-off:** Reserve Morris traversal for single-owner offline passes with `try/finally` unwinding or copy-free generators that finish cleanly; otherwise use an explicit heap-allocated stack (`O(h)` memory) to keep the tree immutable to readers.
+
+**Case 2: Missing lazy propagation turning Segment Tree range updates into $O(n \log n)$ stalls**
+
+- **Naive assumption / failure mode:** Implementing range-add queries on a Segment Tree by recursing down to every leaf inside `[L, R]`, or caching `lazy` tags without pushing them down before answering partial-overlap reads.
+- **Mechanism and observable signal:** Updating `[0, n - 1]` visits $2n - 1$ nodes per update instead of $O(\log n)$ (causing CPU saturation under bulk writes), whereas skipping `pushDown` returns stale child sums after an ancestor range update.
+- **Production practice and trade-off:** Push lazy tags lazily to immediate children on descent and recompute the parent aggregate on unwind, trading extra constant factors and $4n$ slot overhead (versus Fenwick's $n + 1$) for $O(\log n)$ range updates on arbitrary associative operators.
+
+## Expert and Niche Boundary Cases
+
+- **Binary lifting handles equal-depth distinct nodes without jumping past the LCA — Trigger:** Querying `lca(u, v)` on unbalanced or random trees where `depth[u] !== depth[v]` or where one node is a direct ancestor of the other (`u === v` after equalizing depth). **Observable signal:** Returning `up[0][u]` unconditionally when `u === v` overshoots to the parent of the true LCA, while ascending instead of descending bit order fails to consume the largest non-matching power of two. **Blast radius:** Wrong ancestor paths, invalid tree-distance calculations, and broken subtree queries. **Decision/containment rule:** Return `u` immediately if `u === v` after equalizing depths, then descend `k` from `floor(log2 n)` to `0` advancing both pointers only when `up[k][u] !== up[k][v]`. Proof: [`../examples/05b-sweep-line-lca-and-tree-dp.test.ts`](../examples/05b-sweep-line-lca-and-tree-dp.test.ts) › `"binary lifting agrees with parent climbing on random trees and preserves the LCA ancestor invariant"` — checks exact agreement with `lcaClimb` and verifies `ancestor(u, lca) && ancestor(v, lca)` across 80 random trees.
+- **Two-heap streaming median imbalance or empty-stream read — Trigger:** Rebalancing `MedianFinder` when the upper min-heap grows larger than the lower max-heap, or invoking `findMedian()` before any `addNum` call. **Observable signal:** Returning `maxHeap.peek()` on odd counts returns the wrong middle element if `minHeap.size > maxHeap.size`, while reading an empty heap returns `undefined`. **Blast radius:** Silent off-by-one latency/metric percentile corruption in streaming aggregators. **Decision/containment rule:** Keep `maxHeap.size === minHeap.size` or `maxHeap.size === minHeap.size + 1` after every insertion and guard empty reads explicitly at the caller boundary. Proof: [`../examples/06-trees-and-heaps.test.ts`](../examples/06-trees-and-heaps.test.ts) › `"MedianFinder computes running stream medians via Two Heaps"` — asserts running medians `1, 1.5, 2, 2.5, 3` across odd and even insert counts.
+- **Trie prefix matches confused with full-word membership — Trigger:** Returning `node !== null` from `trie.search(word)` without checking the terminal end-of-word flag after inserting a longer word such as `apple`. **Observable signal:** `search('app')` falsely returns `true` when only `apple` was inserted, breaking dictionary validation and exact-token filters. **Blast radius:** False-positive command/route/lexicon matches whenever one valid token is a prefix of another. **Decision/containment rule:** Separate `startsWith(prefix)` (path exists) from `search(word)` (path exists and `node.isEnd === true`), updating `isEnd` only at the terminal character. Proof: [`../examples/06-trees-and-heaps.test.ts`](../examples/06-trees-and-heaps.test.ts) › `"Trie correctly inserts, searches full words, and matches prefixes"` — asserts `search(app)` is `false` while `startsWith(app)` is `true` after inserting `apple`, then `search(app)` is `true` once `app` is inserted.
+
+## Continuity
+
+- **Previous module:** [Module 05: Interview Pattern Catalog: Linear & Two Pointers](05-interview-patterns-linear-and-pointers.md) covers linear scans, monotonic queues, and sweep lines before introducing hierarchical trees.
+- **Next module:** [Module 07: Graph Foundations, Traversals & Topological Sorting](07-graph-foundations-and-traversals.md) generalizes trees (connected acyclic graphs) to arbitrary directed and undirected networks.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places Module 06 at stop 6 of the ordered curriculum route (trees, heaps, range queries, and tries).
+- **Bounded model checks:** `examples/tla/06-fenwick-tree.tla.ts`, `06-median-finder.tla.ts`, `06-min-heap.tla.ts`, and `06-trie.tla.ts` bound-check each structure with paired seeded-bug mutants under `examples/tla/negative/`.
+- **Cross-track ownership:** [data-systems · Module 02 §2: In-Place Update Engines: B-Trees, B+Trees, and B-Link Trees](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#2-in-place-update-engines-b-trees-btrees-and-b-link-trees) owns disk-resident B+/B-link storage engines; this track owns in-memory trees, heaps, Fenwick/Segment trees, and tries.
 
 ## Interview Drill
 

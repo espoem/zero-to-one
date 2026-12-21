@@ -276,6 +276,60 @@ pg_upgrade \
 
 ---
 
+## Full-Page Write and Recovery Tracking Procedure
+
+<!-- algorithm: WAL_FPI_WRITE lib=../examples/lib/12-wal-checkpoint.ts#WalFpiTracker -->
+
+```text
+WAL_FPI_WRITE(tracker, pageId)
+1   1. if tracker.recovered then return
+2   2. if pageId ∉ tracker.checkpointActivePages
+3   3.     add pageId to tracker.checkpointActivePages
+4   4.     if tracker.fullPageWrites
+5   5.         // invariant: every page dirtied after the latest checkpoint has an FPI record
+6   6.         //            with lsn > lastCheckpointLsn before its first post-checkpoint DELTA
+7   7.         tracker.lsn ← tracker.lsn + 1
+8   8.         append (tracker.lsn, pageId, FPI, tracker.timeline) to tracker.wal
+9   9. tracker.lsn ← tracker.lsn + 1
+10   10. append (tracker.lsn, pageId, DELTA, tracker.timeline) to tracker.wal
+```
+
+The invariant ensures crash recovery can replace any partially written 8 KB block modified since the last checkpoint with a complete FPI before replaying subsequent delta records; calling `checkpoint()` resets `checkpointActivePages` and updates `lastCheckpointLsn` so the next modification emits a fresh FPI. Complexity is $O(1)$ amortized per write (`fullPageWrites` adds one 8 KB WAL payload per page per checkpoint cycle). Implemented in [`../examples/lib/12-wal-checkpoint.ts`](../examples/lib/12-wal-checkpoint.ts) and bounded-checked in `../examples/tla/12-wal-fpi.tla.ts` (bounds: 2 page IDs, 3 steps).
+
+**Optimizations:** `wal_compression = lz4` or `zstd` compresses FPIs before writing to `pg_wal` (trade-off: higher CPU usage on writers in exchange for significantly smaller WAL volume and network replication traffic); lengthening `checkpoint_timeout` reduces FPI frequency per hot page (trade-off: longer crash-recovery replay time).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `archive_command` silently backing up `pg_wal` until primary disk fills**
+
+- **Naive assumption / failure mode:** Operators configure `archive_command` targeting remote object storage assuming an intermittent outage only delays backup freshness.
+- **Mechanism and observable signal:** PostgreSQL refuses to recycle or delete any WAL segment until `archive_command` exits `0`; `pg_stat_archiver.failed_count` climbs, `pg_wal/archive_status/*.ready` files pile up, and `pg_wal` grows unboundedly until disk hits 100% and PostgreSQL panics/shuts down with `No space left on device`.
+- **Production practice and trade-off:** Alert on `pg_stat_archiver.last_failed_time > last_archived_time` and `pg_wal` directory size, use parallelized archivers (such as `pgBackRest` spool/async push) with timeouts, and monitor free space on dedicated WAL volumes; spooling adds local disk headroom requirements in exchange for surviving brief object-store blips without halting archiving.
+
+**Case 2: PITR stopping before a consistent point or overwriting old-timeline archives**
+
+- **Naive assumption / failure mode:** During a recovery drill, an engineer restores a base backup, replays WAL with `recovery_target_time` set _earlier_ than the backup's end-of-backup checkpoint, or reuses an archive prefix writable by both the old and promoted clusters.
+- **Mechanism and observable signal:** Targeting a timestamp before `backup_label`'s consistency point fails with `FATAL: requested recovery stop point is before consistent recovery point`; sharing archive paths without timeline-aware conflict checks risks overwriting `00000001.history` / segment files if `archive_command` uses bare `cp` instead of checking existence (`test ! -f`).
+- **Production practice and trade-off:** Guard `archive_command` against overwriting existing files, include the base backup's completion timestamp in recovery runbooks, and run regular automated restore drills verifying `pg_is_in_recovery()` flips `false` and expected rows appear; automated drills consume staging storage and compute in exchange for proven RPO/RTO readiness.
+
+## Expert and Niche Boundary Cases
+
+- **Post-checkpoint FPI required before delta for torn-page safety — Trigger:** A page modified in checkpoint cycle 1 is checkpointed cleanly, then modified again in cycle 2 before a torn-page crash occurs. **Observable signal:** With `full_page_writes = on`, the first write after `checkpoint()` emits a fresh `FPI` record (`lsn > lastCheckpointLsn`) and recovery succeeds with timeline advancing to `00000002`; bounded-checked in `../examples/tla/12-wal-fpi.tla.ts`. **Blast radius:** Relying on pre-checkpoint FPIs fails once older WAL segments are recycled, corrupting pages silently or aborting recovery. **Decision/containment rule:** Keep `full_page_writes = on` unless storage guarantees atomic 8 KB writes, and archive WAL continuously from the checkpoint LSN forward. Proof: [`../examples/12-wal-checkpoint.test.ts`](../examples/12-wal-checkpoint.test.ts) › `"WalFpiTracker emits post-checkpoint FPI before delta and recovers torn page across timeline bump"` — asserts a fresh `FPI` follows `checkpoint()`, recovery succeeds, and `walFilenamePrefix(timeline)` equals `'00000002'`.
+- **Disabling `full_page_writes` leaves torn pages unrecoverable — Trigger:** Setting `full_page_writes = off` on storage with 4 KB sector writes during a mid-flush crash. **Observable signal:** Recovery finds only `DELTA` records since `lastCheckpointLsn`, sets `tornUnrecoverable = true`, and returns `false` because delta offsets cannot safely patch a torn 8 KB header. **Blast radius:** Permanent page corruption and unbootable primary cluster after unexpected power loss. **Decision/containment rule:** Reject `full_page_writes = off` in production configuration audits; tune `checkpoint_timeout` and `wal_compression` instead if FPI WAL volume hurts throughput. Proof: [`../examples/12-wal-checkpoint.test.ts`](../examples/12-wal-checkpoint.test.ts) › `"WalFpiTracker with full_page_writes disabled leaves torn page unrecoverable after crash"` — asserts `crashWithTornPageAndRecover(1)` returns `false` and `tornUnrecoverable` is `true`.
+- **Strict LSN monotonicity across writes and checkpoints — Trigger:** DML statements execute followed by `CHECKPOINT`, advancing the cluster's WAL byte position. **Observable signal:** `pg_wal_lsn_diff(pg_current_wal_lsn(), before)` is strictly positive (`> 0`). **Blast radius:** Monitoring/PITR scripts that compare LSNs lexicographically as strings fail across hex boundary rollovers (for example `0/9` vs `0/A` or `1/0` vs `0/FFFF...`); always compare using `pg_lsn` or `pg_wal_lsn_diff`. **Decision/containment rule:** Store and diff LSNs strictly as native `pg_lsn` values in automation and telemetry queries. Proof: [`../examples/12-wal-checkpoint.test.ts`](../examples/12-wal-checkpoint.test.ts) › `"pg_current_wal_lsn advances strictly monotonically after DML writes and CHECKPOINT"` — asserts `pg_wal_lsn_diff` after DML and `CHECKPOINT` is strictly greater than `0`.
+
+## Continuity
+
+- **Previous module:** [Module 11: Partitioning, Connection Architecture, Drivers & Zero-Downtime Migrations](11-partitioning-connections-and-application-integration.md)
+- **Next module:** [Module 13: High Availability, Replication, CDC, Extensions & Observability](13-high-availability-replication-and-extensions.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — Ordered route stop 12 (WAL, `full_page_writes`, checkpoints, incremental backup, PITR, timelines, `pg_upgrade`).
+- **Cross-track ownership:** [data-systems · Module 06 §2: The Write-Ahead Logging (WAL) Protocol](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md#2-the-write-ahead-logging-wal-protocol) owns abstract WAL/ARIES invariants; this track adds PostgreSQL's `XLogRecord`, `full_page_writes`, `pg_combinebackup`, `recovery.signal`, and `pg_upgrade --link` retained stats.
+- **Cross-track ownership:** [data-systems · Module 06 §3: The ARIES Recovery Algorithm](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md#3-the-aries-recovery-algorithm) owns Analysis/Redo/Undo theory; this track covers PostgreSQL's redo-only physical recovery with timelines ($TLI$).
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Explain the "Torn Page" phenomenon. Why does setting `full_page_writes = off` represent a critical risk to ACID durability?</summary>

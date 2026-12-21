@@ -268,8 +268,13 @@ A container can be instantiated with one of several distinct network modes:
 
 This algorithm models the Linux kernel's packet processing path for an inbound TCP connection hitting a published container port.
 
+**Implementation:** [`examples/ts/lib/containers-model.ts`](../examples/ts/lib/containers-model.ts) exports `DockerFirewallEvaluator`.
+
+<!-- algorithm: PROCESS-INBOUND-PACKET lib=../examples/ts/lib/containers-model.ts#DockerFirewallEvaluator -->
+
 ```text
 PROCESS-INBOUND-PACKET(Packet P, Interface InDev)
+// invariant: DOCKER-USER rules are evaluated before the DOCKER forwarding chain and before any bridge delivery.
 1  // Step 1: Netfilter PREROUTING Chain (NAT Table)
 2  Rule = MATCH-NFTABLES-RULE(Table: "nat", Chain: "PREROUTING", Packet: P)
 3  if Rule != null and Rule.Action == "DNAT"
@@ -298,10 +303,19 @@ PROCESS-INBOUND-PACKET(Packet P, Interface InDev)
 26     DROP-PACKET(P)
 ```
 
+**Optimizations:** DNAT runs in PREROUTING before the routing decision so forwarding sees the container destination, while conntrack memoizes the flow so established packets skip stateful rule work. Evaluating DOCKER-USER first gives administrators a deterministic policy hook ahead of Docker's generated acceptance rules. The trade-off is that two filter-chain traversals per new flow and conntrack table memory for every active connection.
+
+**Complexity:** $O(R)$ rule evaluations for $R$ matching chain rules on the first packet of a flow, $O(1)$ expected conntrack lookup for established flows, $O(F)$ memory for $F$ tracked flows.
+
 ### Embedded DNS Query Resolution and Failover Algorithm
+
+**Implementation:** [`examples/ts/lib/containers-model.ts`](../examples/ts/lib/containers-model.ts) exports `resolveEmbeddedDnsQuery`.
+
+<!-- algorithm: RESOLVE-DNS-QUERY lib=../examples/ts/lib/containers-model.ts#resolveEmbeddedDnsQuery -->
 
 ```text
 RESOLVE-DNS-QUERY(QueryName, QueryType, NetworkContext)
+// invariant: local network aliases are answered before any upstream query, and upstream servers are tried only in resolv.conf order.
 1  // Invariant: Container queries are intercepted via 127.0.0.11
 2  if NetworkContext.IsDefaultBridge == true
 3      return FORWARD-UPSTREAM(QueryName, QueryType, HostResolvConf.Nameservers)
@@ -321,6 +335,10 @@ RESOLVE-DNS-QUERY(QueryName, QueryType, NetworkContext)
 17         return Response
 18 return DNS-NAME-ERROR(NXDOMAIN)
 ```
+
+**Optimizations:** A local alias lookup avoids upstream latency for container names, and returning a TTL-bounded record lets clients cache the answer. Upstream queries are attempted in order with a timeout and short-circuit on the first success, falling back to NXDOMAIN only after all servers fail. The trade-off is a per-query userspace hop through the embedded resolver and stale answers for up to the TTL after a container is replaced.
+
+**Complexity:** $O(A)$ alias lookup work for $A$ matching aliases, plus at most $S$ upstream round trips for $S$ configured nameservers; $O(1)$ memory per query.
 
 ---
 
@@ -374,6 +392,41 @@ RESOLVE-DNS-QUERY(QueryName, QueryType, NetworkContext)
 **Symptom**: High-concurrency Node.js or Go microservices experience high latency (e.g., 50–100 ms) on outbound external HTTP requests. **Root Cause**: By default, Linux containers inherit `options ndots:5` from Kubernetes or corporate resolv.conf profiles. When an application queries `api.stripe.com` (which has 2 dots, less than 5), the resolver sequentially queries every search domain (e.g., `api.stripe.com.default.svc.cluster.local`, `api.stripe.com.svc.cluster.local`, `api.stripe.com.cluster.local`) before querying the bare domain. **Mitigation**: Append a trailing dot to absolute external hostnames (`api.stripe.com.`) in application code, or explicitly configure `options ndots:1` in container network configurations.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Default bridge provides no embedded DNS**
+
+- **Naive assumption / failure mode:** Containers on the default bridge can resolve each other by container name just like on a custom network.
+- **Mechanism and observable signal:** Embedded name resolution through `127.0.0.11` is enabled on user-defined networks; on the default bridge only manual links or hosts entries resolve names, observable as `NXDOMAIN` or name lookup failures between containers despite both holding bridge IPs.
+- **Production practice and trade-off:** Create an explicit user-defined network for multi-container applications and use service aliases, accepting one extra network object to manage instead of relying on link hacks.
+
+**Case 2: Firewall rule churn contends on the legacy lock**
+
+- **Naive assumption / failure mode:** Creating and deleting hundreds of containers per minute only loads the CPU, so firewall rule updates stay fast.
+- **Mechanism and observable signal:** Legacy iptables rule programming serializes on a global userspace lock; under rapid container churn, rule writes queue behind each other, observable as slow container startup and contention on the xtables lock when the nftables backend is not enabled.
+- **Production practice and trade-off:** Use the native nftables backend or a CNI-free Netavark setup on high-churn nodes and benchmark container start latency, accepting backend feature differences for scalable rule updates.
+
+**Case 3: Bridge broadcast flooding at scale**
+
+- **Naive assumption / failure mode:** A Linux bridge switches all container traffic at Layer 2, so a large bridge stays quiet under ARP churn.
+- **Mechanism and observable signal:** Unknown unicast and broadcast frames such as ARP requests are flooded to every active bridge port; with hundreds of containers on one bridge, each creation or resolution burst reaches all peers, observable as rising softirq CPU and packet rates on unrelated containers.
+- **Production practice and trade-off:** Segment workloads into smaller user-defined networks or use macvlan or ipvlan for high-density deployments, trading network management overhead for reduced broadcast domains.
+
+## Expert and Niche Boundary Cases
+
+- **DOCKER-USER rules precede DNAT delivery — Trigger:** a packet destined for a published container port matches a DOCKER-USER rule. **Observable signal:** the rule verdict wins deterministically, reporting handledByDockerUser true, while a rule returning null falls through to Docker acceptance of the published port. **Blast radius:** rules placed after Docker generated chains cannot stop exposed services from reaching containers. **Decision/containment rule:** express host perimeter policy in DOCKER-USER and keep published ports bound to loopback where external access is not intended. Proof: [`../examples/ts/09-container-networking.test.ts`](../examples/ts/09-container-networking.test.ts) › `"property-based test: DOCKER-USER rules have strict deterministic precedence over Docker DNAT"` — the property test asserts DROP with handledByDockerUser true when a rule drops, and ACCEPT when the rule falls through.
+- **Rootless backend source-IP fidelity — Trigger:** a rootless container receives connections through the user-mode network driver. **Observable signal:** pasta preserves the peer source IP while slirp4netns masks it, and slirp4netns is marked removed in Podman 6. **Blast radius:** masked source IPs break IP-based audit logs, rate limits, and access policies for rootless services. **Decision/containment rule:** standardize on pasta for rootless networking and verify source-address logging in staging before relying on client-IP policies. Proof: [`../examples/ts/09-container-networking.test.ts`](../examples/ts/09-container-networking.test.ts) › `"rootless networking drivers: pasta preserves source IP while legacy slirp4netns masked it"` — the test asserts pasta preserves source IP without removal while slirp4netns masks source IP and is removed in Podman 6.
+- **Embedded DNS alias lookup and failover — Trigger:** a container queries a local alias first and an external name after the first upstream server fails. **Observable signal:** alias queries resolve from the local alias table, external queries fail over to the next upstream server, and all-null upstreams produce NXDOMAIN. **Blast radius:** broken failover or alias precedence turns a single resolver failure into cluster-wide name resolution outages. **Decision/containment rule:** keep local aliases authoritative before forwarding and configure at least two upstream resolvers with bounded timeouts. Proof: [`../examples/ts/09-container-networking.test.ts`](../examples/ts/09-container-networking.test.ts) › `"embedded DNS resolver prefers local aliases and fails over upstream servers"` — the test asserts sorted local alias answers, second-upstream failover, and NXDOMAIN when every upstream returns null.
+
+## Continuity
+
+- **Previous module:** [Module 08: Building Images with Dockerfile and BuildKit: LLB Graph, Caching, Multi-Stage, and Reproducibility](08-building-images-dockerfile-and-buildkit.md) — builds the prerequisite layer completed before this module.
+- **Next module:** [Module 10: Docker versus Podman, Buildah, and Skopeo: Daemonless Architecture, Pods, and Quadlet](10-docker-vs-podman-buildah-skopeo.md) — continues from this module into the next layer of the stack.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — stop 9 of 12 on the ordered core route; see the mastery ladder for this module's checkpoints and shelf position.
+- **Cross-track ownership:** [networking · Module 14 §4: Modern Firewalling: nftables & conntrack Mechanics](../../../architecture/networking/modules/14-linux-networking-ops.md#4-modern-firewalling-nftables--conntrack-mechanics) owns nftables chains, conntrack state, and packet filtering mechanics; this track adds the Docker-specific chain ordering and published-port bypass behavior.
+- **Cross-track ownership:** [networking · Module 14 §5: Network Isolation: Namespaces (netns) & Virtual Ethernet (veth)](../../../architecture/networking/modules/14-linux-networking-ops.md#5-network-isolation-namespaces-netns--virtual-ethernet-veth) owns namespace and veth management primitives; this track adds the container bridge, embedded DNS, and rootless driver realization.
+- **Cross-track ownership:** [networking · Module 08 §2: The Iterative Resolution Walk: Step-by-Step](../../../architecture/networking/modules/08-dns.md#2-the-iterative-resolution-walk-step-by-step) owns recursive DNS resolution and upstream behavior; this track adds the embedded container resolver and alias round-robin layer.
 
 ## Interview Drill
 

@@ -1,4 +1,4 @@
-# Module 11 — Reliability, Observability, SLO Math, and Disaster Recovery
+# Module 11: Reliability, Observability, SLO Math, and Disaster Recovery
 
 Reliability engineering bridges abstract distributed-systems correctness guarantees and day-two production operations. A system whose consensus protocol is linearizable still fails its users if uncalibrated alerts burn out on-call engineers, if averaged tail percentiles mask a hot shard, if high-cardinality metric labels exhaust the time-series database's memory, or if a two-second primary database blip triggers a deep health-check cascade that ejects every healthy application instance behind the load balancer.
 
@@ -640,6 +640,40 @@ Tracing the evolution of distributed systems telemetry from the early cloud-nati
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Canary defect diluted in fleet aggregate**
+
+- **Naive assumption / failure mode:** A canary is safe to promote when the fleet-wide burn rate and RED metrics look healthy, because aggregate error budget is the user-visible truth.
+- **Mechanism and observable signal:** A defect concentrated on one low-volume but critical journey (for example checkout for one payment method) is diluted by high-volume healthy traffic in the fleet aggregate; the signal is journey-slice burn rate crossing the page threshold while global burn stays near 0.3× and trace exemplars cluster on the affected route.
+- **Production practice and trade-off:** Gate promotion on per-journey SLIs with minimum-sample requirements and an automated halt wired to the same feature-flag and deployment controls as rollback (see [§1.3](#13-sli-specification-recipes-across-system-archetypes), [§2](#2-multi-window-multi-burn-rate-alerting-math), and [§7.1](#71-automated-canary-analysis-aca-and-sample-size-bounds)); the trade-off is more slices, more alert noise to tune, and slower promotion for low-volume journeys in exchange for not masking a journey outage inside a healthy fleet average.
+
+**Case 2: Failover telemetry pointing at failed region**
+
+- **Naive assumption / failure mode:** DR failover is complete when traffic shifts and application dashboards for the new region go green, because the old region's alerting configuration no longer matters.
+- **Mechanism and observable signal:** Alertmanager rules, recording rules, or scrape targets still point at the failed region, so the highest-risk post-failover window is measured by stale series that report last-known-good values; the signal is frozen sample timestamps and missing no-data alerts in the surviving region while synthetic probes succeed.
+- **Production practice and trade-off:** Treat telemetry configuration as a replicated deployment artifact covered by the same GameDay checklist as data replication, with a third-vantage synthetic probe and absence-of-data alerts on the telemetry path itself (see [§4.5](#45-alertmanager-architecture-deduplication-grouping-and-kafka-routing) and [§6.3](#63-gamedays-backup-verification-and-dr-drills)); the trade-off is duplicated alert infrastructure and drill scope in exchange for observability that survives the failure it exists to observe.
+
+## Expert and Niche Boundary Cases
+
+- **Sampling aliasing of short outages — Trigger:** a 20-second outage falls between 15-second scrapes or inside a recording-rule aggregation window, so samples never observe the bad state. **Observable signal:** burn rate underestimates customer impact while client-side synthetics and server logs show the gap. **Blast radius:** alerting fidelity for sub-window incidents, proportional to scrape interval. **Decision/containment rule:** compute SLOs from server-side histogram exemplars and client synthetics, and alert on absence of expected series, not only on bad values. Proof: non-executable — scrape-interval and recording-rule aliasing of a 20-second outage is not modeled in `../examples/`; the burn-rate and merged-histogram tests in examples/ are baseline context only and never sample between scrapes; see [§2](#2-multi-window-multi-burn-rate-alerting-math).
+
+- **Low-volume burn-rate noise — Trigger:** a journey receives too few requests per short window for a 14.4× burn threshold to distinguish signal from counting noise. **Observable signal:** pages fire on single-digit error counts at night and stop firing during real low-traffic incidents. **Blast radius:** on-call trust in paging for low-volume services. **Decision/containment rule:** require a minimum absolute bad-event count before paging, lengthen windows for low-volume SLOs, and route slow burns to tickets instead of pages. Proof: non-executable — the test harness in `../examples/` models workbook thresholds deterministically and does not model low-volume sampling noise; see [§2](#2-multi-window-multi-burn-rate-alerting-math).
+
+- **Point-in-time restore behind acknowledged writes — Trigger:** a DR restore replays a backup and WAL only to a point inside the RPO window, before the last client-acknowledged commit, while checksum and row-count verification passes on the restored snapshot. **Observable signal:** the restored database passes integrity checks but acknowledged order IDs or commit LSNs are missing, so reopening writes risks resurrecting duplicate IDs or silently losing confirmed orders. **Blast radius:** customer-confirmed writes inside the RPO loss window, plus divergence from payment ledgers and idempotency stores that saw those writes. **Decision/containment rule:** before reopening writes, reconcile the restored LSN and order watermark against the client-acknowledged sequence and ledger, publish the explicit RPO loss list, re-drive only idempotent compensations, and keep writes fenced until reconciliation signs off. Proof: non-executable — no database restore or point-in-time recovery harness exists in `../examples/`; see [§6.3](#63-gamedays-backup-verification-and-dr-drills).
+
+## Continuity
+
+- **Previous module:** [Module 10: Contention and Payments](10-contention-inventory-and-financial-correctness.md) supplies the transactional invariants whose error budgets this module budgets and alerts on.
+- **Next module:** [Module 12: Canonical Designs I](12-canonical-designs-read-heavy-and-content.md) applies these reliability controls inside reused end-to-end designs.
+- **Route next:** after Stop 6, choose an archetype from the [Stop 7 practice shelf](../STUDY-PATH.md#stop-7-practice-shelf-by-archetype).
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-seven-stops-foundation-first) places this module at Stop 6 (Staying alive), alongside Module 08.
+- **Cross-track ownership:** [observability · Module 01 §Operational Frameworks: RED, USE, and Golden Signals](../../../technologies/observability/modules/01-observability-foundations-and-signals.md#operational-frameworks-red-use-and-golden-signals) owns instrumentation framework theory; this track adds SLO math, burn-rate alerting, and degradation composition.
+- **Cross-track ownership:** [distributed-systems · Module 12 §5: Chaos Engineering: Resilience in Production](../../../architecture/distributed-systems/modules/12-verification-testing-and-fault-injection.md#5-chaos-engineering-resilience-in-production) owns chaos-engineering method; this track adds GameDay scoping against SLO and RPO/RTO budgets.
+- **Same-track ownership:** [Module 29: Design Vocabulary I](29-design-vocabulary-i-software-system-architecture.md#study-cases-common-failure-modes-vs-production-practice) Case 1 names the contract-step rollback cohort and temporal-connascence boundary; this module owns the relational [§7.2 expand-and-contract DDL sequence](#72-expand-and-contract-schema-migration-sequence) and the [§6.3](#63-gamedays-backup-verification-and-dr-drills) point-in-time restore boundary instead of restating Module 29's case.
+
+---
+
 ## Interview Drill
 
 ### Question 1: Why does Google SRE pair a 1-hour window with a 5-minute window at a 14.4× burn rate rather than alerting on the 1-hour window alone or the 5-minute window alone?
@@ -702,7 +736,7 @@ Assuming independent failure modes on the synchronous critical path, composite a
 
 <details><summary>Model Answer</summary>
 
-Use the **expand-and-contract** pattern across separate deployable phases rather than coupling destructive DDL to a single code release. First (expand), add new nullable columns or shadow tables while keeping old columns intact; deploy code that dual-writes or handles both schemas cleanly. Only after the new binary is 100% baked beyond the rollback window do you backfill and run a separate cleanup migration (contract) to drop deprecated columns. That way, rolling back from Green to Blue never encounters missing columns or type mismatches.
+Use the **expand-and-contract** pattern across four separate deployable phases rather than coupling destructive DDL to a single code release ([§7.2](#72-expand-and-contract-schema-migration-sequence)). First (expand), add new nullable columns or shadow tables while keeping old columns intact. Second (dual-write and backfill), deploy code that writes both old and new representations while still reading the legacy column, and run an idempotent, throttled background backfill for historical rows. Third (switch reads), deploy code that reads from the new column while continuing dual-writes so the previous binary remains safe to restore. Fourth (contract), only after the rollback window closes, deploy code that stops writing the old column and drop the legacy schema artifact. That way, rolling back from Green to Blue never encounters missing columns or type mismatches.
 
 </details>
 

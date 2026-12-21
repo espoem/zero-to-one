@@ -182,6 +182,40 @@ Disable double submits with `useFormStatus().pending`, but do not rely on it alo
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A queued submission never runs after an earlier `useActionState` action throws**
+
+- **Naive assumption / failure mode:** Two dispatches are queued; the first throws an unexpected error and the team expects the second to start after the first settles, as it would after a returned error state.
+- **Mechanism and observable signal:** A thrown action error is rethrown during render to the nearest error boundary and queued actions after it are cancelled, so the second dispatch never invokes the action and no second network request appears in the server log while the UI is already in the fallback.
+- **Production practice and trade-off:** Return expected validation and conflict failures as state so the queue continues, and reserve throws for fatal errors; the trade-off is explicit error-state shaping against cancelling queued work during a fatal failure.
+
+**Case 2: Controlled inputs keep their value after an automatic form reset**
+
+- **Naive assumption / failure mode:** After a successful form action, every input in the form is expected to return to its default because React resets uncontrolled fields automatically.
+- **Mechanism and observable signal:** The automatic reset returns uncontrolled inputs to their `defaultValue`, but controlled inputs remain whatever React state holds; after success the uncontrolled title clears while the controlled description still shows the submitted text.
+- **Production practice and trade-off:** Clear controlled state explicitly in the action (or call `requestFormReset` inside a transition for uncontrolled fields), and return submitted values as defaults on validation errors; the trade-off is more explicit state management for predictable form behaviour.
+
+**Case 3: A non-keyed optimistic reducer misbehaves when real state updates underneath it**
+
+- **Naive assumption / failure mode:** The optimistic reducer appends an entry to the current real list and assumes the list stays fixed until the Action settles.
+- **Mechanism and observable signal:** While the Action is pending, React re-applies the optimistic reducer on every render on top of the latest real value, so a concurrent real update rebases underneath the optimistic entry; an append without a stable temporary id can duplicate or reorder rows, and the entry disappears only when the Action settles.
+- **Production practice and trade-off:** Keep optimistic reducers pure, give optimistic entries stable temporary ids, and reconcile with the server's normalised answer; the trade-off is more key bookkeeping against accidental duplicate rows during concurrent updates.
+
+## Expert and Niche Boundary Cases
+
+- **A client function form action renders a throwing placeholder and a replay script during SSR — Trigger:** `renderToString` renders a `<form action={async () => {}}>` with a `<button formAction={async () => {}}>`. **Observable signal:** the HTML contains `action="javascript:throw new Error(&#x27;React form unexpectedly submitted.&#x27;)"` and the `$$reactFormReplay` script that queues pre-hydration submissions. **Blast radius:** before hydration a submit cannot execute the function, and a CSP that blocks the inline replay script leaves the form non-functional until hydration; only Server Functions produce a real non-JS action URL. **Decision/containment rule:** for progressive enhancement use Server Function actions with a real `action` endpoint, and allow the replay script or nonce when relying on client function actions. Proof: [`../examples/08-actions/actions.test.tsx`](../examples/08-actions/actions.test.tsx) › `"SSR: function actions render a throwing javascript: placeholder plus a replay script"` — asserts both the placeholder attribute and the replay script marker.
+- **`requestFormReset` must run inside a transition — Trigger:** an uncontrolled input is changed to `"changed"`, then `requestFormReset(form)` is called inside `startTransition`. **Observable signal:** the input value returns to its default `"d"`. **Blast radius:** imperative resets called outside transition/action scheduling are not guaranteed to participate in React's form reset semantics, so a reset invoked from a plain handler can warn or be missed; the test proves only the supported transition path. **Decision/containment rule:** wrap imperative form resets in `startTransition`, or rely on the automatic reset after a successful form action. Proof: [`../examples/08-actions/actions.test.tsx`](../examples/08-actions/actions.test.tsx) › `"requestFormReset resets a form from inside a transition"` — asserts the uncontrolled input returns to its default value after a transition-wrapped reset.
+- **An optimistic update outside a transition/action is reverted and warns — Trigger:** a component calls its `useOptimistic` setter from a plain event handler without `startTransition` or an action prop. **Observable signal:** the DOM stays at `real`, and the console records `optimistic state update occurred outside a transition or action`. **Blast radius:** optimistic UI silently fails to appear for handlers not routed through actions/transitions, which looks like a dropped network update. **Decision/containment rule:** invoke optimistic setters only inside actions, form actions, or `startTransition` scopes, and assert pending UI in tests. Proof: [`../examples/08-actions/actions.test.tsx`](../examples/08-actions/actions.test.tsx) › `"NEGATIVE: setting optimistic state outside a transition/action is reverted at once and warns"` — asserts the value stays `real` and the warning is logged.
+
+## Continuity
+
+- **Previous module:** [Module 07: Server Components & the Flight Protocol](07-server-components-and-flight.md) defines Server Functions and the security contract that form actions inherit.
+- **Next module:** [Module 09: React Compiler 1.0](09-react-compiler.md) automates the memoisation that keeps actions and forms from re-rendering unrelated subtrees.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 08 of 12, applying transitions and server endpoints to mutations and forms.
+- **Cross-track ownership:** [languages/javascript · Module 07 §1: A promise is a state machine plus a reaction list](../../../languages/javascript/modules/07-async-in-depth.md#1-a-promise-is-a-state-machine-plus-a-reaction-list) owns promise settlement and reaction ordering; this track adds action scope ordering, `useActionState` serialisation and optimistic rollback semantics.
+- **Cross-track ownership:** [architecture/distributed-systems · Module 10 §3: Delivery Semantics and Exactly-Once Processing](../../../architecture/distributed-systems/modules/10-messaging-logs-and-delivery-semantics.md#3-delivery-semantics-and-exactly-once-processing) owns idempotency and delivery semantics theory; this track adds the client-side action queue, sequence guards and server idempotency-key requirement for double submits.
+
 ## Interview Drill
 
 <details><summary>1. What is an Action in React 19?</summary>

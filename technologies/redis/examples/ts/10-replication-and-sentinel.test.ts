@@ -12,7 +12,7 @@ import {
   canFailover,
   pickReplica,
   type PrimaryReplState,
-} from './src/replication.ts';
+} from './lib/replication.ts';
 
 const base: PrimaryReplState = {
   replid: 'A'.repeat(40),

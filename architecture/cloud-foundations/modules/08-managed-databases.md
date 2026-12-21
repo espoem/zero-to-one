@@ -129,6 +129,62 @@ The zero RPO vs. async lag data loss calculation, failover timeline equations, a
 | **Connection Pooler** | Amazon RDS Proxy | Built-in AlloyDB Pooler | Azure Database PgBouncer | Cloudflare Hyperdrive |
 | **In-Memory Cache** | ElastiCache (Valkey/Redis) | Memorystore for Valkey | Azure Managed Redis | Cache API, KV |
 
+## 9. Algorithm: Database Failover RPO and RTO Simulation
+
+<!-- algorithm: SIMULATE_DATABASE_FAILOVER lib=../examples/lib/cloud-models.ts#DatabaseRecoverySimulator -->
+
+```text
+SIMULATE_DATABASE_FAILOVER(config)
+1  if config.mode = SYNCHRONOUS_STANDBY then
+2      rpoSeconds := 0
+3  else
+4      rpoSeconds := config.replicationLagSeconds
+5  end if
+6  // invariant: RPO is zero exactly when commit acknowledgement waited for the standby; RTO always includes detection plus promotion
+7  rtoSeconds := config.detectionTimeSeconds + config.promotionTimeSeconds
+8  totalClientOutageSeconds := rtoSeconds + config.dnsTtlSeconds
+9  return {rpoSeconds, rtoSeconds, totalClientOutageSeconds}
+```
+
+**Optimizations:** The simulation separates server-side recovery time from client-observed outage by adding DNS TTL explicitly, which exposes where caching dominates the user-visible RTO; the trade-off is that connection-pool backoff, retry amplification, and replication catch-up are omitted. **Complexity:** $O(1)$ time and $O(1)$ space.
+
+Implementation: [`examples/lib/cloud-models.ts`](../examples/lib/cloud-models.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Hot partition throttling while table capacity sits idle**
+
+- **Naive assumption / failure mode:** A partition key with a single active value such as `Status = 'ACTIVE'` is assumed to spread writes because the table has thousands of provisioned write capacity units in total.
+- **Mechanism and observable signal:** A single physical partition caps write throughput independently of the aggregate table capacity, so requests for that key receive `ProvisionedThroughputExceededException` while other partitions remain idle; the signal is throttling concentrated on one key value with low overall utilization.
+- **Production practice and trade-off:** Use high-cardinality keys such as tenant ID plus entity ID, or add synthetic write-sharding suffixes and aggregate reads; the trade-off is multi-item read fan-out and more complex query patterns.
+
+**Case 2: Serverless burst exhausting database connection slots**
+
+- **Naive assumption / failure mode:** Lambda concurrency is assumed to safely scale the database tier because each invocation uses a short-lived connection.
+- **Mechanism and observable signal:** Relational engines allocate dedicated memory per connection and enforce a `max_connections` ceiling; hundreds of concurrent cold functions each opening a connection exhaust the slots, producing connection-refused or reserved-slot errors while CPU and IO remain modest.
+- **Production practice and trade-off:** Put a managed connection pooler in front of the database to multiplex ephemeral client connections over a fixed persistent pool; the trade-off is an extra network hop, pool sizing policy, and transaction-mode restrictions on session state.
+
+**Case 3: Client outage extending past database promotion because of DNS TTL**
+
+- **Naive assumption / failure mode:** Recovery time is estimated as the failover promotion time alone, ignoring how long application clients keep using the old primary endpoint.
+- **Mechanism and observable signal:** Clients continue resolving and holding the old primary address until DNS TTL and connection pools expire, so end-to-end outage is promotion time plus client cache time; the signal is successful standbys promotion with continued client errors after the new primary is healthy.
+- **Production practice and trade-off:** Measure and budget end-to-end outage including DNS TTL and pool drain, and set TTLs deliberately against resolver behavior; the trade-off is shorter TTLs add more DNS query load and still cannot beat client-side caches without connection-level retry logic.
+
+## Expert and Niche Boundary Cases
+
+- **Synchronous standby versus asynchronous replica RPO/RTO — Trigger:** The same failover scenario runs against a synchronous Multi-AZ standby and an asynchronous cross-region read replica with replication lag. **Observable signal:** The synchronous standby yields RPO 0 seconds, RTO 55 seconds, and 60 seconds of client outage including DNS TTL, while the asynchronous replica yields RPO 45 seconds, RTO 180 seconds, and 240 seconds of client outage. **Blast radius:** Promoting an asynchronous replica for an HA event loses committed transactions during replication lag; quoting only promotion time understates user-visible outage. **Decision/containment rule:** Use synchronous replication for RPO 0 HA within a region and treat asynchronous replicas as read scaling or DR with explicit RPO, adding DNS TTL to the stated RTO. Proof: [`../examples/08-managed-databases-and-rpo-rto.test.ts`](../examples/08-managed-databases-and-rpo-rto.test.ts) › `"achieves zero RPO with synchronous standby vs non-zero RPO with async read replica failover"` — asserts 0/55/60 for synchronous standby and 45/180/240 for the asynchronous replica.
+- **Connection-limit barrier without a pooler — Trigger:** A serverless deployment scales to 800 concurrent functions against a database limited to 150 connections without a proxy. **Observable signal:** The direct-connection check returns false because the concurrency exceeds the connection ceiling. **Blast radius:** A traffic burst drives the database into connection exhaustion and collateral failures for other clients. **Decision/containment rule:** Require a connection pooler with bounded persistent connections before exposing relational databases to elastic function fleets. Proof: [`../examples/08-managed-databases-and-rpo-rto.test.ts`](../examples/08-managed-databases-and-rpo-rto.test.ts) › `"demonstrates connection pooling necessity for serverless FaaS workloads"` — asserts 800 concurrent Lambda instances cannot be handled by 150 direct database connections.
+- **TrueTime commit-wait uncertainty bound — Trigger:** A globally distributed SQL transaction commits while clock uncertainty across regions is nonzero. **Observable signal:** Commit is held for the uncertainty interval before becoming visible, so later transactions receive strictly higher timestamps. **Blast radius:** Skipping the wait or assuming unsynchronized wall clocks breaks external consistency and allows reordered transactions. **Decision/containment rule:** Bound clock uncertainty with synchronized clocks and wait out the uncertainty before releasing commit timestamps. Proof: non-executable — clock uncertainty and commit-wait timing are provider-internal and not simulated by the deterministic suite in `../examples/`; see [Google Cloud Spanner and TrueTime](#google-cloud-spanner-and-truetime).
+
+## Continuity
+
+- **Previous module:** [Module 07: Storage Classes and Data Durability](07-storage-classes-and-durability.md)
+- **Next module:** [Module 09: Messaging and Event-Driven Integration](09-messaging-and-event-driven-integration.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 8 of 14 on the ordered route: covers stateful database failover and consistency before decoupled messaging.
+- **Cross-track ownership:** [data-systems · Module 07 §1: Replication Architectures: Single-Leader, Multi-Leader, and Leaderless](../../../architecture/data-systems/modules/07-replication-mechanics-and-consensus.md#1-replication-architectures-single-leader-multi-leader-and-leaderless) owns replication topologies and quorum theory; this track adds managed Multi-AZ standbys and read-replica RPO/RTO composition.
+- **Cross-track ownership:** [data-systems · Module 07 §3: Replication Lag Anomalies](../../../architecture/data-systems/modules/07-replication-mechanics-and-consensus.md#3-replication-lag-anomalies) owns replication lag anomalies; this track adds managed failover timelines and DNS TTL effects on client outage.
+- **Cross-track ownership:** [distributed-systems · Module 03 §5: Google Spanner's TrueTime and Commit-Wait](../../../architecture/distributed-systems/modules/03-time-clocks-and-ordering.md#5-google-spanners-truetime-and-commit-wait) owns TrueTime and commit-wait theory; this track adds managed globally distributed SQL service framing.
+
 ---
 
 ## Interview Drill

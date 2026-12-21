@@ -248,6 +248,75 @@ SELECT pg_advisory_unlock(1001);
 
 ---
 
+## MVCC Visibility and FIFO Table Lock-Queue Procedures
+
+<!-- algorithm: IS_TUPLE_VISIBLE lib=../examples/lib/08-mvcc-locking.ts#isTupleVisible -->
+
+```text
+IS_TUPLE_VISIBLE(tuple, snap)
+1   1. inSnap(x) ← (x ≥ snap.xmin) and (x ≥ snap.xmax or x ∈ snap.activeXids)
+2   2. // invariant: a tuple is visible iff its creating xid committed before snap
+3   3. //            and its deleting xid (if any) has not committed prior to snap
+4   4. if tuple.xmin = 0 or inSnap(tuple.xmin) or tuple.xmin ∉ tuple.committedXids
+5   5.     return false
+6   6. if tuple.xmax = 0 then return true
+7   7. if inSnap(tuple.xmax) or tuple.xmax ∉ tuple.committedXids then return true
+8   8. return false
+```
+
+The invariant mirrors PostgreSQL's `HeapTupleSatisfiesMVCC` rule for committed/in-progress transactions (omitting subtransactions, hint bits, and current-command visibility `cmin`/`cmax`). Time is $O(|\text{activeXids}|)$ per tuple check (or $O(1)$ once hint bits cache commit state) with $O(1)$ extra space. Implemented in [`../examples/lib/08-mvcc-locking.ts`](../examples/lib/08-mvcc-locking.ts).
+
+**Optimizations:** Hint bits (`HEAP_XMIN_COMMITTED`, `HEAP_XMAX_INVALID`) cache commit checks on the 8 KB page to skip repeated `pg_xact` lookups (trade-off: read-only `SELECT`s dirty buffer pages on first scan).
+
+<!-- algorithm: LOCK_QUEUE_REQUEST lib=../examples/lib/08-mvcc-locking.ts#TableLockQueue -->
+
+```text
+LOCK_QUEUE_REQUEST(queue, owner, mode)
+1   1. if owner already in queue then return existing status
+2   2. for each e in queue
+3   3.     // invariant: no waiter is granted ahead of any earlier conflicting lock
+4   4.     if CONFLICT_MATRIX[mode][e.mode] = 1
+5   5.         append (owner, mode, WAITING) to queue; return WAITING
+6   6. append (owner, mode, GRANTED) to queue; return GRANTED
+```
+
+The invariant ensures strict FIFO ordering against head-of-line starvation of exclusive writers while guaranteeing no two conflicting lock modes are granted simultaneously. Release/timeout removes an entry and walks waiters in arrival order, promoting only waiters that conflict with zero earlier entries. Complexity is $O(|Q|)$ per request/release and $O(|Q|)$ space. Implemented in [`../examples/lib/08-mvcc-locking.ts`](../examples/lib/08-mvcc-locking.ts) and bounded-checked in `../examples/tla/08-lock-queue.tla.ts` (bounds: 3 owners, 3 lock modes, 3 steps; full 8×8 symmetry checked in unit tests).
+
+**Optimizations:** PostgreSQL hashes lock tags into partitioned `LWLock` slots to reduce contention across independent relations (trade-off: single hot tables still funnel onto one queue, requiring `lock_timeout` and short transactions).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `FOR UPDATE` silently serializing child-table foreign-key inserts**
+
+- **Naive assumption / failure mode:** Developers write `SELECT ... FROM parents WHERE id = $1 FOR UPDATE` solely to lock a status column update, unaware of its conflict with foreign-key checks.
+- **Mechanism and observable signal:** Child-table `INSERT`s acquire `FOR KEY SHARE` on the referenced parent row; `FOR UPDATE` conflicts with `FOR KEY SHARE` (whereas `FOR NO KEY UPDATE` does not), so `pg_stat_activity` shows child inserts stuck on `wait_event_type = 'Lock'`, `wait_event = 'tuple'` behind unrelated parent status updates.
+- **Production practice and trade-off:** Let ordinary non-key `UPDATE`s take `FOR NO KEY UPDATE` automatically (or specify `FOR NO KEY UPDATE` explicitly when selecting rows for update), reserving `FOR UPDATE` strictly for deletes and key modifications; this increases concurrency at the cost of checking whether a subsequent query actually alters indexed key columns.
+
+**Case 2: SSI false-positive serialization aborts under coarse predicate locking**
+
+- **Naive assumption / failure mode:** A team switches a hot OLTP table to `SERIALIZABLE` assuming PostgreSQL only aborts true write-skew conflicts between overlapping rows.
+- **Mechanism and observable signal:** When a `SERIALIZABLE` transaction reads many tuples on one page (or performs a sequential scan), PostgreSQL promotes tuple-level `SIREAD` predicate locks to page-level or relation-level locks to bound shared memory (`max_pred_locks_per_transaction`); concurrent disjoint updates then trigger spurious `ERROR: could not serialize access due to read/write dependencies` (`SQLSTATE 40001`).
+- **Production practice and trade-off:** Add targeted indexes so `SERIALIZABLE` scans touch minimal leaf pages, raise `max_pred_locks_per_transaction` where needed, and wrap transactions in bounded idempotent retry loops on `40001`; retries trade extra CPU/latency during contention spikes for strict serializability without blocking readers.
+
+## Expert and Niche Boundary Cases
+
+- **Full 8×8 table lock matrix asymmetry traps — Trigger:** Mixing DDL or maintenance commands (for example `SHARE UPDATE EXCLUSIVE` from `VACUUM` or `CREATE INDEX CONCURRENTLY` alongside `SHARE` from `CREATE INDEX` or another `VACUUM`). **Observable signal:** Operations that appear read-only or concurrent serialize on the symmetric conflict matrix (`SHARE_UPDATE_EXCLUSIVE` conflicts with itself and `SHARE`, while `SHARE` conflicts with `ROW_EXCLUSIVE` DML writes). **Blast radius:** Back-to-back index builds or vacuum runs queue unexpectedly behind one another. **Decision/containment rule:** Consult the 8×8 matrix before scheduling concurrent DDL/maintenance windows and enforce `lock_timeout`. Proof: [`../examples/08-mvcc-locking.test.ts`](../examples/08-mvcc-locking.test.ts) › `"8x8 table lock conflict matrix matches PostgreSQL symmetry and ACCESS_SHARE vs ACCESS_EXCLUSIVE rules"` — asserts symmetry across all 64 pairs and key conflict entries.
+- **Head-of-line lock pileup cleared only when timed-out waiter leaves queue — Trigger:** A slow reader holds `ACCESS SHARE`, a migration queues `ACCESS EXCLUSIVE`, and incoming readers request `ACCESS SHARE`. **Observable signal:** `reader2` enters `WAITING` despite conflicting only with the ungranted `ddl` waiter; removing `ddl` (simulating `lock_timeout`) immediately promotes `reader2` to `GRANTED` with zero conflicting grants; bounded-checked in `../examples/tla/08-lock-queue.tla.ts`. **Blast radius:** Rapid connection-pool saturation during schema migrations on hot tables. **Decision/containment rule:** Always set `SET LOCAL lock_timeout = '2s'` inside migration transactions and retry with backoff. Proof: [`../examples/08-mvcc-locking.test.ts`](../examples/08-mvcc-locking.test.ts) › `"FIFO lock queue blocks incoming ACCESS_SHARE behind queued ACCESS_EXCLUSIVE until timeout releases waiter"` — asserts `reader2` stays `WAITING` behind queued `ddl` and becomes `GRANTED` once `ddl` is removed.
+- **Snapshot visibility hides in-progress `xmax` deletes — Trigger:** Transaction B deletes a row created by committed transaction A (`xmin = 95`), while transaction C holds a snapshot where B (`xmax = 101`) is in `activeXids` or uncommitted. **Observable signal:** Tuple remains visible to C (`isTupleVisible` returns `true`) while committed `xmax = 98` hides it (`false`) and uncommitted `xmin = 96` stays hidden. **Blast radius:** Incorrect visibility assumptions if custom audit/replication logic inspects raw `t_xmin`/`t_xmax` without snapshot `activeXids`. **Decision/containment rule:** Always evaluate visibility against the full `(xmin, xmax, activeXids)` snapshot triple and commit log status. Proof: [`../examples/08-mvcc-locking.test.ts`](../examples/08-mvcc-locking.test.ts) › `"isTupleVisible hides uncommitted and snapshot-active xmin rows while keeping in-progress deletes visible"` — asserts visibility across committed, snapshot-active, uncommitted `xmin`, and in-progress vs. committed `xmax` cases.
+- **Transaction-scoped advisory lock and `SKIP LOCKED` queue safety — Trigger:** Multiple queue workers claim pending jobs inside transactions that also coordinate work via `pg_try_advisory_xact_lock`. **Observable signal:** `pg_try_advisory_xact_lock(777)` returns `true` for the winner (auto-released at `COMMIT`), and `FOR UPDATE SKIP LOCKED` claims row `1` without blocking peers. **Blast radius:** Switching to session-level `pg_advisory_lock` behind transaction pooling leaks locks across clients indefinitely. **Decision/containment rule:** Pair `SKIP LOCKED` with transaction-scoped `pg_advisory_xact_lock` only inside explicit `BEGIN ... COMMIT` blocks. Proof: [`../examples/08-mvcc-locking.test.ts`](../examples/08-mvcc-locking.test.ts) › `"FOR UPDATE SKIP LOCKED and pg_try_advisory_xact_lock behave deterministically inside transaction"` — asserts `pg_try_advisory_xact_lock` succeeds and `SKIP LOCKED` returns pending row `1`.
+
+## Continuity
+
+- **Previous module:** [Module 07: Query Optimization, Cost Model, EXPLAIN & Tuning](07-query-planning-cost-model-and-tuning.md)
+- **Next module:** [Module 09: Vacuum Internals, Freezing, Bloat Mitigation & Storage Reclamation](09-vacuum-freezing-and-bloat.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — Ordered route stop 8 (MVCC tuple headers, hint bits, snapshots, SSI, 8×8 lock matrix, `SKIP LOCKED`).
+- **Cross-track ownership:** [data-systems · Module 05 §2: The Concurrency Anomaly Hierarchy: Berenson and Adya Frameworks](../../../architecture/data-systems/modules/05-transactions-acid-and-isolation-levels.md#2-the-concurrency-anomaly-hierarchy-berenson-and-adya-frameworks) owns formal isolation anomaly theory; this track adds PostgreSQL's 23-byte `HeapTupleHeaderData`, hint bits, 8×8 lock matrix, FIFO queue, and `SKIP LOCKED`.
+- **Cross-track ownership:** [data-systems · Module 05 §4: Concurrency Control Mechanisms](../../../architecture/data-systems/modules/05-transactions-acid-and-isolation-levels.md#4-concurrency-control-mechanisms) owns abstract MVCC/SSI/2PL theory; this track adds `pg_xact`, `SIREAD`, and `pg_advisory_xact_lock`.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Explain the "Lock Queue Pileup" phenomenon and why a simple `ALTER TABLE` can bring down a production web application.</summary>

@@ -5,7 +5,8 @@
   "description": "React 19.3 track: Fiber, hooks, concurrency, Suspense/SSR, RSC/Flight, Actions, React Compiler 1.0 — executable proofs",
   "type": "module",
   "scripts": {
-    "test": "vitest run",
+    "test": "vitest run && npm run test:tla",
+    "test:tla": "node ../../tools/tla-check/run.mjs examples/tla",
     "test:watch": "vitest",
     "test:integration": "node scripts/integration.mjs",
     "typecheck": "tsc --noEmit",

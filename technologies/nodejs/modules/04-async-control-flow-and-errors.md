@@ -241,7 +241,7 @@ The order of events in a fatal path is: `'uncaughtExceptionMonitor'` listeners, 
 
 ## 7. Control-flow patterns that are Node-specific
 
-The utilities below live in [`examples/04-control-flow.ts`](../examples/04-control-flow.ts) and are exercised, including their negative counterparts, by the module's test file.
+The utilities below live in [`examples/lib/04-control-flow.ts`](../examples/lib/04-control-flow.ts) and are exercised, including their negative counterparts, by the module's test file.
 
 ### 7.1 Timeouts that cancel the loser
 
@@ -269,17 +269,40 @@ Invariant: at any moment, at most one of {work, deadline} is still consuming res
 
 ### 7.2 Callbacks called at most once
 
-A producer that calls its callback twice (a classic bug when both `'error'` and `'close'` paths report completion) runs the continuation twice. Guard callbacks at trust boundaries:
+A producer that calls its callback twice (a classic bug when both `'error'` and `'close'` paths report completion) runs the continuation twice. Guard callbacks at trust boundaries with the single-use `OnceGate` in [`examples/lib/04-control-flow.ts`](../examples/lib/04-control-flow.ts#OnceGate):
+
+<!-- algorithm: ONCE-CALLBACK lib=../examples/lib/04-control-flow.ts#OnceGate -->
+
+```text
+ONCE-CALLBACK(gate, cb)
+1  // invariant: at most one delivery passes gate.tryAcquire(); later deliveries are refused and reported
+2  if not gate.tryAcquire():
+3     report DUPLICATE
+4     return
+5  invoke cb
+```
+
+The latch takes O(1) time and O(1) space per guarded callback; **Optimizations:** one boolean flag on the gate makes the check branch-predictable and allocation-free on the hot path, trading one closure and one boolean per producer instance for the ability to drop duplicate completions (and the cost of tying that gate to one callback lifetime).
 
 ```ts
+export class OnceGate {
+  private called = false;
+  tryAcquire(): boolean {
+    if (this.called) return false;
+    this.called = true;
+    return true;
+  }
+}
 export function onceCallback<A extends unknown[]>(
   cb: (err: Error | null, ...rest: A) => void,
-  onDuplicate = (e: Error) => process.emitWarning(e),
-) {
-  let called = false;
-  return (err: Error | null, ...rest: A) => {
-    if (called) return onDuplicate(new Error('callback called more than once'));
-    called = true;
+  onDuplicate: (err: Error) => void = (e) => process.emitWarning(e),
+): (err: Error | null, ...rest: A) => void {
+  const gate = new OnceGate();
+  return (err, ...rest) => {
+    if (!gate.tryAcquire()) {
+      onDuplicate(new Error('callback called more than once'));
+      return;
+    }
     cb(err, ...rest);
   };
 }
@@ -350,6 +373,33 @@ flowchart TD
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Async stack trace vanishes at a callback boundary**
+
+- **Naive assumption / failure mode:** A service assumes every error stack shows the HTTP route and caller chain because zero-cost async stack traces work in the promise-based code paths.
+- **Mechanism and observable signal:** V8 reconstructs async frames only through native promise reactions and `await`; once a promise is bridged to a callback or a custom thenable, the throw surfaces from a low-level event callback, so the stack begins at that callback and the request route is absent.
+- **Production practice and trade-off:** Keep `await` through the handler chain, convert callback APIs with `util.promisify` at the edge, and attach request ids through `AsyncLocalStorage` so logs still correlate when stacks are shallow; the trade-off is a small context cost per request and discipline at every library boundary.
+
+**Case 2: Async listener rejection bypasses `emit()` error handling**
+
+- **Naive assumption / failure mode:** Developers attach an `async` listener to a shared `EventEmitter` expecting a thrown error to propagate through the emitter's `'error'` event or the caller's `try/catch`.
+- **Mechanism and observable signal:** `emit()` calls listeners synchronously and ignores a returned promise; an async listener that rejects creates an unhandled rejection, which in default `throw` mode exits the process 1 while other listeners have already run.
+- **Production practice and trade-off:** Enable `captureRejections` on emitters you create (or globally) so rejections route to `'error'`, or wrap the async body in a handler that catches and reports; the trade-off is an extra rejection handler per async listener and explicit error-event policy.
+
+## Expert and Niche Boundary Cases
+
+- **Aborting a parked async iterator rejects `next()` — Trigger:** A consumer is awaiting `events.on(emitter, 'data').next()` when the supplied `AbortSignal` aborts before another event arrives. **Observable signal:** The pending promise rejects with `AbortError` instead of staying unsettled, and the listener is removed; the test asserts the rejection name. **Blast radius:** Request loops waiting on an idle stream can stay stuck past client disconnect if no signal or iterator cleanup exists. **Decision/containment rule:** Pass an `AbortSignal` to `events.on`, catch `AbortError` at the consuming loop, and close the iterator in `finally` so listeners are detached. Proof: [`../examples/04-async-control-flow-and-errors.test.ts`](../examples/04-async-control-flow-and-errors.test.ts) › `"events.on with an AbortSignal: aborting while waiting rejects with AbortError"` — asserts aborting while waiting rejects with `AbortError`.
+- **Parent abort reason defeats a timeout wrapper's own error — Trigger:** A caller aborts its `AbortController` with a custom `Error('shutdown')` while `withTimeout` is waiting on a longer deadline. **Observable signal:** The work rejects with the parent abort reason rather than a local timeout, because `AbortSignal.any` propagates the parent reason; the test asserts the rejection matches `/shutdown/`. **Blast radius:** Shutdown or client-cancel paths can be logged as timeouts and retried, amplifying load during deploys. **Decision/containment rule:** Distinguish `TimeoutError` from caller abort via `signal.reason`/`err.cause` and skip retries for caller cancellation. Proof: [`../examples/04-async-control-flow-and-errors.test.ts`](../examples/04-async-control-flow-and-errors.test.ts) › `"withTimeout propagates a parent abort reason"` — asserts a pre-aborted parent reason rejects with `shutdown`.
+- **`Error.captureStackTrace` hides internal frames — Trigger:** A library constructs an error inside a helper and wants the stack to start at its public caller without including internal factory frames. **Observable signal:** Capturing with the helper as the constructor argument omits `at factory` while keeping `at caller`; the test checks both substring conditions. **Blast radius:** Overusing hidden frames removes the only evidence of where a validation error originated; capturing on hot paths also costs CPU. **Decision/containment rule:** Pass the public entry function as the constructorSkip parameter only at API boundaries, keep `cause` and error `code` for diagnosis, and avoid creating errors for ordinary control flow. Proof: [`../examples/04-async-control-flow-and-errors.test.ts`](../examples/04-async-control-flow-and-errors.test.ts) › `"Error.captureStackTrace omits frames above a given function"` — asserts the captured stack excludes the factory frame and includes the caller.
+
+## Continuity
+
+- **Previous module:** [Module 03: Modules and Packages: the CommonJS Loader, `require(esm)`, Package Exports, Hooks and Type Stripping](03-modules-and-packages.md) — how the code that composes these callbacks and promises is loaded.
+- **Next module:** [Module 05: Buffers, Streams and Backpressure](05-buffers-streams-backpressure.md) — the stream abstraction that carries data and lifecycle events through these async boundaries.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 4 (callbacks, EventEmitter, AbortSignal, error objects and process-level error policy).
+- **Cross-track ownership:** [languages/javascript · Module 07 §4: Cancellation: `AbortController` and `AbortSignal`](../../../languages/javascript/modules/07-async-in-depth.md#4-cancellation-abortcontroller-and-abortsignal) owns generic cancellation and signal propagation patterns; this track adds Node API signal options, `AbortError`/`cause` shapes, emitter listener hazards and process crash policy.
+
 ## Interview Drill
 
 <details><summary>1. Is `EventEmitter.emit` synchronous or asynchronous? What follows from your answer?</summary>
@@ -400,9 +450,4 @@ Whichever side loses keeps running: if work wins, the timeout's timer stays sche
 <details><summary>10. Why should error handling match on `err.code` rather than `err.message`?</summary>
 
 Node documents `code` values (`ENOENT`, `ERR_HTTP_HEADERS_SENT`) as stable API; messages are human-readable and change between releases. System errors also expose `errno` and `syscall`, which identify the failing operation precisely.
-</details>
-
-<details><summary>11. A `try { fs.readFile(p, (err) => { if (err) throw err; }) } catch {}` inside an `async` function does not catch the error. Why?</summary>
-
-The callback runs later, in the poll phase, on a fresh call stack; the `try` block finished long before. The `throw` becomes an uncaught exception. Use the promise API (`await fsp.readFile(p)`) so the failure arrives as a rejection inside the `try`, or handle `err` inside the callback.
 </details>

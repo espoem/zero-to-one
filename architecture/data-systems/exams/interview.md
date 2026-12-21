@@ -1,6 +1,6 @@
 # Data Systems Architecture: Technical Interview & Examination Question Bank
 
-This question bank contains 65 original examination and senior technical interview questions covering foundational data systems architecture, storage engine internals, distributed consistency, and concurrency control.
+This question bank contains 65 original examination and technical interview questions covering foundational data systems architecture, storage engine internals, distributed consistency, and concurrency control.
 
 ---
 
@@ -22,7 +22,7 @@ Which relational algebra operator expresses the elimination of duplicate rows an
 - Why not A: Selection ($\sigma$) filters tuples (rows) based on a boolean predicate, retaining all attributes.
 - Why not C: Theta join combines tuples from two relations satisfying a comparison condition $\theta$.
 - Why not D: Set difference returns tuples in relation $R$ that do not appear in relation $S$.
-- Ref: [modules/01-data-models-and-query-languages.md](../modules/01-data-models-and-query-languages.md#relational-algebra-formal-algebraic-primitives), Codd (1970)
+- Ref: [modules/01-data-models-and-query-languages.md](../modules/01-data-models-and-query-languages.md#1-formal-foundations-relational-algebra-and-relational-calculus), Codd (1970), https://www.postgresql.org/docs/current/ddl-constraints.html
 
 </details>
 
@@ -37,13 +37,13 @@ A relation $R(A, B, C, D)$ has functional dependencies $A \rightarrow B$ and $B 
 
 <details><summary>Answer</summary>
 
-**A and C.**
+**A, C.**
 
 - A is correct: $A$ is a proper subset of candidate key $(A, D)$, and $B$ is non-prime. $A \rightarrow B$ is a partial dependency, violating 2NF.
 - C is correct: Decomposing into $R_1(A, B)$, $R_2(B, C)$, and $R_3(A, D)$ preserves functional dependencies $A \rightarrow B$ and $B \rightarrow C$, retains candidate key $(A, D)$ in $R_3$, and leaves all sub-relations in BCNF.
 - Why not B: Satisfying candidate key uniqueness does not prevent non-prime attributes from depending on a proper subset of the key.
 - Why not D: Transitive dependency of non-prime attributes violates 3NF; it does not satisfy it.
-- Ref: [modules/01-data-models-and-query-languages.md](../modules/01-data-models-and-query-languages.md#functional-dependencies-and-normal-forms-1nf-through-bcnf)
+- Ref: [modules/01-data-models-and-query-languages.md](../modules/01-data-models-and-query-languages.md#2-normalization-theory-functional-dependencies-to-bcnf), https://www.postgresql.org/docs/current/ddl-constraints.html
 
 </details>
 
@@ -63,7 +63,7 @@ An e-commerce platform stores user profiles with frequently changing dynamic att
 - Why not A: Migrating entire user accounts to a document store degrades transactional isolation and forces fragile distributed transactions during payments.
 - Why not C: EAV schemas create massive table bloat, destroy cache locality, require deep self-joins, and break query optimization.
 - Why not D: Unindexed blobs force full-table scans for any analytical filtering on marketing attributes.
-- Ref: [modules/01-data-models-and-query-languages.md](../modules/01-data-models-and-query-languages.md#4-schema-on-read-versus-schema-on-write)
+- Ref: [modules/01-data-models-and-query-languages.md](../modules/01-data-models-and-query-languages.md#4-schema-on-read-versus-schema-on-write), https://www.postgresql.org/docs/current/ddl-constraints.html
 
 </details>
 
@@ -83,7 +83,7 @@ Consider a relation with multivalued dependency $A \twoheadrightarrow B$. Under 
 - Why not A: The concept of prime attributes applies to 3NF definitions, not 4NF multivalued dependencies.
 - Why not C: 3NF is necessary but insufficient; BCNF is required before 4NF, and BCNF relations can still contain non-trivial multivalued anomalies.
 - Why not D: Multivalued independence is what caused the cross-product tuple multiplication anomaly in the first place.
-- Ref: [modules/01-data-models-and-query-languages.md](../modules/01-data-models-and-query-languages.md#higher-normal-forms-4nf-5nf-and-denormalization-tradeoffs)
+- Ref: [modules/01-data-models-and-query-languages.md](../modules/01-data-models-and-query-languages.md#higher-normal-forms-4nf-5nf-and-denormalization-trade-offs), https://www.postgresql.org/docs/current/ddl-constraints.html
 
 </details>
 
@@ -101,7 +101,7 @@ Order the normal forms from least restrictive (weakest constraints) to most rest
 **A.** The progression from least restrictive to most restrictive constraints is: 1NF (atomicity) $\rightarrow$ 2NF (no partial key dependencies) $\rightarrow$ 3NF (no transitive dependencies) $\rightarrow$ BCNF (every determinant is a superkey) $\rightarrow$ 4NF (no multivalued dependencies). In terms of the sets of compliant relations satisfying each constraint level, the containment hierarchy is $\text{4NF} \subset \text{BCNF} \subset \text{3NF} \subset \text{2NF} \subset \text{1NF}$ (stronger normal forms constrain relations to a strict subset).
 
 - Why not B, C, D: 1NF precedes 2NF, which precedes 3NF, which precedes BCNF, which precedes 4NF.
-- Ref: [modules/01-data-models-and-query-languages.md](../modules/01-data-models-and-query-languages.md#functional-dependencies-and-normal-forms-1nf-through-bcnf)
+- Ref: [modules/01-data-models-and-query-languages.md](../modules/01-data-models-and-query-languages.md#2-normalization-theory-functional-dependencies-to-bcnf), https://www.postgresql.org/docs/current/ddl-constraints.html
 
 </details>
 
@@ -125,7 +125,7 @@ In a slotted page physical architecture, how does the page header organize varia
 - Why not B: Hardcoding offsets contiguously without slot indirection requires rewriting external index pointers whenever a tuple expands or deletes.
 - Why not C: Variable-length attributes cannot be constrained to fixed slots without massive internal fragmentation or pointer chasing.
 - Why not D: Growing tuples from the front would collide immediately with the growing slot array.
-- Ref: [modules/02-storage-engines-b-trees-and-lsm.md](../modules/02-storage-engines-b-trees-and-lsm.md#mechanical-layout-of-a-slotted-page), [01-slotted-page.test.ts](../examples/01-slotted-page.test.ts)
+- Ref: [modules/02-storage-engines-b-trees-and-lsm.md](../modules/02-storage-engines-b-trees-and-lsm.md#mechanical-layout-of-a-slotted-page), [01-slotted-page.test.ts](../examples/01-slotted-page.test.ts), https://www.postgresql.org/docs/current/storage-page-layout.html
 
 </details>
 
@@ -145,7 +145,7 @@ Why does the Lehman-Yao B-link tree algorithm eliminate the need for top-down re
 - Why not A: B-Trees live on disk pages, not solely within CPU registers.
 - Why not C: Lehman-Yao is specifically designed to maximize concurrent readers and writers without exclusive tree latches.
 - Why not D: Crash recovery logging is orthogonal to concurrent structural modification latching.
-- Ref: [modules/02-storage-engines-b-trees-and-lsm.md](../modules/02-storage-engines-b-trees-and-lsm.md#concurrency-and-the-lehman-yao-b-link-tree-algorithm), Lehman & Yao (1981)
+- Ref: [modules/02-storage-engines-b-trees-and-lsm.md](../modules/02-storage-engines-b-trees-and-lsm.md#concurrency-and-the-lehman-yao-b-link-tree-algorithm), Lehman & Yao (1981), https://www.postgresql.org/docs/current/storage-page-layout.html
 
 </details>
 
@@ -165,7 +165,7 @@ An analytics logging engine experiences $150{,}000$ write operations per second 
 - Why not B: B+Trees easily handle strings of arbitrary length using prefix compression and overflow pages.
 - Why not C: Buffer pool managers manage concurrency with frame latches, not thread crashes.
 - Why not D: LSM-Trees perform heavy background compaction; they do not avoid compaction.
-- Ref: [modules/02-storage-engines-b-trees-and-lsm.md](../modules/02-storage-engines-b-trees-and-lsm.md#3-append-only-storage-engines-log-structured-merge-trees-lsm), [03-mini-lsm.test.ts](../examples/03-mini-lsm.test.ts)
+- Ref: [modules/02-storage-engines-b-trees-and-lsm.md](../modules/02-storage-engines-b-trees-and-lsm.md#3-append-only-storage-engines-log-structured-merge-trees-lsm), [03-mini-lsm.test.ts](../examples/03-mini-lsm.test.ts), https://www.postgresql.org/docs/current/storage-page-layout.html
 
 </details>
 
@@ -180,13 +180,13 @@ Which of the following statements correctly characterize the RUM Conjecture in d
 
 <details><summary>Answer</summary>
 
-**B and C.**
+**B, C.**
 
 - B is correct: Adding secondary indexes and maintaining sorted clustered pages reduces read lookup time but penalizes write updates and consumes storage.
 - C is correct: LSM-trees optimize update costs by appending sequentially, but readers must check multiple levels and SSTables (read amplification) and space is temporarily duplicated until compaction runs.
 - Why not A: The RUM conjecture formally proves that you can only optimize two of the three dimensions at the expense of the third.
 - Why not D: Disk I/O latency is orders of magnitude slower than RAM; eliminating memory structures severely degrades latency.
-- Ref: [modules/02-storage-engines-b-trees-and-lsm.md](../modules/02-storage-engines-b-trees-and-lsm.md), Athanassoulis et al. (2016)
+- Ref: [modules/02-storage-engines-b-trees-and-lsm.md](../modules/02-storage-engines-b-trees-and-lsm.md#2-in-place-update-engines-b-trees-btrees-and-b-link-trees), Athanassoulis et al. (2016), https://www.postgresql.org/docs/current/storage-page-layout.html
 
 </details>
 
@@ -206,7 +206,7 @@ In an LSM storage engine using Leveled Compaction (LCS), Level $L$ has a capacit
 - Why not A: A factor of 1 only occurs if there is zero key overlap across adjacent levels (extremely rare in random write workloads).
 - Why not C: The ratio between adjacent levels is 10, not 100.
 - Why not D: Compaction merges and sorts physical keys on disk; it cannot be zero-copy.
-- Ref: [modules/02-storage-engines-b-trees-and-lsm.md](../modules/02-storage-engines-b-trees-and-lsm.md#compaction-strategies-leveled-versus-size-tiered)
+- Ref: [modules/02-storage-engines-b-trees-and-lsm.md](../modules/02-storage-engines-b-trees-and-lsm.md#compaction-strategies-leveled-versus-size-tiered), https://www.postgresql.org/docs/current/storage-page-layout.html
 
 </details>
 
@@ -230,7 +230,7 @@ In Okapi BM25 full-text scoring, what is the role of parameter $b$ in the docume
 - Why not A: Parameter $k_1$ controls term frequency saturation, not $b$.
 - Why not C: Inverted index compression is handled by algorithms like PForDelta or Roaring Bitmaps.
 - Why not D: IDF prevents common words from dominating; $b$ normalizes document verbosity.
-- Ref: [modules/03-indexing-theory-and-vector-search.md](../modules/03-indexing-theory-and-vector-search.md#2-inverted-indexes-and-text-retrieval-tf-idf-and-bm25), Robertson et al. (1994)
+- Ref: [modules/03-indexing-theory-and-vector-search.md](../modules/03-indexing-theory-and-vector-search.md#2-inverted-indexes-and-text-retrieval-tf-idf-and-bm25), Robertson et al. (1994), https://www.elastic.co/docs/reference/elasticsearch/index-settings/similarity
 
 </details>
 
@@ -250,7 +250,7 @@ A vector database indexing 100 million 1536-dimensional embedding vectors experi
 - Why not A: Brute-force scanning 100 million vectors on each query yields unacceptable multi-second latencies.
 - Why not C: Text representations inflate memory usage even further.
 - Why not D: Setting $M=0$ destroys the graph edges, rendering HNSW completely incapable of navigation.
-- Ref: [modules/03-indexing-theory-and-vector-search.md](../modules/03-indexing-theory-and-vector-search.md)
+- Ref: [modules/03-indexing-theory-and-vector-search.md](../modules/03-indexing-theory-and-vector-search.md#4-vector-search-and-approximate-nearest-neighbors-ann), https://www.elastic.co/docs/reference/elasticsearch/index-settings/similarity
 
 </details>
 
@@ -265,13 +265,13 @@ Which of the following statements regarding HNSW (Hierarchical Navigable Small W
 
 <details><summary>Answer</summary>
 
-**A and C.**
+**A, C.**
 
 - A is correct: Top layers contain exponentially fewer nodes with wide skip connections, providing $O(\log N)$ search complexity across the metric space.
 - C is correct: Layer 0 contains all vectors in the dataset and establishes fine-grained local neighbor connections.
 - Why not B: HNSW supports incremental insertions; vectors are probabilistically assigned a maximum layer and linked without global rebuilds.
 - Why not D: HNSW is an _approximate_ nearest neighbor (ANN) algorithm; recall is tunable via $efSearch$ and $M$ but is not 100% guaranteed.
-- Ref: [modules/03-indexing-theory-and-vector-search.md](../modules/03-indexing-theory-and-vector-search.md#2-hierarchical-navigable-small-world-hnsw), Malkov & Yashunin (2018)
+- Ref: [modules/03-indexing-theory-and-vector-search.md](../modules/03-indexing-theory-and-vector-search.md#2-hierarchical-navigable-small-world-hnsw), Malkov & Yashunin (2018), https://www.elastic.co/docs/reference/elasticsearch/index-settings/similarity
 
 </details>
 
@@ -291,7 +291,7 @@ Why are B+Trees ineffective for indexing multi-dimensional spatial points $(x, y
 - Why not A: B+Trees easily index single-dimensional floats and doubles.
 - Why not C: B+Trees scale to trillions of rows.
 - Why not D: Block size alignment is a standard feature of B+Trees, not a multi-dimensional limitation.
-- Ref: [modules/03-indexing-theory-and-vector-search.md](../modules/03-indexing-theory-and-vector-search.md#3-multidimensional-and-spatial-indexing-r-trees-and-bkd-trees)
+- Ref: [modules/03-indexing-theory-and-vector-search.md](../modules/03-indexing-theory-and-vector-search.md#3-multidimensional-and-spatial-indexing-r-trees-and-bkd-trees), https://www.elastic.co/docs/reference/elasticsearch/index-settings/similarity
 
 </details>
 
@@ -311,7 +311,7 @@ In inverted index postings list compression, why is Roaring Bitmaps preferred ov
 - Why not B: Roaring Bitmaps are a compression structure, not an encryption protocol.
 - Why not C: They are used _inside_ inverted index postings lists, not as a replacement for them.
 - Why not D: Roaring Bitmaps run on standard CPU architectures and leverage AVX-512/NEON vector instructions.
-- Ref: [modules/03-indexing-theory-and-vector-search.md](../modules/03-indexing-theory-and-vector-search.md#2-inverted-indexes-and-text-retrieval-tf-idf-and-bm25), Chambi et al. (2016)
+- Ref: [modules/03-indexing-theory-and-vector-search.md](../modules/03-indexing-theory-and-vector-search.md#2-inverted-indexes-and-text-retrieval-tf-idf-and-bm25), Chambi et al. (2016), https://www.elastic.co/docs/reference/elasticsearch/index-settings/similarity
 
 </details>
 
@@ -335,7 +335,7 @@ Why do production database engines (e.g. PostgreSQL, MySQL InnoDB, CockroachDB) 
 - Why not A: 64-bit OS kernels easily map hundreds of terabytes.
 - Why not C: `mmap` supports random access anywhere in the mapped memory window.
 - Why not D: Bypassing CPU cache is impossible; user-space buffer pools explicitly utilize CPU caches.
-- Ref: [modules/04-buffer-management-and-operating-system-io.md](../modules/04-buffer-management-and-operating-system-io.md), Crotty et al. (CIDR 2022)
+- Ref: [modules/04-buffer-management-and-operating-system-io.md](../modules/04-buffer-management-and-operating-system-io.md#1-operating-system-page-cache-versus-dbms-buffer-pool-the-double-buffering-dilemma), Crotty et al. (CIDR 2022), https://man7.org/linux/man-pages/man7/io_uring.7.html
 
 </details>
 
@@ -355,7 +355,7 @@ How does the CLOCK eviction algorithm approximate Least Recently Used (LRU) whil
 - Why not A: Random eviction provides poor hit rates and does not capture temporal locality.
 - Why not C: CLOCK refers to the circular rotating hand, not physical wall-clock GPS hardware.
 - Why not D: Alphabetical eviction has zero correlation with query access patterns.
-- Ref: [modules/04-buffer-management-and-operating-system-io.md](../modules/04-buffer-management-and-operating-system-io.md#3-buffer-replacement-policies-lru-2q-clock-and-lirs), [04-buffer-pool.test.ts](../examples/04-buffer-pool.test.ts)
+- Ref: [modules/04-buffer-management-and-operating-system-io.md](../modules/04-buffer-management-and-operating-system-io.md#3-buffer-replacement-policies-lru-2q-clock-and-lirs), [04-buffer-pool.test.ts](../examples/04-buffer-pool.test.ts), https://man7.org/linux/man-pages/man7/io_uring.7.html
 
 </details>
 
@@ -375,7 +375,7 @@ A database undergoes a sequential scan of a 500 GB table while concurrent transa
 - Why not B: Out-of-memory panics do not occur because buffer pools have fixed frame allocations.
 - Why not C: Reading pages does not corrupt index structures.
 - Why not D: Sequential reads do not generate WAL records.
-- Ref: [modules/04-buffer-management-and-operating-system-io.md](../modules/04-buffer-management-and-operating-system-io.md#3-buffer-replacement-policies-lru-2q-clock-and-lirs), Johnson & Shasha (1994)
+- Ref: [modules/04-buffer-management-and-operating-system-io.md](../modules/04-buffer-management-and-operating-system-io.md#3-buffer-replacement-policies-lru-2q-clock-and-lirs), Johnson & Shasha (1994), https://man7.org/linux/man-pages/man7/io_uring.7.html
 
 </details>
 
@@ -395,7 +395,7 @@ What was the core revelation of the PostgreSQL "fsyncgate" incident regarding Li
 - Why not A: Partition tables are unaffected by file fsync calls.
 - Why not C: Fsyncgate was about silent error masking, not throughput throttling.
 - Why not D: File descriptors remain open; error codes were simply discarded.
-- Ref: [modules/04-buffer-management-and-operating-system-io.md](../modules/04-buffer-management-and-operating-system-io.md#5-linux-storage-mechanics-the-fsyncgate-flaw-o_direct-and-io_uring)
+- Ref: [modules/04-buffer-management-and-operating-system-io.md](../modules/04-buffer-management-and-operating-system-io.md#5-linux-storage-mechanics-the-fsyncgate-flaw-o_direct-and-io_uring), https://man7.org/linux/man-pages/man7/io_uring.7.html
 
 </details>
 
@@ -410,13 +410,13 @@ Which of the following advantages are provided by Linux `io_uring` for high-thro
 
 <details><summary>Answer</summary>
 
-**A and B.**
+**A, B.**
 
 - A is correct: `io_uring` allows submitting batch I/O requests without spawning dedicated posix threads or blocking application execution threads.
 - B is correct: The Submission Queue (SQ) and Completion Queue (CQ) are lockless ring buffers mapped into both user space and kernel space, allowing request dispatch with zero syscall context switches in polled mode.
 - Why not C: `io_uring` is an I/O subsystem; it has nothing to do with database durability logging invariants.
 - Why not D: Hardware RAID management is managed by disk controllers or Linux `mdadm`, not `io_uring`.
-- Ref: [modules/04-buffer-management-and-operating-system-io.md](../modules/04-buffer-management-and-operating-system-io.md#5-linux-storage-mechanics-the-fsyncgate-flaw-o_direct-and-io_uring), Axboe (2019)
+- Ref: [modules/04-buffer-management-and-operating-system-io.md](../modules/04-buffer-management-and-operating-system-io.md#5-linux-storage-mechanics-the-fsyncgate-flaw-o_direct-and-io_uring), Axboe (2019), https://man7.org/linux/man-pages/man7/io_uring.7.html
 
 </details>
 
@@ -440,7 +440,7 @@ In the formal taxonomy of isolation anomalies defined by Berenson et al. (1995) 
 - Why not B: Both anomalies apply equally to single-node and distributed systems.
 - Why not C: Both are isolation anomalies, not atomicity or durability violations.
 - Why not D: Repeatable Read prevents Non-Repeatable Read; Read Committed allows both.
-- Ref: [modules/05-transactions-acid-and-isolation-levels.md](../modules/05-transactions-acid-and-isolation-levels.md), Berenson et al. (1995)
+- Ref: [modules/05-transactions-acid-and-isolation-levels.md](../modules/05-transactions-acid-and-isolation-levels.md#2-the-concurrency-anomaly-hierarchy-berenson-and-adya-frameworks), Berenson et al. (1995), https://www.postgresql.org/docs/current/transaction-iso.html
 
 </details>
 
@@ -462,7 +462,7 @@ Two doctors on call, Alice and Bob, both submit requests to take medical leave s
 - Why not A: Neither transaction wrote uncommitted values written by the other (no Dirty Write).
 - Why not C: Neither row was overwritten; both rows transitioned from active to inactive.
 - Why not D: No new rows were inserted; existing records were updated.
-- Ref: [modules/05-transactions-acid-and-isolation-levels.md](../modules/05-transactions-acid-and-isolation-levels.md), [05-mvcc-transaction-manager.test.ts](../examples/05-mvcc-transaction-manager.test.ts)
+- Ref: [modules/05-transactions-acid-and-isolation-levels.md](../modules/05-transactions-acid-and-isolation-levels.md#2-the-concurrency-anomaly-hierarchy-berenson-and-adya-frameworks), [05-mvcc-transaction-manager.test.ts](../examples/05-mvcc-transaction-manager.test.ts), https://www.postgresql.org/docs/current/transaction-iso.html
 
 </details>
 
@@ -482,7 +482,7 @@ How does Serializable Snapshot Isolation (SSI, Cahill et al. 2008) eliminate Wri
 - Why not A: SSI maintains the core MVCC principle: readers never block writers, and writers never block readers.
 - Why not C: Sequential single-thread execution is VoltDB/Redis architecture, not SSI.
 - Why not D: SSI avoids coarse table locks completely.
-- Ref: [modules/05-transactions-acid-and-isolation-levels.md](../modules/05-transactions-acid-and-isolation-levels.md#3-serializable-snapshot-isolation-ssi), Cahill, Rohm & Fekete (2008)
+- Ref: [modules/05-transactions-acid-and-isolation-levels.md](../modules/05-transactions-acid-and-isolation-levels.md#3-serializable-snapshot-isolation-ssi), Cahill, Rohm & Fekete (2008), https://www.postgresql.org/docs/current/transaction-iso.html
 
 </details>
 
@@ -510,7 +510,7 @@ As formally proven by Berenson et al. (1995) in _A Critique of ANSI SQL Isolatio
 2. Conversely, strict locking-based Repeatable Read prevents Write Skew ($A5B$), whereas Snapshot Isolation permits Write Skew anomalies. _(Note: Commercial engines such as PostgreSQL implement their `REPEATABLE READ` SQL isolation level using Snapshot Isolation)._
 
 - Why not B, C, D: Read Uncommitted is strictly the weakest level; ANSI Repeatable Read precedes Serializable; SI is incomparable to ANSI RR rather than identical or strictly weaker/stronger.
-- Ref: [modules/05-transactions-acid-and-isolation-levels.md](../modules/05-transactions-acid-and-isolation-levels.md), Berenson et al. (1995)
+- Ref: [modules/05-transactions-acid-and-isolation-levels.md](../modules/05-transactions-acid-and-isolation-levels.md#2-the-concurrency-anomaly-hierarchy-berenson-and-adya-frameworks), Berenson et al. (1995), https://www.postgresql.org/docs/current/transaction-iso.html
 
 </details>
 
@@ -530,7 +530,7 @@ Under Multi-Version Concurrency Control (MVCC), a row is updated by Transaction 
 - Why not A: Reading $T_{110}$'s commit would violate Snapshot Isolation and cause a Non-Repeatable Read.
 - Why not C: MVCC read operations do not take write locks and never trigger deadlocks.
 - Why not D: Deletions or updates by younger transactions are ignored by older active snapshots.
-- Ref: [modules/05-transactions-acid-and-isolation-levels.md](../modules/05-transactions-acid-and-isolation-levels.md#2-multi-version-concurrency-control-mvcc-and-snapshot-isolation), [05-mvcc-transaction-manager.test.ts](../examples/05-mvcc-transaction-manager.test.ts)
+- Ref: [modules/05-transactions-acid-and-isolation-levels.md](../modules/05-transactions-acid-and-isolation-levels.md#2-multi-version-concurrency-control-mvcc-and-snapshot-isolation), [05-mvcc-transaction-manager.test.ts](../examples/05-mvcc-transaction-manager.test.ts), https://www.postgresql.org/docs/current/transaction-iso.html
 
 </details>
 
@@ -552,7 +552,7 @@ What does the Steal / No-Force policy in database buffer management specify?
 **A.** Steal policy allows the buffer manager to flush dirty pages belonging to uncommitted transactions to disk to reclaim frames for other queries (requiring UNDO logging during crash recovery). No-Force policy means a transaction can commit as soon as its WAL records are synced, without forcing modified data pages to disk (requiring REDO logging).
 
 - Why not B, C, D: Steal/Force are formal database concepts governing the relationship between the buffer pool and persistent disk pages.
-- Ref: [modules/06-durability-wal-and-crash-recovery.md](../modules/06-durability-wal-and-crash-recovery.md#1-buffer-management-policies-steal-no-steal-force-and-no-force), Haerder & Reuter (1983)
+- Ref: [modules/06-durability-wal-and-crash-recovery.md](../modules/06-durability-wal-and-crash-recovery.md#1-buffer-management-policies-steal-no-steal-force-and-no-force), Haerder & Reuter (1983), https://www.postgresql.org/docs/current/wal-intro.html
 
 </details>
 
@@ -572,7 +572,7 @@ A database server experiences a sudden power loss. Upon reboot, the ARIES crash 
 - Why not A: Rolling back loser transactions occurs in the _Undo_ phase, not the Redo phase.
 - Why not C: Full backups are only used for catastrophic media failure recovery, not standard crash recovery.
 - Why not D: B+Tree index changes are WAL-logged and recovered identically to data pages.
-- Ref: [modules/06-durability-wal-and-crash-recovery.md](../modules/06-durability-wal-and-crash-recovery.md), Mohan et al. (1992)
+- Ref: [modules/06-durability-wal-and-crash-recovery.md](../modules/06-durability-wal-and-crash-recovery.md#3-the-aries-recovery-algorithm), Mohan et al. (1992), https://www.postgresql.org/docs/current/wal-intro.html
 
 </details>
 
@@ -592,7 +592,7 @@ Why are Compensation Log Records (CLRs) recorded during the Undo phase of ARIES,
 - Why not B: Erasing log files during crash recovery would destroy durability and corrupt data.
 - Why not C: Aborting transactions is the fundamental requirement of rollback; it cannot be disabled.
 - Why not D: Uncommitted transactions must be rolled back, never artificially committed.
-- Ref: [modules/06-durability-wal-and-crash-recovery.md](../modules/06-durability-wal-and-crash-recovery.md), [06-aries-wal-recovery.test.ts](../examples/06-aries-wal-recovery.test.ts)
+- Ref: [modules/06-durability-wal-and-crash-recovery.md](../modules/06-durability-wal-and-crash-recovery.md#3-the-aries-recovery-algorithm), [06-aries-wal-recovery.test.ts](../examples/06-aries-wal-recovery.test.ts), https://www.postgresql.org/docs/current/wal-intro.html
 
 </details>
 
@@ -618,7 +618,7 @@ Order the three phases of the ARIES recovery algorithm in their correct executio
 3. Undo: Scans backward to roll back all loser transactions.
 
 - Why not A, C, D: Redo cannot begin until Analysis determines the active transaction table and smallest `recLSN`; Undo cannot begin until history has been restored by Redo.
-- Ref: [modules/06-durability-wal-and-crash-recovery.md](../modules/06-durability-wal-and-crash-recovery.md)
+- Ref: [modules/06-durability-wal-and-crash-recovery.md](../modules/06-durability-wal-and-crash-recovery.md#3-the-aries-recovery-algorithm), https://www.postgresql.org/docs/current/wal-intro.html
 
 </details>
 
@@ -638,7 +638,7 @@ What is the purpose of Group Commit in write-ahead log management?
 - Why not A: Transactions execute concurrently across multiple threads; only the I/O flush is grouped.
 - Why not C: Group commit is a low-level WAL I/O optimization, not application query batching.
 - Why not D: Tablespace organization is unrelated to WAL group commit.
-- Ref: [modules/06-durability-wal-and-crash-recovery.md](../modules/06-durability-wal-and-crash-recovery.md#group-commit-optimization)
+- Ref: [modules/06-durability-wal-and-crash-recovery.md](../modules/06-durability-wal-and-crash-recovery.md#group-commit-optimization), https://www.postgresql.org/docs/current/wal-intro.html
 
 </details>
 
@@ -662,7 +662,7 @@ In a leaderless replicated storage cluster (Dynamo-style) with $N$ replicas, wri
 - Why not A: If $W + R \le N$, the read quorum may query disjoint replicas that never received the latest write, returning stale data.
 - Why not C: If $W=1, R=1$ in a cluster where $N \ge 2$, $W+R = 2 \le N$, permitting stale reads.
 - Why not D: Multiplying cluster factors is mathematically invalid for quorum intersection.
-- Ref: [modules/07-replication-mechanics-and-consensus.md](../modules/07-replication-mechanics-and-consensus.md#3-leaderless-replication-dynamo-style-quorums), [07-replication-quorum.test.ts](../examples/07-replication-quorum.test.ts)
+- Ref: [modules/07-replication-mechanics-and-consensus.md](../modules/07-replication-mechanics-and-consensus.md#3-leaderless-replication-dynamo-style-quorums), [07-replication-quorum.test.ts](../examples/07-replication-quorum.test.ts), https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
 
 </details>
 
@@ -682,7 +682,7 @@ A user updates their account profile picture on an e-commerce website backed by 
 - Why not A: Monotonic reads guarantees that a user who observes state $S_1$ will never later observe older state $S_0$; it does not guarantee immediate observation of fresh writes.
 - Why not C: Terminating replicas destroys read scaling.
 - Why not D: The transaction already committed atomically on the leader; the issue is replication lag.
-- Ref: [modules/07-replication-mechanics-and-consensus.md](../modules/07-replication-mechanics-and-consensus.md#3-replication-lag-anomalies)
+- Ref: [modules/07-replication-mechanics-and-consensus.md](../modules/07-replication-mechanics-and-consensus.md#3-replication-lag-anomalies), https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
 
 </details>
 
@@ -702,7 +702,7 @@ In Martin Kleppmann's critique of the Redlock distributed locking algorithm, why
 - Why not A: Redis is built entirely on TCP/IP sockets.
 - Why not C: Redis cluster nodes run on standard multi-core systems.
 - Why not D: Redis key value typing is orthogonal to distributed lease safety.
-- Ref: [modules/07-replication-mechanics-and-consensus.md](../modules/07-replication-mechanics-and-consensus.md#martin-kleppmanns-critique-of-distributed-locks-the-redlock-flaw), Kleppmann (2016)
+- Ref: [modules/07-replication-mechanics-and-consensus.md](../modules/07-replication-mechanics-and-consensus.md#martin-kleppmanns-critique-of-distributed-locks-the-redlock-flaw), Kleppmann (2016), https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
 
 </details>
 
@@ -717,13 +717,13 @@ Which of the following statements are correct regarding physical versus logical 
 
 <details><summary>Answer</summary>
 
-**A and C.**
+**A, C.**
 
 - A is correct: Physical replication duplicates binary disk pages and exact WAL byte streams; it requires byte-for-byte binary compatibility across the cluster.
 - C is correct: Logical decoding extracts data change tuples (INSERT, UPDATE, DELETE) independent of physical storage layouts, making cross-version replication and Kafka CDC ingestion possible.
 - Why not B: Statement-based replication of non-deterministic functions (`NOW()`, `UUID()`) produces data divergences; modern logical replication streams row changes, not raw SQL strings.
 - Why not D: Physical standbys are strictly read-only; they cannot write local tables because binary WAL replays would conflict with local page alterations.
-- Ref: [modules/07-replication-mechanics-and-consensus.md](../modules/07-replication-mechanics-and-consensus.md)
+- Ref: [modules/07-replication-mechanics-and-consensus.md](../modules/07-replication-mechanics-and-consensus.md#2-quorum-consensus-mathematics-w--r--n), https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
 
 </details>
 
@@ -743,7 +743,7 @@ What is the function of Read Repair in leaderless storage architectures?
 - Why not A: Filesystem repair is handled by `fsck`, not database read repair.
 - Why not C: JIT compilers optimize queries, not replication.
 - Why not D: Read repair operates online during standard client read operations.
-- Ref: [modules/07-replication-mechanics-and-consensus.md](../modules/07-replication-mechanics-and-consensus.md#3-leaderless-replication-dynamo-style-quorums), [07-replication-quorum.test.ts](../examples/07-replication-quorum.test.ts)
+- Ref: [modules/07-replication-mechanics-and-consensus.md](../modules/07-replication-mechanics-and-consensus.md#3-leaderless-replication-dynamo-style-quorums), [07-replication-quorum.test.ts](../examples/07-replication-quorum.test.ts), https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
 
 </details>
 
@@ -767,7 +767,7 @@ In consistent hashing, what is the primary benefit of introducing Virtual Nodes 
 - Why not A: Network encryption is handled by TLS/mTLS, not consistent hashing.
 - Why not C: Consistent hashing fundamentally requires hashing algorithms (Murmur3, FNV-1a, SHA).
 - Why not D: Consistent hashing is a routing abstraction; data can reside on SSD or disk.
-- Ref: [modules/08-partitioning-sharding-and-routing.md](../modules/08-partitioning-sharding-and-routing.md#3-consistent-hashing-karger-et-al-1997), [08-consistent-hashing.test.ts](../examples/08-consistent-hashing.test.ts)
+- Ref: [modules/08-partitioning-sharding-and-routing.md](../modules/08-partitioning-sharding-and-routing.md#3-consistent-hashing-karger-et-al-1997), [08-consistent-hashing.test.ts](../examples/08-consistent-hashing.test.ts), https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/
 
 </details>
 
@@ -787,7 +787,7 @@ A cluster consists of $N = 4$ nodes and stores 100,000 keys using consistent has
 - Why not A: Modular hashing rebalances almost all keys; consistent hashing minimizes rebalancing.
 - Why not C: 50% migration only occurs when doubling a cluster from 1 to 2 nodes.
 - Why not D: Adding a node to accept writes requires routing existing keys to it.
-- Ref: [modules/08-partitioning-sharding-and-routing.md](../modules/08-partitioning-sharding-and-routing.md#3-consistent-hashing-karger-et-al-1997), Karger et al. (1997)
+- Ref: [modules/08-partitioning-sharding-and-routing.md](../modules/08-partitioning-sharding-and-routing.md#3-consistent-hashing-karger-et-al-1997), Karger et al. (1997), https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/
 
 </details>
 
@@ -802,13 +802,13 @@ What are the trade-offs between Document-Partitioned (Local) Secondary Indexes a
 
 <details><summary>Answer</summary>
 
-**A and C.**
+**A, C.**
 
 - A is correct: Local indexes isolate updates to a single node (co-located with the primary data row), but searching for a secondary term requires querying every shard in parallel (scatter-gather) and aggregating results.
 - C is correct: Global indexes route lookups for a given term directly to the shard owning that term, but writing a row requires updating both the primary data shard and the remote global index shard.
 - Why not B: Primary keys remain mandatory for unique record identification.
 - Why not D: Local indexes support arbitrary column types.
-- Ref: [modules/08-partitioning-sharding-and-routing.md](../modules/08-partitioning-sharding-and-routing.md#2-secondary-indexes-in-partitioned-databases-local-versus-global)
+- Ref: [modules/08-partitioning-sharding-and-routing.md](../modules/08-partitioning-sharding-and-routing.md#2-secondary-indexes-in-partitioned-databases-local-versus-global), https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/
 
 </details>
 
@@ -828,7 +828,7 @@ A distributed time-series database partitions data by sensor timestamp (e.g. ran
 - Why not A: SSD hardware is superior to HDD; changing disk types does not fix hotspot routing.
 - Why not C: Deadlocks are not resolved by dropping essential indexes.
 - Why not D: Periodic restarts do not resolve architectural workload imbalances.
-- Ref: [modules/08-partitioning-sharding-and-routing.md](../modules/08-partitioning-sharding-and-routing.md#1-partitioning-strategies-range-hash-and-consistent-hashing)
+- Ref: [modules/08-partitioning-sharding-and-routing.md](../modules/08-partitioning-sharding-and-routing.md#1-partitioning-strategies-range-hash-and-consistent-hashing), https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/
 
 </details>
 
@@ -848,7 +848,7 @@ Why does the tail latency ($P99.9$) of scatter-gather queries across 100 partiti
 - Why not A: Cluster communication uses high-speed Ethernet / InfiniBand.
 - Why not C: Queries execute in parallel across all shards.
 - Why not D: Disk decryption is performed locally at the storage layer, not by the query coordinator.
-- Ref: [modules/08-partitioning-sharding-and-routing.md](../modules/08-partitioning-sharding-and-routing.md#2-tail-latency-meltdown-via-unbounded-scatter-gather-fanout), Dean & Barroso (2013)
+- Ref: [modules/08-partitioning-sharding-and-routing.md](../modules/08-partitioning-sharding-and-routing.md#2-tail-latency-meltdown-via-unbounded-scatter-gather-fanout), Dean & Barroso (2013), https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/
 
 </details>
 
@@ -872,7 +872,7 @@ In high-throughput systems, what is the fundamental flaw of the Cache-Aside patt
 - Why not A: Cache expiration in Redis/Memcached has no direct deletion effect on database tables.
 - Why not C: Cache misses simply return null; they do not crash the cache server.
 - Why not D: Reads succeed once the database responds, but with extreme latency degradation.
-- Ref: [modules/09-caching-theory-and-consistency.md](../modules/09-caching-theory-and-consistency.md#4-cache-stampede-thundering-herd-and-the-xfetch-algorithm), [09-cache-xfetch.test.ts](../examples/09-cache-xfetch.test.ts)
+- Ref: [modules/09-caching-theory-and-consistency.md](../modules/09-caching-theory-and-consistency.md#4-cache-stampede-thundering-herd-and-the-xfetch-algorithm), [09-cache-xfetch.test.ts](../examples/09-cache-xfetch.test.ts), https://redis.io/docs/latest/develop/use/patterns/
 
 </details>
 
@@ -892,7 +892,7 @@ How does the XFetch algorithm (Vattani et al. 2015) prevent cache stampedes prob
 - Why not A: Deleting entries prematurely increases database load.
 - Why not C: Browser storage does not coordinate backend server load.
 - Why not D: Hitting a replica still duplicates expensive computation and wastes read capacity.
-- Ref: [modules/09-caching-theory-and-consistency.md](../modules/09-caching-theory-and-consistency.md), Vattani et al. (VLDB 2015)
+- Ref: [modules/09-caching-theory-and-consistency.md](../modules/09-caching-theory-and-consistency.md#4-cache-stampede-thundering-herd-and-the-xfetch-algorithm), Vattani et al. (VLDB 2015), https://redis.io/docs/latest/develop/use/patterns/
 
 </details>
 
@@ -912,7 +912,7 @@ Under the Cache-Aside pattern with updates, consider two operations: Write (upda
 - Why not A: User-space cache updates do not trigger OS kernel deadlocks.
 - Why not C: Updating a single key does not exhaust server memory.
 - Why not D: Redis LRU evicts based on memory pressure, not individual key update sequences.
-- Ref: [modules/09-caching-theory-and-consistency.md](../modules/09-caching-theory-and-consistency.md#1-caching-topologies-and-access-patterns)
+- Ref: [modules/09-caching-theory-and-consistency.md](../modules/09-caching-theory-and-consistency.md#1-caching-topologies-and-access-patterns), https://redis.io/docs/latest/develop/use/patterns/
 
 </details>
 
@@ -927,13 +927,13 @@ Which of the following characteristics distinguish Window TinyLFU (used in moder
 
 <details><summary>Answer</summary>
 
-**A and B.**
+**A, B.**
 
 - A is correct: TinyLFU uses 4-bit Count-Min Sketches with periodic halving (aging) to track long-term access frequency using only a fraction of a byte per key.
 - B is correct: The W-TinyLFU policy admits new keys into a window cache ($1\%$ of space) and only promotes them to the main cache if their frequency exceeds the victim's frequency, resisting scan pollution.
 - Why not C: Memory is finite; caches must evict candidates when capacity is reached.
 - Why not D: Hashing keys with cryptographic SHA-256 severely slows down cache lookup latency.
-- Ref: [modules/09-caching-theory-and-consistency.md](../modules/09-caching-theory-and-consistency.md#5-cache-eviction-policies-lru-lfu-and-window-tinylfu), Manasse et al. (2017)
+- Ref: [modules/09-caching-theory-and-consistency.md](../modules/09-caching-theory-and-consistency.md#5-cache-eviction-policies-lru-lfu-and-window-tinylfu), Manasse et al. (2017), https://redis.io/docs/latest/develop/use/patterns/
 
 </details>
 
@@ -953,7 +953,7 @@ What is the difference between Write-Through and Write-Back (Write-Behind) cachi
 - Why not B: Both patterns handle write mutations.
 - Why not C: Both are backend caching topologies.
 - Why not D: Memory consumption is governed by eviction boundaries, not write topology.
-- Ref: [modules/09-caching-theory-and-consistency.md](../modules/09-caching-theory-and-consistency.md#1-caching-topologies-and-access-patterns)
+- Ref: [modules/09-caching-theory-and-consistency.md](../modules/09-caching-theory-and-consistency.md#1-caching-topologies-and-access-patterns), https://redis.io/docs/latest/develop/use/patterns/
 
 </details>
 
@@ -977,7 +977,7 @@ How does Protocol Buffers (Protobuf) encode integers efficiently on the wire whi
 - Why not A: Text-based key-value formats (like JSON/XML) suffer from large payloads and high CPU parsing overhead.
 - Why not C: Compression can be applied optionally, but it is not the foundational wire encoding format.
 - Why not D: Floating-point conversions introduce rounding errors and byte overhead.
-- Ref: [modules/10-encoding-serialization-and-schema-evolution.md](../modules/10-encoding-serialization-and-schema-evolution.md#2-low-level-binary-mechanics-varints-and-zigzag-encoding), [10-schema-evolution.test.ts](../examples/10-schema-evolution.test.ts)
+- Ref: [modules/10-encoding-serialization-and-schema-evolution.md](../modules/10-encoding-serialization-and-schema-evolution.md#2-low-level-binary-mechanics-varints-and-zigzag-encoding), [10-schema-evolution.test.ts](../examples/10-schema-evolution.test.ts), https://protobuf.dev/programming-guides/encoding/
 
 </details>
 
@@ -997,7 +997,7 @@ Why does Protocol Buffers utilize ZigZag encoding for signed integers (`sint32`,
 - Why not A: ZigZag is an integer representation mapping, not encryption.
 - Why not C: Varints are inherently byte-stream oriented; ZigZag does not alter endianness.
 - Why not D: ZigZag operates on integers, not floating-point numbers.
-- Ref: [modules/10-encoding-serialization-and-schema-evolution.md](../modules/10-encoding-serialization-and-schema-evolution.md#2-low-level-binary-mechanics-varints-and-zigzag-encoding)
+- Ref: [modules/10-encoding-serialization-and-schema-evolution.md](../modules/10-encoding-serialization-and-schema-evolution.md#2-low-level-binary-mechanics-varints-and-zigzag-encoding), https://protobuf.dev/programming-guides/encoding/
 
 </details>
 
@@ -1017,7 +1017,7 @@ In Apache Avro binary serialization, records are encoded without any field tags 
 - Why not A: Binary parsers require deterministic schemas, not statistical guesses.
 - Why not C: Prepending schema text to every message would ruin wire efficiency.
 - Why not D: Avro decodes binary directly into in-memory object representations.
-- Ref: [modules/10-encoding-serialization-and-schema-evolution.md](../modules/10-encoding-serialization-and-schema-evolution.md)
+- Ref: [modules/10-encoding-serialization-and-schema-evolution.md](../modules/10-encoding-serialization-and-schema-evolution.md#3-schema-evolution-rules-backward-forward-and-full-compatibility), https://protobuf.dev/programming-guides/encoding/
 
 </details>
 
@@ -1032,13 +1032,13 @@ Which of the following modifications maintain Backward Compatibility in a binary
 
 <details><summary>Answer</summary>
 
-**A and C.**
+**A, C.**
 
 - A is correct: In Avro, adding a field with an explicit default allows new readers to read old data. In Proto3, all non-repeated fields default to their zero-value, ensuring new readers safely parse old records missing that field.
 - C is correct: In Protobuf, the binary wire format encodes only field tag numbers and wire types, not field names. Field names exist solely in generated application code, so renaming a field does not alter wire compatibility.
 - Why not B: Deleting a required field causes older readers to fail validation when parsing new records.
 - Why not D: Altering wire types violates wire decoding rules and corrupts field extraction.
-- Ref: [modules/10-encoding-serialization-and-schema-evolution.md](../modules/10-encoding-serialization-and-schema-evolution.md#3-schema-evolution-rules-backward-forward-and-full-compatibility)
+- Ref: [modules/10-encoding-serialization-and-schema-evolution.md](../modules/10-encoding-serialization-and-schema-evolution.md#3-schema-evolution-rules-backward-forward-and-full-compatibility), https://protobuf.dev/programming-guides/encoding/
 
 </details>
 
@@ -1058,7 +1058,7 @@ What is the function of the 5-byte framing header commonly prepended to Kafka me
 - Why not B: Framing headers provide format metadata, not encryption salt.
 - Why not C: User IDs are application payload fields or Kafka message headers.
 - Why not D: Timestamps are stored natively in Kafka's record batch metadata format.
-- Ref: [modules/10-encoding-serialization-and-schema-evolution.md](../modules/10-encoding-serialization-and-schema-evolution.md#3-schema-registry-network-outage-halting-event-pipelines)
+- Ref: [modules/10-encoding-serialization-and-schema-evolution.md](../modules/10-encoding-serialization-and-schema-evolution.md#3-schema-registry-network-outage-halting-event-pipelines), https://protobuf.dev/programming-guides/encoding/
 
 </details>
 
@@ -1082,7 +1082,7 @@ What core principle defines the Stream-Table Duality in distributed data systems
 - Why not A: Modern data pipelines frequently integrate stream-table operations (e.g. stream-table joins).
 - Why not C: Streaming logs (Kafka commit log) persist on disk; tables can exist in-memory or on disk.
 - Why not D: Both structures support arbitrary schemas and data types.
-- Ref: [modules/11-stream-processing-and-event-logs.md](../modules/11-stream-processing-and-event-logs.md#3-the-stream-table-duality-and-log-compaction), [11-stream-table-duality.test.ts](../examples/11-stream-table-duality.test.ts)
+- Ref: [modules/11-stream-processing-and-event-logs.md](../modules/11-stream-processing-and-event-logs.md#3-the-stream-table-duality-and-log-compaction), [11-stream-table-duality.test.ts](../examples/11-stream-table-duality.test.ts), https://kafka.apache.org/documentation/
 
 </details>
 
@@ -1102,7 +1102,7 @@ In an Apache Kafka topic configured with `cleanup.policy=compact`, how does log 
 - Why not A: Compaction operates per-record based on keys; it does not drop entire partitions.
 - Why not C: Kafka brokers process produce/fetch protocols, not HTTP deletes for individual log offsets.
 - Why not D: Compaction runs continuously in the background without locking client readers.
-- Ref: [modules/11-stream-processing-and-event-logs.md](../modules/11-stream-processing-and-event-logs.md#log-compaction-tombstone-pruning)
+- Ref: [modules/11-stream-processing-and-event-logs.md](../modules/11-stream-processing-and-event-logs.md#log-compaction-tombstone-pruning), https://kafka.apache.org/documentation/
 
 </details>
 
@@ -1122,7 +1122,7 @@ A streaming application calculating hourly revenue metrics receives event timest
 - Why not A: Silently dropping late events corrupts revenue calculations.
 - Why not C: Processing-time assigns late data to the wrong analytical window.
 - Why not D: Pausing pipelines destroys throughput and violates real-time processing requirements.
-- Ref: [modules/11-stream-processing-and-event-logs.md](../modules/11-stream-processing-and-event-logs.md#5-time-semantics-and-windowing-event-time-watermarks-and-windows)
+- Ref: [modules/11-stream-processing-and-event-logs.md](../modules/11-stream-processing-and-event-logs.md#5-time-semantics-and-windowing-event-time-watermarks-and-windows), https://kafka.apache.org/documentation/
 
 </details>
 
@@ -1142,7 +1142,7 @@ How does Apache Kafka guarantee "Exactly-Once Semantics" (EOS) across a consume-
 - Why not A: Scaling requires partitioning across consumer groups.
 - Why not C: Client browsers do not participate in Kafka broker transactions.
 - Why not D: Disabling ACKs leads to severe data loss, destroying all correctness guarantees.
-- Ref: [modules/11-stream-processing-and-event-logs.md](../modules/11-stream-processing-and-event-logs.md#4-processing-guarantees-at-most-once-at-least-once-and-exactly-once-eos)
+- Ref: [modules/11-stream-processing-and-event-logs.md](../modules/11-stream-processing-and-event-logs.md#4-processing-guarantees-at-most-once-at-least-once-and-exactly-once-eos), https://kafka.apache.org/documentation/
 
 </details>
 
@@ -1157,13 +1157,13 @@ Which of the following statements are correct regarding Kafka consumer group par
 
 <details><summary>Answer</summary>
 
-**A and B.**
+**A, B.**
 
 - A is correct: Legacy eager rebalancing revokes all partitions across the entire consumer group before reassigning them, resulting in high latency spikes.
 - B is correct: Incremental Cooperative Rebalancing (KIP-429) migrates only the subset of partitions being reassigned, preserving continuous throughput for all other partitions.
 - Why not C: In a consumer group, each partition is strictly assigned to at most one consumer instance at any time to preserve ordering.
 - Why not D: Rebalances are triggered by consumer additions, removals, crashes, or partition count changes.
-- Ref: [modules/11-stream-processing-and-event-logs.md](../modules/11-stream-processing-and-event-logs.md)
+- Ref: [modules/11-stream-processing-and-event-logs.md](../modules/11-stream-processing-and-event-logs.md#3-the-stream-table-duality-and-log-compaction), https://kafka.apache.org/documentation/
 
 </details>
 
@@ -1187,7 +1187,7 @@ According to Abadi's PACELC theorem, what does a distributed system face when th
 - Why not A: Speed-of-light network latency and coordination overhead make trade-offs unavoidable.
 - Why not C: Leader elections are triggered by heartbeats, not continuous periodic re-elections.
 - Why not D: PACELC applies universally across relational and non-relational distributed systems.
-- Ref: [modules/12-architectural-decision-matrix-and-polyglot-persistence.md](../modules/12-architectural-decision-matrix-and-polyglot-persistence.md), Abadi (2012)
+- Ref: [modules/12-architectural-decision-matrix-and-polyglot-persistence.md](../modules/12-architectural-decision-matrix-and-polyglot-persistence.md#4-theoretical-boundaries-the-cap-and-pacelc-theorems), Abadi (2012), https://www.postgresql.org/docs/current/mvcc-intro.html
 
 </details>
 
@@ -1205,7 +1205,7 @@ Under the PACELC classification, how are Amazon DynamoDB (with default eventual 
 **A.** Under network partitions, DynamoDB prioritizes Availability ($PA$), and during normal execution it minimizes Latency by serving reads from a single replica with eventual consistency ($EL$). Google Cloud Spanner prioritizes Consistency during partitions ($PC$) using Paxos quorums, and enforces strict Linearizable consistency during normal execution ($EC$) via TrueTime atomic clocks.
 
 - Why not B, C, D: DynamoDB's design trade-off is latency and availability; Spanner's core invariant is strict serializable consistency.
-- Ref: [modules/12-architectural-decision-matrix-and-polyglot-persistence.md](../modules/12-architectural-decision-matrix-and-polyglot-persistence.md)
+- Ref: [modules/12-architectural-decision-matrix-and-polyglot-persistence.md](../modules/12-architectural-decision-matrix-and-polyglot-persistence.md#4-theoretical-boundaries-the-cap-and-pacelc-theorems), https://www.postgresql.org/docs/current/mvcc-intro.html
 
 </details>
 
@@ -1220,13 +1220,13 @@ Which storage architectural differences distinguish OLTP (Online Transaction Pro
 
 <details><summary>Answer</summary>
 
-**A and C.**
+**A, C.**
 
 - A is correct: Row layout excels at writing and retrieving complete individual records (OLTP); column layout stores individual attribute arrays contiguously, reading only the queried columns (OLAP).
 - C is correct: Columnar engines process data in CPU vector registers (SIMD) and compress uniform data types using RLE and Bit-Packing.
 - Why not B: The workloads are inverted; OLTP handles short point transactions, while OLAP handles large-scale analytical aggregations.
 - Why not D: OLTP systems rely heavily on B+Tree secondary indexes.
-- Ref: [modules/12-architectural-decision-matrix-and-polyglot-persistence.md](../modules/12-architectural-decision-matrix-and-polyglot-persistence.md#1-workload-classification-oltp-olap-htap-search-and-in-memory)
+- Ref: [modules/12-architectural-decision-matrix-and-polyglot-persistence.md](../modules/12-architectural-decision-matrix-and-polyglot-persistence.md#1-workload-classification-oltp-olap-htap-search-and-in-memory), https://www.postgresql.org/docs/current/mvcc-intro.html
 
 </details>
 
@@ -1245,7 +1245,7 @@ An organization designs a polyglot persistence architecture. Financial payments 
 
 - Why not A, D: Mismatches workloads (e.g. running fuzzy search on Redis or payments on in-memory caches).
 - Why not C: Hosting SQLite over NFS destroys concurrency, risks file corruption, and cannot handle enterprise write throughput.
-- Ref: [modules/12-architectural-decision-matrix-and-polyglot-persistence.md](../modules/12-architectural-decision-matrix-and-polyglot-persistence.md#2-the-comprehensive-architectural-decision-matrix)
+- Ref: [modules/12-architectural-decision-matrix-and-polyglot-persistence.md](../modules/12-architectural-decision-matrix-and-polyglot-persistence.md#2-the-comprehensive-architectural-decision-matrix), https://www.postgresql.org/docs/current/mvcc-intro.html
 
 </details>
 
@@ -1265,7 +1265,7 @@ What architectural mechanism enables HTAP (Hybrid Transactional/Analytical Proce
 - Why not A: Weekly batch exports are legacy ETL, not real-time HTAP.
 - Why not C: Disabling locks destroys transactional consistency.
 - Why not D: Discarding data violates durability.
-- Ref: [modules/12-architectural-decision-matrix-and-polyglot-persistence.md](../modules/12-architectural-decision-matrix-and-polyglot-persistence.md#1-workload-classification-oltp-olap-htap-search-and-in-memory)
+- Ref: [modules/12-architectural-decision-matrix-and-polyglot-persistence.md](../modules/12-architectural-decision-matrix-and-polyglot-persistence.md#1-workload-classification-oltp-olap-htap-search-and-in-memory), https://www.postgresql.org/docs/current/mvcc-intro.html
 
 </details>
 
@@ -1289,7 +1289,8 @@ In an in-memory B+Tree index implementation, a leaf node has a maximum capacity 
 - Why not A: Exceeding maximum capacity violates B+Tree node constraints.
 - Why not C: B+Trees never discard valid existing data keys during an insert.
 - Why not D: Inverted index conversion is completely unrelated to B+Tree leaf splits.
-- Ref: [modules/02-storage-engines-b-trees-and-lsm.md](../modules/02-storage-engines-b-trees-and-lsm.md#concurrency-and-the-lehman-yao-b-link-tree-algorithm), [02-bplus-tree.test.ts](../examples/02-bplus-tree.test.ts)
+- Verification: [`examples/02-bplus-tree.test.ts`](../examples/02-bplus-tree.test.ts) › "correctly inserts and retrieves point keys across internal node splits"
+- Ref: [modules/02-storage-engines-b-trees-and-lsm.md](../modules/02-storage-engines-b-trees-and-lsm.md#concurrency-and-the-lehman-yao-b-link-tree-algorithm), [02-bplus-tree.test.ts](../examples/02-bplus-tree.test.ts), https://www.postgresql.org/docs/current/storage-page-layout.html
 
 </details>
 
@@ -1311,7 +1312,7 @@ Two concurrent transactions execute under Snapshot Isolation on an inventory tab
 - Why not A: Allowing $T_2$ to overwrite $T_1$'s update would cause a Lost Update anomaly ($P4$), which Snapshot Isolation explicitly prevents.
 - Why not C: Standard relational engines do not automatically compute operational transforms or merge mathematical business logic without explicit retry loops or atomic `UPDATE ... SET balance = balance - 30`.
 - Why not D: Write-conflict aborts are handled immediately by the transaction manager.
-- Ref: [modules/05-transactions-acid-and-isolation-levels.md](../modules/05-transactions-acid-and-isolation-levels.md#2-multi-version-concurrency-control-mvcc-and-snapshot-isolation), [05-mvcc-transaction-manager.test.ts](../examples/05-mvcc-transaction-manager.test.ts)
+- Ref: [modules/05-transactions-acid-and-isolation-levels.md](../modules/05-transactions-acid-and-isolation-levels.md#2-multi-version-concurrency-control-mvcc-and-snapshot-isolation), [05-mvcc-transaction-manager.test.ts](../examples/05-mvcc-transaction-manager.test.ts), https://www.postgresql.org/docs/current/transaction-iso.html
 
 </details>
 
@@ -1331,7 +1332,7 @@ An LSM-tree storage engine receives a deletion for key `"user_99"`. How is the d
 - Why not A: In-place disk rewriting would destroy the append-only write throughput advantage of LSM-trees.
 - Why not C: Deletions are a core primitive supported by all LSM engines (RocksDB, Cassandra, Pebble).
 - Why not D: Deleting an entire SSTable would discard all other non-deleted keys residing in that file.
-- Ref: [modules/02-storage-engines-b-trees-and-lsm.md](../modules/02-storage-engines-b-trees-and-lsm.md#3-append-only-storage-engines-log-structured-merge-trees-lsm), [03-mini-lsm.test.ts](../examples/03-mini-lsm.test.ts)
+- Ref: [modules/02-storage-engines-b-trees-and-lsm.md](../modules/02-storage-engines-b-trees-and-lsm.md#3-append-only-storage-engines-log-structured-merge-trees-lsm), [03-mini-lsm.test.ts](../examples/03-mini-lsm.test.ts), https://www.postgresql.org/docs/current/storage-page-layout.html
 
 </details>
 
@@ -1353,7 +1354,8 @@ During ARIES crash recovery Analysis, the engine discovers:
 - Why not A: $T_1$ committed before the crash; its changes are durable and preserved during the Redo pass.
 - Why not C: Uncommitted transactions cannot be committed without violating Atomicity.
 - Why not D: Leaving $T_2$'s uncommitted writes in place would leave the database in an inconsistent state.
-- Ref: [modules/06-durability-wal-and-crash-recovery.md](../modules/06-durability-wal-and-crash-recovery.md), [06-aries-wal-recovery.test.ts](../examples/06-aries-wal-recovery.test.ts)
+- Verification: [`examples/06-aries-wal-recovery.test.ts`](../examples/06-aries-wal-recovery.test.ts) › "correctly executes Analysis, Redo, and Undo with CLR logging"
+- Ref: [modules/06-durability-wal-and-crash-recovery.md](../modules/06-durability-wal-and-crash-recovery.md#3-the-aries-recovery-algorithm), [06-aries-wal-recovery.test.ts](../examples/06-aries-wal-recovery.test.ts), https://www.postgresql.org/docs/current/wal-intro.html
 
 </details>
 
@@ -1372,7 +1374,7 @@ In a 5-node Cassandra cluster ($N = 5$), a client executes a write with `Consist
 
 - Why not A: A quorum of 5 is 3, not 2.
 - Why not C, D: Setting $W=5$ is `ConsistencyLevel = ALL`, not `QUORUM`.
-- Ref: [modules/07-replication-mechanics-and-consensus.md](../modules/07-replication-mechanics-and-consensus.md#3-leaderless-replication-dynamo-style-quorums), [07-replication-quorum.test.ts](../examples/07-replication-quorum.test.ts)
+- Ref: [modules/07-replication-mechanics-and-consensus.md](../modules/07-replication-mechanics-and-consensus.md#3-leaderless-replication-dynamo-style-quorums), [07-replication-quorum.test.ts](../examples/07-replication-quorum.test.ts), https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
 
 </details>
 
@@ -1380,7 +1382,7 @@ In a 5-node Cassandra cluster ($N = 5$), a client executes a write with `Consist
 
 ## 60-Minute Mock Technical Examination
 
-This mock examination simulates a senior/staff storage systems engineering interview round.
+This mock examination simulates a staff storage systems engineering interview round.
 
 - **Time Limit**: 60 minutes
 - **Total Questions**: 20
@@ -1414,6 +1416,80 @@ This mock examination simulates a senior/staff storage systems engineering inter
 ### Scoring Key & Competency Evaluation
 
 - **19–20 Correct (95–100%)**: **Staff / Principal Systems Architect**. Flawless mastery of storage engines, concurrency anomalies, distributed consensus, and physical I/O boundaries.
-- **16–18 Correct (80–90%)**: **Senior Distributed Systems Engineer**. Solid operational and theoretical foundation; ready to design high-throughput storage pipelines.
+- **16–18 Correct (80–90%)**: **Strong Distributed Systems Engineer**. Solid operational and theoretical foundation; ready to design high-throughput storage pipelines.
 - **12–15 Correct (60–75%)**: **Systems Practitioner**. Understands core concepts but exhibits gaps in deep mechanical trade-offs (e.g. SSI graph tracking, ARIES CLR recovery, or RUM trade-offs).
 - **$< 12$ Correct ($< 60\%$)**: **Foundational Gap**. Review the 12 curriculum modules and verify concepts against the runnable test suites in `examples/`.
+
+---
+
+## Scoring Key
+
+Complete answer key covering all 65 questions in this bank.
+
+| Question ID | Domain | Type | Difficulty | Answer | Module |
+| :-- | :-- | :-- | :-: | :-: | :-- |
+| Q-DATA-001 | Data Models | single | 1 | B | [Module 01](../modules/01-data-models-and-query-languages.md) |
+| Q-DATA-002 | Data Models | multi | 2 | A,C | [Module 01](../modules/01-data-models-and-query-languages.md) |
+| Q-DATA-003 | Data Models | scenario | 2 | B | [Module 01](../modules/01-data-models-and-query-languages.md) |
+| Q-DATA-004 | Data Models | scenario | 3 | B | [Module 01](../modules/01-data-models-and-query-languages.md) |
+| Q-DATA-005 | Data Models | ordering | 2 | A | [Module 01](../modules/01-data-models-and-query-languages.md) |
+| Q-DATA-006 | Storage Engines | single | 2 | A | [Module 02](../modules/02-storage-engines-b-trees-and-lsm.md) |
+| Q-DATA-007 | Storage Engines | single | 2 | B | [Module 02](../modules/02-storage-engines-b-trees-and-lsm.md) |
+| Q-DATA-008 | Storage Engines | scenario | 3 | A | [Module 02](../modules/02-storage-engines-b-trees-and-lsm.md) |
+| Q-DATA-009 | Storage Engines | multi | 2 | B,C | [Module 02](../modules/02-storage-engines-b-trees-and-lsm.md) |
+| Q-DATA-010 | Storage Engines | scenario | 3 | B | [Module 02](../modules/02-storage-engines-b-trees-and-lsm.md) |
+| Q-DATA-011 | Indexing Theory | single | 2 | B | [Module 03](../modules/03-indexing-theory-and-vector-search.md) |
+| Q-DATA-012 | Indexing Theory | scenario | 3 | B | [Module 03](../modules/03-indexing-theory-and-vector-search.md) |
+| Q-DATA-013 | Indexing Theory | multi | 2 | A,C | [Module 03](../modules/03-indexing-theory-and-vector-search.md) |
+| Q-DATA-014 | Indexing Theory | single | 2 | B | [Module 03](../modules/03-indexing-theory-and-vector-search.md) |
+| Q-DATA-015 | Indexing Theory | scenario | 3 | A | [Module 03](../modules/03-indexing-theory-and-vector-search.md) |
+| Q-DATA-016 | Buffer Management | single | 2 | B | [Module 04](../modules/04-buffer-management-and-operating-system-io.md) |
+| Q-DATA-017 | Buffer Management | single | 2 | B | [Module 04](../modules/04-buffer-management-and-operating-system-io.md) |
+| Q-DATA-018 | Buffer Management | scenario | 3 | A | [Module 04](../modules/04-buffer-management-and-operating-system-io.md) |
+| Q-DATA-019 | Buffer Management | single | 3 | B | [Module 04](../modules/04-buffer-management-and-operating-system-io.md) |
+| Q-DATA-020 | Buffer Management | multi | 2 | A,B | [Module 04](../modules/04-buffer-management-and-operating-system-io.md) |
+| Q-DATA-021 | Transactions & ACID | single | 2 | A | [Module 05](../modules/05-transactions-acid-and-isolation-levels.md) |
+| Q-DATA-022 | Transactions & ACID | scenario | 3 | B | [Module 05](../modules/05-transactions-acid-and-isolation-levels.md) |
+| Q-DATA-023 | Transactions & ACID | single | 3 | B | [Module 05](../modules/05-transactions-acid-and-isolation-levels.md) |
+| Q-DATA-024 | Transactions & ACID | ordering | 2 | A | [Module 05](../modules/05-transactions-acid-and-isolation-levels.md) |
+| Q-DATA-025 | Transactions & ACID | scenario | 3 | B | [Module 05](../modules/05-transactions-acid-and-isolation-levels.md) |
+| Q-DATA-026 | Durability & WAL | single | 2 | A | [Module 06](../modules/06-durability-wal-and-crash-recovery.md) |
+| Q-DATA-027 | Durability & WAL | scenario | 3 | B | [Module 06](../modules/06-durability-wal-and-crash-recovery.md) |
+| Q-DATA-028 | Durability & WAL | single | 3 | A | [Module 06](../modules/06-durability-wal-and-crash-recovery.md) |
+| Q-DATA-029 | Durability & WAL | ordering | 2 | B | [Module 06](../modules/06-durability-wal-and-crash-recovery.md) |
+| Q-DATA-030 | Durability & WAL | single | 2 | B | [Module 06](../modules/06-durability-wal-and-crash-recovery.md) |
+| Q-DATA-031 | Replication | single | 2 | B | [Module 07](../modules/07-replication-mechanics-and-consensus.md) |
+| Q-DATA-032 | Replication | scenario | 3 | B | [Module 07](../modules/07-replication-mechanics-and-consensus.md) |
+| Q-DATA-033 | Replication | single | 3 | B | [Module 07](../modules/07-replication-mechanics-and-consensus.md) |
+| Q-DATA-034 | Replication | multi | 2 | A,C | [Module 07](../modules/07-replication-mechanics-and-consensus.md) |
+| Q-DATA-035 | Replication | single | 2 | B | [Module 07](../modules/07-replication-mechanics-and-consensus.md) |
+| Q-DATA-036 | Partitioning & Routing | single | 2 | B | [Module 08](../modules/08-partitioning-sharding-and-routing.md) |
+| Q-DATA-037 | Partitioning & Routing | scenario | 3 | B | [Module 08](../modules/08-partitioning-sharding-and-routing.md) |
+| Q-DATA-038 | Partitioning & Routing | multi | 2 | A,C | [Module 08](../modules/08-partitioning-sharding-and-routing.md) |
+| Q-DATA-039 | Partitioning & Routing | scenario | 3 | B | [Module 08](../modules/08-partitioning-sharding-and-routing.md) |
+| Q-DATA-040 | Partitioning & Routing | single | 2 | B | [Module 08](../modules/08-partitioning-sharding-and-routing.md) |
+| Q-DATA-041 | Caching Theory | single | 2 | B | [Module 09](../modules/09-caching-theory-and-consistency.md) |
+| Q-DATA-042 | Caching Theory | single | 3 | B | [Module 09](../modules/09-caching-theory-and-consistency.md) |
+| Q-DATA-043 | Caching Theory | scenario | 3 | B | [Module 09](../modules/09-caching-theory-and-consistency.md) |
+| Q-DATA-044 | Caching Theory | multi | 2 | A,B | [Module 09](../modules/09-caching-theory-and-consistency.md) |
+| Q-DATA-045 | Caching Theory | single | 2 | A | [Module 09](../modules/09-caching-theory-and-consistency.md) |
+| Q-DATA-046 | Encoding & Serialization | single | 2 | B | [Module 10](../modules/10-encoding-serialization-and-schema-evolution.md) |
+| Q-DATA-047 | Encoding & Serialization | single | 2 | B | [Module 10](../modules/10-encoding-serialization-and-schema-evolution.md) |
+| Q-DATA-048 | Encoding & Serialization | scenario | 3 | B | [Module 10](../modules/10-encoding-serialization-and-schema-evolution.md) |
+| Q-DATA-049 | Encoding & Serialization | multi | 2 | A,C | [Module 10](../modules/10-encoding-serialization-and-schema-evolution.md) |
+| Q-DATA-050 | Encoding & Serialization | single | 2 | A | [Module 10](../modules/10-encoding-serialization-and-schema-evolution.md) |
+| Q-DATA-051 | Stream Processing | single | 2 | B | [Module 11](../modules/11-stream-processing-and-event-logs.md) |
+| Q-DATA-052 | Stream Processing | single | 2 | B | [Module 11](../modules/11-stream-processing-and-event-logs.md) |
+| Q-DATA-053 | Stream Processing | scenario | 3 | B | [Module 11](../modules/11-stream-processing-and-event-logs.md) |
+| Q-DATA-054 | Stream Processing | single | 3 | B | [Module 11](../modules/11-stream-processing-and-event-logs.md) |
+| Q-DATA-055 | Stream Processing | multi | 2 | A,B | [Module 11](../modules/11-stream-processing-and-event-logs.md) |
+| Q-DATA-056 | Architecture & CAP | single | 2 | B | [Module 12](../modules/12-architectural-decision-matrix-and-polyglot-persistence.md) |
+| Q-DATA-057 | Architecture & CAP | scenario | 3 | A | [Module 12](../modules/12-architectural-decision-matrix-and-polyglot-persistence.md) |
+| Q-DATA-058 | Architecture & CAP | multi | 2 | A,C | [Module 12](../modules/12-architectural-decision-matrix-and-polyglot-persistence.md) |
+| Q-DATA-059 | Architecture & CAP | scenario | 3 | B | [Module 12](../modules/12-architectural-decision-matrix-and-polyglot-persistence.md) |
+| Q-DATA-060 | Architecture & CAP | single | 2 | B | [Module 12](../modules/12-architectural-decision-matrix-and-polyglot-persistence.md) |
+| Q-DATA-061 | Storage Engines | hands-on | 3 | B | [Module 02](../modules/02-storage-engines-b-trees-and-lsm.md) |
+| Q-DATA-062 | Transactions & Concurrency | scenario | 3 | B | [Module 05](../modules/05-transactions-acid-and-isolation-levels.md) |
+| Q-DATA-063 | Storage Engines | scenario | 3 | B | [Module 02](../modules/02-storage-engines-b-trees-and-lsm.md) |
+| Q-DATA-064 | Durability & Recovery | hands-on | 3 | B | [Module 06](../modules/06-durability-wal-and-crash-recovery.md) |
+| Q-DATA-065 | Replication & Quorums | scenario | 3 | B | [Module 07](../modules/07-replication-mechanics-and-consensus.md) |

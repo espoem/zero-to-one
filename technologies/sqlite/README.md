@@ -2,7 +2,7 @@
 
 > **Verified against SQLite 3.54.1 (upstream), node:sqlite in Node 26.12.1 (bundles 3.54.0), better-sqlite3 13.0.3 (3.53.4), @sqlite.org/sqlite-wasm 3.54.1-build1 (3.54.1), Python 3.15.2 `sqlite3` (3.53.1), @libsql/client 0.18.0 (3.45.1), @tursodatabase/database 0.8.3 (reports 3.50.4), TypeScript 7.0.2 on 2026-11-04.**
 
-This track teaches SQLite from the file on disk upwards: the type system and dialect, the B-tree file format, the pager's locking and atomic-commit protocol, WAL mode, the query planner and VDBE bytecode, the bundled extensions, application-level concurrency, operations, and the edge and distributed descendants (browser WASM, libSQL and Turso). Each module ends with an Interview Drill. Every claim that can be proven on a laptop is proven by a deterministic test in [examples/](./examples/), including the multi-connection and multi-process behaviour (locks, `SQLITE_BUSY`, checkpoint starvation), which uses real files in temporary directories.
+This track teaches SQLite from the file on disk upwards: the type system and dialect, the B-tree file format, the pager's locking and atomic-commit protocol, WAL mode, the query planner and VDBE bytecode, the bundled extensions, application-level concurrency, operations, and the edge and distributed descendants (browser WASM, libSQL and Turso). The ordered route, per-module mastery ladder and job-to-be-done navigation live in [STUDY-PATH.md](./STUDY-PATH.md). Each module ends with an Interview Drill. Every claim that can be proven on a laptop is proven by a deterministic test in [examples/](./examples/), including the multi-connection and multi-process behaviour (locks, `SQLITE_BUSY`, checkpoint starvation), which uses real files in temporary directories.
 
 Theory owned by [architecture/data-systems](../../architecture/data-systems/README.md) (B-trees vs LSM, WAL/ARIES, isolation anomalies, MVCC, inverted indexes, vector ANN) is linked, not repeated. This track teaches how SQLite _realises_ it.
 
@@ -72,11 +72,11 @@ node --test examples/ts/06-wal-mode.test.ts   # one module
 
 ## Certifications & Exams
 
-**No official SQLite certification exists.** The SQLite project (Hwaci) offers paid support and licences but no exam, and no recognised third-party certification targets SQLite specifically (checked 2026-11-04). This track therefore prepares for the **senior backend / database engineering interview format**: a technical deep-dive on storage internals and transactions, a concurrency and failure-mode round, a system-design round in which "should this be SQLite?" is a common question, and hands-on SQL.
+**No official SQLite certification exists.** The SQLite project (Hwaci) offers paid support and licences but no exam, and no recognised third-party certification targets SQLite specifically (checked 2026-11-04). This track therefore prepares for the **experienced backend / database engineering interview format**: a technical deep-dive on storage internals and transactions, a concurrency and failure-mode round, a system-design round in which "should this be SQLite?" is a common question, and hands-on SQL.
 
 | Exam / format | Vendor | Status | Format | Track coverage |
 | --- | --- | --- | --- | --- |
-| Senior backend / database interview (SQLite deep-dive) | none (industry format) | active practice | 45–60 min rounds: internals Q&A, scenario and failure-mode questions, live SQL or code, design trade-offs | [exams/README.md](./exams/README.md) matrix; [exams/interview.md](./exams/interview.md): 75 original questions and a 30-question, 60-minute mock interview with a scoring key |
+| Backend / database engineering interview (SQLite deep-dive) | none (industry format) | active practice | 45–60 min rounds: internals Q&A, scenario and failure-mode questions, live SQL or code, design trade-offs | [exams/README.md](./exams/README.md) matrix; [exams/interview.md](./exams/interview.md): 76 original questions and a 30-question, 60-minute mock interview with a scoring key |
 
 The interview domains, their weights and the module mapping are in [exams/README.md](./exams/README.md). The CMU 15-445 storage and concurrency material is the academic anchor; it is taught in [architecture/data-systems](../../architecture/data-systems/README.md).
 

@@ -61,6 +61,29 @@ $$\text{Fraction of Migrated Keys} = \frac{1}{N}$$
 
 - **Virtual Nodes (Vnodes)**: If a cluster contains only 3 physical nodes, random hash placement can assign $70\%$ of the ring to a single node. Consistent hashing solves this by assigning each physical machine $V$ "virtual nodes" (e.g., $V = 256$ points on the ring per physical machine), guaranteeing uniform statistical balance.
 
+<!-- algorithm: CONSISTENT_HASH_LOOKUP lib=../examples/lib/08-consistent-hashing.ts#ConsistentHashRing -->
+
+```text
+CONSISTENT_HASH_LOOKUP(ring, key)
+1  if length(ring) = 0 then error "ring is empty"
+2  h <- HASH_WITH_AVALANCHE(key)
+3  if h > ring[last].hash then return ring[0].node
+4  left <- 0; right <- length(ring) - 1; result <- 0
+5  while left <= right
+6      // invariant: the smallest index with ring[idx].hash >= h lies in [left, right] or equals result
+7      mid <- floor((left + right) / 2)
+8      if ring[mid].hash >= h
+9          result <- mid
+10         right <- mid - 1
+11     else
+12         left <- mid + 1
+13 return ring[result].node
+```
+
+**Complexity:** $O(\log(N \cdot V))$ lookup time per key over a sorted ring of $N$ physical nodes with $V$ virtual nodes each, and $O(N \cdot V)$ ring metadata space. Binary search with clockwise wrap-around guarantees deterministic routing and ensures adding a node only migrates keys falling immediately ahead of its virtual nodes ($\approx \frac{1}{N+1}$ of the keyspace on average).
+
+**Optimizations:** Production routers pair FNV/Murmur/xxHash avalanche mixing with precomputed fixed-slot tables (e.g. 16,384 Redis Cluster slots for $O(1)$ array lookup) or Jump Consistent Hash / Rendezvous Hashing (eliminating ring memory entirely when cluster membership is ordered), trading flexibility for heterogeneous weights or arbitrary removals. See [`../examples/lib/08-consistent-hashing.ts`](../examples/lib/08-consistent-hashing.ts).
+
 ---
 
 ## 2. Secondary Indexes in Partitioned Databases: Local versus Global
@@ -177,6 +200,36 @@ graph TD
 - **Symptom**: High transaction abort rates and connection spikes under distributed transactions spanning multiple shards.
 - **Root Cause**: Transactions acquiring distributed locks across distinct shards in non-uniform order ($T_1$ locks Shard A then Shard B; $T_2$ locks Shard B then Shard A).
 - **Mitigation**: Enforce global strict ordering on shard lock acquisition (sort shard IDs before locking) or design data models to keep transactions strictly within a single partition boundary.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Split-view routing tables during online shard migration**
+
+- **Naive assumption / failure mode:** Smart clients caching the partition ring refresh topology on a slow background timer, assuming occasional stale entries only add a brief retry delay during resharding.
+- **Mechanism and observable signal:** After a slot migrates from Node A to Node B, clients holding old ring state keep routing writes to Node A; without epoch-checked redirects (`MOVED`/`ASK`), writes split silently across both shards and diverge post-cutover.
+- **Production practice and trade-off:** Stamp every routing table with a monotonic topology epoch so nodes reject stale requests with immediate redirect metadata triggering client refresh, trading an extra round-trip on epoch change for single-owner write correctness.
+
+**Case 2: Poor hash avalanche causing silent skew across virtual nodes**
+
+- **Naive assumption / failure mode:** Hashing short sequential node names (`node-A#vn0`, `node-A#vn1`) with raw FNV-1a and no final bit-mixing assumes 64–128 virtual nodes automatically deliver uniform shard balance.
+- **Mechanism and observable signal:** Correlated trailing characters cluster hash outputs into adjacent 32-bit bands, leaving one shard over-allocated by >25% while peers sit underutilized (observable in per-shard key-count and RSS gauges despite equal vnode counts).
+- **Production practice and trade-off:** Apply a full avalanche finalizer (such as Murmur3 `fmix32`) or cryptographic/modern non-cryptographic hashes (`xxHash`, `SipHash`) plus 128–256 vnodes per node, trading tiny extra CPU cycles per key lookup for statistically tight shard balance.
+
+## Expert and Niche Boundary Cases
+
+- **Virtual-node ring balance depends on avalanche mixing — Trigger:** Inserting 10,000 sequential keys (`key_0`..`key_9999`) across 4 nodes with 128 virtual nodes each using FNV-1a plus Murmur3 `fmix32`. **Observable signal:** Every node's assigned key count stays within 25% of the expected 2,500-key average. **Blast radius:** Weak mixing or too few vnodes triggers premature single-shard OOM/CPU saturation at low average cluster utilization. **Decision/containment rule:** Validate shard-distribution variance empirically against representative key prefixes before rolling out a custom hash ring. Proof: [`../examples/08-consistent-hashing.test.ts`](../examples/08-consistent-hashing.test.ts) › `"distributes keys across physical nodes with balanced variance"` — asserts every node receives within 25% of the 2,500-key mean across 10,000 keys and 128 vnodes.
+- **Adding a node migrates only `~1/(N+1)` keys directly to the newcomer — Trigger:** Expanding a consistent hash ring from 4 nodes to 5 nodes across 5,000 mapped user keys. **Observable signal:** Between 12% and 28% of keys migrate (centered near 20% = `1/5`), and every single migrated key lands exclusively on `node-5` (zero churn among existing peers). **Blast radius:** Unbounded reshuffling (as under `hash(key) % N`) turns routine scale-out into a cluster-wide network storm and cache cold-start collapse. **Decision/containment rule:** Use consistent hashing or fixed virtual slots (`16,384` slots) rather than `hash % N` for any stateful sharded tier. Proof: [`../examples/08-consistent-hashing.test.ts`](../examples/08-consistent-hashing.test.ts) › `"demonstrates minimal key migration when adding a new node"` — asserts every reassigned key moves to `node-5` and the migrated fraction lies inside `(0.12, 0.28)`.
+- **Async Global Secondary Index lag breaking cross-shard read-your-writes — Trigger:** Writing a row on primary shard `S1` and immediately querying a term-partitioned Global Secondary Index hosted on `S2` that replicates updates asynchronously. **Observable signal:** The primary-key lookup finds the new row on `S1`, while the secondary-attribute query on `S2` omits it until replication catches up. **Blast radius:** Broken post-submit listings and duplicate user retries in SaaS dashboards and order searches. **Decision/containment rule:** Route read-your-writes flows by primary key or read-repair session tokens, or tolerate/surface eventual consistency explicitly on GSI queries. Proof: non-executable — `ConsistentHashRing` in `../examples/` models single-key placement without replicated secondary-index shards; see [Term-Partitioned (Global Secondary Indexes)](#2-term-partitioned-global-secondary-indexes).
+
+## Continuity
+
+- **Previous module:** [Module 07: Replication Topologies, Quorum Mechanics, and Distributed Consensus](07-replication-mechanics-and-consensus.md)
+- **Next module:** [Module 09: Caching Topologies, Consistency Invalidation, and Stampede Mitigation](09-caching-theory-and-consistency.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 8 of 12 on the ordered route; connects horizontal partitioning and consistent hashing to routing and secondary indexing.
+- **Cross-track ownership:** [dsa · Module 13 §5: Consistent Hashing Algorithms](../../../algorithms/dsa/modules/13-probabilistic-data-structures-and-randomized-algorithms.md#5-consistent-hashing-algorithms) owns ring, Jump, and rendezvous hashing algorithm math; this track owns storage partitioning, secondary-index trade-offs, and rebalancing.
+- **Cross-track ownership:** [redis · Module 11 §3: Redirection: MOVED and ASK](../../../technologies/redis/modules/11-redis-cluster.md#3-redirection-moved-and-ask) owns Redis Cluster's 16,384-slot wire protocol and redirections; this track owns general routing topologies.
 
 ---
 

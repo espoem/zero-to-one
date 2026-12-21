@@ -252,41 +252,49 @@ The following definitive matrix documents the evolution of major Kubernetes feat
 
 ## 7. Mathematical Model: Shuffle Sharding Queue Selection
 
+<!-- algorithm: APF_SHUFFLE_SHARDING_DISPATCH lib=../examples/ts/lib/kubernetes-model.ts#ApfQueueSimulator -->
+
 ```text
-Algorithm: APF_Shuffle_Sharding_Dispatch(Request req, FlowSchema fs, PriorityLevel pl)
+APF_SHUFFLE_SHARDING_DISPATCH(Request req, FlowSchema fs, PriorityLevel pl)
 Input: Incoming API request req, matched FlowSchema fs, PriorityLevel pl (queues Q, handSize K)
 Output: Target Queue q or ImmediateDrop
 
-Invariant 1: Hand size K must be strictly less than total queues |Q|.
-Invariant 2: Requests must be enqueued into the queue with minimum depth among the sampled hand.
+// invariant: Hand size K must be strictly less than total queues |Q|.
+// invariant: Requests must be enqueued into the queue with minimum depth among the sampled hand.
 
-1:  if pl.spec.type = "Exempt" then
-2:      return ExecuteImmediately(req)
-3:  end if
-4:
-5:  flowDistinguisher ← ComputeDistinguisher(req, fs.spec.distinguisherMethod)
-6:  hashSeed ← Hash(flowDistinguisher)
-7:
-8:  // Select K distinct virtual queues from pool of size M = |Q|
-9:  queueHand ← SampleDistinctIndices(poolSize: |pl.queues|, count: pl.spec.handSize, seed: hashSeed)
-10:
-11: minDepth ← ∞
-12: targetQueue ← NULL
-13:
-14: for each qIdx in queueHand do
-15:     currentQueue ← pl.queues[qIdx]
-16:     if currentQueue.depth < minDepth then
-17:         minDepth ← currentQueue.depth
-18:         targetQueue ← currentQueue
-19:     end if
-20: end for
-21:
-22: if minDepth $\ge$ pl.spec.queueLengthLimit then
-23:     return RejectHTTP429("Too Many Requests: Priority level queue saturated")
-24: end if
-25:
-26: return targetQueue.Enqueue(req)
+ 1  if pl.spec.type = "Exempt" then
+ 2  return ExecuteImmediately(req)
+ 3  end if
+ 4
+ 5  flowDistinguisher ← ComputeDistinguisher(req, fs.spec.distinguisherMethod)
+ 6  hashSeed ← Hash(flowDistinguisher)
+ 7
+ 8  // Select K distinct virtual queues from pool of size M = |Q|
+ 9  queueHand ← SampleDistinctIndices(poolSize: |pl.queues|, count: pl.spec.handSize, seed: hashSeed)
+10
+11  minDepth ← ∞
+12  targetQueue ← NULL
+13
+14  for each qIdx in queueHand do
+15  currentQueue ← pl.queues[qIdx]
+16  if currentQueue.depth < minDepth then
+17  minDepth ← currentQueue.depth
+18  targetQueue ← currentQueue
+19  end if
+20  end for
+21
+22  if minDepth $\ge$ pl.spec.queueLengthLimit then
+23  return RejectHTTP429("Too Many Requests: Priority level queue saturated")
+24  end if
+25
+26  return targetQueue.Enqueue(req)
 ```
+
+**Optimizations:** Sampling $K$ distinct queues from a pool of $M$ by hashing the flow distinguisher gives per-tenant isolation without per-tenant state. Choosing the minimum-depth queue inside the hand spreads load across the sampled set, and an Exempt priority level bypasses queuing entirely. The trade-off is that a small hand size increases collision probability, while a large hand increases the chance that a single tenant touches many queues.
+
+**Complexity:** hand selection costs $O(K)$ deterministic hash probes and minimum-depth selection scans $O(K)$ queues per request, independent of total queue count $M$.
+
+**Runnable implementation:** [`examples/ts/lib/kubernetes-model.ts`](../examples/ts/lib/kubernetes-model.ts) exports `ApfQueueSimulator`, which this pseudocode mirrors and which is exercised by the track test suite.
 
 ---
 
@@ -389,6 +397,40 @@ spec:
 ```
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Shuffle sharding shields a quiet tenant from a noisy tenant burst**
+
+- **Naive assumption / failure mode:** A platform team uses a single global queue or a single queue per tenant and assumes an abusive client can only degrade itself.
+- **Mechanism and observable signal:** APF hashes each flow distinguisher into a hand of distinct virtual queues and enqueues into the shallowest queue in that hand; a noisy tenant floods its own hand while a quiet tenant's independent hand keeps a shallow queue, observable as a much lower queue depth for the quiet tenant after the same burst.
+- **Production practice and trade-off:** Tune `handSize`, queue count, and `queueLengthLimit` per priority level and export per-queue wait time; shuffle sharding isolates tenants probabilistically but adds queue memory and requires care so hand collisions do not starve low-priority work.
+
+**Case 2: Dedicated event etcd protects critical state from event churn**
+
+- **Naive assumption / failure mode:** An operator assumes all Kubernetes objects should share one etcd cluster because splitting the data store adds operational overhead.
+- **Mechanism and observable signal:** In large clusters, Events dominate write mutations and fill the shared etcd backend; routing `events` to a separate etcd through `--etcd-servers-overrides` keeps pod, deployment, and secret writes on the primary cluster while event writes hit the dedicated store.
+- **Production practice and trade-off:** Adopt a dedicated event etcd once event write volume threatens control-plane latency and monitor both clusters separately; the split isolates event churn but doubles backup, upgrade, and capacity management work.
+
+**Case 3: Soft multi-tenancy shares the kernel across tenants**
+
+- **Naive assumption / failure mode:** An organization treats namespace, RBAC, and NetworkPolicy isolation as a complete security boundary between hostile tenants on one shared cluster.
+- **Mechanism and observable signal:** Soft multi-tenancy shares the host Linux kernel and control plane, so a kernel privilege-escalation or resource-exhaustion bug can escape namespace boundaries and affect co-located tenants; hard isolation requires separate control planes such as vCluster or sandboxed runtimes such as Kata or gVisor.
+- **Production practice and trade-off:** Use soft multi-tenancy for trusted internal teams and move untrusted or regulated workloads to virtual clusters or sandboxed runtimes; hard isolation greatly reduces cross-tenant blast radius but raises per-tenant cost and operational complexity.
+
+## Expert and Niche Boundary Cases
+
+- **Shuffle sharding keeps quiet-tenant queue depth low under noisy load — Trigger:** A noisy tenant submits hundreds of requests while a quiet tenant submits one request against a 64-queue pool with hand size 8. **Observable signal:** The quiet tenant's chosen queue depth stays bounded near the top of the pool instead of inheriting the noisy tenant's backlog. **Blast radius:** Without sharding, one noisy tenant can fill the shared queue and starve control-plane requests from healthy tenants. **Decision/containment rule:** Keep `handSize` strictly less than the queue pool size and isolate critical system flows into higher-priority levels with reserved shares. Proof: [`../examples/ts/14-production-architecture-and-scale.test.ts`](../examples/ts/14-production-architecture-and-scale.test.ts) › `"API Priority & Fairness shuffle-sharding isolates noisy tenants from starving quiet tenants"` — asserts the quiet tenant's chosen queue depth is at most 10 after 200 noisy requests.
+- **AssignQueue always maps into the configured queue pool — Trigger:** A requester hashes into a hand of queues within a 16-queue pool. **Observable signal:** Returned queue indices stay within `[0, 15]` for every assignment. **Blast radius:** An out-of-range index would drop or corrupt enqueue bookkeeping and make fair-share accounting unreliable. **Decision/containment rule:** Keep queue pool sizes stable across apiserver restarts and verify queue indexing invariants in APF configuration tests. Proof: [`../examples/ts/14-production-architecture-and-scale.test.ts`](../examples/ts/14-production-architecture-and-scale.test.ts) › `"APF assignQueue selects minimal depth queue within shuffle-shard hand"` — asserts all three assigned queue indices stay within the 16-queue pool.
+- **Etcd quota hard boundary and event sharding stay within the 8 GiB backend budget — Trigger:** An etcd backend approaches its quota and event writes dominate mutations while no dedicated event store is configured. **Observable signal:** Backend size and revision growth climb faster than workload object counts, and writes eventually fail with `mvcc: database space exceeded` until compaction, defragmentation, and alarm disarm run. **Blast radius:** A full primary etcd freezes every cluster mutation even though the application workloads are healthy. **Decision/containment rule:** Cap `--quota-backend-bytes` within the recommended 8 GiB boundary, schedule compaction/defragmentation, and route events to a dedicated etcd at scale. Proof: non-executable — the track model only exercises ApfQueueSimulator and does not model etcd backend quota or event sharding; see [§5.1](#51-the-8-gib-hard-boundary--database-space-exceeded).
+
+## Continuity
+
+- **Previous module:** [Module 13: Cluster Observability and Troubleshooting](13-observability-and-troubleshooting.md) covers the triage signals used to diagnose overload, etcd pressure, and tenant starvation at scale.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 14 of 14, the final stop of the core route and the capstone for platform-scale, multi-tenancy, and FinOps routes.
+- **Cross-track ownership:** [cloud-foundations · Module 14 §3: Unit Economics: Beyond Absolute Cloud Spend](../../../architecture/cloud-foundations/modules/14-cost-and-finops.md#3-unit-economics-beyond-absolute-cloud-spend) owns FinOps unit economics and cost allocation; this track adds Karpenter consolidation, requests-based cost driver, and namespace attribution in Kubernetes.
+- **Cross-track ownership:** [distributed-systems · Module 08 §5: Coordination Primitives in etcd and ZooKeeper](../../../architecture/distributed-systems/modules/08-distributed-coordination-and-locks.md#5-coordination-primitives-in-etcd-and-zookeeper) owns etcd/ZooKeeper coordination primitives and leases; this track adds Kubernetes apiserver watch cache, etcd quota, and event-etcd sharding at scale.
+- **Cross-track ownership:** [system-design · Module 08 §4: Load Shedding, Queueing Theory, and Tail Latency Proofs](../../../architecture/system-design/modules/08-rate-limiting-load-shedding-and-resilience.md#4-load-shedding-queueing-theory-and-tail-latency-proofs) owns load shedding and queueing theory for overload control; this track adds API Priority and Fairness FlowSchema, shuffle sharding, and queue-depth dispatch.
 
 ## Interview Drill
 

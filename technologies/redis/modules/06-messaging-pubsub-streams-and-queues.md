@@ -5,7 +5,7 @@ Redis offers three messaging primitives with very different guarantees: **Pub/Su
 > [!NOTE]
 > Delivery semantics (at-most/at-least/effectively-once), logs, consumer groups and rebalancing in general are owned by [distributed-systems M10](../../../architecture/distributed-systems/modules/10-messaging-logs-and-delivery-semantics.md) and [data-systems M11](../../../architecture/data-systems/modules/11-stream-processing-and-event-logs.md). This module covers Redis's realisation.
 
-**Executable proofs:** [`examples/ts/06-messaging.test.ts`](../examples/ts/06-messaging.test.ts) with the models in [`src/streams.ts`](../examples/ts/src/streams.ts), and [`examples/ts/integration/06-messaging.test.ts`](../examples/ts/integration/06-messaging.test.ts).
+**Executable proofs:** [`examples/ts/06-messaging.test.ts`](../examples/ts/06-messaging.test.ts) with the models in [`lib/streams.ts`](../examples/ts/lib/streams.ts), and [`examples/ts/integration/06-messaging.test.ts`](../examples/ts/integration/06-messaging.test.ts).
 
 ---
 
@@ -387,6 +387,101 @@ Messaging in Redis has evolved from raw list manipulations to sophisticated, hor
 | Slow subscribers are disconnected | `pub/sub output buffer …` | `a slow subscriber is disconnected …` (dedicated server) |
 | `BLMOVE` reliable queue | `reliable queue …` | `BLMOVE reliable queue …` |
 | Keyspace notifications | — | `keyspace notifications …` (**integration-only**, dedicated server) |
+
+---
+
+## Key Algorithms in Code
+
+### Consumer-group idle transfer (XAUTOCLAIM)
+
+<!-- algorithm: STREAM_XAUTOCLAIM lib=../examples/ts/lib/streams.ts#Stream -->
+
+```text
+STREAM_XAUTOCLAIM(stream, group, consumer, minIdle, count)
+1   g ← stream.groups[group] or error NOGROUP
+2   claimed ← empty list; deleted ← empty list
+3   for each (id, pending) in g.pel ordered by id do
+4       if |claimed| ≥ count then break
+5       // invariant: an entry is claimed only if idle at least minIdle, and missing entries are reported deleted
+6       if stream.now − pending.deliveredAt < minIdle then continue
+7       entry ← stream.entries[id]
+8       if entry is missing then delete g.pel[id]; append id to deleted; continue
+9       pending.consumer ← consumer; pending.deliveredAt ← stream.now; pending.deliveries ← +1
+10      append entry to claimed
+11  return (claimed, deleted)
+```
+
+The invariant holds because the idle guard filters recently delivered entries and the missing-entry branch removes trimmed entries from the PEL while reporting them explicitly rather than claiming them. Cost is $O(|\text{PEL}|)$ scanned entries up to `count` claims. Implemented in [`../examples/ts/lib/streams.ts`](../examples/ts/lib/streams.ts).
+
+**Optimizations:** idle-time qualification avoids stealing entries from healthy consumers (trade-off: poison or abandoned entries wait at least `minIdle`), and delivery counts enable dead-letter thresholds (trade-off: caller must implement the DLQ policy); reporting trimmed pending entries prevents silent ghost pending entries.
+
+### Idempotent stream production window
+
+<!-- algorithm: IDEMPOTENT_PRODUCE lib=../examples/ts/lib/streams.ts#IdempotentProducerTable -->
+
+```text
+IDEMPOTENT_PRODUCE(stream, producer, msgId, fields, durationMs, maxSize)
+1   key ← (producer, msgId)
+2   delete entries from seen whose now − at > durationMs
+3   // invariant: within durationMs a retried (producer, msgId) returns the original entry id without appending
+4   if key in seen then return (seen[key].entryId, duplicate = true)
+5   id ← STREAM_XADD(stream, fields)
+6   seen[key] ← (id, stream.now)
+7   while |seen| > maxSize do delete oldest inserted entry
+8   return (id, duplicate = false)
+```
+
+The invariant holds because seen entries are checked before `XADD` and only expire after the window or eviction, so retries inside both bounds replay the original id. Amortised work is $O(1)$ per add plus expiry sweeps over the bounded table. Implemented in [`../examples/ts/lib/streams.ts`](../examples/ts/lib/streams.ts).
+
+**Optimizations:** the time window bounds memory (trade-off: retries after the window duplicate), and `maxSize` caps very hot streams (trade-off: older ids are forgotten even inside the window); deduplicating on `(producer, msgId)` avoids hashing full payloads (trade-off: producer must supply a stable id).
+
+### Reliable queue atomic move
+
+<!-- algorithm: RELIABLE_LMOVE lib=../examples/ts/lib/streams.ts#ListQueue -->
+
+```text
+RELIABLE_LMOVE(queue, processing)
+1   item ← pop tail from queue
+2   if item = null then return null
+3   // invariant: once an item is popped it is immediately present in exactly one processing list,
+4   //            never in limbo between source and destination
+5   prepend item to head of processing list in the same atomic step
+6   return item
+```
+
+The invariant holds because `LMOVE` executes as one command on the main thread, so no crash or rival consumer can observe the item missing from both lists. Time is $O(1)$ per item and space adds one per-worker processing list. Implemented in [`../examples/ts/lib/streams.ts`](../examples/ts/lib/streams.ts).
+
+**Optimizations:** moving to a named per-worker processing list before acknowledging prevents crash loss (trade-off: a heartbeat/reaper process is required), and `LREM` after success acknowledges completion (trade-off: at-least-once duplicate handling for crashes after work before ack).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A restarted consumer reads only new entries and strands its old PEL**
+
+- **Naive assumption / failure mode:** After a crash and restart, the consumer reuses its name but reads with `>` expecting pending entries to be redelivered automatically.
+- **Mechanism and observable signal:** Reading with `>` skips the consumer group's last-delivered position, so entries already delivered before the crash stay in the PEL owned by the same consumer name; `XINFO GROUPS` shows `pel-count` growing while `last-delivered-id` advances and throughput looks normal.
+- **Production practice and trade-off:** On startup re-read the consumer's pending entries with ID `0`, and run an `XAUTOCLAIM` loop for consumers that never return; the trade-off is possible duplicate processing (idempotent handlers required) against permanently stranded messages.
+
+**Case 2: Sharded Pub/Sub versus classic `PUBLISH` across a Cluster bus**
+
+- **Naive assumption / failure mode:** Migrating a single-instance Pub/Sub application to Cluster keeps using `PUBLISH`/`SUBSCRIBE` and assumes traffic scales per shard.
+- **Mechanism and observable signal:** Classic Pub/Sub broadcasts messages across all nodes over the cluster bus, so cluster bus bandwidth and node CPU grow with cluster size; the observable signal is elevated cluster-bus traffic and subscriber delivery fan-out on unrelated shards.
+- **Production practice and trade-off:** Use `SPUBLISH`/`SSUBSCRIBE` (7.0+) so channel traffic stays in the channel's slot shard, or partition channels explicitly; the trade-off is slot-bound subscription topology and name collisions on the same slot versus cluster-wide fan-out cost.
+
+## Expert and Niche Boundary Cases
+
+- **Trimming removes PEL entries and XAUTOCLAIM reports them deleted — Trigger:** A stream is trimmed with `MAXLEN` while consumer-group entries remain unacknowledged in the PEL. **Observable signal:** `XAUTOCLAIM` returns the trimmed ids in its deleted list and removes them from the PEL instead of claiming them. **Blast radius:** Silently treating trimmed entries as claimable or ignoring them leaves a permanently growing PEL and hides message loss from lagging consumers. **Decision/containment rule:** Alert on group lag relative to trimming bounds and handle deleted ids in the recovery loop. Proof: [`../examples/ts/06-messaging.test.ts`](../examples/ts/06-messaging.test.ts) › `"trimming removes entries still in a PEL; XAUTOCLAIM reports and drops them"` — asserts trimmed pending entries are reported as deleted and removed from the PEL while the remaining entry is claimed.
+- **Idempotent production replays inside the window only — Trigger:** A producer retries `XADD` with the same producer and message id inside the deduplication window. **Observable signal:** `IdempotentProducerTable` returns the original entry id with `duplicate = true` and appends nothing; after the window expires a retry appends a new entry. **Blast radius:** Retries during a network blip duplicate messages if the window or max size is too small, and consumers still must be idempotent after the window. **Decision/containment rule:** Size the idempotency window and table for the worst retry delay and keep consumer-side business-id deduplication. Proof: [`../examples/ts/06-messaging.test.ts`](../examples/ts/06-messaging.test.ts) › `"idempotent production: a retried XADD with the same producer/message id is not duplicated"` — asserts the retry inside the window reuses the id without appending and a retry after the window creates a second entry.
+- **Explicit stream IDs must strictly increase — Trigger:** An appending client supplies a manual `XADD` id equal to or lower than the stream's current last id. **Observable signal:** The stream rejects the write with "equal or smaller than the target stream top item". **Blast radius:** Clock skew or client-generated timestamp collisions stop producers or reorder the log if unchecked. **Decision/containment rule:** Let the server generate `*` ids unless an external ordering contract requires explicit ids with a monotonic sequence. Proof: [`../examples/ts/06-messaging.test.ts`](../examples/ts/06-messaging.test.ts) › `"negative: explicit IDs must be greater than the last ID"` — asserts both equal and lower explicit ids throw.
+
+## Continuity
+
+- **Previous module:** [Module 05: Transactions, Lua and Functions](05-transactions-scripting-and-functions.md)
+- **Next module:** [Module 07: Coordination: Rate Limits, Locks and Idempotency](07-coordination-rate-limits-locks-and-idempotency.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 6 (Pub/Sub, Streams and consumer groups, reliable list queues, keyspace notifications).
+- **Cross-track ownership:** [distributed-systems · Module 10 §3: Delivery Semantics and Exactly-Once Processing](../../../architecture/distributed-systems/modules/10-messaging-logs-and-delivery-semantics.md#3-delivery-semantics-and-exactly-once-processing) owns delivery-semantics theory; this track adds Redis Streams PEL, `XAUTOCLAIM` and idempotent-production realisation.
+- **Cross-track ownership:** [data-systems · Module 11 §2: Partitioning, Ordering Guarantees, and Consumer Groups](../../../architecture/data-systems/modules/11-stream-processing-and-event-logs.md#2-partitioning-ordering-guarantees-and-consumer-groups) owns log/consumer-group theory; this track adds Redis stream ids, trimming and reliable list queues.
 
 ---
 

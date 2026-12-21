@@ -253,6 +253,60 @@ console.log(res.rows[0]);
 
 ---
 
+## Composite Keyset Seek Procedure
+
+<!-- algorithm: KEYSET_SEEK_PAGE lib=../examples/lib/03-keyset-pagination.ts#keysetSeekPage -->
+
+```text
+KEYSET_SEEK_PAGE(rows, cursor, limit)
+1   1. if limit ≤ 0 then return ([], null)
+2   2. ordered ← sort rows by (createdAt DESC, id DESC)   // models composite B-tree scan order
+3   3. filtered ← empty list
+4   4. for each r in ordered
+5   5.     // invariant: filtered holds rows strictly after cursor in (createdAt DESC, id DESC) order
+6   6.     if cursor = null or r.createdAt < cursor.createdAt
+7   7.        or (r.createdAt = cursor.createdAt and r.id < cursor.id)
+8   8.         append r to filtered
+9   9. page ← first limit items of filtered
+10   10. nextCursor ← (last(page).createdAt, last(page).id) if page non-empty else null
+11   11. return (page, nextCursor)
+```
+
+The invariant ensures strict lexicographic progress across ties on `createdAt` using the unique `id` tiebreaker, preventing duplicates and skips when new rows arrive above the cursor. In PostgreSQL backed by an index on `(created_at DESC, id DESC)`, seeking runs in $O(\log N + \text{limit})$ time and $O(\text{limit})$ space (the standalone reference helper sorts unsorted arrays in $O(N \log N)$ to emulate index ordering). Implemented in [`../examples/lib/03-keyset-pagination.ts`](../examples/lib/03-keyset-pagination.ts).
+
+**Optimizations:** PostgreSQL pushes the row-value inequality `(created_at, id) < ($1, $2)` into a single B-tree index boundary seek rather than filtering in the heap (trade-off: arbitrary page-number jumps like "page 42" are unsupported without maintaining separate approximate offsets), and requires matching column sort directions in the index definition (trade-off: ascending vs. descending browse requires either matching index order or backward index scans).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Multi-batch Grace Hash Join spilling to `pgsql_tmp` and exhausting ephemeral disk**
+
+- **Naive assumption / failure mode:** Engineers assume a hash join uses `work_mem` once and streams cleanly when inner cardinality grows modestly beyond RAM.
+- **Mechanism and observable signal:** Once hash buckets exceed `work_mem`, PostgreSQL partitions both sides into temporary batch files on disk (`pgsql_tmp`), doubling/recursing batches on extreme skew; `EXPLAIN (ANALYZE, BUFFERS)` reports `Batches: 16 ... Memory Usage: ...` and `temp read=... written=...`, while container root/data disks hit `ERROR: could not write to file ... No space left on device`.
+- **Production practice and trade-off:** Check join-key skew and `n_distinct` estimates, enforce `temp_file_limit` per role/session to bound blast radius, and index or pre-aggregate skewed keys; setting `temp_file_limit` trades failing runaway analytical queries for protecting OLTP WAL and heap storage from disk exhaustion.
+
+**Case 2: `INSERT ... ON CONFLICT DO UPDATE` firing `BEFORE INSERT` triggers and advancing sequences on conflicting rows**
+
+- **Naive assumption / failure mode:** Applications assume an upsert that resolves to `DO UPDATE` behaves like a pure `UPDATE`, leaving primary-key sequences untouched and skipping insert triggers.
+- **Mechanism and observable signal:** PostgreSQL speculatively allocates the row defaults (including `nextval()` / identity increments) and fires `BEFORE INSERT` triggers **before** detecting the unique-index conflict and switching to the `DO UPDATE` path; table IDs exhibit large gaps proportional to upsert conflict rates, and trigger side-effects execute twice or unexpectedly.
+- **Production practice and trade-off:** Use `MERGE` or a `WHERE ... IS DISTINCT FROM` guard to skip no-op updates (reducing dead tuples and WAL), and never tie sequence continuity or irreversible external side effects to `BEFORE INSERT` triggers on upserted tables; adding `IS DISTINCT FROM` checks trades slight CPU comparison cost for lower MVCC bloat.
+
+## Expert and Niche Boundary Cases
+
+- **`NOT IN` NULL poisoning silently returns zero rows — Trigger:** A subquery inside `WHERE id NOT IN (SELECT fk FROM child)` yields even one `NULL` value in PostgreSQL 18 (prior to PG19 nullability-proven rewrites). **Observable signal:** Queries return `0` rows without raising any error or warning while `NOT EXISTS` returns all unmatched parent rows. **Blast radius:** Silent data omission in reconciliation, pruning, and billing anti-join jobs. **Decision/containment rule:** Always write anti-joins with `NOT EXISTS` or `LEFT JOIN ... WHERE child.id IS NULL`. Proof: [`../examples/03-querying-joins.test.ts`](../examples/03-querying-joins.test.ts) › `"NOT IN subquery returns zero rows when subquery contains a single NULL while NOT EXISTS preserves unmatched rows"` — asserts `NOT IN` returns `0` rows while `NOT EXISTS` returns `[2, 3]`.
+- **`RETURNING old.col, new.col` duplicate-key collapse in JS drivers — Trigger:** Queries using PostgreSQL 18 `RETURNING old.status, new.status` omit explicit `AS` aliases when read via row-object drivers (`pg`, `@electric-sql/pglite`). **Observable signal:** The returned JS row object contains only a single `status` property holding the `new` value, silently discarding `old`. **Blast radius:** Audit logs and state-transition diff detectors lose pre-mutation values without throwing. **Decision/containment rule:** Enforce distinct aliases (`AS old_status`, `AS new_status`) via query helpers or SQL lint checks. Proof: [`../examples/03-querying-joins.test.ts`](../examples/03-querying-joins.test.ts) › `"PostgreSQL 18 RETURNING OLD and NEW without aliases collapses duplicate status key in JS driver"` — asserts unaliased row keys equal `['status']` with value `active`, while aliased output preserves both `active` and `archived`.
+- **Composite keyset drift under non-unique sort key — Trigger:** Keyset pagination orders solely by `created_at DESC` without a unique tiebreaker, or inserts land above the active cursor. **Observable signal:** Rows sharing the boundary timestamp are skipped or duplicated on page rollover, whereas `(created_at DESC, id DESC)` stays stable under concurrent inserts ahead of the cursor. **Blast radius:** Missing records in export jobs and repeated items in feeds. **Decision/containment rule:** Require a total-order key tuple ending in a unique non-null column matching the index direction. Proof: [`../examples/03-querying-joins.test.ts`](../examples/03-querying-joins.test.ts) › `"keysetSeekPage breaks timestamp ties by descending id with zero duplicates or skips"` and `"keysetSeekPage does not duplicate previously returned rows after a newer row is inserted"` — asserts full deduplicated traversal `[3, 2, 1, 9]` across ties and stable page 2 `[1]` after a newer row arrives.
+
+## Continuity
+
+- **Previous module:** [Module 02: Relational Modeling, Data Types & Integrity Constraints](02-relational-modeling-types-and-constraints.md)
+- **Next module:** [Module 04: Advanced SQL, CTEs, Window Functions & Analytics](04-advanced-sql-ctes-and-window-functions.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — Ordered route stop 3 (3VL, physical joins, keyset seek, upserts, `RETURNING OLD/NEW`).
+- **Cross-track ownership:** [data-systems · Module 01 §1: Formal Foundations: Relational Algebra and Relational Calculus](../../../architecture/data-systems/modules/01-data-models-and-query-languages.md#1-formal-foundations-relational-algebra-and-relational-calculus) owns relational-algebra foundations; this track owns SQL query composition, 3VL `NOT IN` hazards, keyset seek, and mutation guardrails (`RETURNING OLD/NEW`).
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Explain why `SELECT * FROM tbl WHERE col NOT IN (SELECT other_col FROM other_tbl)` returns zero rows if `other_col` contains a single NULL.</summary>

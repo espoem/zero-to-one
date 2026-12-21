@@ -227,6 +227,35 @@ In modern Python architectures (PEP 814 / Python 3.15+), immutable dictionary ma
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Mutating an object used as a dictionary key**
+
+- **Naive assumption / failure mode:** A class defines `__eq__` and `__hash__` over mutable attributes and instances are used as `dict` keys or `set` members before those attributes change.
+- **Mechanism and observable signal:** Mutating a field changes the hash bucket the object maps to; the lookup searches a different bucket and reports the key as missing, while a set can retain duplicate equal entries; the observable signal is a `KeyError` on a key that is visibly present or a cache that never hits after an update.
+- **Production practice and trade-off:** Make hash-relevant attributes immutable, use `frozen=True` dataclasses or explicit immutable identity fields, and treat mutable objects as identity keys only; the trade-off is having to rebuild keys when state changes instead of mutating them in place.
+
+**Case 2: Returning `False` instead of `NotImplemented` from `__eq__`**
+
+- **Naive assumption / failure mode:** A class's `__eq__` returns `False` immediately for any object of a different type, assuming equality is a simple boolean property.
+- **Mechanism and observable signal:** Returning `False` tells Python the comparison is decided and prevents the right-hand operand's reflected `__eq__` from running, so a wrapper or subclass that knows how to compare with the left type returns a different answer depending on operand order; the observable signal is asymmetry such as `wrap == value` being `False` while `value == wrap` is `True`.
+- **Production practice and trade-off:** Return `NotImplemented` whenever the other operand is not a recognized type so Python can try the reflected comparison; the trade-off is that both sides must handle the shared comparison contract, but symmetry and interoperability across wrappers are preserved.
+
+## Expert and Niche Boundary Cases
+
+- **`hash()` normalizes `-1` to `-2` — Trigger:** A custom `__hash__` returns the literal `-1` or a value that reduces to it. **Observable signal:** `hash(obj)` yields `-2`, not `-1`, because CPython reserves `-1` as the C error sentinel in hash APIs. **Blast radius:** Hash-distribution tests or protocol encoders that assume the returned integer is preserved verbatim. **Decision/containment rule:** Derive hashes from `hash(tuple(...))` or remap the sentinel explicitly instead of hand-returning small negative constants. Proof: non-executable — the pytest suite has no test whose `__hash__` returns `-1` to observe normalization to `-2`; see [§2](#2-equality-identity--the-hashing-invariant).
+- **Reflected subclass precedence in binary operators — Trigger:** The right operand's type is a proper subclass of the left operand's type and overrides the reflected arithmetic method. **Observable signal:** Python calls the subclass's reflected method before the left operand's `__add__`, so evaluation order depends on the inheritance relationship rather than only on operand position. **Blast radius:** Proxy, unit, and numeric wrapper types that rely on left-to-right operand order. **Decision/containment rule:** Return `NotImplemented` for unrecognized operand types and test both operand orders explicitly for subclass and wrapper interactions. Proof: non-executable — the pytest suite has no subclass-operand test where the right operand's reflected method takes precedence; `test_reflected_arithmetic_operators` covers built-in `int`/`float` operands only; see [§4](#4-arithmetic--reflected-operators).
+- **`frozendict` is a `Mapping`, not a `dict` — Trigger:** Validation, serialization, or `isinstance(value, dict)` checks receive a `frozendict`. **Observable signal:** The check returns `False` even though the object is immutable, hashable, and behaves as a mapping. **Blast radius:** Input validators and cache decoders that accept only concrete `dict` instances reject valid immutable mappings. **Decision/containment rule:** Type-check against `collections.abc.Mapping` and convert to a concrete `dict` only at JSON or mutation boundaries. Proof: non-executable — the pytest suite has no `frozendict` test asserting `isinstance(value, dict)` is `False` while `Mapping` checks pass; see [§7](#7-immutable-mappings--frozendict-pep-814).
+
+## Continuity
+
+- **Previous module:** [Module 02: Names, Scopes & Object Model](02-names-scopes-and-objects.md) established identity, equality, and mutability; this module formalizes the hash invariant and protocol contracts built on them.
+- **Next module:** [Module 04: Descriptors, Metaclasses & Attribute Machinery](04-descriptors-metaclasses-and-attributes.md) explains how attribute lookup realizes the data-model protocols taught here.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — this is stop 03 of 15 on the ordered route, covering dunder protocols, hash invariants, slots, and immutable mappings.
+- **Cross-track ownership:** Python's data model, dunder protocols, `__slots__`, and PEP 814 `frozendict` are owned by `languages/python` end to end (registry: `.agents/OWNERSHIP.md`); no external owning module is required.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Why must `__hash__` return an integer, and what happens if two equal objects return different hashes?</summary>

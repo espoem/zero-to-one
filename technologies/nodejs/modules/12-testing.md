@@ -194,7 +194,7 @@ assert.equal((await refreshToken(deps, { value: 'old', expiresAt: 1_030_000 })).
 assert.equal(deps.fetch.mock.callCount(), 1);
 ```
 
-The three tests for this function live in [`examples/12-di.ts`](../examples/12-di.ts) and the module's test file: refresh with a fake clock and fetch, no network call for a token valid for more than a minute, and a coded error for a 503.
+The three tests for this function live in [`examples/lib/12-di.ts`](../examples/lib/12-di.ts) and the module's test file: refresh with a fake clock and fetch, no network call for a token valid for more than a minute, and a coded error for a 503.
 
 Use `mock.module` and `MockAgent` at the edges you do not control (third-party modules, code that calls global `fetch`), and injection everywhere you do.
 
@@ -364,6 +364,33 @@ It found a real specification bug during development (a trailing newline must no
 | Fake timers deadlock a test | code awaits real I/O while time is fake | fake the I/O too or use real timers for that test |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Snapshots capture volatile fields and train reviewers to rubber-stamp**
+
+- **Naive assumption / failure mode:** A test snapshots an API response containing generated request ids and timestamps, then updates snapshots whenever the test fails.
+- **Mechanism and observable signal:** Every run fails because volatile fields change, so `--test-update-snapshots` becomes routine; a real response-shape regression gets accepted in the same bulk update, and the diff review shows only a new timestamp header.
+- **Production practice and trade-off:** Normalise volatile fields before snapshotting (replace ids/timestamps with fixed placeholders) or assert them separately with predicates, and review snapshot diffs like code; the trade-off is a small normaliser helper in exchange for snapshots that fail only on meaningful contract changes.
+
+**Case 2: Broad test discovery picks up fixture files as tests**
+
+- **Naive assumption / failure mode:** A project keeps fixture files with names matching test patterns under a `test/` directory and runs `node --test` without explicit paths, assuming only intended test files run.
+- **Mechanism and observable signal:** Default discovery matches `**/test/**`, `*.test.*`, `*-test.*` and similar patterns, so fixture files are loaded as test files; they may execute setup code, fail in isolation, or hang waiting for resources, while the intended suite reports extra failures.
+- **Production practice and trade-off:** Keep fixtures outside discovered patterns (or exclude them), or pass an explicit glob for the project's test files in the `test` script; the trade-off is one more script pattern to maintain in exchange for deterministic discovery and no fixture side effects.
+
+## Expert and Niche Boundary Cases
+
+- **Late callback assertions need `t.plan(n, { wait: true })` — Trigger:** A test calls `t.plan(2)` and asserts once synchronously plus once from a callback that fires after the test function returns. **Observable signal:** The test fails with a plan mismatch because the late assertion is not counted without `{ wait: true }`; the fixture with both variants reports one pass and one fail, and the test asserts those TAP counts. **Blast radius:** Callback-based tests can pass after making zero late assertions, hiding regressions; waiting plans without a timeout can hang the suite. **Decision/containment rule:** Prefer async/await so assertions stay inside the test, and when callback APIs are unavoidable use `t.plan(n, { wait: true })` with a test timeout so missing callbacks fail fast. Proof: [`../examples/12-testing.test.ts`](../examples/12-testing.test.ts) › `"t.plan: late assertions count only with { wait: true }"` — asserts the fixture produces one passing and one failing test.
+- **Unhandled rejection inside a test fails the run — Trigger:** A test creates a rejected promise without attaching a handler or awaiting it. **Observable signal:** The test runner reports `lost rejection`, exits 1, and the file's tests fail even if their assertions passed; the test asserts status 1 and the message. **Blast radius:** Fire-and-forget promises in handlers or interceptors can make an entire suite red nondeterministically, or be overlooked locally if the process exits before tracking. **Decision/containment rule:** Attach handlers to every promise created in tests, await fire-and-forget work in `after` hooks, and let the runner fail on unhandled rejections rather than suppressing the error. Proof: [`../examples/12-testing.test.ts`](../examples/12-testing.test.ts) › `"an unhandled rejection inside a test fails the run"` — asserts exit status 1 and `/lost rejection/` in output.
+- **`--test-isolation=none` shares globals across files — Trigger:** Two test files run in the same process with `--test-isolation=none` and the first sets a global marker. **Observable signal:** The second file observes `SHARED=1` under `none`, while default process isolation reports `SHARED=unset`; the test asserts both outputs. **Blast radius:** Module mocks, environment changes, module caches and open handles leak between files, making results order-dependent. **Decision/containment rule:** Keep the default process isolation for suite correctness, and use `--test-isolation=none` only for small pure suites with no shared state; shard with `--test-shard` for parallel speed instead. Proof: [`../examples/12-testing.test.ts`](../examples/12-testing.test.ts) › `"--test-isolation=process (default) vs none: shared globals leak between files only with none"` — asserts the isolated run prints `SHARED=unset` and the shared run prints `SHARED=1`.
+
+## Continuity
+
+- **Previous module:** [Module 11: Diagnostics and Performance: Loop Delay, Profiles, Heap Snapshots, Reports and Async Context](11-diagnostics-and-performance.md) — diagnostics techniques verified by deterministic tests.
+- **Next module:** [Module 13: Node-Specific Security: Threat Model, Permission Model, Pollution, ReDoS, SSRF and the Supply Chain](13-security.md) — the threat model and test fixtures for security boundaries.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 12 (`node:test` runner, mocks, fake timers, snapshots, coverage, assertions and deterministic I/O doubles).
+- **Cross-track ownership:** [languages/typescript · Module 13 §3: Testing types](../../../languages/typescript/modules/13-library-authoring-performance-and-type-tests.md#3-testing-types) owns compile-time type tests; this track owns runtime `node:test` mechanics and Node-specific deterministic doubles. General testing theory (test pyramid, property-based and mutation testing) has a pending owning-module gap (see `.agents/OWNERSHIP.md`).
 
 ## Interview Drill
 

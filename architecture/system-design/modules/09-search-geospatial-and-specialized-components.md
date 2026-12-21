@@ -1,4 +1,4 @@
-# Module 09 — Search, Geospatial Indexing, and Specialized Components
+# Module 09: Search, Geospatial Indexing, and Specialized Components
 
 General-purpose relational databases excel at ACID transactions and B-Tree equality or range lookups, yet they collapse when asked to rank unstructured text, find the ten closest moving drivers on a sphere, compute streaming top-$K$ heavy hitters across millions of events per second, maintain real-time global rankings for 100 million players, or absorb multi-gigabyte binary uploads. Production architectures compose specialized indexing and streaming components alongside primary storage, each trading memory layout, freshness, and exactness for bounded tail latency.
 
@@ -435,7 +435,42 @@ Feedback is also delayed and selective: a click label arrives after the impressi
 
 ---
 
-## 8. Interview Drill
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Analyzer change aliased behind flat latency**
+
+- **Naive assumption / failure mode:** Aliasing traffic to a rebuilt index is safe if query latency and HTTP error rate stay flat, because an analyzer change is only an indexing detail.
+- **Mechanism and observable signal:** The new analyzer changes tokenization and shard-local term statistics that the ranker was trained and calibrated against, so relevance shifts silently with no 5xx spike; the observable signal is a drop in zero-result quality and click-through on shadow-query samples while `index_generation` in impression logs differs from the ranker's expected generation.
+- **Production practice and trade-off:** Ship `(index_generation, analyzer_version, ranker_feature_version)` as one versioned rollout contract with shadow candidate lists and a per-percentage alias canary, logging all three versions with every impression so rollback is an alias flip independent of the model (see [§1.1](#11-black-box-architectural-knobs-and-shard-sizing) and [§7.1](#71-feature-parity-and-temporal-leakage-in-the-trainingserving-loop)); the trade-off is duplicated index storage and a slower rollout for a reversible quality axis that latency dashboards cannot see.
+
+**Case 2: Stadium-egress hot geohash cell**
+
+- **Naive assumption / failure mode:** Nine-cell expansion plus edge caching absorbs a stadium-egress surge, because queries spread over prefix buckets and popular cells are cached.
+- **Mechanism and observable signal:** Every expanding query includes the venue cell, so the per-cell Top-K list becomes one hot key and all expanded lookups converge on a single shard; the signal is that shard's CPU and queue depth saturating while fleet-average utilization stays low, with p99 dominated by requests whose bounding box contains the venue cell.
+- **Production practice and trade-off:** Dynamically split or replicate the hot cell by sub-prefix, serve a precomputed coarse aggregate for that cell from a short-TTL microcache under overload, and shed ring expansion before shedding the base radius (see [§3.2](#32-the-geohash-boundary-failure-mode), [§2.3](#23-client-debouncing-edge-caching-prefix-frequency-sharding-and-safety)); the trade-off is briefly stale or coarser results in one cell instead of fleet-wide tail-latency collapse.
+
+## Expert and Niche Boundary Cases
+
+- **Polar and antimeridian undersizing — Trigger:** the search radius exceeds the smaller cell dimension after cos(latitude) shrinkage at high latitude, or the query sits across the ±180° wrap so a fixed 3×3 neighborhood does not cover the bounding box. **Observable signal:** candidate counts fall off deterministically in latitude/longitude sweeps near the poles and antimeridian while equatorial queries stay exact. **Blast radius:** proximity results only, but total blindness inside the uncovered band for dispatch or nearby search. **Decision/containment rule:** choose precision from the minimum cell dimension at the query latitude, expand ring-by-ring (or use an S2 coverer) until the bounding box is covered, and wrap antimeridian neighbors explicitly. Proof: non-executable — no polar or antimeridian geohash harness exists in `../examples/`; baseline [`../examples/04-ids-pagination-and-geo.test.ts`](../examples/04-ids-pagination-and-geo.test.ts) › `"Negative test: Geohash single-cell query misses nearby boundary neighbor; 8-neighbor expansion finds it"` covers the equator/prime-meridian boundary only, not polar or antimeridian coverage; see [§3.2](#32-the-geohash-boundary-failure-mode).
+
+- **Count-Min Sketch poisoning of Top-K — Trigger:** a high-rate source floods fabricated queries or clicks that collide in sketch buckets, inflating estimates for targeted terms. **Observable signal:** streaming Top-K diverges from an exact recount audit sample, with sketch estimates far above exact counts for promoted terms and legitimate candidates suppressed below the heap threshold. **Blast radius:** trending and autocomplete integrity for the affected tenant until the sketch epoch rotates. **Decision/containment rule:** rotate hash seeds per epoch, exactly recount candidates before promotion, cap per-source contribution, and quarantine unverified promoted items. Proof: non-executable — no adversarial sketch harness exists in `../examples/`; the estimator in [§4.1](#41-count-min-sketch--bounded-min-heap) is the audit target for an exact recount.
+
+- **Safety-filtered term resurrects from old Trie snapshot — Trigger:** a term is removed by the safety gate and its hot-patchable negative filter, a new Trie snapshot is swapped in, but a 1–3 character prefix response cached at the edge or an in-flight request pinned to the old snapshot still serves the removed term. **Observable signal:** the filtered term appears in autocomplete for a short prefix after the snapshot generation advances, while origin Trie workers on the new generation never return it and edge logs show the old cache generation. **Blast radius:** trust and policy exposure for the affected prefix until the edge TTL expires, not general ranking correctness. **Decision/containment rule:** key short-prefix edge cache entries by snapshot and filter generation, purge or version-bump CDN keys on safety removals, bound in-flight snapshot lifetime, and check generation at the edge for removals. Proof: non-executable — no Trie snapshot-swap or edge-cache generation harness exists in `../examples/`; see [§2.3](#23-client-debouncing-edge-caching-prefix-frequency-sharding-and-safety).
+
+## Continuity
+
+- **Previous module:** [Module 08: Rate Limiting and Resilience](08-rate-limiting-load-shedding-and-resilience.md) supplies the admission and shedding controls that protect the hot-cell and Top-K paths above.
+- **Next module:** [Module 10: Contention and Payments](10-contention-inventory-and-financial-correctness.md) turns the TTL-hold and idempotency ideas used implicitly here into transactional guarantees.
+- **Route next:** [Module 10: Contention and Payments](10-contention-inventory-and-financial-correctness.md) is the next stop in the ordered seven-stop route; module numbers are an index, not the study sequence.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-seven-stops-foundation-first) places this module at Stop 3 (Data and correctness), after Module 06 in that stop and before Module 10.
+- **Cross-track ownership:** [data-systems · Module 03 §2: Inverted Indexes and Text Retrieval: TF-IDF and BM25](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#2-inverted-indexes-and-text-retrieval-tf-idf-and-bm25) owns BM25 and inverted-index theory; this track adds shard sizing, latency knobs, and the index/ranker version contract.
+- **Cross-track ownership:** [data-systems · Module 03 §3: Multidimensional and Spatial Indexing: R-Trees and BKD-Trees](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#3-multidimensional-and-spatial-indexing-r-trees-and-bkd-trees) owns spatial index theory; this track adds the Geohash boundary trap, 3×3 expansion, and boundary-test discipline.
+- **Cross-track ownership:** [dsa · Module 13 §2: Count-Min Sketch: Frequency Estimation](../../../algorithms/dsa/modules/13-probabilistic-data-structures-and-randomized-algorithms.md#2-count-min-sketch-frequency-estimation) owns sketch error math; this track adds the streaming Top-K composition, watermark reconciliation, and promotion audit.
+- **Same-track ownership:** [Module 21: Gaming Leaderboard](21-realtime-gaming-leaderboard.md#expert-and-niche-boundary-cases) owns 53-bit composite packing overflow; this module (§5) sketches leaderboard composition only and does not restate that boundary as an Expert case.
+
+---
+
+## Interview Drill
 
 ### Question 1: How do you decide when to replace PostgreSQL full-text search with Elasticsearch/OpenSearch, and which three knobs do you tune first when tail latency spikes?
 

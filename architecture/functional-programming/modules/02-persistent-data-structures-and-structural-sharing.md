@@ -177,6 +177,30 @@ def foldRightViaCont[A, B](as: List[A], z: B)(f: (A, B) => B): B =
 
 Why is `foldRightViaCont` dangerous on the JVM and in TypeScript? Although `foldLeft` itself runs in $O(1)$ stack space, it constructs an $n$-deep nested chain of heap closures `b0 => g_1(f(a_1, b0))`. Even though `g(f(a, b))` appears in tail position inside each closure after evaluating `f(a, b)`, calling `g.apply(...)` dispatches polymorphically through `Function1.apply` (`invokeinterface`), and **neither the JVM nor V8 performs tail-call optimization across closure interface calls**. Therefore, invoking `buildCont(z)` pushes $n$ stack frames of `Function1.apply` onto the call stack and **still throws `StackOverflowError`** at $n \approx 10{,}000$. Always prefer `reverse` + `foldLeft` (or lazy/trampolined folds, [Module 04](04-strictness-laziness-and-corecursion.md) & [Module 12](12-effects-io-trampolining-st-and-streaming.md)) in strict non-PTC runtimes.
 
+<!-- algorithm: FOLD_RIGHT_SAFE lib=../examples/lib/01-persistent-and-errors.ts#foldRightSafe -->
+
+```text
+FOLD_RIGHT_SAFE(xs, z, f)
+1 rev <- Nil
+2 cur <- xs
+3 while cur is Cons(h, t)
+4   // invariant: REVERSE(rev) ++ cur = xs
+5   rev <- Cons(h, rev)
+6   cur <- t
+7 acc <- z
+8 while rev is Cons(h, t)
+9   // invariant: acc equals right-fold of the processed prefix of REVERSE(xs)
+10  acc <- f(h, acc)
+11  rev <- t
+12 return acc
+```
+
+The first loop reverses `xs` iteratively, preserving $\text{REVERSE}(\text{rev}) \mathbin{++} \text{cur} = xs$; when `cur` hits `Nil`, `rev` holds `REVERSE(xs)`. The second loop folds `rev` from left to right with `f(h, acc)`, which evaluates `f` in the exact right-to-left order of naive `foldRight` without retaining call frames.
+
+**Optimizations:** Splitting `foldRight` into two iterative loops trades an $O(n)$ temporary heap allocation (`rev`) for guaranteed $O(1)$ call-stack usage, avoiding the `StackOverflowError` / `RangeError` of both naive recursive `foldRight` and closure-chain continuation-passing `foldLeft` on non-PTC runtimes. When `f` is associative and commutative (or only left-to-right order is needed), call `foldLeft` directly to drop the extra pass and `rev` allocation.
+
+**Complexity:** $O(n)$ time ($2n$ steps), $O(n)$ heap for the reversed spine, $O(1)$ stack space. Implementation: [`../examples/lib/01-persistent-and-errors.ts`](../examples/lib/01-persistent-and-errors.ts).
+
 ### Deriving Standard Combinators via Folds
 
 Every structural transformation on `List` factors cleanly through `foldRightSafe` or `foldLeft`:
@@ -276,6 +300,24 @@ object Tree:
   def map[A, B](t: Tree[A])(f: A => B): Tree[B] =
     fold(t)(a => Leaf(f(a)): Tree[B])(Branch.apply)
 ```
+
+<!-- algorithm: FOLD_TREE lib=../examples/lib/01-persistent-and-errors.ts#foldTree -->
+
+```text
+FOLD_TREE(t, f, g)
+1 if t is Leaf(v)
+2   return f(v)
+3 // invariant: structural recursion terminates because left and right have strictly fewer nodes than t
+4 leftVal <- FOLD_TREE(t.left, f, g)
+5 rightVal <- FOLD_TREE(t.right, f, g)
+6 return g(leftVal, rightVal)
+```
+
+By structural induction on the binary tree ADT, every `Leaf(v)` maps to `f(v)` and every `Branch(l, r)` combines the inductively folded subtrees via `g`, so `FOLD_TREE` computes the unique $F_A$-algebra homomorphism out of `Tree[A]`.
+
+**Optimizations:** Expressing `size`, `depth`, `maximum`, and `map` as instances of one catamorphism removes duplicated traversal logic at the cost of indirect closure calls `f`/`g` and $O(h)$ call-stack frames (where height $h$ is $O(\log n)$ for balanced trees but $O(n)$ for degenerate skewed trees). For untrusted skewed trees, replace recursion with an explicit heap stack or trampoline.
+
+**Complexity:** $O(n)$ time over $n$ nodes, $O(h)$ call-stack space. Implementation: [`../examples/lib/01-persistent-and-errors.ts`](../examples/lib/01-persistent-and-errors.ts).
 
 Notice the structural sharing cost when updating a leaf inside a balanced binary tree of $n$ nodes (height $h = O(\log n)$): only the $O(\log n)$ `Branch` nodes on the root-to-leaf path are copied; the sibling subtrees at every level along the path are shared unchanged! This $O(\log n)$ path-copying property underpins persistent Red-Black trees, AVL trees, and Scala/Clojure's 32-way Hash Array Mapped Tries (HAMTs / `Vector`).
 
@@ -377,6 +419,36 @@ There are two algebraic escapes from intermediate-list allocation loss:
 ![Catamorphisms foldRight vs foldLeft, Deforestation Fusion, and Okasaki Banker's Queue Animation](../assets/02-catamorphism-fusion-bankers-queue-animated.svg)
 
 _Step-by-step mechanics:_ (1) `foldLeft` accumulates in strict tail position for $O(1)$ stack space while naive `foldRight` pushes $O(n)$ frames. (2) Deforestation fuses `map`/`filter`/`map` into a single pass without allocating $3n$ intermediate `Cons` spines. (3) Okasaki's Banker's Queue preserves $|f| \ge |r|$ via a memoised `LazyList` thunk so branching persistent forks evaluate each rotation step at most once.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Retaining a pre-rotation two-list queue snapshot under branching replay**
+
+- **Naive assumption / failure mode:** A backtracking search engine keeps immutable references to a strict two-list queue `q0` (with `|front| = 1` and `|rear| = n - 1`) and branches `dequeue(q0)` across hundreds of states assuming the textbook $O(1)$ amortized bound still holds.
+- **Mechanism and observable signal:** Every branch sees an empty `front` after popping 1 element and independently re-runs `reverse(rear)` in $O(n)$ time because `q0` is immutable and cannot cache the rotation; CPU flame graphs spike inside `reverse` and latency scales as $\Theta(m \cdot n)$ across $m$ branches.
+- **Production practice and trade-off:** Replace the strict queue with Okasaki's lazy Banker's Queue enforcing `|front| >= |rear|` over a memoized lazy list so the reversal thunk executes at most once across all branches; this adds thunk-wrapper allocation and lazy-cell indirection per node, but restores $O(1)$ amortized bounds under arbitrary persistence.
+
+**Case 2: `append` inside a left-to-right accumulator loop creating quadratic allocation**
+
+- **Naive assumption / failure mode:** A log formatter builds a persistent singly-linked `List` by repeatedly calling `acc = append(acc, listOf(line))` inside a loop of $n$ items, treating `append` like mutable `Array.push`.
+- **Mechanism and observable signal:** Because `append(xs, ys)` path-copies all `|xs|` `Cons` cells of its left argument to preserve immutability, iteration $k$ allocates $k$ cells, yielding $n(n+1)/2 = \Theta(n^2)$ heap allocations and severe young-gen GC churn once $n$ passes a few thousand lines.
+- **Production practice and trade-off:** Prepend in $O(1)$ (`Cons(line, acc)`) and call `reverse(acc)` once at the end (or use a persistent 32-way `Vector`/HAMT for random-index or rear-append workloads); prepending plus one `reverse` reduces allocation to $\Theta(n)$ at the cost of a single final linear pass.
+
+## Expert and Niche Boundary Cases
+
+- **Continuation-passing `foldRightViaCont` overflowing non-PTC stacks — Trigger:** Building an $n$-deep closure chain via `foldLeft` to avoid naive `foldRight` recursion on the JVM or V8, then invoking the composed continuation on a list of $n \ge 10{,}000$ items. **Observable signal:** Heap construction finishes cleanly, yet calling `buildCont(z)` throws `StackOverflowError` or `RangeError` with alternating closure frames. **Blast radius:** Production batch jobs fail at the final evaluation step even though `foldLeft` itself is iterative. **Decision/containment rule:** Never substitute closure-chained CPS `foldRight` for stack safety on JVM/V8; use two-pass `reverse` + `foldLeft` (`foldRightSafe`) or a heap-reified trampoline. Proof: [`../examples/typescript/01-persistent-and-errors.test.ts`](../examples/typescript/01-persistent-and-errors.test.ts) › `"Module 02 negative test: naive recursive foldRight overflows call stack while foldLeft/foldRightSafe succeed"` — asserts naive recursive `foldRightUnsafe` throws `RangeError` at `n = 25_000` while iterative `foldLeft` and two-pass `foldRightSafe` compute the exact sum (note: the closure-chained `foldRightViaCont` variant itself is prose-only context in [§3](#3-catamorphisms-foldright-foldleft-and-stack-safety)).
+- **Persistent `append` preserving tail identity while path-copying the left spine — Trigger:** Joining two immutable lists `append(xs, ys)` where downstream callers rely on `O(1)` tail reuse or reference-equality checks on `ys`. **Observable signal:** Stepping `|xs|` nodes into the result reaches the exact `ys` object reference (`joined.tail.tail === ys`), while every spine node from `xs` is freshly allocated. **Blast radius:** Memory usage scales with `|xs|` (not `|xs| + |ys|`), whereas mutating any cell reachable from `ys` would silently corrupt both `ys` and `joined`. **Decision/containment rule:** Always place the shorter prefix on the left of `append` and keep every `Cons` cell deeply immutable (no interior field mutation). Proof: [`../examples/typescript/01-persistent-and-errors.test.ts`](../examples/typescript/01-persistent-and-errors.test.ts) › `"Module 02: append shares the second list tail without copying it"` — asserts `joined.tail.tail === ys` exact object identity after stepping past the two copied spine nodes of `xs`.
+- **Skewed binary tree exhausting the call stack in `foldTree` — Trigger:** Applying recursive `foldTree` to an unbalanced right- or left-skewed `Tree` of depth $h \approx 20{,}000$ (for example, inserting sorted keys without rebalancing). **Observable signal:** `foldTree` overflows the thread stack with `StackOverflowError` / `RangeError` despite only visiting $n = h$ nodes. **Blast radius:** Denial-of-service crash when untrusted hierarchical input produces degenerate tree depth. **Decision/containment rule:** Balance trees (AVL/Red-Black) to keep $h = O(\log n)$, or replace recursive `foldTree` with an explicit heap work stack when depth is unbounded. Proof: non-executable — the suite in `../examples/` exercises `foldTree` only on a balanced 5-node tree, not a degenerate skewed input; see [§4 Persistent Binary Trees and General Tree Catamorphisms](#4-persistent-binary-trees-and-general-tree-catamorphisms).
+
+## Continuity
+
+- **Previous module:** [Module 01: Referential Transparency & Lambda Calculus](01-referential-transparency-and-lambda-calculus.md) establishes the substitution model and purity axioms assumed by structural sharing.
+- **Next module:** [Module 03: Algebraic Error Handling & Totality](03-algebraic-error-handling-and-totality.md) builds total sum types (`Option`, `Either`, `Validated`) using the same ADT design.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-four-parts-twelve-modules) places this module at Part 1, stop 2 (persistent ADTs, sharing, catamorphisms, and amortized queues).
+- **Cross-track ownership:** [algorithms/dsa · Module 01 §4: Amortized Analysis](../../../algorithms/dsa/modules/01-models-of-computation-and-asymptotics.md#4-amortized-analysis-aggregate-accounting-and-potential-methods) owns general potential-method amortization theory; this track owns persistent branching-replay failure modes and Okasaki's lazy Banker's Queue.
+- **Cross-track ownership:** [languages/scala · Module 02 §4: Immutable Collection Internals](../../../languages/scala/modules/02-adts-enums-pattern-matching-and-collections.md#4-scala-213--3-immutable-collection-internals) owns Scala's CHAMP `HashMap` and `Vector` memory layouts; this track owns language-neutral ADT initial algebras, structural sharing, and catamorphisms.
 
 ---
 

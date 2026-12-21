@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | 1.0 | 2021-06-28 | stable fine-grained reactivity, JSX compiled to DOM templates, stores, `createResource`, `<Suspense>` |
 | 1.1 – 1.7 | 2021-08 → 2023-03 | incremental minors (release dates from npm; per-minor feature notes not re-verified for this track) |
-| 1.8 | 2023-10-09 | the line SolidStart 1.0 shipped on (unverified: see the SolidStart changelog) |
+| 1.8 | 2023-10-09 | de-duped streaming promise serialization for nested promises and Islands, and hydration fixes (Solid 1.8.0 changelog) |
 | 1.9 | 2024-09-24 | last 1.x minor; `1.9.17` (2026-10-07) is npm `latest` |
 | 2.0.0-experimental.* | 2025-02 → 2025 | `@solidjs/signals` rewrite previewed |
 | 2.0.0-beta.0 → beta.33 | 2026-03-03 → 2026-08-11 | API converges: split effects, draft stores, `Loading`/`Errored`/`Reveal`, actions |
@@ -38,7 +38,7 @@ Peer ranges read from npm. "2.0-ready" means a published version peers on `solid
 | `@tanstack/solid-router` | `1.170.x` | `2.0.0-rc.9` (peers `>=2.0.0-rc.16`) |  |
 | `@kobalte/core` | `0.13.14` | `2.0.0-alpha.4` (pins `2.0.0-rc.16` exactly) | will conflict with rc.19 until it bumps |
 | `@solid-primitives/*` | `latest` | `next` tags (e.g. `storage@5.0.0-next.7`) | per package |
-| `@ark-ui/solid` | `5.39.x` | `6.0.0-next.0` still peers `solid-js >=1.6.0` | unverified 2.0 support |
+| `@ark-ui/solid` | `5.39.x` | `6.0.0-next.0` still peers `solid-js >=1.6.0` | npm peer range is `>=1.6.0`; no 2.0 RC peer range published |
 | Panda CSS | `jsxFramework: "solid"` |  | owned by the `panda-css` track |
 
 Before adopting Solid 2 in production, check every dependency's peer range; an exact-pinned peer (Kobalte's alpha) forces you onto its RC or into an override.
@@ -393,6 +393,41 @@ React internals (Fiber, lanes, Flight) are owned by the [React track](../../reac
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Exact-pinned ecosystem peer blocks the RC upgrade**
+
+- **Naive assumption / failure mode:** A team upgrades `solid-js` to the next RC and expects every ecosystem package's peer range to widen with it, or adds an npm override without testing the package that pinned the older RC.
+- **Mechanism and observable signal:** An exact-pinned peer (for example a UI kit alpha pinned to an older RC) conflicts with the new RC at install time; an override silences the resolver but can leave the package compiled against changed semantics, observable as failing component tests or runtime diagnostics in that package's components.
+- **Production practice and trade-off:** Audit peer ranges before bumping, keep RC pins exact, and adopt overrides only with a behavioural test suite covering the pinned package; waiting for an ecosystem bump slows adoption while overriding shifts risk to runtime verification.
+
+**Case 2: Textual migration grep misses rewritten effects**
+
+- **Naive assumption / failure mode:** A migration audit relies on a regex such as `createEffect\(\(\) =>` to find every 1.x effect and assumes a clean search means all effects were converted.
+- **Mechanism and observable signal:** Effects split across lines, destructured props or helper callbacks do not match the pattern; the surviving one-argument call throws `MISSING_EFFECT_FN` only when that code path renders, or a mechanical rewrite leaves reads in the apply half and tracks nothing.
+- **Production practice and trade-off:** Combine textual search with TypeScript errors, compiler output and a dev-build test pass that fails on any diagnostic; the combination costs CI time but catches patterns search misses, while stage-by-stage migration keeps the diff reviewable.
+
+**Case 3: Trying to run the 1.x store beside 2.0 in one test**
+
+- **Naive assumption / failure mode:** A team installs the `solid-js-1` alias and tries to compare 1.x store path setters with 2.0 draft setters in the same test suite alongside the 2.0 runtime.
+- **Mechanism and observable signal:** The 1.x `solid-js/store` entry imports the bare `solid-js` specifier, which resolves to the installed 2.0 package, so the 1.x store binds to the wrong runtime and its reactivity does not match either side's expectations.
+- **Production practice and trade-off:** Compare core APIs through the alias and verify store migration with 2.0-side tests plus the prose map in Module 05; this leaves some 1.x store behaviour unexecuted in this track but avoids a misleading dual-runtime setup.
+
+## Expert and Niche Boundary Cases
+
+- **`merge` treats an explicit `undefined` as a value — Trigger:** A parent passes `size={maybe()}` where `maybe()` is `undefined`, and the child computes `merge({ size: 'md' }, props)`. **Observable signal:** The merged size reads `undefined` rather than `'md'`, unlike 1.x `mergeProps` which skipped `undefined`; the rendered fallback then comes from a later `??`. **Blast radius:** Shared components that relied on defaults filling absent optional props receive `undefined` and may render missing attributes or wrong branches after migration. **Decision/containment rule:** Either default at the read (`p.size ?? 'md'`) or make the parent omit the prop; audit every optional prop passed from a possibly-undefined source. Proof: [`../examples/typescript/10-solid1-vs-solid2.test.ts`](../examples/typescript/10-solid1-vs-solid2.test.ts) › `"defaults: mergeProps (1.x) skips undefined, merge (2.0) lets it override"` — asserts 1.x keeps `md` while 2.0 yields `undefined`.
+- **`createComputed` write-back becomes a dev error — Trigger:** 1.x code calls `createComputed(() => setCopy(src() * 2))` to mirror a source into another signal. **Observable signal:** 1.x allows the write-back and produces the copied value; in 2.0 `createComputed` is gone and a write inside an owned scope throws `REACTIVE_WRITE_IN_OWNED_SCOPE`. **Blast radius:** Any write-back computation left in a codebase either fails to compile or throws at runtime in dev, while a naive mechanical replacement with a memo changes update timing. **Decision/containment rule:** Replace pure derivations with `createMemo` or `createSignal(fn)`, and side effects with split `createEffect`; never move the write into an `ownedWrite` signal to silence the guard. Proof: [`../examples/typescript/10-solid1-vs-solid2.test.ts`](../examples/typescript/10-solid1-vs-solid2.test.ts) › `"writes in a computation: allowed in 1.x (createComputed write-back), a dev error in 2.0"` — asserts 1.x produces `4`, 2.0 throws `REACTIVE_WRITE_IN_OWNED_SCOPE`, and `createComputed` is absent.
+- **Nested root disposal changed between 1.9 and 2.0 — Trigger:** A parent root creates a nested `createRoot` with an `onCleanup`, then disposes the parent. **Observable signal:** In 1.9 the inner root survives parent disposal; in 2.0 the inner cleanup runs with the parent and the root is disposed. **Blast radius:** Library singletons and test helpers built with nested roots lose their state or listeners when a component unmounts, while code relying on manual disposal now disposes twice or earlier than expected. **Decision/containment rule:** Audit every nested `createRoot`; wrap intentional module singletons in `runWithOwner(null, …)` and remove disposal work that parent ownership now handles. Proof: [`../examples/typescript/10-solid1-vs-solid2.test.ts`](../examples/typescript/10-solid1-vs-solid2.test.ts) › `"nested roots: detached in 1.x, owned by the parent in 2.0"` — asserts the inner cleanup runs only after parent disposal in 2.0.
+
+## Continuity
+
+- **Previous module:** [Module 09: Testing, Debugging and Performance Attribution](09-testing-debugging-performance.md) supplies the diagnostics, build probes and tests used to verify the migration.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — stop 10 of 10, the migration and comparison capstone.
+- **Cross-track ownership:** [technologies/react · Module 02 §1: Why Fiber exists](../../../technologies/react/modules/02-fiber-reconciler-and-commit.md#1-why-fiber-exists) owns React internals such as Fiber and reconciliation; this track owns the written React-vs-Solid comparison and the side-by-side 1.9/2.0 migration proofs.
+- **Cross-track ownership:** [technologies/react · Module 08 §4: useOptimistic](../../../technologies/react/modules/08-actions-forms-and-optimistic-ui.md#4-useoptimistic) owns the React optimistic-UI realisation; this track compares it with Solid's action and overlay model.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Name the three Solid 2.0 changes most likely to break a working 1.x app silently.</summary>
@@ -443,9 +478,4 @@ React re-runs component functions, creating new closures and child elements each
 <details><summary>10. Compare React Server Components with Solid 2's server components.</summary>
 
 React marks client modules with `"use client"` and streams the Flight format; client components hydrate. Solid 2 (experimental) has no `"use client"`: a server component is a function returned from a `"use server"` function, streamed as HTML with values as data records ("single copy"), and adopted at hydration without re-running.
-</details>
-
-<details><summary>11. Why can't the 1.9 store be tested side by side with 2.0 in one project?</summary>
-
-`solid-js@1.9`'s `solid-js/store` entry imports the bare `solid-js` specifier, which resolves to the installed 2.0 package; the 1.x store would bind to the wrong runtime. Core APIs can be compared through an npm alias because the 1.x core module imports nothing from `solid-js`.
 </details>

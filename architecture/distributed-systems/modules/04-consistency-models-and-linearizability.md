@@ -133,13 +133,68 @@ flowchart TD
 
 ### Porcupine and P-Compositionality
 
-Herlihy and Wing proved that linearizability is **composible** ($P$-compositionality): $$\text{History } H \text{ is linearizable} \iff \forall \text{ key } k, \ H|_k \text{ is linearizable}$$ A multi-key key-value store history can be verified by checking each key independently in parallel! Tools like **Porcupine** (Go) leverage $P$-compositionality to verify millions of operations in seconds.
+Herlihy and Wing proved that linearizability is **composible** ($P$-compositionality): $$\text{History } H \text{ is linearizable} \iff \forall \text{ key } k, \ H|_k \text{ is linearizable}$$ A multi-key key-value store history can be verified by checking each key independently in parallel! Tools like **Porcupine** (Go) leverage $P$-compositionality to verify millions of operations in seconds. Sequential consistency lacks this property: two objects can each be sequentially consistent individually while their combined execution is not sequentially consistent.
 
 ![Wing-Gong-Lowe (WGL) Linearizability Verification Animation: Interval Search and Backtracking](../assets/04-wgl-linearizability-check-animated.svg)
 
 _Step-by-step mechanics:_ (1) WGL considers unlinearized operations whose invocation precedes the earliest pending response. (2) Trying `op1: W(x,1)` first fails when `op2: R(x)->0` sees `x=1`, triggering backtracking to the root state. (3) Exploring the alternate branch yields a valid sequential witness `op2 -> op3 -> op1 -> op4` with memoized state keys and $P$-compositionality across keys.
 
 ---
+
+<!-- algorithm: WGL_CHECK lib=../examples/lib/04-linearizability-checker.ts#checkLinearizability -->
+
+```text
+WGL_CHECK(history, initialState)
+1  ops <- sort(history, by = inv)
+2  memo <- empty set
+3  define SEARCH(remaining, state)
+4      if remaining is empty then return true
+5      key <- (sorted ids of remaining, state)
+6      if key in memo then return false
+7      minRes <- min(op.res for op in remaining)
+8      for each op in remaining
+9          // invariant: only operations with op.inv <= minRes can be linearized next without violating real-time precedence
+10         if op.inv <= minRes
+11             (valid, nextState) <- RegisterModel.step(state, op)
+12             if valid and SEARCH(remaining \ {op}, nextState) then return true
+13     add key to memo
+14     return false
+15 return SEARCH(ops, initialState)
+```
+
+Restricting candidates to `op.inv <= minRes` guarantees that no unlinearized operation finished strictly before `op` began, preserving Herlihy-Wing real-time precedence at every step; memoizing `(remaining, state)` prunes duplicate subproblems that cannot reach an empty remaining set. Worst-case time complexity is $O(n \cdot 2^n \cdot |S|)$ (reflecting NP-completeness in general, Gibbons & Korach 1997) with $O(2^n \cdot |S|)$ memo space.
+
+**Optimizations:** Partitioning the history by key ($P$-compositionality, as in Porcupine) turns one $N$-operation search into independent per-key searches, slashing exponential blowup to microseconds per key when operations touch disjoint objects; the trade-off is that multi-key transactions cannot be partitioned this way and require serializability checkers (e.g., Elle). Using a bitset instead of string-joined IDs eliminates heap allocation in the memo key.
+
+Runnable TypeScript implementation: [`checkLinearizability`](../examples/lib/04-linearizability-checker.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Client-Side Sticky Routing Broken by Proxy Retry Failover**
+
+- **Naive assumption / failure mode:** A system claims Read-Your-Writes (RYW) and Monotonic Reads (MR) by pinning each user session to a single read replica via sticky cookies.
+- **Mechanism and observable signal:** A brief pod restart or load-balancer rebalance silently shifts the session onto a lagging replica; the client immediately fails to see its own just-committed write or sees an older version number (`observed_lsn < session_last_lsn`), breaking session guarantees with HTTP `200 OK` responses and no server errors.
+- **Production practice and trade-off:** Propagate an explicit client-side version/LSN token (`min_version`) on reads and have behind replicas wait briefly or route to the leader; this preserves RYW/MR across failovers at the cost of extra client token state and tail latency during replica lag spikes.
+
+**Case 2: Serializability Assumed to Imply Real-Time Recency**
+
+- **Naive assumption / failure mode:** Engineers rely on a `SERIALIZABLE` database isolation setting to guarantee that out-of-band callers immediately observe a committed transaction when reading from another node.
+- **Mechanism and observable signal:** Two independent clients communicate outside the database (`C1` commits write, messages `C2`, `C2` reads from a lagged replica); the execution remains serializable by placing `C2`'s read before `C1`'s write in the serial order, yet violates linearizability/strict serializability (`C2` reads pre-commit state after `C1`'s commit returned).
+- **Production practice and trade-off:** Enforce Strict Serializability (consensus-backed leader/ReadIndex reads or TrueTime commit-wait) whenever external side-channels exist between clients; accept higher cross-node read latency relative to stale-snapshot serializable reads.
+
+## Expert and Niche Boundary Cases
+
+- **New-then-old anomaly between overlapping writer and sequential readers — Trigger:** A slow write `W(1)` spans `[1, 20]` while `R_A` (`[5, 10]`) observes `1` and a strictly later `R_B` (`[12, 15]`) observes `0`. **Observable signal:** WGL linearizability checker rejects the history despite `R_A` and `R_B` both overlapping `W(1)` individually, because placing `R_A` after `W(1)` forces `R_B` after `W(1)` too. **Blast radius:** Breaks monotonicity across clients and violates atomic register semantics even on single-key histories. **Decision/containment rule:** Require readers to perform ABD write-back (or leader ReadIndex confirmation) before returning any newly observed write value. Proof: [`../examples/04-linearizability-checker.test.ts`](../examples/04-linearizability-checker.test.ts) › `"Catches new-then-old anomaly across concurrent readers"` — asserts `checkLinearizability` returns `false` for `W(1)[1,20]`, `R(1)[5,10]`, `R(0)[12,15]`.
+- **Single-key linearizability passes while cross-key invariants fail — Trigger:** A service checks linearizability independently per key via $P$-compositionality on a multi-key transfer/swap history. **Observable signal:** Each key's projected sub-history $H|_k$ passes WGL while cross-key totals momentarily double-count or lose value during concurrent transactions. **Blast radius:** Application-level invariants spanning two or more keys break silently despite green per-key linearizability tests. **Decision/containment rule:** Apply $P$-compositionality strictly to single-object operations; verify multi-key atomicity and anti-dependency cycles ($G_0/G_1/G_2$) with transactional checkers like Elle. Proof: non-executable — the repository's WGL harness models only a single register without multi-key transaction histories; see [§4](#4-transactional-isolation-vs-distributed-consistency).
+- **WGL exponential blowup under high concurrency and stalled requests — Trigger:** Hundreds of concurrent operations overlap a long-stalled or never-returning request on a single hot key, preventing `minRes` from advancing. **Observable signal:** Verification latency and memo-table memory grow super-polynomially ($O(2^n)$) and exhaust checker heap before returning a verdict. **Blast radius:** Automated CI/Jepsen history checks time out and hide real anomalies on hot-key workloads. **Decision/containment rule:** Keep per-key test concurrency small, inject distinct values per write to collapse branching, and split histories at unambiguous quiescent points. Proof: non-executable — the checker verifies small 3-operation traces deterministically rather than benchmarking stalled-request state explosion; see [§5](#5-algorithmic-verification-the-wing-gong-wgl-algorithm).
+
+## Continuity
+
+- **Previous module:** [Module 03: Time, Physical Clocks & Ordering](03-time-clocks-and-ordering.md) establishes physical clock skew, happens-before ordering, and TrueTime intervals referenced in real-time precedence.
+- **Next module:** [Module 05: Replication Protocols & Quorums](05-replication-protocols-and-quorums.md) implements Chain Replication, ABD read-repair, and ReadIndex to satisfy the linearizability contract formalized here.
+- **Study path:** Stop 2 of 6 (Time & Consistency) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-impossibility-to-global-consensus).
+- **Cross-track ownership:** [data-systems · Module 05 §2: The Concurrency Anomaly Hierarchy: Berenson and Adya Frameworks](../../data-systems/modules/05-transactions-acid-and-isolation-levels.md#2-the-concurrency-anomaly-hierarchy-berenson-and-adya-frameworks) owns multi-operation isolation anomalies; this track owns linearizability, session guarantees, and WGL checking.
+- **Cross-track ownership:** [dsa · Module 14 §2: Concurrency Primitives and Lock-Free Data Structures](../../../algorithms/dsa/modules/14-parallel-algorithms-concurrency-and-interview-execution.md#2-concurrency-primitives-and-lock-free-data-structures) owns shared-memory linearizability for lock-free structures; this track owns distributed register histories and black-box verification.
 
 ## Interview Drill
 

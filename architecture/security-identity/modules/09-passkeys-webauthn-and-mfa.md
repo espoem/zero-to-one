@@ -176,6 +176,72 @@ In Push-based MFA (e.g. Duo, Okta Verify), an attacker who steals a user's passw
 
 ---
 
+<!-- algorithm: PARSE_AUTH_DATA_FLAGS lib=../examples/lib/09-webauthn.ts#parseAuthDataFlags -->
+
+## Algorithm: Authenticator Flags and TOTP Generation
+
+Implementation: [`examples/lib/09-webauthn.ts`](../examples/lib/09-webauthn.ts).
+
+```text
+PARSE_AUTH_DATA_FLAGS(flagByte)
+1  up ← (flagByte bit-and 0x01) ≠ 0
+2  uv ← (flagByte bit-and 0x04) ≠ 0
+3  be ← (flagByte bit-and 0x08) ≠ 0
+4  bs ← (flagByte bit-and 0x10) ≠ 0
+5  at ← (flagByte bit-and 0x40) ≠ 0
+6  ed ← (flagByte bit-and 0x80) ≠ 0
+7  return (up, uv, be, bs, at, ed)
+// invariant: each bit maps to exactly its W3C WebAuthn flag position
+```
+
+Bit positions are fixed by WebAuthn §6.1, so the decoder must not infer flags from surrounding byte values or collapse `be`/`bs` into one synced-credential bit.
+
+<!-- algorithm: COMPUTE_TOTP lib=../examples/lib/09-webauthn.ts#computeTOTP -->
+
+```text
+COMPUTE_TOTP(secret, timeSeconds, timeStep, digits)
+1  counter ← floor(timeSeconds / timeStep)
+2  digest ← HMAC-SHA1(secret, uint64_be(counter))
+3  offset ← low nibble of digest[last]
+4  binary ← 31-bit big-endian word at digest[offset..offset+3]
+5  code ← binary mod 10^digits
+6  return zero-pad(code, digits)
+// invariant: counter and truncation are deterministic for a given secret and time window
+```
+
+The counter floor partitions time into fixed windows and dynamic truncation extracts a 31-bit value without bias; the verifier must add single-use replay tracking around this pure function.
+
+**Complexity:** Flag decoding is $O(1)$; TOTP costs one HMAC-SHA1 plus $O(1)$ truncation, with $O(1)$ space.
+
+**Optimizations:** Using the low nibble offset avoids scanning the digest and keeps truncation $O(1)$; encryption/authentication should prefer WebAuthn over TOTP because TOTP code remittance is phishable, trading deployment convenience for phishing resistance.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Synced passkey reports `SignCount = 0` and trips clone detection**
+
+- **Naive assumption / failure mode:** Enforcing strict monotonic `SignCount` increases on every login because a hardware security key originally behaved that way.
+- **Mechanism and observable signal:** A user signs in from a phone and then a laptop sharing an iCloud/Google passkey; both authenticators report `SignCount = 0`, the server flags clone activity and locks the account while `BS = 1` is present in the assertion flags.
+- **Production practice and trade-off:** Inspect `BE`/`BS`, accept zero counters for synced passkeys, and reserve strict monotonic checks for hardware-bound non-backup credentials; the trade-off is weaker clone detection for cloud-synced credentials to avoid false lockouts.
+
+**Case 2: TOTP code replayed inside the same 30-second window**
+
+- **Naive assumption / failure mode:** Validating only `HMAC(secret, floor(now/30))` equality and treating a matched six-digit code as fresh.
+- **Mechanism and observable signal:** An AiTM proxy or phished user submits a just-used code a second time within the same time step; both logins succeed unless the server records used `(secret, timeStep)` values or rejects recent codes.
+- **Production practice and trade-off:** Record consumed TOTP steps per credential (or enforce a last-used counter) and prefer WebAuthn where possible; the trade-off is server-side replay state and allowable clock-skew handling.
+
+## Expert and Niche Boundary Cases
+
+- **Bitfield decoding of a synced biometric passkey — Trigger:** An assertion arrives with flags byte `0x1D` carrying UP, UV, BE, and BS bits. **Observable signal:** The decoder reports `up`, `uv`, `be`, `bs` true and `at`, `ed` false, while `0x01` reports only UP. **Blast radius:** Misreading BE/BS would either misclassify synced credentials as hardware-bound or reject legitimate biometric flags. **Decision/containment rule:** Decode each flag independently at its W3C bit position before policy decisions. Proof: [`../examples/09-passkey-webauthn-math.test.ts`](../examples/09-passkey-webauthn-math.test.ts) › `"unpacks WebAuthn authenticatorData flags bitfield accurately"` — asserts exact flag values for `0x1D` and `0x01`.
+- **Phishing origin in `clientDataJSON` — Trigger:** An assertion signed by the legitimate key is presented with a `clientDataJSON` origin rewritten to a phishing site. **Observable signal:** Signature verification over `authenticatorData || SHA-256(clientDataJSON)` returns false for the phishing origin and true for the registered origin. **Blast radius:** Accepting a mismatched origin would defeat WebAuthn's origin-binding phishing resistance. **Decision/containment rule:** Verify the assertion signature over both authenticator data and the browser-supplied client-data hash, then compare challenge, origin, and RP ID hash. Proof: [`../examples/09-passkey-webauthn-math.test.ts`](../examples/09-passkey-webauthn-math.test.ts) › `"verifies WebAuthn assertion signature over authenticatorData and clientDataJSON"` — asserts the valid signature verifies and the phishing-origin client data fails.
+- **RFC 6238 time-window determinism — Trigger:** The reference secret `"12345678901234567890"` is evaluated at time 59 and later at epoch 1111111109. **Observable signal:** Generation produces the published `287082` and `081804` vectors. **Blast radius:** An incorrect counter or truncation mismatch rejects all legitimate OTPs or accepts wrong windows. **Decision/containment rule:** Pin the time step and digits and validate against the RFC vectors when changing TOTP code. Proof: [`../examples/09-passkey-webauthn-math.test.ts`](../examples/09-passkey-webauthn-math.test.ts) › `"calculates deterministic RFC 6238 TOTP tokens matching reference test vector"` — asserts both RFC 6238 outputs.
+
+## Continuity
+
+- **Previous module:** [Module 08: JOSE Architecture, JWT Vulnerabilities & Sender-Constrained Tokens (DPoP)](08-tokens-jose-and-sender-constraining.md) — sender-constraining protects tokens after issuance; this module hardens the login ceremony itself.
+- **Next module:** [Module 10: Authorization Models: RBAC, ABAC, ReBAC & Policy Engines](10-authorization-models.md) — authentication proves who; authorization decides what the authenticated principal may do.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#2-mastery-ladder) — Stop 2 (Identity, Tokens & PKI); the final stop before authorization engines and browser defence models.
+- **Cross-track ownership:** [system-design · Module 26 §3: Architectural Authentication, Authorization, and Identity Taxonomy](../../system-design/modules/26-secure-by-design-architecture.md#3-architectural-authentication-authorization-and-identity-taxonomy) owns deployment-level authentication taxonomy and step-up session composition; this track owns WebAuthn ceremony verification, authenticatorData flags, passkey sync semantics, TOTP math, and push-fatigue defenses.
+
 ## Interview Drill
 
 <details><summary>1. An attacker establishes a reverse proxy phishing site at `https://login-secure-bank.com` that mirrors the real banking site `https://bank.com`. Explain the exact cryptographic reason why WebAuthn passkey authentication will fail when the victim visits the phishing site.</summary>

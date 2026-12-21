@@ -102,7 +102,36 @@ Understanding major release milestones, breaking changes, and architectural upgr
 
 ### Formal Workflow DAG Definition
 
-Let $ G = (V, E) $ be a Directed Acyclic Graph where $ V $ represents workflow tasks (containers) and $ E $ represents directed dependency edges $ (u, v) $ indicating task $ v $ cannot execute until task $ u $ achieves state `Succeeded`. A workflow execution is valid if and only if $ G $ contains no directed cycles, and topological sorting produces a valid serial execution order.
+Let $ G = (V, E) $ be a Directed Acyclic Graph where $ V $ represents workflow tasks (containers) and $ E $ represents directed dependency edges $ (u, v) $ indicating task $ v $ cannot execute until task $ u $ achieves state `Succeeded`. A workflow execution is valid if and only if $ G $ contains no directed cycles, and topological sorting produces a valid serial execution order. The post-order depth-first traversal below emits every dependency before its dependent, which is a topological order for any DAG; callers must separately reject cycles because a grey/visited cycle check is not part of this helper.
+
+<!-- algorithm: EVALUATE_DAG_TOPOLOGICAL_SORT lib=../examples/ts/lib/argocd-model.ts#evaluateDAGTopologicalSort -->
+
+```text
+EVALUATE_DAG_TOPOLOGICAL_SORT(tasks)
+ 1  visited ← empty set
+ 2  result ← empty list
+ 3  index tasks by name into map
+ 4  for each task t in tasks
+ 5      VISIT(t.name)
+ 6  return result
+
+VISIT(name)
+ 1  if name is in visited
+ 2      return
+ 3  add name to visited
+ // invariant: visited contains every task whose DFS visit started, and result lists each visited task after all of its dependencies
+ 4  task ← map[name] if present
+ 5  if task exists
+ 6      for each dep in task.dependencies
+ 7          VISIT(dep)
+ 8      append name to result
+```
+
+**Optimizations:** Marking a task visited before descending into dependencies ensures every task and edge is processed once, giving linear time on a DAG; the trade-off is that a single `visited` set cannot distinguish an in-progress ancestor from a completed node, so cycle detection requires a second state and is intentionally left to a validator. Memoizing results across repeated DAG evaluations and using an explicit stack for deep DAGs avoids call-stack exhaustion at the cost of extra bookkeeping.
+
+**Complexity:** $O(|V| + |E|)$ time and $O(|V|)$ space for the visited set, index map, and result list on an acyclic graph.
+
+**Implementation:** [`argocd-model.ts`](../examples/ts/lib/argocd-model.ts) exports `evaluateDAGTopologicalSort`, verified by the suite in [`../examples/ts/11-argo-workflows-events-and-version-history.test.ts`](../examples/ts/11-argo-workflows-events-and-version-history.test.ts).
 
 ---
 
@@ -128,6 +157,39 @@ The broader Argo ecosystem integrates seamlessly across continuous delivery, Kub
 2. **Argo Events Message Bus Backpressure**: If NATS message brokers run out of disk or memory due to high event ingestion volumes, webhook events are dropped. _Mitigation_: Configure persistent storage for NATS JetStream and set appropriate event TTL retention policies.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A Workflow DAG declares a cyclic dependency through an artifact edge and never starts tasks**
+
+- **Naive assumption / failure mode:** The pipeline author assumes a typo that points task B's dependency at task A while A depends on B is caught by the controller as a normal failed step.
+- **Mechanism and observable signal:** A DAG task cannot execute until all dependencies succeed; a cycle means no task in that component ever becomes eligible, so the Workflow remains `Running` with tasks pending and no pods scheduled. Observable as a workflow that never progresses and emits no container events.
+- **Production practice and trade-off:** Validate DAG acyclicity in CI with the same dependency graph and fail the manifest before submission, and set `activeDeadlineSeconds`/TTL on workflows to bound stuck runs; the trade-off is extra CI validation and a maximum runtime for long legitimate pipelines.
+
+**Case 2: A Sensor filter matches the wrong branch and triggers production workflows on feature pushes**
+
+- **Naive assumption / failure mode:** The team assumes the Sensor only reacts to pushes to `main` because the EventSource is the repository webhook.
+- **Mechanism and observable signal:** EventSources publish every received CloudEvent to the bus, and the Sensor's filters decide which downstream actions run; a filter on a missing or misnamed field evaluates true or matches broadly, so feature branch pushes create production Workflows. Observable as Workflow CRs whose labels reference feature branch refs.
+- **Production practice and trade-off:** Write explicit data filters keyed on the exact repository and branch ref, test Sensor filters with recorded CloudEvents, and scope downstream Workflow templates to safe namespaces; the trade-off is filter maintenance and event-schema coupling.
+
+**Case 3: Workflow pods exhaust cluster IPs after a burst of large fan-out jobs**
+
+- **Naive assumption / failure mode:** A team configures a wide DAG expecting Kubernetes to queue pods without extra capacity planning.
+- **Mechanism and observable signal:** Each task step schedules a pod, so a burst of parallel branches creates many pod IPs simultaneously; when the node or CNI IP pool is exhausted, pods remain `Pending` with IP allocation errors while the Workflow appears stuck in progress. Observable as pod scheduling failures and CNI IP pool exhaustion events.
+- **Production practice and trade-off:** Bound fan-out with concurrency limits, set `ttlStrategy` to garbage-collect completed workflow pods and resources, and budget cluster IP capacity for peak workflow parallelism; the trade-off is longer pipeline latency for controlled parallelism.
+
+## Expert and Niche Boundary Cases
+
+- **Post-order DFS emits dependencies before dependents — Trigger:** a linear workflow defines `build`, then `test` depending on `build`, then `deploy` depending on `test`. **Observable signal:** the topological result is exactly `["build", "test", "deploy"]`. **Blast radius:** if a dependency arrives after its dependent, downstream containers start before upstream artifacts exist and fail or deploy stale binaries. **Decision/containment rule:** generate DAG edges from explicit dependency declarations and validate the emitted order against expected prerequisites in CI. Proof: [`../examples/ts/11-argo-workflows-events-and-version-history.test.ts`](../examples/ts/11-argo-workflows-events-and-version-history.test.ts) › `"11-argo-workflows-events-and-version-history: Workflows DAG Topological Sort"` — the assertion proves a three-task chain sorts to `build, test, deploy`.
+- **A visited-set DFS silently truncates output on a cyclic graph — Trigger:** a malformed DAG contains `a -> b -> a` and is passed to the dependency sort without a prior cycle check. **Observable signal:** the already-visited branch returns early and the function produces some order without throwing, masking the invalid graph instead of rejecting it. **Blast radius:** a workflow manifest with a cycle is accepted by the shallow validator and then stalls in the cluster. **Decision/containment rule:** run explicit three-color cycle detection or rely on the Argo Workflows controller validation and fail the manifest before submission. Proof: non-executable — the sort helper only asserts output on an acyclic chain and has no cycle-rejection branch; see [§5](#5-formal-definitions--dag-execution-mathematics).
+- **NATS JetStream retention bounds event replay during Sensor downtime — Trigger:** a NATS event bus is configured with short retention while a Sensor is offline for an upgrade. **Observable signal:** webhook events published during the outage are discarded before the Sensor reconnects, so downstream workflows never trigger despite successful HTTP 200 responses at the EventSource. **Blast radius:** missed deployments or security scan trigger events for the outage window. **Decision/containment rule:** size JetStream retention and persistent storage above the longest expected Sensor outage and add replay or compensating sync checks for critical events. Proof: non-executable — message retention and Sensor reconnection require a running event bus outside the hermetic suite; see [§2](#2-argo-events-event-driven-sensors-and-eventsources).
+
+## Continuity
+
+- **Previous module:** [Module 10: Operating Argo CD at Scale](10-operating-argocd-at-scale.md) covers scaling the Argo CD control plane; this module completes the wider Argo ecosystem with Workflows, Events, and the release matrix.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md) places the wider ecosystem and version history at the final stop of the ordered route.
+- **Cross-track ownership:** [kubernetes · Module 12 §1: Formal Foundations: The Kubernetes Extensibility Architecture](../../kubernetes/modules/12-extending-kubernetes-crds-operators-helm.md#1-formal-foundations-the-kubernetes-extensibility-architecture) owns CRD and operator extension mechanics; this track adds Argo Workflows task DAGs, Argo Events EventSource/Sensor objects, and CAPA synthesis.
+- **Cross-track ownership:** [distributed-systems · Module 10 §3: Delivery Semantics and Exactly-Once Processing](../../../architecture/distributed-systems/modules/10-messaging-logs-and-delivery-semantics.md#3-delivery-semantics-and-exactly-once-processing) owns delivery-semantics theory for event streams; this track adds Argo Events CloudEvent filtering and workflow triggering.
 
 ## Interview Drill
 

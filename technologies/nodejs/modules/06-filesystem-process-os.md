@@ -2,7 +2,7 @@
 
 > **Primary sources:** Node.js API docs: [File system](https://nodejs.org/api/fs.html) (including "Promises API", "File system flags", "Availability" of `fs.watch`), [Path](https://nodejs.org/api/path.html), [Child process](https://nodejs.org/api/child_process.html), [OS](https://nodejs.org/api/os.html), [Process](https://nodejs.org/api/process.html); POSIX.1-2024 `rename(2)`, `fsync(2)`, `open(2)`; Linux man pages `inotify(7)`, `pipe(7)`; [DEP0190](https://nodejs.org/api/deprecations.html#DEP0190).
 >
-> **Executable proof:** [`examples/06-filesystem-process-os.test.ts`](../examples/06-filesystem-process-os.test.ts) with utilities in [`examples/06-fs-utils.ts`](../examples/06-fs-utils.ts)
+> **Executable proof:** [`examples/06-filesystem-process-os.test.ts`](../examples/06-filesystem-process-os.test.ts) with utilities in [`examples/lib/06-fs-utils.ts`](../examples/lib/06-fs-utils.ts)
 
 Generic Linux semantics (process model, signals, file-system internals, namespaces, cgroups) are owned by `technologies/containers`; OS command injection as a vulnerability class is owned by [security-identity module 11](../../../architecture/security-identity/modules/11-web-and-api-vulnerability-classes.md#2-os-command-injection). This module owns the Node APIs on top of them and the ways those APIs fail in production.
 
@@ -107,15 +107,23 @@ The last row is the important one. Between `access()` and `open()`, another proc
 
 `fs.writeFile(target, data)` is neither atomic nor durable: it truncates and writes in place, so a crash or a concurrent reader sees an empty or partial file. The standard recipe, implemented in `writeFileAtomic`:
 
-```
+<!-- algorithm: WRITE-FILE-ATOMIC lib=../examples/lib/06-fs-utils.ts#writeFileAtomic -->
+
+```text
 WRITE-FILE-ATOMIC(target, data)
-  tmp ← target ‖ ".tmp-" ‖ pid ‖ random            ▷ same directory ⇒ same file system ⇒ rename is atomic
-  fd ← open(tmp, O_WRONLY | O_CREAT | O_EXCL, 0600) ▷ O_EXCL: never reuse or follow an existing path
-  write(fd, data); fsync(fd); close(fd)            ▷ content durable BEFORE it is published
-  rename(tmp, target)                              ▷ the atomic publication step
-  fsync(open(dirname(target)))                     ▷ make the new directory entry durable
-  on any failure before rename: unlink(tmp); rethrow
+1  tmp ← target ‖ ".tmp-" ‖ pid ‖ random             ▷ same directory ⇒ same file system ⇒ rename is atomic
+2  // invariant: target names the old complete file until the rename; failure before rename removes tmp
+3  fd ← open(tmp, O_WRONLY | O_CREAT | O_EXCL, 0600)  ▷ O_EXCL: never reuse or follow an existing path
+4  write(fd, data)
+5  fsync(fd); close(fd)                               ▷ content durable BEFORE it is published
+6  rename(tmp, target)                                ▷ the atomic publication step
+7  fsync(open(dirname(target)))                       ▷ make the new directory entry durable
+8  on any failure before rename: unlink(tmp); rethrow
 ```
+
+The procedure costs O(|data|) bytes written plus O(1) metadata operations, with O(1) extra file-system space beyond the temp file. **Optimizations:** a unique temp name per writer lets concurrent writers coexist without locking (space cost: one temp file per in-flight write), and keeping the temp file in the target directory makes the rename same-file-system (avoids EXDEV, at the cost of needing write permission there); batch writers can skip the directory fsync only by accepting a window where the rename is lost on power failure.
+
+**Invariant:** at every instant, `target` names either the old complete file or the new complete file. The tests check the success path (new content, no temp files left) and the failure path (original intact, no temp files left). Limits: renaming across file systems fails with `EXDEV` (so never put the temp file in `/tmp` when the target is elsewhere); Windows cannot `fsync` a directory (the utility treats that step as best effort); and network file systems weaken all of these guarantees.
 
 **Invariant:** at every instant, `target` names either the old complete file or the new complete file. The tests check the success path (new content, no temp files left) and the failure path (original intact, no temp files left). Limits: renaming across file systems fails with `EXDEV` (so never put the temp file in `/tmp` when the target is elsewhere); Windows cannot `fsync` a directory (the utility treats that step as best effort); and network file systems weaken all of these guarantees.
 
@@ -237,7 +245,7 @@ The tests send a `Map` and a `BigInt` both ways and pin each behaviour. Each for
 
 ### 5.7 Putting it together: a `run()` helper
 
-[`examples/06-fs-utils.ts`](../examples/06-fs-utils.ts) contains a small helper that applies every rule in this section: no shell, an explicit environment, both pipes always drained, a cap on _stored_ output (reading continues so the child never blocks), a hard deadline (`spawn`'s `timeout` option with `killSignal: 'SIGKILL'`), and resolution on `'close'`. Its tests check that a child writing 5 MB completes with only 1 000 characters stored, that a hung child is killed after 200 ms with `code === null`, that a missing program surfaces as an `'error'` event with `ENOENT` (not as an exit code: the process never started), and that a replaced `env` really contains nothing else, not even `PATH`.
+[`examples/lib/06-fs-utils.ts`](../examples/lib/06-fs-utils.ts) contains a small helper that applies every rule in this section: no shell, an explicit environment, both pipes always drained, a cap on _stored_ output (reading continues so the child never blocks), a hard deadline (`spawn`'s `timeout` option with `killSignal: 'SIGKILL'`), and resolution on `'close'`. Its tests check that a child writing 5 MB completes with only 1 000 characters stored, that a hung child is killed after 200 ms with `code === null`, that a missing program surfaces as an `'error'` event with `ENOENT` (not as an exit code: the process never started), and that a replaced `env` really contains nothing else, not even `PATH`.
 
 ### 5.6 Signals across a process tree
 
@@ -335,6 +343,33 @@ V8 has used the cgroup memory limit to size its default heap since Node 12, but 
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Process-group signal triggers child shutdown twice**
+
+- **Naive assumption / failure mode:** A supervisor sends SIGTERM to the process group and also forwards SIGTERM to each child, assuming children handle a signal only once.
+- **Mechanism and observable signal:** A group signal reaches every non-detached process immediately, so each child's handler starts once from the kernel delivery and may receive the parent's forwarded SIGTERM a moment later; a non-idempotent handler logs two drains, closes twice, or exits with an error from a second close.
+- **Production practice and trade-off:** Make child shutdown idempotent with a single `shuttingDown` guard and a shared deadline, and have the parent wait for `'exit'` before escalating to SIGKILL; the trade-off is explicit state and deadline coordination between parent and children, but the alternative is double-close failures during orchestrator rollouts.
+
+**Case 2: Spawned helper inherits the full secret-bearing environment**
+
+- **Naive assumption / failure mode:** Code spawns a third-party CLI with default options assuming it only receives the variables it needs, like `PATH`.
+- **Mechanism and observable signal:** By default the child receives a copy of `process.env` (tokens, database URLs, cloud credentials) and can read or forward them; the child's `/proc/<pid>/environ` and crash dumps contain those secrets, while passing `env: {...}` replaces the environment entirely (even dropping `PATH`).
+- **Production practice and trade-off:** Resolve the executable you need, build a minimal explicit `env` object for each child, and pass secrets via files or descriptors only when necessary; the trade-off is that helpers needing `PATH`/`HOME` must have them added deliberately and cross-platform environment handling is slightly more code.
+
+## Expert and Niche Boundary Cases
+
+- **Exclusive create is the lock's mutual-exclusion point — Trigger:** Two workers race to acquire the same lock file at startup. **Observable signal:** Of two concurrent `open(lock, 'wx')` calls exactly one fulfils and the other rejects with `EEXIST`; the test asserts one winner and one `EEXIST`. **Blast radius:** Replacing `'wx'` with an existence check lets both workers run singleton jobs, double-send reports or corrupt a shared file. **Decision/containment rule:** Treat the exclusive open as the lock acquisition, then add a stale-lock rule (dead PID or expired lease) and release in `finally`; never implement check-then-create. Proof: [`../examples/06-filesystem-process-os.test.ts`](../examples/06-filesystem-process-os.test.ts) › `"open(path, 'wx') succeeds for exactly one of two concurrent callers"` — asserts exactly one fulfilled open and one `EEXIST`.
+- **A missing program is an error event, not an exit code — Trigger:** `spawn`/`run` is asked to execute a program that does not exist on the host. **Observable signal:** The child never starts and the promise rejects through the `'error'` event with `ENOENT`; no `'exit'`/`'close'` status arrives, so code that only listens for close waits forever or reports success. **Blast radius:** Supervisors and wrappers hang or misclassify deploy failures when a binary is absent from a slim image. **Decision/containment rule:** Always attach an `'error'` handler (or await the promisified form) and map `ENOENT` to a configuration/image error distinct from a non-zero exit. Proof: [`../examples/06-filesystem-process-os.test.ts`](../examples/06-filesystem-process-os.test.ts) › `"a missing program is an error event (ENOENT), not an exit code"` — asserts `run()` rejects with code `ENOENT`.
+- **Advanced IPC preserves rich values that JSON loses — Trigger:** A forked worker receives a `Map` and a `BigInt` over the IPC channel. **Observable signal:** With `serialization: 'advanced'` the child receives a real `Map` and `BigInt`; the default JSON mode turns the `Map` into `{}` and makes `send` throw `TypeError` for `BigInt` (the companion negative test asserts both). **Blast radius:** Parent and worker silently disagree on data types or crash when a rich object crosses the boundary. **Decision/containment rule:** Declare the serialization contract for each IPC channel, use advanced mode for rich structured data, and keep messages plain data because functions and class identity still do not survive. Proof: [`../examples/06-filesystem-process-os.test.ts`](../examples/06-filesystem-process-os.test.ts) › `"fork() IPC with advanced serialisation carries Map and BigInt"` — asserts the child observes `Map` and `bigint` types across IPC.
+
+## Continuity
+
+- **Previous module:** [Module 05: Buffers, Streams and Backpressure](05-buffers-streams-backpressure.md) — the stream machinery wrapping file handles and child pipes.
+- **Next module:** [Module 07: Networking and HTTP: Sockets, Server Timeouts, Agents, `fetch`, DNS, TLS and HTTP/2](07-networking-and-http.md) — sockets and servers that sit on top of these OS resources.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 6 (file handles, atomic writes, path containment, watching, child processes, IPC and signals).
+- **Cross-track ownership:** [technologies/containers · Module 02 §3: PID 1 Semantics, Signals, and the Zombie Reaping Problem](../../../technologies/containers/modules/02-linux-namespaces.md#3-pid-1-semantics-signals-and-the-zombie-reaping-problem) owns Linux PID-namespace, signal and reaping semantics; this track adds Node's `spawn`/`fork` APIs, descriptor hygiene, path containment and IPC serialisation.
+
 ## Interview Drill
 
 <details><summary>1. How do you replace a configuration file so that readers never see a partial file, even across a crash?</summary>
@@ -385,19 +420,4 @@ Between the check and the use, another process can create, remove or swap the fi
 <details><summary>10. Your Node process supervises worker children. Kubernetes sends SIGTERM to the pod. What must happen for a clean shutdown?</summary>
 
 The signal reaches only the main process. Its SIGTERM handler must stop accepting work, forward SIGTERM to each child, wait for them to exit within a deadline shorter than the pod's grace period, SIGKILL any that do not, then exit. Children must handle SIGTERM idempotently, since a process-group signal could also reach them directly.
-</details>
-
-<details><summary>11. A child process could not be started because the program does not exist. How does Node report it?</summary>
-
-Through the `'error'` event on the `ChildProcess` (or a rejected promise for promisified `execFile`) with `code: 'ENOENT'`; there is no exit code because no process ran. Code that only listens for `'exit'` or `'close'` waits forever or crashes on the unhandled `'error'`.
-</details>
-
-<details><summary>12. Why should you not convert `import.meta.url` to a path with `url.replace('file://', '')`?</summary>
-
-File URLs are percent-encoded (a space is `%20`, `#` is `%23`), and Windows file URLs carry a drive letter after an extra slash (`file:///C:/app`). String replacement yields wrong or non-existent paths in exactly those cases. `fileURLToPath` (or `import.meta.filename`/`dirname`) decodes correctly on every platform.
-</details>
-
-<details><summary>13. A service must write uploaded files where only it can read them, under a name chosen by the user. Which Node APIs and flags do you use?</summary>
-
-Validate and contain the name with `resolveInside` (segment-based `path.relative` check, no NUL, no absolute paths), create the file with `open(path, 'wx', 0o600)` so it fails on an existing or planted path and is private to the user, stream the body into it with `pipeline` and a byte limit, `sync()` before publishing, and `rename` into place if readers must never see partial files.
 </details>

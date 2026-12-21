@@ -79,6 +79,34 @@ For workloads requiring strict sequencing or deduplication, Pub/Sub provides spe
    - **Snapshots**: Capture the unacknowledged backlog state of a subscription at a specific point in time.
    - **Seek**: Allows an administrator to fast-forward or rewind subscription state. You can seek to a specific historical timestamp (replaying all messages published within the topic retention period, up to 7 days) or seek to a previously created snapshot. This enables zero-loss recovery from catastrophic application bugs by deploying a code fix and rewinding the subscription backlog.
 
+### Ordering-Key Pull Procedure
+
+Ordered delivery is implemented by `PubSubSubscriptionSimulator.pull` in [`../examples/lib/gcp-models.ts`](../examples/lib/gcp-models.ts), verified by the suite in `../examples/04-pubsub-messaging.test.ts` and the bounded TLA-ts spec in [`../examples/tla/07-pubsub-ordering-dlq.tla.ts`](../examples/tla/07-pubsub-ordering-dlq.tla.ts).
+
+<!-- algorithm: PUBSUB_PULL_ORDERED lib=../examples/lib/gcp-models.ts#PubSubSubscriptionSimulator -->
+
+```text
+PUBSUB_PULL_ORDERED(subscription)
+ 1  if subscription.enableMessageOrdering = FALSE
+ 2      for each msg in subscription.messages
+ 3          msg.deliveryAttempts <- msg.deliveryAttempts + 1
+ 4      return all subscription.messages       // ordering disabled: delivery order is unspecified
+ 5  eligible <- empty list
+ 6  for each msg in subscription.messages       // invariant: for each orderingKey, at most one message is in flight and later messages wait behind it
+ 7      if msg.orderingKey is absent
+ 8          msg.deliveryAttempts <- msg.deliveryAttempts + 1
+ 9          APPEND(eligible, msg)
+10      else if msg.orderingKey not in inFlightKeys
+11          ADD(inFlightKeys, msg.orderingKey)
+12          msg.deliveryAttempts <- msg.deliveryAttempts + 1
+13          APPEND(eligible, msg)
+14  return eligible                              // ack or dead-letter removal releases the key for the next message
+```
+
+**Complexity:** $O(n)$ time per pull for $n$ pending messages and $O(k)$ extra space for $k$ in-flight ordering keys.
+
+**Optimizations:** The in-flight key set gives $O(1)$ average lookup per message and replaces per-key queues with a single scan; indexing pending messages by ordering key would reduce work to one message per active key, but adds a structure to maintain on ack and dead-letter removal, while ordering-key serialization trades parallelism for per-key order.
+
 ---
 
 ## 2. Cloud Tasks vs Pub/Sub vs Eventarc vs Workflows
@@ -300,6 +328,33 @@ To prevent unexpected analytical bills under on-demand pricing, implement progra
 2. **Dry Run Validation**: Pass `--dry_run` via the `bq` CLI or `dryRun: true` in API requests. BigQuery parses the query, optimizes the plan, checks partition pruning, and returns `totalBytesProcessed` at zero cost.
 3. **Project & User Quotas**: Apply daily scan quotas at the project or user level using Google Cloud Quotas (`bigquery.googleapis.com/quota/query/usage`).
 
+### BigQuery Scanned-Bytes Estimation Procedure
+
+The byte-cost estimator is implemented as `BigQueryCostModel.calculateScanBytes` in [`../examples/lib/gcp-models.ts`](../examples/lib/gcp-models.ts) and verified by the column-projection, partition-pruning, and minimum-floor tests in `../examples/05-bigquery-and-cloudrun.test.ts`.
+
+<!-- algorithm: BIGQUERY_ESTIMATE_SCAN_BYTES lib=../examples/lib/gcp-models.ts#BigQueryCostModel -->
+
+```text
+BIGQUERY_ESTIMATE_SCAN_BYTES(table, selectedColumns, partitionsScannedRatio, clusterPruningRatio)
+ 1  if selectedColumns contains '*'
+ 2      targetCols <- table.columns
+ 3  else
+ 4      targetCols <- columns of table whose name is in selectedColumns
+ 5  bytesPerRow <- SUM(col.bytesPerRow for col in targetCols)   // invariant: unselected columns contribute zero scanned bytes
+ 6  rowsScanned <- table.totalRows * partitionsScannedRatio * clusterPruningRatio
+ 7  rawBytes <- CEIL(rowsScanned * bytesPerRow)
+ 8  if rawBytes > 0
+ 9      billableBytes <- MAX(rawBytes, 10 * 1024 * 1024)       // invariant: billableBytes >= rawBytes and billableBytes >= 10 MiB whenever any byte is scanned
+10  else
+11      billableBytes <- 0
+12  costUsd <- (billableBytes / 1 TiB) * 6.25                  // on-demand price per TiB scanned
+13  return (billableBytes, costUsd)
+```
+
+**Complexity:** $O(c)$ time to sum $c$ selected columns and $O(1)$ extra space.
+
+**Optimizations:** Multiplying rows by bytes-per-row avoids iterating individual rows, so cost estimation is independent of table size; applying partition and cluster pruning ratios before multiplication highlights the dominant savings, with the trade-off that ratios are estimates until runtime metadata confirms block pruning, and the 10 MiB minimum floor dominates any scan smaller than the threshold.
+
 ---
 
 ## 5. Apache Dataflow Basics: Unified Stream and Batch Processing
@@ -378,6 +433,40 @@ Dataflow abstracts distributed operational maintenance through runtime optimizat
 | **Dataflow** | Worker OOM crash caused by unbounded accumulator state | Global window or long-running session window accumulates unbounded state in worker memory without periodic triggering. | Apply bounded windowing, configure accumulating/discarding triggers, and enable **Streaming Engine** to disaggregate state storage. |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Pub/Sub Seek replays a backlog into a non-idempotent sink**
+
+- **Naive assumption / failure mode:** rewinding a subscription with Seek after a bad deployment is safe because Pub/Sub stores the backlog and redelivers only the affected messages.
+- **Mechanism and observable signal:** Seek to a timestamp or snapshot replays every message in the retained window to the subscription's subscribers, so a sink that appends to BigQuery or writes to a database without deduplication produces duplicate rows or double-charged records; the signal is a sudden duplicate spike exactly aligned with the Seek operation in subscription metrics.
+- **Production practice and trade-off:** replay into an isolated subscription with an idempotent or deduplicating sink, or snapshot before code changes and replay after the fix with consumer idempotency keys; this adds snapshot and dual-path operational cost but avoids corrupting downstream state.
+
+**Case 2: Cloud Tasks name deduplication expires after its one-hour window**
+
+- **Naive assumption / failure mode:** creating a task with a deterministic name such as `review-${orderId}` guarantees at-most-once dispatch regardless of how far in the future the task is scheduled.
+- **Mechanism and observable signal:** Cloud Tasks rejects duplicate task creation with the same name only within a one-hour deduplication window, so a retry or replay that recreates the task more than an hour later is accepted as a new task; the signal is two review-email executions for one order, visible in target logs with different task IDs.
+- **Production practice and trade-off:** keep all deduplication criticality inside the target handler using an idempotency key stored in the database, and treat the task name as best-effort within the window; this requires transactional state in the handler but remains correct across retries days later.
+
+**Case 3: Eventarc audit-log trigger receives no events until Data Access logs are enabled**
+
+- **Naive assumption / failure mode:** creating an Eventarc trigger filtered on a data-plane Cloud Audit Log method such as `storage.objects.create` delivers events because Cloud Audit Logs are always on.
+- **Mechanism and observable signal:** Admin Activity audit logs are enabled by default for control-plane mutations, but Data Access audit logs are disabled by default for Cloud Storage and most services, so the trigger remains silent for object writes even though the configuration is valid; the signal is zero trigger invocations while the audit-log filter shows no matching entries until Data Access audit logging is enabled.
+- **Production practice and trade-off:** enable `DATA_READ`/`DATA_WRITE` audit logs for the source service and restrict the Eventarc filter to reduce volume; data-access logging incurs ingestion charges and must be scoped to the buckets or services the workflow needs.
+
+## Expert and Niche Boundary Cases
+
+- **Ordering keys allow one in-flight message per key per pull — Trigger:** a subscription with ordering enabled has two messages for key `cust-A` (`msg-1`, `msg-2`) and one for `cust-B`; **Observable signal:** the first pull returns only `msg-1` and `msg-4`, and `msg-2` becomes eligible only after `msg-1` is acknowledged; **Blast radius:** all messages sharing the blocked ordering key wait behind the head message, while other keys proceed in parallel; **Decision/containment rule:** attach a dead-letter topic to drain poisoned head messages and keep per-key state machines idempotent, accepting head-of-line blocking per key; Proof: [`../examples/04-pubsub-messaging.test.ts`](../examples/04-pubsub-messaging.test.ts) › `"Ordering Keys: Delivers messages sequentially within the same ordering key"` — asserts the first pull returns `msg-1` and `msg-4` and the next pull after acknowledging `msg-1` returns only `msg-2`.
+- **Dead-letter routing fires exactly at the delivery-attempt threshold — Trigger:** a poisoned message is pulled and nacked repeatedly on a subscription with `maxDeliveryAttempts = 3`; **Observable signal:** the first two nacks leave the message pending with `movedToDlq = false`, and the third moves it out of the primary subscription into the DLQ; **Blast radius:** the poisoned message and any head-of-line key it blocks until the threshold is reached; **Decision/containment rule:** alert on DLQ depth and redrive only after fixing the payload handler; Proof: [`../examples/04-pubsub-messaging.test.ts`](../examples/04-pubsub-messaging.test.ts) › `"Dead-Letter Topic Routing: Routes poisoned message to DLQ after exceeding maxDeliveryAttempts"` — asserts attempts 1 and 2 do not move to DLQ while attempt 3 does, leaving pending count 0 and DLQ count 1.
+- **The 10 MiB minimum billable floor overrides small pruned scans — Trigger:** partition pruning reduces a query's raw scan to 1.6 MB or a tiny table scan to 800 bytes; **Observable signal:** the estimator returns exactly 10 MiB as billable bytes rather than the raw scanned bytes; **Blast radius:** many small ad-hoc queries each pay the floor, inflating cost relative to raw bytes; **Decision/containment rule:** batch small scans into fewer queries and rely on dry-run estimates to see the floor before execution; Proof: [`../examples/05-bigquery-and-cloudrun.test.ts`](../examples/05-bigquery-and-cloudrun.test.ts) › `"Minimum 10 MiB billable bytes rule is enforced on small query scans"` — asserts a 100-row scan of 8-byte rows bills exactly 10 MiB.
+
+## Continuity
+
+- **Previous module:** [Module 06: Storage, Cloud SQL, AlloyDB, Spanner, and Firestore](06-storage-cloud-sql-alloydb-spanner-and-firestore.md) supplies the operational persistence tiers that event consumers and analytics pipelines aggregate.
+- **Next module:** [Module 08: Observability, SRE, and VPC Service Controls](08-observability-sre-and-vpc-service-controls.md) adds logging sinks, audit trails, SLO burn-rate alerting, and security perimeters over the Pub/Sub and BigQuery workloads built here.
+- **Study path:** [STUDY-PATH.md § Ordered Route](../STUDY-PATH.md#ordered-route) — stop 7 of 10; follows storage and precedes observability, architecture case studies, and FinOps cost governance.
+- **Cross-track ownership:** [cloud-foundations · Module 09 §3: Visibility Timeout, Poison Messages, and DLQs](../../../architecture/cloud-foundations/modules/09-messaging-and-event-driven-integration.md#3-visibility-timeout-poison-messages-and-dlqs) owns visibility-timeout and DLQ theory; this track adds Pub/Sub ack deadlines, ordering keys, seek/snapshots, and BigQuery/GCS direct subscriptions.
+- **Cross-track ownership:** [distributed-systems · Module 10 §3: Delivery Semantics and Exactly-Once Processing](../../../architecture/distributed-systems/modules/10-messaging-logs-and-delivery-semantics.md#3-delivery-semantics-and-exactly-once-processing) owns at-least-once and exactly-once delivery theory; this track adds Pub/Sub ordering-key blocking, DLQ thresholds, BigQuery columnar scan billing, and Dataflow watermark windows.
 
 ## 7. Interview Drill: Architectural Trade-Off Scenarios
 

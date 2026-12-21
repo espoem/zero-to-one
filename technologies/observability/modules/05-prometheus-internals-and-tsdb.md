@@ -48,6 +48,27 @@ flowchart TD
 
 Classic Prometheus histograms require users to pre-define static bucket boundaries (e.g., `le="0.1"`, `le="0.5"`, `le="1.0"`). Choosing poor boundaries makes p99 quantile calculations inaccurate or impossible. **Native Histograms** (introduced in Prometheus 2.40+ and fully matured in Prometheus 3.x) eliminate static buckets by using exponential bucket schemas where bucket boundaries grow by a geometric factor $2^{-2^s}$ (where $s$ is the schema resolution factor). Native histograms store thousands of observations in a compact memory footprint with high mathematical precision, allowing PromQL to compute exact quantiles across dynamically shifting latency distributions.
 
+<!-- algorithm: NATIVE_HISTOGRAM_QUANTILE lib=../examples/ts/lib/observability-model.ts#NativeHistogram -->
+
+```text
+NATIVE_HISTOGRAM_QUANTILE(buckets, quantile)
+ 1  total = sum of b.count for every bucket b in buckets
+ 2  target = total * quantile
+ 3  cumulative = 0
+ 4  // invariant: cumulative equals the total count of all buckets preceding the current bucket in upperBound order
+ 5  for each bucket b in buckets ordered by ascending upperBound do
+ 6      cumulative = cumulative + b.count
+ 7      if cumulative >= target then
+ 8          return b.upperBound
+ 9      end if
+10  end for
+11  return upperBound of the last bucket or 0 when buckets is empty
+```
+
+**Optimizations:** Summing counts and scanning buckets is $O(b)$ time for $b$ buckets and $O(1)$ space; precomputed prefix sums allow binary search in $O(\log b)$, and choosing a schema $s$ trades bucket count and memory for quantile resolution. This implementation returns a bucket's upper bound rather than interpolating, trading within-bucket precision for simplicity.
+
+Canonical runnable implementation: [`examples/ts/lib/observability-model.ts`](../examples/ts/lib/observability-model.ts) (`NativeHistogram.evaluate`).
+
 ## Then vs Now
 
 | Prometheus Version | Era | Key Architecture & Capabilities | Migration & Breaking Changes |
@@ -57,31 +78,35 @@ Classic Prometheus histograms require users to pre-define static bucket boundari
 
 ## Algorithmic Mechanics and CLRS Pseudocode
 
-Below is the formal CLRS-style pseudocode and loop invariant proof for the telemetry processing mechanics covered in this module.
+<!-- algorithm: COMPACT_TSDB_BLOCKS lib=../examples/ts/lib/observability-model.ts#TSDBCompactor -->
 
 ```text
-PROCEDURE ProcessTelemetryStream(Stream S, Integer MaxCardinality)
-    Let C be an empty Hash Set
-    Let MetricsBuffer be an empty Queue
-    FOR each telemetry record r IN S DO
-        IF Length(C) >= MaxCardinality AND r.key NOT IN C THEN
-            DISCARD r -- Cardinality limit exceeded
-            CONTINUE
-        END IF
-        INSERT r.key INTO C
-        ENQUEUE(MetricsBuffer, r)
-    END FOR
-    RETURN MetricsBuffer
-END PROCEDURE
+COMPACT_TSDB_BLOCKS(blocks)
+ 1  minTime = +infinity
+ 2  maxTime = -infinity
+ 3  samples = 0
+ 4  // invariant: [minTime, maxTime] spans every block processed so far and samples is their sample-count sum
+ 5  for each block b in blocks do
+ 6      minTime = min(minTime, b.minTime)
+ 7      maxTime = max(maxTime, b.maxTime)
+ 8      samples = samples + b.samples
+ 9  end for
+10  return block(minTime, maxTime, samples)
 ```
+
+**Optimizations:** One streaming pass takes $O(n)$ time and $O(1)$ extra space over the block list; reading block metadata lazily avoids loading chunk payloads during planning, and pre-sorted blocks remove the need for repeated scans when merging many overlapping windows.
 
 ### Loop Invariant and Formal Proof
 
-**Initialization**: Prior to the first iteration of the loop, the cardinality set $C$ is empty, and no telemetry records have been processed, satisfying the cardinality bound $0 \le |C| \le \text{MaxCardinality}$.
+**Initialization**: Before the loop `minTime = +infinity`, `maxTime = -infinity`, and `samples = 0`, which is the identity for min, max, and sum over an empty processed prefix.
 
-**Maintenance**: At the start of each iteration, if an incoming record contains a label key already present in $C$ or if $|C| < \text{MaxCardinality}$, the record is safely buffered and $C$ is updated. If the cardinality threshold is reached and a novel key arrives, the record is dropped, preserving the invariant $|C| \le \text{MaxCardinality}$.
+**Maintenance**: Each iteration folds one block's start, end, and sample count into the accumulators, so after $i$ iterations `minTime` is the minimum start, `maxTime` is the maximum end, and `samples` is the sum over the first $i$ blocks.
 
-**Termination**: When the stream $S$ is fully consumed, the algorithm terminates with all retained metrics strictly bounded within the permitted cardinality ceiling.
+**Termination**: After the final block the returned metadata describes the compacted range covering all input blocks with the exact total sample count.
+
+**Complexity:** $O(n)$ time over $n$ blocks and $O(1)$ auxiliary space.
+
+Canonical runnable implementation: [`examples/ts/lib/observability-model.ts`](../examples/ts/lib/observability-model.ts) (`TSDBCompactor.compactBlocks`).
 
 ## Production Configuration and Implementation
 
@@ -137,6 +162,40 @@ For candidates preparing for the **Prometheus Certified Associate (PCA)** exam, 
 3. **Relabeling Regex Backtracking Traps**: Writing poorly bounded regex patterns in relabeling rules that trigger catastrophic backtracking, freezing the Prometheus discovery loop.
 4. **Out-of-Order Sample Rejection**: Ingesting samples with timestamps older than the current TSDB head block window, resulting in `out_of_order_samples` ingestion errors.
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A coarse native-histogram schema merges low-latency buckets**
+
+- **Naive assumption / failure mode:** One native-histogram schema resolution is assumed precise enough for every latency range in the fleet.
+- **Mechanism and observable signal:** Exponential bucket boundaries grow by $2^{-2^s}$, so a coarse schema makes wide buckets in the sub-millisecond tail; `histogram_quantile` then jumps between bucket upper bounds, observable as a staircase p99 and abrupt quantile shifts when latency crosses a bucket edge.
+- **Production practice and trade-off:** Choose a finer schema for the latency range that alerts depend on or keep classic buckets around the SLO threshold, accepting more buckets and larger head-block memory in exchange for tail resolution.
+
+**Case 2: Metric relabeling drops noisy series only after scraping them**
+
+- **Naive assumption / failure mode:** Adding a `metric_relabel_configs` drop rule is assumed to prevent the cost of scraping noisy series.
+- **Mechanism and observable signal:** Metric relabeling runs after the target has been fetched and parsed, so high-cardinality samples still consume scrape time and network bandwidth before being dropped; the observable signal is stored series falling while `scrape_duration_seconds` and response size stay high.
+- **Production practice and trade-off:** Drop entire targets at discovery with `relabel_configs` or filter at a collector before Prometheus scrapes when the whole target is noise, accepting coarser target-level control than per-series relabeling.
+
+**Case 3: A Prometheus HA pair without distinct external labels duplicates alerts**
+
+- **Naive assumption / failure mode:** Two identical Prometheus servers scraping the same targets are assumed to present one logical series stream downstream.
+- **Mechanism and observable signal:** Both replicas evaluate the same rules and emit the same alert labels, so Alertmanager or a remote-write deduplicator sees duplicate notifications unless replicas are distinguished by external labels; the observable signal is duplicate pages or duplicate identical series at the receiver.
+- **Production practice and trade-off:** Give each replica a distinct external label such as `prometheus_replica` and deduplicate on query or alert routing, accepting one extra label dimension on every exported series.
+
+## Expert and Niche Boundary Cases
+
+- **Compaction folds block ranges and sums samples — Trigger:** a background compactor merges several adjacent head blocks into one larger block. **Observable signal:** the compacted block's minimum start equals the earliest input start, its maximum end equals the latest input end, and its sample count equals the sum of input counts. **Blast radius:** an off-by-one in the range or a double-counted sample makes a whole time window invisible or double-counted in range queries. **Decision/containment rule:** validate compiled block metadata against the source block list and keep block time ranges aligned on known boundaries. Proof: [`../examples/ts/05-prometheus-internals-and-tsdb.test.ts`](../examples/ts/05-prometheus-internals-and-tsdb.test.ts) › "05 - TSDB block compaction aggregates adjacent blocks" — asserts the compacted metadata spans 0 to 2000 and sums 50 + 60 samples to 110.
+- **Quantile evaluation returns the first bucket whose cumulative count reaches the target — Trigger:** a histogram quantile's target count falls inside a bucket rather than on its boundary. **Observable signal:** `NativeHistogram.evaluate` returns that bucket's upper bound, so a p99 whose target lands in the last bucket reports the last upper bound. **Blast radius:** tail alerts can overstate latency by up to the active bucket's width when the schema is coarse. **Decision/containment rule:** choose schema resolution for the SLO range and treat the returned bound as an upper approximation when comparing against thresholds. Proof: [`../examples/ts/05-prometheus-internals-and-tsdb.test.ts`](../examples/ts/05-prometheus-internals-and-tsdb.test.ts) › "05 - NativeHistogram quantile selects first cumulative bucket covering target" — asserts the 0.99 quantile of cumulative buckets [10, 80, 10] returns the final upper bound 1.0 and the 0.5 quantile returns 0.5.
+- **UTF-8 metric names break ASCII-only consumers — Trigger:** Prometheus 3 stores a metric or label name containing dots, slashes, or spaces and a dashboard, exporter, or alert template assumes the legacy ASCII identifier grammar. **Observable signal:** queries or rule evaluations fail to parse or silently reference a mangled name while Prometheus itself stores the series normally. **Blast radius:** dashboards and alerts for the renamed metric stop resolving even though ingestion is healthy. **Decision/containment rule:** keep metric and label names inside the legacy ASCII grammar when any downstream consumer depends on it, and audit every consumer before enabling UTF-8 names. Proof: non-executable — compatibility with external dashboards and exporters is a cross-system integration property not exercised by the hermetic examples.
+
+## Continuity
+
+- **Previous module:** [Module 04: OpenTelemetry Collector and Grafana Alloy](04-opentelemetry-collector-and-alloy.md) routes telemetry into backends; this module explains the Prometheus TSDB head block and compaction those metrics land in.
+- **Next module:** [Module 06: PromQL Mastery and Recording Rules](06-promql-mastery-and-recording-rules.md) queries the series and histograms this storage engine keeps.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at ordered route stop 5 of 13 inside the metrics storage and query stage.
+- **Cross-track ownership:** [data-systems · Module 02 §3: Append-Only Storage Engines: Log-Structured Merge-Trees (LSM)](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#3-append-only-storage-engines-log-structured-merge-trees-lsm) owns general storage-engine and compaction theory; this track adds Prometheus head-block windows, immutable block layout, and compaction cadence.
+- **Cross-track ownership:** [data-systems · Module 06 §2: The Write-Ahead Logging (WAL) Protocol](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md#2-the-write-ahead-logging-wal-protocol) owns WAL durability and crash-recovery theory; this track adds Prometheus TSDB WAL append and replay mechanics on restart.
+
 ## Interview Drill
 
 <details><summary><strong>Q1. Explain the internal architecture of the Prometheus TSDB Head Block and Write-Ahead Log (WAL). How does Prometheus guarantee crash recovery?</strong></summary>
@@ -182,6 +241,9 @@ A single Prometheus instance is intentionally designed as a standalone, self-con
 
 | Claim in Module | Verified in Test File | Test Case Description |
 | --- | --- | --- |
-| TSDB WAL replay and block flushing mechanics | `../examples/ts/05-prometheus-internals-and-tsdb.test.ts` | `simulates WAL sample appending, crash recovery replay, and head block flushing` |
-| Prometheus relabeling engine regex rules | `../examples/ts/05-prometheus-internals-and-tsdb.test.ts` | `tests relabeling keep/drop actions and regex source label rewriting` |
-| Native histogram exponential bucket calculations | `../examples/ts/05-prometheus-internals-and-tsdb.test.ts` | `validates native histogram schema resolution and quantile estimations` |
+| Block compaction range and sample aggregation | `../examples/ts/05-prometheus-internals-and-tsdb.test.ts` | `"05 - TSDB block compaction aggregates adjacent blocks"` — asserts minTime 0, maxTime 2000 and samples 50+60=110 |
+| Native histogram bucket quantile selection | `../examples/ts/05-prometheus-internals-and-tsdb.test.ts` | `"05 - NativeHistogram quantile selects first cumulative bucket covering target"` — asserts 0.99 returns 1.0 and 0.5 returns 0.5 |
+| Prometheus relabel keep/drop/replace rules | `../examples/ts/05-prometheus-internals-and-tsdb.test.ts` | `"05 - Prometheus relabeling keep/drop and replace rules"` — asserts keep retains matching labels, drop returns null and replace writes a new label |
+| TSDB out-of-order sample rejection | `../examples/ts/05-prometheus-internals-and-tsdb.test.ts` | `"05 - TSDB out-of-order sample rejection check"` — asserts timestamp 900 after 1000 throws while 1001 is accepted |
+
+WAL crash-recovery replay is described as operational Prometheus behavior; the hermetic model covers block compaction, relabeling, out-of-order rejection and histogram quantiles.

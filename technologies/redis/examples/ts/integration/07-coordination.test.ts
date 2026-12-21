@@ -2,7 +2,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { connect, needVersion, k, shutdown } from './harness.ts';
-import { loadScript } from '../src/lua.ts';
+import { loadScript } from '../lib/lua.ts';
 
 after(shutdown);
 

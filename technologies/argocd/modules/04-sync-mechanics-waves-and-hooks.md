@@ -72,32 +72,31 @@ spec:
 
 ## 3. Control Loop Internals and Pseudocode
 
-Below is the CLRS-style pseudocode demonstrating how the application controller evaluates sync waves, hooks, and health states during a synchronization pass.
+The application controller orders the resources of a sync by `(phase order, wave number, kind, name)`, where phase order is `PreSync < Sync < PostSync < SyncFail` and wave numbers increase from negative to positive. Resources in one wave are applied only after earlier waves become healthy, and PreSync hooks run before the wave's resources. The deterministic sort below is the ordering primitive behind that pipeline; the stateful execution of waves and hooks is modeled in the bounded sync specification.
 
-```ts
-/**
- * Executes ordered synchronization across sync waves and lifecycle hooks.
- * Loop Invariant: Resources within wave k are fully synchronized and healthy before
- * resources in wave k+1 are submitted to the Kubernetes API server.
- */
-function executeSyncPipeline(app: Application, diff: DiffResult): SyncResult {
-  const sortedResources = sortBySyncWaves(diff.items);
-  const groupedByWave = groupIntoWaves(sortedResources);
+<!-- algorithm: SORT_SYNC_WAVE_ITEMS lib=../examples/ts/lib/argocd-model.ts#sortSyncWaveItems -->
 
-  for (const wave of sortedByWaveNumber(groupedByWave)) {
-    executeHooks(app, wave.number, 'PreSync');
-
-    for (const resource of wave.resources) {
-      applyResourceWithSSA(resource, app.spec.syncOptions);
-    }
-
-    waitForWaveHealth(wave.resources, app.spec.timeout);
-    executeHooks(app, wave.number, 'PostSync');
-  }
-
-  return { status: 'Synced', error: null };
-}
+```text
+SORT_SYNC_WAVE_ITEMS(items)
+ 1  copy ← shallow copy of items
+ // invariant: copy has the same multiset of items as the input and is sorted for positions before j during insertion
+ 2  for i ← 1 to length(copy) - 1
+ 3      key ← copy[i]
+ 4      j ← i - 1
+ 5      while j >= 0 and KEY(copy[j]) > KEY(key)
+ 6          copy[j + 1] ← copy[j]
+ 7          j ← j - 1
+ 8      copy[j + 1] ← key
+ 9  return copy
 ```
+
+where `KEY(x) = (phaseOrder(x.phase), x.wave, x.kind, x.name)` compares tuples lexicographically with locale string comparison for `kind` and `name`.
+
+**Optimizations:** The tuple comparator is computed on demand for each comparison, keeping the input immutable by sorting a copy; production uses the host language's $O(n \log n)$ comparison sort instead of the insertion sort shown for the ordering proof. A further optimization caches the phase integer per item; the trade-off is extra per-item memory against repeated map lookups on large sync sets.
+
+**Complexity:** $O(n \log n)$ time with the host comparison sort ($O(n^2)$ for the insertion-sort proof) and $O(n)$ space for the copy.
+
+**Implementation:** [`argocd-model.ts`](../examples/ts/lib/argocd-model.ts) exports `sortSyncWaveItems`, verified by the suite in [`../examples/ts/04-sync-waves-hooks-and-health.test.ts`](../examples/ts/04-sync-waves-hooks-and-health.test.ts).
 
 ## 4. Version History and Then vs Now
 
@@ -116,6 +115,40 @@ function executeSyncPipeline(app: Application, diff: DiffResult): SyncResult {
 1. **Sync Wave Deadlocks with CRDs and CRs**: Placing a CustomResourceDefinition (CRD) and a Custom Resource (CR) in the exact same sync wave often fails because the Kubernetes API server has not yet registered the CRD endpoint when the CR is submitted. CRDs must always reside in an earlier sync wave (e.g., wave `-1`).
 2. **Hook Job Name Immutability**: Kubernetes Jobs are immutable in their `spec.template`. If a PreSync hook Job fails and Argo CD attempts to re-apply the exact same Job manifest without cleanup policies (`hook-delete-policy: HookSucceeded`), the apply fails due to immutable field modifications.
 3. **Lua Health Script Syntax Errors**: Malformed Lua health scripts injected into `argocd-cm` crash the controller's health evaluation routines, leaving all applications stuck in `Unknown` health states.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A CRD and its Custom Resource share wave `0` and the CR is rejected**
+
+- **Naive assumption / failure mode:** The manifest directory lists the CRD before the CR, so the team expects the API server to accept both in the default sync wave.
+- **Mechanism and observable signal:** Wave grouping applies resources concurrently within a wave; before the CRD's REST endpoint is registered, the CR apply fails with a `no matches for kind` error, leaving the wave partially applied and the Application `Degraded`/`OutOfSync`.
+- **Production practice and trade-off:** Put CRDs in an earlier wave such as `-1` and wait for health before applying CRs in wave `0`, or install CRDs as a separate platform Application; the trade-off is an explicit ordering annotation on every CRD-owning workload.
+
+**Case 2: A failed PreSync hook Job is re-applied without a hook deletion policy**
+
+- **Naive assumption / failure mode:** The team treats the hook Job as an ordinary manifest and expects each sync to create a fresh attempt.
+- **Mechanism and observable signal:** Kubernetes Job specs are immutable in `spec.template`; the previous failed Job still exists because no `hook-delete-policy` removed it, so the next sync fails at apply time with an immutable-field validation error.
+- **Production practice and trade-off:** Set `hook-delete-policy: HookFailed` (and `HookSucceeded` when reruns should start clean) on migration Jobs, and make hooks idempotent; the trade-off is losing failed Job artifacts unless logs are exported before deletion.
+
+**Case 3: Health assessment stays `Progressing` because a custom resource has no health Lua**
+
+- **Naive assumption / failure mode:** The operator assumes any applied resource becomes `Healthy` once the API server accepts it.
+- **Mechanism and observable signal:** Argo CD has built-in health checks for standard workloads and evaluates custom resources only with a `resource.customizations.health` Lua script; an unscripted CR stays in an unknown or `Progressing` health state, so later waves never start.
+- **Production practice and trade-off:** Add a Lua health check that inspects the custom resource's status fields for every CR kind used in multi-wave syncs, or separate CRs into a wave that does not gate the rest; the trade-off is maintaining scripted health logic against custom resource schema changes.
+
+## Expert and Niche Boundary Cases
+
+- **Negative waves always sort before the default wave and tie-break by kind and name — Trigger:** a migration Job, a CRD, and an application Deployment all participate in the first sync pass. **Observable signal:** the sorted order places PreSync wave -1 items before the Sync wave 0 Deployment, and within equal phase and wave sorts by kind then name (CRD before Job). **Blast radius:** wrong ordering can submit a CR before its CRD or a migration after the workload that needs the schema. **Decision/containment rule:** encode dependencies that matter as distinct wave numbers and reserve same-wave ordering for deterministic bookkeeping, not correctness. Proof: [`../examples/ts/04-sync-waves-hooks-and-health.test.ts`](../examples/ts/04-sync-waves-hooks-and-health.test.ts) › `"04-sync-waves-hooks-and-health: Sync Waves & Phase Sorting"` — the assertion places the wave -1 CustomResourceDefinition before the wave -1 Job and both before the wave 0 Deployment.
+- **PreSync hook failure blocks the wave it precedes — Trigger:** a database migration PreSync Job exits non-zero while application manifests are already rendered. **Observable signal:** the sync operation reports a failed phase and subsequent Sync-wave resources are never submitted to the API server. **Blast radius:** all resources in the same sync wait, which is intended containment but leaves the Application `OutOfSync` until fixed. **Decision/containment rule:** keep PreSync hooks idempotent and fast with explicit timeouts so a failed migration halts rollout instead of partially applying new code. Proof: non-executable — sync operation phase transitions execute inside the application controller and are not asserted by the sort helper; see [§2](#2-deep-dive-into-sync-mechanics-and-features).
+- **Server-side apply avoids the client-side annotation ceiling only when the flag reaches the apply path — Trigger:** a large Custom Resource is applied while `ServerSideApply=true` is omitted from `syncOptions`. **Observable signal:** apply fails with metadata annotation size exceeded, or the last-applied annotation grows past the API server limit. **Blast radius:** every large resource in that Application fails to sync while small resources succeed. **Decision/containment rule:** set `ServerSideApply=true` explicitly on Applications with large CRs and verify field-manager ownership after migration. Proof: non-executable — API server annotation limits and field-manager conflict handling are cluster-side behaviour, not asserted by the hermetic suite; see [§2](#2-deep-dive-into-sync-mechanics-and-features).
+
+## Continuity
+
+- **Previous module:** [Module 03: Applications and Manifest Sources](03-applications-and-manifest-sources.md) produces the rendered manifests whose sync order and hooks this module governs.
+- **Next module:** [Module 05: Drift Detection and Reconciliation Patterns](05-drift-reconciliation-and-app-of-apps.md) explains how the controller detects divergence after sync and reconciles it continuously.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md) places sync mechanics at the fourth stop of the ordered route.
+- **Cross-track ownership:** [kubernetes · Module 01 §6: Mutation Mechanics: Client-Side Apply (CSA) vs. Server-Side Apply (SSA)](../../kubernetes/modules/01-declarative-api-and-reconciliation.md#6-mutation-mechanics-client-side-apply-csa-vs-server-side-apply-ssa) owns SSA field ownership and API server conflict semantics; this track adds Argo CD's `ServerSideApply=true` sync option, wave ordering, and hook execution boundary.
+- **Cross-track ownership:** [kubernetes · Module 12 §5: OwnerReferences and Finalizers](../../kubernetes/modules/12-extending-kubernetes-crds-operators-helm.md#5-ownerreferences-and-finalizers) owns Kubernetes object garbage collection and finalizer lifecycle; this track adds hook Jobs, deletion policies, and sync health gating.
 
 ## Interview Drill
 
@@ -171,6 +204,6 @@ Without a deletion policy (`HookSucceeded`, `HookFailed`), hook resources persis
 
 | Claim / Section | Verification Target | Test File |
 | --- | --- | --- |
-| Normalization & `ignoreDifferences` | Validates diff filtering tests | `../examples/ts/04-sync-mechanics-waves-and-hooks.test.ts` |
-| Sync Wave Ordering & Execution | Asserts wave sequencing logic | `../examples/ts/04-sync-mechanics-waves-and-hooks.test.ts` |
-| Lua Health Assessment Logic | Tests health script parsing | `../examples/ts/04-sync-mechanics-waves-and-hooks.test.ts` |
+| Normalization & `ignoreDifferences` | Validates diff filtering tests | `../examples/ts/04-sync-waves-hooks-and-health.test.ts` |
+| Sync Wave Ordering & Execution | Asserts wave sequencing logic | `../examples/ts/04-sync-waves-hooks-and-health.test.ts` |
+| Lua Health Assessment Logic | Tests health script parsing | `../examples/ts/04-sync-waves-hooks-and-health.test.ts` |

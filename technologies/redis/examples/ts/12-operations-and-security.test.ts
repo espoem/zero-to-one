@@ -1,7 +1,7 @@
 // Module 12: INFO parsing, production lint rules, and ACL reasoning.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseInfo, parseNested, lint, setUser, check } from './src/ops.ts';
+import { parseInfo, parseNested, lint, setUser, check } from './lib/ops.ts';
 
 const GB = 2 ** 30;
 

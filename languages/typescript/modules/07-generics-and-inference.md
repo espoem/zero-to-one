@@ -768,6 +768,39 @@ type testInvert = Expect<Equal<typeof statusMap, { 1: 'active'; 2: 'pending'; 3:
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A secondary default argument widens the type parameter union**
+
+- **Naive assumption / failure mode:** A helper accepts a list of allowed options and a default chosen from that list, assuming the default is checked against the inferred element type.
+- **Mechanism and observable signal:** Both parameters are inference sites, so a default typo such as `createTheme(['red', 'blue'], 'purple')` contributes `'purple'` as a candidate and widens `T` to `'red' | 'blue' | 'purple'`; no error is reported and the unintended literal appears in downstream autocomplete and switch exhaustiveness.
+- **Production practice and trade-off:** Wrap the secondary parameter as `NoInfer<T>` so `T` is fixed from the primary source and the default is only checked against it; the signature becomes slightly noisier and callers must keep both positions consistent, but invalid defaults fail at the call site.
+
+**Case 2: `const` type parameters preserve literals only in the type system**
+
+- **Naive assumption / failure mode:** Marking a generic `<const T extends readonly string[]>` makes callers assume the returned array is frozen at runtime because its inferred type is a readonly literal tuple.
+- **Mechanism and observable signal:** The parameter erases with every other type annotation, so the emitted JavaScript returns the same mutable array; runtime mutation through an alias or widened cast changes the value even though the original binding's type still claims readonly literals.
+- **Production practice and trade-off:** Use `<const T>` for literal inference and separately apply `Object.freeze` or defensive copies when runtime immutability is required; the two layers solve different problems and add a small runtime cost only where freezing matters.
+
+**Case 3: An overload placed too early shadows the precise signature**
+
+- **Naive assumption / failure mode:** A utility declares a broad overload such as `(value: string | number) => unknown` before a literal-specific overload and assumes the compiler selects the most specific match.
+- **Mechanism and observable signal:** Overload resolution picks the first signature the arguments are assignable to, so literal calls bind to the broad overload and lose the precise return type; downstream code sees `unknown` or the wide union even though a better overload is declared below.
+- **Production practice and trade-off:** Order overloads from most specific to most general and keep the implementation signature hidden from callers; the ordering rule is easy to break during edits, so pair it with type tests for the public call shapes.
+
+## Expert and Niche Boundary Cases
+
+- **A wrong variance annotation is rejected unless method shorthand hides it — Trigger:** Declaring `interface Wrong<out T> { accept: (value: T) => void }` with a function-typed property that consumes `T`. **Observable signal:** `tsc` rejects the annotation with **TS2636**, while the identical method shorthand `accept(value: T): void` is accepted because method parameters remain bivariant. **Blast radius:** Library authors copy the method form believing variance is enforced and ship unsound or unoptimized generic types with misleading annotations. **Decision/containment rule:** Write callbacks as function-typed properties when variance matters and treat variance annotations as checked only where `strictFunctionTypes` applies. Proof: [`../examples/07-generics/inference-and-variance.test.ts`](../examples/07-generics/inference-and-variance.test.ts) › `"a variance annotation that contradicts usage is an error (but method params are bivariant)"` — asserts the property form is a `@ts-expect-error` TS2636 while the method form compiles.
+- **Partial type-argument inference is rejected with TS2558 — Trigger:** Calling `get<T, K extends keyof T>(obj, key)` with only `T` supplied explicitly. **Observable signal:** The call is a `@ts-expect-error` TS2558 ("expected 2 type arguments, but got 1"); currying the first parameter into a returned generic function produces the expected `string` result type for key `'b'`. **Blast radius:** API designs that expect callers to specify the container type while inferring the key fail at every call site. **Decision/containment rule:** Currying or a builder supplies a second inference step when one type parameter must be explicit and another inferred. Proof: [`../examples/07-generics/inference-and-variance.test.ts`](../examples/07-generics/inference-and-variance.test.ts) › `"partial inference is not supported: currying is the workaround"` — asserts the single-type-argument call errors and the curried form infers `string`.
+- **Context-sensitive callback arguments are inferred in a second pass — Trigger:** Passing a context-insensitive factory and a callback with an unannotated parameter to the same generic call. **Observable signal:** `T` is fixed from the factory first, then the callback parameter is contextually typed as `{ n: number }`; the call returns the computed string `'4'` instead of failing to infer or widening to `unknown`. **Blast radius:** Callbacks declared before their inferred type is known can be inferred as `unknown` when the first pass has no non-sensitive candidate. **Decision/containment rule:** Place at least one context-insensitive inference source before context-sensitive callbacks, or annotate the callback parameter explicitly when order cannot be guaranteed. Proof: [`../examples/07-generics/inference-and-variance.test.ts`](../examples/07-generics/inference-and-variance.test.ts) › `"contextually sensitive arguments are inferred in a second pass"` — asserts the mixed call compiles and returns `'4'`.
+
+## Continuity
+
+- **Previous module:** [Module 06: Modules, Declarations & tsconfig (TypeScript 7 Edition)](06-modules-declarations-and-tsconfig.md) established exported signatures and declaration files; this module explains how type parameters in those signatures are inferred and checked.
+- **Next module:** [Module 08: Type-Level Programming I — Derivation & Template Literal Types](08-type-derivation-and-template-literals.md) turns inference and constraints toward deriving and transforming types from values.
+- **Study path:** Stop 7 of the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [functional-programming · Module 01 §5: Parametric Polymorphism, Free Theorems, and Type-Driven Implementation](../../../architecture/functional-programming/modules/01-referential-transparency-and-lambda-calculus.md#5-parametric-polymorphism-free-theorems-and-type-driven-implementation) owns parametricity and free-theorem theory; this track adds TypeScript's inference phases, variance annotations, and overload resolution mechanics.
+
 ## Interview Drill
 
 <details><summary>1. What is an inference site, and how do you stop a parameter from being one?</summary>

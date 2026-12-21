@@ -108,6 +108,32 @@ To reclaim cyclic garbage, CPython runs a cyclic garbage collector (`gc` module)
 
 _Step-by-step mechanics:_ For containers in a generation, CPython copies `ob_refcnt` to `gc_refs`, trial-decrements internal container edges, rescues any component reachable from a node with `gc_refs > 0` (promoting survivors to Gen 1), and calls `tp_clear()` to break and free isolated `gc_refs == 0` reference cycles.
 
+<!-- algorithm: TRIAL_DELETION_GC lib=../examples/lib/cyclic_gc.py#trial_deletion_garbage -->
+
+```text
+TRIAL_DELETION_GC(nodes)
+1  gc_refs ← {id: node.refcount for id, node in nodes}
+2  for each node in nodes
+3      // invariant: every internal edge is subtracted once, so gc_refs counts only references outside the tracked subgraph
+4      for each child in node.children
+5          if child ∈ gc_refs
+6              gc_refs[child] ← gc_refs[child] - 1
+7  reachable ← ∅
+8  stack ← [id for id, refs in gc_refs if refs > 0]
+9  while stack is not empty
+10     // invariant: every id on stack or in reachable is live because an external root reaches it
+11     current ← stack.pop()
+12     if current ∈ reachable or current ∉ nodes
+13         continue
+14     add current to reachable
+15     push nodes[current].children onto stack
+16 return sorted(id ∈ nodes such that id ∉ reachable)
+```
+
+**Complexity:** $O(V + E)$ time and $O(V)$ auxiliary space for $V$ tracked containers and $E$ internal container edges.
+
+**Optimizations:** Copying `ob_refcnt` into a single temporary `gc_refs` field avoids mutating real reference counts during trial deletion, and a worklist rescue pass visits each reachable node once; the trade-off is that generation-0 scans are cheap while long-lived cycles promoted to generation 2 wait for a rarer collection, trading pause frequency against memory residency. The pure implementation lives in [examples/lib/cyclic_gc.py](../examples/lib/cyclic_gc.py).
+
 ### 4.2 Generational Garbage Collection
 
 CPython organizes trackable objects into three generations based on the weak generational hypothesis ("most objects die young"):
@@ -143,6 +169,35 @@ flowchart TD
 
 1. **`pymalloc` (Small Object Allocator)**: Designed specifically for objects $\le 512$ bytes. Allocating small objects directly via OS `malloc()` causes severe memory fragmentation. `pymalloc` allocates large 256 KB **Arenas** from the OS, subdivides them into 4 KB **Pools**, and carves pools into uniform **Blocks** (e.g., 32-byte blocks, 64-byte blocks). Small allocations execute in $O(1)$ time by returning a pre-sized free block pointer without calling the kernel.
 2. **`mimalloc` (Thread-Safe Allocator)**: In modern CPython builds (especially free-threaded builds without the GIL), Microsoft's `mimalloc` is embedded to provide scalable, multi-threaded heap allocations with thread-local free lists and rapid page re-use.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Exception tracebacks keep cycles alive until cyclic GC**
+
+- **Naive assumption / failure mode:** A service stores caught exceptions or formatted traceback objects in long-lived log buffers, assuming reference counting frees the request's frames as soon as the request ends.
+- **Mechanism and observable signal:** A traceback references frames, and each frame references its local variables, including exception variables and objects that reference the frame, forming cycles that reference counting cannot free; the observable signal is steadily rising RSS with sawtooth drops only when the cyclic collector runs, or memory retained after requests that handled many exceptions.
+- **Production practice and trade-off:** Format exceptions immediately to structured strings, clear traceback frame references with `traceback.clear_frames`, and avoid storing raw exception objects in long-lived queues; the trade-off is losing lazy traceback introspection in exchange for bounded memory.
+
+**Case 2: Type polymorphism at one shared hot bytecode site**
+
+- **Naive assumption / failure mode:** A shared utility function is expected to stay optimized because each caller passes a simple value, without noticing that some callers pass integers and others pass floats or strings.
+- **Mechanism and observable signal:** PEP 659 specializes bytecode instructions for observed operand types; when a previously monomorphic site receives a different type it guards, de-optimizes back to the generic opcode, and may re-specialize later, so throughput drops at that site even though every caller is individually valid; the observable signal is a CPU profile hotspot that is faster in isolated single-type microbenchmarks than in the combined workload.
+- **Production practice and trade-off:** Separate hot paths by operand type or keep them homogeneous when profiling shows repeated de-optimization, and benchmark with the real mix of inputs; the trade-off is duplicated call sites in exchange for stable specialization.
+
+## Expert and Niche Boundary Cases
+
+- **Immortal object refcounts cannot be measured by deltas — Trigger:** A test or diagnostic compares `sys.getrefcount(None)` or `sys.getrefcount(True)` before and after binding a reference. **Observable signal:** The reported count is a huge fixed immortal sentinel that does not increase or decrease, so delta assertions fail or appear meaningless. **Blast radius:** Reference-count proofs and memory diagnostics mistakenly treat immortal singletons as ordinary tracked objects. **Decision/containment rule:** Measure reference counts on freshly allocated containers or custom objects, never on immortal singletons or interned literals. Proof: non-executable — the pytest suite has no test comparing `sys.getrefcount(None)` or `sys.getrefcount(True)` before and after binding to observe the immortal sentinel; see [§3.2](#32-immortal-objects-pep-683).
+- **Generation-2 promotion delays cycle reclamation — Trigger:** Long-lived containers survive young collections and create cyclic garbage later under sustained load. **Observable signal:** Young generation collections ignore them and memory is reclaimed only on a rarer generation-2 collection, producing a rising memory plateau and long pauses at full collections. **Blast radius:** Long-running services with caches or registries that form reference cycles. **Decision/containment rule:** Avoid storing cyclic references in long-lived caches (use weak references or break links), and trigger bounded collections around batch boundaries when memory headroom is known. Proof: non-executable — the pytest suite has no generational-promotion test showing long-lived cycles survive young collections until generation 2; `test_gc_threshold_inspection` checks only default thresholds; see [§4.2](#42-generational-garbage-collection).
+- **Disabling cyclic GC still frees acyclic garbage — Trigger:** A batch job calls `gc.disable()` for throughput and then forgets to re-enable collection after processing records that contain cycles. **Observable signal:** Acyclic temporaries disappear immediately through reference counting while cyclic garbage accumulates until the process is restarted or collection is re-enabled. **Blast radius:** Memory growth observed only in workloads that allocate cycles, hiding the leak in short tests. **Decision/containment rule:** Re-enable cyclic collection in a `finally` or explicitly call `gc.collect()` at safe boundaries, and test with cyclic object workloads. Proof: [`../examples/test_08_cpython_internals_and_bytecode.py`](../examples/test_08_cpython_internals_and_bytecode.py) › `"test_cyclic_reference_garbage_collection"` — asserts `gc.disable()` still frees an acyclic probe immediately via reference counting and isolates a cycle for explicit `gc.collect()` (`collected_count > 0`).
+
+## Continuity
+
+- **Previous module:** [Module 07: Imports, Modules & Packaging](07-imports-modules-and-packaging.md) loaded and cached code objects; this module explains bytecode execution, specialization, exception tables, and memory reclamation.
+- **Next module:** [Module 09: Concurrency: GIL, Threads, Processes & Subinterpreters](09-concurrency-gil-threads-and-subinterpreters.md) examines how these runtime structures interact with native threads and subinterpreters.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — this is stop 08 of 15 on the ordered route, covering adaptive bytecode, zero-cost exception tables, reference counting, immortal objects, cyclic GC, and allocators.
+- **Cross-track ownership:** CPython bytecode, adaptive specialization, reference counting, immortal objects, cyclic GC, and `pymalloc`/`mimalloc` are owned by `languages/python` end to end (registry: `.agents/OWNERSHIP.md`); no external owning module is required.
 
 ---
 

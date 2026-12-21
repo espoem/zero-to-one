@@ -79,18 +79,23 @@ llhttp is strict by default, and the tests pin three behaviours:
 
 ### 3.3 Reading bodies safely
 
-`node:http` hands you the body as a stream and imposes **no size limit**. A handler that buffers the whole body (`for await (const c of req) chunks.push(c)`) lets one client exhaust memory. [`examples/07-http-utils.ts`](../examples/07-http-utils.ts) implements the two checks every body reader needs:
+`node:http` hands you the body as a stream and imposes **no size limit**. A handler that buffers the whole body (`for await (const c of req) chunks.push(c)`) lets one client exhaust memory. [`examples/lib/07-http-utils.ts`](../examples/lib/07-http-utils.ts) implements the two checks every body reader needs:
 
-```
+<!-- algorithm: READ-BODY lib=../examples/lib/07-http-utils.ts#readBody -->
+
+```text
 READ-BODY(req, limit)
-  if Content-Length is present and > limit: fail 413 before reading a byte
-  size ← 0
-  for each chunk c:                                  ▷ Invariant: size ≤ limit, so buffered bytes ≤ limit
-     size ← size + |c|
-     if size > limit: stop listening, pause req, fail 413
-     append c
-  return concat(chunks)
+1  if Content-Length is present and > limit: fail 413 before reading a byte
+2  size ← 0
+3  for each chunk c:                                  ▷ pause and reject at the limit
+4     // invariant: size ≤ limit, so buffered bytes never exceed limit
+5     size ← size + |c|
+6     if size > limit: stop listening, pause req, fail 413
+7     append c
+8  return concat(chunks, size)
 ```
+
+Time is O(bytes received up to the limit) and memory O(limit); **Optimizations:** rejecting a declared `Content-Length` before allocating any buffer turns a 999 999-byte upload into O(1) work, while the running counter catches chunked or lying bodies in O(limit) bytes; pausing instead of destroying the request trades an extra `Connection: close` requirement for letting the caller send a proper 413 response.
 
 The first check rejects honest large uploads cheaply; the second catches chunked bodies (no `Content-Length`) and lying clients. The tests cover a body within the limit, a declared 999 999-byte body refused before reading, and a 4 KiB chunked body cut off at a 1 KiB limit. One subtlety the tests forced: the reader **pauses** the request rather than destroying it, because destroying the request destroys the socket, and the client then receives a connection reset instead of the 413. The handler responds with `Connection: close`, so Node discards the unread remainder by closing the connection after the response. Frameworks do this for you (Fastify's `bodyLimit` defaults to 1 MiB, [module 08](08-building-services.md)); raw `node:http` code must do it itself.
 
@@ -333,6 +338,33 @@ Server-sent events (`Content-Type: text/event-stream`) and streamed responses (N
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Automatic retry duplicates a non-idempotent side effect after a timeout**
+
+- **Naive assumption / failure mode:** A client wrapper retries any failed outbound call once, treating timeouts and 5xx responses like refused connections.
+- **Mechanism and observable signal:** A timeout or 500 arriving after the request bytes reached the server can happen after the server committed the action; repeating a `POST` without an idempotency key creates two orders or two charges, visible as duplicate ids or double-increment counters on the second attempt.
+- **Production practice and trade-off:** Retry only methods proven idempotent or requests carrying a server-enforced idempotency key, and restrict automatic retries to pre-processing failures such as `ECONNREFUSED` or resets on reused sockets; the trade-off is server-side key storage and a little extra latency bookkeeping for safe recovery during transient faults.
+
+**Case 2: Server-sent events stall behind buffering intermediaries**
+
+- **Naive assumption / failure mode:** An endpoint switches to `Content-Type: text/event-stream` and assumes events reach clients immediately because `res.write()` was called.
+- **Mechanism and observable signal:** Compression middleware, a proxy buffer or an unflushed compressor holds small chunks until its buffer fills; clients see no events for seconds or minutes, then a burst, while the Node server reports successful writes.
+- **Production practice and trade-off:** Disable compression or flush after each event, set headers such as `X-Accel-Buffering: no` for proxies that honour it, send a heartbeat comment more often than idle timeouts, and listen for `req.on('close')` to stop producing; the trade-off is more small writes and bandwidth in exchange for bounded event latency and no ghost producers.
+
+## Expert and Niche Boundary Cases
+
+- **Header timeout is checked on a periodic interval — Trigger:** A slow client opens a socket and trickles or omits headers while `headersTimeout` is configured but `connectionsCheckingInterval` remains at its default 30 s. **Observable signal:** The 408 response and close happen only when the periodic connection check notices expiry, potentially up to the interval after the nominal timeout; the test sets a short interval and observes 408 at its boundary. **Blast radius:** Slowloris clients can hold sockets longer than the configured timeout suggests, consuming file descriptors and keep-alive slots. **Decision/containment rule:** Set `connectionsCheckingInterval` below the timeout slack you can tolerate, keep `headersTimeout` aligned with the load balancer's timeout, and size server resources for the worst-case hold window. Proof: [`../examples/07-networking-and-http.test.ts`](../examples/07-networking-and-http.test.ts) › `"a client that never finishes its headers gets 408 after headersTimeout (slowloris defence)"` — asserts an incomplete header section receives `408 Request Timeout`.
+- **Header block cap rejects oversized request headers — Trigger:** A client sends headers whose combined size exceeds the server's `maxHeaderSize` (16 KiB default). **Observable signal:** The test observes `HTTP/1.1 431 Request Header Fields Too Large`; the request handler never runs. **Blast radius:** Large cookie jars or JWT-heavy flows can trip the limit after a login change while working in development with smaller headers; lowering the limit to save memory increases 431 rates. **Decision/containment rule:** Treat the header limit as a contract with the edge proxy (keep proxy and backend limits aligned), move large state to a body or compact cookie, and alert on 431 spikes rather than raising the limit blindly. Proof: [`../examples/07-networking-and-http.test.ts`](../examples/07-networking-and-http.test.ts) › `"headers above maxHeaderSize (16 KiB) get 431"` — asserts the status line is `HTTP/1.1 431 Request Header Fields Too Large`.
+- **`server.close()` drops idle keep-alive sockets immediately — Trigger:** A server shuts down while a client holds an idle keep-alive connection from a previous response. **Observable signal:** `server.close()` closes idle connections on Node 19+ rather than waiting for `keepAliveTimeout`, so the test's close callback completes promptly; an in-flight response keeps its socket until finished. **Blast radius:** Code that assumed close waits for idle timeouts may drop queued pipelined requests or mis-sequence shutdown hooks; long-lived upgraded sockets still need explicit termination. **Decision/containment rule:** Stop accepting new work, mark readiness false, call `close()` to let in-flight requests finish and idle sockets close, and explicitly end WebSocket/SSE connections before the shutdown deadline. Proof: [`../examples/07-networking-and-http.test.ts`](../examples/07-networking-and-http.test.ts) › `"server.close() also closes IDLE keep-alive connections (since Node 19)"` — asserts `close()` completes while an idle keep-alive client connection is open.
+
+## Continuity
+
+- **Previous module:** [Module 06: File System, Child Processes, Paths and the OS](06-filesystem-process-os.md) — the OS resources and process primitives under networking.
+- **Next module:** [Module 08: Building Services: Fastify 5, Validation, Logging, Health, Rate Limits and Graceful Shutdown](08-building-services.md) — the framework layer built on these HTTP servers and clients.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 7 (sockets, HTTP servers, timeouts, agents, `fetch`, DNS, TLS and HTTP/2).
+- **Cross-track ownership:** [architecture/networking · Module 10 §1: Specification Architecture: Semantics vs. Wire Framing](../../../architecture/networking/modules/10-http-1-1-and-http-2.md#1-specification-architecture-semantics-vs-wire-framing) owns HTTP/1.1, HTTP/2 and protocol-level framing/smuggling theory; this track adds Node's `node:http`/`node:http2`, undici defaults, agents, DNS lookup modes and timeout tuning.
+
 ## Interview Drill
 
 <details><summary>1. Your Node service behind an AWS ALB returns occasional 502s, mostly after quiet periods. What is happening and how do you fix it?</summary>
@@ -383,19 +415,4 @@ Node 17 switched DNS result order to `verbatim` (no longer IPv4 first), which ex
 <details><summary>10. What does `server.close()` do to keep-alive connections on Node 26?</summary>
 
 It stops accepting new connections and, since Node 19, also closes idle keep-alive connections immediately; connections with requests in flight finish their current request and then close. `closeIdleConnections()` and `closeAllConnections()` give explicit control, which graceful shutdown uses as the last step after a deadline.
-</details>
-
-<details><summary>11. How do you stop a client from exhausting memory with a large request body on a raw `node:http` server?</summary>
-
-Reject a declared `Content-Length` above the limit with 413 before reading; while reading, count bytes and stop at the limit (pause, stop buffering, respond 413 with `Connection: close`) to catch chunked or lying bodies. Never buffer an unbounded body; stream large uploads to their destination with backpressure instead.
-</details>
-
-<details><summary>12. When is it safe to retry a failed HTTP request automatically?</summary>
-
-When repeating it cannot duplicate a side effect: idempotent methods (or an idempotency key), and failures that happened before the server processed the request, such as a refused connection or a reset on a reused keep-alive socket. Use backoff with jitter and a retry budget so retries do not amplify an outage.
-</details>
-
-<details><summary>13. Why does Node ignore `HTTPS_PROXY` by default, and how do you make `fetch` use a proxy?</summary>
-
-Node's clients connect directly unless configured; environment-variable proxy support is opt-in. Start Node with `--use-env-proxy` to make the built-in clients honour `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`, or install an undici `EnvHttpProxyAgent` (or an explicit `ProxyAgent`) as the global dispatcher for `fetch`. If the proxy intercepts TLS, add its CA with `NODE_EXTRA_CA_CERTS`.
 </details>

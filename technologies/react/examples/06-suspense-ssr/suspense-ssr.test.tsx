@@ -67,17 +67,38 @@ describe('use(promise): the suspension protocol', () => {
   });
 
   test('NEGATIVE: a promise created during render never settles the boundary', async () => {
+    // Each render creates a distinct, uncached promise; resolving one only schedules a retry
+    // that renders again and suspends on the next render-created promise.
+    const created: Array<ReturnType<typeof deferred<string>>> = [];
+    let renders = 0;
     function Bad() {
-      return <b>{use(new Promise<string>((r) => setTimeout(() => r('x'), 5)))}</b>;
+      renders += 1;
+      const d = deferred<string>();
+      created.push(d);
+      return <b>{use(d.promise)}</b>;
     }
     const { container } = await mount(
       <Suspense fallback={<i>loading</i>}>
         <Bad />
       </Suspense>,
     );
-    await act(async () => sleep(60));
-    // Each retry creates a new promise, which suspends again: stuck on the fallback.
     expect(container.innerHTML).toBe('<i>loading</i>');
+    expect(renders).toBeGreaterThanOrEqual(1);
+    expect(created).toHaveLength(renders);
+
+    for (const value of ['one', 'two', 'three']) {
+      const rendersBefore = renders;
+      const createdBefore = created.length;
+      const resolved = created[createdBefore - 1]!;
+      await act(async () => {
+        resolved.resolve(value);
+      });
+      // The retry created a new pending promise and suspended on it: still on the fallback.
+      expect(container.innerHTML).toBe('<i>loading</i>');
+      expect(renders).toBeGreaterThan(rendersBefore);
+      expect(created.length).toBeGreaterThan(createdBefore);
+      expect(created.at(-1)).not.toBe(resolved);
+    }
   });
 
   test('a rejected promise throws to the nearest error boundary (none here: uncaught)', async () => {

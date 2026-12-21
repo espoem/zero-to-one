@@ -62,25 +62,35 @@ An edge $(u, v) \in E$ means "_$v$ read $u$ during its last evaluation_". So $\m
 
 **Equality cut-off.** Each node has a comparator `equals` (default `===`, exported as `isEqual`). If a recomputed value is equal to the previous one, the node's subscribers are not marked dirty. This prunes propagation (test "a memo whose value did not change stops propagation").
 
-### 2.1 Operational semantics (simplified)
+### 2.1 Operational semantics (bounded model)
+
+<!-- algorithm: PROPAGATE lib=../examples/lib/01-reactive-graph.ts#ReactiveGraph -->
 
 ```text
-write(s, x):                         -- setter call
-  stage s := x                        -- reads still return the committed value
-  mark every transitive subscriber of s as CHECK, direct ones as DIRTY  (push)
-  schedule a flush on the microtask queue (if not already scheduled)
-
-flush():                              -- microtask, or an explicit flush()
-  commit all staged writes            -- σ_k → σ_{k+1}
-  for v in dirty nodes ordered by height:          (pull, topological)
-     if v is CHECK: re-validate its deps first; if none changed, mark v clean, skip
-     if v is DIRTY: re-run f_v, rebuild deps(v)
-        if equals(old, new): do not dirty subscribers   -- cut-off
-  run render-effect apply halves, then user-effect apply halves
-  run onSettled callbacks whose work has settled
+PROPAGATE(graph, writes)
+ 1  for each source s with staged write w:               // commit phase
+ 2      if w ≠ value(s)
+ 3          value(s) ← w
+ 4          MARK-DIRECT(s)                              // direct subscribers DIRTY, transitive CHECK
+ 5  for height h ← 0 to max-height
+ 6      for each computation v at height h               // invariant: all buckets below h are clean
+ 7          if v is CLEAN, or v is CHECK and every dependency is unchanged
+ 8              clear v's flags and continue
+ 9          old ← value(v)
+10          value(v) ← compute(v)                        // dependencies are already up to date
+11          dep-values(v) ← read(deps(v))
+12          if value(v) ≠ old: MARK-DIRECT(v)            // equality cut-off prunes downstream
+13  for each effect e in creation order                 // invariant: every computation is clean
+14      if e is dirty, or a dependency differs from dep-values(e)
+15          apply(e)
+16          dep-values(e) ← read(deps(e))
 ```
 
-Loop invariant of the pull loop: _when node $v$ is popped, every node of smaller height that $v$ might read is already clean in $\sigma\_{k+1}$_. Because heights strictly increase along edges, that invariant is what makes each run consistent. This is the classic three-colour (clean / check / dirty) push-pull algorithm popularised by Reactively and alien-signals; the RC's internals literally use `REACTIVE_CHECK` / `REACTIVE_DIRTY` flags and a height-ordered heap (`@solidjs/signals/dist/types/core/heap.d.ts`). Those internals are not public API and change between RCs; the observable contract is the one the tests assert.
+The height loop invariant holds because every edge goes from a lower height to a higher one: when bucket $h$ runs, every dependency at height $< h$ is either a source (already committed) or a computation whose bucket was drained earlier, so each run observes one committed snapshot $\sigma_{k+1}$ and the sink effect sees only consistent pairs. The equality cut-off at line 12 breaks propagation for unchanged derived values, and running effects only after the loop (lines 13–16) is what separates compute from apply; [Module 02](./02-effects-and-lifecycle.md) builds the split-effect queues on this order.
+
+**Optimizations:** Three-colour marking (CLEAN/CHECK/DIRTY) avoids re-running computations whose upstream changed but whose own inputs re-validated equal, at the cost of one dependency check per marked node; height buckets make the topological pass $O(H)$ bucket scans instead of sorting per flush; the equality cut-off at line 12 prunes whole downstream subgraphs when a memo returns an equal value, trading one comparator call for skipped work; coalescing staged writes before propagation turns $k$ writes in one frame into at most one recompute per affected node. **Complexity:** marking is $O(|R| + |E_R|)$ over the reachable subgraph, recomputation is $O(\sum_{v \in R'} \mathrm{cost}(f_v))$ for changed nodes $R' \subseteq R$, and effect application is linear in the dirty effects.
+
+The bounded executable model is `ReactiveGraph` in [examples/lib/01-reactive-graph.ts](../examples/lib/01-reactive-graph.ts), covered by the model tests in the Module 01 suite and the bounded spec `01-reactive-propagation` (see [§2.2](#22-the-rc19-implementation-annotated) for the real engine internals and [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) for route placement).
 
 ### 2.2 The rc.19 implementation, annotated
 
@@ -437,6 +447,42 @@ Proved side by side in [Module 10](./10-migration-and-react-comparison.md): in 1
 ## 10. Background: signals beyond Solid
 
 The TC39 Signals proposal (<https://github.com/tc39/proposal-signals>) is at **Stage 1** (README verified 2026-10-28; its status section still calls it "effectively Stage 0" in places). It standardises a source/computed core with a "watcher" hook and deliberately leaves effects and scheduling to frameworks. Solid's 2.0 core follows the same split: `@solidjs/signals` is the graph, `solid-js` and `@solidjs/web` add scheduling, ownership, async and rendering. Treat the proposal as background, not as an API you can use.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Dormant memo recomputation after untracked reads**
+
+- **Naive assumption / failure mode:** A team assumes an unowned memo keeps its cached value warm between event handlers, so a derived read taken only inside an occasional click handler is treated as free.
+- **Mechanism and observable signal:** A subscriber-less unowned memo read untracked is queued as dormant; the next flush sweeps its dependency links before the heap runs, so a profiler or run counter shows no recompute during unrelated writes and a full recompute on the next untracked read, while a memo kept alive by a subscriber recomputes once per flush.
+- **Production practice and trade-off:** Keep an owner or an active subscriber when the derivation should stay live across commits, or accept lazy recomputation for rare reads; holding a subscriber costs retention on long-lived sources, while letting the memo sleep trades repeated compute for lower memory pressure.
+
+**Case 2: Re-entering a disposed owner after a route change**
+
+- **Naive assumption / failure mode:** An async helper captures `getOwner()` before an `await` and re-enters it with `runWithOwner` after the component unmounts, assuming the captured owner is still a valid lifetime anchor.
+- **Mechanism and observable signal:** Re-entering a disposed owner warns `RUN_WITH_DISPOSED_OWNER` and creates children that no live owner will dispose; long-lived signals then keep firing those orphaned computations after navigation, visible as effect logs or attribution runs with no live component.
+- **Production practice and trade-off:** Guard re-entry with `isDisposed(owner)` and drop late continuations, or move async work into an async memo (Module 06) whose lifetime follows its owner; guarding adds a branch per continuation but prevents route leaks, whereas eager creation simplifies code at the cost of retention.
+
+**Case 3: Nested root ownership inversion in a component library**
+
+- **Naive assumption / failure mode:** A library creates a module-like `createRoot` inside a component to host a listener or chart and assumes the root lives for the page, as nested roots did in Solid 1.x.
+- **Mechanism and observable signal:** In 2.0 a nested `createRoot` is owned by the enclosing component, so unmounting the component disposes the nested root and its cleanups run; the next mount creates fresh state, observable as re-initialised stores and transient duplicate subscriptions.
+- **Production practice and trade-off:** Wrap genuine page-lifetime singletons in `runWithOwner(null, () => createRoot(…))` and own the returned `dispose`, otherwise let normal ownership reap the nested root; detaching protects the singleton but makes disposal the caller's responsibility.
+
+## Expert and Niche Boundary Cases
+
+- **Dynamic height re-ordering inside a flush — Trigger:** A sink switches through a reactive branch from a low-height source to a memo at height 3 during the same commit. **Observable signal:** After the switch, the sink run appears after `d3 sees d2=12` in the same flush's order log. **Blast radius:** Any node that acquires a deeper dependency must be re-inserted above it, or a stale-height sink can read an un-updated ancestor. **Decision/containment rule:** Keep dynamic dependency shapes explicit and test the order log when a node alternates between shallow and deep sources. Proof: [`../examples/typescript/01-reactive-core.test.ts`](../examples/typescript/01-reactive-core.test.ts) › `"dynamic dependencies raise height: a node that starts reading a deeper memo is re-ordered after it"` — asserts the last two runs in the pass are `d3 sees d2=12` then `sink 13`.
+- **Memo write error deferred to read — Trigger:** A memo calls a setter in its compute function inside a root. **Observable signal:** Creating the memo does not throw; the first read throws `REACTIVE_WRITE_IN_OWNED_SCOPE`, and downstream consumers observe the failed read rather than a creation-time error. **Blast radius:** Graph builders that catch errors around memo creation miss the violation while readers downstream fail later under a different call stack. **Decision/containment rule:** Treat a write inside any computation as a defect even when creation appears inert; move writes to handlers or `onSettled` and derive instead. Proof: [`../examples/typescript/01-reactive-core.test.ts`](../examples/typescript/01-reactive-core.test.ts) › `"a memo that writes surfaces the error when it is read"` — asserts `bad()` throws `REACTIVE_WRITE_IN_OWNED_SCOPE`.
+- **Writable derived local state with `prev` — Trigger:** A writable `createSignal(fn)` uses `prev` to preserve a user-pinned value while re-reading its server source on every change. **Observable signal:** A server update changes `server()` but `card()` stays pinned while `prev.pinned` is true; the unconditional source read keeps the dependency alive. **Blast radius:** Omitting the source read in the pinned branch drops the dependency, so the value can never be unpinned by a later server change; honoring `prev` keeps local overrides stable across unrelated refetches. **Decision/containment rule:** Read every upstream source unconditionally before branching on `prev`, and encode override intent in the data rather than hiding reads behind conditions. Proof: [`../examples/typescript/01-reactive-core.test.ts`](../examples/typescript/01-reactive-core.test.ts) › `"a flag in the data lets the function keep a local value (prev-aware derivation)"` — asserts the pinned card equals `{ column: 'done', pinned: true }` after the server changes.
+
+## Continuity
+
+- **Next module:** [Module 02: Effects, Lifecycle and the Invariants That Keep the Graph Honest](02-effects-and-lifecycle.md) extends the pure graph to split effects, lifecycle hooks and development diagnostics.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — stop 1 of 10, the entry point of the core route.
+- **Cross-track ownership:** [languages/javascript · Module 03 §4: Closures](../../../languages/javascript/modules/03-execution-contexts-scope-closures.md#4-closures) owns lexical scope and closures; this track adds the owner tree that disposes reactive computations and the owned-write guard.
+- **Cross-track ownership:** [languages/javascript · Module 06 §4: The HTML event loop processing model](../../../languages/javascript/modules/06-agents-realms-job-queue.md#4-the-html-event-loop-processing-model) owns microtask checkpoints and rendering steps; this track adds staged writes committed at the microtask and explicit `flush()` boundaries.
+- **Cross-track ownership:** [languages/javascript · Module 09 §1: Proxy](../../../languages/javascript/modules/09-metaprogramming.md#1-proxy) owns Proxy traps and invariants; this track applies them in store proxies in Module 05.
 
 ---
 

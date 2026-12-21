@@ -95,9 +95,149 @@ for (const root of roots) {
   for await (const file of walk(root)) {
     // Blank out fenced code and inline code but keep line breaks, so reported line numbers stay accurate.
     const blank = (s) => s.replace(/[^\n]/g, ' ');
-    const text = (await readFile(file, 'utf8'))
-      .replace(/^([ \t]*)(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1\2[ \t]*$/gm, blank)
-      .replace(/(`+)(?!`)[\s\S]*?[^`]\1(?!`)/g, blank);
+    const fenceBlanked = (await readFile(file, 'utf8')).replace(
+      /^([ \t]*)(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1\2[ \t]*$/gm,
+      blank,
+    );
+    const blankInlineCode = (s) => {
+      let out = '';
+      let i = 0;
+      while (i < s.length) {
+        if (s[i] !== '`') {
+          out += s[i];
+          i += 1;
+          continue;
+        }
+        let run = 0;
+        while (s[i + run] === '`') run += 1;
+        let j = i + run;
+        let found = -1;
+        while (j < s.length) {
+          if (s[j] === '`') {
+            let r = 0;
+            while (s[j + r] === '`') r += 1;
+            if (r === run) {
+              found = j;
+              break;
+            }
+            j += r;
+          } else {
+            j += 1;
+          }
+        }
+        if (found !== -1) {
+          out += blank(s.slice(i, found + run));
+          i = found + run;
+        } else {
+          out += s.slice(i, i + run);
+          i += run;
+        }
+      }
+      return out;
+    };
+    const text = blankInlineCode(fenceBlanked);
+    const textLines = text.split('\n');
+    for (let li = 0; li < textLines.length; li++) {
+      if (/\]\([^)\n]*\]\(/.test(textLines[li])) {
+        broken++;
+        console.log(
+          `BROKEN ${relative(cwd, file)}:${li + 1} -> nested Markdown link (a link destination contains another link start)`,
+        );
+      }
+    }
+    // Reject nested links in the label position too: [ [inner](url) ](url).
+    for (const m of text.matchAll(/\]\(/g)) {
+      const closeIdx = m.index ?? 0;
+      let i = closeIdx - 1;
+      let depth = 0;
+      let openIdx = -1;
+      while (i >= 0) {
+        const ch = text[i];
+        if (ch === ']') depth += 1;
+        else if (ch === '[') {
+          if (depth === 0) {
+            openIdx = i;
+            break;
+          }
+          depth -= 1;
+        } else if (ch === '\n' && depth === 0) {
+          // Let the multiline-destination detector report links whose destination crosses lines.
+        }
+        i -= 1;
+      }
+      if (openIdx !== -1) {
+        const label = text.slice(openIdx + 1, closeIdx);
+        if (/\]\(/.test(label)) {
+          broken++;
+          const line = text.slice(0, openIdx).split('\n').length;
+          console.log(
+            `BROKEN ${relative(cwd, file)}:${line} -> nested Markdown link (a link label contains another link)`,
+          );
+        }
+      }
+    }
+    // A link destination must stay on one line; reject multiline destinations instead of silently skipping them.
+    for (const m of text.matchAll(/\]\([^\n)]*\n/g)) {
+      broken++;
+      const line = text.slice(0, m.index).split('\n').length;
+      console.log(
+        `BROKEN ${relative(cwd, file)}:${line} -> multiline Markdown link destination (keep destination on one line)`,
+      );
+    }
+    // Reference-style links: reject labels that embed an inline link, and validate
+    // reference definitions (including multiline definitions) like inline links.
+    for (const m of text.matchAll(/\[[^\n\]]*\]\([^)\n]*\)\]\[/g)) {
+      broken++;
+      const line = text.slice(0, m.index).split('\n').length;
+      console.log(
+        `BROKEN ${relative(cwd, file)}:${line} -> nested Markdown reference link (label contains an inline link)`,
+      );
+    }
+    for (let li = 0; li < textLines.length; li++) {
+      const dm = textLines[li].match(/^ {0,3}\[([^\]\n]+)\]:\s*(.*)$/);
+      if (!dm) continue;
+      let rest = dm[2].trim();
+      let dest = '';
+      if (rest.startsWith('<')) {
+        const close = rest.indexOf('>');
+        if (close > 0) dest = rest.slice(1, close);
+      } else if (rest && !/^["'(]/.test(rest)) {
+        dest = rest.split(/\s+/)[0];
+      }
+      if (!dest) {
+        let nj = li + 1;
+        while (nj < textLines.length && textLines[nj].trim() === '') nj += 1;
+        if (nj < textLines.length) {
+          const next = textLines[nj].trim();
+          if (next && !next.startsWith('[') && !/^#{1,6}\s/.test(next)) {
+            dest = next.startsWith('<') ? next.slice(1, next.indexOf('>')) : next.split(/\s+/)[0];
+          }
+        }
+      }
+      if (!dest) continue;
+      if (/^[a-z][a-z0-9+.-]*:/i.test(dest) || dest.startsWith('//')) continue;
+      total++;
+      const [path, frag] = dest.split('#');
+      const abs = path ? normalize(join(dirname(file), decodeURIComponent(path))) : file;
+      const st = await exists(abs);
+      let problem = null;
+      if (!st) problem = 'missing target';
+      else if (
+        frag &&
+        st.isFile() &&
+        abs.endsWith('.md') &&
+        !(await anchors(abs)).has(decodeURIComponent(frag).toLowerCase())
+      )
+        problem = 'missing anchor';
+      if (!problem) continue;
+      const rel = relative(resolve(roots[0]), resolve(abs));
+      if (problem === 'missing target' && PENDING.some((p) => rel.startsWith(p))) {
+        pending++;
+        continue;
+      }
+      broken++;
+      console.log(`BROKEN ${relative(cwd, file)}:${li + 1} -> ${dest} (${problem})`);
+    }
     for (const m of text.matchAll(/!\[([^\n]*)\]\(([^()\s]+)\)/g)) {
       const alt = m[1];
       let depth = 0;

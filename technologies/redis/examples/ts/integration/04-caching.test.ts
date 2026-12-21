@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Socket } from 'node:net';
 import { connect, getServer, k, shutdown, type Client } from './harness.ts';
-import { CacheAside, getWithLock, type KV } from '../src/cache.ts';
-import { RespParser, encodeCommand, toJS, type RespValue } from '../src/resp.ts';
+import { CacheAside, getWithLock, type KV } from '../lib/cache.ts';
+import { RespParser, encodeCommand, toJS, type RespValue } from '../lib/resp.ts';
 
 after(shutdown);
 

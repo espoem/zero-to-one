@@ -142,6 +142,37 @@ $$\mathrm{EffectiveAllow}(r) = \bigcup_{u \in \mathrm{Ancestry}(r)} \mathrm{Allo
 
 4. **Default Deny**: In the absence of an explicit Allow policy binding that matches the principal and evaluates its condition to `true`, the system denies access by default.
 
+### Deterministic Evaluation Procedure
+
+The decision procedure above is implemented as `ResourceHierarchyEngine.evaluateAccess` in [`../examples/lib/gcp-models.ts`](../examples/lib/gcp-models.ts) and checked by the IAM suite in `../examples/01-resource-hierarchy-and-iam.test.ts` plus the bounded TLA-ts spec in [`../examples/tla/02-iam-policy-evaluation.tla.ts`](../examples/tla/02-iam-policy-evaluation.tla.ts).
+
+<!-- algorithm: IAM_EVALUATE_ACCESS lib=../examples/lib/gcp-models.ts#ResourceHierarchyEngine -->
+
+```text
+IAM_EVALUATE_ACCESS(principal, permission, resourceId, context)
+ 1  boundary <- boundaries[principal]
+ 2  if boundary exists and not PERMITS_PREFIX(boundary, resourceId)
+ 3      return DENY (Principal Access Boundary)   // invariant: PAB terminates before any Allow binding is inspected
+ 4  ancestry <- ANCESTRY_PATH(resourceId)        // resource up to Organization root
+ 5  if ancestry is empty
+ 6      return DEFAULT_DENY
+ 7  for each node in ancestry                    // invariant: any matching Deny rule returns before the Allow loop starts
+ 8      for each denyRule in policies[node].denyRules
+ 9          if PERMISSION_MATCHES(denyRule, permission) and PRINCIPAL_COVERED(denyRule, principal)
+10              if denyRule has no condition or CONDITION_TRUE(denyRule.condition, context)
+11                  return DENY (node)            // Deny trumps every Allow anywhere in the tree
+12  for each node in ancestry                    // invariant: the first matching Allow binding may return only after the Deny loop completed
+13      for each binding in policies[node].allowBindings
+14          if PRINCIPAL_MATCHES(binding, principal) and ROLE_HAS(binding.role, permission)
+15              if binding has no condition or CONDITION_TRUE(binding.condition, context)
+16                  return ALLOW (node, binding.role)
+17  return DEFAULT_DENY
+```
+
+**Complexity:** $O(k \cdot (d + b))$ time for $k$ ancestry nodes, $d$ deny rules, and $b$ allow bindings per node; $O(k)$ space for the ancestry path.
+
+**Optimizations:** Resolving the ancestry path once and evaluating Deny before Allow avoids scanning allow bindings for requests that are already terminal denies; caching role-to-permission expansion outside the request path trades memory for lower per-request lookup cost, while skipping that cache keeps policy mutations immediately consistent.
+
 ---
 
 ## 4. Service Accounts Architecture & Credential Hardening
@@ -348,6 +379,40 @@ mise exec -- npm test
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Concurrent policy writes collide on the policy etag**
+
+- **Naive assumption / failure mode:** two administrators or Terraform runs can read an Allow policy, edit different bindings, and both `setIamPolicy` writes will merge their changes because the API serializes them.
+- **Mechanism and observable signal:** the policy carries an `etag` for optimistic concurrency control, so the second writer whose submitted etag no longer matches the stored policy is rejected with HTTP 409 Conflict; the signal is a failed apply or API error even though the principal's IAM permissions are valid, and re-reading shows only the first write landed.
+- **Production practice and trade-off:** funnel policy changes through one serialized pipeline or implement read-reread-retry on 409 while preserving the intended binding diff; serialization removes lost updates and flapping policies at the cost of slower parallel applies.
+
+**Case 2: serviceAccountTokenCreator impersonation lifts a limited identity to the target service account**
+
+- **Naive assumption / failure mode:** a developer whose own IAM roles are read-only cannot gain write access because their direct permissions are least-privileged.
+- **Mechanism and observable signal:** `roles/iam.serviceAccountTokenCreator` on a target service account lets the developer call `generateAccessToken` and receive a one-hour bearer token carrying all of the target service account's permissions; the observable signal is a Cloud Audit Logs `GenerateAccessToken` event for an unexpected principal followed by writes attributed to the service account.
+- **Production practice and trade-off:** restrict `serviceAccountTokenCreator` bindings with IAM Conditions and time-bounded elevation, and alert on token creation for production service accounts; this preserves keyless workflows while adding access-review and condition-maintenance effort.
+
+**Case 3: Over-broad Workload Identity attribute mappings let unrelated workflows impersonate the deployer**
+
+- **Naive assumption / failure mode:** enforcing `assertion.repository_owner == 'my-enterprise-org'` in the workload identity provider is enough to restrict federation to the deployment repository.
+- **Mechanism and observable signal:** the provider attribute condition admits every repository in the organization, and the `roles/iam.workloadIdentityUser` binding determines which principals may impersonate the service account; if that binding uses a pool-wide principal or an overly broad `attribute.repository` pattern, a workflow from another repository receives a Google STS token and can mint an access token, visible as an unexpected `google.subject` in STS exchange logs.
+- **Production practice and trade-off:** scope the principalSet to the exact repository and protected ref or environment claim and keep the provider condition as defense in depth; tighter bindings require updating policy when new repositories deploy, while a standing `attribute.repository/*` binding avoids that toil but widens the trust boundary.
+
+## Expert and Niche Boundary Cases
+
+- **Deny policies cannot block critical organization-management permissions — Trigger:** a security team authors a Deny policy targeting `resourcemanager.organizations.setIamPolicy` or another protected organization administration permission; **Observable signal:** Google Cloud refuses to let Deny policies block those permissions so administrators cannot be permanently locked out of policy remediation; **Blast radius:** organization-wide policy administration if the protected set were bypassed, otherwise only the intended deny scope; **Decision/containment rule:** protect the organization root with break-glass principals and PAM rather than relying on Deny rules against organization administration; Proof: non-executable — the hermetic engine does not model Google's protected permission list; see [§3 Deterministic Evaluation Logic: Allow vs Deny Policies](#3-deterministic-evaluation-logic-allow-vs-deny-policies).
+- **Principal Access Boundary prefix matching blocks sibling projects before Allow evaluation — Trigger:** a principal with a PAB permitting `projects/301` (or a `*` suffix) requests a resource under `projects/999`; **Observable signal:** the engine returns `DENY` with a `Principal Access Boundary` reason on the inside request allowed and on the outside request blocked even though a project-level Allow binding exists; **Blast radius:** every resource outside the permitted prefixes across the organization for that principal; **Decision/containment rule:** keep PAB prefixes minimal and test both inside and outside resources when changing them, accepting that adding a new project requires a boundary update; Proof: [`../examples/01-resource-hierarchy-and-iam.test.ts`](../examples/01-resource-hierarchy-and-iam.test.ts) › `"Principal Access Boundary (PAB): Blocks access to resources outside permitted perimeter"` — asserts the inside prefix is allowed and the outside resource is denied with the PAB reason.
+- **Default service accounts still exist under the automatic-grants-removal policy — Trigger:** the organization enforces `constraints/iam.automaticIamGrantsForDefaultServiceAccounts` and a workload still references the Compute Engine default service account email; **Observable signal:** the service account continues to be generated through API enablement but holds zero IAM roles, so calls fail with permission-denied rather than failing account resolution; **Blast radius:** every newly enabled service in the organization whose automation assumes the default account carries `roles/editor`; **Decision/containment rule:** create dedicated least-privilege service accounts in Terraform and grant only required roles; Proof: non-executable — the suite exercises IAM evaluation, not default service account provisioning; see [§4 Service Accounts Architecture & Credential Hardening](#4-service-accounts-architecture--credential-hardening).
+
+## Continuity
+
+- **Previous module:** [Module 01: Resource Hierarchy, Billing, and Org Policies](01-resource-hierarchy-billing-and-org-policies.md) defines the Organization, Folder, Project, and Resource tree, identifiers, Org Policy guardrails, and Labels versus Tags.
+- **Next module:** [Module 03: VPC Networking, Firewalls, and Hybrid Connectivity](03-vpc-networking-firewalls-and-hybrid-connectivity.md) adds global VPC topology, hierarchical firewall policies, Cloud NAT, and hybrid connectivity.
+- **Study path:** [STUDY-PATH.md § Ordered Route](../STUDY-PATH.md#ordered-route) — stop 2 of 10; depends on Module 01 hierarchy and prerequisite for Module 03 firewall targets and Module 08 audit/compliance controls.
+- **Cross-track ownership:** [cloud-foundations · Module 03 §2: Formal IAM Evaluation Algorithm](../../../architecture/cloud-foundations/modules/03-identity-and-authorization-models.md#2-formal-iam-evaluation-algorithm) owns the provider-neutral RBAC/ABAC evaluation laws; this track adds GCP Allow/Deny policies, etag concurrency, Principal Access Boundaries, and IAM Conditions.
+- **Cross-track ownership:** [security-identity · Module 07 §7: OAuth Token Exchange (RFC 8693) for Delegation](../../../architecture/security-identity/modules/07-oidc-and-federation.md#7-oauth-token-exchange-rfc-8693-for-delegation) owns token-exchange protocol mechanics; this track adds GCP Workload Identity Pools, provider attribute mappings, and `roles/iam.workloadIdentityUser` impersonation.
+
 ## 8. Interview Drill: Architectural Questions & Scenarios
 
 <details>
@@ -412,14 +477,14 @@ mise exec -- npm test
 </details>
 
 <details>
-<summary><b>Q5: An organization wants to allow junior operators to view Compute Engine instances, but only during business hours (Monday through Friday, 08:00 to 18:00 UTC), and only if the instance has the resource tag `environment: non-prod`. How is this implemented?</b></summary>
+<summary><b>Q5: An organization wants to allow read-only support operators to view Compute Engine instances, but only during business hours (Monday through Friday, 08:00 to 18:00 UTC), and only if the instance has the resource tag `environment: non-prod`. How is this implemented?</b></summary>
 
 **Answer**: Implement an **IAM Allow Policy Binding with an IAM Condition** written in Common Expression Language (CEL).
 
 **Binding Specification**:
 
 - Role: `roles/compute.viewer`
-- Members: `group:junior-operators@example.com`
+- Members: `group:support-operators@example.com`
 - Condition Expression:
   ```cel
   request.time.getDayOfWeek('UTC') >= 1 &&

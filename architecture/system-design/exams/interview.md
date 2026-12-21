@@ -1,9 +1,9 @@
 # System Design Interview Question Bank & Timed Mock Loops
 
-This preparation bank tests Senior, Staff, and Principal distributed system design competency across the seven competency domains defined in [`exams/README.md`](README.md), organised here into twelve bank domains. Every question is original and grounded in primary engineering literature, official protocol RFCs, and production postmortems.
+This preparation bank tests Staff and Principal distributed system design competency across the seven competency domains defined in [`exams/README.md`](README.md), organised here into twelve bank domains. Every question is original and grounded in primary engineering literature, official protocol RFCs, and production postmortems.
 
 - **Bank scope**: **158 questions** (`Q-SD-001`–`Q-SD-158`) covering quantitative capacity modeling, edge/API design, caching/partitioning, asynchrony/resilience, specialized indexing/financial correctness, SLO observability/DR, end-to-end canonical architectures, progressive scaling, distributed key-value stores, planetary-scale geospatial navigation, distributed message queue internals, high-contention hotel reservation and overbooking systems, planetary distributed email services, real-time gaming leaderboards, proximity / location-based services, real-time ephemeral location sharing (Nearby Friends), and high-throughput digital wallets, distributed ledgers, event sourcing, and Multi-Raft CQRS, reliable AI application & agent systems (Validator Sandwich, guarded semantic caching, calibrated HITL routing, bounded agents), secure-by-design system architecture (DDD domain primitives, identity taxonomy, 7-layer API defense, fail-closed CI/CD gates), proxy/SPOF/API-lifecycle/CAP-PACELC composition, engineering specification documents, write-around caching, backend architecture patterns (Modular Monolith, Microservices, Event-Driven, Serverless, Layered, Hexagonal, CQRS), and Canonical Designs IV (UPI switch, IRCTC multi-segment ticketing, Zoom WebRTC/SFU, GitHub Spokes/trigram search, LinkedIn bidirectional social graph, Zerodha Kite OMS/RMS, Amazon checkout, Zomato three-sided dispatch, Google Search scatter-gather, and Slack/Spotify/Airbnb deltas), and Canonical Designs V (quick commerce union availability, swipe-match atomicity, online-judge sandboxing, live-commentary regime switches, hand-built post search, lake point queries, Figma/Shopify/Slack/ZGateway production deltas).
-- **Difficulty calibration**: Level `1` tests foundational mechanics, Level `2` tests Senior-level trade-off reasoning, and Level `3` tests Staff/Principal failure modes, subtle race conditions, and quantitative traps.
+- **Difficulty calibration**: Level `1` tests foundational mechanics, Level `2` tests advanced trade-off reasoning, and Level `3` tests Staff/Principal failure modes, subtle race conditions, and quantitative traps.
 - **Timed practice**: Complete the [50-Question Written Architecture Drill](#timed-mock-exam-written-architecture-drill-50-questions--75-minutes) under a strict 75-minute timer, then run the [two 60-minute Staff/Principal design loops](#timed-mock-design-loops-2--60-minute-staffprincipal-simulations) against the explicit 0–4 grading rubrics.
 
 ---
@@ -26,7 +26,7 @@ An order-processing API averages 5,000 RPS with a 4× diurnal peak (20,000 RPS).
 - Why not A: 25 and 125 use the average 5,000 RPS instead of the 20,000 RPS diurnal peak.
 - Why not C: Opening 2,000 active PostgreSQL connections thrashes context switches, CPU cache lines, and `ProcArray` lock contention, degrading throughput further rather than preserving 25 ms execution.
 - Why not D: Both concurrency numbers are miscalculated (off by 4× and 2×), and extending timeouts keeps dead callers queued longer, worsening memory pressure and retry storms.
-- Ref: [modules/02-back-of-the-envelope-estimation.md](../modules/02-back-of-the-envelope-estimation.md), https://sre.google/sre-book/handling-overload/
+- Ref: [modules/02-back-of-the-envelope-estimation.md](../modules/02-back-of-the-envelope-estimation.md#45-littles-law-l--lambda-w-and-connection-pool-collapse), https://sre.google/sre-book/handling-overload/
 
 </details>
 
@@ -46,7 +46,7 @@ You are sizing an inference cluster for an 80-layer transformer using Grouped-Qu
 - Why not A: 40 GiB undercounts by 16× (forgetting either the 2 tensors, 2 bytes, or 8 KV heads).
 - Why not B: 160 GiB undercounts by 4× (missing the K+V factor of 2 and BF16 2-byte factor).
 - Why not D: Q and output projections are transient activations for the current step and are not persisted in the KV cache.
-- Ref: [modules/02-back-of-the-envelope-estimation.md](../modules/02-back-of-the-envelope-estimation.md), https://arxiv.org/abs/2309.06180
+- Ref: [modules/02-back-of-the-envelope-estimation.md](../modules/02-back-of-the-envelope-estimation.md#47-modern-2026-estimation-llm-kv-cache-vram-math-and-decode-bottlenecks), https://arxiv.org/abs/2309.06180
 
 </details>
 
@@ -66,7 +66,7 @@ A photo-sharing platform has 100M DAU, each uploading an average of 2 compressed
 - Why not B: $100\text{M} \times 2 \times 1.5\text{ MB}$ is 300 TB, not 30 TB (off by 10×).
 - Why not C: 3× replication multiplies storage by 3 (to 1.64 EB), it does not divide it by 3, and cross-AZ replication increases internal transfer costs.
 - Why not D: Browser caches only absorb repeat views by the same user; viral/feed reads across millions of different users still generate origin/CDN egress.
-- Ref: [modules/02-back-of-the-envelope-estimation.md](../modules/02-back-of-the-envelope-estimation.md), https://sre.google/sre-book/table-of-contents/
+- Ref: [modules/02-back-of-the-envelope-estimation.md](../modules/02-back-of-the-envelope-estimation.md#43-bandwidth-and-cloud-egress-cost-traps), https://sre.google/sre-book/table-of-contents/
 
 </details>
 
@@ -86,7 +86,7 @@ A read-heavy catalog service serves 50 TB of distinct product records where acce
 - Why not A: Redis does not automatically switch eviction policies at 50% memory; eviction policy is explicitly configured (e.g., `allkeys-lru` or `allkeys-lfu`).
 - Why not C: Key/value size limits are per-item protocol bounds, unrelated to total cluster memory utilization.
 - Why not D: Consistent hashing maps keys based on hash rings, independently of available RAM per shard.
-- Ref: [modules/02-back-of-the-envelope-estimation.md](../modules/02-back-of-the-envelope-estimation.md), [modules/05-caching-strategies-and-invalidation.md](../modules/05-caching-strategies-and-invalidation.md), https://github.com/ben-manes/caffeine/wiki/Efficiency
+- Ref: [modules/02-back-of-the-envelope-estimation.md](../modules/02-back-of-the-envelope-estimation.md#44-8020-zipf-cache-working-set-sizing), [modules/05-caching-strategies-and-invalidation.md](../modules/05-caching-strategies-and-invalidation.md#21-why-pure-lru-suffers-catastrophic-cache-pollution), https://github.com/ben-manes/caffeine/wiki/Efficiency
 
 </details>
 
@@ -105,13 +105,13 @@ During the first five minutes of a Principal-level system design interview for a
 
 - Why not A: Visual UI details have zero impact on backend distributed topology.
 - Why not D: Serialization casing is an API style convention, not a topological constraint.
-- Ref: [modules/01-framing-requirements-and-delivery.md](../modules/01-framing-requirements-and-delivery.md), https://sre.google/sre-book/table-of-contents/
+- Ref: [modules/01-framing-requirements-and-delivery.md](../modules/01-framing-requirements-and-delivery.md#12-non-functional-requirements-nfrs), https://sre.google/sre-book/table-of-contents/
 
 </details>
 
 ### Q-SD-006 · Requirements, Estimation & Capacity Modeling · difficulty 1 · ordering
 
-In a 45-minute Senior/Staff system design interview, which sequence of phases keeps design decisions anchored in verified constraints and avoids premature component choices?
+In a 45-minute system design interview, which sequence of phases keeps design decisions anchored in verified constraints and avoids premature component choices?
 
 - A) Deep-dive database sharding -> Draw CDN & microservices -> Estimate QPS -> Ask functional requirements.
 - B) Clarify functional scope, invariants, and NFRs -> Compute back-of-the-envelope QPS/storage/bandwidth bounds -> Design high-level API, data model, and core flow -> Deep-dive bottlenecks, contention, and failure modes -> Address observability, SLOs, and disaster recovery.
@@ -125,7 +125,7 @@ In a 45-minute Senior/Staff system design interview, which sequence of phases ke
 - Why not A: Selecting sharding and microservices before clarifying requirements and scale leads to over-engineered or misaligned designs.
 - Why not C: Locking in schemas and message brokers prior to understanding access patterns and requirements violates access-pattern-driven design.
 - Why not D: Starting with infrastructure runtime sizing before defining what the system does wastes time on irrelevant mechanics.
-- Ref: [modules/01-framing-requirements-and-delivery.md](../modules/01-framing-requirements-and-delivery.md), https://sre.google/sre-book/table-of-contents/
+- Ref: [modules/01-framing-requirements-and-delivery.md](../modules/01-framing-requirements-and-delivery.md#12-non-functional-requirements-nfrs), https://sre.google/sre-book/table-of-contents/
 
 </details>
 
@@ -145,7 +145,7 @@ An API gateway service handles 10,000 RPS. Each request spends 1 ms of CPU time 
 - Why not B: Asynchronous I/O multiplexing avoids thread-per-connection context-switch overhead rather than doubling CPU usage.
 - Why not C: `epoll`/`kqueue` multiplexes thousands of idle/waiting sockets onto a handful of event-loop threads without consuming a core per waiting socket.
 - Why not D: 10,000 × 1 ms = 10 seconds of CPU work every 1 second, which physically requires at least 10 cores, not 1 core.
-- Ref: [modules/02-back-of-the-envelope-estimation.md](../modules/02-back-of-the-envelope-estimation.md), https://sre.google/sre-book/handling-overload/
+- Ref: [modules/02-back-of-the-envelope-estimation.md](../modules/02-back-of-the-envelope-estimation.md#45-littles-law-l--lambda-w-and-connection-pool-collapse), https://sre.google/sre-book/handling-overload/
 
 </details>
 
@@ -165,7 +165,7 @@ A search aggregator fans out every incoming user request in parallel to 20 indep
 - Why not A: Parallel fan-out takes the maximum of $n$ draws, not the median or single-draw quantile.
 - Why not B: Shared network jitter actually correlates slowdowns upward rather than shrinking the maximum below 18.2%.
 - Why not D: $0.01^{20}$ is the probability that _all_ 20 shards are simultaneously slow, whereas the scatter-gather barrier stalls if _any one_ shard is slow.
-- Ref: [modules/02-back-of-the-envelope-estimation.md](../modules/02-back-of-the-envelope-estimation.md), [modules/08-rate-limiting-load-shedding-and-resilience.md](../modules/08-rate-limiting-load-shedding-and-resilience.md), https://research.google/pubs/the-tail-at-scale/
+- Ref: [modules/02-back-of-the-envelope-estimation.md](../modules/02-back-of-the-envelope-estimation.md#31-hardware-network-data-store-and-ai-latency-benchmarks-2026), [modules/08-rate-limiting-load-shedding-and-resilience.md](../modules/08-rate-limiting-load-shedding-and-resilience.md#44-fan-out-tail-latency-amplification), https://research.google/pubs/the-tail-at-scale/
 
 </details>
 
@@ -185,7 +185,7 @@ An IoT ingestion cluster receives 10 million tiny UDP telemetry packets per seco
 - Why not A: UDP does not use TLS 1.3 (DTLS is used if encrypted), and header sizes are fixed tens of bytes, not 10× inflation.
 - Why not C: Minimum Ethernet frame size is 64 bytes (not 1,500 bytes), and RFC 9110 governs HTTP semantics, not L2/L3 BGP routing.
 - Why not D: OS memory pages do not pad network frames on the wire.
-- Ref: [modules/02-back-of-the-envelope-estimation.md](../modules/02-back-of-the-envelope-estimation.md), [modules/03-networking-edge-and-cdn-composition.md](../modules/03-networking-edge-and-cdn-composition.md), https://sre.google/sre-book/table-of-contents/
+- Ref: [modules/02-back-of-the-envelope-estimation.md](../modules/02-back-of-the-envelope-estimation.md#32-single-node-and-link-throughput-ceilings-2026), [modules/03-networking-edge-and-cdn-composition.md](../modules/03-networking-edge-and-cdn-composition.md#12-geodns-vs-latency-based-routing-vs-anycast-bgp-edge-entry), https://sre.google/sre-book/table-of-contents/
 
 </details>
 
@@ -204,7 +204,7 @@ When negotiating non-functional requirements for a global multi-currency ticketi
 
 - Why not A: Serving slightly stale read-only seat availability previews while enforcing strict transactional locking at checkout is standard and fully achievable.
 - Why not D: Idempotency keys and double-entry accounting in PostgreSQL reinforce each other cleanly in the same ACID transaction.
-- Ref: [modules/01-framing-requirements-and-delivery.md](../modules/01-framing-requirements-and-delivery.md), [modules/10-contention-inventory-and-financial-correctness.md](../modules/10-contention-inventory-and-financial-correctness.md), https://sre.google/sre-book/table-of-contents/
+- Ref: [modules/01-framing-requirements-and-delivery.md](../modules/01-framing-requirements-and-delivery.md#72-pivot-2-legal-requires-strict-multi-region-data-residency-eu-pii-never-leaves-frankfurt), [modules/10-contention-inventory-and-financial-correctness.md](../modules/10-contention-inventory-and-financial-correctness.md#22-double-entry-accounting-ledger), https://sre.google/sre-book/table-of-contents/
 
 </details>
 
@@ -228,7 +228,7 @@ After a team places a reverse-proxy CDN in front of a web application, User B oc
 - Why not A: HTTP/2 multiplexing over TCP changes framing, not CDN shared-cache keying semantics.
 - Why not C: TLS session tickets authenticate/resume encrypted transport sessions and do not share HTTP application payloads across distinct clients.
 - Why not D: `ETag` conditional validation sends hashes, not response bodies from a client's private disk cache to other users.
-- Ref: [modules/03-networking-edge-and-cdn-composition.md](../modules/03-networking-edge-and-cdn-composition.md), https://www.rfc-editor.org/rfc/rfc9111
+- Ref: [modules/03-networking-edge-and-cdn-composition.md](../modules/03-networking-edge-and-cdn-composition.md#51-pull-vs-push-cdn-and-multi-tier-caching-with-origin-shield), https://www.rfc-editor.org/rfc/rfc9111
 
 </details>
 
@@ -248,7 +248,7 @@ A fleet of 16 independent L7 stateless proxy instances load-balances requests ac
 - Why not A: Consistent hashing pins keys to nodes regardless of instantaneous queue depth, which can overload a worker hit by slow queries.
 - Why not C: Sending requests to two workers simultaneously is hedged/speculative execution, not P2C load balancing.
 - Why not D: Round Robin uses $O(1)$ cursor state per proxy, not $O(N^2)$ memory.
-- Ref: [modules/03-networking-edge-and-cdn-composition.md](../modules/03-networking-edge-and-cdn-composition.md), https://brooker.co.za/blog/2012/01/17/two-random.html
+- Ref: [modules/03-networking-edge-and-cdn-composition.md](../modules/03-networking-edge-and-cdn-composition.md#33-http2-single-tcp-connection-head-of-line-and-load-balancing-stickiness-trap), https://brooker.co.za/blog/2012/01/17/two-random.html
 
 </details>
 
@@ -268,7 +268,7 @@ A feed endpoint uses SQL `SELECT id, created_at, title FROM posts ORDER BY creat
 - Why not B: SQL queries do not hold table locks across stateless HTTP requests, and PostgreSQL treats `READ UNCOMMITTED` identically to `READ COMMITTED`.
 - Why not C: Removing `id` breaks tie-breaking when multiple posts share the exact same `created_at` timestamp, causing dropped rows even with keyset predicates, and `OFFSET` still scans linearly.
 - Why not D: Keyset cursors encode only the last seen `(created_at, id)` pair (a few bytes, usually opaque base64), not the entire dataset.
-- Ref: [modules/04-api-design-data-modeling-and-id-generation.md](../modules/04-api-design-data-modeling-and-id-generation.md), https://use-the-index-luke.com/no-offset
+- Ref: [modules/04-api-design-data-modeling-and-id-generation.md](../modules/04-api-design-data-modeling-and-id-generation.md#21-negative-case-offset-pagination-offset-1000000-limit-20), https://use-the-index-luke.com/no-offset
 
 </details>
 
@@ -288,7 +288,7 @@ A high-write PostgreSQL cluster switches primary keys from 64-bit Snowflake IDs 
 - Why not A: `VARCHAR(36)` UUIDv4 inflates index size by >2× and retains random page splits, while disabling NTP causes clock drift that breaks TLS certificates, logs, and lease expirations.
 - Why not C: Random integers still fragment B-tree pages, and `VACUUM FULL` acquires an `ACCESS EXCLUSIVE` lock blocking all reads and writes.
 - Why not D: Second-granularity timestamps still regress if NTP steps backwards across a second boundary and shrink per-second sequence capacity dramatically.
-- Ref: [modules/04-api-design-data-modeling-and-id-generation.md](../modules/04-api-design-data-modeling-and-id-generation.md), https://www.rfc-editor.org/rfc/rfc9562
+- Ref: [modules/04-api-design-data-modeling-and-id-generation.md](../modules/04-api-design-data-modeling-and-id-generation.md#35-api-design-methodology-protocol-spec-nuances-and-full-lifecycle), https://www.rfc-editor.org/rfc/rfc9562
 
 </details>
 
@@ -307,7 +307,7 @@ Mobile users on congested 4G/5G networks with 2% packet loss experience stalled 
 
 - Why not B: QUIC packet numbers protect against replay within a single established connection state, not across independent stateless 0-RTT handshakes sent to multiple edge servers before anti-replay state syncs.
 - Why not D: QUIC integrates TLS 1.3 directly into the 1-RTT initial handshake; payloads are always encrypted.
-- Ref: [modules/03-networking-edge-and-cdn-composition.md](../modules/03-networking-edge-and-cdn-composition.md), https://www.rfc-editor.org/rfc/rfc9114
+- Ref: [modules/03-networking-edge-and-cdn-composition.md](../modules/03-networking-edge-and-cdn-composition.md#33-http2-single-tcp-connection-head-of-line-and-load-balancing-stickiness-trap), https://www.rfc-editor.org/rfc/rfc9114
 
 </details>
 
@@ -327,7 +327,7 @@ You are designing the edge streaming transport for an LLM chat API where clients
 - Why not A: SSE is a UTF-8 text framing format (`data: ...\n\n`), not a binary protobuf tensor protocol.
 - Why not C: RFC 6455 imposes no message count limit on WebSocket connections.
 - Why not D: SSE is client-to-server HTTP, not browser-to-browser WebRTC/UDP.
-- Ref: [modules/03-networking-edge-and-cdn-composition.md](../modules/03-networking-edge-and-cdn-composition.md), https://html.spec.whatwg.org/multipage/server-sent-events.html
+- Ref: [modules/03-networking-edge-and-cdn-composition.md](../modules/03-networking-edge-and-cdn-composition.md#33-http2-single-tcp-connection-head-of-line-and-load-balancing-stickiness-trap), https://html.spec.whatwg.org/multipage/server-sent-events.html
 
 </details>
 
@@ -347,7 +347,7 @@ A breaking news site publishes an article with a 60-second CDN TTL across 250 gl
 - Why not A: Disabling TLS verification breaks origin authentication and saves negligible CPU compared to eliminating 249 redundant origin renders.
 - Why not C: Origin Shield respects `Cache-Control` / `s-maxage` directives (or stale-while-revalidate), rather than ignoring freshness lifetimes forever.
 - Why not D: CDN Origin Shields operate as HTTP caching reverse proxies, not asynchronous Kafka producers.
-- Ref: [modules/03-networking-edge-and-cdn-composition.md](../modules/03-networking-edge-and-cdn-composition.md), https://developers.cloudflare.com/cache/how-to/origin-shield/
+- Ref: [modules/03-networking-edge-and-cdn-composition.md](../modules/03-networking-edge-and-cdn-composition.md#51-pull-vs-push-cdn-and-multi-tier-caching-with-origin-shield), https://developers.cloudflare.com/cache/how-to/origin-shield/
 
 </details>
 
@@ -367,7 +367,7 @@ A global edge network advertises the same Anycast IPv4/IPv6 prefix from 120 PoPs
 - Why not A: TCP sequence numbers, congestion windows, and TLS ephemeral session keys exist only in the terminating host's memory and cannot be inferred from an arbitrary mid-stream packet.
 - Why not C: BGP operates on IP prefixes, not per-TCP-4-tuple flows, and route convergence occurs within seconds during link flaps.
 - Why not D: HTTP/1.1 Keep-Alive still relies on an underlying stateful kernel TCP connection.
-- Ref: [modules/03-networking-edge-and-cdn-composition.md](../modules/03-networking-edge-and-cdn-composition.md), https://www.rfc-editor.org/rfc/rfc9110
+- Ref: [modules/03-networking-edge-and-cdn-composition.md](../modules/03-networking-edge-and-cdn-composition.md#12-geodns-vs-latency-based-routing-vs-anycast-bgp-edge-entry), https://www.rfc-editor.org/rfc/rfc9110
 
 </details>
 
@@ -386,7 +386,7 @@ When selecting primary storage engines from explicit access patterns, which **tw
 
 - Why not B: Scanning a KV store client-side to emulate relational joins destroys latency and lacks ACID multi-row isolation.
 - Why not D: Storing 50 MB video blobs inside OLTP PostgreSQL bloats WAL logs, buffer pools, replication bandwidth, and backups; object storage (S3/GCS) with metadata URLs in SQL is the right split.
-- Ref: [modules/04-api-design-data-modeling-and-id-generation.md](../modules/04-api-design-data-modeling-and-id-generation.md), https://www.postgresql.org/docs/current/explicit-locking.html
+- Ref: [modules/04-api-design-data-modeling-and-id-generation.md](../modules/04-api-design-data-modeling-and-id-generation.md#35-api-design-methodology-protocol-spec-nuances-and-full-lifecycle), https://www.postgresql.org/docs/current/explicit-locking.html
 
 </details>
 
@@ -406,7 +406,7 @@ A payment API accepts an `Idempotency-Key` header and stores `(idempotency_key, 
 - Why not B: Client-side cookies do not protect against network timeouts, mobile app retries, or multi-instance server concurrency.
 - Why not C: Rejecting legitimate retries of an identical completed request defeats the purpose of idempotency keys.
 - Why not D: Ignoring the client's key on currency/amount changes allows duplicate execution if the client actually retries, or fails to detect key reuse bugs.
-- Ref: [modules/04-api-design-data-modeling-and-id-generation.md](../modules/04-api-design-data-modeling-and-id-generation.md), [modules/10-contention-inventory-and-financial-correctness.md](../modules/10-contention-inventory-and-financial-correctness.md), https://stripe.com/blog/idempotency
+- Ref: [modules/04-api-design-data-modeling-and-id-generation.md](../modules/04-api-design-data-modeling-and-id-generation.md#3-idempotency-keys-and-safe-retries), [modules/10-contention-inventory-and-financial-correctness.md](../modules/10-contention-inventory-and-financial-correctness.md#21-idempotency-keys-and-payload-drift-rejection), https://stripe.com/blog/idempotency
 
 </details>
 
@@ -430,7 +430,7 @@ A team implements cache-aside where writers execute `UPDATE db ...; DEL cache_ke
 - Why not B: While async cache replication can lose recent deletes on failover, the classic single-node concurrency race requires no failover at all and is not solved by `SETNX` without TTL (which would keep `V1` forever!).
 - Why not C: Redis `SET`/`DEL` does not concatenate strings from concurrent writers.
 - Why not D: Evicting a key leaves a cache miss (safe, forces re-read), not a permanent stale value `V1`.
-- Ref: [modules/05-caching-strategies-and-invalidation.md](../modules/05-caching-strategies-and-invalidation.md), https://www.usenix.org/conference/nsdi13/technical-sessions/presentation/nishtala
+- Ref: [modules/05-caching-strategies-and-invalidation.md](../modules/05-caching-strategies-and-invalidation.md#32-cache-aside-stale-write-race-condition), https://www.usenix.org/conference/nsdi13/technical-sessions/presentation/nishtala
 
 </details>
 
@@ -450,7 +450,7 @@ An in-memory L1 cache experiences periodic batch analytics jobs that scan millio
 - Why not A: ZooKeeper is not an L1 cache eviction algorithm.
 - Why not C: FIFO queues do not track access frequency or protect hot items against scans.
 - Why not D: Storing an exact 64-bit counter for every key ever seen causes unbounded memory growth; TinyLFU bounds metadata via a fixed-width Count-Min Sketch.
-- Ref: [modules/05-caching-strategies-and-invalidation.md](../modules/05-caching-strategies-and-invalidation.md), https://github.com/ben-manes/caffeine/wiki/Efficiency
+- Ref: [modules/05-caching-strategies-and-invalidation.md](../modules/05-caching-strategies-and-invalidation.md#22-why-pure-lfu-suffers-frequency-aging-stale-ghosts), https://github.com/ben-manes/caffeine/wiki/Efficiency
 
 </details>
 
@@ -470,7 +470,7 @@ A single expensive homepage aggregation query (taking 400 ms on PostgreSQL) is c
 - Why not A: More Redis RAM or UDP transport does not prevent thousands of concurrent callers from hitting the DB when a hot key expires.
 - Why not C: `TTL = 0` disables caching and hits the database on every request.
 - Why not D: A single key hashes to a single primary shard in Redis Cluster regardless of total shard count.
-- Ref: [modules/05-caching-strategies-and-invalidation.md](../modules/05-caching-strategies-and-invalidation.md), https://cseweb.ucsd.edu/~avattani/papers/cache_stampede.pdf
+- Ref: [modules/05-caching-strategies-and-invalidation.md](../modules/05-caching-strategies-and-invalidation.md#31-cache-stampede--thundering-herd), https://cseweb.ucsd.edu/~avattani/papers/cache_stampede.pdf
 
 </details>
 
@@ -490,7 +490,7 @@ A production Redis 8 instance serving 80,000 RPS suddenly freezes all client rea
 - Why not A: `MGET`/`MSET` of huge batch sizes would actually increase single-command latency compared to single-key `GET`/`SET`.
 - Why not C: `FLUSHALL` (without `ASYNC`) wipes the entire database synchronously and causes an even worse outage!
 - Why not D: Executing `KEYS *` inside `MULTI`/`EXEC` still blocks the single-threaded command loop for the entire scan.
-- Ref: [modules/05-caching-strategies-and-invalidation.md](../modules/05-caching-strategies-and-invalidation.md), https://redis.io/docs/latest/commands/unlink/
+- Ref: [modules/05-caching-strategies-and-invalidation.md](../modules/05-caching-strategies-and-invalidation.md#321-production-architecture-around-leases-and-invalidation-facebook-memcache-nsdi-2013), https://redis.io/docs/latest/commands/unlink/
 
 </details>
 
@@ -510,7 +510,7 @@ A viral celebrity live-stream triggers 600,000 RPS of `GET stream:99123:metadata
 - Why not B: Hash slot assignment (`CRC16(key) mod 16384` in Redis Cluster) depends on the hash of the key, not whether characters are digits or letters.
 - Why not C: Virtual nodes balance _many_ distinct keys evenly across nodes, but any _one_ key still hashes to a single vnode and single primary shard.
 - Why not D: `appendfsync always` hurts write latency and does nothing to distribute hot-key read CPU.
-- Ref: [modules/06-scaling-reads-writes-and-partitioning.md](../modules/06-scaling-reads-writes-and-partitioning.md), [modules/05-caching-strategies-and-invalidation.md](../modules/05-caching-strategies-and-invalidation.md), https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/
+- Ref: [modules/06-scaling-reads-writes-and-partitioning.md](../modules/06-scaling-reads-writes-and-partitioning.md#22-consistent-hashing-moves-only-kn-keys), [modules/05-caching-strategies-and-invalidation.md](../modules/05-caching-strategies-and-invalidation.md#33-hot-key--celebrity-key-saturation), https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/
 
 </details>
 
@@ -530,7 +530,7 @@ A distributed cache cluster scales from $N = 10$ nodes to $N = 11$ nodes. Compar
 - Why not B: Without virtual nodes, a small cluster ($N=10$) suffers severe random arc-length skew (often 3×–5× imbalance), and vnodes do not increase total key movement beyond $1/(N+1)$.
 - Why not C: Modulo hashing remaps keys across all buckets simultaneously, not just one node.
 - Why not D: Virtual nodes balance ring arc lengths and heterogeneous capacity, unrelated to TLS.
-- Ref: [modules/06-scaling-reads-writes-and-partitioning.md](../modules/06-scaling-reads-writes-and-partitioning.md), https://en.wikipedia.org/wiki/Consistent_hashing
+- Ref: [modules/06-scaling-reads-writes-and-partitioning.md](../modules/06-scaling-reads-writes-and-partitioning.md#22-consistent-hashing-moves-only-kn-keys), https://dl.acm.org/doi/10.1145/258533.258660
 
 </details>
 
@@ -550,7 +550,7 @@ A social app routes writes to a PostgreSQL primary and reads to five asynchronou
 - Why not B: `FOR SHARE` cannot execute writes or acquire cross-node consensus on async read replicas, nor can async replicas become zero-latency synchronous mirrors for free.
 - Why not C: DNS TTL affects client IP resolution, not cross-device sessions or backend connection-pool replica selection, and a sticky replica can still lag behind the primary.
 - Why not D: A 60s stale Redis cache that isn't synchronously invalidated on write _causes_ stale reads rather than preventing them.
-- Ref: [modules/06-scaling-reads-writes-and-partitioning.md](../modules/06-scaling-reads-writes-and-partitioning.md), https://www.postgresql.org/docs/current/functions-admin.html
+- Ref: [modules/06-scaling-reads-writes-and-partitioning.md](../modules/06-scaling-reads-writes-and-partitioning.md#12-read-your-writes-under-replication-lag), https://www.postgresql.org/docs/current/functions-admin.html
 
 </details>
 
@@ -570,7 +570,7 @@ Which sequence accurately describes the **Memcache Lease** read-miss and concurr
 - Why not A: `set` cannot precede the DB read, and leases are issued on `get` misses, not after DB updates.
 - Why not C: Deleting _before_ updating DB widens the stale-read window, and Memcache does not block TCP sockets waiting on external DB transactions.
 - Why not D: ZooKeeper locks + flushing all keys would serialize reads globally and destroy hit rates.
-- Ref: [modules/05-caching-strategies-and-invalidation.md](../modules/05-caching-strategies-and-invalidation.md), https://www.usenix.org/conference/nsdi13/technical-sessions/presentation/nishtala
+- Ref: [modules/05-caching-strategies-and-invalidation.md](../modules/05-caching-strategies-and-invalidation.md#321-production-architecture-around-leases-and-invalidation-facebook-memcache-nsdi-2013), https://www.usenix.org/conference/nsdi13/technical-sessions/presentation/nishtala
 
 </details>
 
@@ -589,7 +589,7 @@ When evaluating **write-through** versus **write-behind (write-back)** caching f
 
 - Why not B: Unflushed dirty entries held solely in volatile cache RAM are lost on abrupt crash/power loss unless replicated synchronously or backed by a durable WAL.
 - Why not D: Write-through only populates keys that are written; read-heavy legacy items that haven't been updated recently still start cold.
-- Ref: [modules/05-caching-strategies-and-invalidation.md](../modules/05-caching-strategies-and-invalidation.md), https://aws.amazon.com/builders-library/challenges-with-distributed-systems/
+- Ref: [modules/05-caching-strategies-and-invalidation.md](../modules/05-caching-strategies-and-invalidation.md#14-write-behind-write-back), https://aws.amazon.com/builders-library/challenges-with-distributed-systems/
 
 </details>
 
@@ -609,7 +609,7 @@ A viral video receives 200,000 "like" increments per second. Storing `like_count
 - Why not A: `SERIALIZABLE` detects write-skew conflicts and aborts concurrent conflicting transactions, making contention _worse_ (high serialization failure retry rates).
 - Why not C: Column integer width does not change `UPDATE` row-lock exclusivity.
 - Why not D: HyperLogLog estimates _distinct_ cardinality (unique viewers), not total non-unique increments (`+1` likes), and cannot decrement.
-- Ref: [modules/06-scaling-reads-writes-and-partitioning.md](../modules/06-scaling-reads-writes-and-partitioning.md), https://www.postgresql.org/docs/current/explicit-locking.html
+- Ref: [modules/06-scaling-reads-writes-and-partitioning.md](../modules/06-scaling-reads-writes-and-partitioning.md#35-high-throughput-counters-at-scale), https://www.postgresql.org/docs/current/explicit-locking.html
 
 </details>
 
@@ -628,7 +628,7 @@ An engineering team adopts CQRS with PostgreSQL as the write model and Elasticse
 
 - Why not C: Separating write and async read stores explicitly gives _up_ cross-store ACID transactions in favor of eventual consistency.
 - Why not D: Denormalized read projections discard relational integrity and are derived artifacts; the write database remains the system of record requiring durable backups.
-- Ref: [modules/06-scaling-reads-writes-and-partitioning.md](../modules/06-scaling-reads-writes-and-partitioning.md), [modules/07-asynchrony-queues-streams-and-workflows.md](../modules/07-asynchrony-queues-streams-and-workflows.md), https://debezium.io/documentation/reference/stable/transformations/outbox-event-router.html
+- Ref: [modules/06-scaling-reads-writes-and-partitioning.md](../modules/06-scaling-reads-writes-and-partitioning.md#12-read-your-writes-under-replication-lag), [modules/07-asynchrony-queues-streams-and-workflows.md](../modules/07-asynchrony-queues-streams-and-workflows.md#6-reliable-event-publishing-the-dual-write-race-and-the-transactional-outbox), https://debezium.io/documentation/reference/stable/transformations/outbox-event-router.html
 
 </details>
 
@@ -652,7 +652,7 @@ An API gateway enforces a quota of 100 requests/minute using a **Fixed Window Co
 - Why not B: Sliding Window Log stores every timestamp in a `ZSET` ($O(R)$ memory per user, expensive at high limits), not $O(1)$ memory.
 - Why not C: Storing an array of timestamps in a `ZSET` describes Sliding Window Log, not GCRA.
 - Why not D: Sliding Window Counter weights the prior window proportional to remaining overlap (`prev_count * (1 - elapsed_fraction) + curr_count`) without artificial blackout intervals.
-- Ref: [modules/08-rate-limiting-load-shedding-and-resilience.md](../modules/08-rate-limiting-load-shedding-and-resilience.md), https://en.wikipedia.org/wiki/Generic_cell_rate_algorithm
+- Ref: [modules/08-rate-limiting-load-shedding-and-resilience.md](../modules/08-rate-limiting-load-shedding-and-resilience.md#23-fixed-window-counter-and-the-2-boundary-burst-flaw), https://www.broadband-forum.org/technical/download/af-tm-0056.000.pdf
 
 </details>
 
@@ -672,7 +672,7 @@ A distributed rate limiter runs across 20 API gateway pods sharing a Redis clust
 - Why not B: `READONLY` applies to cluster replicas, not atomicity across sequential client round trips.
 - Why not C: `DECR` is still an independent command; it does not merge separate `GET` and `EXPIRE` round trips into an atomic transaction.
 - Why not D: Independent per-node counters without synchronization let a client hitting 20 pods achieve up to $20\times$ the intended global rate limit.
-- Ref: [modules/08-rate-limiting-load-shedding-and-resilience.md](../modules/08-rate-limiting-load-shedding-and-resilience.md), https://redis.io/docs/latest/commands/evalsha/
+- Ref: [modules/08-rate-limiting-load-shedding-and-resilience.md](../modules/08-rate-limiting-load-shedding-and-resilience.md#321-atomic-lua-defense-against-increxpire-and-sliding-window-log-races), https://redis.io/docs/latest/commands/evalsha/
 
 </details>
 
@@ -692,7 +692,7 @@ After a brief 2-second downstream slowdown, an API cluster enters a **metastable
 - Why not A: Removing timeouts and retries leaves hung threads holding resources indefinitely and drops resilience against transient single-host blips.
 - Why not C: Application thread-pool and task queues remain FIFO regardless of whether the wire protocol is HTTP/1.1 or gRPC.
 - Why not D: Multiplying retries from 3 to 20 multiplies arrival rate $\lambda$ by up to 20× during recovery, guaranteeing the metastable overload persists forever.
-- Ref: [modules/08-rate-limiting-load-shedding-and-resilience.md](../modules/08-rate-limiting-load-shedding-and-resilience.md), https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
+- Ref: [modules/08-rate-limiting-load-shedding-and-resilience.md](../modules/08-rate-limiting-load-shedding-and-resilience.md#12-protocol-standards-http-429-retry-after-and-x-ratelimit-vs-ietf-ratelimit-headers), https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
 
 </details>
 
@@ -712,7 +712,7 @@ An order service writes to PostgreSQL and then calls `kafka.send(orderCreatedEve
 - Why not B: `acks=0` silently drops broker-rejected messages and does not prevent ghost events if the DB transaction later rolls back.
 - Why not C: Publishing to Kafka before committing the DB creates irreversible ghost events whenever the DB transaction hits a constraint violation, deadlock, or crash.
 - Why not D: Performing synchronous network I/O inside a DB trigger holds transaction locks open across external network partitions and does not solve rollback/partial-ack semantics.
-- Ref: [modules/07-asynchrony-queues-streams-and-workflows.md](../modules/07-asynchrony-queues-streams-and-workflows.md), https://debezium.io/documentation/reference/stable/transformations/outbox-event-router.html
+- Ref: [modules/07-asynchrony-queues-streams-and-workflows.md](../modules/07-asynchrony-queues-streams-and-workflows.md#6-reliable-event-publishing-the-dual-write-race-and-the-transactional-outbox), https://debezium.io/documentation/reference/stable/transformations/outbox-event-router.html
 
 </details>
 
@@ -732,7 +732,7 @@ In a social network feed system, a celebrity with 60 million followers publishes
 - Why not A: `KEYS *` freezes Redis and pushes 60M writes anyway.
 - Why not C: Pure fan-out on read for someone following 1,000 regular accounts requires 1,000-way scatter-gather merges on every page load, wasting read IOPS and blowing tail latency.
 - Why not D: Artificial product posting throttling degrades core UX instead of fixing the underlying fan-out asymmetry.
-- Ref: [modules/07-asynchrony-queues-streams-and-workflows.md](../modules/07-asynchrony-queues-streams-and-workflows.md), [modules/12-canonical-designs-read-heavy-and-content.md](../modules/12-canonical-designs-read-heavy-and-content.md), https://sre.google/sre-book/table-of-contents/
+- Ref: [modules/07-asynchrony-queues-streams-and-workflows.md](../modules/07-asynchrony-queues-streams-and-workflows.md#41-fan-out-on-write-push), [modules/12-canonical-designs-read-heavy-and-content.md](../modules/12-canonical-designs-read-heavy-and-content.md#18-end-to-end-system-architecture-write-path-read-path-and-analytics-pipeline), https://sre.google/sre-book/table-of-contents/
 
 </details>
 
@@ -752,7 +752,7 @@ To reduce p99 tail latency on a stateless read-only storage lookup, an engineer 
 - Why not B: HTTP/2 has no restriction against issuing requests to distinct backend replicas.
 - Why not C: Read-only idempotent hedging uses no distributed locks (and hedging non-idempotent mutations is unsafe without idempotency guards).
 - Why not D: Waiting for an explicit `500` error is a standard _retry_, whereas hedging specifically targets _slow stragglers_ that haven't failed yet.
-- Ref: [modules/08-rate-limiting-load-shedding-and-resilience.md](../modules/08-rate-limiting-load-shedding-and-resilience.md), https://research.google/pubs/the-tail-at-scale/
+- Ref: [modules/08-rate-limiting-load-shedding-and-resilience.md](../modules/08-rate-limiting-load-shedding-and-resilience.md#4-load-shedding-queueing-theory-and-tail-latency-proofs), https://research.google/pubs/the-tail-at-scale/
 
 </details>
 
@@ -772,7 +772,7 @@ A payments team consumes webhook delivery jobs from an Apache Kafka topic partit
 - Why not B: Reducing from 64 partitions to 1 merges all merchants onto one offset cursor, maximizing head-of-line blocking.
 - Why not C: Longer auto-commit intervals only risk reprocessing larger batches on crash without solving blocked worker threads; worse, async auto-commit on unhandled errors risks _skipping_ uncommitted messages on crash/rebalance.
 - Why not D: Producer `acks` governs broker replication durability on write, not consumer offset semantics.
-- Ref: [modules/07-asynchrony-queues-streams-and-workflows.md](../modules/07-asynchrony-queues-streams-and-workflows.md), https://aws.amazon.com/builders-library/avoiding-fallback-in-distributed-systems/
+- Ref: [modules/07-asynchrony-queues-streams-and-workflows.md](../modules/07-asynchrony-queues-streams-and-workflows.md#32-multi-subscriber-fan-out-and-strict-per-partition-ordering), https://aws.amazon.com/builders-library/avoiding-fallback-in-distributed-systems/
 
 </details>
 
@@ -791,7 +791,7 @@ A distributed cron/job scheduler supports 50 million scheduled user jobs. At `00
 
 - Why not C: Uncoordinated polling of the exact same `ORDER BY next_run_at LIMIT 1000` causes massive duplicate claims and database lock contention across workers.
 - Why not D: Serializing 50M jobs into one Redis key creates gigabyte-scale payloads that freeze Redis's single thread on every read/write.
-- Ref: [modules/07-asynchrony-queues-streams-and-workflows.md](../modules/07-asynchrony-queues-streams-and-workflows.md), [modules/13-canonical-designs-realtime-geo-and-streams.md](../modules/13-canonical-designs-realtime-geo-and-streams.md), https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
+- Ref: [modules/07-asynchrony-queues-streams-and-workflows.md](../modules/07-asynchrony-queues-streams-and-workflows.md#83-jittering-top-of-the-hour-schedules), [modules/13-canonical-designs-realtime-geo-and-streams.md](../modules/13-canonical-designs-realtime-geo-and-streams.md#63-scheduler-api--job-state-machine), https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
 
 </details>
 
@@ -811,7 +811,7 @@ A downstream recommendation engine crashes from overload, tripping upstream **Ci
 - Why not B: Permanently staying `OPEN` without probing prevents automatic recovery.
 - Why not C: DNS resolvers lack per-RPC error-rate and latency telemetry needed for circuit-breaker state transitions.
 - Why not D: Per-pod bounded `HALF-OPEN` probes (with jittered cooldown timers) avoid global distributed locking on the hot path.
-- Ref: [modules/08-rate-limiting-load-shedding-and-resilience.md](../modules/08-rate-limiting-load-shedding-and-resilience.md), https://martinfowler.com/bliki/CircuitBreaker.html
+- Ref: [modules/08-rate-limiting-load-shedding-and-resilience.md](../modules/08-rate-limiting-load-shedding-and-resilience.md#53-circuit-breaker-state-machine-and-probe-invariant), https://martinfowler.com/bliki/CircuitBreaker.html
 
 </details>
 
@@ -831,7 +831,7 @@ A multi-step travel booking orchestrates Flight Reservation, Hotel Hold, and Car
 - Why not A: Charging before verifying scarce inventory creates unnecessary refunds/chargeback fees, and re-charging on failure doubles the customer's charge.
 - Why not C: External third-party REST APIs do not participate in distributed XA 2PC, and holding locks across 30s external HTTP calls destroys throughput.
 - Why not D: Leaving a customer charged for a hotel with no flight—or vice versa—violates core business invariants.
-- Ref: [modules/07-asynchrony-queues-streams-and-workflows.md](../modules/07-asynchrony-queues-streams-and-workflows.md), https://docs.temporal.io/workflows
+- Ref: [modules/07-asynchrony-queues-streams-and-workflows.md](../modules/07-asynchrony-queues-streams-and-workflows.md#72-event-sourced-replay-and-deterministic-workflow-code), https://docs.temporal.io/workflows
 
 </details>
 
@@ -850,7 +850,7 @@ An asynchronous image-processing pipeline slows down because downstream GPU work
 
 - Why not C: Unbounded consumer prefetch starves sibling workers and causes worker OOM crashes when queues spike.
 - Why not D: Unbounded queues convert temporary throughput deficits into catastrophic multi-hour latency spikes and OOM failures.
-- Ref: [modules/08-rate-limiting-load-shedding-and-resilience.md](../modules/08-rate-limiting-load-shedding-and-resilience.md), [modules/07-asynchrony-queues-streams-and-workflows.md](../modules/07-asynchrony-queues-streams-and-workflows.md), https://sre.google/sre-book/handling-overload/
+- Ref: [modules/08-rate-limiting-load-shedding-and-resilience.md](../modules/08-rate-limiting-load-shedding-and-resilience.md#1-rate-limiting-as-an-admission-control-contract), [modules/07-asynchrony-queues-streams-and-workflows.md](../modules/07-asynchrony-queues-streams-and-workflows.md#5-backpressure-bounded-queues-and-poison-messages), https://sre.google/sre-book/handling-overload/
 
 </details>
 
@@ -874,7 +874,7 @@ A ride-hailing proximity query indexes drivers using 6-character **Geohash** str
 - Why not A: IEEE-754 floating-point numbers do not underflow at `0.0`.
 - Why not C: Longer Geohash prefixes produce _smaller_ cells (more boundaries!) and still share zero common prefix across `0°`.
 - Why not D: Unindexed JSON columns force full-table scans, collapsing throughput long before 100k QPS.
-- Ref: [modules/09-search-geospatial-and-specialized-components.md](../modules/09-search-geospatial-and-specialized-components.md), https://h3geo.org/docs/
+- Ref: [modules/09-search-geospatial-and-specialized-components.md](../modules/09-search-geospatial-and-specialized-components.md#3-geospatial-indexing-and-the-geohash-boundary-trap), https://h3geo.org/docs/
 
 </details>
 
@@ -894,7 +894,7 @@ During a stadium concert flash sale (50,000 seats, 5 million concurrent fans), i
 - Why not A: Without `FOR UPDATE` or a conditional `WHERE status = 'AVAILABLE'` predicate, two concurrent readers both see `'AVAILABLE'` and overwrite each other (classic lost update / oversell).
 - Why not C: `ACCESS EXCLUSIVE` serializes the entire table across all users for 10 minutes, yielding < 1 checkout every 10 minutes.
 - Why not D: Overselling unique assigned stadium seats violates the hard zero-oversell business invariant.
-- Ref: [modules/10-contention-inventory-and-financial-correctness.md](../modules/10-contention-inventory-and-financial-correctness.md), https://www.postgresql.org/docs/current/explicit-locking.html
+- Ref: [modules/10-contention-inventory-and-financial-correctness.md](../modules/10-contention-inventory-and-financial-correctness.md#11-pessimistic-locking-select--for-update-and-skip-locked), https://www.postgresql.org/docs/current/explicit-locking.html
 
 </details>
 
@@ -914,7 +914,7 @@ Worker A acquires a Redis distributed lease lock (10s TTL) to exclusively mutate
 - Why not B: Arbitrary OS scheduling stalls, hypervisor migrations, or network queuing can still exceed 15 seconds.
 - Why not C: Redlock does not prevent a client that legitimately acquired a quorum lock from pausing in GC past TTL and transmitting a stale storage write afterward.
 - Why not D: TCP keepalives operate on idle sockets and do not abort already-buffered writes or provide application-level fencing.
-- Ref: [modules/10-contention-inventory-and-financial-correctness.md](../modules/10-contention-inventory-and-financial-correctness.md), https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html
+- Ref: [modules/10-contention-inventory-and-financial-correctness.md](../modules/10-contention-inventory-and-financial-correctness.md#15-distributed-locks-and-the-fencing-token-proof), https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html
 
 </details>
 
@@ -934,7 +934,7 @@ During checkout, your payment service sends a charge request to an external Paym
 - Why not A: Issuing a brand-new idempotency key on retry will charge the customer's card twice if the timed-out request actually succeeded at the PSP.
 - Why not B: Marking an unconfirmed timeout as `PAID` grants free goods/tickets whenever the network dropped _before_ the PSP received the request.
 - Why not D: Failover to a second PSP on an ambiguous timeout creates unlinked cross-PSP double charges that automated single-PSP idempotency cannot deduplicate.
-- Ref: [modules/10-contention-inventory-and-financial-correctness.md](../modules/10-contention-inventory-and-financial-correctness.md), https://docs.stripe.com/api/idempotent_requests
+- Ref: [modules/10-contention-inventory-and-financial-correctness.md](../modules/10-contention-inventory-and-financial-correctness.md#23-psp-timeouts-are-unknown-outcomes-not-failures), https://docs.stripe.com/api/idempotent_requests
 
 </details>
 
@@ -953,7 +953,7 @@ When engineering an internal digital wallet and settlement ledger capable of 25,
 
 - Why not B: In-place float updates lose audit trails and accumulate binary floating-point rounding errors across currency operations.
 - Why not D: Asynchronous nightly sync from volatile Redis risks losing committed financial transfers on node crashes and still suffers `INCRBYFLOAT` precision drift.
-- Ref: [modules/10-contention-inventory-and-financial-correctness.md](../modules/10-contention-inventory-and-financial-correctness.md), [modules/14-canonical-designs-transactional-and-staff.md](../modules/14-canonical-designs-transactional-and-staff.md), https://www.postgresql.org/docs/current/explicit-locking.html
+- Ref: [modules/10-contention-inventory-and-financial-correctness.md](../modules/10-contention-inventory-and-financial-correctness.md#22-double-entry-accounting-ledger), [modules/14-canonical-designs-transactional-and-staff.md](../modules/14-canonical-designs-transactional-and-staff.md#subsystem-1-double-entry-ledger-zero-sum-invariant--accounting-topology), https://www.postgresql.org/docs/current/explicit-locking.html
 
 </details>
 
@@ -973,7 +973,7 @@ A video platform must ingest 20 GB raw 4K files from mobile and web creators ove
 - Why not A: Buffering 20 GB uploads in API pods causes OOM crashes, saturates ingress NICs, and forces full restarts on any network drop.
 - Why not C: Base64 adds 33% bandwidth overhead and cannot stream 20 GB stably over a single stateful WebSocket without chunk-level resume.
 - Why not D: Embedding static root IAM credentials inside client binaries leaks full bucket ownership to any attacker who decompiles the app.
-- Ref: [modules/09-search-geospatial-and-specialized-components.md](../modules/09-search-geospatial-and-specialized-components.md), https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html
+- Ref: [modules/09-search-geospatial-and-specialized-components.md](../modules/09-search-geospatial-and-specialized-components.md#6-large-blob-storage-and-direct-to-object-multipart-uploads), https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html
 
 </details>
 
@@ -993,7 +993,7 @@ A search autocomplete (typeahead) service must return the Top-10 ranked query co
 - Why not B: Leading-wildcard or unindexed SQL prefix scans at 120k QPS saturate DB CPU and exceed 30 ms p99 immediately.
 - Why not C: Downloading tens of megabytes of global search vocabulary into every browser violates mobile bandwidth and latency bounds.
 - Why not D: Mutating a shared Trie synchronously on every search thread causes lock contention and blocks user reads.
-- Ref: [modules/09-search-geospatial-and-specialized-components.md](../modules/09-search-geospatial-and-specialized-components.md), [modules/12-canonical-designs-read-heavy-and-content.md](../modules/12-canonical-designs-read-heavy-and-content.md), https://sre.google/sre-book/table-of-contents/
+- Ref: [modules/09-search-geospatial-and-specialized-components.md](../modules/09-search-geospatial-and-specialized-components.md#21-prefix-trie-with-pre-computed-top-k-per-node), [modules/12-canonical-designs-read-heavy-and-content.md](../modules/12-canonical-designs-read-heavy-and-content.md#68-end-to-end-search-autocomplete-architecture-dual-path-processing-shard-routing-and-trie-snapshots), https://sre.google/sre-book/table-of-contents/
 
 </details>
 
@@ -1013,7 +1013,7 @@ A mobile game needs a real-time global leaderboard for 80 million active players
 - Why not B: Sorting an 80M-element array on every request takes seconds and gigabytes of network transfer.
 - Why not C: Unindexed full-table `ORDER BY` at 150k updates/sec saturates PostgreSQL immediately (and even indexed `COUNT(*)` for rank is $O(N)$ over higher rows).
 - Why not D: Bloom filters test set membership only and cannot store numeric scores or compute ordered ranks.
-- Ref: [modules/09-search-geospatial-and-specialized-components.md](../modules/09-search-geospatial-and-specialized-components.md), https://redis.io/docs/latest/data-types/sorted-sets/
+- Ref: [modules/09-search-geospatial-and-specialized-components.md](../modules/09-search-geospatial-and-specialized-components.md#51-redis-sorted-sets-zset-and-composite-tie-breaking), https://redis.io/docs/latest/data-types/sorted-sets/
 
 </details>
 
@@ -1033,7 +1033,7 @@ An ad-tech streaming aggregator must track the **Top-100 heavy-hitter ad IDs** a
 - Why not A: CMS never underestimates non-negative increments (unless counters overflow); its error is strictly upward overestimation.
 - Why not C: 200M distinct IDs + tree pointers require many gigabytes of RAM, violating the 64 MB budget.
 - Why not D: HyperLogLog estimates _distinct_ cardinality (not per-key frequencies), and Bloom filters store 1-bit membership only.
-- Ref: [modules/09-search-geospatial-and-specialized-components.md](../modules/09-search-geospatial-and-specialized-components.md), [modules/13-canonical-designs-realtime-geo-and-streams.md](../modules/13-canonical-designs-realtime-geo-and-streams.md), https://en.wikipedia.org/wiki/Count%E2%80%93min_sketch
+- Ref: [modules/09-search-geospatial-and-specialized-components.md](../modules/09-search-geospatial-and-specialized-components.md#41-count-min-sketch--bounded-min-heap), [modules/13-canonical-designs-realtime-geo-and-streams.md](../modules/13-canonical-designs-realtime-geo-and-streams.md#4-ad-click-aggregator--real-time-top-k), https://doi.org/10.1016/j.jalgor.2003.12.001
 
 </details>
 
@@ -1053,7 +1053,7 @@ In a payment platform backed by double-entry accounting and an asynchronous PSP 
 - Why not A: Crashing after PSP HTTP 200 but before inserting the local order steals the user's money with no recorded order.
 - Why not C: Deleting ledger rows destroys accounting auditability, and omitting idempotency keys causes double charges on network retries.
 - Why not D: Emitting `OrderConfirmed` before verifying payment funds ships unpaid goods when cards decline.
-- Ref: [modules/10-contention-inventory-and-financial-correctness.md](../modules/10-contention-inventory-and-financial-correctness.md), https://stripe.com/blog/idempotency
+- Ref: [modules/10-contention-inventory-and-financial-correctness.md](../modules/10-contention-inventory-and-financial-correctness.md#22-double-entry-accounting-ledger), https://stripe.com/blog/idempotency
 
 </details>
 
@@ -1077,7 +1077,7 @@ Your checkout service commits to a **99.9% monthly (30-day) availability SLO** (
 - Why not B: For a 99.9% SLO ($0.1\%$ error budget), a $14.4\times$ burn rate corresponds to a $1.44\%$ error rate (not $14.4\%$), and catches the issue at 2% budget burn rather than waiting for 100% exhaustion.
 - Why not C: The `5m` short window evaluates the most recent 5 minutes to ensure the outage is _still active right now_ (resetting quickly), not to delay detection by 6 hours.
 - Why not D: A 100.0% SLO has zero error budget ($0$ allowed errors), making burn-rate ratios mathematically undefined ($\div 0$).
-- Ref: [modules/11-reliability-slos-observability-and-dr.md](../modules/11-reliability-slos-observability-and-dr.md), https://sre.google/workbook/alerting-on-slos/
+- Ref: [modules/11-reliability-slos-observability-and-dr.md](../modules/11-reliability-slos-observability-and-dr.md#2-multi-window-multi-burn-rate-alerting-math), https://sre.google/workbook/alerting-on-slos/
 
 </details>
 
@@ -1097,7 +1097,7 @@ A fleet of 100 API servers exports per-host `p99_latency_ms` gauges. A dashboard
 - Why not B: The median of per-host p99s completely ignores the slowest 49% of hosts, severely under-reporting tail latency when a subset of nodes degrades.
 - Why not C: `MAX(p99)` across 100 hosts can vastly overestimate global p99 if a single canary host handling 0.01% of traffic hits a slow spike.
 - Why not D: Dividing the sum of 100 percentiles by 99 has no statistical relation to the global 99th percentile.
-- Ref: [modules/11-reliability-slos-observability-and-dr.md](../modules/11-reliability-slos-observability-and-dr.md), https://prometheus.io/docs/practices/histograms/
+- Ref: [modules/11-reliability-slos-observability-and-dr.md](../modules/11-reliability-slos-observability-and-dr.md#31-failure-mode-1-averaging-per-host-p99s-is-mathematically-invalid), https://prometheus.io/docs/practices/histograms/
 
 </details>
 
@@ -1117,7 +1117,7 @@ An engineer configures the Kubernetes readiness probe (`/readyz`) of 200 statele
 - Why not A: Killing all 200 pods via liveness failure triggers a massive container restart, TLS/JVM/V8 cold-start, and DB connection-pool storm on recovery.
 - Why not C: Executing expensive SQL joins inside load-balancer health checks wastes DB capacity and amplifies outages.
 - Why not D: Running 1 pod creates a single point of failure with zero redundancy or deployment availability.
-- Ref: [modules/11-reliability-slos-observability-and-dr.md](../modules/11-reliability-slos-observability-and-dr.md), https://aws.amazon.com/builders-library/implementing-health-checks/
+- Ref: [modules/11-reliability-slos-observability-and-dr.md](../modules/11-reliability-slos-observability-and-dr.md#33-failure-mode-3-deep-health-check-cascading-fleet-outage), https://aws.amazon.com/builders-library/implementing-health-checks/
 
 </details>
 
@@ -1137,7 +1137,7 @@ After deploying a new middleware metric `http_requests_total{method, path, user_
 - Why not B: Snake_case metric names are the official Prometheus naming standard; underscores do not cause OOMs.
 - Why not C: Faster scrape intervals increase sample ingestion rate without reducing unique label-set cardinality.
 - Why not D: Metric type (`Gauge` vs `Counter`) does not eliminate active time-series index overhead caused by high-cardinality labels.
-- Ref: [modules/11-reliability-slos-observability-and-dr.md](../modules/11-reliability-slos-observability-and-dr.md), https://prometheus.io/docs/practices/naming/
+- Ref: [modules/11-reliability-slos-observability-and-dr.md](../modules/11-reliability-slos-observability-and-dr.md#32-failure-mode-2-metrics-label-cardinality-explosion), https://prometheus.io/docs/practices/naming/
 
 </details>
 
@@ -1157,7 +1157,7 @@ An active-passive multi-region database runs in `us-east-1` (primary) with an as
 - Why not A: Read queries do not fail just because NTP drifts slightly during a partition.
 - Why not C: Asynchronous replication always has non-zero data loss (`RPO > 0`) on abrupt primary isolation regardless of TCP vs UDP.
 - Why not D: DNS TTL caching keeps clients writing to `us-east-1` for minutes or hours; DNS provides zero transactional fencing.
-- Ref: [modules/11-reliability-slos-observability-and-dr.md](../modules/11-reliability-slos-observability-and-dr.md), https://aws.amazon.com/builders-library/availability-with-redundancy/
+- Ref: [modules/11-reliability-slos-observability-and-dr.md](../modules/11-reliability-slos-observability-and-dr.md#6-multi-az-vs-multi-region-architecture-and-rporto-engineering), https://aws.amazon.com/builders-library/availability-with-redundancy/
 
 </details>
 
@@ -1177,7 +1177,7 @@ Compare the 30-day (43,200-minute) downtime error budgets of a **99.95%** availa
 - Why not B: Both time calculations are off by an order of magnitude (hours vs minutes).
 - Why not C: 99.99% is 5× stricter than 99.95% regardless of window length.
 - Why not D: An SLO target is a measurement/governance policy, not a runtime feature that eliminates hardware or upgrade faults.
-- Ref: [modules/11-reliability-slos-observability-and-dr.md](../modules/11-reliability-slos-observability-and-dr.md), https://sre.google/sre-book/embracing-risk/
+- Ref: [modules/11-reliability-slos-observability-and-dr.md](../modules/11-reliability-slos-observability-and-dr.md#14-error-budget-governance-as-a-control-loop), https://sre.google/sre-book/embracing-risk/
 
 </details>
 
@@ -1196,7 +1196,7 @@ A team runs automated canary deployments: shifting 1% of production traffic to a
 
 - Why not C: Shrinking the canary window to 15 seconds makes memory-leak and low-volume path detection even worse.
 - Why not D: Silencing alerts during deployments guarantees silent production outages.
-- Ref: [modules/11-reliability-slos-observability-and-dr.md](../modules/11-reliability-slos-observability-and-dr.md), https://sre.google/workbook/canarying-releases/
+- Ref: [modules/11-reliability-slos-observability-and-dr.md](../modules/11-reliability-slos-observability-and-dr.md#7-progressive-delivery-canary-blue-green-shadowing-and-feature-flags), https://sre.google/workbook/canarying-releases/
 
 </details>
 
@@ -1216,7 +1216,7 @@ At 100,000 RPS across 15 microservices, storing 100% of OpenTelemetry distribute
 - Why not A: Tail-based sampling uses asynchronous collector memory buffers, not synchronous S3 writes on the request hot path.
 - Why not C: Buffering all traces briefly until trace completion requires substantial collector RAM and network ingress compared to early head-drop.
 - Why not D: Hashing on client IP still drops 99% of users and misses systemic errors affecting the unsampled 99%.
-- Ref: [modules/11-reliability-slos-observability-and-dr.md](../modules/11-reliability-slos-observability-and-dr.md), https://opentelemetry.io/docs/concepts/sampling/
+- Ref: [modules/11-reliability-slos-observability-and-dr.md](../modules/11-reliability-slos-observability-and-dr.md#22-why-the-frac112-short-window-ratio-works), https://opentelemetry.io/docs/concepts/sampling/
 
 </details>
 
@@ -1240,7 +1240,7 @@ You are designing a multi-tenant LLM inference serving tier (like ChatGPT / vLLM
 - Why not B: Fetching tens of gigabytes of weights from S3 per token would destroy throughput by 6+ orders of magnitude.
 - Why not C: Continuous batching batches token projections/GEMMs across independent requests while maintaining strictly isolated per-request attention masks and KV block tables.
 - Why not D: It is the exact opposite—prefill processes $N$ prompt tokens in parallel (compute/FLOP-bound), whereas autoregressive decode processes 1 token per sequence per step while streaming huge model weights + KV cache from HBM (memory-bandwidth-bound).
-- Ref: [modules/14-canonical-designs-transactional-and-staff.md](../modules/14-canonical-designs-transactional-and-staff.md), https://arxiv.org/abs/2309.06180
+- Ref: [modules/14-canonical-designs-transactional-and-staff.md](../modules/14-canonical-designs-transactional-and-staff.md#6-llm-serving--chatgpt-architecture-modern-2026-staff-design), https://arxiv.org/abs/2309.06180
 
 </details>
 
@@ -1260,7 +1260,7 @@ A financial stock exchange matching engine must process 500,000 limit/market ord
 - Why not B: Cross-region SQL `SERIALIZABLE` transactions take tens of milliseconds per round trip—1,000× slower than the 100 µs budget.
 - Why not C: Lock acquisition, contention, and false cache-line sharing across 16 threads on a hot symbol's top-of-book destroy tail latency and risk lock-order deadlocks.
 - Why not D: Exchanges legally enforce strict price-time priority; unsequenced stateless processing violates regulatory fairness and creates crossed/locked books.
-- Ref: [modules/14-canonical-designs-transactional-and-staff.md](../modules/14-canonical-designs-transactional-and-staff.md), https://lmax-exchange.github.io/disruptor/
+- Ref: [modules/14-canonical-designs-transactional-and-staff.md](../modules/14-canonical-designs-transactional-and-staff.md#3-ultra-low-latency-stock-exchange-matching-engine), https://lmax-exchange.github.io/disruptor/
 
 </details>
 
@@ -1280,7 +1280,7 @@ When architecting a real-time collaborative editor like Google Docs (supporting 
 - Why not A: It reverses the two models—OT needs central serialization to avoid TP2 complexity, while CRDTs are designed specifically for decentralized convergence.
 - Why not C: CRDTs are specifically _coordination-free_ (no 2PC on keystrokes).
 - Why not D: Resolving concurrent edits at identical offsets cleanly without pessimistic locks is the exact problem both OT and CRDTs solve.
-- Ref: [modules/14-canonical-designs-transactional-and-staff.md](../modules/14-canonical-designs-transactional-and-staff.md), https://hal.inria.fr/inria-00555588/
+- Ref: [modules/14-canonical-designs-transactional-and-staff.md](../modules/14-canonical-designs-transactional-and-staff.md#58-s3-like-object-storage-separated-control-and-data-plane-deep-dives), https://hal.inria.fr/inria-00555588/
 
 </details>
 
@@ -1300,7 +1300,7 @@ Synthesize an end-to-end architecture for a global **Ticketmaster-scale flash-sa
 - Why not A: 250,000 DB connections will instantly melt PostgreSQL, and fresh UUIDs on PSP timeouts double-charge fans.
 - Why not C: Charging millions of fans upfront before resolving contention forces massive refund fees, chargebacks, and terrible UX.
 - Why not D: Caching `POST /checkout` across users leaks private tickets and sells one seat to multiple buyers.
-- Ref: [modules/14-canonical-designs-transactional-and-staff.md](../modules/14-canonical-designs-transactional-and-staff.md), [modules/10-contention-inventory-and-financial-correctness.md](../modules/10-contention-inventory-and-financial-correctness.md), https://stripe.com/blog/idempotency
+- Ref: [modules/14-canonical-designs-transactional-and-staff.md](../modules/14-canonical-designs-transactional-and-staff.md#23-payment-api--double-entry-ledger-schema), [modules/10-contention-inventory-and-financial-correctness.md](../modules/10-contention-inventory-and-financial-correctness.md#14-virtual-waiting-rooms-and-queue-based-admission-control), https://stripe.com/blog/idempotency
 
 </details>
 
@@ -1320,7 +1320,7 @@ In a **WhatsApp-scale global E2EE messaging system** (100B messages/day, 1-on-1 
 - Why not A: 500 ms HTTP polling drains mobile batteries and explodes QPS, while pairwise encryption for 500+ member groups inflates mobile upload bandwidth 500×.
 - Why not C: Mobile devices behind carrier-grade NAT frequently sleep or go offline, making pure P2P impossible for reliable async delivery.
 - Why not D: Mobile client clocks can drift or be spoofed by hours/days, breaking conversational ordering.
-- Ref: [modules/13-canonical-designs-realtime-geo-and-streams.md](../modules/13-canonical-designs-realtime-geo-and-streams.md), https://signal.org/docs/
+- Ref: [modules/13-canonical-designs-realtime-geo-and-streams.md](../modules/13-canonical-designs-realtime-geo-and-streams.md#15-chat-deep-dives--failure-modes), https://signal.org/docs/
 
 </details>
 
@@ -1340,7 +1340,7 @@ You are designing a **YouTube / Netflix-scale video streaming platform** serving
 - Why not A: Single-node synchronous 4K transcoding takes hours, hits HTTP timeouts, forces buffering on slower links, and causes ruinous origin egress bills.
 - Why not C: Uncompressed 4K YUV requires ~12+ Gbps per viewer, making internet streaming impossible.
 - Why not D: Progressive full-file pre-download violates sub-second start-up latency and wastes terabytes when users abandon after 30 seconds.
-- Ref: [modules/12-canonical-designs-read-heavy-and-content.md](../modules/12-canonical-designs-read-heavy-and-content.md), https://openconnect.netflix.com/en/
+- Ref: [modules/12-canonical-designs-read-heavy-and-content.md](../modules/12-canonical-designs-read-heavy-and-content.md#37-video-streaming-end-to-end-transcoding-dag--resource-allocation), https://openconnect.netflix.com/en/
 
 </details>
 
@@ -1360,7 +1360,7 @@ In an **Uber-scale real-time dispatch architecture** (1M active drivers emitting
 - Why not A: 250k/sec ACID row updates + full-table Euclidean distance sorts cannot scale on a single SQL primary.
 - Why not C: Broadcasting globally saturates mobile networks and causes furious double-accepts and cancellations.
 - Why not D: Drivers move miles in 10 minutes and shift availability every second; stale client-side caches break dispatch completely.
-- Ref: [modules/13-canonical-designs-realtime-geo-and-streams.md](../modules/13-canonical-designs-realtime-geo-and-streams.md), [modules/09-search-geospatial-and-specialized-components.md](../modules/09-search-geospatial-and-specialized-components.md), https://www.uber.com/blog/h3/
+- Ref: [modules/13-canonical-designs-realtime-geo-and-streams.md](../modules/13-canonical-designs-realtime-geo-and-streams.md#3-geospatial-dispatch-uber-proximity-service--nearby-friends), [modules/09-search-geospatial-and-specialized-components.md](../modules/09-search-geospatial-and-specialized-components.md#23-client-debouncing-edge-caching-prefix-frequency-sharding-and-safety), https://www.uber.com/blog/h3/
 
 </details>
 
@@ -1380,7 +1380,7 @@ In a **Dropbox / Google Drive file sync engine**, a user edits a 5-byte typo ins
 - Why not A: Fixed-offset slicing has nothing to do with hardware AES encryption speed.
 - Why not C: Separating a strongly consistent Metadata DB (file tree, versions, permissions, chunk manifests) from immutable Block Storage is foundational; CDC does not auto-merge arbitrary binary conflicts without metadata versioning.
 - Why not D: Fixed-offset chunking works on files of any size; its defect is boundary shift sensitivity on insertions/deletions.
-- Ref: [modules/12-canonical-designs-read-heavy-and-content.md](../modules/12-canonical-designs-read-heavy-and-content.md), https://www.usenix.org/conference/atc16/technical-sessions/presentation/xia
+- Ref: [modules/12-canonical-designs-read-heavy-and-content.md](../modules/12-canonical-designs-read-heavy-and-content.md#4-dropbox--google-drive-file-sync), https://www.usenix.org/conference/atc16/technical-sessions/presentation/xia
 
 </details>
 
@@ -1400,7 +1400,7 @@ Contrast two canonical web-scale designs: (1) a **URL Shortener** (`100M new URL
 - Why not B: Browsers follow `302`/`307` redirects automatically; `robots.txt` is fetched over standard HTTP/HTTPS.
 - Why not C: $62^8 \approx 2.18 \times 10^{14}$ (218 trillion codes, not 10M), and 10B URL strings (~100 bytes each = ~1 TB!) cannot fit inside 512 MB RAM.
 - Why not D: By the birthday paradox, 7 Base62 chars ($\approx 3.5 \times 10^{12}$) begin colliding far earlier than $10^{11}$ unless guarded by DB unique constraints/retries, and a single FIFO queue blasts dozens of concurrent threads at a popular domain simultaneously (violating politeness and triggering IP bans).
-- Ref: [modules/12-canonical-designs-read-heavy-and-content.md](../modules/12-canonical-designs-read-heavy-and-content.md), https://www.rfc-editor.org/rfc/rfc9110
+- Ref: [modules/12-canonical-designs-read-heavy-and-content.md](../modules/12-canonical-designs-read-heavy-and-content.md#15-url-shortener-deep-dives--failure-modes), https://www.rfc-editor.org/rfc/rfc9110
 
 </details>
 
@@ -1419,7 +1419,7 @@ When architecting **S3-scale durable object storage** (exabyte capacity, 11 nine
 
 - Why not C: 11-way cross-continent synchronous SQLite replication collapses write latency and throughput, and "11 nines" (99.999999999%) refers to annual object durability against correlated hardware/bit-rot faults, not 11 literal copies.
 - Why not D: Uncompressed JSON time-series samples bloat storage and memory bandwidth >15×, making 10M samples/sec economically unviable.
-- Ref: [modules/14-canonical-designs-transactional-and-staff.md](../modules/14-canonical-designs-transactional-and-staff.md), [modules/13-canonical-designs-realtime-geo-and-streams.md](../modules/13-canonical-designs-realtime-geo-and-streams.md), https://www.vldb.org/pvldb/vol8/p1816-teller.pdf
+- Ref: [modules/14-canonical-designs-transactional-and-staff.md](../modules/14-canonical-designs-transactional-and-staff.md#58-s3-like-object-storage-separated-control-and-data-plane-deep-dives), [modules/13-canonical-designs-realtime-geo-and-streams.md](../modules/13-canonical-designs-realtime-geo-and-streams.md#17-verified-bytebytego-canonical-worked-architecture--capacity-delta-chapter-12), https://www.vldb.org/pvldb/vol8/p1816-teller.pdf
 
 </details>
 
@@ -2398,7 +2398,7 @@ A global digital wallet platform must sustain `1,000,000` balance transfers per 
 - Why not A: Using IEEE-754 `float64` for money causes cumulative sub-cent rounding drift across millions of transfers, violating double-entry conservation ($\sum \Delta = 0$).
 - Why not C: A transfer between two accounts requires 2 account-leg operations (`2M` leg-ops/sec), and rounding floats only at display time still corrupts the stored ledger state.
 - Why not D: `2,000,000 / 10,000 = 200` nodes (not `20,000`), and TCP retries or client timeouts after an HTTP `504` will double-deduct funds without an application-level `transaction_id` idempotency key.
-- Ref: [modules/24-digital-wallet.md](../modules/24-digital-wallet.md#1-requirements-1m-transfer-tps-capacity-math-and-fixed-point-monetary-contracts), https://en.wikipedia.org/wiki/IEEE_754
+- Ref: [modules/24-digital-wallet.md](../modules/24-digital-wallet.md#1-requirements-1m-transfer-tps-capacity-math-and-fixed-point-monetary-contracts), https://standards.ieee.org/ieee/754/6210/
 
 </details>
 
@@ -2756,7 +2756,7 @@ An audit-ingestion service writes `50,000` large `64 KiB` compliance records per
 - Why not B: `Write-Through` commits synchronously to PostgreSQL so Redis crashes do not lose committed writes, whereas `Write-Behind` introduces RPO > 0 risk in volatile memory and still caches cold writes.
 - Why not C: `Refresh-Ahead` continuously reloads keys before TTL expiry, worsening DB load on cold write-once records.
 - Why not D: Caching payloads with `< 2%` read probability wastes cache RAM and degrades the hit ratio of hot policies.
-- Ref: [modules/05-caching-strategies-and-invalidation.md](../modules/05-caching-strategies-and-invalidation.md#16-write-around-no-write-allocate), https://en.wikipedia.org/wiki/Cache_(computing)
+- Ref: [modules/05-caching-strategies-and-invalidation.md](../modules/05-caching-strategies-and-invalidation.md#16-write-around-no-write-allocate), https://doi.org/10.1147/sj.52.0078
 
 </details>
 
@@ -2775,7 +2775,7 @@ A team preparing a major payment-ledger redesign wants clear separation across i
 
 - Why not C: The PRD owns business goals, user journeys, and non-goals; quantified NFRs, topology, and storage choices belong to the TRD and its ADRs.
 - Why not D: ADRs are append-only historical records—when a 10x reversal trigger fires, teams write a superseding ADR referencing the measured threshold rather than silently rewriting history.
-- Ref: [modules/01-framing-requirements-and-delivery.md](../modules/01-framing-requirements-and-delivery.md#12-engineering-specification-documents), [modules/01-framing-requirements-and-delivery.md](../modules/01-framing-requirements-and-delivery.md#51-architecture-decision-records-with-rejection-rationales)
+- Ref: [modules/01-framing-requirements-and-delivery.md](../modules/01-framing-requirements-and-delivery.md#12-engineering-specification-documents), [modules/01-framing-requirements-and-delivery.md](../modules/01-framing-requirements-and-delivery.md#51-architecture-decision-records-with-rejection-rationales), https://adr.github.io/
 
 </details>
 
@@ -2795,7 +2795,7 @@ A SaaS company has `18` backend engineers, `4,000` peak API QPS (`150` write TPS
 - Why not A: Synchronous service chains multiply failure probability ($\prod A_i$), lowering composite availability rather than raising it.
 - Why not C: A Modular Monolith explicitly forbids cross-module SQL joins via schema isolation and database roles.
 - Why not D: Modern NVMe PostgreSQL handles `5,000–12,000` write TPS comfortably before write saturation forces sharding or service extraction.
-- Ref: [modules/27-backend-architecture-patterns.md](../modules/27-backend-architecture-patterns.md#23-modular-monolith), [modules/01-framing-requirements-and-delivery.md](../modules/01-framing-requirements-and-delivery.md#54-quantitative-crossover-single-well-tuned-postgresql-vs-7-service-microservice-mesh)
+- Ref: [modules/27-backend-architecture-patterns.md](../modules/27-backend-architecture-patterns.md#23-modular-monolith), [modules/01-framing-requirements-and-delivery.md](../modules/01-framing-requirements-and-delivery.md#54-quantitative-crossover-single-well-tuned-postgresql-vs-7-service-microservice-mesh), https://microservices.io/patterns/microservices.html
 
 </details>
 
@@ -2854,7 +2854,7 @@ Select **two** correct architectural statements regarding **Event-Driven Archite
 
 - Why not B: At `45%` steady utilization, FaaS costs more than containers, suffers cold-start p99 spikes, and multiplies direct DB TCP connections unless mediated by RDS Proxy/PgBouncer.
 - Why not D: A crash, OOM, or network timeout between `db.commit()` and `kafka.send()` drops the event permanently—dual-write is never atomic.
-- Ref: [modules/27-backend-architecture-patterns.md](../modules/27-backend-architecture-patterns.md#25-event-driven-architecture-eda), [modules/27-backend-architecture-patterns.md](../modules/27-backend-architecture-patterns.md#26-serverless-function-as-a-service--faas)
+- Ref: [modules/27-backend-architecture-patterns.md](../modules/27-backend-architecture-patterns.md#25-event-driven-architecture-eda), [modules/27-backend-architecture-patterns.md](../modules/27-backend-architecture-patterns.md#26-serverless-function-as-a-service--faas), https://microservices.io/patterns/data/transactional-outbox.html
 
 </details>
 
@@ -2878,7 +2878,7 @@ During a national festival peak (`120k` TPS), a UPI-like 4-party payment switch 
 - Why not A: Reversing immediately when the Beneficiary actually credited the payee creates money out of thin air.
 - Why not C: Issuing a fresh `txn_id` breaks idempotency and risks double-crediting the payee.
 - Why not D: Holding DB transactions open across external WAN bank calls exhausts connection pools under Little's Law.
-- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#1-upi--national-interoperable-real-time-payment-switch)
+- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#1-upi--national-interoperable-real-time-payment-switch), https://www.npci.org.in/what-we-do/upi/product-overview
 
 </details>
 
@@ -2898,7 +2898,7 @@ A train stops at stations `0, 1, 2, 3, 4`. Passenger 1 books berth `#12` for `[0
 - Why not A: Passenger 1 alights at station `2` where Passenger 2 boards; rejecting station-boundary handoffs halves train utilization.
 - Why not C: A whole-berth Redis lock blocks valid disjoint legs and suffers TTL-expiry races under GC pauses.
 - Why not D: Nightly reconciliation cannot prevent two passengers from showing up for the same berth on the same leg.
-- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#21-segment-bitmask-seat-inventory-invariant)
+- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#21-segment-bitmask-seat-inventory-invariant), https://www.irctc.co.in/
 
 </details>
 
@@ -2918,7 +2918,7 @@ You are architecting a 50-participant HD video meeting (`2 Mbps` per HD stream) 
 - Why not A: Reverses Mesh and SFU upload math.
 - Why not C: MCUs are server-side mixers that are notoriously CPU/GPU-intensive.
 - Why not D: WebRTC media runs over UDP (`SRTP`/`DTLS`) to avoid TCP head-of-line blocking.
-- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#31-media-topologies-p2p-mesh-vs-sfu-vs-mcu)
+- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#31-media-topologies-p2p-mesh-vs-sfu-vs-mcu), https://webrtc.org/getting-started/overview
 
 </details>
 
@@ -2937,7 +2937,7 @@ Select **two** accurate architectural decisions for a planet-scale Git hosting p
 
 - Why not C: Object stores lack POSIX atomic locks and low-latency random-offset packfile access needed by Git's wire protocol.
 - Why not D: Sharing mutable containers across untrusted CI jobs risks secret exfiltration and kernel/filesystem contamination; ephemeral microVMs (Firecracker/Kata) isolate builds.
-- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#4-github--distributed-code-hosting-git-storage--ephemeral-cicd)
+- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#4-github--distributed-code-hosting-git-storage--ephemeral-cicd), https://docs.github.com/en/rest
 
 </details>
 
@@ -2957,7 +2957,7 @@ On an undirected social graph with average degree $d = 500$, why does **bidirect
 - Why not A: Bidirectional BFS is exact, not approximate.
 - Why not C: Fast traversal still relies on partitioned in-memory adjacency lists.
 - Why not D: One-sided BFS is exact, just prohibitively expensive at $d = 500$.
-- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#51-partitioned-adjacency-lists--bidirectional-bfs)
+- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#51-partitioned-adjacency-lists--bidirectional-bfs), https://engineering.linkedin.com/
 
 </details>
 
@@ -2977,7 +2977,7 @@ A retail trader with `₹10,000` available margin submits two concurrent `₹7,5
 - Why not A: Eventually consistent margin checks allow race-condition over-leverage violating SEBI/exchange risk rules.
 - Why not C: The 2 filled shares represent an executed obligation whose margin cannot be released on cancellation.
 - Why not D: `5M` ticks/sec requires in-memory pub-sub/WebSocket conflation + ClickHouse/TSDB, not row-wise PostgreSQL inserts.
-- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#61-dual-path-architecture-market-data-fan-out-vs-transactional-omsrms)
+- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#61-dual-path-architecture-market-data-fan-out-vs-transactional-omsrms), https://zerodha.com/
 
 </details>
 
@@ -2997,7 +2997,7 @@ In a large-scale e-commerce platform (`100M+` SKUs, `1M` peak QPS), where should
 - Why not A: Inverts the consistency requirement, causing overselling at checkout and unnecessary latency on search.
 - Why not C: Leading-wildcard `LIKE` triggers full table scans on the transactional primary.
 - Why not D: Deferring inventory reservation until physical delivery guarantees massive overselling.
-- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#71-amazon--e-commerce-checkout--order-lifecycle)
+- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#71-amazon--e-commerce-checkout--order-lifecycle), https://aws.amazon.com/architecture/
 
 </details>
 
@@ -3015,7 +3015,7 @@ Why does a food delivery dispatch engine delay assigning a courier until $t_{\te
 **B.** Three-sided delivery optimizes across customer ETA, kitchen prep time, and courier utilization; just-in-time assignment prevents idle courier queues and enables multi-order batching.
 
 - Why not A, C, D: All contradict real-world dispatch mechanics and still require geospatial indexing.
-- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#72-zomato--three-sided-food-delivery-marketplace)
+- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#72-zomato--three-sided-food-delivery-marketplace), https://www.zomato.com/
 
 </details>
 
@@ -3035,7 +3035,7 @@ Why do web-scale search engines partition their inverted index by **document ID*
 - Why not B: Multi-word queries under term partitioning require shuffling huge posting lists across shards.
 - Why not C: Document partitioning fans out to all shards (scatter-gather), not 1 shard.
 - Why not D: Returning each shard's Top-$K$ is sufficient to guarantee exact global Top-$K$ equivalence.
-- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#8-google-search--end-to-end-web-search-serving)
+- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#8-google-search--end-to-end-web-search-serving), https://www.google.com/search/howsearchworks/
 
 </details>
 
@@ -3054,7 +3054,7 @@ Select **two** accurate domain-specific deltas separating **Slack**, **Spotify**
 
 - Why not C: Spotify prefetches the first `5–10 s` for `< 200 ms` start and runs exact deduplicated `>= 30 s` stream accounting for royalties.
 - Why not D: You cannot statistically overbook a unique 1-unit apartment—a walk means cancelling a guest's stay with no identical room down the hall.
-- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#9-compact-domain-deltas-slack-spotify-and-airbnb)
+- Ref: [modules/28-canonical-designs-case-studies-iv.md](../modules/28-canonical-designs-case-studies-iv.md#9-compact-domain-deltas-slack-spotify-and-airbnb), https://slack.engineering/
 
 </details>
 ---
@@ -3077,7 +3077,7 @@ A quick-commerce customer orders items stocked across three nearby micro-fulfilm
 - Why not B: Two-store lock designs crash between order and decrement and can resell a promised unit; overlapping baskets deadlock under inconsistent lock order.
 - Why not C: The nearest centre rarely holds the basket; splitting orders destroys the atomicity the customer was promised.
 - Why not D: Rivers, ring roads, and traffic make straight-line distance a wrong proxy for the one-hour promise.
-- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#1-gopuff--quick-commerce-union-availability-under-a-drive-time-constraint)
+- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#1-gopuff--quick-commerce-union-availability-under-a-drive-time-constraint), https://www.gopuff.com/
 
 </details>
 
@@ -3097,7 +3097,7 @@ Under eventual consistency, two users swipe "yes" on each other within the same 
 - Why not B: Reconciliation repairs the data but destroys the notification moment, which is the product's core feedback loop.
 - Why not C: LWT works but pays consensus latency on ~2–4B swipes/day (source figures are internally inconsistent) — the cost lands on the hottest path to fix a rare race.
 - Why not D: Client polling cannot create atomicity between two independent writers; it only observes divergence later.
-- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#2-tinder--swipe-match-atomicity-for-a-mutual-action)
+- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#2-tinder--swipe-match-atomicity-for-a-mutual-action), https://tech.gotinder.com/
 
 </details>
 
@@ -3117,7 +3117,7 @@ A coding-competition platform must run 10k concurrent submissions of ~100 tests 
 - Why not A: In-process execution is a data-theft and availability incident waiting for its first adversarial submission.
 - Why not C: VM cold starts blow the verdict budget at competition scale.
 - Why not D: Cold starts plus per-function resource ceilings make p99 verdicts unbounded exactly during the spike.
-- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#3-leetcode-style-online-judge--executing-untrusted-code)
+- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#3-leetcode-style-online-judge--executing-untrusted-code), https://support.leetcode.com/hc/en-us
 
 </details>
 
@@ -3137,7 +3137,7 @@ A live stream reaches 5,000 comments/s across 100k concurrent viewers. Why shoul
 - Why not A: The bottleneck is human reading speed, not broker throughput.
 - Why not B: Two-way sockets add stateful-connection cost for a one-way workload; viewers throttling individually do not fix server fan-out.
 - Why not D: Round-robin scattering defeats per-video channel partitioning; every server processes comments for videos none of its viewers watch.
-- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#4-fb-live-comments--the-mega-stream-regime-switch)
+- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#4-fb-live-comments--the-mega-stream-regime-switch), https://engineering.fb.com/2016/12/07/web/under-the-hood-scaling-facebook-live/
 
 </details>
 
@@ -3157,7 +3157,7 @@ A hand-built inverted index (no managed search) must sustain ~100k likes/s while
 - Why not A: 100k index updates/s on a score structure is the bottleneck the design exists to remove.
 - Why not B: Fixed-window batching only compresses viral posts; milestone updates compress every post's lifetime write count.
 - Why not D: Sketches estimate frequencies with error; the contract here is exact top-K, achievable cheaply via approximate-order + exact re-rank.
-- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#5-fb-post-search--a-hand-built-inverted-index)
+- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#5-fb-post-search--a-hand-built-inverted-index), https://engineering.fb.com/
 
 </details>
 
@@ -3176,7 +3176,7 @@ Select **two** mechanisms that make single-user point queries over scan-optimise
 
 - Why not B: The copy is exactly the rationed second system RAP exists to avoid; at exabyte scale the copy costs more than the index.
 - Why not D: Scan cost is linear in corpus size; more workers rent the same linear-in-corpus curve instead of removing it.
-- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#6-spotify-rap--point-queries-over-a-scan-optimised-lake)
+- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#6-spotify-rap--point-queries-over-a-scan-optimised-lake), https://engineering.atspotify.com/
 
 </details>
 
@@ -3196,7 +3196,7 @@ Figma rejects both operational transformation and full CRDTs for canvas editing.
 - Why not B: CRDT metadata exists to reach agreement without a centre; Figma has a centre, so the metadata buys nothing.
 - Why not C: OT case-coverage proofs are error-prone even for two text primitives; canvas operations multiply the matrix.
 - Why not D: Single-writer locking destroys the multiplayer value proposition.
-- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#7-production-delta-figma-multiplayer-vs-google-docs-editing)
+- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#7-production-delta-figma-multiplayer-vs-google-docs-editing), https://www.figma.com/blog/how-figmas-multiplayer-technology-works/
 
 </details>
 
@@ -3216,7 +3216,7 @@ Reservations in Redis counters plus an inventory ledger in MySQL oversell during
 - Why not B: `SKIP LOCKED` claims are atomic by row locking; serializable isolation adds predicate locks and convoying without adding safety here.
 - Why not C: A design needing a sweeper for correctness fails when the sweeper is delayed; here expiry is derived (`expires_at > NOW()`), so a sweeper is garbage collection only.
 - Why not D: Reintroducing a second system reintroduces the crash window between reservation and ledger.
-- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#8-production-delta-shopify-inventory-reservations-redis-counters-to-a-mysql-pool)
+- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#8-production-delta-shopify-inventory-reservations-redis-counters-to-a-mysql-pool), https://shopify.engineering/
 
 </details>
 
@@ -3236,7 +3236,7 @@ Slack's all-Redis job queue stuck permanently after a database slowdown recovere
 - Why not A: No polling/CPU mechanism explains the lockup; shared-RAM-pool exhaustion does — dequeue itself needs the exhausted resource.
 - Why not C: Rebalances were not the failure; the queue was fused RAM.
 - Why not D: The escaping gotcha was a migration hazard encountered during rollout, not the outage cause.
-- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#9-production-delta-slacks-job-queue--a-disk-bounded-buffer-in-front-of-a-dispatch-layer)
+- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#9-production-delta-slacks-job-queue--a-disk-bounded-buffer-in-front-of-a-dispatch-layer), https://slack.engineering/scaling-slacks-job-queue-2/
 
 </details>
 
@@ -3256,11 +3256,174 @@ A shared database proxy offers both batching and coalescing. What precisely diff
 - Why not B: Caching retains results beyond the in-flight window (with a per-key fill lock and CDC invalidation); batching/coalescing are transient.
 - Why not C: Both are bounded by timers, sizes, and waiter caps; indefinite delay is the failure mode the bounds exist to prevent.
 - Why not D: The definitions are swapped.
-- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#10-production-delta-meta-zgateway--five-techniques-in-one-database-proxy)
+- Ref: [modules/31-canonical-designs-v-production-deltas.md](../modules/31-canonical-designs-v-production-deltas.md#10-production-delta-meta-zgateway--five-techniques-in-one-database-proxy), https://engineering.fb.com/
 
 </details>
 
 ---
+
+## Question Bank Scoring Key
+
+| Question ID | Domain | Type | Difficulty | Correct Answer | Target Module |
+| --- | --- | --- | :-: | --- | --- |
+| **Q-SD-001** | Requirements, Estimation & Capacity Modeling | single | 2 | B | Module 02 |
+| **Q-SD-002** | Requirements, Estimation & Capacity Modeling | scenario | 3 | C | Module 02 |
+| **Q-SD-003** | Requirements, Estimation & Capacity Modeling | scenario | 3 | A | Module 02 |
+| **Q-SD-004** | Requirements, Estimation & Capacity Modeling | single | 2 | B | Module 02 |
+| **Q-SD-005** | Requirements, Estimation & Capacity Modeling | multi | 3 | B, C | Module 01 |
+| **Q-SD-006** | Requirements, Estimation & Capacity Modeling | ordering | 1 | B | Module 01 |
+| **Q-SD-007** | Requirements, Estimation & Capacity Modeling | scenario | 3 | A | Module 02 |
+| **Q-SD-008** | Requirements, Estimation & Capacity Modeling | scenario | 3 | C | Module 02 |
+| **Q-SD-009** | Requirements, Estimation & Capacity Modeling | single | 2 | B | Module 02 |
+| **Q-SD-010** | Requirements, Estimation & Capacity Modeling | multi | 3 | B, C | Module 01 |
+| **Q-SD-011** | Edge, API Design, Data Modeling & ID Generation | scenario | 3 | B | Module 03 |
+| **Q-SD-012** | Edge, API Design, Data Modeling & ID Generation | single | 3 | B | Module 03 |
+| **Q-SD-013** | Edge, API Design, Data Modeling & ID Generation | single | 2 | A | Module 04 |
+| **Q-SD-014** | Edge, API Design, Data Modeling & ID Generation | scenario | 3 | B | Module 04 |
+| **Q-SD-015** | Edge, API Design, Data Modeling & ID Generation | multi | 3 | A, C | Module 03 |
+| **Q-SD-016** | Edge, API Design, Data Modeling & ID Generation | single | 2 | B | Module 03 |
+| **Q-SD-017** | Edge, API Design, Data Modeling & ID Generation | scenario | 3 | B | Module 03 |
+| **Q-SD-018** | Edge, API Design, Data Modeling & ID Generation | single | 3 | B | Module 03 |
+| **Q-SD-019** | Edge, API Design, Data Modeling & ID Generation | multi | 2 | A, C | Module 04 |
+| **Q-SD-020** | Edge, API Design, Data Modeling & ID Generation | scenario | 3 | A | Module 04 |
+| **Q-SD-021** | Caching, Scaling Reads/Writes & Partitioning | scenario | 3 | A | Module 05 |
+| **Q-SD-022** | Caching, Scaling Reads/Writes & Partitioning | single | 3 | B | Module 05 |
+| **Q-SD-023** | Caching, Scaling Reads/Writes & Partitioning | scenario | 3 | B | Module 05 |
+| **Q-SD-024** | Caching, Scaling Reads/Writes & Partitioning | single | 3 | B | Module 05 |
+| **Q-SD-025** | Caching, Scaling Reads/Writes & Partitioning | scenario | 3 | A | Module 06 |
+| **Q-SD-026** | Caching, Scaling Reads/Writes & Partitioning | single | 2 | A | Module 06 |
+| **Q-SD-027** | Caching, Scaling Reads/Writes & Partitioning | scenario | 3 | A | Module 06 |
+| **Q-SD-028** | Caching, Scaling Reads/Writes & Partitioning | ordering | 3 | B | Module 05 |
+| **Q-SD-029** | Caching, Scaling Reads/Writes & Partitioning | multi | 2 | A, C | Module 05 |
+| **Q-SD-030** | Caching, Scaling Reads/Writes & Partitioning | scenario | 3 | B | Module 06 |
+| **Q-SD-031** | Caching, Scaling Reads/Writes & Partitioning | multi | 3 | A, B | Module 06 |
+| **Q-SD-032** | Asynchrony, Rate Limiting & Resilience Engineering | single | 3 | A | Module 08 |
+| **Q-SD-033** | Asynchrony, Rate Limiting & Resilience Engineering | scenario | 3 | A | Module 08 |
+| **Q-SD-034** | Asynchrony, Rate Limiting & Resilience Engineering | scenario | 3 | B | Module 08 |
+| **Q-SD-035** | Asynchrony, Rate Limiting & Resilience Engineering | scenario | 3 | A | Module 07 |
+| **Q-SD-036** | Asynchrony, Rate Limiting & Resilience Engineering | single | 2 | B | Module 07 |
+| **Q-SD-037** | Asynchrony, Rate Limiting & Resilience Engineering | scenario | 3 | A | Module 08 |
+| **Q-SD-038** | Asynchrony, Rate Limiting & Resilience Engineering | single | 3 | A | Module 07 |
+| **Q-SD-039** | Asynchrony, Rate Limiting & Resilience Engineering | multi | 3 | A, B | Module 07 |
+| **Q-SD-040** | Asynchrony, Rate Limiting & Resilience Engineering | single | 2 | A | Module 08 |
+| **Q-SD-041** | Asynchrony, Rate Limiting & Resilience Engineering | ordering | 3 | B | Module 07 |
+| **Q-SD-042** | Asynchrony, Rate Limiting & Resilience Engineering | multi | 2 | A, B | Module 08 |
+| **Q-SD-043** | Specialized Indexing, Contention & Financial Correctness | scenario | 3 | B | Module 09 |
+| **Q-SD-044** | Specialized Indexing, Contention & Financial Correctness | scenario | 3 | B | Module 10 |
+| **Q-SD-045** | Specialized Indexing, Contention & Financial Correctness | scenario | 3 | A | Module 10 |
+| **Q-SD-046** | Specialized Indexing, Contention & Financial Correctness | scenario | 3 | C | Module 10 |
+| **Q-SD-047** | Specialized Indexing, Contention & Financial Correctness | multi | 3 | A, C | Module 10 |
+| **Q-SD-048** | Specialized Indexing, Contention & Financial Correctness | single | 2 | B | Module 09 |
+| **Q-SD-049** | Specialized Indexing, Contention & Financial Correctness | scenario | 3 | A | Module 09 |
+| **Q-SD-050** | Specialized Indexing, Contention & Financial Correctness | single | 2 | A | Module 09 |
+| **Q-SD-051** | Specialized Indexing, Contention & Financial Correctness | single | 3 | B | Module 09 |
+| **Q-SD-052** | Specialized Indexing, Contention & Financial Correctness | ordering | 3 | B | Module 10 |
+| **Q-SD-053** | Observability, SLO Math & Disaster Recovery | scenario | 3 | A | Module 11 |
+| **Q-SD-054** | Observability, SLO Math & Disaster Recovery | single | 3 | A | Module 11 |
+| **Q-SD-055** | Observability, SLO Math & Disaster Recovery | scenario | 3 | B | Module 11 |
+| **Q-SD-056** | Observability, SLO Math & Disaster Recovery | single | 2 | A | Module 11 |
+| **Q-SD-057** | Observability, SLO Math & Disaster Recovery | scenario | 3 | B | Module 11 |
+| **Q-SD-058** | Observability, SLO Math & Disaster Recovery | single | 1 | A | Module 11 |
+| **Q-SD-059** | Observability, SLO Math & Disaster Recovery | multi | 3 | A, B | Module 11 |
+| **Q-SD-060** | Observability, SLO Math & Disaster Recovery | scenario | 3 | B | Module 11 |
+| **Q-SD-061** | End-to-End Canonical Architectures & Staff Deep Dives | scenario | 3 | A | Module 14 |
+| **Q-SD-062** | End-to-End Canonical Architectures & Staff Deep Dives | scenario | 3 | A | Module 14 |
+| **Q-SD-063** | End-to-End Canonical Architectures & Staff Deep Dives | scenario | 3 | B | Module 14 |
+| **Q-SD-064** | End-to-End Canonical Architectures & Staff Deep Dives | scenario | 3 | B | Module 14 |
+| **Q-SD-065** | End-to-End Canonical Architectures & Staff Deep Dives | scenario | 3 | B | Module 13 |
+| **Q-SD-066** | End-to-End Canonical Architectures & Staff Deep Dives | scenario | 3 | B | Module 12 |
+| **Q-SD-067** | End-to-End Canonical Architectures & Staff Deep Dives | scenario | 3 | B | Module 13 |
+| **Q-SD-068** | End-to-End Canonical Architectures & Staff Deep Dives | single | 2 | B | Module 12 |
+| **Q-SD-069** | End-to-End Canonical Architectures & Staff Deep Dives | scenario | 3 | A | Module 12 |
+| **Q-SD-070** | End-to-End Canonical Architectures & Staff Deep Dives | multi | 3 | A, B | Module 14 |
+| **Q-SD-071** | Progressive Scaling & Blast-Radius Architecture | scenario | 3 | B | Module 15 |
+| **Q-SD-072** | Progressive Scaling & Blast-Radius Architecture | single | 2 | B | Module 15 |
+| **Q-SD-073** | Progressive Scaling & Blast-Radius Architecture | scenario | 3 | B | Module 15 |
+| **Q-SD-074** | Progressive Scaling & Blast-Radius Architecture | scenario | 3 | B | Module 15 |
+| **Q-SD-075** | Progressive Scaling & Blast-Radius Architecture | multi | 2 | A, B | Module 15 |
+| **Q-SD-076** | Distributed Key-Value Stores & Quorum Systems | scenario | 3 | C | Module 16 |
+| **Q-SD-077** | Distributed Key-Value Stores & Quorum Systems | scenario | 3 | C | Module 16 |
+| **Q-SD-078** | Distributed Key-Value Stores & Quorum Systems | single | 2 | B | Module 16 |
+| **Q-SD-079** | Distributed Key-Value Stores & Quorum Systems | scenario | 3 | C | Module 16 |
+| **Q-SD-080** | Distributed Key-Value Stores & Quorum Systems | multi | 2 | A, B | Module 16 |
+| **Q-SD-081** | Geospatial Mapping, Routing & Real-Time Navigation | single | 2 | B | Module 17 |
+| **Q-SD-082** | Geospatial Mapping, Routing & Real-Time Navigation | scenario | 3 | B | Module 17 |
+| **Q-SD-083** | Geospatial Mapping, Routing & Real-Time Navigation | scenario | 3 | A | Module 17 |
+| **Q-SD-084** | Geospatial Mapping, Routing & Real-Time Navigation | single | 2 | A | Module 17 |
+| **Q-SD-085** | Geospatial Mapping, Routing & Real-Time Navigation | multi | 3 | A, B | Module 17 |
+| **Q-SD-086** | Distributed Message Queues & Event Streaming Internals | scenario | 3 | B | Module 18 |
+| **Q-SD-087** | Distributed Message Queues & Event Streaming Internals | single | 3 | B | Module 18 |
+| **Q-SD-088** | Distributed Message Queues & Event Streaming Internals | scenario | 3 | C | Module 18 |
+| **Q-SD-089** | Distributed Message Queues & Event Streaming Internals | ordering | 2 | B | Module 18 |
+| **Q-SD-090** | Distributed Message Queues & Event Streaming Internals | multi | 3 | A, B | Module 18 |
+| **Q-SD-091** | High-Contention Booking, Overbooking & Reservation Systems | scenario | 3 | B | Module 19 |
+| **Q-SD-092** | High-Contention Booking, Overbooking & Reservation Systems | single | 3 | B | Module 19 |
+| **Q-SD-093** | High-Contention Booking, Overbooking & Reservation Systems | scenario | 3 | B | Module 19 |
+| **Q-SD-094** | High-Contention Booking, Overbooking & Reservation Systems | ordering | 2 | B | Module 19 |
+| **Q-SD-095** | High-Contention Booking, Overbooking & Reservation Systems | multi | 3 | A, B | Module 19 |
+| **Q-SD-096** | Distributed Email Systems, Deliverability & Mailbox Storage | scenario | 3 | B | Module 20 |
+| **Q-SD-097** | Distributed Email Systems, Deliverability & Mailbox Storage | scenario | 3 | B | Module 20 |
+| **Q-SD-098** | Distributed Email Systems, Deliverability & Mailbox Storage | single | 3 | B | Module 20 |
+| **Q-SD-099** | Distributed Email Systems, Deliverability & Mailbox Storage | ordering | 2 | A | Module 20 |
+| **Q-SD-100** | Distributed Email Systems, Deliverability & Mailbox Storage | multi | 3 | A, B | Module 20 |
+| **Q-SD-101** | Real-Time Leaderboards, Ranking & Sharded Sorted Sets | scenario | 3 | B | Module 21 |
+| **Q-SD-102** | Real-Time Leaderboards, Ranking & Sharded Sorted Sets | single | 3 | A | Module 21 |
+| **Q-SD-103** | Real-Time Leaderboards, Ranking & Sharded Sorted Sets | scenario | 3 | B | Module 21 |
+| **Q-SD-104** | Real-Time Leaderboards, Ranking & Sharded Sorted Sets | ordering | 2 | B | Module 21 |
+| **Q-SD-105** | Real-Time Leaderboards, Ranking & Sharded Sorted Sets | multi | 3 | A, C | Module 21 |
+| **Q-SD-106** | Proximity Search, Geospatial Indexing & Location-Based Services | scenario | 3 | B | Module 22 |
+| **Q-SD-107** | Proximity Search, Geospatial Indexing & Location-Based Services | single | 3 | B | Module 22 |
+| **Q-SD-108** | Proximity Search, Geospatial Indexing & Location-Based Services | scenario | 3 | B | Module 22 |
+| **Q-SD-109** | Proximity Search, Geospatial Indexing & Location-Based Services | ordering | 2 | A | Module 22 |
+| **Q-SD-110** | Proximity Search, Geospatial Indexing & Location-Based Services | multi | 3 | A, B | Module 22 |
+| **Q-SD-111** | Real-Time Ephemeral Location Sharing & High-Fanout Pub/Sub | scenario | 3 | B | Module 23 |
+| **Q-SD-112** | Real-Time Ephemeral Location Sharing & High-Fanout Pub/Sub | single | 3 | B | Module 23 |
+| **Q-SD-113** | Real-Time Ephemeral Location Sharing & High-Fanout Pub/Sub | scenario | 3 | A | Module 23 |
+| **Q-SD-114** | Real-Time Ephemeral Location Sharing & High-Fanout Pub/Sub | ordering | 2 | A | Module 23 |
+| **Q-SD-115** | Real-Time Ephemeral Location Sharing & High-Fanout Pub/Sub | multi | 3 | A, B | Module 23 |
+| **Q-SD-116** | Digital Wallets, Distributed Ledgers, Event Sourcing & Raft CQRS | scenario | 3 | B | Module 24 |
+| **Q-SD-117** | Digital Wallets, Distributed Ledgers, Event Sourcing & Raft CQRS | single | 3 | B | Module 24 |
+| **Q-SD-118** | Digital Wallets, Distributed Ledgers, Event Sourcing & Raft CQRS | scenario | 3 | B | Module 24 |
+| **Q-SD-119** | Digital Wallets, Distributed Ledgers, Event Sourcing & Raft CQRS | ordering | 2 | A | Module 24 |
+| **Q-SD-120** | Digital Wallets, Distributed Ledgers, Event Sourcing & Raft CQRS | multi | 3 | A, B | Module 24 |
+| **Q-SD-121** | Reliable AI Systems: Validator Sandwich & Leaky Egress | scenario | 2 | B | Module 25 |
+| **Q-SD-122** | Reliable AI Systems: Guarded Semantic Caching | single | 3 | B | Module 25 |
+| **Q-SD-123** | Reliable AI Systems: Calibrated HITL Routing | ordering | 3 | A | Module 25 |
+| **Q-SD-124** | Reliable AI Systems: Atomic Limits & Bounded Agents | multi | 3 | B, D | Module 25 |
+| **Q-SD-125** | Reliable AI Systems: Multi-Provider Resilience | scenario | 3 | B | Module 25 |
+| **Q-SD-126** | Reliable AI Systems: OpenTelemetry GenAI & Silent Drift | scenario | 3 | B | Module 25 |
+| **Q-SD-127** | Secure-by-Design: Domain Primitives & BOLA Prevention | scenario | 3 | B | Module 26 |
+| **Q-SD-128** | Secure-by-Design: Identity Taxonomy & Token Custody | single | 2 | B | Module 26 |
+| **Q-SD-129** | Secure-by-Design: 7-Layer API Defense Composition | multi | 3 | A, C | Module 26 |
+| **Q-SD-130** | Secure-by-Design: Redaction & Fail-Closed Release Gates | scenario | 3 | B | Module 26 |
+| **Q-SD-131** | Edge & Load Balancing: CGNAT Affinity & LB SPOF Removal | scenario | 3 | B | Module 03 |
+| **Q-SD-132** | Data Modeling & API Design: CAP/PACELC Selection & HTTP Method Semantics | multi | 3 | C, D | Module 04 |
+| **Q-SD-133** | Caching Strategies: Write-Around vs. Write-Through & Write-Behind | single | 2 | A | Module 05 |
+| **Q-SD-134** | Requirements & Delivery: Engineering Specification Documents & ADR Linkage | multi | 2 | A, B | Module 01 |
+| **Q-SD-135** | Backend Architecture Patterns: Modular Monolith vs. Microservices Crossover | scenario | 3 | B | Module 27 |
+| **Q-SD-136** | Backend Architecture Patterns: Hexagonal Ports & Adapters Dependency Inversion | single | 2 | B | Module 27 |
+| **Q-SD-137** | Backend Architecture Patterns: CQRS Eventual Consistency & Projection Lag | scenario | 3 | C | Module 27 |
+| **Q-SD-138** | Backend Architecture Patterns: Event-Driven Outbox, Idempotency & Serverless Economics | multi | 3 | A, C | Module 27 |
+| **Q-SD-139** | UPI Payment Switch: Timeout Ambiguity & ReqChkTxn Reconciliation | scenario | 3 | B | Module 28 |
+| **Q-SD-140** | IRCTC Multi-Segment Ticketing: Bitmask Inventory Invariant | single | 3 | B | Module 28 |
+| **Q-SD-141** | Zoom Video Conferencing: P2P Mesh vs. SFU + Simulcast vs. MCU | single | 2 | B | Module 28 |
+| **Q-SD-142** | GitHub Code Hosting: Git Packfile Storage & Code Search | multi | 3 | A, B | Module 28 |
+| **Q-SD-143** | LinkedIn Social Graph: Bidirectional k-Hop Traversal | single | 2 | B | Module 28 |
+| **Q-SD-144** | Zerodha Kite Brokerage: Pre-Trade RMS & Order State Machine | scenario | 3 | B | Module 28 |
+| **Q-SD-145** | Amazon E-Commerce: Discovery vs. Checkout Consistency Boundary | single | 2 | B | Module 28 |
+| **Q-SD-146** | Zomato Food Delivery: Three-Sided Marketplace Dispatch | scenario | 2 | B | Module 28 |
+| **Q-SD-147** | Google Search Serving: Document-Partitioned Scatter-Gather | single | 3 | A | Module 28 |
+| **Q-SD-148** | Domain Deltas: Slack, Spotify, and Airbnb | multi | 2 | A, B | Module 28 |
+| **Q-SD-149** | Quick Commerce: Union Availability and Atomic Multi-Centre Baskets | single | 3 | A | Module 31 |
+| **Q-SD-150** | Swipe-Match: The Reciprocal-Swipe Race | single | 3 | A | Module 31 |
+| **Q-SD-151** | Online Judge: Sandbox Pool and Surge Sizing | scenario | 2 | B | Module 31 |
+| **Q-SD-152** | Live Comments: The Push-to-Pull Regime Switch | single | 3 | C | Module 31 |
+| **Q-SD-153** | Post Search: Log-Scale Like Updates with Exact Re-Rank | single | 3 | C | Module 31 |
+| **Q-SD-154** | Lake Point Queries: Prune vs Resolve | multi | 3 | A, C | Module 31 |
+| **Q-SD-155** | Figma Multiplayer: Server-Ordered Simplified CRDT | single | 2 | A | Module 31 |
+| **Q-SD-156** | Shopify Reservations: Why the Pool Lives in MySQL | scenario | 3 | A | Module 31 |
+| **Q-SD-157** | Slack Job Queue: RAM Lockup and Commit-After-Write | single | 2 | B | Module 31 |
+| **Q-SD-158** | ZGateway: Batching vs Coalescing | single | 2 | A | Module 31 |
 
 ## Timed Mock Exam: Written Architecture Drill (50 Questions · 75 Minutes)
 
@@ -3268,7 +3431,7 @@ Simulate written Staff/Principal screening conditions using this 50-question sub
 
 - **Time limit**: **75 minutes** (~90 seconds per question). Do not open `<details>` answer blocks until you finish all 50 items.
 - **Scoring & Calibration**: Score 1 point per exact question match (partial credit is not awarded on `multi` questions).
-  - **Senior readiness**: $\ge 36 / 50$ ($72\%$)
+  - **Architect readiness**: $\ge 36 / 50$ ($72\%$)
   - **Staff readiness**: $\ge 42 / 50$ ($84\%$)
   - **Principal readiness**: $\ge 46 / 50$ ($92\%$)
 
@@ -3384,7 +3547,7 @@ Run each loop with a blank whiteboard or Markdown scratchpad under a strict **60
 
 #### Loop A · Staff/Principal Grading Rubric (0–4 Scale)
 
-| Dimension | 0–1 (Below Senior) | 2 (Solid Senior) | 3 (Staff) | 4 (Principal) |
+| Dimension | 0–1 (Foundational gap) | 2 (Proficient) | 3 (Staff) | 4 (Principal) |
 | --- | --- | --- | --- | --- |
 | **Framing & Quantitative Sizing** | Skips capacity math or miscalculates orders of magnitude; conflates 10M fans with 10M DB TPS. | Estimates QPS, storage, and basic bandwidth; separates browsing from checkout writes. | Applies Little's Law to DB pools, models bitset seat-map egress, and explicitly logs single-event consistency vs multi-region latency trade-offs. | Models shard-level write ceilings, waiting-room drain math, currency minor-unit precision (`JPY` 0 decimals vs `USD` 2), and error-budget margins proactively. |
 | **Contention & Seat-Hold Correctness** | Relies on `READ COMMITTED` read-then-write or unguarded `FOR UPDATE` causing deadlocks/oversell. | Uses TTL holds + optimistic locking (`version`) or `SKIP LOCKED` for GA seats. | Synthesizes Edge Virtual Waiting Room + sharded atomic holds + monotonic fencing tokens closing the TTL expiry vs GC-pause race. | Proves safety under every interleaving (hold expiry vs late payment, Auth-vs-Capture voiding, sharded seat-section partitioning for single mega-events). |
@@ -3432,7 +3595,7 @@ Run each loop with a blank whiteboard or Markdown scratchpad under a strict **60
 
 #### Loop B · Staff/Principal Grading Rubric (0–4 Scale)
 
-| Dimension | 0–1 (Below Senior) | 2 (Solid Senior) | 3 (Staff) | 4 (Principal) |
+| Dimension | 0–1 (Foundational gap) | 2 (Proficient) | 3 (Staff) | 4 (Principal) |
 | --- | --- | --- | --- | --- |
 | **Quantitative GPU & Concurrency Math** | Treats GPUs like stateless CPU web workers; ignores KV-cache VRAM or open SSE stream concurrency. | Estimates total QPS and rough GPU count from throughput tokens/sec. | Computes exact KV-cache KiB/token (layers × KV heads × head_dim × 2 × bytes), active concurrency via Little's Law, and TTFT vs ITL latency budgets. | Connects FP8 KV quantization, prefix-share hit ratios, and HBM bandwidth vs FLOP bottlenecks directly to node topology and egress/GPU cost modeling. |
 | **Inference & RAG Architecture** | Proposes naive REST polling and static batching on single-GPU Flask servers. | Includes vector DB RAG, SSE streaming, continuous batching, and basic caching. | Designs PagedAttention block allocation, continuous iteration-level batching, prefill-decode disaggregation, and hybrid BM25+vector retrieval under TTFT budget. | Optimizes prefix-aware consistent-hash routing (routing same tenant/session to warm KV cache affinity via P2C/consistent hash) and chunked prefill scheduling. |

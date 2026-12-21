@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createClient, createCluster } from 'redis';
 import { getServer, shutdown, type Server } from './harness.ts';
-import { keySlot } from '../src/cluster.ts';
+import { keySlot } from '../lib/cluster.ts';
 
 after(shutdown);
 

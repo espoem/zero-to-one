@@ -11,8 +11,8 @@ import {
   parseKeysizes,
   scanOrder,
   slowCycleBudgetMicros,
-} from './src/keyspace.ts';
-import { mulberry32 } from './src/zset.ts';
+} from './lib/keyspace.ts';
+import { mulberry32 } from './lib/zset.ts';
 
 test('active-expire-effort rescales every constant (expire.c activeExpireCycle)', () => {
   assert.deepEqual(activeExpireParams(1), {

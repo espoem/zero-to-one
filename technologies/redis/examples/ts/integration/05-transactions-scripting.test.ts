@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createHash } from 'node:crypto';
 import { connect, needDedicated, needVersion, k, shutdown, rawConn } from './harness.ts';
-import { toJS } from '../src/resp.ts';
-import { loadScript } from '../src/lua.ts';
+import { toJS } from '../lib/resp.ts';
+import { loadScript } from '../lib/lua.ts';
 
 after(shutdown);
 

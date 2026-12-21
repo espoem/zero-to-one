@@ -1,78 +1,18 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import crypto from 'node:crypto';
 import * as jose from 'jose';
+import {
+  computeAtHash,
+  linkOrAuthenticateFederatedUser,
+  type FederatedClaims,
+  type LocalUser,
+} from './lib/07-oidc.ts';
 
 /**
  * Module 07: OpenID Connect (OIDC), Identity Federation & Token Exchange
  * Demonstrates ID Token mathematical validation, at_hash computation (OIDC Core §3.1.3.6),
  * and federated account linking defenses against the "nOAuth" attack class.
  */
-
-// Compute OIDC at_hash (Access Token Hash) per OIDC Core §3.1.3.6
-function computeAtHash(accessToken: string, _alg: string = 'RS256'): string {
-  // 1. Hash access token using matching hash algorithm (SHA-256 for RS256/ES256)
-  const hash = crypto.createHash('sha256').update(accessToken, 'ascii').digest();
-  // 2. Take the leftmost half of the hash digest (first 16 bytes)
-  const leftmostHalf = hash.subarray(0, hash.length / 2);
-  // 3. Base64URL-encode those bytes
-  return leftmostHalf.toString('base64url');
-}
-
-// Federated Account Linking Rule Engine (nOAuth Defense)
-interface FederatedClaims {
-  iss: string;
-  sub: string;
-  email?: string;
-  email_verified?: boolean;
-}
-
-interface LocalUser {
-  id: string;
-  email: string;
-  federatedLinks: { iss: string; sub: string }[];
-}
-
-function linkOrAuthenticateFederatedUser(
-  claims: FederatedClaims,
-  trustedIssuer: string,
-  userDatabase: Map<string, LocalUser>,
-): { success: boolean; user?: LocalUser; error?: string } {
-  // 1. Issuer Validation
-  if (claims.iss !== trustedIssuer) {
-    return { success: false, error: 'untrusted_issuer' };
-  }
-
-  // 2. First check if user is already linked by immutable (iss, sub) tuple
-  for (const user of userDatabase.values()) {
-    const linked = user.federatedLinks.some(
-      (link) => link.iss === claims.iss && link.sub === claims.sub,
-    );
-    if (linked) {
-      return { success: true, user };
-    }
-  }
-
-  // 3. If attempting account linking via email, strictly enforce email_verified: true!
-  // THE "nOAuth" DEFENSE:
-  if (!claims.email) {
-    return { success: false, error: 'missing_email_claim' };
-  }
-
-  if (claims.email_verified !== true) {
-    // REJECT: Attacker registered unverified email on multi-tenant IdP!
-    return { success: false, error: 'email_not_verified_rejection' };
-  }
-
-  // Find pre-existing local user by verified email
-  const existingUser = userDatabase.get(claims.email);
-  if (existingUser) {
-    existingUser.federatedLinks.push({ iss: claims.iss, sub: claims.sub });
-    return { success: true, user: existingUser };
-  }
-
-  return { success: false, error: 'user_not_found' };
-}
 
 describe('Module 07: OIDC Token Validation & Federated Identity Defense', () => {
   it('correctly computes OIDC at_hash per RFC specification', () => {

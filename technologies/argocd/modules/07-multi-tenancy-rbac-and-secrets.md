@@ -204,53 +204,32 @@ Let $ U $ be the set of users, $ R $ be the set of roles, $ P $ be the set of pe
 
 ### Pseudocode: AppProject Validation Algorithm
 
-The following CLRS-style pseudocode demonstrates how Argo CD validates incoming application creation or sync requests against AppProject boundaries.
+The following CLRS-style pseudocode demonstrates how Argo CD validates incoming application creation or sync requests against AppProject source-repository and destination boundaries. The helper below evaluates source and destination axes; manifest allow/deny lists are evaluated by the controller before applying each resource.
 
-```python
-// Algorithm: ValidateAppProjectAccess
-// Input: AppRequest req, AppProject proj
-// Output: Boolean (Authorized or Rejected)
+<!-- algorithm: VALIDATE_APP_PROJECT_ACCESS lib=../examples/ts/lib/argocd-model.ts#validateAppProjectAccess -->
 
-function ValidateAppProjectAccess(req, proj):
-    // Loop Invariant: Every constraint axis must be evaluated independently
-    // without short-circuiting security audits.
-
-    // 1. Validate Source Repository
-    source_allowed = false
-    for repo in proj.spec.sourceRepos:
-        if MatchGlob(repo, req.source.repoURL):
-            source_allowed = true
-            break
-    if not source_allowed:
-        RaiseSecurityError("Source repository not permitted by AppProject")
-        return false
-
-    // 2. Validate Destination Cluster and Namespace
-    dest_allowed = false
-    for dest in proj.spec.destinations:
-        server_match = (dest.server == req.destination.server) or (dest.name == req.destination.name)
-        ns_match = MatchGlob(dest.namespace, req.destination.namespace)
-        if server_match and ns_match:
-            dest_allowed = true
-            break
-    if not dest_allowed:
-        RaiseSecurityError("Destination server/namespace not permitted by AppProject")
-        return false
-
-    // 3. Validate Resource Allow/Deny Lists for Manifests
-    for manifest in req.manifests:
-        gvk = manifest.GroupVersionKind
-        if MatchesAny(gvk, proj.spec.namespaceResourceBlacklist):
-            RaiseSecurityError("Blacklisted resource kind detected: " + gvk.Kind)
-            return false
-
-        is_whitelisted = MatchesAny(gvk, proj.spec.namespaceResourceWhitelist) or MatchesAny(gvk, proj.spec.clusterResourceWhitelist)
-        if not is_whitelisted:
-            RaiseSecurityError("Resource kind not whitelisted: " + gvk.Kind)
-            return false
-
-    return true
+```text
+VALIDATE_APP_PROJECT_ACCESS(project, targetRepo, destServer, destNamespace)
+ 1  repoAllowed ← false
+ // invariant: repoAllowed is true exactly when a processed sourceRepos entry matches targetRepo by "*", exact equality, or prefix before a trailing "*"
+ 2  for each rule r in project.sourceRepos
+ 3      if r = "*" or r = targetRepo or (r ends with "*" and targetRepo starts with r without its trailing "*")
+ 4          repoAllowed ← true
+ 5  destAllowed ← false
+ // invariant: destAllowed is true exactly when a processed destination matches destServer (or "*") and destNamespace (or "*" / trailing "*" prefix)
+ 6  for each d in project.destinations
+ 7      serverMatch ← (d.server = "*" or d.server = destServer)
+ 8      namespaceMatch ← (d.namespace = "*" or d.namespace = destNamespace or (d.namespace ends with "*" and destNamespace starts with d.namespace without its trailing "*"))
+ 9      if serverMatch and namespaceMatch
+ 10         destAllowed ← true
+ 11 return repoAllowed and destAllowed
 ```
+
+**Optimizations:** Both allow lists are scanned linearly and the two booleans are combined only after both axes are evaluated, which keeps authorization decisions easy to audit independently. Indexing patterns or checking exact matches before wildcard prefixes reduces comparisons on large projects, and memoizing per-request decisions avoids repeat scans for multi-document syncs; the trade-off is stale authorization if project rules change while a request is in flight.
+
+**Complexity:** $O(|sourceRepos| + |destinations|)$ pattern checks per validation request, with $O(1)$ extra space; pattern comparison cost is linear in pattern length.
+
+**Implementation:** [`argocd-model.ts`](../examples/ts/lib/argocd-model.ts) exports `validateAppProjectAccess`, verified by the suite in [`../examples/ts/07-multi-tenancy-rbac-and-secrets.test.ts`](../examples/ts/07-multi-tenancy-rbac-and-secrets.test.ts). The stateful authorization decision is also modeled by the bounded TLA-ts spec in [`07-appproject-boundary.tla.ts`](../examples/ts/tla/07-appproject-boundary.tla.ts).
 
 ---
 
@@ -289,6 +268,41 @@ Multi-tenancy and runtime security in Argo CD do not operate in a vacuum. They i
 3. **SOPS Decryption Failures Due to Expired KMS Credentials**: If the `argocd-repo-server` pod lacks IAM role assumptions or GCP workload identity bindings, SOPS CMP plugins fail with decryption timeouts. _Mitigation_: Configure liveness probes on sidecar containers and monitor `argocd_repo_server_request_duration_seconds`.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A broad wildcard in `sourceRepos` admits an unrelated fork**
+
+- **Naive assumption / failure mode:** A project lists `https://github.com/org/*` believing only the team's main repository matches.
+- **Mechanism and observable signal:** The repository matcher treats `*` as a prefix rule on the URL string, so any repository below the same prefix such as `https://github.com/org/attacker-repo` matches and its manifests can be synced; observable in audit logs as a successful sync from repository URLs never reviewed by platform engineering.
+- **Production practice and trade-off:** List exact repository URLs or tightly scoped prefixes ending in `.git`, and add policy checks that reject broad organization-level wildcards in production AppProjects; the trade-off is editing the project for every new repository.
+
+**Case 2: Casbin rule typo fails closed and locks out the on-call SRE**
+
+- **Naive assumption / failure mode:** Operators edit `argocd-rbac-cm` in production and expect a malformed CSV line to be ignored with a warning.
+- **Mechanism and observable signal:** The policy engine parses the ConfigMap as Casbin CSV rules and fails closed when syntax is invalid, so non-admin users lose all permissions; observable as authorization denials for previously working users immediately after the ConfigMap update while admin bootstrap tokens still work.
+- **Production practice and trade-off:** Validate the policy file with the CLI's local RBAC validation before updating the ConfigMap and keep a break-glass admin token; the trade-off is an extra validation step in every RBAC change.
+
+**Case 3: A developer with `sync` rights can read pod logs after migrating to v3 RBAC**
+
+- **Naive assumption / failure mode:** The team assumes pre-v3 application-level permissions still grant log viewing implicitly.
+- **Mechanism and observable signal:** In v3, sub-resource actions such as logs and exec are decoupled from application `get`/`sync` policies; a developer with only `applications, sync` receives an explicit authorization denial when streaming logs, observable as 403 responses after upgrade despite unchanged role bindings.
+- **Production practice and trade-off:** Explicitly add `logs, get` or `exec, create` Casbin rules for roles that need them and document the v3 breaking change, or keep those actions with a separate SRE role; the trade-off is more policy lines against least-privilege clarity.
+
+## Expert and Niche Boundary Cases
+
+- **Source-repo wildcard matching is prefix-based on the literal before `*` — Trigger:** a project permits `https://github.com/org/team-a-*` and a request targets `https://github.com/org/team-a-repo` versus `https://github.com/org/forbidden-repo`. **Observable signal:** the first matches and the second is rejected even when the destination namespace is permitted. **Blast radius:** an overly broad prefix can admit repositories outside the intended tenant boundary and allow supply-chain injection into that project's namespaces. **Decision/containment rule:** keep source-repo patterns as narrow exact URLs or explicit prefixes and audit every wildcard in production projects. Proof: [`../examples/ts/07-multi-tenancy-rbac-and-secrets.test.ts`](../examples/ts/07-multi-tenancy-rbac-and-secrets.test.ts) › `"07-multi-tenancy-rbac-and-secrets: AppProject Boundary Enforcement"` — the assertions accept the permitted `team-a-repo` prefix and reject `forbidden-repo` while destinations match.
+- **Impersonation is not a substitute for project destination restriction — Trigger:** controller impersonation is enabled for a user who has cluster-level write RBAC but the AppProject forbids the destination namespace. **Observable signal:** the API server would allow the impersonated request, but Argo CD's project validation rejects the sync before it reaches the cluster. **Blast radius:** skipping project validation lets a user with cluster rights bypass GitOps tenant boundaries. **Decision/containment rule:** enforce both layers — project destination and resource lists for GitOps scope, and Kubernetes impersonated RBAC for cluster enforcement. Proof: non-executable — controller impersonation headers and API server authorization require a live cluster not executed by the hermetic suite; see [§2](#2-casbin-3x-fine-grained-rbac-and-impersonation).
+- **SOPS decryption leaves plaintext in the repo-server cache — Trigger:** a SOPS sidecar decrypts a Secret manifest and another source references the same path for a different tenant. **Observable signal:** rendered manifests in the repo-server response include decrypted values keyed by repository path and revision. **Blast radius:** any principal able to read rendered manifests or repo-server memory can see decrypted secrets. **Decision/containment rule:** restrict access to repo-server endpoints and rendered-manifest caches, rotate encrypted data keys if cache exposure is suspected, and prefer runtime ESO injection for high-value secrets. Proof: non-executable — cache contents and sidecar decryption require live plugin execution outside the hermetic suite; see [§4](#4-gitops-secrets-management-sops-and-external-secrets-operator).
+
+## Continuity
+
+- **Previous module:** [Module 06: ApplicationSets at Scale](06-applicationsets-and-generators.md) generates Applications across clusters whose access this module restricts with projects, RBAC, and secret boundaries.
+- **Next module:** [Module 08: Repository Topology and Environment Promotion](08-repo-structure-promotion-and-hydrator.md) organizes the repositories and promotion flow that these tenancy boundaries govern.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md) places multi-tenancy and security at the seventh stop of the ordered route.
+- **Cross-track ownership:** [security-identity · Module 10 §1: Evolution of Access Control Models](../../../architecture/security-identity/modules/10-authorization-models.md#1-evolution-of-access-control-models) owns authorization model theory; this track adds Casbin policy syntax, AppProject boundaries, and Argo CD v3 sub-resource decoupling.
+- **Cross-track ownership:** [terraform · Module 08 §1: The Policy-as-Code Model and Admission Architecture](../../terraform/modules/08-testing-and-policy-as-code.md#1-the-policy-as-code-model-and-admission-architecture) owns policy-as-code engines; this track adds Argo CD project guardrails and admission-time manifest restrictions.
+- **Cross-track ownership:** [security-identity · Module 03 §5: Enterprise Secrets Management Architecture](../../../architecture/security-identity/modules/03-passwords-and-secrets-at-rest.md#5-enterprise-secrets-management-architecture) owns secrets management theory; this track adds SOPS sidecar CMP and External Secrets Operator GitOps patterns.
 
 ## Interview Drill
 

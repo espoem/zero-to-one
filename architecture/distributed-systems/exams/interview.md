@@ -1,10 +1,10 @@
 # Distributed Systems Question Bank & Mock Examination
 
-This bank contains 75 rigorous questions covering distributed systems theory, protocol mechanics, invariant proofs, failure modes, and principal/staff-level architecture, aligned with **MIT 6.5840**, **Cambridge CST Part II**, and **Senior/Staff Distributed Systems Engineering Loops**.
+This bank contains 76 rigorous questions covering distributed systems theory, protocol mechanics, invariant proofs, failure modes, and principal/staff-level architecture, aligned with **MIT 6.5840**, **Cambridge CST Part II**, and **Principal/Staff Distributed Systems Engineering Loops**.
 
 ---
 
-## Part 1: Domain Question Banks (Questions 1–75)
+## Part 1: Domain Question Banks (Questions 1–76)
 
 ## Domain 1: System Models, Impossibility & CAP
 
@@ -24,7 +24,7 @@ Which of the following describes the fundamental distinction between an asynchro
 - Why not A: In the standard asynchronous model, messages sent across non-faulty links are eventually delivered (they are not dropped indefinitely), but no time bound can be placed on arrival.
 - Why not C: In an asynchronous network, an arbitrary delay is indistinguishable from a node crash, making perfect failure detection impossible.
 - Why not D: Physical clocks cannot be synchronized in an asynchronous model.
-- Ref: [modules/01-system-models-and-impossibility.md](../modules/01-system-models-and-impossibility.md#2-network-timing-models), Dwork, Lynch, Stockmeyer (1988)
+- Ref: [modules/01-system-models-and-impossibility.md](../modules/01-system-models-and-impossibility.md#2-network-timing-models), Dwork, Lynch, Stockmeyer (1988), https://groups.csail.mit.edu/tds/papers/Lynch/jacm88.pdf
 
 </details>
 
@@ -44,7 +44,7 @@ In the classic Two Generals Problem, General A sends a message $m_1$ ("Attack at
 - Why not A: Two Generals concerns message omission, not Byzantine arbitrary behavior.
 - Why not C: The problem is a foundational mathematical result, independent of transport protocols like TCP.
 - Why not D: Time drift is irrelevant to the message-loss impossibility proof.
-- Ref: [modules/01-system-models-and-impossibility.md](../modules/01-system-models-and-impossibility.md#3-the-two-generals-problem-consensus-over-unreliable-channels), Gray (1978)
+- Ref: [modules/01-system-models-and-impossibility.md](../modules/01-system-models-and-impossibility.md#3-the-two-generals-problem-consensus-over-unreliable-channels), Gray (1978), https://www.cl.cam.ac.uk/teaching/1415/ConcDisSys/
 
 </details>
 
@@ -64,7 +64,7 @@ What is the precise statement and consequence of the Fischer-Lynch-Paterson (FLP
 - Why not A: FLP proves impossibility for even $f = 1$; majority quorums cannot circumvent FLP in pure asynchronous models without timeouts, randomization, or partial synchrony.
 - Why not C: FLP applies to crash faults in asynchronous systems, not synchronous Byzantine rounds.
 - Why not D: This confuses FLP with CAP/PACELC.
-- Ref: [modules/01-system-models-and-impossibility.md](../modules/01-system-models-and-impossibility.md#4-the-flp-impossibility-theorem), Fischer, Lynch, Paterson (1985)
+- Ref: [modules/01-system-models-and-impossibility.md](../modules/01-system-models-and-impossibility.md#4-the-flp-impossibility-theorem), Fischer, Lynch, Paterson (1985), https://groups.csail.mit.edu/tds/papers/Lynch/jacm85.pdf
 
 </details>
 
@@ -82,7 +82,7 @@ In Daniel Abadi's PACELC theorem, what does the acronym stand for?
 **A.** PACELC expands the CAP theorem by observing that partitions are rare: If there is a **P**artition, how does your system trade off **A**vailability versus **C**onsistency? **E**lse (during normal failure-free operation), how does your system trade off **L**atency versus **C**onsistency?
 
 - Why not B, C, D: These are fictitious expansions.
-- Ref: [modules/01-system-models-and-impossibility.md](../modules/01-system-models-and-impossibility.md#5-cap-theorem-formal-gilbert-lynch-statement-and-pacelc), Abadi (2012)
+- Ref: [modules/01-system-models-and-impossibility.md](../modules/01-system-models-and-impossibility.md#5-cap-theorem-formal-gilbert-lynch-statement-and-pacelc), Abadi (2012), https://www.cs.umd.edu/~abadi/papers/abadi-pacelc.pdf
 
 </details>
 
@@ -102,7 +102,7 @@ In Lamport's classification of distributed system properties, which of the follo
 - Why not A: The classifications are inverted.
 - Why not C: Termination in under 100ms is a timed safety property, not pure liveness.
 - Why not D: Encryption is a safety invariant.
-- Ref: [modules/01-system-models-and-impossibility.md](../modules/01-system-models-and-impossibility.md#6-safety-vs-liveness-lamports-dual-axioms), Alpern & Schneider (1985)
+- Ref: [modules/01-system-models-and-impossibility.md](../modules/01-system-models-and-impossibility.md#6-safety-vs-liveness-lamports-dual-axioms), Alpern & Schneider (1985), https://www.cs.cornell.edu/fbs/publications/DefLiveness.pdf
 
 </details>
 
@@ -126,7 +126,7 @@ A payments service experiences a network timeout while calling a third-party bil
 - Why not A: TCP state is ephemeral and connection-scoped; it does not deduplicate across distinct connections.
 - Why not C: 2PC requires an explicit coordinator protocol; standard HTTP POSTs do not participate in 2PC.
 - Why not D: Throwing an error in the client does not alter the fact that the remote server already executed the charge.
-- Ref: [modules/02-networks-rpc-and-failure-detection.md](../modules/02-networks-rpc-and-failure-detection.md), Birrell & Nelson (1984)
+- Ref: [modules/02-networks-rpc-and-failure-detection.md](../modules/02-networks-rpc-and-failure-detection.md#1-remote-procedure-call-rpc-semantics), Birrell & Nelson (1984), https://pdos.csail.mit.edu/6.824/
 
 </details>
 
@@ -146,7 +146,7 @@ In a large distributed microservice mesh experiencing downstream database overlo
 - Why not B: Calculating backoff sleep delays takes negligible CPU cycles.
 - Why not C: Jitter modifies the timing delay, not the payload size.
 - Why not D: Application-layer retry logic operates above the transport layer.
-- Ref: [modules/02-networks-rpc-and-failure-detection.md](../modules/02-networks-rpc-and-failure-detection.md#jitter-strategies-aws-architecture--marc-brooker), Brooker (AWS Architecture Blog 2015)
+- Ref: [modules/02-networks-rpc-and-failure-detection.md](../modules/02-networks-rpc-and-failure-detection.md#jitter-strategies-aws-architecture--marc-brooker), Brooker (AWS Architecture Blog 2015), https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/
 
 </details>
 
@@ -166,7 +166,7 @@ A downstream cache cluster restarts after a power failure. During the reboot, al
 - Why not A: Nodes are not malicious or compromised; they are simply overloaded.
 - Why not C: The database is thrashing under CPU saturation, not blocked in a cyclic lock dependency.
 - Why not D: There is no partitioning of consensus leaders.
-- Ref: [modules/02-networks-rpc-and-failure-detection.md](../modules/02-networks-rpc-and-failure-detection.md#3-retries-backoff-and-metastable-failures), Bronson et al. (OSDI 2022)
+- Ref: [modules/02-networks-rpc-and-failure-detection.md](../modules/02-networks-rpc-and-failure-detection.md#3-retries-backoff-and-metastable-failures), Bronson et al. (OSDI 2022), https://www.usenix.org/conference/osdi22/presentation/huang
 
 </details>
 
@@ -186,7 +186,7 @@ How does the $\Phi$-Accrual Failure Detector (Hayashibara et al.) differ from a 
 - Why not A: It is a local statistical detector, not a consensus protocol.
 - Why not C: FLP proves that in asynchronous networks, false positives cannot be eliminated if crash faults are to be detected in finite time.
 - Why not D: It measures local time intervals between received heartbeats; no physical clock synchronization is needed.
-- Ref: [modules/02-networks-rpc-and-failure-detection.md](../modules/02-networks-rpc-and-failure-detection.md#4-failure-detectors-from-static-timeouts-to-phi-accrual), Hayashibara et al. (SRDS 2004)
+- Ref: [modules/02-networks-rpc-and-failure-detection.md](../modules/02-networks-rpc-and-failure-detection.md#4-failure-detectors-from-static-timeouts-to-phi-accrual), Hayashibara et al. (SRDS 2004), https://www.cl.cam.ac.uk/teaching/1415/ConcDisSys/
 
 </details>
 
@@ -206,7 +206,7 @@ In the SWIM (Structured Weakly-Consistent Infection-Style Process Group Membersh
 - Why not B: Declaring dead immediately without indirect probing causes severe false positives on transient packet drops.
 - Why not C: SWIM is decentralized and peer-to-peer; it does not use ZooKeeper.
 - Why not D: ICMP does not check process-level health and does not scale in distributed groups.
-- Ref: [modules/02-networks-rpc-and-failure-detection.md](../modules/02-networks-rpc-and-failure-detection.md#6-the-swim-gossip-protocol), Das, Gupta, Motivala (DSN 2002)
+- Ref: [modules/02-networks-rpc-and-failure-detection.md](../modules/02-networks-rpc-and-failure-detection.md#6-the-swim-gossip-protocol), Das, Gupta, Motivala (DSN 2002), https://www.cs.cornell.edu/projects/Quicksilver/public_pdfs/SWIM.pdf
 
 </details>
 
@@ -230,7 +230,7 @@ Two distinct database nodes, Node 1 and Node 2, synchronize their physical time 
 - Why not A: LWW compares timestamps, not physical UTC reality.
 - Why not C: Standard LWW storage systems (like Apache Cassandra) do not detect clock anomalies or throw exceptions.
 - Why not D: NTP does not reset database journals.
-- Ref: [modules/03-time-clocks-and-ordering.md](../modules/03-time-clocks-and-ordering.md#1-physical-clocks-skew-drift-and-non-monotonicity), Kleppmann (DDIA 2e Chapter 8)
+- Ref: [modules/03-time-clocks-and-ordering.md](../modules/03-time-clocks-and-ordering.md#1-physical-clocks-skew-drift-and-non-monotonicity), Kleppmann (DDIA 2e Chapter 8), https://www.cl.cam.ac.uk/teaching/1415/ConcDisSys/
 
 </details>
 
@@ -250,7 +250,7 @@ Given Lamport timestamps $L(a)$ and $L(b)$ for two events $a$ and $b$, what can 
 - Why not A: Lamport clocks cannot distinguish causal dependency from concurrency.
 - Why not B: Lamport logical time is completely decoupled from physical real time.
 - Why not D: Events can occur on distinct nodes in the cluster.
-- Ref: [modules/03-time-clocks-and-ordering.md](../modules/03-time-clocks-and-ordering.md#1-lamport-logical-clocks-scalar), Lamport (CACM 1978)
+- Ref: [modules/03-time-clocks-and-ordering.md](../modules/03-time-clocks-and-ordering.md#1-lamport-logical-clocks-scalar), Lamport (CACM 1978), https://lamport.azurewebsites.net/pubs/time-clocks.pdf
 
 </details>
 
@@ -270,7 +270,7 @@ In a 3-node cluster ($A, B, C$), event $x$ has vector timestamp $V(x) = [A: 2, B
 - Why not A: $V(x)[B] < V(y)[B]$ contradicts $x \to y$.
 - Why not B: $V(x)[A] > V(y)[A]$ contradicts $y \to x$.
 - Why not D: The vectors have different values.
-- Ref: [modules/03-time-clocks-and-ordering.md](../modules/03-time-clocks-and-ordering.md#3-logical-clocks-lamport-vs-vector-clocks), Mattern (1988), Fidge (1988)
+- Ref: [modules/03-time-clocks-and-ordering.md](../modules/03-time-clocks-and-ordering.md#3-logical-clocks-lamport-vs-vector-clocks), Mattern (1988), Fidge (1988), https://www.cl.cam.ac.uk/teaching/1415/ConcDisSys/
 
 </details>
 
@@ -290,7 +290,7 @@ In Google Spanner, the TrueTime API returns a time interval $[t_{\text{earliest}
 - Why not A: Spanner uses timestamps to serve read-only transactions without acquiring locks or running Paxos rounds.
 - Why not C: Spanner requires GPS receivers and atomic rubidium clocks in each datacenter to enforce a strict $\epsilon$ bound.
 - Why not D: Logical Lamport clocks cannot enforce real-time external consistency across disconnected clients.
-- Ref: [modules/03-time-clocks-and-ordering.md](../modules/03-time-clocks-and-ordering.md#5-google-spanners-truetime-and-commit-wait), Corbett et al. (OSDI 2012)
+- Ref: [modules/03-time-clocks-and-ordering.md](../modules/03-time-clocks-and-ordering.md#5-google-spanners-truetime-and-commit-wait), Corbett et al. (OSDI 2012), https://research.google/pubs/spanner-googles-globally-distributed-database/
 
 </details>
 
@@ -310,7 +310,7 @@ Client 1 acquires a distributed lock with a 10-second TTL from a coordination se
 - Why not A: Storage nodes cannot rely on physical clocks due to skew and drift.
 - Why not C: Client 1 is unaware that its lock expired, so it has no reason to contact Client 2.
 - Why not D: Operating systems do not introspect application-level distributed lock semantics.
-- Ref: [modules/03-time-clocks-and-ordering.md](../modules/03-time-clocks-and-ordering.md#6-distributed-leases-gc-pauses-and-fencing-tokens), Kleppmann (2016)
+- Ref: [modules/03-time-clocks-and-ordering.md](../modules/03-time-clocks-and-ordering.md#6-distributed-leases-gc-pauses-and-fencing-tokens), Kleppmann (2016), https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html
 
 </details>
 
@@ -330,7 +330,7 @@ What is the primary motivation for Hybrid Logical Clocks (HLC, Kulkarni et al.) 
 - Why not A: HLC is an algorithmic software clock protocol.
 - Why not C: HLC establishes a total order; vector clocks are still required to detect concurrent multi-writer conflicts.
 - Why not D: Zero-RTT consensus violates fundamental FLP/Paxos bounds.
-- Ref: [modules/03-time-clocks-and-ordering.md](../modules/03-time-clocks-and-ordering.md#4-hybrid-logical-clocks-hlc), Kulkarni et al. (2014)
+- Ref: [modules/03-time-clocks-and-ordering.md](../modules/03-time-clocks-and-ordering.md#4-hybrid-logical-clocks-hlc), Kulkarni et al. (2014), https://cse.buffalo.edu/tech-reports/2014-04.pdf
 
 </details>
 
@@ -354,7 +354,7 @@ According to the formal definition of Linearizability by Maurice Herlihy and Jea
 - Why not A: Quorum systems can be linearizable without 100% node acknowledgments.
 - Why not C: This describes database serializability, not linearizability of concurrent objects.
 - Why not D: Linearizability is designed specifically for asynchronous, distributed systems without shared clocks.
-- Ref: [modules/04-consistency-models-and-linearizability.md](../modules/04-consistency-models-and-linearizability.md#1-linearizability-formal-herlihy-wing-definition), Herlihy & Wing (ACM TOPLAS 1990)
+- Ref: [modules/04-consistency-models-and-linearizability.md](../modules/04-consistency-models-and-linearizability.md#1-linearizability-formal-herlihy-wing-definition), Herlihy & Wing (ACM TOPLAS 1990), https://cs.brown.edu/~mph/HerlihyW90/p463-herlihy.pdf
 
 </details>
 
@@ -374,7 +374,7 @@ What is the precise difference between **Serializability** (from database transa
 - Why not B: Serializability does not enforce real-time precedence; an execution can be serializable without being linearizable.
 - Why not C: Both are safety properties.
 - Why not D: The definitions are mathematical specifications, independent of implementation protocols.
-- Ref: [modules/04-consistency-models-and-linearizability.md](../modules/04-consistency-models-and-linearizability.md#interview-drill), Kleppmann (DDIA 2e Chapter 7 & 9)
+- Ref: [modules/04-consistency-models-and-linearizability.md](../modules/04-consistency-models-and-linearizability.md#interview-drill), Kleppmann (DDIA 2e Chapter 7 & 9), https://jepsen.io/consistency
 
 </details>
 
@@ -396,7 +396,7 @@ Consider the following execution trace on a single register initially set to `0`
 - Why not A: The operations are strictly non-overlapping in time ($30 < 35$); they are not concurrent.
 - Why not C: Eventual consistency is a weaker model; the question asks whether the trace is _linearizable_.
 - Why not D: Linearizability is non-blocking and does not mandate mutexes.
-- Ref: [modules/04-consistency-models-and-linearizability.md](../modules/04-consistency-models-and-linearizability.md#5-algorithmic-verification-the-wing-gong-wgl-algorithm), Wing & Gong (1993)
+- Ref: [modules/04-consistency-models-and-linearizability.md](../modules/04-consistency-models-and-linearizability.md#5-algorithmic-verification-the-wing-gong-wgl-algorithm), Wing & Gong (1993), https://github.com/anishathalye/porcupine
 
 </details>
 
@@ -416,7 +416,7 @@ In the Wing-Gong (WGL) linearizability checking algorithm, what computational co
 - Why not A: A single topological sort cannot evaluate all valid overlapping interleavings.
 - Why not B: Timestamps do not resolve overlapping concurrent windows.
 - Why not D: Finite traces have a finite permutation space, making the problem decidable.
-- Ref: [modules/04-consistency-models-and-linearizability.md](../modules/04-consistency-models-and-linearizability.md#5-algorithmic-verification-the-wing-gong-wgl-algorithm), Gibbons & Korach (IEEE TPDS 1997)
+- Ref: [modules/04-consistency-models-and-linearizability.md](../modules/04-consistency-models-and-linearizability.md#5-algorithmic-verification-the-wing-gong-wgl-algorithm), Gibbons & Korach (IEEE TPDS 1997), https://jepsen.io/consistency
 
 </details>
 
@@ -436,7 +436,7 @@ A user updates their profile picture on a social network. Upon refreshing the pa
 - Why not A: Monotonic Writes guarantees that a process's writes are serialized in the order they were submitted.
 - Why not B: Writes-Follow-Reads guarantees that if a process reads version $v$ and writes $w$, $w$ is serialized after $v$.
 - Why not D: Profile picture update involves a single user record, not multi-register atomic snapshots.
-- Ref: [modules/04-consistency-models-and-linearizability.md](../modules/04-consistency-models-and-linearizability.md#3-client-session-guarantees), Terry et al. (Bayou, 1994)
+- Ref: [modules/04-consistency-models-and-linearizability.md](../modules/04-consistency-models-and-linearizability.md#3-client-session-guarantees), Terry et al. (Bayou, 1994), https://www.cl.cam.ac.uk/teaching/1415/ConcDisSys/
 
 </details>
 
@@ -456,7 +456,7 @@ What is the **Locality (P-Compositionality)** property of Linearizability, and h
 - Why not B: Locality in this context refers to mathematical decomposition, not disk hardware.
 - Why not C: "P-compositionality" refers to property composition, not node partitioning.
 - Why not D: It is sequential consistency that fails to compose, not linearizability.
-- Ref: [modules/04-consistency-models-and-linearizability.md](../modules/04-consistency-models-and-linearizability.md#1-linearizability-formal-herlihy-wing-definition), Herlihy & Wing (1990)
+- Ref: [modules/04-consistency-models-and-linearizability.md](../modules/04-consistency-models-and-linearizability.md#porcupine-and-p-compositionality), Herlihy & Wing (1990), https://cs.brown.edu/~mph/HerlihyW90/p463-herlihy.pdf
 
 </details>
 
@@ -480,7 +480,7 @@ In asynchronous primary-backup replication, what risk is fundamentally accepted 
 - Why not A: Asynchronous replication explicitly returns _before_ backups acknowledge.
 - Why not C: Primary CPU overhead is $O(N)$ for streaming to $N$ replicas.
 - Why not D: Backups can serve read traffic (subject to replication lag).
-- Ref: [modules/05-replication-protocols-and-quorums.md](../modules/05-replication-protocols-and-quorums.md#1-primary-backup-replication), Kleppmann (DDIA 2e Chapter 5)
+- Ref: [modules/05-replication-protocols-and-quorums.md](../modules/05-replication-protocols-and-quorums.md#1-primary-backup-replication), Kleppmann (DDIA 2e Chapter 5), https://www.cl.cam.ac.uk/teaching/1415/ConcDisSys/
 
 </details>
 
@@ -500,7 +500,7 @@ In standard Chain Replication (Schneider, van Renesse 2004), client writes are s
 - Why not A: Intermediate nodes or the head contain uncommitted writes that may still fail or be rolled back, causing dirty/unlinearizable reads.
 - Why not C: The head sees writes before they are committed; reading from the head would expose uncommitted state.
 - Why not D: Chain replication does not use majority quorums; its strength is $O(1)$ single-node reads at the tail.
-- Ref: [modules/05-replication-protocols-and-quorums.md](../modules/05-replication-protocols-and-quorums.md#2-chain-replication-and-craq), van Renesse & Schneider (OSDI 2004)
+- Ref: [modules/05-replication-protocols-and-quorums.md](../modules/05-replication-protocols-and-quorums.md#2-chain-replication-and-craq), van Renesse & Schneider (OSDI 2004), https://www.cs.cornell.edu/home/rvr/papers/OSDI04.pdf
 
 </details>
 
@@ -520,7 +520,7 @@ How does Chain Replication with Apportioned Queries (CRAQ, Terrace & Freedman 20
 - Why not B: CRAQ avoids running Paxos; it uses the chain structure.
 - Why not C: Chain nodes cannot drop replication without breaking chain integrity.
 - Why not D: Production systems must support concurrent reads and writes.
-- Ref: [modules/05-replication-protocols-and-quorums.md](../modules/05-replication-protocols-and-quorums.md#craq-chain-replication-with-apportioned-queries), Terrace & Freedman (USENIX ATC 2009)
+- Ref: [modules/05-replication-protocols-and-quorums.md](../modules/05-replication-protocols-and-quorums.md#craq-chain-replication-with-apportioned-queries), Terrace & Freedman (USENIX ATC 2009), https://www.usenix.org/legacy/event/usenix09/tech/full_papers/terrace/terrace.pdf
 
 </details>
 
@@ -540,7 +540,7 @@ In a leaderless Dynamo-style cluster of $N=3$ replicas configured with write quo
 - Why not A: Quorum intersection without synchronous read-repair does not prevent non-linearizable reads.
 - Why not C: Leaderless quorums do not acquire distributed locks.
 - Why not D: Quorum reads on available nodes succeed normally.
-- Ref: [modules/05-replication-protocols-and-quorums.md](../modules/05-replication-protocols-and-quorums.md#why-r--w--n-fails-linearizability), Kleppmann (DDIA 2e Chapter 5)
+- Ref: [modules/05-replication-protocols-and-quorums.md](../modules/05-replication-protocols-and-quorums.md#why-r--w--n-fails-linearizability), Kleppmann (DDIA 2e Chapter 5), https://jepsen.io/consistency
 
 </details>
 
@@ -560,7 +560,7 @@ How does the Attiya-Bar-Noy-Dolev (ABD, 1995) protocol eliminate the "New-Then-O
 - Why not A: ABD operates in a purely asynchronous model without clocks.
 - Why not C: ABD is leaderless and decentralized.
 - Why not D: ABD is designed specifically for concurrent clients.
-- Ref: [modules/05-replication-protocols-and-quorums.md](../modules/05-replication-protocols-and-quorums.md#3-quorum-systems-and-the-abd-protocol), Attiya, Bar-Noy, Dolev (JACM 1995)
+- Ref: [modules/05-replication-protocols-and-quorums.md](../modules/05-replication-protocols-and-quorums.md#3-quorum-systems-and-the-abd-protocol), Attiya, Bar-Noy, Dolev (JACM 1995), https://dl.acm.org/doi/10.1145/200836.200869
 
 </details>
 
@@ -580,7 +580,7 @@ In a consensus-based replicated state machine (such as Raft or Multi-Paxos), why
 - Why not A: Memory is not corrupted by disk writes.
 - Why not C: Consensus algorithms do not require follower decryption keys to read local state.
 - Why not D: Operating systems do not introspect consensus roles.
-- Ref: [modules/05-replication-protocols-and-quorums.md](../modules/05-replication-protocols-and-quorums.md), Ongaro (Stanford PhD Thesis 2014)
+- Ref: [modules/05-replication-protocols-and-quorums.md](../modules/05-replication-protocols-and-quorums.md#5-linearizable-read-strategies-in-smr), Ongaro (Stanford PhD Thesis 2014), https://raft.github.io/
 
 </details>
 
@@ -604,7 +604,7 @@ Which of the following defines the four fundamental formal correctness propertie
 - Why not A: These are data transformation concepts.
 - Why not C: These are database ACID transaction properties.
 - Why not D: These are memory consistency models.
-- Ref: [modules/06-consensus-foundations-and-paxos.md](../modules/06-consensus-foundations-and-paxos.md), Lynch (Distributed Algorithms 1996)
+- Ref: [modules/06-consensus-foundations-and-paxos.md](../modules/06-consensus-foundations-and-paxos.md#1-formal-properties-of-consensus), Lynch (Distributed Algorithms 1996), https://www.cl.cam.ac.uk/teaching/1415/ConcDisSys/
 
 </details>
 
@@ -624,7 +624,7 @@ In Single-Decree Paxos, Proposer 1 sends `Prepare(n=100)` to Acceptors $\{A_1, A
 - Why not A: Proposers can only pick their own arbitrary value if ALL acceptors in the promise quorum returned `null`.
 - Why not B: The protocol mandates choosing the value with the _highest_ accepted proposal number, not the lowest.
 - Why not D: The proposer received promises from a majority ($\{A_1, A_2, A_3\}$), so it does not abort.
-- Ref: [modules/06-consensus-foundations-and-paxos.md](../modules/06-consensus-foundations-and-paxos.md#2-single-decree-paxos-protocol-mechanics), Lamport (The Part-Time Parliament 1998)
+- Ref: [modules/06-consensus-foundations-and-paxos.md](../modules/06-consensus-foundations-and-paxos.md#2-single-decree-paxos-protocol-mechanics), Lamport (The Part-Time Parliament 1998), https://lamport.azurewebsites.net/pubs/lamport-paxos.pdf
 
 </details>
 
@@ -644,7 +644,7 @@ What causes the "Dueling Proposers" livelock condition in Single-Decree Paxos, a
 - Why not A: Livelock is a protocol message interleaving issue, not disk capacity.
 - Why not C: 2PC does not resolve consensus livelock.
 - Why not D: UDP would exacerbate packet drops.
-- Ref: [modules/06-consensus-foundations-and-paxos.md](../modules/06-consensus-foundations-and-paxos.md#the-livelock-vulnerability-dueling-proposers), Lamport (Paxos Made Simple 2001)
+- Ref: [modules/06-consensus-foundations-and-paxos.md](../modules/06-consensus-foundations-and-paxos.md#the-livelock-vulnerability-dueling-proposers), Lamport (Paxos Made Simple 2001), https://lamport.azurewebsites.net/pubs/paxos-simple.pdf
 
 </details>
 
@@ -664,7 +664,7 @@ What breakthrough theoretical observation was proven by Heidi Howard et al. in *
 - Why not B: Consensus cannot be achieved with 0 nodes.
 - Why not C: Byzantine agreement requires $3f + 1$ nodes.
 - Why not D: Monotonic proposal numbers are essential to order rounds.
-- Ref: [modules/06-consensus-foundations-and-paxos.md](../modules/06-consensus-foundations-and-paxos.md#4-flexible-paxos-dismantling-the-majority-quorum-myth), Howard, Malkhi, Spiegelman (2016)
+- Ref: [modules/06-consensus-foundations-and-paxos.md](../modules/06-consensus-foundations-and-paxos.md#4-flexible-paxos-dismantling-the-majority-quorum-myth), Howard, Malkhi, Spiegelman (2016), https://fpaxos.github.io/
 
 </details>
 
@@ -682,7 +682,7 @@ In the ZooKeeper Atomic Broadcast (ZAB) protocol, what are the two components of
 **B.** A $zxid$ consists of an epoch $e$ (the high-order 32 bits) and a counter $c$ (the low-order 32 bits). Each time a leader election completes and synchronization succeeds, the new leader increments the epoch and resets the counter to 0. Comparing two $zxid$s is a simple 64-bit integer comparison: a transaction from a higher epoch always supersedes a transaction from an older epoch, matching the leader term structure.
 
 - Why not A, C, D: These fields do not enforce epoch-based total ordering.
-- Ref: [modules/06-consensus-foundations-and-paxos.md](../modules/06-consensus-foundations-and-paxos.md#6-zookeeper-atomic-broadcast-zab), Junqueira et al. (DSN 2011)
+- Ref: [modules/06-consensus-foundations-and-paxos.md](../modules/06-consensus-foundations-and-paxos.md#6-zookeeper-atomic-broadcast-zab), Junqueira et al. (DSN 2011), https://zookeeper.apache.org/doc/r3.9.4/zookeeperInternals.html
 
 </details>
 
@@ -702,7 +702,7 @@ In Multi-Paxos, what optimization allows steady-state client writes to commit in
 - Why not A: Phase 2 is the commit/replication phase; skipping it would mean nothing is replicated or stored.
 - Why not C: Distributed followers cannot write to client disks.
 - Why not D: NTP cannot replace message passing in consensus protocols.
-- Ref: [modules/06-consensus-foundations-and-paxos.md](../modules/06-consensus-foundations-and-paxos.md#3-multi-paxos-steady-state-optimization), Lamport (2001)
+- Ref: [modules/06-consensus-foundations-and-paxos.md](../modules/06-consensus-foundations-and-paxos.md#3-multi-paxos-steady-state-optimization), Lamport (2001), https://lamport.azurewebsites.net/pubs/paxos-simple.pdf
 
 </details>
 
@@ -726,7 +726,7 @@ What are the three possible roles that a node can occupy in a Raft consensus clu
 - Why not A: Master/minion is legacy terminology, not Raft.
 - Why not C: These are Two-Phase Commit terms.
 - Why not D: These are Paxos roles.
-- Ref: [modules/07-raft-consensus-deep-dive.md](../modules/07-raft-consensus-deep-dive.md#1-raft-roles-and-state-transition-machine), Ongaro & Ousterhout (USENIX ATC 2014)
+- Ref: [modules/07-raft-consensus-deep-dive.md](../modules/07-raft-consensus-deep-dive.md#1-raft-roles-and-state-transition-machine), Ongaro & Ousterhout (USENIX ATC 2014), https://raft.github.io/raft.pdf
 
 </details>
 
@@ -746,7 +746,7 @@ In a 5-node Raft cluster, Candidate $C_1$ sends a `RequestVote(term=4, candidate
 - Why not A: A higher term alone is not sufficient; the candidate's log must also satisfy the up-to-dateness check.
 - Why not C: Votes are evaluated strictly against Raft invariants.
 - Why not D: Raft requires no physical clock synchronization.
-- Ref: [modules/07-raft-consensus-deep-dive.md](../modules/07-raft-consensus-deep-dive.md), Ongaro & Ousterhout (2014)
+- Ref: [modules/07-raft-consensus-deep-dive.md](../modules/07-raft-consensus-deep-dive.md#1-requestvote-rpc), Ongaro & Ousterhout (2014), https://raft.github.io/raft.pdf
 
 </details>
 
@@ -764,7 +764,7 @@ In Raft, Leader $L$ in Term 4 replicates an entry from a prior term (Term 2) to 
 **B.** This is the subtle correctness rule illustrated in Figure 8 of the Raft paper. If a leader were allowed to commit an old entry simply because it is on a majority, an alternate candidate with a higher term and an older log could be elected under certain interleavings and overwrite that supposedly committed entry. Raft guarantees safety by mandating that **a leader never commits an entry from a previous term by counting replicas; only entries from the leader's current term may be committed by counting replicas**. Once a current-term entry is committed, all prior entries are committed indirectly by the Log Matching Property.
 
 - Why not A, C, D: These are nonsensical distractors.
-- Ref: [modules/07-raft-consensus-deep-dive.md](../modules/07-raft-consensus-deep-dive.md#4-the-critical-figure-8-commit-rule), Ongaro & Ousterhout (2014)
+- Ref: [modules/07-raft-consensus-deep-dive.md](../modules/07-raft-consensus-deep-dive.md#4-the-critical-figure-8-commit-rule), Ongaro & Ousterhout (2014), https://raft.github.io/raft.pdf
 
 </details>
 
@@ -783,7 +783,7 @@ Which three state variables **must** be synchronously flushed to non-volatile di
 
 - Why not A, C: Volatile state variables that are recalculated upon restart.
 - Why not D: Ephemeral operating system resources.
-- Ref: [modules/07-raft-consensus-deep-dive.md](../modules/07-raft-consensus-deep-dive.md#1-raft-roles-and-state-transition-machine), Ongaro & Ousterhout (2014)
+- Ref: [modules/07-raft-consensus-deep-dive.md](../modules/07-raft-consensus-deep-dive.md#1-raft-roles-and-state-transition-machine), Ongaro & Ousterhout (2014), https://raft.github.io/raft.pdf
 
 </details>
 
@@ -803,7 +803,7 @@ What problem does the **Pre-Vote** extension solve in production Raft systems?
 - Why not B: Real elections are still conducted if pre-vote succeeds.
 - Why not C: Pre-vote has nothing to do with disk persistence.
 - Why not D: Raft remains a Crash-Fault-Tolerant (CFT) system.
-- Ref: [modules/07-raft-consensus-deep-dive.md](../modules/07-raft-consensus-deep-dive.md#6-pre-vote-and-check-quorum-extensions), Ongaro (Stanford Thesis 2014)
+- Ref: [modules/07-raft-consensus-deep-dive.md](../modules/07-raft-consensus-deep-dive.md#6-pre-vote-and-check-quorum-extensions), Ongaro (Stanford Thesis 2014), https://github.com/ongardie/dissertation
 
 </details>
 
@@ -823,7 +823,7 @@ How does the **Check-Quorum** mechanism protect a Raft leader that has been part
 - Why not A: A partitioned leader cannot send signals across a severed network.
 - Why not C: Check-quorum is an algorithmic software safeguard.
 - Why not D: Raft is strictly a CP protocol; it never serves uncommitted writes in AP mode.
-- Ref: [modules/07-raft-consensus-deep-dive.md](../modules/07-raft-consensus-deep-dive.md#6-pre-vote-and-check-quorum-extensions), Ongaro (2014)
+- Ref: [modules/07-raft-consensus-deep-dive.md](../modules/07-raft-consensus-deep-dive.md#6-pre-vote-and-check-quorum-extensions), Ongaro (2014), https://github.com/ongardie/dissertation
 
 </details>
 
@@ -847,7 +847,7 @@ In Martin Kleppmann's formal critique of the Redis Redlock algorithm (2016), wha
 - Why not A: The cluster sizing was not the theoretical flaw.
 - Why not C: Redis natively supports key expiration.
 - Why not D: Redlock assumes a crash-fault model, not Byzantine.
-- Ref: [modules/08-distributed-coordination-and-locks.md](../modules/08-distributed-coordination-and-locks.md#3-the-redlock-critique-kleppmann-vs-redis), Kleppmann (2016)
+- Ref: [modules/08-distributed-coordination-and-locks.md](../modules/08-distributed-coordination-and-locks.md#3-the-redlock-critique-kleppmann-vs-redis), Kleppmann (2016), https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html
 
 </details>
 
@@ -867,7 +867,7 @@ In Apache ZooKeeper, how does the Standard Distributed Lock Recipe avoid the "Th
 - Why not A: Setting a watch on the root lock node is the exact anti-pattern that causes the thundering herd.
 - Why not C: Polling with backoff does not guarantee FIFO order and wastes bandwidth.
 - Why not D: DNS has no awareness of lock ownership.
-- Ref: [modules/08-distributed-coordination-and-locks.md](../modules/08-distributed-coordination-and-locks.md), Hunt et al. (USENIX ATC 2010)
+- Ref: [modules/08-distributed-coordination-and-locks.md](../modules/08-distributed-coordination-and-locks.md#implementing-fair-distributed-locks-without-thundering-herds), Hunt et al. (USENIX ATC 2010), https://zookeeper.apache.org/doc/r3.9.4/recipes.html
 
 </details>
 
@@ -887,7 +887,7 @@ What is an **Ephemeral Node** in Apache ZooKeeper or etcd lease mechanism, and w
 - Why not A: Deletion is driven by session expiration, not calendar time.
 - Why not C: Ephemeral znodes are replicated across the consensus ensemble.
 - Why not D: Ephemeral nodes are visible to all clients with read permissions.
-- Ref: [modules/08-distributed-coordination-and-locks.md](../modules/08-distributed-coordination-and-locks.md#5-coordination-primitives-in-etcd-and-zookeeper), Hunt et al. (2010)
+- Ref: [modules/08-distributed-coordination-and-locks.md](../modules/08-distributed-coordination-and-locks.md#5-coordination-primitives-in-etcd-and-zookeeper), Hunt et al. (2010), https://zookeeper.apache.org/doc/r3.9.4/zookeeperProgrammers.html
 
 </details>
 
@@ -902,12 +902,12 @@ In `etcd` v3, how do 64-bit cluster **Revisions** enable lock-free atomic Compar
 
 <details><summary>Answer</summary>
 
-**B is false, A is true.** In etcd v3, the data store maintains a single global 64-bit `revision` counter that monotonically increments with every commit. Every key-value version records its `create_revision` and `mod_revision`. This allows lightweight Software Transactional Memory (STM) transactions: `Txn().If(Compare(mod_revision(k), "=", rev)).Then(OpPut(k, v)).Else(...)` executed atomically without blocking readers.
+**A.** In etcd v3, the data store maintains a single global 64-bit `revision` counter that monotonically increments with every commit. Every key-value version records its `create_revision` and `mod_revision`. This allows lightweight Software Transactional Memory (STM) transactions: `Txn().If(Compare(mod_revision(k), "=", rev)).Then(OpPut(k, v)).Else(...)` executed atomically without blocking readers.
 
 - Why not B: Revisions are logical sequence numbers, not physical timestamps.
 - Why not C: etcd uses Multi-Version Concurrency Control (MVCC), avoiding table locks.
 - Why not D: Revisions are metadata, not encryption routines.
-- Ref: [modules/08-distributed-coordination-and-locks.md](../modules/08-distributed-coordination-and-locks.md#5-coordination-primitives-in-etcd-and-zookeeper), etcd Documentation
+- Ref: [modules/08-distributed-coordination-and-locks.md](../modules/08-distributed-coordination-and-locks.md#5-coordination-primitives-in-etcd-and-zookeeper), etcd Documentation, https://etcd.io/docs/latest/learning/api/
 
 </details>
 
@@ -927,7 +927,7 @@ In a distributed batch processing framework, 10 worker nodes must process interm
 - Why not A: NFS file polling lacks transactional event notifications and watch mechanics.
 - Why not C: 2PC is for atomic transaction commit, not multi-phase synchronization.
 - Why not D: UDP is unreliable and prone to silent packet loss.
-- Ref: [modules/08-distributed-coordination-and-locks.md](../modules/08-distributed-coordination-and-locks.md#6-distributed-barriers-and-service-discovery), ZooKeeper Recipes Documentation
+- Ref: [modules/08-distributed-coordination-and-locks.md](../modules/08-distributed-coordination-and-locks.md#6-distributed-barriers-and-service-discovery), ZooKeeper Recipes Documentation, https://zookeeper.apache.org/doc/r3.9.4/recipes.html
 
 </details>
 
@@ -952,7 +952,7 @@ In a Two-Phase Commit (2PC) protocol with 1 Coordinator and 3 Participants, all 
 - Why not B: The coordinator already logged COMMIT; aborting would cause a split transaction.
 - Why not C is correct.
 - Why not D: Standard 2PC participants do not have an embedded Raft protocol to supersede coordinators.
-- Ref: [modules/09-distributed-transactions-and-atomic-commit.md](../modules/09-distributed-transactions-and-atomic-commit.md#2-two-phase-commit-2pc-protocol-and-the-blocking-flaw), Gray (1978), Bernstein et al. (1987)
+- Ref: [modules/09-distributed-transactions-and-atomic-commit.md](../modules/09-distributed-transactions-and-atomic-commit.md#2-two-phase-commit-2pc-protocol-and-the-blocking-flaw), Gray (1978), Bernstein et al. (1987), https://pdos.csail.mit.edu/6.824/
 
 </details>
 
@@ -972,7 +972,7 @@ Why is the Three-Phase Commit (3PC, Skeen 1981) protocol rarely deployed in real
 - Why not A: 3PC requires 3 round trips, not 100.
 - Why not C: Fictitious requirement.
 - Why not D: 3PC is mathematically correct under its stated (synchronous, crash-stop) assumptions.
-- Ref: [modules/09-distributed-transactions-and-atomic-commit.md](../modules/09-distributed-transactions-and-atomic-commit.md#3-three-phase-commit-3pc-and-why-it-is-unused), Skeen (1981)
+- Ref: [modules/09-distributed-transactions-and-atomic-commit.md](../modules/09-distributed-transactions-and-atomic-commit.md#3-three-phase-commit-3pc-and-why-it-is-unused), Skeen (1981), https://www.cl.cam.ac.uk/teaching/1415/ConcDisSys/
 
 </details>
 
@@ -992,7 +992,7 @@ In Google's Percolator transaction protocol (Peng & Dabek 2016), how are distrib
 - Why not B: Percolator avoids a centralized coordinator service; the client coordinates using Bigtable cells.
 - Why not C: Bigtable SSTables are immutable on GFS/Colossus; file locking is impossible.
 - Why not D: Percolator is explicitly designed to implement Snapshot Isolation.
-- Ref: [modules/09-distributed-transactions-and-atomic-commit.md](../modules/09-distributed-transactions-and-atomic-commit.md#1-google-percolator-peng--dabek-2010), Peng & Dabek (OSDI 2010)
+- Ref: [modules/09-distributed-transactions-and-atomic-commit.md](../modules/09-distributed-transactions-and-atomic-commit.md#1-google-percolator-peng--dabek-2010), Peng & Dabek (OSDI 2010), https://research.google/pubs/large-scale-incremental-processing-using-distributed-transactions-and-notifications/
 
 </details>
 
@@ -1012,7 +1012,7 @@ What is the fundamental architectural difference between an ACID 2PC transaction
 - Why not A: Holding locks across microservices is 2PC, not Sagas.
 - Why not C: Sagas inherently expose unisolated intermediate states.
 - Why not D: Sagas are database-agnostic and widely used with polyglot persistence.
-- Ref: [modules/09-distributed-transactions-and-atomic-commit.md](../modules/09-distributed-transactions-and-atomic-commit.md#orchestration-vs-choreography), Garcia-Molina & Salem (1987)
+- Ref: [modules/09-distributed-transactions-and-atomic-commit.md](../modules/09-distributed-transactions-and-atomic-commit.md#orchestration-vs-choreography), Garcia-Molina & Salem (1987), https://www.cs.cornell.edu/andru/cs711/2002fa/reading/sagas.pdf
 
 </details>
 
@@ -1032,7 +1032,7 @@ What failure mode does the **Transactional Outbox** pattern solve when a service
 - Why not A: The problem exists regardless of Kafka's rebalancing mechanics.
 - Why not C: Outbox tables do not resolve buffer pool memory exhaustion.
 - Why not D: Unrelated to transport encryption.
-- Ref: [modules/09-distributed-transactions-and-atomic-commit.md](../modules/09-distributed-transactions-and-atomic-commit.md#the-transactional-outbox-pattern), Richardson (Microservices Patterns 2018)
+- Ref: [modules/09-distributed-transactions-and-atomic-commit.md](../modules/09-distributed-transactions-and-atomic-commit.md#the-transactional-outbox-pattern), Richardson (Microservices Patterns 2018), https://microservices.io/patterns/data/transactional-outbox.html
 
 </details>
 
@@ -1052,7 +1052,7 @@ In Google Spanner, how are cross-shard distributed transactions executed while g
 - Why not B: Spanner is globally distributed and decentralized; routing all writes through a single leader would defeat its scaling and availability goals.
 - Why not C: Spanner provides strict serializability, not eventual consistency.
 - Why not D: Cross-shard transactions are a flagship capability of Spanner.
-- Ref: [modules/09-distributed-transactions-and-atomic-commit.md](../modules/09-distributed-transactions-and-atomic-commit.md), Corbett et al. (2012)
+- Ref: [modules/09-distributed-transactions-and-atomic-commit.md](../modules/09-distributed-transactions-and-atomic-commit.md#2-google-spanner-corbett-et-al-2012), Corbett et al. (2012), https://research.google/pubs/spanner-googles-globally-distributed-database/
 
 </details>
 
@@ -1076,7 +1076,7 @@ In an Apache Kafka partition, what is the distinction between the **Log End Offs
 - Why not B: Consumer offsets are stored in `__consumer_offsets`; producer sequence numbers are in the produce request.
 - Why not C: HW and LEO track physical partition offsets, not compaction tombstones.
 - Why not D: These are log indexing offsets, not cryptographic tokens.
-- Ref: [modules/10-messaging-logs-and-delivery-semantics.md](../modules/10-messaging-logs-and-delivery-semantics.md#1-the-distributed-commit-log-as-source-of-truth), Kreps (I Heart Logs 2014)
+- Ref: [modules/10-messaging-logs-and-delivery-semantics.md](../modules/10-messaging-logs-and-delivery-semantics.md#1-the-distributed-commit-log-as-source-of-truth), Kreps (I Heart Logs 2014), https://kafka.apache.org/documentation/#design_replicatedlog
 
 </details>
 
@@ -1096,7 +1096,7 @@ A financial audit topic in Kafka requires zero message loss upon single broker f
 - Why not A: `acks=all` waits for the leader AND all in-sync followers.
 - Why not C: SSL encrypts transit data; it has no effect on log persistence.
 - Why not D: `min.insync.replicas` is an ISR threshold, independent of partition count.
-- Ref: [modules/10-messaging-logs-and-delivery-semantics.md](../modules/10-messaging-logs-and-delivery-semantics.md), Kleppmann (DDIA 2e Chapter 11)
+- Ref: [modules/10-messaging-logs-and-delivery-semantics.md](../modules/10-messaging-logs-and-delivery-semantics.md#2-producer-acknowledgment-acks-and-durability), Kleppmann (DDIA 2e Chapter 11), https://kafka.apache.org/documentation/#producerconfigs_acks
 
 </details>
 
@@ -1116,7 +1116,7 @@ How does Apache Kafka's Idempotent Producer eliminate duplicate records upon net
 - Why not A: Kafka uses sequence numbers, not probabilistic Bloom filters.
 - Why not C: 2PC is used in transactional multi-partition writes, not simple idempotent produce.
 - Why not D: Multiple threads and concurrent batches can be executed.
-- Ref: [modules/10-messaging-logs-and-delivery-semantics.md](../modules/10-messaging-logs-and-delivery-semantics.md#3-delivery-semantics-and-exactly-once-processing), KIP-98 (2017)
+- Ref: [modules/10-messaging-logs-and-delivery-semantics.md](../modules/10-messaging-logs-and-delivery-semantics.md#3-delivery-semantics-and-exactly-once-processing), KIP-98 (2017), https://cwiki.apache.org/confluence/display/KAFKA/KIP-98+-+Exactly+Once+Delivery+and+Transactional+Messaging
 
 </details>
 
@@ -1136,7 +1136,7 @@ An e-commerce system partitions order events by `order_id` across 10 Kafka parti
 - Why not A: Consumer groups automatically adapt to new partitions without crashing.
 - Why not C: Existing partitions and historical data remain intact.
 - Why not D: Partition expansion is a standard administrative operation that does not corrupt metadata.
-- Ref: [modules/10-messaging-logs-and-delivery-semantics.md](../modules/10-messaging-logs-and-delivery-semantics.md), Kafka Documentation
+- Ref: [modules/10-messaging-logs-and-delivery-semantics.md](../modules/10-messaging-logs-and-delivery-semantics.md#5-the-partition-count-trap-broken-key-ordering), Kafka Documentation, https://kafka.apache.org/documentation/#intro_concepts_and_terms
 
 </details>
 
@@ -1156,7 +1156,7 @@ What was the primary performance defect of Kafka's legacy Eager Consumer Rebalan
 - Why not A: Rebalancing operates purely within consumer clients and group coordinators, not JVM restarts.
 - Why not C: Rebalancing protocol changes do not alter Kafka's storage architecture.
 - Why not D: Kafka does not drop committed messages during rebalance.
-- Ref: [modules/10-messaging-logs-and-delivery-semantics.md](../modules/10-messaging-logs-and-delivery-semantics.md#4-consumer-groups-rebalances-and-kip-848), KIP-429 / KIP-848
+- Ref: [modules/10-messaging-logs-and-delivery-semantics.md](../modules/10-messaging-logs-and-delivery-semantics.md#4-consumer-groups-rebalances-and-kip-848), KIP-429 / KIP-848, https://cwiki.apache.org/confluence/display/KAFKA/KIP-848%3A+The+Next+Generation+of+the+Consumer+Rebalance+Protocol
 
 </details>
 
@@ -1176,7 +1176,7 @@ What new consumption paradigm was introduced in Kafka 4.2 via KIP-932 (Share Gro
 - Why not A: Partitions remain the underlying storage and ordering engine.
 - Why not C: KRaft remains the metadata consensus protocol.
 - Why not D: BitTorrent is unrelated to Kafka streaming.
-- Ref: [modules/10-messaging-logs-and-delivery-semantics.md](../modules/10-messaging-logs-and-delivery-semantics.md#kafka-42-ga-share-groups--queues-for-kafka-kip-932), KIP-932 (Kafka 4.2)
+- Ref: [modules/10-messaging-logs-and-delivery-semantics.md](../modules/10-messaging-logs-and-delivery-semantics.md#kafka-42-ga-share-groups--queues-for-kafka-kip-932), KIP-932 (Kafka 4.2), https://cwiki.apache.org/confluence/display/KAFKA/KIP-932%3A+Queues+for+Kafka
 
 </details>
 
@@ -1199,7 +1199,7 @@ What three algebraic properties must the merge operator ($\sqcup$) of a state-ba
 
 - Why not A: These are properties of a partial order relation, not the binary merge operator itself.
 - Why not C, D: These are properties from linear algebra or ring theory.
-- Ref: [modules/11-conflict-free-replicated-data-types-crdts.md](../modules/11-conflict-free-replicated-data-types-crdts.md#2-state-based-crdts-cvrdt-and-join-semilattices), Shapiro et al. (INRIA 2011)
+- Ref: [modules/11-conflict-free-replicated-data-types-crdts.md](../modules/11-conflict-free-replicated-data-types-crdts.md#2-state-based-crdts-cvrdt-and-join-semilattices), Shapiro et al. (INRIA 2011), https://crdt.tech/
 
 </details>
 
@@ -1218,7 +1218,7 @@ How does a PN-Counter (Positive-Negative Counter) achieve correct increments and
 
 - Why not A: Direct subtraction on non-monotonic state breaks idempotence and associativity.
 - Why not C, D: CRDTs are explicitly designed to operate lock-free without consensus protocols.
-- Ref: [modules/11-conflict-free-replicated-data-types-crdts.md](../modules/11-conflict-free-replicated-data-types-crdts.md#2-positive-negative-counter-pn-counter), Shapiro et al. (2011)
+- Ref: [modules/11-conflict-free-replicated-data-types-crdts.md](../modules/11-conflict-free-replicated-data-types-crdts.md#2-positive-negative-counter-pn-counter), Shapiro et al. (2011), https://crdt.tech/
 
 </details>
 
@@ -1238,7 +1238,7 @@ In an Observed-Removed Set (OR-Set) CRDT with Add-Wins semantics, Replica A and 
 - Why not A: In an Add-Wins set, concurrent adds win over removes; Remove-Wins is an alternative policy, but Add-Wins is the industry default.
 - Why not C: CRDT merges are deterministic mathematical joins that never throw conflict exceptions.
 - Why not D: Sets enforce distinct elements; element $e$ is either present or absent.
-- Ref: [modules/11-conflict-free-replicated-data-types-crdts.md](../modules/11-conflict-free-replicated-data-types-crdts.md#3-observed-remove-set-or-set), Shapiro et al. (2011)
+- Ref: [modules/11-conflict-free-replicated-data-types-crdts.md](../modules/11-conflict-free-replicated-data-types-crdts.md#3-observed-remove-set-or-set), Shapiro et al. (2011), https://crdt.tech/
 
 </details>
 
@@ -1258,7 +1258,7 @@ In collaborative text editing sequence CRDTs (such as RGA or Yjs), what problem 
 - Why not A: Deletions target individual characters, not full documents.
 - Why not C: Collaborative editing CRDTs are decentralized and peer-to-peer.
 - Why not D: Window resizing is a UI event unrelated to CRDT causal trees.
-- Ref: [modules/11-conflict-free-replicated-data-types-crdts.md](../modules/11-conflict-free-replicated-data-types-crdts.md#4-collaborative-text-and-sequence-crdts), Roh et al. (RGA 2011), Kleppmann (Automerge)
+- Ref: [modules/11-conflict-free-replicated-data-types-crdts.md](../modules/11-conflict-free-replicated-data-types-crdts.md#5-tombstone-garbage-collection-and-causal-stability), Roh et al. (RGA 2011), Kleppmann (Automerge), https://automerge.org/
 
 </details>
 
@@ -1278,7 +1278,7 @@ Which of the following is one of the seven foundational ideals of **Local-First 
 - Why not A: Local-first requires immediate local execution without network waits.
 - Why not C: Local-first prioritizes user ownership and end-to-end encryption.
 - Why not D: Local-first systems frequently use WebSockets and WebRTC for synchronization.
-- Ref: [modules/11-conflict-free-replicated-data-types-crdts.md](../modules/11-conflict-free-replicated-data-types-crdts.md#6-the-local-first-software-movement), Kleppmann, Wiggins, van Hardenberg, McGranaghan (Onward! 2019)
+- Ref: [modules/11-conflict-free-replicated-data-types-crdts.md](../modules/11-conflict-free-replicated-data-types-crdts.md#6-the-local-first-software-movement), Kleppmann, Wiggins, van Hardenberg, McGranaghan (Onward! 2019), https://www.inkandswitch.com/local-first/
 
 </details>
 
@@ -1302,7 +1302,7 @@ FoundationDB and TigerBeetle test their distributed storage engines using **Dete
 - Why not A: DST runs on standard CPU architectures in software.
 - Why not C: DST tests protocol code directly via simulation, not log pattern mining.
 - Why not D: DST relies heavily on invariant assertions running continuously.
-- Ref: [modules/12-verification-testing-and-fault-injection.md](../modules/12-verification-testing-and-fault-injection.md#2-deterministic-simulation-testing-dst), Zhou et al. (FoundationDB, SIGMOD 2021)
+- Ref: [modules/12-verification-testing-and-fault-injection.md](../modules/12-verification-testing-and-fault-injection.md#2-deterministic-simulation-testing-dst), Zhou et al. (FoundationDB, SIGMOD 2021), https://apple.github.io/foundationdb/testing.html
 
 </details>
 
@@ -1322,7 +1322,7 @@ In Kyle Kingsbury's **Jepsen** distributed systems testing framework, what is th
 - Why not A: That is the role of the Generator/Client.
 - Why not B: Jepsen tests runtime behavior, not static configuration parsing.
 - Why not D: That is the role of the Checker/Analyzer.
-- Ref: [modules/12-verification-testing-and-fault-injection.md](../modules/12-verification-testing-and-fault-injection.md), Kingsbury (aphyr.com)
+- Ref: [modules/12-verification-testing-and-fault-injection.md](../modules/12-verification-testing-and-fault-injection.md#3-jepsen-black-box-verification-and-fault-injection), Kingsbury (aphyr.com), https://jepsen.io/
 
 </details>
 
@@ -1342,7 +1342,7 @@ How does Leslie Lamport's **TLA+** (Temporal Logic of Actions) and its model che
 - Why not A: TLA+ is a specification language, not a compiler.
 - Why not C: TLA+ is a design verification tool, not an APM monitoring tool.
 - Why not D: TLC tests abstract state machines exhaustively, not HTTP endpoints.
-- Ref: [modules/12-verification-testing-and-fault-injection.md](../modules/12-verification-testing-and-fault-injection.md#4-formal-methods-tla-and-pluscal), Newcombe et al. (AWS, CACM 2015)
+- Ref: [modules/12-verification-testing-and-fault-injection.md](../modules/12-verification-testing-and-fault-injection.md#4-formal-methods-tla-and-pluscal), Newcombe et al. (AWS, CACM 2015), https://lamport.azurewebsites.net/tla/industrial-use.html
 
 </details>
 
@@ -1362,7 +1362,7 @@ When using a formal model checker like TLC, what is the **State Space Explosion*
 - Why not A: Exponential growth rapidly outstrips any physical hardware scaling.
 - Why not C: Memory and algorithmic bounds are the limiting factor, not disk fragmentation.
 - Why not D: Specification text size does not dictate state graph dimensions.
-- Ref: [modules/12-verification-testing-and-fault-injection.md](../modules/12-verification-testing-and-fault-injection.md#4-formal-methods-tla-and-pluscal), Lamport (Specifying Systems 2002)
+- Ref: [modules/12-verification-testing-and-fault-injection.md](../modules/12-verification-testing-and-fault-injection.md#4-formal-methods-tla-and-pluscal), Lamport (Specifying Systems 2002), https://lamport.azurewebsites.net/tla/book.html
 
 </details>
 
@@ -1381,7 +1381,7 @@ What is the core principle of **Chaos Engineering** (pioneered by Netflix with C
 
 - Why not A: Chaos engineering requires deliberate hypotheses and controlled blast radii, not reckless sabotage.
 - Why not C, D: Unrelated to the definition of chaos engineering.
-- Ref: [modules/12-verification-testing-and-fault-injection.md](../modules/12-verification-testing-and-fault-injection.md#5-chaos-engineering-resilience-in-production), Basiri et al. (IEEE Software 2016)
+- Ref: [modules/12-verification-testing-and-fault-injection.md](../modules/12-verification-testing-and-fault-injection.md#5-chaos-engineering-resilience-in-production), Basiri et al. (IEEE Software 2016), https://principlesofchaos.org/
 
 </details>
 
@@ -1405,7 +1405,7 @@ What characterizes a **Byzantine Fault** (Lamport, Shostak, Pease 1982) compared
 - Why not A: This describes a Crash-Stop fault.
 - Why not C: This is a crash-recovery / transient timing fault.
 - Why not D: This is a network omission fault.
-- Ref: [modules/13-byzantine-fault-tolerance-and-open-systems.md](../modules/13-byzantine-fault-tolerance-and-open-systems.md#1-the-byzantine-fault-model), Lamport, Shostak, Pease (ACM TOPLAS 1982)
+- Ref: [modules/13-byzantine-fault-tolerance-and-open-systems.md](../modules/13-byzantine-fault-tolerance-and-open-systems.md#1-the-byzantine-fault-model), Lamport, Shostak, Pease (ACM TOPLAS 1982), https://lamport.azurewebsites.net/pubs/byz.pdf
 
 </details>
 
@@ -1423,7 +1423,7 @@ Prove why a system of $N$ nodes can tolerate at most $f$ Byzantine faulty nodes 
 **B.** Lamport, Shostak, and Pease proved that for oral (unauthenticated) messages, no solution exists for $N \le 3f$. In any quorum or decision group, if $f$ nodes crash or lie, the remaining $N - f$ nodes must be able to make progress. Furthermore, within those $N - f$ nodes, up to $f$ could be faulty nodes feeding misinformation. To ensure that the honest nodes outnumber the faulty nodes in the active set, we must have $(N - f) - f > f$, which simplifies directly to $N - 2f > f \implies N \ge 3f + 1$.
 
 - Why not A, C, D: These are nonsensical distractors.
-- Ref: [modules/13-byzantine-fault-tolerance-and-open-systems.md](../modules/13-byzantine-fault-tolerance-and-open-systems.md#2-the-3f--1-quorum-bound-mathematical-derivation), Lamport, Shostak, Pease (1982)
+- Ref: [modules/13-byzantine-fault-tolerance-and-open-systems.md](../modules/13-byzantine-fault-tolerance-and-open-systems.md#2-the-3f--1-quorum-bound-mathematical-derivation), Lamport, Shostak, Pease (1982), https://lamport.azurewebsites.net/pubs/byz.pdf
 
 </details>
 
@@ -1443,7 +1443,7 @@ In Castro and Liskov's **Practical Byzantine Fault Tolerance (PBFT)** algorithm 
 - Why not A: These are client interaction steps, not the internal consensus phases.
 - Why not C: These are TCP transport connection phases.
 - Why not D: These are optimistic concurrency control phases.
-- Ref: [modules/13-byzantine-fault-tolerance-and-open-systems.md](../modules/13-byzantine-fault-tolerance-and-open-systems.md#3-practical-byzantine-fault-tolerance-pbft), Castro & Liskov (OSDI 1999)
+- Ref: [modules/13-byzantine-fault-tolerance-and-open-systems.md](../modules/13-byzantine-fault-tolerance-and-open-systems.md#3-practical-byzantine-fault-tolerance-pbft), Castro & Liskov (OSDI 1999), https://www.usenix.org/conference/osdi-99/practical-byzantine-fault-tolerance
 
 </details>
 
@@ -1463,7 +1463,28 @@ How does Bitcoin's Nakamoto Consensus (2008) solve Byzantine consensus in an ope
 - Why not A: Bitcoin is permissionless and pseudonymous without KYC.
 - Why not C: Classical Paxos has $O(N^2)$ message complexity and cannot scale to permissionless networks.
 - Why not D: Nakamoto consensus relies on Proof-of-Work difficulty, not synchronized clocks.
-- Ref: [modules/13-byzantine-fault-tolerance-and-open-systems.md](../modules/13-byzantine-fault-tolerance-and-open-systems.md#key-innovations-of-nakamoto-consensus), Nakamoto (2008)
+- Ref: [modules/13-byzantine-fault-tolerance-and-open-systems.md](../modules/13-byzantine-fault-tolerance-and-open-systems.md#key-innovations-of-nakamoto-consensus), Nakamoto (2008), https://bitcoin.org/bitcoin.pdf
+
+</details>
+
+### Q-DIST-072 · Sybil-Resistant Consensus · difficulty 2 · single
+
+A permissionless consensus protocol lets anyone publish a validator public key and counts one vote per key. An attacker registers one million keys and votes with all of them. Which change is required to keep quorum agreement safe?
+
+- A) Raise the quorum threshold from $2f + 1$ to $3f + 1$ while keeping one vote per key.
+- B) Bind voting weight to a scarce, verifiable resource (Proof-of-Work or staked capital with slashing), so creating identities does not create free voting weight and the adversary must control a bounded fraction of the weighted resource.
+- C) Encrypt validator-to-validator traffic with TLS so the attacker cannot observe votes.
+- D) Increase the view-change timeout so honest nodes wait longer before blaming the primary.
+
+<details><summary>Answer</summary>
+
+**B.** The $3f + 1$ bound assumes at most $f$ of the $N$ participants are faulty; in an open system that assumption fails if identities are free. Nakamoto consensus ties weight to Proof-of-Work, and proof-of-stake systems tie it to bonded capital with slashing. Quorum safety then holds only while the adversary controls less than roughly one third of the weighted resource (or less than one half of hashrate under Nakamoto's probabilistic finality).
+
+- Why not A: raising the threshold does not bound key creation; the attacker can control more than $f$ identities.
+- Why not C: TLS hides message contents but does not make validator identities or votes scarce.
+- Why not D: a longer timeout affects liveness, not the Sybil attack or voting weight.
+
+- Ref: [modules/13-byzantine-fault-tolerance-and-open-systems.md](../modules/13-byzantine-fault-tolerance-and-open-systems.md#4-open-systems-and-the-sybil-attack), Nakamoto (2008), https://bitcoin.org/bitcoin.pdf
 
 </details>
 
@@ -1471,7 +1492,7 @@ How does Bitcoin's Nakamoto Consensus (2008) solve Byzantine consensus in an ope
 
 ## Domain 14: Real-World Systems, Sharding & Capstone Architecture
 
-### Q-DIST-072 · Google File System · difficulty 2 · single
+### Q-DIST-073 · Google File System · difficulty 2 · single
 
 In the Google File System (GFS, Ghemawat et al. 2003), why did the architects choose a massive 64 MB chunk size, and what trade-off did they accept?
 
@@ -1487,11 +1508,11 @@ In the Google File System (GFS, Ghemawat et al. 2003), why did the architects ch
 - Why not B: Linux ext3 supported multi-gigabyte files.
 - Why not C: Disk seeks are orders of magnitude slower than RAM.
 - Why not D: Chunk size has no connection to network encryption.
-- Ref: [modules/14-distributed-systems-in-practice-and-capstone.md](../modules/14-distributed-systems-in-practice-and-capstone.md#1-google-file-system-gfs-2003), Ghemawat et al. (SOSP 2003)
+- Ref: [modules/14-distributed-systems-in-practice-and-capstone.md](../modules/14-distributed-systems-in-practice-and-capstone.md#1-google-file-system-gfs-2003), Ghemawat et al. (SOSP 2003), https://research.google/pubs/the-google-file-system/
 
 </details>
 
-### Q-DIST-073 · AWS Aurora Architecture · difficulty 3 · single
+### Q-DIST-074 · AWS Aurora Architecture · difficulty 3 · single
 
 What was the foundational architectural insight behind Amazon Aurora (Verbitski et al. SIGMOD 2017) regarding the relationship between the database engine and the storage layer?
 
@@ -1507,11 +1528,11 @@ What was the foundational architectural insight behind Amazon Aurora (Verbitski 
 - Why not A: In Aurora, storage is persistent and durable, not merely a backup.
 - Why not C: Aurora provides MySQL and PostgreSQL compatibility.
 - Why not D: Aurora's defining feature is shared distributed storage across AZs.
-- Ref: [modules/14-distributed-systems-in-practice-and-capstone.md](../modules/14-distributed-systems-in-practice-and-capstone.md#4-amazon-aurora-2017-the-log-is-the-database), Verbitski et al. (SIGMOD 2017)
+- Ref: [modules/14-distributed-systems-in-practice-and-capstone.md](../modules/14-distributed-systems-in-practice-and-capstone.md#4-amazon-aurora-2017-the-log-is-the-database), Verbitski et al. (SIGMOD 2017), https://www.amazon.science/publications/amazon-aurora-design-considerations-for-high-throughput-cloud-native-relational-databases
 
 </details>
 
-### Q-DIST-074 · Dynamo Architecture · difficulty 2 · single
+### Q-DIST-075 · Dynamo Architecture · difficulty 2 · single
 
 In Amazon's original Dynamo system (DeCandia et al. SOSP 2007), what mechanisms were combined to guarantee "Always-Writable" shopping cart availability during network partitions?
 
@@ -1527,11 +1548,11 @@ In Amazon's original Dynamo system (DeCandia et al. SOSP 2007), what mechanisms 
 - Why not A: Synchronous consensus rejects writes on minority partitions, violating always-writable availability.
 - Why not C: 2PL blocks on partition boundaries.
 - Why not D: Dynamo is decentralized and peer-to-peer without central coordination.
-- Ref: [modules/14-distributed-systems-in-practice-and-capstone.md](../modules/14-distributed-systems-in-practice-and-capstone.md#2-amazon-dynamo-2007-the-ap-masterpiece), DeCandia et al. (SOSP 2007)
+- Ref: [modules/14-distributed-systems-in-practice-and-capstone.md](../modules/14-distributed-systems-in-practice-and-capstone.md#2-amazon-dynamo-2007-the-ap-masterpiece), DeCandia et al. (SOSP 2007), https://www.amazon.science/publications/dynamo-amazons-highly-available-key-value-store
 
 </details>
 
-### Q-DIST-075 · Multi-Raft Sharding & Handoff · difficulty 3 · scenario
+### Q-DIST-076 · Multi-Raft Sharding & Handoff · difficulty 3 · scenario
 
 In a sharded distributed database running **Multi-Raft** (such as CockroachDB or TiKV), Range 42 (keys `[m, p)`) must be migrated from Replica Group $\{N_1, N_2, N_3\}$ to Replica Group $\{N_4, N_5, N_6\}$ to rebalance load. How does the system transfer ownership of the range while strictly preserving linearizability and preventing split-brain writes?
 
@@ -1547,7 +1568,7 @@ In a sharded distributed database running **Multi-Raft** (such as CockroachDB or
 - Why not A: Dual-writing by clients causes split-brain conflicts and lacks transaction isolation.
 - Why not C: Restarting nodes causes severe downtime and does not automate state migration.
 - Why not D: DNS operates at network layer and has zero awareness of key ranges or Raft logs.
-- Ref: [modules/14-distributed-systems-in-practice-and-capstone.md](../modules/14-distributed-systems-in-practice-and-capstone.md#3-capstone-architecture-sharded-key-value-store-on-multi-raft), Ongaro (2014), TiKV / CockroachDB Architecture Docs
+- Ref: [modules/14-distributed-systems-in-practice-and-capstone.md](../modules/14-distributed-systems-in-practice-and-capstone.md#3-capstone-architecture-sharded-key-value-store-on-multi-raft), Ongaro (2014), TiKV / CockroachDB Architecture Docs, https://pdos.csail.mit.edu/6.824/
 
 </details>
 
@@ -1813,3 +1834,86 @@ During the rebalance:
 - 7-8 pts: Thorough description of Learner role, InstallSnapshot streaming, and log replay catch-up.
 
 </details>
+
+---
+
+## Question Bank Scoring Key
+
+| Question ID | Domain                              | Type     | Difficulty | Answer | Module    |
+| ----------- | ----------------------------------- | -------- | :--------: | :----: | --------- |
+| Q-DIST-001  | System Models                       | single   |     1      |   B    | Module 01 |
+| Q-DIST-002  | Impossibility Proofs                | scenario |     2      |   B    | Module 01 |
+| Q-DIST-003  | Impossibility Proofs                | single   |     3      |   B    | Module 01 |
+| Q-DIST-004  | CAP & PACELC                        | single   |     1      |   A    | Module 01 |
+| Q-DIST-005  | Formal Properties                   | single   |     2      |   B    | Module 01 |
+| Q-DIST-006  | RPC Semantics                       | scenario |     2      |   B    | Module 02 |
+| Q-DIST-007  | Jitter & Retries                    | single   |     2      |   A    | Module 02 |
+| Q-DIST-008  | Metastable Failures                 | scenario |     3      |   B    | Module 02 |
+| Q-DIST-009  | Failure Detection                   | single   |     2      |   B    | Module 02 |
+| Q-DIST-010  | Gossip Protocols                    | single   |     2      |   A    | Module 02 |
+| Q-DIST-011  | Physical Clocks                     | scenario |     1      |   B    | Module 03 |
+| Q-DIST-012  | Logical Clocks                      | single   |     2      |   C    | Module 03 |
+| Q-DIST-013  | Vector Clocks                       | scenario |     2      |   C    | Module 03 |
+| Q-DIST-014  | Google Spanner TrueTime             | single   |     3      |   B    | Module 03 |
+| Q-DIST-015  | Fencing Tokens                      | scenario |     2      |   B    | Module 03 |
+| Q-DIST-016  | Hybrid Logical Clocks               | single   |     2      |   B    | Module 03 |
+| Q-DIST-017  | Linearizability Definition          | single   |     2      |   B    | Module 04 |
+| Q-DIST-018  | Serializability vs Linearizability  | single   |     2      |   A    | Module 04 |
+| Q-DIST-019  | Linearizability Checking            | scenario |     3      |   B    | Module 04 |
+| Q-DIST-020  | Linearizability Verification        | single   |     3      |   C    | Module 04 |
+| Q-DIST-021  | Session Guarantees                  | single   |     2      |   C    | Module 04 |
+| Q-DIST-022  | Composability                       | single   |     2      |   A    | Module 04 |
+| Q-DIST-023  | Replication Models                  | single   |     1      |   B    | Module 05 |
+| Q-DIST-024  | Chain Replication                   | scenario |     2      |   B    | Module 05 |
+| Q-DIST-025  | CRAQ                                | single   |     2      |   A    | Module 05 |
+| Q-DIST-026  | Quorum Anomalies                    | scenario |     3      |   B    | Module 05 |
+| Q-DIST-027  | ABD Protocol                        | single   |     2      |   B    | Module 05 |
+| Q-DIST-028  | Consensus Reads                     | single   |     2      |   B    | Module 05 |
+| Q-DIST-029  | Consensus Properties                | single   |     1      |   B    | Module 06 |
+| Q-DIST-030  | Single-Decree Paxos                 | scenario |     2      |   C    | Module 06 |
+| Q-DIST-031  | Paxos Livelock                      | single   |     2      |   B    | Module 06 |
+| Q-DIST-032  | Flexible Paxos                      | single   |     3      |   A    | Module 06 |
+| Q-DIST-033  | ZooKeeper Atomic Broadcast          | single   |     2      |   B    | Module 06 |
+| Q-DIST-034  | Multi-Paxos                         | single   |     2      |   B    | Module 06 |
+| Q-DIST-035  | Raft State Machine                  | single   |     1      |   B    | Module 07 |
+| Q-DIST-036  | Raft Leader Election                | scenario |     2      |   B    | Module 07 |
+| Q-DIST-037  | Raft Figure 8 Trap                  | scenario |     3      |   B    | Module 07 |
+| Q-DIST-038  | Raft Durability Invariants          | single   |     2      |   B    | Module 07 |
+| Q-DIST-039  | Raft Pre-Vote Extension             | single   |     2      |   A    | Module 07 |
+| Q-DIST-040  | Check Quorum                        | single   |     2      |   B    | Module 07 |
+| Q-DIST-041  | Redlock Critique                    | single   |     3      |   B    | Module 08 |
+| Q-DIST-042  | Thundering Herd in Locks            | single   |     2      |   B    | Module 08 |
+| Q-DIST-043  | Ephemeral Nodes                     | single   |     1      |   B    | Module 08 |
+| Q-DIST-044  | etcd Revisions                      | single   |     2      |   A    | Module 08 |
+| Q-DIST-045  | Distributed Barriers                | scenario |     2      |   B    | Module 08 |
+| Q-DIST-046  | Two-Phase Commit Blocking           | scenario |     2      |   C    | Module 09 |
+| Q-DIST-047  | Three-Phase Commit                  | single   |     3      |   B    | Module 09 |
+| Q-DIST-048  | Google Percolator                   | scenario |     3      |   A    | Module 09 |
+| Q-DIST-049  | Sagas vs 2PC                        | single   |     2      |   B    | Module 09 |
+| Q-DIST-050  | Transactional Outbox                | single   |     2      |   B    | Module 09 |
+| Q-DIST-051  | Spanner Distributed Transactions    | single   |     3      |   A    | Module 09 |
+| Q-DIST-052  | Kafka High Watermark                | single   |     2      |   A    | Module 10 |
+| Q-DIST-053  | Kafka Durability Configuration      | scenario |     2      |   B    | Module 10 |
+| Q-DIST-054  | Producer Idempotence                | single   |     2      |   B    | Module 10 |
+| Q-DIST-055  | Partition Resizing Trap             | scenario |     3      |   B    | Module 10 |
+| Q-DIST-056  | Cooperative Rebalancing             | single   |     2      |   B    | Module 10 |
+| Q-DIST-057  | Kafka 4.2 Share Groups              | single   |     2      |   B    | Module 10 |
+| Q-DIST-058  | CRDT Mathematical Foundations       | single   |     2      |   B    | Module 11 |
+| Q-DIST-059  | PN-Counter Mechanics                | single   |     1      |   B    | Module 11 |
+| Q-DIST-060  | OR-Set Add-Wins                     | scenario |     2      |   B    | Module 11 |
+| Q-DIST-061  | CRDT Sequence Tombstones            | single   |     2      |   B    | Module 11 |
+| Q-DIST-062  | Local-First Software                | single   |     1      |   B    | Module 11 |
+| Q-DIST-063  | Deterministic Simulation Testing    | scenario |     3      |   B    | Module 12 |
+| Q-DIST-064  | Jepsen Testing                      | single   |     2      |   C    | Module 12 |
+| Q-DIST-065  | TLA+ Formal Verification            | single   |     3      |   B    | Module 12 |
+| Q-DIST-066  | State Space Explosion               | single   |     2      |   B    | Module 12 |
+| Q-DIST-067  | Chaos Engineering                   | single   |     1      |   B    | Module 12 |
+| Q-DIST-068  | Byzantine Fault Model               | single   |     1      |   B    | Module 13 |
+| Q-DIST-069  | Byzantine Mathematical Bound        | scenario |     3      |   B    | Module 13 |
+| Q-DIST-070  | Practical Byzantine Fault Tolerance | single   |     2      |   B    | Module 13 |
+| Q-DIST-071  | Nakamoto Consensus                  | single   |     2      |   B    | Module 13 |
+| Q-DIST-072  | Sybil-Resistant Consensus           | single   |     2      |   B    | Module 13 |
+| Q-DIST-073  | Google File System                  | single   |     2      |   A    | Module 14 |
+| Q-DIST-074  | AWS Aurora Architecture             | single   |     3      |   B    | Module 14 |
+| Q-DIST-075  | Dynamo Architecture                 | single   |     2      |   B    | Module 14 |
+| Q-DIST-076  | Multi-Raft Sharding & Handoff       | scenario |     3      |   B    | Module 14 |

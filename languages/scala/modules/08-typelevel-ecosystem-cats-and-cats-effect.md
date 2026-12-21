@@ -362,6 +362,60 @@ val unpolledDeadlock: IO[Unit] =
     IO.uncancelable(_ => d.get)
 ```
 
+## Single-Flight Cache Protocol
+
+<!-- algorithm: SINGLE_FLIGHT_GET_OR_COMPUTE lib=../examples/lib/SingleFlightCache.scala#getOrCompute -->
+
+The runnable implementation lives in [`SingleFlightCache.scala`](../examples/lib/SingleFlightCache.scala) and is exercised by the MUnit suite in `../examples/`.
+
+```text
+SINGLE_FLIGHT_GET_OR_COMPUTE(cache, fetch)
+1  fresh = new Deferred[Either[Throwable, String]]
+2  // invariant: at most one fiber transitions Idle -> InFlight(fresh); all other callers observe the same promise
+3  if cache state is Ready(v) then return pure(v)
+4  else if cache state is InFlight(w) then return poll(w.get).rethrow
+5  else atomically set cache = InFlight(fresh) and become leader
+6  // invariant: fresh is completed exactly once for Succeeded, Errored, or Canceled before InFlight is cleared
+7  run poll(fetch) with guaranteeCase:
+8      Succeeded(v) -> set cache = Ready(v); complete fresh with Right(v)
+9      Errored(e)   -> set cache = Idle; complete fresh with Left(e)
+10     Canceled()   -> set cache = Idle; complete fresh with Left(CancellationException)
+11 await fresh.get and rethrow the result
+```
+
+**Complexity:** $O(1)$ atomic cache transitions per caller; the fetch runs once per miss and waiters consume $O(1)$ fiber suspension state each, with no OS thread blocked.
+
+**Optimizations:** `Ref.modify` combines the state check and transition into one pure CAS step so duplicate leaders cannot start; `Deferred` parks waiters semantically and `guaranteeCase` on all three `Outcome` branches guarantees waiters are always released while `poll` keeps only the fetch cancelable. The trade-off is that all waiters share the leader's failure and cancellation must be propagated explicitly instead of leaving a hung promise.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Single-flight leader cancelled while waiters are suspended**
+
+- **Naive assumption / failure mode:** If the fiber computing a cached value is cancelled, callers waiting on the shared result can retry or will be released when the leader disappears.
+- **Mechanism and observable signal:** Waiters suspend on the shared `Deferred`, not on the leader fiber; if cancellation leaves the cache in `InFlight` or skips `fresh.complete`, waiters hang indefinitely and their timeout and cancellation counters rise until requests pile up.
+- **Production practice and trade-off:** Wrap the fetch in `guaranteeCase` so every `Outcome` completes the promise and resets `InFlight` to `Idle`, trading one completion branch per outcome for waiters that never hang; rollback by short-circuiting cache lookup to direct fetch until the deployment is healthy.
+
+**Case 2: Graceful shutdown finalizer exceeds the orchestrator grace period**
+
+- **Naive assumption / failure mode:** Extending `IOApp.Simple` and using `Resource.use` with `IO.never` guarantees SIGTERM drains resources cleanly.
+- **Mechanism and observable signal:** `IOApp` cancels the root fiber on SIGTERM and waits for `Resource` release finalizers; if a finalizer blocks on a slow network flush or unpolled wait, the orchestrator kills the pod after its grace period, leaving half-committed work and no shutdown log after the first signal.
+- **Production practice and trade-off:** Bound each release with `timeout` and keep cleanup idempotent and locally committed, trading strict flush completion for bounded termination; rollback by redeploying the previous shutdown handler or increasing grace only for measured worst cases.
+
+## Expert and Niche Boundary Cases
+
+- **Ignoring `Deferred.complete` returning false — Trigger:** A concurrent state machine completes a shared `Deferred` from a failure handler or retry path without checking the Boolean result, assuming the latest completion overwrites the earlier one. **Observable signal:** The first completion wins and later `complete` calls return `false`; waiters observe the stale success or error while the producer believes its outcome was published. **Blast radius:** Every fiber waiting on the promise sees an inconsistent value, and error reporting or retry logic diverges from actual state. **Decision/containment rule:** Treat `complete` as a one-shot compare-and-set, branch on its Boolean, or guard the transition with `Ref.modify` so only the winning transition completes; rollback by resetting the affected promise/cache state and replaying. Proof: non-executable — the suite in `../examples/` tests `Deferred` signaling and single-flight success/error reads but not competing terminal completions.
+- **`Supervisor` with `await = true` waiting on a non-terminating fiber — Trigger:** A service supervises an `IO.never` or unbounded polling task with `Supervisor[IO](await = true)` and exits its `Resource` scope during shutdown. **Observable signal:** Scope release waits for the supervised fiber to finish; cancellation is requested but the fiber never completes or ignores interruption, so shutdown hangs and finalizers after the supervisor never run. **Blast radius:** The whole process fails to terminate gracefully and relies on forced kill, skipping downstream resource release. **Decision/containment rule:** Use `await = false` for fire-and-forget workers, bound supervised work with timeouts and interruptible loops, and test shutdown order explicitly; rollback by reverting the supervisor configuration. Proof: non-executable — the suite in `../examples/` does not exercise `Supervisor` shutdown semantics or a hanging supervised fiber.
+- **Wall-clock calls inside `TestControl`-scheduled code — Trigger:** A retry or TTL service uses `System.nanoTime()` or `Thread.sleep` inside `IO.delay` instead of `IO.sleep` or `Clock`, and tests wrap it in `TestControl.executeEmbed`. **Observable signal:** `TestControl` advances virtual time instantly but the real wall clock still governs the code, so tests hang for the real duration or flake under CI load while assertion timeouts expire. **Blast radius:** Any retry, timeout, or backoff path mixing JVM clocks with Cats Effect timers escapes deterministic simulation and breaks test determinism. **Decision/containment rule:** Route every time observation through `Clock[IO]` or `IO.sleep`, or inject a clock capability, and ban `Thread.sleep`/`System.nanoTime` in effect code with lint or architecture tests; rollback by pinning the test timeout and fixing the code path. Proof: non-executable — the suite in `../examples/` runs Cats Effect operations on the real runtime and has no `TestControl` virtual-clock test.
+
+## Continuity
+
+- **Previous module:** [Module 07: Concurrency: Fibers, Virtual Threads & Capture Checking](07-concurrency-fibers-virtual-threads-and-capture-checking.md) explains the JVM memory model, fiber scheduling, and structured cancellation that Cats Effect builds on.
+- **Next module:** [Module 09: Functional Streaming: FS2 & ZIO Ecosystem](09-functional-streaming-fs2-and-zio-ecosystem.md) applies Cats Effect `Concurrency` and `Resource` semantics to pull-based FS2 streams and compares ZIO 2.
+- **Study path:** [STUDY-PATH.md › Core Route](../STUDY-PATH.md#core-route) — stop 08 of 10; prerequisites: Module 04 and Module 07.
+- **Cross-track ownership:** [functional-programming · Module 09 §1: Semigroups and Monoids](../../../architecture/functional-programming/modules/09-monoids-foldables-and-parallel-reduction.md#1-semigroups-and-monoids-formal-axioms) owns `Monoid`/`Semigroup` axioms and laws; this track adds Cats 2.13 type classes, `ValidatedNel`, and Discipline law checking.
+- **Cross-track ownership:** [functional-programming · Module 10 §4: Formal Proofs of the Monad Laws](../../../architecture/functional-programming/modules/10-functors-monads-and-kleisli-composition.md#4-formal-proofs-of-the-monad-laws-kleisli-and-flatmap-forms) owns monad laws and Kleisli composition; this track adds Cats Effect `IO` fiber runtime, `Resource`, and `Ref`/`Deferred` primitives.
+- **Cross-track ownership:** [functional-programming · Module 11 §3: Applicative Functors That Are Not Monads](../../../architecture/functional-programming/modules/11-applicative-and-traversable-functors.md#3-applicative-functors-that-are-not-monads) owns the `Validated` versus `Monad` trade-off; this track adds `ValidatedNel` accumulation and `Parallel` switching.
+
 ---
 
 ## Interview Drill

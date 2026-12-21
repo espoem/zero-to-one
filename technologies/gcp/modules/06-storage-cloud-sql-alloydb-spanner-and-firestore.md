@@ -179,6 +179,24 @@ sequenceDiagram
     Note over Client,Leader: Any subsequent transaction globally is guaranteed to receive s2 > s1
 ```
 
+### TrueTime Commit-Wait Procedure
+
+The commit-wait calculation is implemented as `SpannerTrueTimeSimulator.simulateCommitWait` in [`../examples/lib/gcp-models.ts`](../examples/lib/gcp-models.ts) and verified by the suite in `../examples/03-storage-and-spanner.test.ts`.
+
+<!-- algorithm: SPANNER_COMMIT_WAIT lib=../examples/lib/gcp-models.ts#SpannerTrueTimeSimulator -->
+
+```text
+SPANNER_COMMIT_WAIT(requestTimeMs, epsilonMs)
+ 1  tt <- TRUETIME_NOW(requestTimeMs, epsilonMs)    // [requestTimeMs - epsilonMs, requestTimeMs + epsilonMs]
+ 2  commitTimestamp <- tt.latestMs                   // invariant: chosen timestamp s >= t.latest at commit decision
+ 3  commitWaitDuration <- 2 * epsilonMs              // invariant: at release t' = requestTimeMs + 2*epsilonMs gives t'.earliest = requestTimeMs + epsilonMs >= s, and any later observation has earliest > s
+ 4  return (commitTimestamp, commitWaitDuration)
+```
+
+**Complexity:** $O(1)$ time and $O(1)$ space per commit.
+
+**Optimizations:** The wait duration is derived analytically as $2\epsilon$ instead of polling `TrueTime.now()` in a sleep loop, removing jitter and repeated RPCs; the cost is a deterministic latency floor on every write transaction that scales linearly with clock uncertainty $\epsilon$.
+
 ### Spanner Table Interleaving
 
 In relational databases, querying parent-child relationships (e.g. `Customers` and `Orders`) requires network joins between different disk sectors or nodes. Spanner supports **Table Interleaving**, physically co-locating child rows alongside parent rows in the same distributed storage tablet:
@@ -221,6 +239,35 @@ Because `Timestamp` increases continuously, **100% of incoming writes are routed
 - Prepend a hash prefix to the key: `PRIMARY KEY (HashPrefix, Timestamp, DeviceId)`.
 - Use a UUIDv4 or bit-reversed sequence as the primary key.
 - Swap key order to place a high-cardinality identifier first: `PRIMARY KEY (DeviceId, Timestamp)`.
+
+### Key Distribution Hotspot Detection Procedure
+
+The distribution estimator is implemented as `SpannerTrueTimeSimulator.analyzeKeyDistribution` in [`../examples/lib/gcp-models.ts`](../examples/lib/gcp-models.ts) and verified by the monotonic and hashed key tests in `../examples/03-storage-and-spanner.test.ts`.
+
+<!-- algorithm: SPANNER_DETECT_KEY_HOTSPOT lib=../examples/lib/gcp-models.ts#SpannerTrueTimeSimulator -->
+
+```text
+SPANNER_DETECT_KEY_HOTSPOT(keys, splitCount, bounds)
+ 1  if bounds is omitted
+ 2      bounds <- ['4', '8', 'c']                  // four equal hexadecimal key ranges
+ 3  distribution <- [0 repeated splitCount times]
+ 4  for each key in keys                         // invariant: keys are assigned to the first split whose lower bound exceeds the key; assignment is monotonic in lexicographic order
+ 5      split <- 0
+ 6      for i <- 0 to length(bounds) - 1
+ 7          if key >= bounds[i]
+ 8              split <- i + 1
+ 9          else
+10              break
+11      distribution[split] <- distribution[split] + 1   // invariant: sum(distribution) equals the number of keys processed so far
+12  maxCount <- MAX(distribution)
+13  maxSplitFraction <- 0 if keys is empty else maxCount / length(keys)
+14  isHotspotting <- maxSplitFraction > 0.8 and length(keys) >= 10
+15  return (isHotspotting, maxSplitFraction, distribution)
+```
+
+**Complexity:** $O(n \cdot b)$ time for $n$ keys and $b$ split bounds, and $O(s)$ space for $s$ splits; with the default three bounds the per-key scan is constant.
+
+**Optimizations:** Walking bounds in ascending order and breaking on the first bound above the key skips comparisons for the common low-split case; if the split list grows large, binary search over bounds reduces per-key work from $O(b)$ to $O(\log b)$ at the cost of a more complex assignment loop and a sorted-bounds precondition.
 
 ---
 
@@ -320,6 +367,35 @@ mise exec -- npm test
 5. **Spanner Key Hotspotting**: Proves that monotonic chronological keys overload a single split, while hashed keys distribute load evenly across tablets.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Strong read-after-write consistency does not make read-modify-write atomic**
+
+- **Naive assumption / failure mode:** because Cloud Storage is globally strongly consistent, two workers that read the latest object generation, compute an update, and write it back cannot lose each other's changes.
+- **Mechanism and observable signal:** strong consistency guarantees reads observe completed writes, not that a read and a later write form a transaction; both workers read generation $g$, both write generation $g+1$ based on stale content, and the last write wins, observable as a generation jump with one update missing from the object body and no error returned.
+- **Production practice and trade-off:** pass `if-generation-match` preconditions on writes or use object versioning plus a single-writer pattern, retrying on precondition failure; conditional writes add retry logic and contention, while unconditional overwrites stay simple but lose concurrent updates.
+
+**Case 2: Interleaving a high-fanout hot parent concentrates writes on one split**
+
+- **Naive assumption / failure mode:** interleaving child rows under a parent always improves performance because every parent-child query becomes local.
+- **Mechanism and observable signal:** interleaved child rows live in the parent's split, so a parent row with a very high child write rate (for example one tenant with millions of orders) moves the hotspot from a table to that single split; the signal is one split at high CPU while other splits are idle, and lock contention from concurrent transactions touching rows under the same parent.
+- **Production practice and trade-off:** reserve interleaving for bounded, evenly distributed parent-child access, and shard or promote the hot child key when fanout is skewed; this keeps most joins local while forcing occasional distributed queries for the hot parent, trading some latency for write scalability.
+
+## Expert and Niche Boundary Cases
+
+- **Bucket Lock allows raising the retention floor but rejects lowering it — Trigger:** after `lockBucket()` at 30 days, an administrator calls `setRetentionPolicy` with 60 days and then with 30 days; **Observable signal:** the 60-day increase succeeds while the 30-day reduction throws a `Bucket Lock Violation`; **Blast radius:** every object in the locked bucket whose retention depends on the floor, and any compliance workflow that assumed shortening was possible; **Decision/containment rule:** set the retention period deliberately before locking and treat the lock as irreversible in Terraform state; Proof: [`../examples/03-storage-and-spanner.test.ts`](../examples/03-storage-and-spanner.test.ts) › `"Bucket Lock Compliance: Prevents reduction of retention period once locked"` — asserts the increase to 5,184,000 seconds is accepted and the reduction back to 2,592,000 throws `/Bucket Lock Violation/`.
+- **Retention holds objects past delete calls until their exact expiry — Trigger:** a locked bucket with a one-day retention policy receives an object and deletion is attempted one hour later and again two days later; **Observable signal:** the first delete throws `/Object Retention Violation/` while the second returns `true`; **Blast radius:** premature deletion attempts fail for every object younger than the retention duration, so cleanup jobs must tolerate errors and retry after expiry; **Decision/containment rule:** schedule deletion after `createdAt + retentionPeriod` and treat retention errors as expected compliance signals rather than retrying immediately; Proof: [`../examples/03-storage-and-spanner.test.ts`](../examples/03-storage-and-spanner.test.ts) › `"Object Retention Enforcement: Rejects premature deletion of objects under retention hold"` — asserts deletion at one hour throws and deletion at two days succeeds.
+- **Regional PD HA gives RPO 0 within a region while read replicas trade RPO for read scale — Trigger:** a zonal failure in the primary region versus a manual failover to an asynchronous read replica; **Observable signal:** synchronous regional persistent-disk mirroring promotes the standby with zero data loss, whereas a read replica can lag and lose recent commits on promotion; **Blast radius:** all writes since the replica's last applied transaction for replica promotion, limited to the failed zone for HA promotion; **Decision/containment rule:** use Cloud SQL HA for intra-region availability and reserve cross-region replicas for disaster recovery with an explicit RPO and fencing procedure; Proof: non-executable — the suite models storage consistency and Spanner timing, not Cloud SQL failover; see [§2 Cloud SQL High Availability & AlloyDB Architecture](#2-cloud-sql-high-availability--alloydb-architecture).
+
+## Continuity
+
+- **Previous module:** [Module 05: Compute Engine, Cloud Run, and GKE](05-compute-engine-cloud-run-and-gke.md) defines the stateless compute tiers that read and write the persistence services covered here.
+- **Next module:** [Module 07: Pub/Sub, Eventarc, and BigQuery Architecture](07-pubsub-eventarc-and-bigquery-architecture.md) adds event transport, stream processing, and analytical storage that consume these operational databases.
+- **Study path:** [STUDY-PATH.md § Ordered Route](../STUDY-PATH.md#ordered-route) — stop 6 of 10; follows compute and precedes messaging, observability, and architecture case studies.
+- **Cross-track ownership:** [cloud-foundations · Module 07 §4: Object Lock: WORM Compliance Architecture](../../../architecture/cloud-foundations/modules/07-storage-classes-and-durability.md#4-object-lock-worm-compliance-architecture) owns WORM object-lock theory; this track adds Cloud Storage global strong consistency, generation preconditions, storage classes, Autoclass, and Bucket Lock semantics.
+- **Cross-track ownership:** [cloud-foundations · Module 08 §3: Globally Distributed SQL: Spanner, Aurora DSQL, and Cosmos DB](../../../architecture/cloud-foundations/modules/08-managed-databases.md#3-globally-distributed-sql-spanner-aurora-dsql-and-cosmos-db) owns distributed SQL comparisons; this track adds Spanner table interleaving, monotonic key hotspotting, and Bigtable row-key design.
+- **Cross-track ownership:** [distributed-systems · Module 03 §5: Google Spanner's TrueTime and Commit-Wait](../../../architecture/distributed-systems/modules/03-time-clocks-and-ordering.md#5-google-spanners-truetime-and-commit-wait) owns TrueTime and commit-wait theory; this track adds the GCP Spanner schema, tablet, and split mechanics that use it.
 
 ## 7. Interview Drill: Architectural Questions & Scenarios
 

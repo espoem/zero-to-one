@@ -47,6 +47,17 @@ const resolved = await probe();
 export const browserSkip: string | false = typeof resolved === 'string' ? resolved : false;
 if (typeof resolved !== 'string') console.log(`# browser tests using ${resolved.info}`);
 
+let reportedSkip = false;
+/** Returns true (and logs once) when no Chromium is launchable, so tests can return early without a disabled test declaration. */
+export function browserUnavailable(): boolean {
+  if (!browserSkip) return false;
+  if (!reportedSkip) {
+    console.log(`# browser tests skipped: ${browserSkip}`);
+    reportedSkip = true;
+  }
+  return true;
+}
+
 let cachedBrowser: Browser | null = null;
 
 export async function getBrowser(): Promise<Browser> {

@@ -112,16 +112,23 @@ def create_user(payload: UserIn) -> dict[str, Any]:
 
 For every handler return value `v` that is not a `Response` instance and declared `response_model=M`, the response serialises only declared fields of `M`. The framework catches accidental over-posting such as returning a full ORM object that includes `password_hash` or internal flags. The proof is constructive: FastAPI passes the return value through `M` validation and serialisation before emitting JSON, so any field not declared by `M` is excluded from the output schema. **Exception:** returning a `Response` object directly (for example `JSONResponse({"password": ...})`) bypasses `response_model` and validation entirely; the test suite proves both the filtered path and this bypass. The negative tests also prove that a handler without `response_model` that returns the same dict leaks `password`, and that `password` is absent from the `UserOut` OpenAPI schema.
 
+<!-- algorithm: PROJECT_RESPONSE lib=../examples/lib/asgi_boundary.py#project_response -->
+
 ```text
-PROCEDURE PROJECT_RESPONSE(handler_value v, response_model M)
-  if v is an instance of Response:
-    return v                 # direct Response bypasses egress projection
-  if M is declared:
-    validated ← VALIDATE_AND_SERIALIZE(M, v)
-    return response_from(validated)
-  else:
-    return response_from(v)   # no egress projection; caller owns shape
+PROJECT_RESPONSE(handler_value, response_model)
+1  if handler_value is a Response instance
+2      // invariant: a directly constructed Response bypasses egress projection unchanged
+3      return handler_value
+4  if response_model declares fields M
+5      // invariant: every key in the serialized mapping is a member of M
+6      return {key: value for key, value in handler_value if key ∈ M}
+7  // invariant: without response_model no projection is applied; caller owns shape
+8  return copy(handler_value)
 ```
+
+**Complexity:** $O(K)$ time and $O(K)$ space for $K$ returned mapping keys, or $O(1)$ for a direct `Response` bypass.
+
+**Optimizations:** Projection is a single field-mask pass over the serialized mapping; returning a direct `Response` skips validation entirely; the trade-off is that bypassing the model improves streaming/latency but places the full egress-field safety burden on the handler. The pure helper lives in [examples/lib/asgi_boundary.py](../examples/lib/asgi_boundary.py).
 
 ### 2.2 Invariant I2: Validation Precedes Handler
 
@@ -196,17 +203,29 @@ def create_order(payload: OrderIn) -> dict[str, object]:
 
 ### 3.1 Pseudocode for Route Resolution
 
+<!-- algorithm: RESOLVE_ROUTE lib=../examples/lib/asgi_boundary.py#resolve_route -->
+
 ```text
-PROCEDURE RESOLVE_ROUTE(routes, request)
-  for route in routes in declaration order:
-    if route.pattern matches request.path:
-      try:
-        path_params ← VALIDATE(route.path_params, request)
-      except ValidationError:
-        return 422           # do not continue searching later routes
-      return route, path_params
-  return 404
+RESOLVE_ROUTE(routes, request)
+1  path_matched ← false
+2  for route in routes in declaration order
+3      if route.pattern shape does not match request.path
+4          continue
+5      path_matched ← true
+6      if route.method ≠ request.method
+7          continue
+8      // invariant: once a path shape matches, conversion failure returns 422 and never falls through to a later route
+9      try
+10         path_params ← convert every {name} segment with its declared converter
+11     except (TypeError, ValueError)
+12         return 422
+13     return 200, route.handler, path_params
+14 return 405 if path_matched else 404
 ```
+
+**Complexity:** $O(R \cdot S)$ segment comparisons for $R$ routes and path depth $S$; matching is linear in declaration order and allocation-free until a route shape matches.
+
+**Optimizations:** Checking shape before converters avoids work on unrelated routes, and returning immediately on validation failure preserves declaration-order semantics instead of backtracking; the trade-off is that a broad parameterised route declared before a literal route shadows it and converts a valid-looking path into a 422. The pure matcher lives in [examples/lib/asgi_boundary.py](../examples/lib/asgi_boundary.py).
 
 ---
 
@@ -434,6 +453,40 @@ FastAPI derives the OpenAPI document from route metadata, Pydantic schemas, and 
 | Uvicorn | `0.58.0` | ASGI server used by the deployment boundary; process-manager recipes are versioned documentation, not frozen facts. |
 
 The table records only pins verified in this repository's lockfile and proofs; consult each project's release notes before moving beyond these versions.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Pydantic lax coercion accepts wrong JSON types**
+
+- **Naive assumption / failure mode:** A request model declaring `age: int` is assumed to reject non-integer JSON values such as `"36"` or `true`, leaving business logic the same type it named.
+- **Mechanism and observable signal:** Pydantic v2's default lax mode coerces numeric strings and booleans into integers, so `"36"` becomes `36` and `true` becomes `1`; the observable signal is a request that passes validation with a value the client did not send in the declared JSON type and later corrupts arithmetic or authorization checks.
+- **Production practice and trade-off:** Use strict validation (`ConfigDict(strict=True)` or strict field types) at JSON API boundaries, and opt into lax coercion only for trusted form or query inputs; the trade-off is rejecting clients that relied on implicit string-to-number coercion.
+
+**Case 2: `TestClient` without its context manager skips lifespan**
+
+- **Naive assumption / failure mode:** A test constructs `TestClient(app)` and sends requests, assuming the application's `lifespan` startup and shutdown events run as they would under Uvicorn.
+- **Mechanism and observable signal:** Lifespan runs only when the test client enters its context manager; without `with TestClient(app) as client:`, startup pools and state are never initialized and shutdown cleanup never runs; the observable signal is empty startup event lists, missing pooled resources, or tests that pass only because a dependency was never exercised.
+- **Production practice and trade-off:** Always use the context-manager form for apps with lifespan state and assert startup/shutdown event ordering explicitly; the trade-off is slightly more verbose test code in exchange for tests that exercise the real lifecycle.
+
+**Case 3: Middleware order hides CORS headers on auth failures**
+
+- **Naive assumption / failure mode:** Adding CORS middleware before an authentication middleware is assumed to always attach CORS headers, regardless of which layer rejects the request.
+- **Mechanism and observable signal:** Middleware registered later wraps earlier middleware, so if authentication is added after CORS it becomes outermost and can return a 401 before CORS observes the response; the observable signal is a browser reporting a CORS error instead of the real 401 status because the error response lacks `Access-Control-Allow-Origin`.
+- **Production practice and trade-off:** Register CORS last so it is outermost and test headers on both success and rejection responses, or handle CORS headers in one consistently ordered edge layer; the trade-off is explicit ordering knowledge coupling middleware configuration to request flow.
+
+## Expert and Niche Boundary Cases
+
+- **`UploadFile.filename` is attacker-controlled — Trigger:** A handler builds a storage path directly from `file.filename` before saving an uploaded file. **Observable signal:** A filename containing `..` segments or absolute path components writes outside the intended upload directory when resolved naively. **Blast radius:** Arbitrary file overwrite or disclosure on the server filesystem. **Decision/containment rule:** Never use client filenames as paths; generate server-side identifiers and keep only a sanitized display name in metadata, validating content type and size separately. Proof: non-executable — the pytest suite uploads a fixed `note.txt` filename (`test_upload_file_requires_multipart_and_streams_in_chunks`) but has no traversal or absolute-path `UploadFile.filename` storage test; see [§6.3](#63-uploads-streaming-and-websockets).
+- **Background task failure after the response is committed — Trigger:** A `BackgroundTasks` callable raises an exception after the handler has produced the response. **Observable signal:** The client may already receive or observe the successful status, while the failure appears as a server log, a raised exception in a test client with re-raise enabled, or an unhandled task error rather than a changed HTTP status. **Blast radius:** Side effects that callers assume succeeded because the HTTP response was 2xx. **Decision/containment rule:** Wrap best-effort background work in its own error handling and telemetry, and move work that must be acknowledged or retried to a durable queue with idempotent consumers. Proof: non-executable — the pytest suite verifies successful `BackgroundTasks` execution ordering (`test_yield_dependency_ordering_background_and_streaming`) but has no post-response background failure test; see [§6.4](#64-backgroundtasks-are-best-effort-only).
+- **Custom error bodies drift from the generated OpenAPI schema — Trigger:** An exception handler returns an RFC 9457-style error envelope while route declarations leave FastAPI's default validation error schema documented. **Observable signal:** `/openapi.json` still describes the default validation-error shape for 422 responses, so generated clients parse error fields that the handler never emits. **Blast radius:** Client error handling and contract tests that trust the published schema instead of probing responses. **Decision/containment rule:** Declare custom error response models on routes or customize the OpenAPI schema and assert the published contract in tests. Proof: non-executable — the pytest suite checks `response_model` OpenAPI property filtering (`test_response_model_is_a_total_egress_filter_and_validation_precedes_handler`) but has no custom error-handler schema drift test; see [§3](#3-routing-precedence-and-status-codes).
+
+## Continuity
+
+- **Previous module:** [Module 14: Then vs Now, Version History & Capstone](14-then-vs-now-version-history-and-capstone.md) synthesized runtime and concurrency evolution; this module applies those foundations to a typed ASGI service boundary.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — this is stop 15 of 15 on the ordered route, covering the ASGI request path, Pydantic contracts, routing, dependency lifetimes, sync/async boundaries, middleware, tests, and version migration.
+- **Cross-track ownership:** [architecture/networking · Module 10 §1: Specification Architecture: Semantics vs. Wire Framing](../../../architecture/networking/modules/10-http-1-1-and-http-2.md#1-specification-architecture-semantics-vs-wire-framing) owns HTTP semantics and wire framing; [architecture/security-identity · Module 05 §5: Cross-Origin Resource Sharing (CORS) Demystified](../../../architecture/security-identity/modules/05-sessions-cookies-and-browser-security.md#5-cross-origin-resource-sharing-cors-demystified) owns CORS and browser security theory; [architecture/system-design · Module 04 §1.3: API Error Contracts and Retry Semantics](../../../architecture/system-design/modules/04-api-design-data-modeling-and-id-generation.md#13-api-error-contracts-and-retry-semantics) owns API contract and error-envelope design.
 
 ---
 

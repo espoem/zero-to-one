@@ -11,7 +11,7 @@ CSS is an open web standard governed by the W3C CSS Working Group. Unlike propri
 1. **Recognized Professional Credentials (Entry & Practitioner Tier)**:
    - **freeCodeCamp Responsive Web Design Certification**: The recognized open credential (relaunched with 5 verification projects, module quizzes, and a 50-question timed exam environment). Evaluates foundational HTML5 semantics, flexbox, and media queries.
    - **Meta Front-End Developer Certificate (Coursera)**: Industry specialization covering CSS fundamentals, responsive grids, and design system implementation.
-2. **Senior & Staff Frontend Engineer Technical Interview Loop**:
+2. **Staff & Principal Frontend Engineer Technical Interview Loop**:
    - The primary hiring evaluation standard across tier-1 software companies (Google, Meta, Apple, Vercel, Stripe, Airbnb).
    - **Format**: Live component implementation from design mocks without frameworks, cascade and specificity debugging ("why does this rule lose?"), stacking context and top layer troubleshooting, Core Web Vitals optimization (CLS/INP), fluid layout scaling without layout thrashing, and enterprise design tokens (W3C DTCG 2025.10).
 
@@ -42,4 +42,4 @@ CSS is an open web standard governed by the W3C CSS Working Group. Unlike propri
 
 The complete preparation question bank, categorized by domain and difficulty (1–3), is available in:
 
-- [interview.md](./interview.md) — 70+ rigorous questions spanning single-choice, multiple-select, scenario analysis, ordering, and hands-on debugging tasks, complete with comprehensive explanations, distractor analysis, cross-module citations, and a 60-minute mock examination with scoring rubrics.
+- [interview.md](./interview.md) — 70+ rigorous questions spanning single-choice, multiple-select, scenario analysis, ordering, and code-inspection debugging scenarios, complete with comprehensive explanations, distractor analysis, cross-module citations, and a 60-minute mock examination with scoring rubrics.

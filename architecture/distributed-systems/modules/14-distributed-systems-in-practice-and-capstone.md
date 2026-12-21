@@ -151,6 +151,53 @@ When a new replica group is added, the Shard Controller rebalances shard ownersh
 
 ---
 
+<!-- algorithm: SHARD_HANDOFF lib=../examples/lib/14-sharded-kv.ts#ReplicaGroup -->
+
+```text
+SHARD_HANDOFF(sourceGroup, targetGroup, shardId)
+1  // invariant: at every step, shardId is in activeShards of at most one group (never both source and target simultaneously)
+2  if shardId not in sourceGroup.activeShards then error("not owner")
+3  remove shardId from sourceGroup.activeShards              // freeze writes on source
+4  snapshot <- copy(sourceGroup.store)                       // atomic cut
+5  add shardId to targetGroup.activeShards                   // activate target
+6  for each (k, v) in snapshot
+7      targetGroup.store[k] <- v
+8  return snapshot
+```
+
+Removing `shardId` from `sourceGroup.activeShards` before activating `targetGroup` ensures that zero concurrent writes can be accepted by both groups during handoff, preserving linearizability across shard migration with zero lost updates. Freeze and cut run in $O(|S|)$ time and space for snapshot size $|S|$ (keys belonging to the shard).
+
+**Optimizations:** Filtering `snapshot` strictly by `shard(k) == shardId` instead of copying the entire group store cuts network transfer and target install time proportionally to the number of shards per group. Streaming the snapshot as a non-voting Raft Learner before executing a Joint Consensus configuration change eliminates write freezes until the final catch-up cutover.
+
+Runnable TypeScript implementation: [`ReplicaGroup`](../examples/lib/14-sharded-kv.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Split-Brain Routing During Stale Client Shard-Config Cache**
+
+- **Naive assumption / failure mode:** Client drivers cache the Shard Controller's config map for minutes without validating ownership on the target replica group, assuming shard ownership changes rarely.
+- **Mechanism and observable signal:** After Shard `12` migrates from Group `100` to Group `200`, a client using a stale config keeps sending `PUT` requests to Group `100`; if Group `100` serves from a lingering copy rather than rejecting with `ErrWrongGroup`, writes silently bifurcate across both groups (`wrong_group_rejects` stays 0 while keys diverge across groups).
+- **Production practice and trade-off:** Gate every group `get`/`put` on live shard ownership (`activeShards.has(shardId)` committed in the group's Raft log) and return `ErrWrongGroup` so stale clients refresh their controller config and retry; this adds one extra retry hop during rare migrations while keeping single-owner linearizability airtight.
+
+**Case 2: Aurora-Style Redo-Log Quorum Saturated by Cross-AZ Link Loss**
+
+- **Naive assumption / failure mode:** An engineer designs a 6-way storage fleet across 3 AZs (`2` nodes per AZ, `W = 4`, `R = 3`) expecting both AZ outage tolerance and zero write-latency spikes under single-AZ network loss.
+- **Mechanism and observable signal:** If one entire AZ drops offline (`2` storage nodes lost), `W = 4` still succeeds using the remaining `4` nodes — leaving zero spare write capacity; a single slow disk or transient GC pause on any remaining node stalls commits cluster-wide (observed as p99 commit latency cliffs correlating with a single storage node's I/O wait).
+- **Production practice and trade-off:** Monitor per-node tail I/O latency alongside AZ health, trigger rapid replacement/re-replication onto healthy nodes during AZ loss, and pair quorum writes with storage-tier fast failover; this preserves `RPO = 0` durability across an AZ blackout while reducing write headroom temporarily during degraded operation.
+
+## Expert and Niche Boundary Cases
+
+- **Source group rejects writes immediately once frozen for shard handoff — Trigger:** Group `100` calls `freezeAndExtractShard(0)`, then receives a late write `put(0, 'user_profile', 'NewStaleData')` before or after Group `200` activates shard `0`. **Observable signal:** `group100.put(0, ...)` returns `false`, while `group200.get(0, 'user_profile')` serves `'ActiveProfileData'` and accepts subsequent updates. **Blast radius:** Allowing the source group to stay writable during transfer creates dual-owner split-brain updates that are silently lost when the target snapshot activates. **Decision/containment rule:** Commit the shard freeze state through the source group's Raft log before shipping the snapshot, and activate the target only after full snapshot install. Proof: [`../examples/14-sharded-kv-multi-raft.test.ts`](../examples/14-sharded-kv-multi-raft.test.ts) › `"Shard migration freezes source group and transfers snapshot preserving linearizability"` — asserts `group100.put(0, ...) === false` post-freeze and `group200.get(0, 'user_profile') === 'ActiveProfileData'` after install (companion bounded spec `14-sharded-kv-handoff.tla.ts` checks single-owner handoff; its negative mutant omits deleting the frozen shard).
+- **Cross-shard controller routing rejects writes sent to non-owning group — Trigger:** Controller reassigns shard `1` to Group `200`, and a client attempts `put(1, 'order_456', 'DetailsB')` against Group `100` (which owns only shard `0`). **Observable signal:** Group `100` returns `false` while Group `200` returns `true` and serves `'DetailsB'`. **Blast radius:** Missing shard-ID membership guards let misrouted writes pollute unrelated replica groups' keyspaces. **Decision/containment rule:** Reject every operation whose key hashes to a shard absent from the group's active set, returning a retryable redirect signal. Proof: [`../examples/14-sharded-kv-multi-raft.test.ts`](../examples/14-sharded-kv-multi-raft.test.ts) › `"Routes keys to assigned replica group via shard controller"` — asserts `group100.put(1, ...) === false` and `group200.put(1, ...) === true`.
+- **Snapshot scoping bug leaks non-owned keys during multi-shard migration — Trigger:** A replica group hosting shards `0` and `1` snapshots its entire internal key-value `store` map when migrating only shard `0` (as in the minimal single-shard example). **Observable signal:** Target Group `200` receives unrelated keys belonging to shard `1`, inflating snapshot bytes and risking stale-key retention after later migrations. **Blast radius:** Memory bloat and cross-shard data leakage if shard-to-key filtering is omitted during delete/GC cleanup. **Decision/containment rule:** Partition storage per shard (or filter strictly by `keyToShard(k) === shardId` during snapshot extraction) and delete migrated shard keys on source only after target ACK commits via Raft. Proof: non-executable — the local capstone example puts only shard `0` keys into Group `100` and copies `this.store` verbatim without testing multi-shard filtering; see [§3](#3-capstone-architecture-sharded-key-value-store-on-multi-raft).
+
+## Continuity
+
+- **Previous module:** [Module 13: Byzantine Fault Tolerance & Open Systems](13-byzantine-fault-tolerance-and-open-systems.md) completes the fault-model spectrum before this capstone synthesis.
+- **Study path:** Stop 6 of 6 (Verification, BFT & Capstone) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-impossibility-to-global-consensus).
+- **Cross-track ownership:** [system-design · Module 24 §5: Multi-Raft Sharded Event Sourcing, Push-Based Reverse Proxy CQRS, and End-to-End Lifecycle](../../system-design/modules/24-digital-wallet.md#5-multi-raft-sharded-event-sourcing-push-based-reverse-proxy-cqrs-and-end-to-end-lifecycle) composes Multi-Raft in a wallet system design; this track owns Multi-Raft shard-migration correctness and foundational case studies.
+- **Cross-track ownership:** [data-systems · Module 08 §3: Rebalancing Strategies and Partition Resizing](../../data-systems/modules/08-partitioning-sharding-and-routing.md#3-rebalancing-strategies-and-partition-resizing) owns storage partitioning and rebalancing mechanics; [data-systems · Module 09 §4: Cache Stampede (Thundering Herd) and the XFetch Algorithm](../../data-systems/modules/09-caching-theory-and-consistency.md#4-cache-stampede-thundering-herd-and-the-xfetch-algorithm) owns XFetch/stampede theory.
+
 ## Interview Drill
 
 <details><summary>1. In Amazon Aurora, why does streaming only redo logs to storage achieve drastically higher throughput than standard PostgreSQL replication?</summary>

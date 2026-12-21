@@ -1,4 +1,4 @@
-# Module 10 — Contention, Inventory Reservations, and Financial Correctness
+# Module 10: Contention, Inventory Reservations, and Financial Correctness
 
 Distributed architectures rarely fail during uniform, independent reads; they fracture when thousands of concurrent actors race for the exact same scarce resource or when partial network failures blur whether money actually moved. Under extreme flash-sale contention, naive database locks stall connection pools while naive optimistic retries amplify load into self-inflicted outages. In payment systems, treating a timed-out gateway call as a failure or storing balances as mutable floating-point columns turns routine network hiccups into double-charges and irreconcilable books.
 
@@ -218,21 +218,26 @@ CREATE TABLE idempotency_records (
 
 On request arrival, execute an atomic claim-or-inspect flow:
 
+<!-- algorithm: HANDLE_PAYMENT lib=../examples/lib/system-design-models.ts#PaymentService -->
+
 ```text
-FUNCTION HANDLE_PAYMENT(merchantId, key, payload):
-  hash <- SHA256(canonicalJson(payload))
-  inserted <- SQL("INSERT INTO idempotency_records (merchant_id, idempotency_key, request_hash, state) VALUES ($1, $2, $3, 'IN_PROGRESS') ON CONFLICT DO NOTHING", merchantId, key, hash)
-  if not inserted:
-    row <- SQL("SELECT request_hash, state, response_status, response_body FROM idempotency_records WHERE merchant_id=$1 AND idempotency_key=$2", merchantId, key)
-    if row.request_hash != hash:
-      return HTTP 409/422 { error: "IDEMPOTENCY_PAYLOAD_MISMATCH" }
-    if row.state == 'IN_PROGRESS':
-      return HTTP 409 { error: "PAYMENT_IN_PROGRESS" }  // Retry-After: 2s
-    return HTTP(row.response_status, row.response_body)  // Exact replay
-  res <- EXECUTE_PAYMENT_STATE_MACHINE(payload)
-  SQL("UPDATE idempotency_records SET state='COMPLETED', response_status=$3, response_body=$4 WHERE merchant_id=$1 AND idempotency_key=$2", merchantId, key, res.status, res.body)
-  return res
+HANDLE_PAYMENT(merchantId, key, payload)
+1   // invariant: at most one payment execution commits per (merchantId, key), and a payload hash mismatch rejects the retry
+2   hash <- SHA256(canonicalJson(payload))
+3   inserted <- SQL("INSERT INTO idempotency_records (merchant_id, idempotency_key, request_hash, state) VALUES ($1, $2, $3, 'IN_PROGRESS') ON CONFLICT DO NOTHING", merchantId, key, hash)
+4   if not inserted:
+5       row <- SQL("SELECT request_hash, state, response_status, response_body FROM idempotency_records WHERE merchant_id=$1 AND idempotency_key=$2", merchantId, key)
+6       if row.request_hash != hash:
+7           return HTTP 409/422 { error: "IDEMPOTENCY_PAYLOAD_MISMATCH" }
+8       if row.state == 'IN_PROGRESS':
+9           return HTTP 409 { error: "PAYMENT_IN_PROGRESS" }
+10      return HTTP(row.response_status, row.response_body)
+11  res <- EXECUTE_PAYMENT_STATE_MACHINE(payload)
+12  SQL("UPDATE idempotency_records SET state='COMPLETED', response_status=$3, response_body=$4 WHERE merchant_id=$1 AND idempotency_key=$2", merchantId, key, res.status, res.body)
+13  return res
 ```
+
+**Optimizations:** A unique `(merchant_id, idempotency_key)` row turns replay detection into one indexed O(1) lookup and hashing the canonical payload rejects drift without re-executing the payment; the trade-off is storage growth governed by retention partitioning and the extra unique index write per request. The runnable implementation is `PaymentService` in [examples/lib/system-design-models.ts](../examples/lib/system-design-models.ts).
 
 - **Payload Drift Enforcement**: If the client reuses an existing `Idempotency-Key` with a different payload (e.g., changing `amount_minor` from `5000` to `10000`, or switching `order_id`), **reject immediately with `409 Conflict` or `422 Unprocessable Entity`**! Silently replaying the `$50.00` receipt for a `$100.00` order—or worse, charging again—violates correctness (verified in [`examples/06-contention-and-payments.test.ts`](../examples/06-contention-and-payments.test.ts)).
 - **Retention & Partition Pruning**: API `idempotency_records` do not need to live forever; retain them for 24–72 hours (matching client/SDK retry horizons) via time-range table partitioning (`PARTITION BY RANGE (created_at)`), dropping expired daily partitions in $O(1)$ without triggering expensive PostgreSQL `DELETE` + `VACUUM` overhead. Meanwhile, permanent deduplication across days is guaranteed by the `UNIQUE` constraint on `ledger_transactions(external_ref)` and `payments(order_id, attempt_no)`.
@@ -366,7 +371,41 @@ $$\text{Effectively-Once Payment} = \text{At-Least-Once Execution} + \text{Idemp
 
 ---
 
-## 4. Interview Drill
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Idempotency-key purge before settlement horizon**
+
+- **Naive assumption / failure mode:** Purging idempotency keys after 24 hours is safe because legitimate client retries arrive within minutes of the original attempt.
+- **Mechanism and observable signal:** A merchant gateway retries a settled checkout after a reconciliation break weeks later, the purged key no longer matches the PSP reference, and a second charge is created that only the nightly settlement join detects; the signal is a PSP-reference-without-live-key row in reconciliation, not a payment-path error.
+- **Production practice and trade-off:** Retain a compact tombstone `(merchant_id, key_hash, amount_minor, psp_reference, terminal_state)` for the full settlement and chargeback horizon in cold archival storage, and reject key reuse inside the merchant namespace even after the hot record expires (see [§2.1](#21-idempotency-keys-and-payload-drift-rejection) and [§2.3](#23-psp-timeouts-are-unknown-outcomes-not-failures)); the trade-off is months of cheap tombstone storage against a duplicate charge that support cannot explain from hot logs.
+
+**Case 2: Waiting-room polling melts admission tier**
+
+- **Naive assumption / failure mode:** The virtual waiting room is protected because checkout itself is admission-controlled, so queue-position polling load is a frontend concern.
+- **Mechanism and observable signal:** Clients poll queue position every 100 ms without jitter while the admission pacer already runs at capacity, so polling consumes the same Redis tier that mints admission tokens and position updates lag behind poll demand; the signal is poll QPS orders of magnitude above admission QPS with Redis CPU saturated while checkout database load is still healthy.
+- **Production practice and trade-off:** Replace polling with server-driven long-poll or push position updates on a tier isolated from the admission store, and enforce jittered backoff with an explicit `Retry-After` per token (see [§1.4](#14-virtual-waiting-rooms-and-queue-based-admission-control) and [§1.2](#12-optimistic-concurrency-control-occ-and-retry-storms)); the trade-off is coarser position freshness for a pacer that keeps admitting at its designed rate instead of melting on its own queue.
+
+## Expert and Niche Boundary Cases
+
+- **Hot-version CAS collision (50 buyers, one success) — Trigger:** 50 buyers read the same seat version and CAS-reserve one hot row, so every loser conflicts and would retry against a new version. **Observable signal:** exactly 1 success and 49 `VersionConflictError` conflicts for seat `A1`, with the seat `HELD` by `buyer-0`. **Blast radius:** the single hot SKU or seat row, not the whole catalog, unless unfair retries amplify into the waiting-room tier. **Decision/containment rule:** bound jittered retries, admit buyers below CAS success capacity with the waiting room, and move hot rows to queued or sharded-counter allocation. Proof: [`../examples/06-contention-and-payments.test.ts`](../examples/06-contention-and-payments.test.ts) › `"Flash-sale OCC version CAS prevents double-booking and TTL hold expiry releases abandoned holds"` — asserts `successes == 1`, `conflicts == 49`, and status `HELD` by `buyer-0` after 50 buyers race on the initial version, and that the next buyer acquires the seat after the 30s hold expires.
+
+- **Fencing token reset after lock-service failover — Trigger:** the token generator restarts with a lower epoch after a Redis or lock-service failover while storage still accepts the new smaller tokens monotonically. **Observable signal:** a stale lock holder's writes are accepted after a newer holder has already written, visible as storage `last_fence` regressing across failover. **Blast radius:** every resource protected by that lock service instance. **Decision/containment rule:** persist the token epoch in storage or mint tokens from a consensus-backed service, and never let the accepted watermark reset. Proof: non-executable — lock-service failover with a reset token epoch and regressing storage watermark is not modeled in `../examples/`; baseline [`../examples/06-contention-and-payments.test.ts`](../examples/06-contention-and-payments.test.ts) › `"Negative test: Lock loss without fencing corrupts storage; monotonic fencing token rejects stale writer"` covers only stale token 1 rejected after token 2, not proof of epoch reset; see [§1.5](#15-distributed-locks-and-the-fencing-token-proof).
+
+- **Webhook-before-response transition race — Trigger:** the PSP webhook (`charge.succeeded`) arrives before the synchronous authorization response returns to the payment service. **Observable signal:** the order state machine receives a terminal event for an order still marked in-progress, or duplicate fulfillment triggers fire once from each path. **Blast radius:** single payment orders racing the webhook, concentrated under PSP latency spikes. **Decision/containment rule:** apply PSP events idempotently by PSP event ID, allow forward transitions from any pre-terminal state, and poll-and-reconcile whenever the outcome stays unknown. Proof: non-executable — a PSP webhook arriving before the synchronous PSP response is not modeled in `../examples/`; baseline [`../examples/06-contention-and-payments.test.ts`](../examples/06-contention-and-payments.test.ts) › `"Payment idempotency replays receipt, returns 409 on payload mismatch, and reconciles PSP timeout"` covers only a timeout staying `PENDING_RECONCILIATION`, a same-key retry not re-charging, and settlement resolving to `SUCCEEDED`, not proof of webhook ordering; see [§2.3](#23-psp-timeouts-are-unknown-outcomes-not-failures).
+
+## Continuity
+
+- **Previous module:** [Module 09: Search and Specialized Components](09-search-geospatial-and-specialized-components.md) supplies the hot-key and cache controls that keep contention bursts off the transactional store.
+- **Next module:** [Module 11: Reliability and DR](11-reliability-slos-observability-and-dr.md) measures whether these correctness mechanisms hold their error budgets under production load.
+- **Route next:** [Module 05: Caching and Invalidation](05-caching-strategies-and-invalidation.md) is the next stop in the ordered seven-stop route; module numbers are an index, not the study sequence.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-seven-stops-foundation-first) places this module at Stop 3 (Data and correctness), after Module 09 in that stop; the Route next line above continues to Stop 4.
+- **Cross-track ownership:** [data-systems · Module 05 §4: Concurrency Control Mechanisms](../../../architecture/data-systems/modules/05-transactions-acid-and-isolation-levels.md#4-concurrency-control-mechanisms) owns OCC and locking theory; this track adds flash-sale tuning, TTL holds, and waiting-room composition.
+- **Cross-track ownership:** [distributed-systems · Module 08 §4: Fencing Tokens: Storage-Level Mutual Exclusion](../../../architecture/distributed-systems/modules/08-distributed-coordination-and-locks.md#4-fencing-tokens-storage-level-mutual-exclusion) owns the fencing proof; this track adds hold-expiry races and payment-state interactions.
+- **Cross-track ownership:** [distributed-systems · Module 10 §3: Delivery Semantics and Exactly-Once Processing](../../../architecture/distributed-systems/modules/10-messaging-logs-and-delivery-semantics.md#3-delivery-semantics-and-exactly-once-processing) owns delivery-semantics theory; this track adds PSP unknown-outcome handling and ledger-anchored idempotency.
+
+---
+
+## Interview Drill
 
 ### Question 1: Compare `SELECT ... FOR UPDATE`, `FOR UPDATE SKIP LOCKED`, and Optimistic Concurrency Control (OCC) for Ticketmaster seat selection versus a 500-item limited sneaker drop.
 

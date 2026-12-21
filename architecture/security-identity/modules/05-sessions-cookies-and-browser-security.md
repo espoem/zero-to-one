@@ -201,6 +201,8 @@ if (req.method !== 'GET' && req.method !== 'HEAD') {
 }
 ```
 
+**PCI-DSS v4.0 Requirement 6.4.3** applies the same integrity discipline to payment pages: every script executed in the consumer's browser must be inventoried, authorized with a documented business justification, and integrity-verified (for example with Subresource Integrity (SRI) hashes or CSP nonces) to detect unauthorized script modification and prevent web-skimming (Magecart) attacks.
+
 ---
 
 ## 7. Token Storage in Clients: The BFF Pattern (RFC 10017)
@@ -245,6 +247,70 @@ flowchart LR
 | **CORS Policy** | Reflecting incoming `Origin` to "make it work". | **Strict Domain Allowlist Verification**; never reflecting unvalidated origins. |
 
 ---
+
+<!-- algorithm: SERIALIZE_HOST_COOKIE lib=../examples/lib/05-sessions.ts#serializeCookie -->
+
+## Algorithm: Cookie Hardening and CSRF Verification
+
+Implementation: [`examples/lib/05-sessions.ts`](../examples/lib/05-sessions.ts) and [`examples/lib/05-csrf-token-store.ts`](../examples/lib/05-csrf-token-store.ts).
+
+```text
+SERIALIZE_HOST_COOKIE(opts)
+1  if name starts with "__Host-" then
+2      if not opts.secure then return INVALID("requires Secure")
+3      if opts.domain is present then return INVALID("forbids Domain")
+4      if opts.path ≠ "/" then return INVALID("requires Path=/")
+5  parts ← [name=value]
+6  append Secure, HttpOnly, SameSite, Path, Domain when present
+7  return VALID(join(parts, "; "))
+// invariant: every accepted __Host- cookie is Secure, Path=/, and host-only
+```
+
+The prefix checks run before serialization, so an invalid `__Host-` cookie never yields a `Set-Cookie` header and cannot be inherited by sibling subdomains.
+
+<!-- algorithm: VERIFY_CSRF_TOKEN lib=../examples/lib/05-csrf-token-store.ts#CSRFTokenStore -->
+
+```text
+VERIFY_CSRF_TOKEN(store, sessionId, submitted)
+1  expected ← store.sessions[sessionId]
+2  if expected = NIL then return FALSE
+3  if length(submitted) ≠ length(expected) then return FALSE
+4  // invariant: comparison touches every byte without early exit
+5  return constantTimeEqual(submitted, expected)
+```
+
+The lookup binds the token to one session, length rejection prevents out-of-bounds timing, and constant-time equality avoids leaking the expected token byte-by-byte.
+
+**Complexity:** Cookie serialization is $O(1)$ in the number of attributes; token verification is $O(1)$ expected-length characters with a constant-time pass over the token length.
+
+**Optimizations:** Checking the `__Host-` invariants before building the header avoids string assembly on rejected input; comparing fixed-length 32-byte hex tokens lets the constant-time comparator run in one pass, at the cost of rejecting malformed tokens by length before the comparator (a length check that reveals only length, not token content).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Premature removal of CSRF tokens after enabling SameSite=Lax**
+
+- **Naive assumption / failure mode:** Dropping synchronizer tokens because the browser default is `SameSite=Lax`, treating all state-changing requests as protected.
+- **Mechanism and observable signal:** A top-level cross-site navigation or a newly created cookie within the Lax+POST window reaches a state-changing endpoint with the session cookie; audit logs show a successful mutation with a cross-site `Sec-Fetch-Site` value.
+- **Production practice and trade-off:** Keep Fetch Metadata rejection and synchronizer tokens for unsafe methods regardless of SameSite, and require idempotent GET; the trade-off is per-session token storage and client plumbing versus protection against subdomain and navigation-based CSRF.
+
+**Case 2: Browser cache of an authenticated JSON profile under a static-looking path**
+
+- **Naive assumption / failure mode:** Relying on authentication alone to keep responses private while a CDN caches URLs ending in `.css` or `.js`.
+- **Mechanism and observable signal:** A path like `/api/v1/user/settings/profile.css` is routed by the origin to the authenticated profile handler, but the edge treats the extension as static and stores the response; the same URL without cookies returns the authenticated user's JSON.
+- **Production practice and trade-off:** Mandate `Cache-Control: no-store` on authenticated responses and reject static-extension suffixes on dynamic routes; the trade-off is lower cache hit rate for API responses versus preventing cross-user data exposure at the edge.
+
+## Expert and Niche Boundary Cases
+
+- **`__Host-` cookie with Domain or wrong Path — Trigger:** A script sets `__Host-session` with a Domain attribute, without Secure, or with `Path=/app`. **Observable signal:** Serialization returns invalid with the specific prefix violation and emits no header. **Blast radius:** If accepted, a sibling subdomain could toss an attacker-controlled session cookie into the parent domain. **Decision/containment rule:** Reject invalid prefixed cookies at issuance and validate prefix invariants in tests whenever cookie serialization changes. Proof: [`../examples/05-session-and-cookie-security.test.ts`](../examples/05-session-and-cookie-security.test.ts) › `"enforces strict RFC 6265bis __Host- cookie prefix validation rules"` — asserts a valid host cookie and rejection of Domain, missing Secure, and non-root Path variants.
+- **Cross-site state-changing request with Fetch Metadata — Trigger:** A POST reaches an endpoint with `Sec-Fetch-Site: cross-site`. **Observable signal:** The guard returns `allow: false` with the cross-site reason, while same-origin/same-site POST and cross-site GET remain allowed. **Blast radius:** Without the guard, a malicious site could trigger state changes with the victim's ambient cookie. **Decision/containment rule:** Reject cross-site unsafe methods at the edge but keep safe GET/HEAD available for navigation. Proof: [`../examples/05-session-and-cookie-security.test.ts`](../examples/05-session-and-cookie-security.test.ts) › `"enforces Fetch Metadata (Sec-Fetch-Site) zero-token CSRF defense"` — asserts the cross-site POST denial and allow decisions for GET and same-origin/same-site POST.
+- **Synchronizer token for an unknown or tampered session — Trigger:** A submitted CSRF token is paired with an unknown session id, or differs from the stored token for a valid session. **Observable signal:** Verification returns false for the unknown session and for the tampered token and true only for the exact stored token. **Blast radius:** A token accepted without a matching session would allow a forged state-changing request from another session. **Decision/containment rule:** Bind every token to a server-side session and compare in constant time after length checks. Proof: [`../examples/05-session-and-cookie-security.test.ts`](../examples/05-session-and-cookie-security.test.ts) › `"verifies Anti-CSRF Synchronizer tokens with constant-time equality"` — asserts true for the issued token and false for a tampered token and an unknown session.
+
+## Continuity
+
+- **Previous module:** [Module 04: Public Key Infrastructure, X.509 & Mutual TLS (mTLS)](04-pki-x509-and-mtls.md) — establishes transport identity over which browser sessions run.
+- **Next module:** [Module 06: OAuth 2.1 Core Protocol & The RFC 9700 Security BCP](06-oauth-2-1-core.md) — replaces password forms with delegated authorization.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#2-mastery-ladder) — Stop 2 (Identity, Tokens & PKI); the browser-defense layer beneath OAuth/OIDC token custody.
+- **Cross-track ownership:** [networking · Module 10 §1: Specification Architecture: Semantics vs. Wire Framing](../../networking/modules/10-http-1-1-and-http-2.md#1-specification-architecture-semantics-vs-wire-framing) owns HTTP semantics and wire framing; this track owns cookie-prefix enforcement, CSRF defenses, CORS relaxation rules, CSP, and the BFF token-containing architecture.
 
 ## Interview Drill
 

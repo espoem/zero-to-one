@@ -25,3 +25,16 @@ Verdict: **approved after resolution**. All mechanical, schema, depth, leak, and
 - [x] P1 stray trailing `$$` removed from `modules/10` and `modules/11`.
 - [x] P2 `README.md` linked directly to `../../languages/scala/README.md`.
 - [x] P3 prose self-talk and `sumAndProduct` naming resolved; `npm run check` and track tests re-verified green.
+
+## Mastery revitalization lane (Antigravity Helium) · 2026-12-20
+
+- Lane completed the mastery layers in all 12 modules, `STUDY-PATH.md`, 20 pseudocode markers, 7 extracted TypeScript libraries, 5 positive TLA-ts specs with 10 negative specs/10 faithful mutants, anchored all 65 exam `Ref:` lines, and added a complete 65-row scoring key. Track gates and all 10 scoped root checks passed.
+- TLA-ts triage:
+  - `examples/tla/04-lazy-memo.tla.ts`, `05-candy-dispenser.tla.ts`, `06-blocking-pool.tla.ts`, `08-parser-commit.tla.ts`, `12-process-bracket.tla.ts`: modeled invariants with seeded-bug negative specs.
+  - `examples/lib/01-persistent-and-errors.ts`: tla: not applicable — pure immutable algebraic data structures and total combinators with no mutable state machine or concurrency protocol.
+  - `examples/lib/02-laziness-and-state.ts`: tla: not applicable — pure corecursive stream combinators and deterministic 48-bit BigInt LCG transitions (lazyCons and stepMachine are modeled by `04-lazy-memo.tla.ts` and `05-candy-dispenser.tla.ts`).
+  - `examples/lib/03-par-deadlock-and-nonblocking.ts`: tla: not applicable — microtask-queue callback scheduler relying on JS Promise resolution rather than multi-thread interleaving (BlockingPool capacity/leak invariants are modeled by `06-blocking-pool.tla.ts`).
+  - `examples/lib/04-parsers-and-monoids.ts`: tla: not applicable — pure stateless parser combinators and associative monoid reductions (parser commit transition is modeled by `08-parser-commit.tla.ts`).
+  - `examples/lib/05-monad-applicative-traverse-laws.ts`: tla: not applicable — pure type-class law and traversal implementations with no stateful lifecycle; verified via fast-check.
+  - `examples/lib/06-trampoline-free-and-streams.ts`: tla: not applicable — pure recursion evaluators and in-memory console AST interpreter (process bracket lifecycle is modeled by `12-process-bracket.tla.ts`).
+  - `examples/lib/07-pbt-algorithms.ts`: tla: not applicable — pure arithmetic/loop helpers with no mutable protocol state.

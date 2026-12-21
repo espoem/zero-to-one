@@ -185,6 +185,68 @@ A **Software Bill of Materials (SBOM)** is a machine-readable, nested inventory 
 
 ---
 
+<!-- algorithm: VERIFY_LOCKFILE_INTEGRITY lib=../examples/lib/12-supply-chain.ts#verifyPackageIntegrity -->
+
+## Algorithm: Lockfile Integrity and Dependency-Confusion Scanning
+
+Implementation: [`examples/lib/12-supply-chain.ts`](../examples/lib/12-supply-chain.ts).
+
+```text
+VERIFY_LOCKFILE_INTEGRITY(tarballBytes, integrityHeader)
+1  if not integrityHeader.startsWith("sha512-") then return FALSE
+2  expected ← base64 decode integrityHeader after prefix
+3  actual ← base64(SHA-512(tarballBytes))
+4  return constantTimeEqual(actual, expected)
+// invariant: only SHA-512-pinned tarballs can verify
+```
+
+Requiring the `sha512-` prefix rejects legacy or downgraded algorithms, and constant-time comparison prevents a timing oracle on the expected digest while binding the downloaded bytes to the lockfile.
+
+<!-- algorithm: SCAN_DEPENDENCY_CONFUSION lib=../examples/lib/12-supply-chain.ts#scanDependencyConfusion -->
+
+```text
+SCAN_DEPENDENCY_CONFUSION(dependencies, internalScopes, publicRegistry)
+1  risky ← empty
+2  for each dep in dependencies do
+3      // invariant: every unscoped dependency name present on the public registry is reported
+4      scoped ← exists scope in internalScopes such that dep starts with "@" ‖ scope ‖ "/"
+5      if not scoped and dep in publicRegistry then risky.add(dep)
+6  return risky
+```
+
+An unscoped internal name that also exists on the public registry can be shadowed by a higher public version; the scan surfaces those names for scoping or registry routing before install.
+
+**Complexity:** Integrity verification is $O(n)$ over tarball bytes and $O(1)$ extra space; dependency scanning is $O(|D| \cdot |S|)$ for $|D|$ dependencies and $|S|$ scopes.
+
+**Optimizations:** Rejecting non-SHA-512 headers before hashing avoids costly hashing on unsupported metadata; precomputing a normalized set of scoped prefixes reduces the scan to $O(|D| \cdot |S|)$ character operations at the cost of normalizing scope configuration once.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Release tarball diverges from the public Git history**
+
+- **Naive assumption / failure mode:** Assuming a clean upstream Git tree means the published release tarball used by distros was built from that exact tree.
+- **Mechanism and observable signal:** Obfuscated test artifacts or generated build scripts exist only in the release tarball and modify the build output; the Git commit history is clean, but rebuilding from the tarball links a backdoored library while source-only builds differ.
+- **Production practice and trade-off:** Rebuild from pinned source commits with hermetic build environments and verify SLSA provenance/signatures before deploying; the trade-off is more build infrastructure and slower dependency upgrades versus closing the tarball-to-binary gap.
+
+**Case 2: Lifecycle-script lockdown broken by a native dependency**
+
+- **Naive assumption / failure mode:** Enabling `npm ci --ignore-scripts` globally, then re-enabling lifecycle scripts for every package when a native module fails to install.
+- **Mechanism and observable signal:** The first failure triggers a pipeline switch back to `npm install` without `--ignore-scripts`, and audit logs show arbitrary install hooks running across all dependencies.
+- **Production practice and trade-off:** Keep install scripts globally disabled and compile or vendor explicitly vetted native builds in a controlled step; the trade-off is per-package build maintenance versus leaving a broad postinstall execution surface open.
+
+## Expert and Niche Boundary Cases
+
+- **Tampered package tarball bytes — Trigger:** A downloaded tarball differs from the lockfile's SHA-512 integrity value (for example one byte is altered). **Observable signal:** Integrity verification returns false, while the untampered bytes verify true. **Blast radius:** A compromised mirror or proxy could inject malware into every build using that dependency. **Decision/containment rule:** Fail the install on any integrity mismatch and never fall back to an unpinned registry lookup. Proof: [`../examples/12-supply-chain-lockfile-verify.test.ts`](../examples/12-supply-chain-lockfile-verify.test.ts) › `"verifies package tarball binary integrity against SHA-512 lockfile hashes"` — asserts the valid tarball passes and altered bytes fail.
+- **Unscoped internal package shadowed publicly — Trigger:** An internal private package name without an organization scope is also present on the public registry. **Observable signal:** The dependency-confusion scan flags the unscoped package while leaving the `@mycorp/`-scoped package unflagged. **Blast radius:** A public higher-version package can execute during internal installs. **Decision/containment rule:** Scope private packages, reserve names publicly, and route scoped registries explicitly. Proof: [`../examples/12-supply-chain-lockfile-verify.test.ts`](../examples/12-supply-chain-lockfile-verify.test.ts) › `"detects Dependency Confusion vulnerability on unscoped internal packages"` — asserts only the unscoped internal package is reported risky.
+- **Malicious lifecycle hook in a dependency manifest — Trigger:** A dependency declares a `postinstall` script that pipes a remote download to a shell. **Observable signal:** The lifecycle audit flags `postinstall` while a benign manifest with only a test script yields no dangerous hooks. **Blast radius:** Install-time hooks execute with developer or CI credentials before any application code runs. **Decision/containment rule:** Run installs with lifecycle scripts disabled and audit manifests before promotion. Proof: [`../examples/12-supply-chain-lockfile-verify.test.ts`](../examples/12-supply-chain-lockfile-verify.test.ts) › `"audits and flags dangerous package postinstall lifecycle scripts"` — asserts the malicious manifest is flagged and the benign manifest is not.
+
+## Continuity
+
+- **Previous module:** [Module 11: Web & API Vulnerability Classes: OWASP Top 10:2025 Deep Dive](11-web-and-api-vulnerability-classes.md) — runtime injection and access-control failures extend into the build supply chain here.
+- **Next module:** [Module 13: Security Operations, Detection & Incident Response (OWASP A09:2025)](13-security-operations-and-detection.md) — turns the failure modes from prior modules into auditable detection signals and incident response.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#2-mastery-ladder) — Stop 4 (Supply Chain & Operations); the delivery-pipeline integrity stop.
+- **Cross-track ownership:** [gitlab-ci · Module 06 §5: In-toto and SLSA v1.0 Provenance Attestation](../../../technologies/gitlab-ci/modules/06-supply-chain-security-sbom-cosign-slsa.md#5-in-toto-and-slsa-v10-provenance-attestation) owns CI pipeline SBOM generation, Cosign signing, and SLSA provenance attestation mechanics; this track owns supply-chain attack taxonomy, lockfile/script integrity invariants, and dependency-confusion defenses.
+
 ## Interview Drill
 
 <details><summary>1. Explain how a Dependency Confusion attack works against an enterprise build pipeline, and what specific configuration changes eliminate it.</summary>

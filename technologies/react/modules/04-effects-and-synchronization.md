@@ -260,6 +260,40 @@ When an [`<Activity mode="hidden">`](https://react.dev/reference/react/Activity)
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `<Activity mode="hidden">` keeps state but tears down live subscriptions**
+
+- **Naive assumption / failure mode:** Hiding a pane with `<Activity mode="hidden">` is expected to pause its work while keeping a websocket or polling effect alive in the background, because state and DOM are retained.
+- **Mechanism and observable signal:** Hiding runs effect cleanups while preserving state and DOM, and showing runs setup again; the component state survives, but the socket disconnects on hide and reconnects on show, and an effect that only fetched data once leaves a stale snapshot visible.
+- **Production practice and trade-off:** Store a cursor or version in state and refetch on resubscribe, or load data through Suspense/Server Components instead of effects; the trade-off is fresher data and less wasted background work against extra reconnect work on reveal.
+
+**Case 2: Unmount cleanup runs parent before child, the reverse of mount setup**
+
+- **Naive assumption / failure mode:** A child layout-effect cleanup assumes the parent's layout-effect subscription or global listener is still active when the child tears down, because the parent's setup ran after the child's on mount.
+- **Mechanism and observable signal:** On deletion React walks the deleted subtree top-down, running insertion and layout cleanups (parent before child) in the mutation phase and passive cleanups afterward, so child cleanup that touches a parent-owned resource hits an already-detached resource and logs errors or leaks.
+- **Production practice and trade-off:** Have each effect acquire and release only its own resource, and share resources through a provider or module-level owner rather than relying on teardown order; the trade-off is slightly more explicit ownership for deterministic cleanup.
+
+**Case 3: Wrapping a reactive fetch key in `useEffectEvent` stops refetching**
+
+- **Naive assumption / failure mode:** To satisfy the dependency linter, a developer wraps `fetchData(url)` in `useEffectEvent` and leaves the effect dependency array empty, expecting the effect to refetch when `url` changes.
+- **Mechanism and observable signal:** `useEffectEvent` always reads the latest render's closure without becoming a dependency, but it does not re-run the effect; after `url` changes the observable network log shows no new request, and the effect keeps showing data for the first URL.
+- **Production practice and trade-off:** Keep genuinely reactive values such as URL, room ID, or filter ID in the effect dependency array and reserve `useEffectEvent` for non-reactive event callbacks fired by the effect, accepting that the linter will correctly demand those dependencies.
+
+## Expert and Niche Boundary Cases
+
+- **An effect event called during render throws — Trigger:** a component calls the function returned by `useEffectEvent` in its render body. **Observable signal:** mounting throws `/can't be called during rendering/` instead of returning a value. **Blast radius:** render crashes propagate to the nearest error boundary, and even a caught call indicates the effect-only contract has been violated. **Decision/containment rule:** call effect events only inside effects or functions invoked by effects; keep regular render derivations as ordinary functions and handlers as props/event handlers. Proof: [`../examples/04-effects/effects.test.tsx`](../examples/04-effects/effects.test.tsx) › `"NEGATIVE: calling an effect event during render throws"` — asserts the render-time call throws with the documented message.
+- **A returned ref cleanup replaces the legacy `ref(null)` detach — Trigger:** a callback ref returns a cleanup function and the element is removed, compared with a callback ref that returns nothing. **Observable signal:** the cleanup-returning callback logs `attach B` then `cleanup` and never receives `null` on detach. **Blast radius:** hybrid ref callbacks that expect both a custom cleanup and a `ref(null)` notification silently miss the null call, leaving paired resources half-released. **Decision/containment rule:** pick one detach protocol per ref callback: return a cleanup and release everything there, or return nothing and handle `null`; do not rely on both. Proof: [`../examples/04-effects/effects.test.tsx`](../examples/04-effects/effects.test.tsx) › `"a ref callback may return a cleanup, called instead of ref(null)"` — asserts the returned cleanup runs and `ref(null)` is not invoked.
+- **Passive effects flush before the next discrete update — Trigger:** a click enqueues an update whose passive effect logs, immediately followed by a second discrete click. **Observable signal:** the recorded order is `effect 0`, `click sees 0`, `effect 1`, `click sees 1`, `effect 2`, so the first effect ran before the second click handler observed state. **Blast radius:** code that assumes passive effects are always deferred to a later task can misread ordering around discrete input, while code that relies on passive flush before timers or paint still breaks. **Decision/containment rule:** subscribe or measure in a layout effect or event handler when correctness depends on same-task ordering, and do not promise passive effects before arbitrary macrotasks. Proof: [`../examples/04-effects/effects.test.tsx`](../examples/04-effects/effects.test.tsx) › `"passive effects are flushed before the next discrete update is processed"` — asserts the effect-before-next-click log sequence.
+
+## Continuity
+
+- **Previous module:** [Module 03: State, Hooks & Closures](03-state-hooks-and-closures.md) establishes render snapshots and the update queue that schedule effect runs.
+- **Next module:** [Module 05: Concurrency: Lanes, Transitions, Deferred Values & `<Activity>`](05-concurrency-lanes-transitions.md) explains how effects, transitions and hidden subtrees are scheduled across priorities.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 04 of 12, the commit-to-effect boundary before concurrency.
+- **Cross-track ownership:** [languages/javascript · Module 06 §4: The HTML event loop processing model](../../../languages/javascript/modules/06-agents-realms-job-queue.md#4-the-html-event-loop-processing-model) owns task, microtask, requestAnimationFrame and rendering-step ordering; this track adds React's insertion/layout/passive phases and flush points inside the commit.
+- **Cross-track ownership:** [languages/javascript · Module 07 §4: Cancellation: AbortController and AbortSignal](../../../languages/javascript/modules/07-async-in-depth.md#4-cancellation-abortcontroller-and-abortsignal) owns `AbortController` and signal semantics; this track adds cleanup-scoped fetch cancellation and effect-event lifecycle rules.
+
 ## Interview Drill
 
 <details><summary>1. <code>useEffect</code> vs <code>useLayoutEffect</code> vs an event handler: how do you choose?</summary>

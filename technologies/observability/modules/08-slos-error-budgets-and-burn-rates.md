@@ -143,6 +143,24 @@ spec:
 
 ## 4. CLRS-Style Pseudocode: Error Budget Burn Rate Evaluator
 
+<!-- algorithm: EVALUATE_BURN_RATE_ALERT lib=../examples/ts/lib/observability-model.ts#ErrorBudgetEngine -->
+
+```text
+EVALUATE_BURN_RATE_ALERT(errorRate5m, errorRate1h, slo)
+ 1  budget = 1 - slo
+ 2  burn1h = errorRate1h / budget
+ 3  burn5m = errorRate5m / budget
+ 4  // invariant: each firing flag equals the comparison of its window's burn rate against its threshold
+ 5  firing1h = burn1h >= 14.4
+ 6  firing5m = burn5m >= 6
+ 7  pagerTriggered = firing1h OR firing5m
+ 8  return result(firing1h, firing5m, pagerTriggered)
+```
+
+**Optimizations:** Both windows reuse the single budget constant and run in $O(1)$ time and space; evaluating the long-window expression on a coarser cadence than the short-window expression cuts per-rule TSDB work while keeping detection within the short window. The trade-off is up to one short-window delay in resetting after an incident clears.
+
+Canonical runnable implementation: [`examples/ts/lib/observability-model.ts`](../examples/ts/lib/observability-model.ts) (`ErrorBudgetEngine.evaluateBurnRateAlert` and `calculateBurnRate`). The TypeScript sketch below shows a window-fraction variant for comparison with the production model.
+
 Below is a deterministic TypeScript implementation of the multi-window burn-rate calculation engine used by alerting evaluators, accompanied by CLRS-style operational semantics.
 
 ```typescript
@@ -221,6 +239,39 @@ export function evaluateBurnRateAlert(
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A calendar-window error budget resets at the boundary and forgives late-window burn**
+
+- **Naive assumption / failure mode:** A monthly SLO is assumed to keep alerting on reliability debt throughout the month regardless of where the month boundary falls.
+- **Mechanism and observable signal:** A calendar window measures events inside fixed boundaries, so a slow burn that exhausts most of the budget late in the window resets to a fresh budget at the boundary; the observable signal is an SLO compliance panel returning to full budget while the incident and error logs continue into the new period.
+- **Production practice and trade-off:** Drive alerts from a rolling window and keep calendar windows for reporting, accepting two window definitions to maintain in exchange for not forgiving ongoing incidents at a date boundary.
+
+**Case 2: A metrics-pipeline outage turns the SLI ratio into no data rather than zero good events**
+
+- **Naive assumption / failure mode:** When the good-events and total-events counters are unavailable, the SLI query is assumed to evaluate to zero good events and therefore trip the alert.
+- **Mechanism and observable signal:** The SLI is a ratio of two rate vectors from the same TSDB; when that pipeline is unavailable or scrapes stop, the denominator produces no series rather than zero, so the burn-rate rule yields no vector and never fires; the observable signal is an SLO dashboard with gaps and a silent alert rule while requests are failing.
+- **Production practice and trade-off:** Add a separate SLI-pipeline availability check and an explicit no-data rule with a defined policy, accepting false alarms during planned shutdowns to avoid a silent blind spot during real outages.
+
+**Case 3: A thresholded latency SLI treats a 251 ms request the same as a 30 s timeout**
+
+- **Naive assumption / failure mode:** A latency SLI defined as requests faster than a fixed threshold divided by valid requests is assumed to capture latency degradation.
+- **Mechanism and observable signal:** The good-event predicate is binary at the threshold, so every request above 250 ms contributes an equal failure regardless of whether it took 251 ms or 30 s; the observable signal is a latency SLI hovering near its objective while the histogram tail and client timeouts worsen.
+- **Production practice and trade-off:** Pair the threshold SLI with tail-quantile or multi-threshold objectives, accepting extra SLI definitions and queries for sensitivity to the magnitude of slowness.
+
+## Expert and Niche Boundary Cases
+
+- **Burn rate is error rate divided by the error budget — Trigger:** an SLO with objective 99% receives a 5% observed error rate over a window. **Observable signal:** the burn rate evaluates to 5, meaning the window's budget is consumed five times faster than sustainable. **Blast radius:** a wrong denominator mislabels every burn-rate threshold and either pages constantly or never fires; a zero budget divides by zero. **Decision/containment rule:** compute the budget once from the objective `1 - SLO`, assert it is positive before dividing, and keep burn-rate thresholds expressed as multiples of budget consumption. Proof: [`../examples/ts/08-slos-error-budgets-and-burn-rates.test.ts`](../examples/ts/08-slos-error-budgets-and-burn-rates.test.ts) › "08 - Error budget burn rate calculation" — asserts `calculateBurnRate(0.05, 0.99)` equals 5 within floating-point tolerance.
+- **A sustained long-window burn triggers the pager even when the short window is calm — Trigger:** the short-window error rate is low while the one-hour window has averaged a burn rate above 14.4×. **Observable signal:** the long-window firing flag is true, the short-window flag is false, and the pager trigger is still true because the trigger is the logical OR of the two windows. **Blast radius:** paging depends on long-window accumulation alone, so an already-recovered one-hour average can page once more before the window drains. **Decision/containment rule:** document the symmetric two-window semantics and pair the page with a short-window recovery signal when operators need to judge current state. Proof: [`../examples/ts/08-slos-error-budgets-and-burn-rates.test.ts`](../examples/ts/08-slos-error-budgets-and-burn-rates.test.ts) › "08 - Multi-window burn rate alert evaluation (Gotcha #12)" — asserts that with a 5-minute rate of 0.001 and a 1-hour rate of 0.15 at a 99% SLO, the one-hour flag and the pager trigger are true.
+- **A 100% SLO leaves no error budget to divide by — Trigger:** an SLO is configured with objective `1.0` (zero error budget) and an error occurs. **Observable signal:** `calculateBurnRate` returns 0 when the budget is non-positive, hiding any non-zero error rate behind a zero burn rate, while the alert evaluator divides by zero; there is no active assertion for this boundary in the suite. **Blast radius:** a team adopting a 100% objective sees a healthy burn-rate metric while any failure violates the objective by definition. **Decision/containment rule:** reject a 100% SLO at validation time or define any error as infinite burn rate, and require a positive error budget for burn-rate alerts. Proof: non-executable — the hermetic suite covers only SLO objectives below 100%, so the zero-budget boundary is unasserted and must be guarded at configuration validation.
+
+## Continuity
+
+- **Previous module:** [Module 07: Alerting Architecture and Alertmanager](07-alerting-architecture-and-alertmanager.md) provides the alerting rules, routing trees, and inhibition that deliver the burn-rate alerts defined here.
+- **Next module:** [Module 09: Logs at Scale with Grafana Loki](09-logs-at-scale-grafana-loki-and-logql.md) moves from numeric SLO evidence to label-indexed log storage and LogQL-derived metrics.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at ordered route stop 8 of 13 at the end of the alerting and SLO shelf.
+- **Cross-track ownership:** [system-design · Module 11 §2: Multi-Window Multi-Burn-Rate Alerting Math](../../../architecture/system-design/modules/11-reliability-slos-observability-and-dr.md#2-multi-window-multi-burn-rate-alerting-math) owns SLO reliability theory and error-budget governance; this track adds SLI PromQL patterns, Sloth and Pyrra generation, and executable burn-rate evaluators.
+
 ## Interview Drill
 
 <details><summary>1. Why do we use multi-window multi-burn-rate alerts instead of simply alerting when error rate exceeds 0.1%?</summary>
@@ -257,8 +308,9 @@ Scheduled maintenance windows agreed upon by stakeholders are typically excluded
 
 ## 9. Proof Map
 
-| Claim in Module | Verification Test in `examples/ts/` |
-| :-- | :-- |
-| Multi-window burn rate math and thresholding | `../examples/ts/08-slos-error-budgets-and-burn-rates.test.ts` (`it("evaluates burn rate alerts correctly")`) |
-| SLI ratio numerator/denominator validation | `../examples/ts/08-slos-error-budgets-and-burn-rates.test.ts` (`it("computes availability and latency SLIs")`) |
-| Sloth configuration parsing and validation | `../examples/ts/08-slos-error-budgets-and-burn-rates.test.ts` (`it("validates Sloth CRD structure")`) |
+| Claim in Module | Verified in Test File | Test Case Description |
+| --- | --- | --- |
+| Error budget burn rate math | `../examples/ts/08-slos-error-budgets-and-burn-rates.test.ts` | `"08 - Error budget burn rate calculation"` — asserts 5% error rate at 99% SLO yields burn rate 5 |
+| Multi-window burn-rate alert evaluation | `../examples/ts/08-slos-error-budgets-and-burn-rates.test.ts` | `"08 - Multi-window burn rate alert evaluation (Gotcha #12)"` — asserts a long-window burn with calm short window fires and triggers pager |
+| Burn rate at 99.9% SLO | `../examples/ts/08-slos-error-budgets-and-burn-rates.test.ts` | `"08 - Error budget consumption rate for 99.9% SLO"` — asserts 0.3% error rate yields burn rate 3 |
+| Availability SLI ratio | `../examples/ts/08-slos-error-budgets-and-burn-rates.test.ts` | `"08 - Availability SLI query validation"` — asserts 995/1000 returns 0.995 and zero denominator returns 0 |

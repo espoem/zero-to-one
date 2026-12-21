@@ -24,7 +24,7 @@ import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act as testUtilsAct } from 'react-dom/test-utils';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { visibleRange } from './virtual-window.ts';
+import { visibleRange } from '../lib/12-virtual-window.ts';
 
 afterEach(() => {
   cleanup();

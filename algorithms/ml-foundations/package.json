@@ -5,9 +5,10 @@
   "description": "Executable proofs, KV-cache math, quantization, and drift pipelines for the Zero-to-One ML Foundations track",
   "type": "module",
   "scripts": {
-    "test": "npm run test:ts && npm run test:py",
+    "test": "npm run test:ts && npm run test:py && npm run test:tla",
     "test:ts": "node --test \"examples/ts/**/*.test.ts\"",
     "test:py": "uv run pytest",
+    "test:tla": "node ../../tools/tla-check/run.mjs examples/ts/tla",
     "typecheck": "tsc --noEmit -p tsconfig.json && uv run mypy examples/py",
     "lint": "oxlint -c ../../.oxlintrc.json examples/ts && uv run ruff check examples/py",
     "fmt": "oxfmt -c ../../.oxfmtrc.json . && uv run ruff format examples/py",
@@ -15,6 +16,7 @@
   },
   "devDependencies": {
     "@types/node": "26.6.6",
+    "fast-check": "^4.5.3",
     "oxfmt": "0.76.0",
     "oxlint": "1.91.0",
     "typescript": "7.0.2"

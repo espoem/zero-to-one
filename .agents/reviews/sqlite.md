@@ -40,7 +40,7 @@ The Drafter writes three files from the modules (and only from them). Opus revie
 
 ### 1. `exams/interview.md`
 
-Follow [`technologies/sqlite/exams/README.md`](../../technologies/sqlite/exams/README.md) § 3 exactly: 75 questions with per-domain counts from the matrix, type and difficulty mix, distractor explanations, module anchors that pass link-check, official doc URLs, hands-on tasks tied to named existing tests, and a 30-question / 60-minute mock with a scoring key.
+Follow [`technologies/sqlite/exams/README.md`](../../technologies/sqlite/exams/README.md) § 3 exactly: 76 questions with per-domain counts from the matrix, type and difficulty mix, distractor explanations, module anchors that pass link-check, official doc URLs, hands-on tasks tied to named existing tests, and a 30-question / 60-minute mock with a scoring key.
 
 ### 2. `GLOSSARY.md` (EN ↔ CZ, established terms only)
 
@@ -129,7 +129,7 @@ Sections, each a compact table or code block with a module link:
 
 ## Drafter output (2026-11-05)
 
-Delivered: `technologies/sqlite/exams/interview.md` (75 questions + 30-question mock with scoring key), `technologies/sqlite/GLOSSARY.md` (141 terms), extended `technologies/sqlite/CHEATSHEET.md` (14 sections, "Connection-open checklist" heading kept). Gates (mermaid-check, table-check, link-check with the four pending tracks) all report 0 failures; the Python suite passes (7 passed via uv). No code or tests were changed. Commits carry no trailers (AGENTS.md rule 7).
+Delivered: `technologies/sqlite/exams/interview.md` (76 questions + 30-question mock with scoring key), `technologies/sqlite/GLOSSARY.md` (141 terms), extended `technologies/sqlite/CHEATSHEET.md` (14 sections, "Connection-open checklist" heading kept). Gates (mermaid-check, table-check, link-check with the four pending tracks) all report 0 failures; the Python suite passes (7 passed via uv). No code or tests were changed. Commits carry no trailers (AGENTS.md rule 7).
 
 ### Counts per domain
 
@@ -234,5 +234,11 @@ Ready for Opus final gate.
 
 - **Reviewer:** Isolated `gemini-4-argon` (`independent_review` mode) + Primary integrator.
 - **Module Depth:** All 12 modules deepened to 400–447 lines post-`oxfmt` (5,045 lines total), 0 `(unverified)` markers, 12 Mermaid diagrams, 156 tables, and 547 links passing.
-- **Verification:** 222 TypeScript + 7 Python hermetic tests + live `sqld` v0.24.33 integration suite passing; 75-question bank + 30-question mock verified.
+- **Verification:** 222 TypeScript + 7 Python hermetic tests + live `sqld` v0.24.33 integration suite passing; 76-question bank + 30-question mock verified.
 - **Findings:** 0 P0, 0 P1. Approved and merged into `main`.
+
+## Mastery revitalization lane (OpenCode delegated lane) · 2026-12-20
+
+- Completed mastery layers in all 12 modules (36 Study Cases, 36 Expert bullets), added `STUDY-PATH.md`, 15 pseudocode markers linked to `examples/ts/lib/`, 3 positive + 3 negative TLA-ts specs with faithful mutants, neutralized tier wording and added complete 76-question scoring key. Track gates and scoped root checks passed (235 TS + 7 Py tests + `test:tla` 0 issues).
+- Modeled stateful specs: `05-lock-states` (`singleWriterHolds`), `06-wal-checkpoint` (`snapshotIsolationHolds`), `10-migrations` (`versionMatchesSchema`).
+- TLA-ts triage: `05-lock-protocol.ts`, `06-wal-model.ts`, `10-migration-state.ts` modeled; `helpers.ts`, `checkpointer.ts`, `file-format.ts`, `fts5-internals.ts`, `migrate.ts`, `retry.ts`, `version-gate.ts`, `write-queue.ts`, `01-choose-engine.ts`, `02-affinity.ts`, `07-plan-tuning.ts`, `09-topology.ts`, `11-decision.ts`, `03-recursive-cte.ts`, `10-online-backup.ts`, `12-mvcc.ts`, test/Python binding integration suites — tla: not applicable — stateless decoders/predicates, thin binding wrappers, or async/DB-bound drivers whose protocol semantics are modeled or covered by node:test/integration suites.

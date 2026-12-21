@@ -204,6 +204,28 @@ $$\text{Instances Required} = \left\lceil \frac{\text{Total Active Concurrent Re
 2. **Cold Starts & Min Instances**: When traffic drops to zero, Cloud Run scales active container instances to 0, eliminating idle costs. Setting `--min-instances=2` keeps two container instances permanently warm and ready, eliminating cold starts for latency-sensitive applications.
 3. **Cloud Run Jobs**: Designed for run-to-completion batch workloads (data migration, report generation) that execute tasks in parallel until completion, supporting runtimes of up to 24 hours.
 
+### Cloud Run Instance Scaling Procedure
+
+The autoscaling clamp is implemented as `CloudRunExecutionSimulator.calculateRequiredInstances` in [`../examples/lib/gcp-models.ts`](../examples/lib/gcp-models.ts) and verified by the suite in `../examples/05-bigquery-and-cloudrun.test.ts`.
+
+<!-- algorithm: CLOUD_RUN_SCALE_INSTANCES lib=../examples/lib/gcp-models.ts#CloudRunExecutionSimulator -->
+
+```text
+CLOUD_RUN_SCALE_INSTANCES(activeRequests, config)
+ 1  if activeRequests = 0
+ 2      return config.minInstances                  // invariant: idle traffic never scales below minInstances
+ 3  needed <- CEIL(activeRequests / config.concurrency)   // invariant: needed containers each accept at most concurrency requests
+ 4  if needed < config.minInstances
+ 5      return config.minInstances                  // warm floor absorbs cold starts
+ 6  if needed > config.maxInstances
+ 7      return config.maxInstances                  // hard ceiling protects downstream quotas and cost
+ 8  return needed                                   // invariant: minInstances <= result <= maxInstances
+```
+
+**Complexity:** $O(1)$ time and $O(1)$ space per scaling decision.
+
+**Optimizations:** Combining the floor and ceiling clamps into one expression avoids branching and makes the `minInstances <= result <= maxInstances` invariant explicit; the trade-off is that when active requests exceed `maxInstances * concurrency`, excess requests wait or fail rather than triggering more containers, so max-instances and concurrency must be tuned together.
+
 ---
 
 ## 5. Google Kubernetes Engine (GKE): Autopilot vs Standard
@@ -308,6 +330,40 @@ mise exec -- npm test
 ```
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: MIG rolling update with `maxUnavailable = 0` stalls on missing surge quota**
+
+- **Naive assumption / failure mode:** setting `maxUnavailable = 0` guarantees zero-downtime rollout on every project because the MIG will always create replacement capacity first.
+- **Mechanism and observable signal:** proactive replacement needs surge instances up to `maxSurge` above target size, so a project quota or regional capacity ceiling that forbids extra VMs leaves the rollout stuck with old instances running and update status reporting stalled or quota-exceeded rather than progressing.
+- **Production practice and trade-off:** verify quota headroom and allow either surge capacity or a controlled `maxUnavailable = 1` window; zero-downtime updates cost extra temporary capacity, while permitting one unavailable instance trades a small capacity dip for rollouts under tight quota.
+
+**Case 2: Cloud Run concurrency set to 1 multiplies instance count and cold starts**
+
+- **Naive assumption / failure mode:** concurrency should be 1 to give every request its own container and mimic per-request serverless isolation.
+- **Mechanism and observable signal:** required instances equal `ceil(activeRequests / concurrency)`, so concurrency 1 turns a 1,000-request burst into 1,000 containers, hitting max-instances or quota and triggering waves of cold starts; the signal is rising request latency and container instance metrics multiplying linearly with traffic.
+- **Production practice and trade-off:** tune concurrency near the application's measured per-instance capacity and make handlers concurrency-safe; higher concurrency lowers cost and cold starts but shares CPU/memory across in-flight requests, so blocking or CPU-bound handlers need smaller values.
+
+**Case 3: Stateful MIG autohealing preserves the data disk but wipes the boot disk**
+
+- **Naive assumption / failure mode:** because a Stateful MIG preserves stateful disks and static IPs across autohealing, an instance recreated after a health-check failure comes back with its full previous filesystem.
+- **Mechanism and observable signal:** only disks named in the stateful policy are reattached, while the boot disk is freshly provisioned from the instance template and the per-instance static IP is reassigned; the signal is a healthy recreated VM missing locally installed packages, caches, or configuration written under `/var` or `/etc` outside the stateful mount.
+- **Production practice and trade-off:** bake software into the image or startup script and put durable data on the stateful disk; this makes replacement deterministic at the cost of longer boot and image-build pipelines versus relying on mutable boot state that vanishes on the next heal.
+
+## Expert and Niche Boundary Cases
+
+- **Instance count is clamped to the `[minInstances, maxInstances]` interval — Trigger:** active requests are 0, below one container's concurrency, or far above `maxInstances * concurrency`; **Observable signal:** the simulator returns `minInstances` for zero or low demand and caps at `maxInstances` for 8,000 requests with concurrency 80 and max 50 (100 computed becomes 50); **Blast radius:** queueing or failed requests beyond the cap, plus idle cost when `minInstances` is set high; **Decision/containment rule:** size `maxInstances` against downstream quotas and alert before sustained concurrency saturation; Proof: [`../examples/05-bigquery-and-cloudrun.test.ts`](../examples/05-bigquery-and-cloudrun.test.ts) › `"Calculates required instance scaling based on active requests and concurrency limit"` — asserts 0 maps to 2 (min), 80 maps to 2, 320 maps to 4, and 8,000 maps to 50 (max).
+- **E2 cost-optimized instances exclude local SSDs, GPUs, and Sustained Use Discounts — Trigger:** a workload needs local NVMe scratch, GPU acceleration, or an automatic sustained-use discount on a long-running VM; **Observable signal:** E2 shapes do not offer local SSD or GPU attachments and receive zero sustained use discount, so the projected unit cost advantage disappears when compared against a discounted N1/N2 or committed C3; **Blast radius:** capacity planning and cost models that assume E2 for sustained or accelerator workloads; **Decision/containment rule:** use E2 for spiky or lightweight dev/internal services and move sustained or accelerator workloads to N2/N4/C3 or A3/G2 with CUDs; Proof: non-executable — the suite models Cloud Run scaling, not Compute Engine machine family capabilities or discount eligibility; see [§1 Compute Engine Architecture & Machine Families](#1-compute-engine-architecture--machine-families).
+- **GKE Autopilot rejects privileged DaemonSets and custom kernel modules — Trigger:** a workload requires host-path mounts, privileged containers, custom kernel drivers, or a node-level DaemonSet for an agent; **Observable signal:** Autopilot admission rejects the pod spec or restricts the DaemonSet under its hardened baseline while Standard node pools accept it after customer-managed configuration; **Blast radius:** any cluster-wide telemetry, storage, or security agent that assumed host-level access across every node; **Decision/containment rule:** choose GKE Standard for host-level kernel or DaemonSet requirements and keep Autopilot for application pods that fit the restricted baseline; Proof: non-executable — the suite does not model GKE admission or node pools; see [§5 Google Kubernetes Engine (GKE): Autopilot vs Standard](#5-google-kubernetes-engine-gke-autopilot-vs-standard).
+
+## Continuity
+
+- **Previous module:** [Module 04: Load Balancing, Cloud Armor, and Edge](04-load-balancing-cloud-armor-and-edge.md) defines Application Load Balancers and Serverless NEGs that route traffic to the compute and Cloud Run backends scaled here.
+- **Next module:** [Module 06: Storage, Cloud SQL, AlloyDB, Spanner, and Firestore](06-storage-cloud-sql-alloydb-spanner-and-firestore.md) adds durable persistence tiers behind Compute Engine, Cloud Run, and GKE workloads.
+- **Study path:** [STUDY-PATH.md § Ordered Route](../STUDY-PATH.md#ordered-route) — stop 5 of 10; follows edge ingress and precedes storage, data processing, and SRE cost tuning.
+- **Cross-track ownership:** [cloud-foundations · Module 06 §2: Autoscaling Mechanics and Scale-In Protection](../../../architecture/cloud-foundations/modules/06-compute-models.md#2-autoscaling-mechanics-and-scale-in-protection) owns autoscaling signal theory and scale-in protection; this track adds MIG autohealing health-check boundaries, rolling-update surge/unavailable knobs, Stateful MIGs, and Cloud Run concurrency clamping.
+- **Cross-track ownership:** [cloud-foundations · Module 06 §4: Spot and Preemptible Interruption Handling](../../../architecture/cloud-foundations/modules/06-compute-models.md#4-spot-and-preemptible-interruption-handling) owns interruption contracts; this track adds GCP Spot VMs with the 30-second ACPI soft-off notice, regional MIG replacement, and zero SLA semantics.
 
 ## 9. Interview Drill: Architectural Questions & Scenarios
 

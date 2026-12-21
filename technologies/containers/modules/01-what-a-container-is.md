@@ -247,8 +247,13 @@ When a container runtime creates a container, it manipulates these internal stru
 
 The operational sequence that transforms an on-disk OCI bundle into an active running process is deterministic. The following CLRS-style pseudocode specifies the container spawn protocol executed by low-level OCI runtimes.
 
+**Implementation:** [`examples/ts/lib/containers-model.ts`](../examples/ts/lib/containers-model.ts) exports `planContainerSpawn`.
+
+<!-- algorithm: CONTAINER-SPAWN lib=../examples/ts/lib/containers-model.ts#planContainerSpawn -->
+
 ```text
 CONTAINER-SPAWN(spec, bundlePath)
+// invariant: the child blocks on pipeSync until the parent has attached it to its cgroup and applied resource limits.
 1  ValidateSpecSchema(spec)
 2  rootfsDir = ResolvePath(bundlePath, spec.root.path)
 3  pipeSync = CreateSynchronizedPipe()
@@ -287,6 +292,10 @@ CONTAINER-SPAWN(spec, bundlePath)
 36     CloseWriteEnd(pipeSync)
 37     return childPid
 ```
+
+**Optimizations:** The plan validates the spec once, folds namespace selection into a single bitwise clone mask, and emits the fixed syscall order so no user code runs before cgroup attachment and seccomp installation. The trade-off is one synchronized pipe round trip and one `clone` per container in exchange for eliminating the privilege and resource race.
+
+**Complexity:** $O(|namespaces| + |mounts|)$ plan construction, plus a constant number of kernel syscalls per container.
 
 ### Loop Invariants and Verification
 
@@ -354,6 +363,39 @@ Container architecture has continuously moved toward modularization, strict stan
 - **Remediation**: Ban docker socket mounts. Use rootless container building tools such as `kaniko`, `buildah`, or rootless Docker/Podman for CI/CD container generation.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Shim survival across a daemon restart**
+
+- **Naive assumption / failure mode:** The container engine daemon is the parent of every container process, so restarting it must terminate every running workload.
+- **Mechanism and observable signal:** Each container is owned by a per-container `containerd-shim-v2` process that holds stdio pipes and reaps the workload; restarting `dockerd` or `containerd` leaves shim-parented PIDs unchanged, observable as the same host PID and open shim while the daemon PID changes.
+- **Production practice and trade-off:** Separate daemon upgrades from workload lifetime and monitor shim count and file descriptors, accepting one extra process and pipe set per container as the price of daemon independence.
+
+**Case 2: Shared page-cache noise between co-located containers**
+
+- **Naive assumption / failure mode:** A container has its own memory footprint just like a small virtual machine, so two containers reading the same libraries cannot affect each other's latency.
+- **Mechanism and observable signal:** Both containers map the same clean file pages from the shared host page cache; memory pressure in one workload reclaims those pages and forces the sibling to fault them back from disk, visible as rising minor fault rates and p99 latency on both containers while each cgroup reports modest anonymous usage.
+- **Production practice and trade-off:** Isolate cache-sensitive tenants in separate microVM sandboxes or reserve memory with cgroup protection and explicit page-cache budgets, trading memory density for predictable tail latency.
+
+**Case 3: Cross-OS bind-mount ownership surprise**
+
+- **Naive assumption / failure mode:** Files created by a container in a bind-mounted directory appear on the host owned by the developer who launched the container.
+- **Mechanism and observable signal:** The container writes a numeric UID/GID such as 0 or 1000 that crosses the hypervisor mount layer; unless the host mount engine translates identities, the host sees unexpected ownership such as root-owned build artifacts, surfaced as permission errors or unexpected `git status` ownership changes.
+- **Production practice and trade-off:** Use named volumes or explicitly configured user mapping for generated files on non-Linux hosts, accepting an extra copy or translation step instead of mutating host ownership.
+
+## Expert and Niche Boundary Cases
+
+- **Daemon chain single point of failure — Trigger:** the Docker daemon or containerd process exits while containers are running. **Observable signal:** the OCI execution chain reports a five-layer daemon-centric chain with a single point of failure for Docker and a three-layer daemonless chain without one for Podman. **Blast radius:** management API, logging attachment, and lifecycle operations for every container on the host. **Decision/containment rule:** enable live-restore or separate upgrade windows for daemon-centric engines, and prefer daemonless engines where daemon outages must not fence the host. Proof: [`../examples/ts/01-what-a-container-is.test.ts`](../examples/ts/01-what-a-container-is.test.ts) › `"OCI layered architectural stack flows deterministically from CLI to kernel runtimes"` — the assertions prove Docker has five layers with a single point of failure while Podman has three layers and none.
+- **Namespace bitmask round-trip drift — Trigger:** a configuration combines several namespace flags, including time and cgroup namespaces. **Observable signal:** formatting and parsing the `CLONE_*` bitmask must reproduce exactly the selected flag set without duplicates or dropped bits. **Blast radius:** a wrong mask silently omits isolation for a namespace or adds an unrequested one to every spawned process. **Decision/containment rule:** derive flags through the shared encoder and property-check the round trip whenever new namespace flags are added. Proof: [`../examples/ts/01-what-a-container-is.test.ts`](../examples/ts/01-what-a-container-is.test.ts) › `"property-based test: clone flag combinations preserve bitwise roundtrip identity"` — the property test asserts every selected flag is parsed back and the parsed count matches the selection.
+- **Spawn ordering privilege race — Trigger:** a runtime starts the container process before attaching it to its cgroup and applying security filters. **Observable signal:** the planned spawn sequence must place cgroup attachment before seccomp, capability drops, and `execve`, with clone flags covering the requested namespaces. **Blast radius:** a container can allocate unbounded memory or execute unfiltered syscalls in the window before policy enforcement. **Decision/containment rule:** keep the synchronization pipe barrier and verify the generated step order in the model whenever the spawn sequence changes. Proof: [`../examples/ts/01-what-a-container-is.test.ts`](../examples/ts/01-what-a-container-is.test.ts) › `"pure spawn planner derives clone flags and ordered lifecycle steps"` — the assertion checks clone flag bits and the exact ordered step list ending in seccomp, capability drop, and execve.
+
+## Continuity
+
+- **Next module:** [Module 02: Linux Namespaces, Process Trees, PID 1 Semantics, and User Namespace Mapping](02-linux-namespaces.md) — continues from this module into the next layer of the stack.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — stop 1 of 12 on the ordered core route; see the mastery ladder for this module's checkpoints and shelf position.
+- **Cross-track ownership:** [nodejs · Module 14 §3: Container images for Node](../../../technologies/nodejs/modules/14-production-operations.md#3-container-images-for-node) owns Node image, heap, and PID 1 guidance for Node services; this track adds the OCI execution chain, shim handoff, and isolation boundary.
+- **Cross-track ownership:** [kubernetes · Module 04 §1: Formal Foundations: The Pod as the Atomic Unit of Scheduling](../../../technologies/kubernetes/modules/04-pods-and-workloads.md#1-formal-foundations-the-pod-as-the-atomic-unit-of-scheduling) owns pod scheduling and shared-namespace workload semantics; this track adds the underlying OCI execution stack and per-process isolation primitives.
 
 ## Interview Drill
 

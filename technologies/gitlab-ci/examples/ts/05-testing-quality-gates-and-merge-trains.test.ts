@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
+import { contractGate } from './lib/contract-gate.ts';
 import {
   expandParallelMatrix,
   evaluateFlakyTestQuarantine,
@@ -136,14 +137,6 @@ test('negative test: invalid failure index in merge train throws an error', () =
 
   assert.throws(() => simulateMergeTrainCascade(train, 5), /Invalid failure index/);
 });
-
-function contractGate(contracts: ReadonlyArray<{ consumer: string; verified: boolean }>): {
-  allowed: boolean;
-  blockedBy: string[];
-} {
-  const blockedBy = contracts.filter((c) => !c.verified).map((c) => c.consumer);
-  return { allowed: blockedBy.length === 0, blockedBy };
-}
 
 test('contract gate: provider merge is blocked when any consumer expectation fails verification', () => {
   const passing = contractGate([

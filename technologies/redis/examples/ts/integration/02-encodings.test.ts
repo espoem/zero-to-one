@@ -3,7 +3,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { connect, needVersion, k, shutdown } from './harness.ts';
-import { HashModel, SetModel, ZSetModel } from '../src/encoding.ts';
+import { HashModel, SetModel, ZSetModel } from '../lib/encoding.ts';
 
 after(shutdown);
 

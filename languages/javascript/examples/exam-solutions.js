@@ -2,7 +2,7 @@
 // To check your own solutions, export the same names from a file and run:
 //   SOLUTIONS=./path/to/your-solutions.js node --test examples/exam-hands-on.test.js
 // (the path is resolved relative to this examples/ directory).
-export { promiseAll, mapWithConcurrency, debounce } from './07-async-utils.ts';
+export { promiseAll, mapWithConcurrency, debounce } from './lib/07-async-utils.ts';
 
 /** H4: Function.prototype.bind without using bind. */
 export function myBind(fn, thisArg, ...bound) {

@@ -315,6 +315,62 @@ export default {
 
 ---
 
+## 9. Executable Model: Bookmark-Consistent Session Read
+
+<!-- algorithm: D1_SESSION_READ lib=../examples/lib/edge-models.ts#D1DatabaseWithSessions -->
+
+```text
+D1_SESSION_READ(database, replica, id, bookmark)
+1   targetVersion = 0
+2   if bookmark exists then targetVersion = parse sequence from bookmark
+3   // invariant: a replica serves the read only when replica.currentVersion >= targetVersion
+4   if replica.currentVersion >= targetVersion
+5       return (replica.read(id), REPLICA)
+6   return (database.primaryData.get(id), PRIMARY)
+```
+
+The version comparison on line 4 enforces read-your-writes: a replica at or ahead of the bookmark answers locally, while any lagging replica causes the session read to fall back to the primary rather than returning stale rows. Implemented in [`../examples/lib/edge-models.ts`](../examples/lib/edge-models.ts) (`D1DatabaseWithSessions`) and bounded-checked in `../examples/tla/07-d1-session-bookmark.tla.ts` (bounds: one key, five write/read/sync actions). Complexity is O(1) for the bookmark check plus the replica or primary lookup.
+
+**Optimizations:** falling back to the primary only for lagging sessions preserves low-latency replica reads for caught-up clients (trade-off: lagging sessions add primary read load); combining writes in `db.batch()` saves network round trips but requires SQL-level guards for business invariants.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Checkout commits to PostgreSQL but the D1 cart status update is lost**
+
+- **Naive assumption / failure mode:** `ctx.waitUntil()` updating the D1 cart row after the central PostgreSQL transaction is assumed to always complete and to prevent duplicate checkouts.
+- **Mechanism and observable signal:** the order commits in PostgreSQL, then the isolate is evicted or the asynchronous D1 update fails; the cart stays active and a retry submits the same cart again, producing two order rows with different IDs while the cart still appears open.
+- **Production practice and trade-off:** write an idempotency key and order record inside the same PostgreSQL transaction, then update the edge cart through a durable outbox or queue consumer; the trade-off is added queue latency and state to guarantee exactly-once effects.
+
+**Case 2: An atomic batch deducts from an account without a balance guard**
+
+- **Naive assumption / failure mode:** wrapping two `UPDATE` statements and an audit insert in `db.batch()` guarantees the transfer cannot violate the balance invariant.
+- **Mechanism and observable signal:** the batch is atomic but each `UPDATE accounts SET balance = balance - ? WHERE id = ?` succeeds even when the source balance is smaller than the amount, so the whole batch commits and leaves a negative balance and a matching audit row.
+- **Production practice and trade-off:** add `AND balance >= ?` to the debit statement and check the affected-row count before committing or compensating; the trade-off is extra conditional logic and retry handling in exchange for an enforced invariant.
+
+**Case 3: Time Travel restores an older schema under newer Worker code**
+
+- **Naive assumption / failure mode:** restoring a D1 database to an earlier timestamp is a complete rollback of the checkout incident.
+- **Mechanism and observable signal:** the restored database lacks a column or table introduced by the newer Worker version, so queries fail with missing-column errors while the incident is still active and operators are rolling back only one side of the system.
+- **Production practice and trade-off:** pair a Time Travel restore with the compatible Worker version or use expand-and-contract migrations so old and new schemas coexist; the trade-off is slower cleanup of obsolete columns for a safer recovery path.
+
+## Expert and Niche Boundary Cases
+
+- **Bookmark reads fall back to the primary while the replica lags — Trigger:** a client writes to the primary and immediately reads with the returned bookmark from a lagging edge replica. **Observable signal:** the unbookmarked read sees `undefined` from the replica, the bookmarked read returns the fresh value with `source: "primary"`, and after `syncFromPrimary` the same bookmarked read returns `source: "replica"` with the fresh value. **Blast radius:** without bookmark propagation, clients reload into stale or missing data right after their own write. **Decision/containment rule:** propagate the bookmark from write responses to subsequent reads in the same session and keep replicas within the session tolerance. Proof: [`../examples/04-d1-hyperdrive.test.ts`](../examples/04-d1-hyperdrive.test.ts) › `"prevents stale reads by falling back to primary when replica lags behind bookmark"` — asserts the unbookmarked replica read misses, the bookmarked read routes to the primary with fresh data, and the synced replica serves the fresh data locally.
+- **Single-primary writes serialize all write traffic — Trigger:** high write volume from many PoPs reaches the primary D1 leader concurrently while edge replicas absorb reads. **Observable signal:** write latency and error rates rise with primary queue depth while read latency stays low on replicas. **Blast radius:** write-heavy tenants on a shared database slow each other; replicas cannot absorb the write load. **Decision/containment rule:** batch writes, shard tenants across databases, or route central transactional writes to Hyperdrive-backed regional engines. Proof: non-executable — the hermetic model implements bookmark routing only and has no SQL execution engine or write-contention timing; see [§1 Cloudflare D1 Architecture: Distributed Serverless SQLite](#1-cloudflare-d1-architecture-distributed-serverless-sqlite).
+- **Time Travel recovery is bounded by retention and undelete windows — Trigger:** an operator discovers corruption after the retention period or deletes a database and waits past the undelete grace period. **Observable signal:** the requested historical timestamp is no longer restorable and deleted storage has passed its undelete window. **Blast radius:** permanent loss of rows after the bounded recovery window. **Decision/containment rule:** export logical backups or replicate critical tables outside D1 in addition to relying on Time Travel. Proof: non-executable — the suite has no D1 control-plane snapshot store or restoration API; see [§4 D1 Time Travel and Disaster Recovery](#4-d1-time-travel-and-disaster-recovery).
+
+## Continuity
+
+- **Previous module:** [Module 06: Durable Objects and Actor Model](06-durable-objects-and-actor-model.md) covers per-actor embedded SQLite and strong single-object consistency; D1 adds a shared single-primary database with distributed read replicas.
+- **Next module:** [Module 08: R2 Object Storage and S3 Compatibility](08-r2-object-storage-and-s3-compatibility.md) handles large binary objects that should not live inside D1's 10 GB relational envelope.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Module 07 is route stop 7 of 12.
+- **Cross-track ownership:** [data-systems · Module 07 §3: Replication Lag Anomalies](../../../architecture/data-systems/modules/07-replication-mechanics-and-consensus.md#3-replication-lag-anomalies) owns read-your-writes and replication-lag anomaly definitions; this track adds D1 Sessions API bookmarks and primary fallback behavior.
+- **Cross-track ownership:** [sqlite · Module 11 §5.1: Cloudflare D1: Globally distributed read replicas with session tokens](../../../technologies/sqlite/modules/11-edge-and-distributed-sqlite.md#51-cloudflare-d1-globally-distributed-read-replicas-with-session-tokens) covers D1's place in embedded SQLite replication; this track adds D1 batching, Time Travel, and Hyperdrive pooling mechanics.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. How does Cloudflare D1 maintain high write integrity while providing low-latency edge reads?</summary>

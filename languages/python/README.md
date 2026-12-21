@@ -8,7 +8,7 @@ A rigorous, production-grade engineering curriculum covering modern Python 3.15,
 
 ## 1. Syllabus & Curriculum Structure
 
-The curriculum is organized as a progressive technical narrative spanning 15 in-depth modules:
+The curriculum is organized as a progressive technical narrative spanning 15 in-depth modules; [STUDY-PATH.md](STUDY-PATH.md) maps the ordered route, per-module mastery ladder, job-to-be-done routes, and ownership boundaries.
 
 ```mermaid
 flowchart TD
@@ -62,13 +62,13 @@ flowchart TD
 
 ## 2. Certifications & Exams
 
-This curriculum provides comprehensive coverage for the primary industry certifications and senior engineering interview loops:
+This curriculum provides comprehensive coverage for the primary industry certifications and staff-level engineering interview loops:
 
 | Certification / Standard | Vendor / Authority | Exam Guide & Status | Target Version | Format | Passing Score |
 | --- | --- | --- | --- | --- | --- |
 | **PCAP™ (Exam PCAP-31-03)** | OpenEDG Python Institute | [PCAP-31-03 Guide](https://pythoninstitute.org/pcap) · Active | Python 3.x | 40 Single/Multiple choice · 65 min | 70% |
 | **PCPP1™ (Exam PCPP-32-101)** | OpenEDG Python Institute | [PCPP-32-101 Guide](https://pythoninstitute.org/pcpp1) · Active | Python 3.x | 45 Single/Multiple choice · 65 min | 70% |
-| **Senior / Staff Python Engineering Loop** | Tier-1 Tech (Google, Meta, Bloomberg) | [Interview Bank & Mock Exam](exams/interview.md) · Active | Python 3.15+ | 75 Qs + 90-min Hands-on Coding Mock | Staff Bar |
+| **Staff Python Engineering Loop** | Tier-1 Tech (Google, Meta, Bloomberg) | [Interview Bank & Mock Exam](exams/interview.md) · Active | Python 3.15+ | 80 Qs + 90-min Hands-on Coding Mock | Staff Bar |
 
 ### Prerequisites
 
@@ -92,8 +92,11 @@ All tooling dependencies are resolved and pinned locally via `mise` (`.mise.toml
 ### Running the Test Suite
 
 ```bash
-# Execute all 101 hermetic unit and property tests
+# Execute all 106 hermetic unit, property, and boundary-model tests
 mise exec -- uv run pytest
+
+# Run the same pytest suite through the track's npm test script
+npm test
 
 # Run static type checking with strict mypy configuration
 mise exec -- uv run mypy examples
@@ -104,6 +107,8 @@ mise exec -- uv run ruff check .
 # Verify formatting (apply with `ruff format .`)
 mise exec -- uv run ruff format --check .
 ```
+
+State-machine and protocol checks run through pytest/Hypothesis only: TLA-ts imports TypeScript modules and cannot import Python, so this track intentionally keeps no `examples/tla/` specs and no `test:tla` script.
 
 Lint and format checks: `uv run ruff check .` and `uv run ruff format --check .` (`uv run ruff format .` applies the formatting). Markdown in this track is formatted by the root `oxfmt`.
 

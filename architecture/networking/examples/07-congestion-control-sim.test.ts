@@ -1,55 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-
-export class AimdSimulator {
-  cwnd: number;
-  ssthresh: number;
-  readonly mss: number;
-
-  constructor(initialCwnd = 10, ssthresh = 64, mss = 1) {
-    this.cwnd = initialCwnd;
-    this.ssthresh = ssthresh;
-    this.mss = mss;
-  }
-
-  onAck(): void {
-    if (this.cwnd < this.ssthresh) {
-      // Slow Start: +1 MSS per ACK
-      this.cwnd += this.mss;
-    } else {
-      // Congestion Avoidance: +1/cwnd MSS per ACK (increases by 1 MSS per RTT)
-      this.cwnd += (this.mss * this.mss) / this.cwnd;
-    }
-  }
-
-  onPacketLoss(): void {
-    this.ssthresh = Math.max(2 * this.mss, Math.floor(this.cwnd / 2));
-    this.cwnd = this.ssthresh;
-  }
-}
-
-/**
- * RFC 9438 CUBIC Congestion Window Model
- */
-export class CubicModel {
-  readonly C: number;
-  readonly beta: number;
-  wMax: number;
-  K: number;
-
-  constructor(wMax: number, C = 0.4, beta = 0.7) {
-    this.C = C;
-    this.beta = beta;
-    this.wMax = wMax;
-    // K = cbrt(wMax * (1 - beta) / C)
-    this.K = Math.cbrt((this.wMax * (1 - this.beta)) / this.C);
-  }
-
-  computeWindow(tSeconds: number): number {
-    const diff = tSeconds - this.K;
-    return this.C * Math.pow(diff, 3) + this.wMax;
-  }
-}
+import { AimdSimulator, CubicModel, TokenBucket } from './lib/07-congestion.ts';
 
 describe('Module 07: Congestion Control Mathematics (AIMD & CUBIC)', () => {
   it('simulates Slow Start exponential doubling and Congestion Avoidance linear increase', () => {
@@ -90,5 +41,30 @@ describe('Module 07: Congestion Control Mathematics (AIMD & CUBIC)', () => {
     // For t > K: window probes convexly above wMax
     const wProbing = cubic.computeWindow(cubic.K + 2.0);
     assert.ok(wProbing > wMax, `Expected wProbing (${wProbing}) > wMax (${wMax})`);
+  });
+
+  it('enforces bounded token-bucket burst and refill arithmetic', () => {
+    const bucket = new TokenBucket(3, 2, 0); // capacity 3 tokens, refill 2 tokens/sec
+
+    // Burst up to capacity is admitted immediately at t = 0
+    assert.equal(bucket.allow(0), true);
+    assert.equal(bucket.allow(0), true);
+    assert.equal(bucket.allow(0), true);
+    assert.equal(bucket.allow(0), false); // bucket empty: fourth packet is dropped
+
+    // After 1s, exactly 2 tokens have refilled (capped at capacity 3)
+    assert.equal(bucket.availableTokens(), 0);
+    assert.equal(bucket.allow(1000), true);
+    assert.equal(bucket.allow(1000), true);
+    assert.equal(bucket.allow(1000), false);
+
+    // After 0.5s, 1 token refills; idle for 10s cannot exceed capacity 3
+    assert.equal(bucket.allow(1500), true);
+    assert.equal(bucket.allow(1500), false);
+    assert.equal(bucket.availableTokens(), 3 - 3 + 1 - 1 + 0); // bounded at 0 after consumption
+
+    // Fill to capacity after long idle: no more than 3 consecutive admissions
+    assert.equal(bucket.allow(20_000), true);
+    assert.equal(bucket.availableTokens(), 2);
   });
 });

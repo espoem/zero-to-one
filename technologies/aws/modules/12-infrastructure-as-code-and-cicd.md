@@ -339,6 +339,40 @@ The IAM Role's trust policy must enforce strict conditions on the JWT claims, as
 | **AWS CodeDeploy** | Continuous Delivery Engine | Automated linear/canary traffic shifting, lifecycle hook scripts, auto-rollback | Requires deployment agent for EC2 (agentless for Lambda/ECS) | Zero-downtime blue/green deployments for ECS, Lambda, and EC2 |
 | **AWS AppConfig** | Dynamic Runtime Config | Decoupled feature flags, JSON schema validation, automatic bake times | Storage size limits, requires client agent or polling | Feature flagging, A/B testing, dynamic operational tuning |
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: CloudFormation export lock blocks a foundational stack update**
+
+- **Naive assumption / failure mode:** The network stack can update an exported subnet or VPC output at any time because CloudFormation will coordinate dependent stacks automatically.
+- **Mechanism and observable signal:** A stack cannot modify or remove an output that another stack imports with `Fn::ImportValue`, so the update fails with an export-in-use error while consumer stacks still reference the old value; the base stack remains on the previous revision until imports are removed.
+- **Production practice and trade-off:** Scope exported values to stable contracts, prefer nested stacks for tightly coupled lifecycle changes, or stage removal of consumer imports before updating exports; the trade-off is multi-stage migration coordination.
+
+**Case 2: AppConfig rollout without rollback alarms reaches the whole fleet**
+
+- **Naive assumption / failure mode:** AppConfig validators are enough to make configuration changes safe because invalid JSON is rejected before deployment.
+- **Mechanism and observable signal:** Schema validation checks syntax and shape, not runtime behaviour; without a gradual deployment strategy and CloudWatch rollback alarms, a semantically bad configuration reaches 100% of hosts and cannot auto-rollback until an operator reverts it.
+- **Production practice and trade-off:** Combine validators, gradual growth with a bake time, and CloudWatch alarm-triggered rollback; the trade-off is slower configuration delivery and alarm tuning work.
+
+**Case 3: CDK `cdk-nag` passing at synthesis does not prevent runtime drift**
+
+- **Naive assumption / failure mode:** Once `cdk-nag` Aspects pass during `cdk synth`, the account is permanently compliant with the encoded security rules.
+- **Mechanism and observable signal:** Aspects inspect the synthesized construct tree before deployment and cannot see console or CLI changes made after provisioning; CloudFormation drift detection or Config later reports resources that no longer match the template, while no synthesis check ran for the out-of-band change.
+- **Production practice and trade-off:** Keep synthesis guardrails, but layer preventive organization policies or CloudFormation hooks and detective drift detection for runtime changes; the trade-off is maintaining guardrails across multiple enforcement layers.
+
+## Expert and Niche Boundary Cases
+
+- **DeletionPolicy Retain versus Snapshot — Trigger:** A stack containing a stateful S3 bucket or RDS database is deleted or a resource is replaced during an update. **Observable signal:** `Delete` removes the resource and its data, `Retain` leaves the physical resource after stack deletion, and `Snapshot` takes a final snapshot before removal; a template with no policy follows engine defaults. **Blast radius:** A mistaken default can irreversibly destroy data during an otherwise routine stack operation. **Decision/containment rule:** Set `DeletionPolicy` and `UpdateReplacePolicy` explicitly for stateful resources, require change-set review for replacement actions, and test deletion paths in non-production. Proof: non-executable — CloudFormation resource deletion and replacement policies are executed by the managed stack engine.
+- **StackSets failure tolerance stops after partial rollout — Trigger:** A StackSet updates many accounts with a configured failure tolerance and one account fails early. **Observable signal:** The StackSet operation halts once failures exceed tolerance, leaving already updated accounts on the new template and remaining accounts on the old one; per-account stack instance status shows the mix. **Blast radius:** A partially applied baseline across an OU can create inconsistent IAM, logging, or network controls until retried or rolled back. **Decision/containment rule:** Deploy to a canary OU or region first, set bounded concurrency and failure tolerance, and have an operator runbook for partial deployment convergence. Proof: non-executable — multi-account StackSet orchestration is a managed CloudFormation service behaviour.
+- **Bootstrap prerequisite for CDK asset publishing — Trigger:** A CDK stack references a local Lambda asset or Docker image asset in an account and region that has not been bootstrapped. **Observable signal:** Synthesis succeeds but deployment fails while publishing assets to the missing staging bucket or ECR repository; `CDKToolkit` stack and bootstrap roles are absent in that environment. **Blast radius:** Pipelines fail at deploy time across every stack targeting the unbootstrapped environment, after passing local tests. **Decision/containment rule:** Bootstrap every target account and region as a reviewed pipeline prerequisite and pin bootstrap version and permissions per environment. Proof: non-executable — CDK asset publishing depends on the bootstrap stack provisioned in the target AWS account and region.
+
+## Continuity
+
+- **Previous module:** [Module 11: Observability, Monitoring, and Auditing](11-observability-monitoring-and-auditing.md) supplies alarm and telemetry hooks that deployment strategies use for rollback decisions.
+- **Next module:** [Module 13: Resilience, DR, and Migration](13-resilience-dr-and-migration.md) applies deployment and infrastructure automation to multi-AZ and multi-region recovery.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at Stage 4, stop 12 of 14 on the ordered route.
+- **Cross-track ownership:** [terraform · Module 01 §2: Declarative Convergence vs. Imperative Orchestration](../../../technologies/terraform/modules/01-iac-and-terraform-model.md#2-declarative-convergence-vs-imperative-orchestration) owns declarative IaC and convergence theory; this track adds CloudFormation stacks, change sets, StackSets, CDK constructs/Aspects, and CodeDeploy strategies.
+- **Cross-track ownership:** [gitlab-ci · Module 08 §4: Keyless Cloud Federation: Complete Implementations](../../../technologies/gitlab-ci/modules/08-secrets-management-and-cloud-oidc.md#4-keyless-cloud-federation-complete-implementations) owns CI OIDC federation architecture; this track adds AWS `AssumeRoleWithWebIdentity` trust conditions and IAM OIDC provider configuration.
+
 ---
 
 ## 8. Interview Drill: Infrastructure as Code and CI/CD

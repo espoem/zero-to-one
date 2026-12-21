@@ -69,3 +69,9 @@
 - **C5 resolved**: Runner concurrency configured to `--test-concurrency=4` in `package.json`.
 - **Tooling resolved**: `mise.lock` committed with dual-platform hashes.
 - **State transition**: Track `css` has passed authoring, challenger review, verifier review, and final gate checks. Ready for merge.
+
+## Mastery revitalization lane (OpenCode delegated lane) · 2026-12-20
+
+- Completed mastery layers in all 15 modules (42 Study Cases, 45 Expert bullets), added `STUDY-PATH.md`, 9 pseudocode markers linked to `examples/lib/`, 2 positive + 2 negative TLA-ts specs with faithful mutants, anchored all 75 exam `Ref:` lines with official URLs and a complete 75-row scoring key. Track gates and scoped root checks passed (41 tests, `test:tla` 0 issues).
+- TLA-ts triage: `02-specificity.ts`, `03-cascade-sort.ts`, `04-value-math.ts`, `05-margin-collapse.ts`, `06-flex-distribute.ts` — tla: not applicable — pure deterministic functions with no mutable state machine; `13-pipeline-analyzer.ts` covered by `13-pipeline-thrashing.tla.ts`; `14-design-token-resolver.ts` covered by `14-token-aliases.tla.ts`.
+- Residual: Module 09 inconsistency noted by lane (§2 says last valid `@property` registration wins, interview drill Q3 says first registration wins) — needs integrator reconciliation.

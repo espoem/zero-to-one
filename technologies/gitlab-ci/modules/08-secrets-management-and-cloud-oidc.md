@@ -45,25 +45,30 @@ GitLab allows variables to be declared at multiple administrative tiers. Underst
 
 ### Variable Precedence Hierarchy
 
-When variable keys collide, GitLab resolves values according to a strict, top-down priority order:
+When variable keys collide, GitLab resolves values according to the same 15-tier, top-down priority order taught in [Module 02 §4](02-gitlab-ci-execution-model-and-dag.md#4-variable-precedence-hierarchy), expanded from [GitLab CI/CD variable precedence](https://docs.gitlab.com/ci/variables/#cicd-variable-precedence):
 
-1. **Trigger Variables / Pipeline Schedules / API Trigger Variables** (Highest Precedence)
-2. **Manual Pipeline Run Variables** (Supplied via Web UI)
-3. **Project-Level CI/CD Variables** (Defined in Project Settings)
-4. **Group-Level CI/CD Variables** (Inherited from direct parent group)
-5. **Upstream Group-Level Variables** (Inherited recursively through subgroup hierarchy)
-6. **Instance-Level CI/CD Variables** (System-wide variables set by GitLab Administrator)
-7. **Job-Level Variables** (Defined inside individual job blocks)
-8. **Pipeline `.gitlab-ci.yml` File Variables** (Defined in root `variables:` block)
-9. **Inherited Variables** (Passed from upstream parent pipelines or triggers)
-10. **Predefined Variables** (`CI_COMMIT_SHA`, `CI_JOB_ID`, `CI_PROJECT_PATH`) (Lowest Precedence)
+1. **Pipeline execution policy or scan execution policy variables** (only for jobs the policy adds to a pipeline) (Highest Precedence)
+2. **Manual job variables**, set when running a manual job
+3. **Pipeline variables** from the Run new pipeline page, pipeline schedules, pipelines API, triggers API, `ci.variable` push option, or an upstream pipeline
+4. **Project variables with an environment scope matching the job's environment** (most specific match)
+5. **Project variables with the unscoped `*` default**
+6. **Group variables with an environment scope matching the job's environment** (closest subgroup wins)
+7. **Group variables with the unscoped `*` default** (closest subgroup wins)
+8. **Instance-level CI/CD variables** (system-wide variables set by a GitLab administrator)
+9. **`dotenv` report variables** from jobs listed in `dependencies` or `needs`
+10. **Job `rules:variables`**
+11. **Job-level `variables:`**
+12. **`workflow:rules:variables`**
+13. **Root-level (global) `variables:`** in `.gitlab-ci.yml` (called default variables in GitLab's precedence docs; after `extends`/`include` merge)
+14. **Deployment variables**
+15. **Predefined variables** (`CI_COMMIT_SHA`, `CI_JOB_ID`, `CI_PROJECT_PATH`) (Lowest Precedence; `CI_ENVIRONMENT_ID`, `CI_ENVIRONMENT_SLUG`, `CI_ENVIRONMENT_URL`, and `CI_PAGES_URL` cannot be overridden)
 
 ### Security Attributes: Protected, Masked, and Hidden
 
 | Attribute | Functional Mechanism | Security Boundary & Limitations |
 | :-- | :-- | :-- |
 | **`Protected`** | Variable is injected into the runner environment **only** if the pipeline executes on a protected branch (e.g., `main`) or a protected tag. | Mitigates secret exfiltration from untrusted feature branches and Merge Requests. |
-| **`Masked`** | GitLab Runner inspects stdout/stderr streams and replaces matching string values with `[MASKED]`. | **Strict criteria**: Value must be $\ge 8$ characters, contain only alphanumeric and `@_+=.,/-`, and cannot match common words. Does not protect against encoded values. |
+| **`Masked`** | GitLab Runner inspects stdout/stderr streams and replaces matching string values with `[MASKED]`. | **Strict criteria**: Value must be a single line with no spaces, at least 8 characters, and must not match the name of an existing predefined or custom CI/CD variable. With variable expansion enabled, only alphanumeric characters plus `_ : @ - + . ~ = /` are allowed; with expansion disabled, any characters are allowed. Does not protect against encoded values. |
 | **`Hidden`** | Once saved in GitLab UI, the plaintext value is never displayed to administrators or developers again (write-only). | Protects against shoulder-surfing and UI credential harvesting; runner still receives plaintext during job execution. |
 | **`Expanded` (`raw`)** | When disabled (`raw: true`), disables GitLab variable expansion (`$VAR` syntax treated as literal text). | Prevents unintended variable injection or recursive evaluation attacks when values contain `$` characters. |
 
@@ -109,7 +114,7 @@ To eliminate static credentials, GitLab CI implements an OpenID Connect (OIDC) I
 
 ### Deprecation and Removal of Legacy `CI_JOB_JWT`
 
-In legacy versions (GitLab 12.x–15.x), GitLab provided automatic variables named `CI_JOB_JWT` and `CI_JOB_JWT_V2`. These tokens suffered from critical architectural shortcomings:
+In legacy versions (GitLab 12.x–16.x; deprecated in 15.9 and removed in 17.0), GitLab provided automatic variables named `CI_JOB_JWT` and `CI_JOB_JWT_V2`. These tokens suffered from critical architectural shortcomings:
 
 - Hardcoded, non-configurable audience claims (`aud`).
 - Inability to negotiate distinct audiences for different cloud providers within the same job.
@@ -119,7 +124,7 @@ GitLab **permanently deprecated and removed `CI_JOB_JWT`** in favor of the decla
 
 ### The Modern `id_tokens` Specification
 
-The `id_tokens` keyword instructs GitLab to dynamically mint an ephemeral, cryptographically signed JSON Web Token (JWT) for the job, with custom audience declarations:
+The `id_tokens` keyword instructs GitLab to mint an ephemeral, cryptographically signed JSON Web Token (JWT) when the job starts, with `exp` tied to the job timeout (five minutes by default when no timeout is set), custom audience declarations, and no ability for scripts to re-mint a fresh token mid-job:
 
 ```yaml
 job_cloud_deploy:
@@ -226,13 +231,13 @@ deploy_aws:
   stage: deploy
   image:
     name: amazon/aws-cli:2.24.0
-    entrypoint: [""]
+    entrypoint: ['']
   id_tokens:
     AWS_OIDC_TOKEN:
-      aud: "https://aws.amazon.com"
+      aud: 'https://aws.amazon.com'
   variables:
-    AWS_ROLE_ARN: "arn:aws:iam::123456789012:role/GitLabBillingDeployerRole"
-    AWS_REGION: "us-east-1"
+    AWS_ROLE_ARN: 'arn:aws:iam::123456789012:role/GitLabBillingDeployerRole'
+    AWS_REGION: 'us-east-1'
   script:
     - >
       CREDENTIALS=$(aws sts assume-role-with-web-identity
@@ -241,9 +246,12 @@ deploy_aws:
         --web-identity-token "$AWS_OIDC_TOKEN"
         --duration-seconds 900
         --output json)
-    - export AWS_ACCESS_KEY_ID=$(echo "$CREDENTIALS" | grep -o '"AccessKeyId": "[^"]*' | cut -d'"' -f4)
-    - export AWS_SECRET_ACCESS_KEY=$(echo "$CREDENTIALS" | grep -o '"SecretAccessKey": "[^"]*' | cut -d'"' -f4)
-    - export AWS_SESSION_TOKEN=$(echo "$CREDENTIALS" | grep -o '"SessionToken": "[^"]*' | cut -d'"' -f4)
+    - >
+      export AWS_ACCESS_KEY_ID=$(echo "$CREDENTIALS" | grep -o '"AccessKeyId": "[^"]*' | cut -d'"' -f4)
+    - >
+      export AWS_SECRET_ACCESS_KEY=$(echo "$CREDENTIALS" | grep -o '"SecretAccessKey": "[^"]*' | cut -d'"' -f4)
+    - >
+      export AWS_SESSION_TOKEN=$(echo "$CREDENTIALS" | grep -o '"SessionToken": "[^"]*' | cut -d'"' -f4)
     - aws s3 ls
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
@@ -285,8 +293,9 @@ deploy_gcp:
     WIF_PROVIDER: 'projects/123456789/locations/global/workloadIdentityPools/gitlab-pool/providers/gitlab-provider'
   script:
     - echo "$GCP_OIDC_TOKEN" > /tmp/token.jwt
-    - >
-      gcloud config set auth/credential_file_override <(cat <<EOF {
+    - |
+      cat > /tmp/gcp-external-account.json <<EOF
+      {
         "type": "external_account",
         "audience": "//iam.googleapis.com/${WIF_PROVIDER}",
         "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
@@ -295,7 +304,9 @@ deploy_gcp:
           "file": "/tmp/token.jwt"
         },
         "service_account_impersonation_url": "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${GCP_SERVICE_ACCOUNT}:generateAccessToken"
-      } EOF )
+      }
+      EOF
+      gcloud config set auth/credential_file_override /tmp/gcp-external-account.json
     - gcloud auth login --brief
     - gcloud storage ls
   rules:
@@ -411,6 +422,8 @@ flowchart LR
 
 Cloud STS and authentication engines verify GitLab OIDC tokens using public-key cryptography. The formal verification procedure is presented below in CLRS pseudocode.
 
+<!-- algorithm: VERIFY-OIDC-TOKEN lib=../examples/ts/lib/gitlab-ci-model.ts#validateCloudFederationOIDC -->
+
 ```text
 VERIFY-OIDC-TOKEN(token_string, expected_iss, expected_aud, required_claims, jwks_cache)
 1   (header_b64, payload_b64, signature_b64) ← SPLIT(token_string, ".")
@@ -441,13 +454,17 @@ VERIFY-OIDC-TOKEN(token_string, expected_iss, expected_aud, required_claims, jwk
 26      return (REJECTED, "Issuer or Audience claim mismatch")
 27
 28  // 5. Contextual Subject and Attribute Claims Binding
-29  // Loop Invariant: All required claims from 1 to i-1 have been verified against the payload.
+29  // invariant: All required claims from 1 to i-1 have been verified against the payload.
 30  for each (claim_key, expected_val) in required_claims do
 31      if payload[claim_key] == NIL or not MATCH-PATTERN(payload[claim_key], expected_val) then
 32          return (REJECTED, "Claim assertion failed for: " || claim_key)
 33
 34  return (ACCEPTED, payload)
 ```
+
+**Optimizations:** Verify the signature once before claim checks and fail fast on the first mismatched claim; caching public keys avoids repeated JWKS fetches at the cost of bounded key staleness.
+
+Implementation: [`examples/ts/lib/gitlab-ci-model.ts`](../examples/ts/lib/gitlab-ci-model.ts)
 
 The algorithm evaluates signature verification in $O(1)$ cryptographic time, checks temporal window validity, and enforces predicate satisfaction across required claim dictionaries.
 
@@ -457,7 +474,7 @@ The algorithm evaluates signature verification in $O(1)$ cryptographic time, che
 
 | Architectural Dimension | Legacy CI/CD Secrets (Pre-2022) | Modern Cloud-Native Standard (2026 / GitLab 19.5) |
 | :-- | :-- | :-- |
-| **Credential Type** | Long-lived static IAM keys and Service Account JSON files. | Ephemeral, short-lived (15-min) OIDC tokens (`id_tokens`). |
+| **Credential Type** | Long-lived static IAM keys and Service Account JSON files. | Ephemeral OIDC tokens (`id_tokens`, minted at job start with `exp` tied to the job timeout; five minutes by default when no timeout is set). |
 | **Token Specification** | Deprecated, monolithic `CI_JOB_JWT` with fixed audience. | Customizable `id_tokens` with arbitrary multi-cloud audiences. |
 | **Storage Security** | Encrypted in GitLab DB; static lifetime; vulnerable to sprawl. | Zero stored credentials; identity federated dynamically at runtime. |
 | **Audit Capabilities** | Cloud audit logs show static service account activity from unknown IPs. | CloudTrail / GCP Audit Logs capture GitLab project, branch, and job ID. |
@@ -491,9 +508,9 @@ The algorithm evaluates signature verification in $O(1)$ cryptographic time, che
 
 ### 3. Clock Drift Invalidating OIDC Tokens
 
-- **Root Cause**: GitLab mints OIDC JWTs with an expiration window of 5 minutes (`exp = iat + 300`). If a runner's host clock or the cloud provider's STS server has drifted by more than 60 seconds, STS rejects the token with `Token has expired` or `Token is not yet valid (nbf check failed)`.
+- **Root Cause**: GitLab mints OIDC JWTs when the job starts with `exp` tied to the job timeout (five minutes when no timeout is set, longer with a longer timeout). If a runner's host clock or the cloud provider's STS server has drifted materially against that window, STS rejects the token with `Token has expired` or `Token is not yet valid (nbf check failed)`.
 - **Detection**: Intermittent `AssumeRoleWithWebIdentity` failures across specific runner nodes.
-- **Remediation**: Ensure host virtual machines run continuous time synchronization (NTP/chrony) and verify that cloud authentication commands execute immediately at the beginning of job scripts (`before_script`).
+- **Remediation**: Ensure host virtual machines run continuous time synchronization (NTP/chrony), execute cloud authentication in the consuming job, and move late exchanges into a separate short job, since scripts cannot re-mint `id_tokens` mid-job.
 
 ### 4. Overly Permissive Workload Identity Subject Mappings
 
@@ -502,6 +519,36 @@ The algorithm evaluates signature verification in $O(1)$ cryptographic time, che
 - **Remediation**: Mandate conditions checking both `project_path` (or `namespace_path`) AND `ref_protected == "true"` on all federated cloud roles.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A token minted for the plan job cannot authorise the apply job's Vault read**
+
+- **Naive assumption / failure mode:** The plan job fetches Vault secrets and exports the derived access for the later apply job, on the assumption that a fresh token can be obtained whenever a script needs one.
+- **Mechanism and observable signal:** GitLab mints `id_tokens` when a job starts with `exp` tied to that job's timeout (five minutes by default when no timeout is set) under [Section 3](#3-openid-connect-oidc--id_tokens-architecture) and [§9 case 3](#3-clock-drift-invalidating-oidc-tokens), and scripts cannot re-mint mid-job, so token material from the plan job is expired or wrong-context in the apply job — observable as Vault authentication failures confined to the apply job.
+- **Production practice and trade-off:** Fetch Vault secrets inside the consuming job (for example via the native `secrets:vault:` integration) or in its own short job, and size job timeouts deliberately since `exp` follows them; the trade-off is an extra fetch boundary against stale-token failures.
+
+**Case 2: One job, two providers, the first token reused for the second**
+
+- **Naive assumption / failure mode:** A job stores one exported OIDC token variable and presents it to both the cloud role exchange and Vault.
+- **Mechanism and observable signal:** `id_tokens` are audience-scoped per relying party under [Section 3](#3-openid-connect-oidc--id_tokens-architecture), so the provider validating a different `aud` rejects the reused token deterministically — observable as the first provider succeeding and the second failing with an audience error in the same job.
+- **Production practice and trade-off:** Declare a separate `id_tokens` entry per provider in the consuming job and keep the resulting variables distinct; the trade-off is configuration detail against cross-provider replay risk.
+
+## Expert and Niche Boundary Cases
+
+- **Self-declared environment name trusted as protection state — Trigger:** a cloud trust policy conditions only on the token's `environment` claim while a job on an unprotected ref declares `environment: name: production`. **Observable signal:** the token carries `environment: production` with `environment_protected: false`, and a policy checking the name alone accepts a context GitLab never marked protected. **Blast radius:** any author able to add a job can claim a production environment context and assume the production cloud role. **Decision/containment rule:** condition trust on `ref_protected` and `environment_protected` claims (plus project path), never on the self-declared environment name alone. Proof: non-executable — claim-condition evaluation at the cloud STS is external to the hermetic suites; see [Cryptographic Claims Payload Schema](#cryptographic-claims-payload-schema).
+- **Vault lease shorter than the consuming job — Trigger:** a Vault role `ttl` (or the fetched secret's lease) is shorter than the deploy job that consumes the secret fetched at job start. **Observable signal:** early Vault-backed reads succeed, then authentication or database connections fail mid-job after lease expiry although the GitLab `id_token` is still within its window. **Blast radius:** long deploys fail nondeterministically by duration, and retries pass only when a fresh lease covers the remaining window. **Decision/containment rule:** size the Vault role and lease TTL to at least the job timeout window, or re-fetch inside the consuming job, and align the two lifetimes deliberately at role creation. Proof: non-executable — Vault lease lifecycle against a live server is not modelled in the hermetic suites; see [§4 Vault integration](#4-hashicorp-vault-jwtoidc-auth-engine).
+- **Environment-scoped variable shadowing — Trigger:** the same key exists as an unscoped project variable and an environment-scoped variable for production only. **Observable signal:** staging jobs resolve the unscoped value while production jobs resolve the scoped one, with no YAML change. **Blast radius:** a staging job acts on production-shaped configuration, or the reverse. **Decision/containment rule:** give each key one intended source per environment and verify resolved non-secret values in logs. Proof: non-executable — live server-side environment-scope matching and group scopes at tiers 6–7 are not exercised by the hermetic tests; tier 4 overriding tier 5 is asserted in [`../examples/ts/02-gitlab-ci-execution-model-and-dag.test.ts`](../examples/ts/02-gitlab-ci-execution-model-and-dag.test.ts) › `"Variable precedence: 15-tier hierarchy ranks policy, manual, and pipeline variables over project, YAML, and predefined"`; see [§2](#2-gitlab-ci-variables-scope-precedence-and-masking-mechanics).
+- **Multi-line secret stored as a plain variable — Trigger:** a PEM-style secret is stored as a standard masked variable. **Observable signal:** masking rejects or never matches, and the value transits job environments in cleartext form. **Blast radius:** credential exposure in logs, artifacts, or transformed output. **Decision/containment rule:** use a file variable with restrictive permissions or eliminate the secret via federation. Proof: non-executable — the masking engine is server-side and not exercised by the hermetic suites; see [The Masking Engine](#the-masking-engine-mathematical-limitations-and-bypass-vectors).
+
+## Continuity
+
+- **Previous module:** [Module 07: Deployments, Environments, and GitOps Handoff](07-deployments-environments-and-gitops-handoff.md) gives these federated credentials something safe to deploy.
+- **Next module:** [Module 09: Pipeline Performance, Monorepos, and Operations](09-pipeline-performance-monorepos-and-operations.md) keeps the resulting pipelines fast and operable at monorepo scale.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md) places secrets federation after deployments and before operations scaling in the route.
+- **Cross-track ownership:** [security-identity · Module 07 §3: ID Token Validation Invariants](../../../architecture/security-identity/modules/07-oidc-and-federation.md#3-id-token-validation-invariants-oidc-core-3137) owns ID token validation and [security-identity · Module 03 §5: Enterprise Secrets Management Architecture](../../../architecture/security-identity/modules/03-passwords-and-secrets-at-rest.md#5-enterprise-secrets-management-architecture) owns enterprise secrets management; this track adds only GitLab `id_tokens` claim shapes and their AWS, GCP, Azure, and Vault bindings.
+- **Cross-track ownership:** [cloud-foundations · Module 03 §3: Workload Identity Federation](../../../architecture/cloud-foundations/modules/03-identity-and-authorization-models.md#3-workload-identity-federation-eliminating-static-keys) owns the cloud IAM and workload-identity model; this track adds only the CI-side federation pattern that exchanges a pipeline token for a scoped cloud role.
+- **Same-track ownership:** [Module 02 Case 2](02-gitlab-ci-execution-model-and-dag.md#study-cases-common-failure-modes-vs-production-practice) owns the protected-ref variable-resolution divergence; this module adds only the secret-exfiltration and OIDC federation mechanics built on that resolution order.
 
 ## Interview Drill
 
@@ -523,10 +570,10 @@ OIDC keyless federation eliminates static secrets. The GitLab runner requests an
 
 GitLab requires a variable value to satisfy strict criteria to be masked:
 
-- Minimum length of 8 characters.
-- Must not contain whitespace.
-- Must consist solely of characters from the Base64 alphabet (`a-z`, `A-Z`, `0-9`), plus `@_+=.,/-`.
-- Must not match common system values or single-word strings.
+- Must be a single line with no spaces.
+- Must be at least 8 characters long.
+- Must not match the name of an existing predefined or custom CI/CD variable.
+- When **Expand variable reference** is enabled, contain only alphanumeric characters plus `_ : @ - + . ~ = /`; when expansion is disabled, any characters can be used.
 
 Base64 defeats masking because the masking engine performs literal string matching against the raw value $V$. If a script executes `echo "$SECRET" | base64`, the output stream contains $f(V)$, the base64-encoded representation. Because $f(V)$ is a completely different character sequence than $V$, the masking engine does not detect a match, and the encoded secret is printed to the job log.
 
@@ -601,7 +648,7 @@ Architecturally, OpenBao serves as the internal secrets storage and encryption e
 
 <details><summary>7. What is the operational impact of clock skew between a GitLab Runner and an external OIDC relying party (e.g., AWS STS or Vault)?</summary>
 
-OIDC ID tokens contain time-bound claims: `iat` (issued at), `nbf` (not before), and `exp` (expiration). GitLab sets `exp` to 300 seconds (5 minutes) after `iat`.
+OIDC ID tokens contain time-bound claims: `iat` (issued at), `nbf` (not before), and `exp` (expiration). GitLab ties `exp` to the job timeout (five minutes by default when no timeout is set).
 
 If the clock on the GitLab server, the runner host, or the cloud provider STS server is out of synchronization by even 60–120 seconds:
 
@@ -614,14 +661,12 @@ If the clock on the GitLab server, the runner host, or the cloud provider STS se
 
 ---
 
-## 11. Proof Map & Executable Verifications
+## 10. Proof Map & Executable Verifications
 
-The OIDC token validation algorithms, cloud federation configurations, and variable masking specifications detailed in this module are backed by executable assertions in the test suite:
+The OIDC claim policy evaluation and secret-exposure detection behavior covered in this module are verified by [`examples/ts/08-secrets-management-and-cloud-oidc.test.ts`](../examples/ts/08-secrets-management-and-cloud-oidc.test.ts):
 
-| Theoretical Concept | Test Specification / Assertion | Test File Reference |
-| :-- | :-- | :-- |
-| **OIDC JWT Signature Verification** | Execution of JWKS public key signature check and timestamp validation | [`../examples/ts/08-secrets-management-and-cloud-oidc.test.ts`](../examples/ts/08-secrets-management-and-cloud-oidc.test.ts) |
-| **Subject Claim Attribute Parsing** | Extraction and pattern matching of `project_path`, `ref_type`, and `ref_protected` | [`../examples/ts/08-secrets-management-and-cloud-oidc.test.ts`](../examples/ts/08-secrets-management-and-cloud-oidc.test.ts) |
-| **Masking Engine Simulation** | Demonstrating string replacement on plaintext vs leakage on base64 and character slicing | [`../examples/ts/08-secrets-management-and-cloud-oidc.test.ts`](../examples/ts/08-secrets-management-and-cloud-oidc.test.ts) |
-| **AWS AssumeRoleWithWebIdentity Policy** | Validating policy condition evaluation matching audience and subject constraints | [`../examples/ts/08-secrets-management-and-cloud-oidc.test.ts`](../examples/ts/08-secrets-management-and-cloud-oidc.test.ts) |
-| **Vault JWT Role Claim Binding** | Simulating role acceptance on matching audience and project path vs rejection on unauthorized branch | [`../examples/ts/08-secrets-management-and-cloud-oidc.test.ts`](../examples/ts/08-secrets-management-and-cloud-oidc.test.ts) |
+- **Cloud OIDC Federation Policy Evaluation**: Tests exercise `validateCloudFederationOIDC` for AWS role assumption with valid audience, protected ref, and matching subject, a negative test rejects an untrusted feature branch on `ref_protected`, and a negative test rejects a correct audience with a foreign project subject.
+- **Audience Mismatch Property**: A fast-check property test asserts cloud federation always fails when the token audience differs from the policy audience.
+- **Variable Exfiltration and Masking Safety**: Tests exercise `detectVariableExfiltrationRisk` for unprotected variables exposed to untrusted merge request or fork pipelines, and `auditLogMaskingSafety` for `CI_DEBUG_TRACE=true` shell `set -x` expansion leaking masked secrets.
+
+Not executed in this suite: JWKS public-key signature verification and `exp`/`nbf`/`iat` timestamp validation are not modeled. Vault-specific claim binding is not separately asserted; the `vault` provider appears only inside the audience-mismatch property test.

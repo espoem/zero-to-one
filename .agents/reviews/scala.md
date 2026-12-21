@@ -27,3 +27,9 @@ Verdict: **approved after resolution**. All mechanical, schema, depth, leak, and
 ## Resolution
 
 - [x] All confirmed P0, P1, P2, and P3 findings fixed on `track/scala-fp`; `mise run test`, `mise run lint`, `mise run fmt:check`, `bun tools/check-questions.ts`, and `npm run check` re-verified exit code `0`.
+
+## Mastery revitalization lane (OpenCode delegated lane) · 2026-12-20
+
+- Completed mastery layers in all 10 modules (21 Study Cases, 28 Expert bullets), added `STUDY-PATH.md`, 10 pseudocode markers across 9 modules linked to `examples/lib/*.scala`, anchored all 65 exam `Ref:` lines and added a complete 65-row scoring key. Track gates and scoped root checks passed (31 Scala tests, compile `-Werror`, fmt check).
+- TLA-ts triage: this track has no TypeScript runtime; implementations are Scala 3/FS2/Cats Effect and TLA-ts imports TypeScript only (`examples/tla` intentionally absent). Per-file entries: `TailRecursion.scala`, `Adts.scala`, `Variance.scala`, `Typeclasses.scala`, `TypeLevel.scala`, `MirrorDerivation.scala`, `ConcurrencyPrimitives.scala`, `SingleFlightCache.scala`, `PullTake.scala`, `ModelCache.scala` — tla: not applicable — Scala/JVM implementation or pure compile-time/arithmetic helper; TLA-ts cannot import Scala code, and stateful semantics are covered by Scala test suites.
+- Proofs: 28 non-executable proofs with prose-anchor reasons (Scala test titles are not TypeScript test leaves).

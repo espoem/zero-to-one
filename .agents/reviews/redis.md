@@ -172,3 +172,11 @@ Ran the integration suites on macOS (Darwin arm64) against live Redis and Valkey
 - **Module Depth:** All 12 modules deepened to 404–488 lines post-`oxfmt` (5,245 lines total), 0 `(unverified)` markers, 23 Mermaid diagrams, 131 tables, and 352 links passing.
 - **Verification:** 184 hermetic tests + 88 live Redis 8.10.3 / 79 Valkey 9.1.3 integration tests passing; 65-question RCAD bank + 65-question mock exam aligned to the 5 official domains verified.
 - **Findings:** 0 P0, 0 P1. Approved and merged into `main`.
+
+## Mastery revitalization lane (OpenCode delegated lane) · 2026-12-20
+
+- Completed mastery layers in all 12 modules (24 Study Cases, 36 Expert bullets), added `STUDY-PATH.md`, 29 pseudocode markers, 20 positive + 20 negative TLA-ts specs with faithful mutants, rewritten ordering questions and complete 65-question scoring key. Track gates and scoped root checks passed (184 tests + `test:tla` 0 issues).
+- Modeled stateful specs: `02-encoding-oneway`, `02-zset-skiplist`, `03-keyspace-expiry`, `03-scan-cursor`, `04-near-cache`, `04-tracking-table`, `04-circuit-breaker`, `04-write-behind`, `04-namespaced-cache`, `05-multi-watch`, `06-stream-pel`, `06-idempotent-producer`, `06-list-queue`, `07-rate-limiter`, `07-fencing`, `07-idempotency`, `10-replication-psync`, `10-sentinel-quorum`, `11-cluster-routing`, `12-acl-rules`.
+- TLA-ts modeled implementations (no `not applicable` tag): `keyspace.ts`, `encoding.ts`, `replication.ts`, `cluster.ts`, `zset.ts`, `streams.ts`, `multi.ts`, `coordination.ts`, `nearcache.ts`, `cachepatterns.ts`, `ops.ts` (ACL state), as imported across the 20 specs.
+- TLA-ts triage for unmodeled modules: `swr.ts`, `resp.ts`, `listpack.ts`, `persistence.ts`, `query.ts`, `lua.ts`, `interleave.ts`, `miniredis.ts`, and `cache.ts` (async `CacheAside`/`getWithLock` orchestration covered by `node:test`) — tla: not applicable — async Promise orchestration, wire/format codecs, VM bridge, PRNG, or test-oracle fixtures with no standalone finite state machine.
+- Adjacent fixes: split pure `miniredis.ts` from `lua.ts`; replaced Node `Buffer` byte ops in `encoding.ts`/`zset.ts`/`cluster.ts` with pure UTF-8/byte helpers for TLA-ts loadability (behavior preserved, 184 tests green).

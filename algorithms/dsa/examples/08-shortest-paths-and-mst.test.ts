@@ -1,150 +1,35 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fc from 'fast-check';
+import {
+  dijkstra,
+  bellmanFord,
+  kruskalMST,
+  floydWarshall,
+} from './lib/08-shortest-paths-and-mst.ts';
 
-// Disjoint-Set Union (DSU) with Path Compression and Union by Rank
-export class DisjointSetUnion {
-  private parent: number[];
-  private rank: number[];
-
-  constructor(size: number) {
-    this.parent = Array.from({ length: size }, (_, i) => i);
-    this.rank = new Array(size).fill(0);
-  }
-
-  find(x: number): number {
-    if (this.parent[x] !== x) {
-      this.parent[x] = this.find(this.parent[x]!); // Path compression
-    }
-    return this.parent[x]!;
-  }
-
-  union(x: number, y: number): boolean {
-    const rootX = this.find(x);
-    const rootY = this.find(y);
-    if (rootX === rootY) return false; // Already in same set
-
-    // Union by rank
-    if (this.rank[rootX]! < this.rank[rootY]!) {
-      this.parent[rootX] = rootY;
-    } else if (this.rank[rootX]! > this.rank[rootY]!) {
-      this.parent[rootY] = rootX;
-    } else {
-      this.parent[rootY] = rootX;
-      this.rank[rootX]!++;
-    }
-    return true;
-  }
-}
-
-// Dijkstra's Shortest Path Algorithm
-export function dijkstra(
-  numNodes: number,
-  edges: [number, number, number][],
-  source: number,
-): number[] {
+function primTotalWeight(numNodes: number, edges: [number, number, number][]): number {
   const adj: [number, number][][] = Array.from({ length: numNodes }, () => []);
   for (const [u, v, w] of edges) {
     adj[u]!.push([v, w]);
+    adj[v]!.push([u, w]);
   }
-
-  const dist = new Array(numNodes).fill(Infinity);
-  dist[source] = 0;
-
-  // Min-Heap queue storing [distance, node]
-  const pq: [number, number][] = [[0, source]];
-
-  while (pq.length > 0) {
-    // Sort to simulate min-heap extraction
-    pq.sort((a, b) => a[0] - b[0]);
-    const [d, u] = pq.shift()!;
-
-    if (d > dist[u]!) continue; // Outdated entry in lazy heap
-
-    for (const [v, weight] of adj[u]!) {
-      if (dist[u]! + weight < dist[v]!) {
-        dist[v] = dist[u]! + weight;
-        pq.push([dist[v]!, v]);
-      }
-    }
-  }
-
-  return dist;
-}
-
-// Bellman-Ford Algorithm with Negative Cycle Detection
-export function bellmanFord(
-  numNodes: number,
-  edges: [number, number, number][],
-  source: number,
-): { dist: number[]; hasNegativeCycle: boolean } {
-  const dist = new Array(numNodes).fill(Infinity);
-  dist[source] = 0;
-
-  // Relax all edges |V| - 1 times
-  for (let i = 0; i < numNodes - 1; i++) {
-    for (const [u, v, w] of edges) {
-      if (dist[u] !== Infinity && dist[u] + w < dist[v]!) {
-        dist[v] = dist[u] + w;
-      }
-    }
-  }
-
-  // Check for negative-weight cycle on V-th pass
-  let hasNegativeCycle = false;
-  for (const [u, v, w] of edges) {
-    if (dist[u] !== Infinity && dist[u] + w < dist[v]!) {
-      hasNegativeCycle = true;
-      break;
-    }
-  }
-
-  return { dist, hasNegativeCycle };
-}
-
-// Kruskal's Minimum Spanning Tree Algorithm
-export function kruskalMST(
-  numNodes: number,
-  edges: [number, number, number][],
-): { totalWeight: number; mstEdges: [number, number, number][] } {
-  // Sort edges by weight in ascending order
-  const sortedEdges = [...edges].sort((a, b) => a[2] - b[2]);
-  const dsu = new DisjointSetUnion(numNodes);
-
-  let totalWeight = 0;
-  const mstEdges: [number, number, number][] = [];
-
-  for (const [u, v, w] of sortedEdges) {
-    if (dsu.union(u, v)) {
-      totalWeight += w;
-      mstEdges.push([u, v, w]);
-      if (mstEdges.length === numNodes - 1) break;
-    }
-  }
-
-  return { totalWeight, mstEdges };
-}
-
-// Floyd-Warshall All-Pairs Shortest Paths
-export function floydWarshall(numNodes: number, edges: [number, number, number][]): number[][] {
-  const dist: number[][] = Array.from({ length: numNodes }, (_, i) =>
-    Array.from({ length: numNodes }, (_, j) => (i === j ? 0 : Infinity)),
-  );
-
-  for (const [u, v, w] of edges) {
-    dist[u]![v] = Math.min(dist[u]![v]!, w);
-  }
-
-  for (let k = 0; k < numNodes; k++) {
+  const best = new Array<number>(numNodes).fill(Infinity);
+  const used = new Array<boolean>(numNodes).fill(false);
+  best[0] = 0;
+  let total = 0;
+  for (let iter = 0; iter < numNodes; iter++) {
+    let u = -1;
     for (let i = 0; i < numNodes; i++) {
-      for (let j = 0; j < numNodes; j++) {
-        if (dist[i]![k]! !== Infinity && dist[k]![j]! !== Infinity) {
-          dist[i]![j] = Math.min(dist[i]![j]!, dist[i]![k]! + dist[k]![j]!);
-        }
-      }
+      if (!used[i] && (u === -1 || best[i]! < best[u]!)) u = i;
+    }
+    used[u] = true;
+    total += best[u]!;
+    for (const [v, w] of adj[u]!) {
+      if (!used[v] && w < best[v]!) best[v] = w;
     }
   }
-
-  return dist;
+  return total;
 }
 
 describe('Module 08: Shortest Paths, MST & Disjoint-Set Union', () => {
@@ -188,6 +73,90 @@ describe('Module 08: Shortest Paths, MST & Disjoint-Set Union', () => {
 
     const res2 = bellmanFord(4, edgesWithCycle, 0);
     assert.equal(res2.hasNegativeCycle, true);
+  });
+
+  it('property: Dijkstra agrees with Bellman-Ford on random non-negative graphs', () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 7 }),
+        fc.integer({ min: 0, max: 6 }),
+        fc.array(
+          fc.tuple(
+            fc.integer({ min: 0, max: 6 }),
+            fc.integer({ min: 0, max: 6 }),
+            fc.integer({ min: 0, max: 12 }),
+          ),
+          { maxLength: 18 },
+        ),
+        (n, sourceRaw, rawEdges) => {
+          const source = sourceRaw % n;
+          const edges: [number, number, number][] = rawEdges.map(([u, v, w]) => [u % n, v % n, w]);
+          const expected = bellmanFord(n, edges, source).dist;
+          assert.deepEqual(dijkstra(n, edges, source), expected);
+        },
+      ),
+      { seed: 31, numRuns: 120 },
+    );
+  });
+
+  it('property: Kruskal MST matches a Prim oracle and every chosen edge is light across its cut', () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 2, max: 7 }),
+        fc.array(
+          fc.tuple(
+            fc.integer({ min: 0, max: 20 }),
+            fc.integer({ min: 0, max: 20 }),
+            fc.integer({ min: 1, max: 20 }),
+          ),
+          { minLength: 12, maxLength: 12 },
+        ),
+        (n, raw) => {
+          const edges: [number, number, number][] = [];
+          for (let v = 1; v < n; v++) {
+            const parent = raw[v - 1]![0] % v;
+            edges.push([parent, v, (raw[v - 1]![2] % 20) + 1]);
+          }
+          for (let k = n - 1; k < raw.length; k++) {
+            const [a, b, w] = raw[k]!;
+            edges.push([a % n, b % n, (w % 20) + 1]);
+          }
+          const { totalWeight, mstEdges } = kruskalMST(n, edges);
+          assert.equal(totalWeight, primTotalWeight(n, edges));
+          assert.equal(mstEdges.length, n - 1);
+
+          for (let cutEdge = 0; cutEdge < mstEdges.length; cutEdge++) {
+            const [cutU, cutV, cutW] = mstEdges[cutEdge]!;
+            const adj: number[][] = Array.from({ length: n }, () => []);
+            for (let i = 0; i < mstEdges.length; i++) {
+              if (i === cutEdge) continue;
+              const [a, b] = mstEdges[i]!;
+              adj[a]!.push(b);
+              adj[b]!.push(a);
+            }
+            const reachable = new Array<boolean>(n).fill(false);
+            const stack = [cutU];
+            reachable[cutU] = true;
+            while (stack.length > 0) {
+              const u = stack.pop()!;
+              for (const v of adj[u]!) {
+                if (!reachable[v]) {
+                  reachable[v] = true;
+                  stack.push(v);
+                }
+              }
+            }
+            assert.equal(reachable[cutV], false, 'removing an MST edge separates its endpoints');
+            let lightest = Infinity;
+            for (const [a, b, w] of edges) {
+              if (reachable[a] !== reachable[b]) lightest = Math.min(lightest, w);
+            }
+            assert.equal(lightest, cutW);
+          }
+        },
+      ),
+      { seed: 37, numRuns: 80 },
+    );
   });
 
   it("Kruskal's algorithm computes the Minimum Spanning Tree using DSU", () => {

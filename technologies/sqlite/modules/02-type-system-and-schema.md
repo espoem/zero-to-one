@@ -35,14 +35,19 @@ There is no separate Boolean, date, decimal or UUID type:
 
 Each column has an **affinity**: a _preferred_ storage class, derived from its declared type by the first matching rule:
 
+<!-- algorithm: AFFINITY lib=../examples/ts/lib/02-affinity.ts#affinity -->
+
 ```text
 AFFINITY(declared_type)                 ▹ case-insensitive substring tests, in this order
+  // invariant: the first matching substring decides affinity; every declaration maps to one of five affinities
   1  if declared_type contains "INT"                       return INTEGER
   2  if it contains "CHAR", "CLOB" or "TEXT"                return TEXT
   3  if it contains "BLOB" or declared_type is empty        return BLOB      ▹ formerly called NONE
   4  if it contains "REAL", "FLOA" or "DOUB"                return REAL
   5  return NUMERIC
 ```
+
+**Optimizations:** rule order is the whole algorithm: five substring tests on the uppercased declaration take O(|type|) time and O(1) space, and the order is chosen so common names (`INTEGER`, `VARCHAR`, `TEXT`) match early. The trade-off is that surprising substrings (`POINT` contains `INT`, `STRING` matches no rule) are inherited by design for compatibility. Implemented in [`../examples/ts/lib/02-affinity.ts`](../examples/ts/lib/02-affinity.ts).
 
 The order creates traps that the tests prove:
 
@@ -62,8 +67,11 @@ The order creates traps that the tests prove:
 
 When a value is written to a column, SQLite _may_ convert it, according to the column's affinity:
 
+<!-- algorithm: APPLY-AFFINITY lib=../examples/ts/lib/02-affinity.ts#applyAffinity -->
+
 ```text
 APPLY-AFFINITY(value, affinity)
+  // invariant: conversion happens only when lossless and reversible; otherwise value is returned unchanged
   1  switch affinity
   2  case TEXT:
   3      if value is INTEGER or REAL: return its text rendering
@@ -84,7 +92,7 @@ APPLY-AFFINITY(value, affinity)
  18      return value                                      ▹ never converted
 ```
 
-Invariant: conversion is applied only when it is **lossless and reversible** in the direction it goes. `'abc'` in an `INTEGER` column stays `TEXT`, and a BLOB is never converted. That is why a non-STRICT `INTEGER` column can hold text, blobs and reals side by side.
+**Optimizations:** the conversion checks a single storage-class switch and a numeric-literal parse, O(|value|) time and O(1) extra space; refusing lossy coercions keeps per-value storage compact without inventing a conversion path that could not round-trip. Implemented in [`../examples/ts/lib/02-affinity.ts`](../examples/ts/lib/02-affinity.ts).
 
 ### 1.4 Comparison semantics
 
@@ -353,6 +361,39 @@ SELECT name FROM pragma_table_list WHERE strict = 1;  -- 3.37+: which tables are
 10. **`AUTOINCREMENT` used by habit**: an extra B-tree write per insert, and a hard `SQLITE_FULL` at the end of the key space instead of random reuse. Proven.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A `STRICT` table still accepts numeric-looking text**
+
+- **Naive assumption / failure mode:** Declaring `cents INTEGER` on a `STRICT` table is assumed to reject any string input, so the application passes form values through unchecked.
+- **Mechanism and observable signal:** `STRICT` accepts values that can be coerced losslessly, so text `'42'` is stored as integer `42` and an integer stored into `REAL` becomes real; `typeof(cents)` returns `integer` only after coercion, while `'abc'` and `1.5` fail with `SQLITE_CONSTRAINT_DATATYPE`.
+- **Production practice and trade-off:** Validate types at the application boundary and add `CHECK (typeof(cents) = 'integer')` only when raw-text rejection is contractually required; accepting lossless coercion keeps migration compatibility while strict `typeof` checks add constraint-evaluation cost per write.
+
+**Case 2: `ON CONFLICT FAIL` leaves earlier rows of the same statement applied**
+
+- **Naive assumption / failure mode:** A multi-row `INSERT OR FAIL` is assumed to roll back the whole statement on a constraint error, so the caller catches the error and continues with clean state.
+- **Mechanism and observable signal:** The `FAIL` algorithm stops at the offending row but keeps rows already changed by that statement; `changes()` and subsequent queries show the partial batch, while the transaction remains open (`ABORT` would undo the statement only).
+- **Production practice and trade-off:** Prefer the default `ABORT` for atomic multi-row statements, or wrap `FAIL` loads in an explicit transaction and check the first-error position in application code; `IGNORE` is cheaper for idempotent imports but hides which rows were skipped.
+
+**Case 3: Choosing `WITHOUT ROWID` for wide rows with a composite key**
+
+- **Naive assumption / failure mode:** A table with a composite primary key and large `TEXT` payloads is converted to `WITHOUT ROWID` to save the separate primary-key index and one tree search.
+- **Mechanism and observable signal:** A `WITHOUT ROWID` table stores the whole row in every interior page's cells, not just the key and pointer, so wide rows reduce fan-out and increase tree depth; page counts and read amplification rise for scans.
+- **Production practice and trade-off:** Use `WITHOUT ROWID` only for small rows whose lookups are overwhelmingly by primary key (junction tables, text-keyed dictionaries); keep wide rows in an ordinary rowid table and accept the extra index lookup, which preserves `last_insert_rowid()` and incremental BLOB I/O.
+
+## Expert and Niche Boundary Cases
+
+- **Deferred foreign-key failure keeps the transaction open at COMMIT — Trigger:** A `DEFERRABLE INITIALLY DEFERRED` child row is inserted without its parent, then `COMMIT` runs. **Observable signal:** `SQLITE_CONSTRAINT_FOREIGNKEY` is raised at `COMMIT`, and the connection is still inside a transaction until the caller issues `ROLLBACK`. **Blast radius:** Naive code that treats a failed `COMMIT` as already rolled back leaves an open transaction and can commit unrelated work after "handling" the error. **Decision/containment rule:** On commit-time constraint failure, explicitly `ROLLBACK` (or insert the missing parent before retrying); never assume the connection is clean. Proof: [`../examples/ts/02-type-system-and-schema.test.ts`](../examples/ts/02-type-system-and-schema.test.ts) › `"DEFERRABLE INITIALLY DEFERRED checks at COMMIT, so insertion order inside a transaction is free"` — asserts that an orphan child commits after its parent is inserted, and that a lone orphan fails at `COMMIT` before the explicit rollback.
+- **Parent key must be PRIMARY KEY or UNIQUE or child writes fail late — Trigger:** A `REFERENCES parent(code)` column points at a parent column with no unique index. **Observable signal:** `CREATE TABLE` succeeds, but the first child write or cascade raises `foreign key mismatch`, surfacing as a DML error rather than DDL. **Blast radius:** A schema that looks valid until runtime, and cascades that fail on production writes. **Decision/containment rule:** Verify every referenced column is a `PRIMARY KEY` or has a `UNIQUE` index during schema review and migration tests. Proof: [`../examples/ts/02-type-system-and-schema.test.ts`](../examples/ts/02-type-system-and-schema.test.ts) › `"negative: the parent key must be PRIMARY KEY or UNIQUE, or every child write fails"` — creates a non-unique parent column and asserts the child insert throws `/foreign key mismatch/`.
+- **64-bit identifiers silently rounded at the JavaScript boundary — Trigger:** A row stores `9007199254740993` (2⁵³ + 1) and is read through a default better-sqlite3 statement. **Observable signal:** The returned number is `9007199254740992` with no error, while `safeIntegers(true)` returns `9007199254740993n`. **Blast radius:** Wrong row identity, broken joins and duplicate IDs in JS code handling Snowflake-style keys. **Decision/containment rule:** Enable BigInt reads (`safeIntegers`, `readBigInts`, or `intMode: 'bigint'`) for 64-bit identifiers or store them as `TEXT` when JS consumers must read them as strings. Proof: [`../examples/ts/02-type-system-and-schema.test.ts`](../examples/ts/02-type-system-and-schema.test.ts) › `"negative: by default better-sqlite3 silently rounds to a double; safeIntegers returns BigInt"` — asserts the rounded number and the exact BigInt value.
+
+## Continuity
+
+- **Previous module:** [Module 01: What SQLite Is, Its Architecture, Bindings and the CLI](01-what-sqlite-is-bindings-and-cli.md)
+- **Next module:** [Module 03: The SQL Dialect and Its Modern Features](03-sql-dialect-and-features.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 2, type system and schema discipline.
+- **Cross-track ownership:** [data-systems · Module 01 §2: Normalization Theory: Functional Dependencies to BCNF](../../../architecture/data-systems/modules/01-data-models-and-query-languages.md#2-normalization-theory-functional-dependencies-to-bcnf) owns normalization and key theory; this track adds SQLite manifest typing, affinities, `STRICT`, rowid aliases and foreign-key pragmas.
 
 ## Interview Drill
 

@@ -5,12 +5,13 @@
   "description": "Capacity calculators, rate-limiter and cache proofs, discrete-event queueing simulator, payment ledger invariants, and SRE SLO burn-rate tests for Zero-to-One System Design",
   "type": "module",
   "scripts": {
-    "test": "node --experimental-strip-types --test \"examples/0[1-79]-*.test.ts\" \"examples/[1-9][0-9]-*.test.ts\"",
-    "test:integration": "node --experimental-strip-types --test \"examples/08-*.test.ts\"",
+    "test": "node ../../tools/test-glob/run.mjs hermetic && npm run test:tla",
+    "test:integration": "node ../../tools/test-glob/run.mjs integration",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "oxlint -c ../../.oxlintrc.json .",
     "fmt": "oxfmt -c ../../.oxfmtrc.json .",
-    "fmt:check": "oxfmt -c ../../.oxfmtrc.json --check ."
+    "fmt:check": "oxfmt -c ../../.oxfmtrc.json --check .",
+    "test:tla": "node ../../tools/tla-check/run.mjs examples/tla"
   },
   "devDependencies": {
     "@types/node": "26.6.6",
@@ -21,5 +22,16 @@
   },
   "engines": {
     "node": ">=26"
+  },
+  "zeroToOneTestGlobs": {
+    "hermetic": [
+      "examples/**/*.test.ts",
+      "!examples/**/*-integration.test.ts",
+      "!examples/integration/**"
+    ],
+    "integration": [
+      "examples/*-integration.test.ts",
+      "examples/integration/**/*.test.ts"
+    ]
   }
 }

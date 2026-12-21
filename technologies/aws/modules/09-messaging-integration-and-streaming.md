@@ -77,6 +77,31 @@ flowchart LR
   - **Delivery Guarantee**: **Strictly-once processing**. Duplicates within a 5-minute deduplication window are automatically dropped based on the `MessageDeduplicationId` or SHA-256 body hash.
   - **Ordering**: **Strict chronological ordering** preserved per `MessageGroupId`. Messages with different group IDs process concurrently across workers, while messages within the same group ID process strictly sequentially.
 
+Verified implementation: [`09-sqs-dlq.ts`](../examples/lib/09-sqs-dlq.ts) (`SqsQueueSimulation`).
+
+<!-- algorithm: SQS_VISIBILITY_RECEIVE lib=../examples/lib/09-sqs-dlq.ts#SqsQueueSimulation -->
+
+```text
+SQS_VISIBILITY_RECEIVE(queue, maxBatchSize, currentTime)
+ 1  // invariant: a message is delivered only when currentTime >= visibleAt, and only the first maxBatchSize visible messages are returned
+ 2  available ← empty list
+ 3  remaining ← empty list
+ 4  for each message in queue.messages do
+ 5    if currentTime < message.visibleAt then append message to remaining and continue
+ 6    message.receiveCount ← message.receiveCount + 1
+ 7    // invariant: receiveCount > maxReceiveCount routes the message to the DLQ and never returns it to a consumer
+ 8    if message.receiveCount > queue.maxReceiveCount then
+ 9      append message to queue.dlqMessages
+10    else
+11      message.visibleAt ← currentTime + queue.visibilityTimeoutSeconds * 1000
+12      if available.length < maxBatchSize then append message to available and remaining
+13      else decrement message.receiveCount and append message to remaining
+14  queue.messages ← remaining
+15  return available
+```
+
+**Optimizations:** Scanning messages with a single visibility timestamp comparison avoids a priority queue for small queues; excluding messages beyond the batch size without incrementing receiveCount prevents delivery accounting skew, and O(1) delete by receipt handle keeps acknowledgement simple at the cost of a linear scan over queue messages. **Complexity:** O(M) time per receive for M in-flight messages; O(B) returned batch space and O(M) remaining queue space.
+
 ### The Visibility Timeout Lifecycle
 
 When a worker receives a message via `ReceiveMessage`:
@@ -223,6 +248,28 @@ EventBridge rules evaluate incoming JSON envelopes against declarative event pat
   }
 }
 ```
+
+Verified implementation: [`aws-models.ts`](../examples/lib/aws-models.ts) (`evaluateEventPattern`).
+
+<!-- algorithm: EVENTBRIDGE_PATTERN_MATCH lib=../examples/lib/aws-models.ts#evaluateEventPattern -->
+
+```text
+EVENTBRIDGE_PATTERN_MATCH(pattern, event)
+ 1  // invariant: every field declared in the pattern must match the corresponding event field for the whole pattern to match
+ 2  for each (key, expected) in pattern do
+ 3    if key = "detail" then
+ 4      if not evaluateDetailPattern(expected, event.detail) then return false
+ 5    else if expected is a list then
+ 6      if no pattern element matches event[key] then return false
+ 7    else if expected is a condition object then
+ 8      if not evaluateConditionObject(expected, event[key]) then return false
+ 9    else if event[key] ≠ expected then return false
+10  return true
+11  // condition operators evaluated inside evaluateConditionObject: prefix, anything-but, exists, numeric range tokens
+12  // invariant: numeric token pairs are checked conjunctively in order, so all supplied bounds must hold
+```
+
+**Optimizations:** Short-circuiting on the first non-matching field avoids evaluating remaining fields; flattening leaf comparisons into primitive equality checks avoids parsing nested JSON strings per rule, and matching only declared pattern fields keeps evaluation proportional to pattern size rather than event size. **Complexity:** O(F) field comparisons for F pattern fields plus O(P) condition tokens per field; O(1) auxiliary space beyond recursion depth D for nested detail objects.
 
 ### Event Archive and Replay
 
@@ -406,6 +453,40 @@ Amazon MSK integrates enterprise security controls:
 | **Streaming Fan-Out** | Multiple consumers sharing 2 MB/s shard bandwidth, causing read throttling. | Enhanced Fan-Out (EFO) delivering dedicated 2 MB/s HTTP/2 push per consumer. |
 | **Kafka Management** | Managing manual EC2 Zookeeper and broker instances with manual disk resizing. | MSK Serverless or MSK Provisioned with automatic EBS auto-expansion. |
 | **Event Replay** | Irreversible message drops; required re-running upstream transaction pipelines. | EventBridge Archive and Replay allowing precise historical stream replay. |
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Visibility timeout shorter than processing time**
+
+- **Naive assumption / failure mode:** The default 30-second SQS visibility timeout is long enough, so a worker that takes 90 seconds to process a message only affects latency.
+- **Mechanism and observable signal:** While processing exceeds the timeout, the message becomes visible again and another worker receives a duplicate; SQS approximate receive count rises and downstream systems observe duplicate side effects such as double charges.
+- **Production practice and trade-off:** Call `ChangeMessageVisibility` heartbeats for long tasks or set a timeout above the worst-case processing duration, and make handlers idempotent; the trade-off is longer redelivery delay after a worker crash.
+
+**Case 2: Kinesis standard consumers split a fixed 2 MB/s egress budget**
+
+- **Naive assumption / failure mode:** Adding more standard `GetRecords` consumers to a shard increases total readable throughput for the stream.
+- **Mechanism and observable signal:** The shard's 2 MB/s egress is shared across all standard consumers, so each of five polling services receives roughly 400 KB/s and consumer lag grows; latency sits in the hundreds of milliseconds with throttling on `GetRecords`.
+- **Production practice and trade-off:** Use Enhanced Fan-Out to give each registered consumer a dedicated 2 MB/s HTTP/2 push channel when independent low-latency consumption is required; the trade-off is additional consumer registration and cost.
+
+**Case 3: High-throughput FIFO throughput assumed on a single message group**
+
+- **Naive assumption / failure mode:** Enabling high-throughput FIFO mode unlocks tens of thousands of messages per second regardless of how `MessageGroupId` values are assigned.
+- **Mechanism and observable signal:** Ordering is preserved strictly per `MessageGroupId`, so a single group remains serialized and throttles while throughput scales only across distinct groups; `ApproximateNumberOfMessagesVisible` grows and send attempts receive throughput errors.
+- **Production practice and trade-off:** Partition messages across many distinct group IDs that match the application's ordering key, and monitor per-group backlog; the trade-off is that ordering is guaranteed only within each group and parallel groups require ordering-independent handlers.
+
+## Expert and Niche Boundary Cases
+
+- **Visibility timeout hides then redelivers — Trigger:** A worker receives a message and neither deletes it nor extends visibility before the timeout elapses. **Observable signal:** A second receive before the timeout returns no message, while a receive after the timeout returns the message with an incremented receive count. **Blast radius:** Duplicate processing and retry storms when downstream handlers are not idempotent. **Decision/containment rule:** Delete with the current receipt handle on success, extend visibility for long work, and key idempotency on a stable business identifier. Proof: [`../examples/04-sqs-dlq-simulation.test.ts`](../examples/04-sqs-dlq-simulation.test.ts) › `"Visibility timeout hides message from concurrent workers until timeout expires"` — asserts a hidden message is returned after the visibility window with receive count 2.
+- **DLQ routing after maxReceiveCount is exceeded — Trigger:** A poison message is received repeatedly and the next receive would exceed `maxReceiveCount`. **Observable signal:** The receive returns an empty batch and the queue reports one message in the DLQ with the primary queue empty. **Blast radius:** Without a DLQ redrive and alarm, poison messages either block a queue or disappear from normal processing. **Decision/containment rule:** Set maxReceiveCount from retry budget, alarm on DLQ depth, and redrive through an audited task after a fix. Proof: [`../examples/04-sqs-dlq-simulation.test.ts`](../examples/04-sqs-dlq-simulation.test.ts) › `"Message exceeding maxReceiveCount moves automatically to DLQ"` — asserts the third receive returns no message and moves the message to the DLQ.
+- **EventBridge numeric and prefix operators reject out-of-range events — Trigger:** A rule pattern matches `orderId` with a prefix and `totalAmount` with a numeric range, and an event arrives outside the range. **Observable signal:** The matching event evaluates true while an event with a threshold breach evaluates false and is not routed to the target. **Blast radius:** Loosely tested patterns can drop or over-match routing to downstream workflows, queues, or API destinations. **Decision/containment rule:** Unit-test each operator with both matching and failing payloads before publishing rules, and archive bus events for replay when patterns change. Proof: [`../examples/07-eventbridge-rules.test.ts`](../examples/07-eventbridge-rules.test.ts) › `"Prefix and numeric range matching in detail payload"` — asserts the prefix plus numeric range matches and a breached numeric bound does not.
+
+## Continuity
+
+- **Previous module:** [Module 08: NoSQL: DynamoDB and In-Memory Caching](08-nosql-dynamodb-and-in-memory-caching.md) supplies stores and streams that messaging services react to and buffer around.
+- **Next module:** [Module 10: Security, Governance, and Cryptography](10-security-governance-and-cryptography.md) applies encryption, key policies, and audit controls to the data and events flowing through these services.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at Stage 3, stop 9 of 14 on the ordered route.
+- **Cross-track ownership:** [cloud-foundations · Module 09 §1: Queues vs. Topics vs. Streams](../../../architecture/cloud-foundations/modules/09-messaging-and-event-driven-integration.md#1-queues-vs-topics-vs-streams) owns queue, pub/sub, and log-delivery theory; this track adds SQS FIFO deduplication groups, SNS filter policies, EventBridge patterns/pipes, Kinesis EFO, and MSK specifics.
+- **Cross-track ownership:** [distributed-systems · Module 10 §3: Delivery Semantics and Exactly-Once Processing](../../../architecture/distributed-systems/modules/10-messaging-logs-and-delivery-semantics.md#3-delivery-semantics-and-exactly-once-processing) owns delivery-semantics theory; this track adds SQS visibility and DLQ mechanics, Kinesis shard quotas, and EventBridge archive/replay realisations.
 
 ---
 

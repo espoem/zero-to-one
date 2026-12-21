@@ -27,7 +27,7 @@ import {
   ssrfSafeLookup,
   privateAddressBlockList,
   safeEqual,
-} from './13-security.ts';
+} from './lib/13-security.ts';
 import { runNode, cleanEnv } from './helpers/run-node.ts';
 
 describe('the permission model (a seat belt, not a sandbox)', () => {

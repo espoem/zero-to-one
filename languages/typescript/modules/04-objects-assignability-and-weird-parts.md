@@ -525,6 +525,40 @@ const invalidEmpty: EmptyObject = { a: 1 };
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Freshness disappears once a config object passes through a factory**
+
+- **Naive assumption / failure mode:** A configuration helper returns `{ host, port, retries }` and callers pass the result to `connect(options: ConnectOptions)`, assuming the compiler still catches misspelled extra keys the way it catches them on inline literals.
+- **Mechanism and observable signal:** Excess-property checking applies only to fresh object literal expressions; returning or storing the object removes freshness and width subtyping accepts the extra property silently, so a typo survives review and is ignored by the consumer at runtime.
+- **Production practice and trade-off:** Validate the literal at its definition with `satisfies ConnectOptions` (or a schema at the boundary), rather than relying on the call site; the trade-off is an explicit contract at the producer and a second check when objects are assembled dynamically.
+
+**Case 2: Spread merging with `exactOptionalPropertyTypes` overwrites defaults**
+
+- **Naive assumption / failure mode:** Code merges `{ ...defaults, ...patch }` and assumes an optional property left as `theme: undefined` in `patch` behaves like an omitted key.
+- **Mechanism and observable signal:** With `exactOptionalPropertyTypes`, `{ theme?: 'light' | 'dark' }` means absent or a theme, so assigning explicit `undefined` is **TS2375**; if the merge accepts a wider `Record` or uses a cast, the spread still copies the own key `theme: undefined` and erases the default, observable as a missing theme downstream or in `Object.keys`.
+- **Production practice and trade-off:** Strip `undefined`-valued keys before merging or widen the patch type to `T | undefined` and normalise explicitly; stripping costs one pass over changed keys but keeps defaults intact and respects `in` checks.
+
+**Case 3: `satisfies` validates the literal, not the runtime payload**
+
+- **Naive assumption / failure mode:** A team annotates a JSON-shaped seed object with `satisfies AppConfig` and assumes later runtime mutations or external JSON loading receive the same shape guarantees.
+- **Mechanism and observable signal:** `satisfies` is erased after checking the literal expression, so an external payload cast or reassigned at runtime can carry missing or mistyped fields with no runtime error until a consumer dereferences them.
+- **Production practice and trade-off:** Use `satisfies` for authoring-time literal checks and a parser at every runtime boundary that accepts untrusted data; the boundary parser adds startup cost and a schema to maintain, but it is the only check that survives erasure.
+
+## Expert and Niche Boundary Cases
+
+- **Method-shorthand parameters stay bivariant — Trigger:** Assigning an object whose `handle(d: Dog)` method requires a narrower argument to an interface declaring `handle(a: Animal): string`. **Observable signal:** The assignment compiles for the method shorthand, while the identical function-typed property form is rejected with a `@ts-expect-error`; calling the handler with a plain animal throws `TypeError` at runtime. **Blast radius:** DOM-style handler interfaces and library visitor types accept handlers that only work for a subtype, producing crashes far from the assignment. **Decision/containment rule:** Declare callbacks as function-typed properties and enforce the `method-signature-style` lint rule so `strictFunctionTypes` applies contravariance. Proof: [`../examples/04-assignability/assignability.test.ts`](../examples/04-assignability/assignability.test.ts) › `"method-shorthand parameters are bivariant: an unsound handler gets through"` — asserts the method assignment compiles, the property assignment is a `@ts-expect-error`, and the unsound call throws `TypeError`.
+- **Mutable array covariance lets a write corrupt the source — Trigger:** Assigning `Dog[]` to an `Animal[]` parameter and pushing a non-dog animal. **Observable signal:** The push compiles, after which mapping `bark()` over the original `Dog[]` throws `TypeError`; a `readonly Animal[]` view rejects the same push at compile time. **Blast radius:** Shared caches, event lists, and class fields typed as mutable arrays can be mutated through a supertype alias, breaking element invariants after the fact. **Decision/containment rule:** Accept `readonly T[]` in parameters and return copies when callers need mutation, or keep arrays invariant behind a generic container. Proof: [`../examples/04-assignability/assignability.test.ts`](../examples/04-assignability/assignability.test.ts) › `"arrays are covariant (and therefore unsound for writes)"` — asserts the push through `Animal[]`, the resulting `TypeError` from the original `Dog[]`, and the compile error on pushing to a `readonly` view.
+- **`Object.keys` erases extra-key knowledge and casts lie — Trigger:** Casting `Object.keys(point)` to `(keyof Point)[]` and summing indexed properties. **Observable signal:** `Object.keys` is `string[]`; the cast compiles, yet the point carrying an extra `z` property yields a sum of `6` instead of the two declared fields' sum. **Blast radius:** Serializers, diffing helpers, and form generators that trust `keyof` assumptions silently include or omit runtime properties. **Decision/containment rule:** Treat runtime own keys as `string[]`, validate each key before indexing, or use a schema/allow-list when iterating arbitrary objects. Proof: [`../examples/04-assignability/assignability.test.ts`](../examples/04-assignability/assignability.test.ts) › `"Object.keys returns string[] because objects may carry extra keys"` — asserts `keys` is `string[]` and that the cast sum is `6` because the runtime object includes `z`.
+
+## Continuity
+
+- **Previous module:** [Module 03: Unions, Narrowing & Control-Flow Analysis](03-unions-narrowing-and-control-flow.md) applied set reasoning at control-flow points; this module explains the assignability relation those checks use.
+- **Next module:** [Module 05: Classes, Mutability & TypeScript-Only Syntax](05-classes-mutability-and-ts-only-syntax.md) applies assignability and variance to classes, `readonly`, `#private`, and legacy syntax.
+- **Study path:** Stop 4 of the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [javascript · Module 04 §1: Properties and descriptors](../../../languages/javascript/modules/04-objects-prototypes-classes.md#1-properties-and-descriptors) owns property descriptors and runtime object internal methods; this track adds structural assignability, freshness, and excess-property checks.
+- **Cross-track ownership:** [javascript · Module 04 §4: Classes](../../../languages/javascript/modules/04-objects-prototypes-classes.md#4-classes) owns class construction and prototype runtime semantics; this track adds the type-level meaning of class members, variance, and `satisfies`.
+
 ## Interview Drill
 
 <details><summary>1. Structural vs nominal typing: what does TypeScript use and what are the consequences?</summary>

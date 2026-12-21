@@ -257,6 +257,42 @@ export default {
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Tail Worker fan-out saturates outbound sockets during an incident**
+
+- **Naive assumption / failure mode:** shipping one telemetry `fetch` per trace event inside a Tail Worker scales with traffic because each event gets its own `ctx.waitUntil()`.
+- **Mechanism and observable signal:** an incident produces a burst of trace events, the Tail Worker queues many outbound fetches behind the six-socket header wait and the post-response lifetime ceiling; logs for the exact incident window go missing while shipping errors and latency appear in tail telemetry itself.
+- **Production practice and trade-off:** batch multiple trace events into one request, keep a bounded in-memory buffer, and use Logpush for high-volume audit streams; the trade-off is batching delay and possible loss on isolate eviction versus reliable delivery of every event.
+
+**Case 2: Tenant routing trusted from a client-supplied header**
+
+- **Naive assumption / failure mode:** reading `x-tenant-id` in the dispatch host is safe because only the host Worker calls the dispatch namespace.
+- **Mechanism and observable signal:** an external client can send the same header to the public host route unless the host authenticates it, causing the host to fetch another tenant's isolate; access logs show one tenant's request ID inside another tenant's Worker and data boundary.
+- **Production practice and trade-off:** derive the tenant from the verified hostname, signed token claim, or host-side mapping and ignore client headers for authorization; the trade-off is less arbitrary routing flexibility in exchange for a sound tenant isolation boundary.
+
+**Case 3: Independent Worker deployments create RPC version skew**
+
+- **Naive assumption / failure mode:** adding a required argument to a `WorkerEntrypoint` RPC method is safe because the gateway and the auth service deploy independently.
+- **Mechanism and observable signal:** a canary gateway calls the new signature while the auth Worker still serves the old one (or vice versa), producing serialization errors, `undefined` fields, or thrown type errors across the binding; the signal is a burst of RPC errors correlated with only one version of the caller.
+- **Production practice and trade-off:** evolve RPC contracts additively with optional fields, deploy callees before callers, and run a contract check in CI; the trade-off is versioned compatibility code and a stricter deploy order for independent release cadence.
+
+## Expert and Niche Boundary Cases
+
+- **Circular service bindings terminate on subrequest limits — Trigger:** Worker A calls Worker B over a service binding and B calls A for the same request context without a depth guard. **Observable signal:** recursive invocation grows until the runtime rejects the request with a subrequest-limit exception rather than returning a response. **Blast radius:** one request consumes recursion budget and can cascade load across both services. **Decision/containment rule:** propagate a depth or origin marker and reject re-entrant calls at the entrypoint, or route the cycle through a queue. Proof: non-executable — the workerd suite exercises a single fetch entrypoint with a KV binding, not a multi-worker service binding graph; see [§7 Production Gotchas and Edge Failure Modes](#7-production-gotchas-and-edge-failure-modes).
+- **Structured clone rejects non-cloneable RPC payloads — Trigger:** a caller passes a live `ReadableStream`, socket-like object, or host object through a `WorkerEntrypoint` method. **Observable signal:** the RPC call throws a serialization error before the callee method body runs. **Blast radius:** the calling request fails at the service boundary while the callee sees no invocation. **Decision/containment rule:** pass structured-cloneable values and carry large binaries by R2 reference or streaming HTTP entrypoints instead. Proof: non-executable — the hermetic suite has no isolate-boundary serializer or RPC harness; see [§7 Production Gotchas and Edge Failure Modes](#7-production-gotchas-and-edge-failure-modes).
+- **A worker with no route has no public ingress — Trigger:** an operator assumes the callee Worker can be reached directly through a guessed `workers.dev` host or DNS name. **Observable signal:** the callee has no public route or hostname, so external probes fail to resolve or connect while service bindings from the gateway succeed. **Blast radius:** adding an accidental public route later would expose private internal methods without authentication. **Decision/containment rule:** keep callee Workers unrouted and enforce capability access exclusively through explicit service bindings in config. Proof: non-executable — the suite models an in-process fetch entrypoint and KV binding rather than Cloudflare route binding and edge DNS exposure; see [§2 Modern RPC with `WorkerEntrypoint`](#2-modern-rpc-with-workerentrypoint).
+
+## Continuity
+
+- **Previous module:** [Module 09: Queues and Durable Workflows](09-queues-and-durable-workflows.md) decouples work through queues and durable steps; service bindings connect Workers synchronously when latency matters.
+- **Next module:** [Module 11: Security and Zero Trust](11-security-and-zero-trust.md) protects public ingress and internal services with WAF, Access, tunnels, and mTLS.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Module 10 is route stop 10 of 12.
+- **Cross-track ownership:** [distributed-systems · Module 02 §1: Remote Procedure Call (RPC) Semantics](../../../architecture/distributed-systems/modules/02-networks-rpc-and-failure-detection.md#1-remote-procedure-call-rpc-semantics) owns RPC semantics, idempotency, and failure detection theory; this track adds `workerd` in-process structured-clone service bindings and `WorkerEntrypoint` typing.
+- **Cross-track ownership:** [data-systems · Module 10 §3: Schema Evolution Rules: Backward, Forward, and Full Compatibility](../../../architecture/data-systems/modules/10-encoding-serialization-and-schema-evolution.md#3-schema-evolution-rules-backward-forward-and-full-compatibility) owns wire-format compatibility rules; this track adds independent Worker version skew and RPC contract evolution.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. How do Service Bindings with `WorkerEntrypoint` eliminate network and serialization overhead?</summary>

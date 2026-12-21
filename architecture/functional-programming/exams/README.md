@@ -1,6 +1,6 @@
 # Exam & Interview Coverage Matrix: Functional Programming
 
-This directory contains the certification/curriculum alignment and technical interview preparation bank for `architecture/functional-programming`. Because **no active proctored vendor certification exists for pure Functional Programming**, this track targets the recognised academic and industry equivalents: the **EPFL / Scala Center Functional Programming Specialization** and **Senior / Staff Functional Systems Architecture Interview Loops**.
+This directory contains the certification/curriculum alignment and technical interview preparation bank for `architecture/functional-programming`. Because **no active proctored vendor certification exists for pure Functional Programming**, this track targets the recognised academic and industry equivalents: the **EPFL / Scala Center Functional Programming Specialization** and **Staff-Level Functional Systems Architecture Interview Loops**.
 
 ---
 
@@ -9,7 +9,7 @@ This directory contains the certification/curriculum alignment and technical int
 | Assessment / Program | Authority / Format | Baseline | Coverage Scope |
 | --- | --- | --- | --- |
 | **EPFL / Scala Center Specialization** | EPFL / Coursera (_Functional Programming in Scala_ 5-course track) | Current 2026 | Equational reasoning, persistent ADTs, laziness, pure state, parallelism, effects, reactive streams |
-| **Senior / Staff Functional Systems Interview Loop** | Industry technical architecture & coding rounds | 2026 Baseline | Algebraic API design, type-class laws, stack-safe trampolining, concurrency pitfalls, resource-safe streaming |
+| **Staff-Level Functional Systems Interview Loop** | Industry technical architecture & coding rounds | 2026 Baseline | Algebraic API design, type-class laws, stack-safe trampolining, concurrency pitfalls, resource-safe streaming |
 
 ---
 

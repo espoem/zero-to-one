@@ -199,6 +199,24 @@ Two places where the rule does **not** protect you:
 
 `refresh(x)` returns a promise of `x`'s next quiescent value (proved: resolves to `2` after the refetch lands). In imperative code (`await refresh(todos); navigate(...)`) it replaces polling for "has it reloaded yet?". Its semantics are quiescence, not flight identity: if another invalidation supersedes it, it resolves with whatever finally lands.
 
+#### 4.2.1 Bounded flight-settlement procedure
+
+<!-- algorithm: SETTLE-FLIGHT lib=../examples/lib/06-async-flights.ts#FlightTracker -->
+
+```text
+SETTLE-FLIGHT(tracker, runId, value)
+ 1  if runId ≠ tracker.latestRunId
+ 2      tracker.staleSettlements ← tracker.staleSettlements + 1
+ 3      return false                                    // stale flight's answer is discarded
+ 4  tracker.committed ← value                           // invariant: accepted run = latest run
+ 5  tracker.acceptedRunId ← runId
+ 6  return true
+```
+
+`begin()` increments `latestRunId` and returns it; the state invariant on line 4 holds by induction because only a settlement with `runId = latestRunId` reaches line 5, and every new `begin()` raises `latestRunId` without changing the committed value until that new run settles. This is why out-of-order responses cannot overwrite newer data, while a new run that has not settled yet leaves the previous committed value visible. The runnable model is `FlightTracker` in [examples/lib/06-async-flights.ts](../examples/lib/06-async-flights.ts), covered by the Module 06 model tests and the bounded spec `06-async-flights`.
+
+**Optimizations:** Comparing the flight token before touching committed state makes the common success path $O(1)$ with no cancellation bookkeeping; stale settlements only increment a diagnostic counter and return, so late responses cost neither a rerun nor a cache write. Not aborting the underlying request is a deliberate trade-off: it saves work in user code but leaves the network cost to the explicit `onCleanup(() => ac.abort())` hook. **Complexity:** $O(1)$ time and $O(1)$ extra state per settlement, plus $O(\text{runs})$ for the launches; memory is one run id, one committed value and two counters.
+
 ## 5. Errors
 
 Async errors flow through the graph like values and are caught by **`<Errored>`** (replaces `<ErrorBoundary>`):
@@ -355,6 +373,42 @@ sequenceDiagram
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Head-of-line delay in a sequential `<Reveal>`**
+
+- **Naive assumption / failure mode:** A page wraps two independent loading panels in the default `<Reveal>` and assumes each panel reveals as soon as its own data arrives.
+- **Mechanism and observable signal:** Sequential order reveals boundaries in DOM order, so a ready second boundary stays on its fallback until every earlier boundary reveals; the network panel may show both requests completed while the second region still shows a skeleton.
+- **Production practice and trade-off:** Use `order="natural"` for independent panels or `"together"` when the whole group should appear atomically, and reserve sequential order for a deliberate top-to-bottom reveal; natural order improves perceived latency but gives up a single coordinated reveal.
+
+**Case 2: `loadingValue` placeholder treated as confirmed data**
+
+- **Naive assumption / failure mode:** A feed uses `loadingValue` to paint immediately and the UI enables destructive actions on the placeholder rows or hides the provisional marker.
+- **Mechanism and observable signal:** The placeholder is born committed, its first flight never suspends and `isPending` stays false, so the screen shows provisional items without a pending hint or fallback; actions taken on those items target placeholder keys until real data replaces them.
+- **Production practice and trade-off:** Encode provisional-ness in the payload (`provisional: true`) and disable or label actions until real data lands; honest provisional UI avoids a spinner flash but costs extra data fields and UI conditionals.
+
+**Case 3: A shared cache poisoned by a superseded flight**
+
+- **Naive assumption / failure mode:** An async memo writes each response into a module-level cache keyed by query before the graph's last-run-wins check, assuming the graph protects the cache as it protects the screen.
+- **Mechanism and observable signal:** The runtime discards a stale flight's committed value, but the cache write already happened inside that flight; a later read of the same query returns the older response and the screen shows data that never corresponds to the latest inputs.
+- **Production practice and trade-off:** Write caches only from the value that actually lands (for example inside a settled projection) or key them by run identity; that indirection adds a layer but keeps stale work from leaking into future reads.
+
+## Expert and Niche Boundary Cases
+
+- **`latest()` during a held transition — Trigger:** `id` changes from 1 to 2 while the async `user` memo is still fetching, and a template renders both `id()` and `latest(id)`. **Observable signal:** The held frame reads `A / committed 1 / latest 2`; after the second request resolves it becomes `B / committed 2 / latest 2`. **Blast radius:** Status labels that read the committed accessor name the old entity while the new one is loading; reading `latest` names the in-flight input without escaping the hold for the committed data. **Decision/containment rule:** Use `latest` only for indicators or labels describing what is loading, and keep committed rendering on the normal accessor. Proof: [`../examples/typescript/06-colorless-async.test.tsx`](../examples/typescript/06-colorless-async.test.tsx) › `"latest(id) peeks at the in-flight input while the frame is held"` — asserts the held text `A / committed 1 / latest 2` and the settled `B / committed 2 / latest 2`.
+- **`createDeferred` keeps previous data while refetching — Trigger:** A fast-changing input drives an async memo wrapped in `createDeferred`, and a new request starts before the previous data is replaced. **Observable signal:** The previous results stay rendered during the refetch while `isPending` reports the change, instead of holding the whole frame or flashing a fallback. **Blast radius:** Using a plain async memo here holds the entire transition; using `createDeferred` lets committed UI lag behind input, so consumers must tolerate stale rows paired with a pending indicator. **Decision/containment rule:** Use `createDeferred` for search-like result lists where lagging beats blocking, and keep the indicator driven by `isPending` on the deferred source. Proof: [`../examples/typescript/06-colorless-async.test.tsx`](../examples/typescript/06-colorless-async.test.tsx) › `"createDeferred lags but never leads: the last value stays while the refetch runs"` — asserts the last value remains while the next flight is pending.
+- **Boundary heals on a later successful input — Trigger:** An `<Errored>` boundary shows its fallback after the first request rejects, then the input changes and the new fetch resolves without calling `reset()`. **Observable signal:** The boundary returns from its error fallback to the resolved content when the input changes. **Blast radius:** Recovery logic that relies only on explicit `reset()` would leave a permanently failed region after a transient error even though the input that caused it is gone. **Decision/containment rule:** Model retries as input changes where possible and keep `reset()` for retrying the same input; automatic healing avoids a stale error screen but means error UI can disappear without a user action. Proof: [`../examples/typescript/06-colorless-async.test.tsx`](../examples/typescript/06-colorless-async.test.tsx) › `"a later success heals the boundary without reset (input changed)"` — asserts the fallback text is replaced by the recovered content after the id change and resolution.
+
+## Continuity
+
+- **Previous module:** [Module 05: Stores, Reconcile and Projections](05-stores-and-projections.md) introduces projections that can also be async and carry the same pending rules.
+- **Next module:** [Module 07: Actions, Transactions and Optimistic UI](07-actions-and-optimistic-state.md) builds on holds and transactions for mutating server state.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — stop 6 of 10, the async half of the reactive model.
+- **Cross-track ownership:** [languages/javascript · Module 06 §4: The HTML event loop processing model](../../../languages/javascript/modules/06-agents-realms-job-queue.md#4-the-html-event-loop-processing-model) owns microtasks and promise-job ordering; this track adds how Settled reads, holds and streaming iterables ride on them.
+- **Cross-track ownership:** [languages/javascript · Module 07 §4: Cancellation: AbortController and AbortSignal](../../../languages/javascript/modules/07-async-in-depth.md#4-cancellation-abortcontroller-and-abortsignal) owns cancellation and abort signals; this track wires cleanup callbacks into computation lifetimes before the first `await`.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. What does "colorless async" mean in Solid 2.0?</summary>
@@ -405,14 +459,4 @@ When the real loading UI is the real component with provisional data (placeholde
 <details><summary>11. Two searches race and the older response arrives last. What does the user see, and why?</summary>
 
 The newer result. Each computation accepts a flight's value only if the run that started it is still current (last-run-wins); the older response is discarded. Aborting via `onCleanup` additionally stops the wasted request.
-</details>
-
-<details><summary>12. Why put `<Errored>` outside the `<Loading>` it protects?</summary>
-
-If the first load fails inside the boundary, the error must replace the whole subtree including the fallback; inside it, the fallback would sit next to (or instead of) the error depending on timing. Outside, a failed first load shows the error UI, and `reset` retries the whole branch.
-</details>
-
-<details><summary>10. Explain `<Reveal>` sequential vs together.</summary>
-
-Sequential reveals sibling boundaries in DOM order; a later one waits on its fallback until all earlier ones revealed even if its data is ready. Together keeps all fallbacks until every boundary is ready, then reveals at once. `collapsed` shows only the frontier fallback. Nested groups are one slot to their parent.
 </details>

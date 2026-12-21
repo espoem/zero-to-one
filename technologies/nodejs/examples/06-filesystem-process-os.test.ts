@@ -19,7 +19,7 @@ import path from 'node:path';
 import { execFile, exec, spawn, fork, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { once } from 'node:events';
-import { writeFileAtomic, resolveInside } from './06-fs-utils.ts';
+import { writeFileAtomic, resolveInside } from './lib/06-fs-utils.ts';
 import { runNode } from './helpers/run-node.ts';
 
 const execFileP = promisify(execFile);
@@ -304,7 +304,7 @@ describe('container limits as seen by Node', () => {
 });
 
 describe('a robust run() helper', async () => {
-  const { run } = await import('./06-fs-utils.ts');
+  const { run } = await import('./lib/06-fs-utils.ts');
 
   test('captures output up to a cap while still draining the pipe (no deadlock on 5 MB)', async () => {
     const r = await run(process.execPath, ['-e', 'process.stdout.write("y".repeat(5_000_000))'], {

@@ -99,7 +99,7 @@ The suites in [`exercises/`](../exercises/) are built as prediction targets: eac
 
 `typeof` (§13.5.3) is a table lookup on the type, with two special cases: callables report `"function"`, and objects with the Annex B `[[IsHTMLDDA]]` slot (only `document.all` in browsers) report `"undefined"`. There is no reliable `typeof` test for "array" (use `Array.isArray`, which sees through Proxies) or for "null" (use `=== null`).
 
-> **A common miscount.** Beginner texts sometimes say "nine types" by listing functions separately. The specification has **eight** language types; a function is an Object with a `[[Call]]` internal method, and `typeof` is what reports `"function"`. Counting `typeof` results gives eight labels (`"undefined"`, `"object"`, `"function"`, `"boolean"`, `"number"`, `"bigint"`, `"string"`, `"symbol"`), not nine types.
+> **A common miscount.** Introductory texts sometimes say "nine types" by listing functions separately. The specification has **eight** language types; a function is an Object with a `[[Call]]` internal method, and `typeof` is what reports `"function"`. Counting `typeof` results gives eight labels (`"undefined"`, `"object"`, `"function"`, `"boolean"`, `"number"`, `"bigint"`, `"string"`, `"symbol"`), not nine types.
 
 ### Primitives behave like values, wrappers behave like objects
 
@@ -160,22 +160,27 @@ Consequences:
 
 `Math.sumPrecise` accepts an iterable of Numbers, throws `TypeError` on non-Numbers (no coercion), returns `-0` for an empty iterable, and propagates NaN and infinities.
 
-Neumaier's compensated summation, the portable fallback, in CLRS-style pseudocode:
+Neumaier's compensated summation, the portable fallback implemented in [`examples/lib/02-neumaier-sum.js`](../examples/lib/02-neumaier-sum.js), in CLRS-style pseudocode:
 
-```
-NEUMAIER-SUM(A[1..n])
-1  s ← 0;  c ← 0                     ▷ s: running sum, c: running compensation
+<!-- algorithm: NEUMAIER_SUM lib=../examples/lib/02-neumaier-sum.js#neumaierSum -->
+
+```text
+NEUMAIER_SUM(A[1..n])
+1  s ← 0;  c ← 0                     // s: running sum, c: running compensation
 2  for i ← 1 to n
-3      t ← s + A[i]                   ▷ rounded
-4      if |s| ≥ |A[i]|
-5          c ← c + ((s − t) + A[i])   ▷ low-order bits of A[i] lost in t
-6      else
-7          c ← c + ((A[i] − t) + s)   ▷ low-order bits of s lost in t
-8      s ← t
-9  return s + c
+3      // invariant: s + c ≈ sum(A[1..i-1]) with error O(eps) * sum(|A[1..i-1]|), independent of i
+4      t ← s + A[i]                  // rounded binary64 addition
+5      if |s| ≥ |A[i]|
+6          c ← c + ((s − t) + A[i])  // recover low-order bits of A[i] lost in t
+7      else
+8          c ← c + ((A[i] − t) + s)  // recover low-order bits of s lost in t
+9      s ← t
+10 return s + c
 ```
 
-**Loop invariant.** At the start of iteration _i_, s + c approximates the exact sum Σ₁^{i−1} A[k] with error bounded by O(ε)·Σ|A[k]| independent of _i_ (to first order), where ε = 2⁻⁵³; whereas naive summation has an error bound of O(nε)·Σ|A[k]|. **Termination:** the loop runs exactly _n_ times. The fallback is still not _exactly_ rounded like `Math.sumPrecise`; the example test shows a case where naive summation returns 0, Neumaier returns the right answer, and `Math.sumPrecise` (under the flag) agrees.
+**Loop invariant.** At the start of iteration _i_, s + c approximates the exact sum Σ₁^{i−1} A[k] with error bounded by O(ε)·Σ|A[k]| independent of _i_ (to first order), where ε = 2⁻⁵³; whereas naive summation has an error bound of O(nε)·Σ|A[k]|. **Termination:** the loop runs exactly _n_ times. **Complexity:** O(_n_) time, O(1) extra space.
+
+**Optimizations:** Replacing Kahan's branchless compensation with Neumaier's `|s| >= |A[i]|` branch handles summands larger than the running sum without losing precision (same O(_n_) time and O(1) space, one extra comparison and branch per element); switching to `Math.sumPrecise` where unflagged removes the remaining rounding error at the cost of a feature check and runtime flag sensitivity. The fallback is still not _exactly_ rounded like `Math.sumPrecise`; the example test shows a case where naive summation returns 0, Neumaier returns the right answer, and `Math.sumPrecise` (under the flag) agrees.
 
 ---
 
@@ -453,6 +458,33 @@ true + true; // 2
 | Template string with a Symbol crashes logging | ToString(Symbol) throws | `String(sym)` or `sym.description` |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Catastrophic cancellation in analytics and balance rollups**
+
+- **Naive assumption / failure mode:** Summing a batch of positive and negative floats with `xs.reduce((a, b) => a + b, 0)` assumes IEEE 754 addition is associative and preserves small terms alongside large offsets.
+- **Mechanism and observable signal:** In binary64 (§6.1.6.1), adding a tiny term to a huge running sum drops its low bits; for `[1e20, 0.1, -1e20]`, naive `reduce` returns `0` instead of `0.1`, causing reconciliation diffs and silent ledger drift.
+- **Production practice and trade-off:** Store currency in integer minor units (or `BigInt` above 2⁵³ − 1) and use `Math.sumPrecise` (when shipped unflagged) or Neumaier compensated summation (`examples/lib/02-neumaier-sum.js`) for scientific float batches; compensation adds one branch and O(1) state while remaining approximate relative to exact rounding.
+
+**Case 2: `encodeURIComponent` crashes on UTF-16-truncated user text**
+
+- **Naive assumption / failure mode:** Truncating display strings or query parameters with `str.slice(0, maxLen)` assumes index positions correspond to user-perceived characters.
+- **Mechanism and observable signal:** Because ECMAScript strings are sequences of UTF-16 code units (§6.1.4), slicing between a high and low surrogate yields a lone surrogate (`isWellFormed() === false`), throwing `URIError` in `encodeURIComponent` or emitting U+FFFD replacement characters in UTF-8 encoders.
+- **Production practice and trade-off:** Truncate by code points (`[...str].slice(0, n).join('')`) or grapheme clusters via `Intl.Segmenter`, and call `toWellFormed()` before URI/UTF-8 encoding untrusted input; segmenting costs more CPU per truncation than O(1) code-unit slicing but prevents request crashes and corrupted identifiers.
+
+## Expert and Niche Boundary Cases
+
+- **`@@toPrimitive` returning an object aborts coercion — Trigger:** A custom object defines `[Symbol.toPrimitive]() { return {}; }` and participates in `+`, arithmetic, or template coercion. **Observable signal:** `ToPrimitive` (§7.1.1) throws `TypeError` immediately because non-primitive returns cannot fall back to `valueOf`/`toString`. **Blast radius:** Any operator invoking the object crashes synchronously instead of yielding a default string or number. **Decision/containment rule:** Ensure every `[Symbol.toPrimitive]` branch returns a primitive (never an object) and unit-test all three hints (`"number"`, `"string"`, `"default"`). Proof: [`../examples/02-types-values-coercion.test.js`](../examples/02-types-values-coercion.test.js) › `"NEGATIVE: @@toPrimitive returning an object throws TypeError"` — asserts `bad + 1` throws `TypeError`.
+- **Signed zero erasure across string/JSON boundaries — Trigger:** `-0` is produced by arithmetic or `Math.round(-0.4)` and serialized via `String(-0)` or `JSON.stringify(-0)`. **Observable signal:** `Object.is(0, -0)` is `false` and `1 / -0 === -Infinity`, yet `String(-0)` and `JSON.stringify(-0)` both emit `"0"`, dropping the sign bit silently. **Blast radius:** Direction flags, delta encoders, or cache keys using `Object.is` disagree before and after serialization. **Decision/containment rule:** Normalize `-0` to `+0` (`x === 0 ? 0 : x`) at API and serialization boundaries unless signed zero is explicitly modeled. Proof: [`../examples/02-types-values-coercion.test.js`](../examples/02-types-values-coercion.test.js) › `"NaN and signed zero"` — asserts `Object.is(0, -0) === false`, `1 / -0 === -Infinity`, `Object.is(Math.round(-0.4), -0)`, and `"0"` serialization.
+- **`x | 0` wraps integers beyond signed 32-bit range — Trigger:** Using bitwise OR (`x | 0`) as a fast `Math.floor` on values `>= 2 ** 31` or negative fractions. **Observable signal:** `(2 ** 32 + 5) | 0` yields `5`, `2 ** 31 | 0` yields `-2147483648`, and `-1.5 | 0` yields `-1` instead of `-2`. **Blast radius:** Silent sign flips and wraparound in timestamps, offsets, and financial minor units exceeding 2³¹ − 1. **Decision/containment rule:** Use `Math.trunc` or `Math.floor` for numeric truncation and reserve bitwise operators strictly for explicit 32-bit integer arithmetic (`ToInt32`). Proof: [`../examples/02-types-values-coercion.test.js`](../examples/02-types-values-coercion.test.js) › `"NEGATIVE: x | 0 is ToInt32, not floor"` — asserts `(2 ** 32 + 5) | 0 === 5`, `(2 ** 31) | 0 === -2147483648`, and `-1.5 | 0 === -1`.
+
+## Continuity
+
+- **Previous module:** [Module 01: The specification as a tool](01-reading-the-spec.md) establishes the ECMA-262 notation (`?`, `!`, Completion and Reference Records) used in every abstract operation here.
+- **Next module:** [Module 03: Execution contexts, scope, closures and `this`](03-execution-contexts-scope-closures.md) formalizes the Environment Records behind Model 1's binding wires.
+- **Study path:** Stop 2 in the core sequence and foundation anchor for the predict-then-run exercises in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route); see also [JUST-JAVASCRIPT-BRIDGE.md](../JUST-JAVASCRIPT-BRIDGE.md) for the episode mapping.
+- **Cross-track ownership:** [languages/typescript · Module 02: Essential types and functions](../../../languages/typescript/modules/02-essential-types-and-functions.md) owns static typing of primitives, literals, and `bigint`/`symbol`; this track owns runtime representation, IEEE 754, and ECMA-262 coercion algorithms.
 
 ## Interview Drill
 

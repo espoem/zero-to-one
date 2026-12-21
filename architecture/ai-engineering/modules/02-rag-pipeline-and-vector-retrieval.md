@@ -134,11 +134,60 @@ $$\text{RRF}(d) = \sum_{r \in R} \frac{1}{k + \text{rank}_r(d)}, \qquad k = 60$$
 
 With $k = 60$, top-ranked outliers cannot monopolize fusion while documents appearing consistently high in **both** BM25 and dense lists rise cleanly to the top. See [`examples/01-rag-hybrid-and-eval.test.ts`](../examples/01-rag-hybrid-and-eval.test.ts) for a deterministic TypeScript proof of BM25 + Cosine + RRF and the post-filter selectivity collapse.
 
+<!-- algorithm: RECIPROCAL_RANK_FUSION lib=../examples/lib/01-rag-retrieval.ts#reciprocalRankFusion -->
+
+```text
+RECIPROCAL_RANK_FUSION(ranked_lists, k)
+1  fused ← empty map from doc_id to score
+2  for each list in ranked_lists
+3      // invariant: after processing r lists, fused[d] = Σ_{j=1..r} 1/(k + rank_j(d)) for every d seen so far
+4      for idx ← 0 to |list| - 1
+5          d ← list[idx].id
+6          fused[d] ← fused.get(d, 0) + 1 / (k + idx + 1)
+7  return SORT_DESC(fused entries by score, tie-break asc by id)
+```
+
+The loop invariant holds by induction on the number of processed ranked lists: initially `fused` is empty, and each inner step adds `1 / (k + rank)` for the 1-based ordinal position `idx + 1` in the current list, yielding the exact sum over all lists after termination. Time complexity is $O(M \log M)$ where $M$ is the total number of entries across all lists (with $O(U)$ unique documents in the map and $O(U \log U)$ sorting); space complexity is $O(U)$.
+
+**Optimizations:** Pre-filtering each retriever list to a bounded top-$K$ candidate cap before fusion bounds $M = |R| \cdot K$ and reduces sort latency and map memory, at the trade-off of dropping tail documents ranked just outside $K$ in both lists; storing a fixed `k = 60` removes per-query score-calibration overhead while slightly flattening sharp score differences among top-3 exact matches. Implemented in [`examples/lib/01-rag-retrieval.ts`](../examples/lib/01-rag-retrieval.ts) (`reciprocalRankFusion`).
+
 ---
 
-## 7. Case Study: Fixing Multi-Tenant Recall Collapse in Enterprise Policy Search
+## 7. Illustrative Composite Case Study: Fixing Multi-Tenant Recall Collapse in Enterprise Policy Search
+
+_All figures and incident details in this scenario are synthetic teaching values, not benchmark results from a published deployment._
 
 An internal HR/legal assistant indexed `2.4M` policy chunks across `180` subsidiaries using `1536`-d embeddings and a naive post-filtered `top_k = 50` vector query (`WHERE subsidiary_id = $1 AND status = 'active'`). Queries for small subsidiaries (`0.4%` of corpus) returned `0` or `1` relevant chunks `62%` of the time, triggering `"I don't know"` refusals even though the documents existed. Switching to (1) **HNSW filter pushdown with exact-scan fallback below `1%` selectivity**, (2) **Contextual Retrieval** prepending `[Subsidiary | Policy Title | Effective Date]`, and (3) **BM25 + Dense RRF (`k = 60`)** raised `Context Recall@10` from `0.41` to `0.94` while shrinking index RAM by `50%` via `768`-d MRL truncation.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Uncompacted HNSW tombstones eroding recall and latency after bulk deletions**
+
+- **Naive assumption / failure mode:** Teams satisfy tenant offboarding and GDPR deletion requests by issuing row deletes against a vector index, assuming graph size and search latency immediately shrink.
+- **Mechanism and observable signal:** HNSW indexes mark deleted nodes as tombstones without rewiring neighbor edges, so query traversals waste hop budget stepping over dead vertices; p95 query latency creeps upward and filtered recall drops as tombstone share climbs between compactions.
+- **Production practice and trade-off:** Track tombstone ratios per segment, trigger scheduled graph compaction or blue–green rebuilds once dead nodes cross an agreed threshold, and filter deleted IDs atomically against the metadata store; trade periodic rebuild compute/memory spikes for stable recall and bounded tail latency.
+
+**Case 2: Asymmetric MRL normalization corrupting dot-product rankings**
+
+- **Naive assumption / failure mode:** A pipeline stores full `3072`-d unit-normalized document vectors, later truncates query vectors to `768` dimensions to save bandwidth, and queries with inner-product similarity without L2-renormalizing the truncated slice.
+- **Mechanism and observable signal:** Truncated prefixes lose unit norm ($\|\mathbf{v}_{1:m}\|_2 < 1$), biasing dot-product scores toward whichever vectors retain higher residual norm in early coordinates; cosine equivalence breaks and `Context Precision@K` drops sharply with zero runtime errors.
+- **Production practice and trade-off:** Treat `(embedding_model, dimension, normalization_mode)` as one immutable index contract, enforce L2 renormalization on truncated slices in both ingest and query paths when the provider does not auto-normalize, and migrate via shadow `index_v2` swaps; trade extra CPU normalization and shadow storage for exact cosine-order parity.
+
+## Expert and Niche Boundary Cases
+
+- **RRF smoothing-constant ceiling and raw-score invariance — Trigger:** Combining ranked lists whose raw lexical and dense scores differ by orders of magnitude or invert relative scale. **Observable signal:** Each list contributes strictly at most `1 / (k + 1)` per document and higher ordinal ranks strictly dominate lower ranks regardless of raw score magnitude. **Blast radius:** Misconfigured `k` values (too small) over-weight rank-1 outliers and starve consensus hits appearing at ranks 2–4 across both retrievers. **Decision/containment rule:** Keep `k = 60` as the uncalibrated default and validate any alternate `k` on golden `Context Recall@K` and `Context Precision@K` rather than raw score curves. Proof: [`../examples/01-rag-hybrid-and-eval.test.ts`](../examples/01-rag-hybrid-and-eval.test.ts) › `"proves RRF scores are strictly bounded and monotone with rank"` — asserts across randomized prefixes, gaps, and `k` that a better-ranked item always scores strictly higher than a worse-ranked item and stays at or below `1 / (k + 1) + 1e-12`.
+- **HNSW graph disconnection under ultra-low filter selectivity — Trigger:** Evaluating metadata bitset pushdown inside an HNSW graph when the caller's tenant/ACL filter matches well under `~0.5%–1%` of indexed vectors. **Observable signal:** Graph traversal exhausts `ef_search` hops before collecting $K$ matching neighbors, returning short result pages despite existing matching chunks. **Blast radius:** Rare tenants silently lose recall and receive spurious `"I don't know"` responses even with pushdown enabled. **Decision/containment rule:** Configure automatic exact-scan fallback (or dedicated tenant partitions for large/isolated tenants) when estimated selectivity falls below the engine's connectivity knee; see [§5](#5-metadata-filtering-pre-filter-vs-post-filter-selectivity-trap). Proof: non-executable — HNSW graph fragmentation requires a vector-index engine benchmark beyond the exact brute-force array fixture in `../examples/`.
+- **Tokenizer analyzer mismatch splitting identifiers across ingest and query — Trigger:** Indexing `SKU-9482-X` or `ERR_OOM_KILLED` with one lexical tokenizer (splitting on hyphens/underscores) while preprocessing queries with a different normalizer. **Observable signal:** Dense recall stays normal while BM25 emits zero hits for exact code/SKU tokens that exist verbatim in stored documents. **Blast radius:** Hybrid search degenerates silently into dense-only retrieval for exact-match queries. **Decision/containment rule:** Share one canonical analyzer definition between index and query time and include exact-identifier regression queries in CI evals; see [§6](#6-hybrid-search-bm25--dense--reciprocal-rank-fusion-rrf). Proof: non-executable — multi-engine analyzer configuration lives in the search-store runtime outside `../examples/`.
+
+## Continuity
+
+- **Previous module:** [Module 01: LLM Fundamentals, Prompt & Context Engineering](01-llm-fundamentals-prompt-and-context-engineering.md)
+- **Next module:** [Module 03: Advanced RAG Patterns](03-advanced-rag-patterns.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-seven-stages-nine-modules) — Stage 2 (Grounding & retrieval).
+- **Cross-track ownership:** [data-systems · Module 03 §4: Vector Search and Approximate Nearest Neighbors (ANN)](../../data-systems/modules/03-indexing-theory-and-vector-search.md#4-vector-search-and-approximate-nearest-neighbors-ann) owns HNSW/IVF/quantization storage internals; this track adds MRL truncation contracts, memory sizing, and multi-tenant RAG filtering choices.
+- **Cross-track ownership:** [data-systems · Module 03 §2: Inverted Indexes and Text Retrieval: TF-IDF and BM25](../../data-systems/modules/03-indexing-theory-and-vector-search.md#2-inverted-indexes-and-text-retrieval-tf-idf-and-bm25) owns inverted-index codecs and BM25 mechanics; this track adds hybrid BM25 + dense RRF composition and Contextual Retrieval preprocessing.
 
 ---
 

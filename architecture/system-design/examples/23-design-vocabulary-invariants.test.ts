@@ -158,7 +158,7 @@ function describeVocabularyModule({ title, moduleFile, headings, floor }: Vocabu
     });
 
     it('ends the module with a bounded Interview Drill with answers', () => {
-      assert.match(moduleText, /## \d+\. Interview Drill/);
+      assert.match(moduleText, /## (?:\d+\. )?Interview Drill/);
       const questions = moduleText.match(/^\*\*Q\d+\./gm) ?? [];
       const answers = moduleText.match(/<details><summary>/g) ?? [];
       assert.ok(

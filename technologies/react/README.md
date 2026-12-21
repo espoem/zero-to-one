@@ -27,7 +27,7 @@ A single progressive track through React's runtime: the element model, the Fiber
 | 11 | [Animation & DOM Platform Integration](modules/11-animation-and-dom-platform.md) | `<ViewTransition>`, `addTransitionType`, Fragment refs, portals, metadata/resources, Trusted Types | [`11-dom-platform`](examples/11-dom-platform/dom-platform.test.tsx) |
 | 12 | [Performance, Testing, Upgrades & Production Operations](modules/12-performance-testing-and-production.md) | Profiler and Performance Tracks, render cost, virtualisation, `lazy`, RTL/`act`, 18→19 upgrade, patch hygiene, version history | [`12-perf-testing`](examples/12-perf-testing/perf-testing.test.tsx) |
 
-Reference material: [GLOSSARY.md](GLOSSARY.md) (EN ↔ CZ) · [CHEATSHEET.md](CHEATSHEET.md) · [exams/](exams/README.md).
+Reference material: [STUDY-PATH.md](STUDY-PATH.md) (ordered route, mastery ladder, job routes and ownership boundaries) · [GLOSSARY.md](GLOSSARY.md) (EN ↔ CZ) · [CHEATSHEET.md](CHEATSHEET.md) · [exams/](exams/README.md).
 
 ### Out of Scope
 
@@ -63,9 +63,9 @@ How the harness works:
 
 | Credential | Vendor / code | Status (verified 2026-10-29) | Format | Product version |
 | --- | --- | --- | --- | --- |
-| [React Certification](https://certificates.dev/react) — Junior, Mid-Level, Senior | certificates.dev (third party, not endorsed by Meta) | Junior and Mid-Level available; Senior announced, release not confirmed | Proctored. Junior: 50 MCQ / 40 min. Mid/Senior: 40 MCQ + 105 min coding (135 min); passing score not published | Not stated (exam delta noted in exams/README) |
+| [React Certification](https://certificates.dev/react) — Entry, Mid-Level, Advanced | certificates.dev (third party, not endorsed by Meta) | Entry-level and Mid-Level available; Advanced announced, release not confirmed | Proctored. Entry: 50 MCQ / 40 min. Mid/Advanced: 40 MCQ + 105 min coding (135 min); passing score not published | Not stated (exam delta noted in exams/README) |
 | [Meta Front-End Developer Professional Certificate](https://www.coursera.org/professional-certificates/meta-front-end-developer) | Meta via Coursera | Offered | **Completion-based** 9-course programme (incl. React Basics, Advanced React), no proctored exam mentioned | Not stated |
-| **Senior React interview loop** (this track's fallback) | — | — | Technical screen, live coding, frontend system design | React 19.3 |
+| **Experienced React interview loop** (this track's fallback) | — | — | Technical screen, live coding, frontend system design | React 19.3 |
 
 Preparation: [exams/interview.md](exams/interview.md) — 65 original questions across 9 domains (single, multi-select, scenario, ordering, hands-on tasks verified by the example tests) and a full mock interview with a scoring key.
 

@@ -4,7 +4,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { connect, needDedicated, needVersion, k, shutdown, rawConn } from './harness.ts';
-import { encodeCommand } from '../src/resp.ts';
+import { encodeCommand } from '../lib/resp.ts';
 
 after(shutdown);
 

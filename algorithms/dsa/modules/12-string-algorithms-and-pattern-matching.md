@@ -75,6 +75,34 @@ During matching, if mismatch occurs after matching $j$ characters, the text poin
 - Since $j$ cannot decrement more times than it increments and $j \ge 0$, the total number of decrements is bounded by $n$.
 - Total time is strictly $O(n + m)$ with $O(m)$ auxiliary space.
 
+<!-- algorithm: KMP_SEARCH lib=../examples/lib/12-string-pattern-matching.ts#kmpSearch -->
+
+```text
+KMP_SEARCH(T, P)
+1  n = length(T); m = length(P)
+2  if m == 0  return []
+3  lps = COMPUTE_LPS(P)
+4  i = 0; j = 0; matches = []
+5  while i < n
+6      // invariant: P[0 : j-1] == T[i-j : i-1] and no alignment ending before i matches P
+7      if T[i] == P[j]
+8          i = i + 1; j = j + 1
+9          if j == m
+10             APPEND(matches, i - m)
+11             j = lps[j - 1]
+12     else if j > 0
+13         j = lps[j - 1]
+14     else
+15         i = i + 1
+16 return matches
+```
+
+**Complexity:** $\Theta(n + m)$ worst-case time and $\Theta(m)$ auxiliary space.
+
+**Optimizations:** Resetting `j = lps[j - 1]` on full match finds overlapping occurrences without decrementing `i`; storing the strict mismatch-avoiding fallback (`next[j]`) skips chained redundant comparisons on repeating prefixes like `"AAAA"`, trading one extra preprocessing branch for fewer text comparisons.
+
+**Implementation:** [`12-string-pattern-matching.ts`](../examples/lib/12-string-pattern-matching.ts) (`kmpSearch`).
+
 ![KMP Failure Table and Zero-Backtrack Scan](../assets/12-kmp-failure-table-animated.svg)
 
 _Animated trace of KMP scanning $T = \text{"ABABCABABD"}$ with pattern $P = \text{"ABABD"}$: text pointer $i$ never backtracks while mismatches retreat pattern pointer $j = \pi[j - 1]$ using the precomputed LPS table._
@@ -105,6 +133,29 @@ The algorithm maintains a **$Z$-box** $[L, R]$, which is the interval with maxim
    - If $Z[k] \ge R - i + 1$, characters beyond $R$ might still match. Extend naively starting from $R + 1$, then update $[L, R]$.
 
 Both $L$ and $R$ move strictly to the right, guaranteeing $O(N)$ running time.
+
+<!-- algorithm: Z_SEARCH lib=../examples/lib/12-string-pattern-matching.ts#zSearch -->
+
+```text
+Z_SEARCH(T, P)
+1  if length(P) == 0  return []
+2  S = P + sentinel + T
+3  Z = [0]*length(S); L = 0; R = 0
+4  for i = 1 to length(S) - 1
+5      // invariant: [L, R] is the rightmost known Z-box with S[L : R] == S[0 : R-L]
+6      if i <= R  Z[i] = min(R - i + 1, Z[i - L])
+7      while i + Z[i] < length(S) and Z[i] < length(P) and S[Z[i]] == S[i + Z[i]]
+8          Z[i] = Z[i] + 1
+9      if i + Z[i] - 1 > R
+10         L = i; R = i + Z[i] - 1
+11 return [i - length(P) - 1 for i in [length(P)+1, length(S)) where Z[i] == length(P)]
+```
+
+**Complexity:** $\Theta(n + m)$ worst-case time and $\Theta(n + m)$ auxiliary space (for `S` and `Z`).
+
+**Optimizations:** Reusing `min(R - i + 1, Z[i - L])` caps character comparisons inside known Z-boxes to $O(1)$, and terminating extension early once `Z[i] == length(P)` prevents scanning past the pattern length; unlike KMP, Z-search requires a sentinel character guaranteed absent from both `P` and `T` (and allocates $O(n + m)$ space unless streaming).
+
+**Implementation:** [`12-string-pattern-matching.ts`](../examples/lib/12-string-pattern-matching.ts) (`zSearch`).
 
 ![Z-Algorithm Active Z-Box Window](../assets/12-z-algorithm-zbox-animated.svg)
 
@@ -193,11 +244,63 @@ To eliminate the distinction between odd-length (`"aba"`) and even-length (`"abb
 
 The inner `while` loop only increments characters that extend beyond the current right boundary $R$. Whenever a character is successfully matched, $R$ increases by at least 1. Since $R \le 2n + 2$, the total number of character comparisons is at most $2n + 2 = O(n)$.
 
+<!-- algorithm: MANACHER_PALINDROME lib=../examples/lib/12-string-pattern-matching.ts#longestPalindromeManacher -->
+
+```text
+MANACHER_PALINDROME(s)
+1  t = "^#" + join(s, "#") + "#$"
+2  p = [0]*length(t); C = 0; R = 0
+3  for i = 1 to length(t) - 2
+4      // invariant: [2C - R, R] is the rightmost palindrome centered at C seen so far
+5      mirror = 2 * C - i
+6      if i < R  p[i] = min(R - i, p[mirror])
+7      while t[i + 1 + p[i]] == t[i - 1 - p[i]]
+8          p[i] = p[i] + 1
+9      if i + p[i] > R
+10         C = i; R = i + p[i]
+11 center = argmax(p); radius = p[center]
+12 start = floor((center - radius) / 2)
+13 return s[start : start + radius - 1]
+```
+
+**Complexity:** $\Theta(n)$ worst-case time and $\Theta(n)$ auxiliary space.
+
+**Optimizations:** Distinct sentinels `^` and `$` eliminate inner-loop bounds checks while `#` padding merges odd and even centers into one loop; operating on an implicit index map avoids allocating `t` if memory is tight at the cost of extra parity branches.
+
+**Implementation:** [`12-string-pattern-matching.ts`](../examples/lib/12-string-pattern-matching.ts) (`longestPalindromeManacher`).
+
 ![Suffix Array Kasai LCP and Manacher Palindrome Mirror](../assets/12-suffix-array-kasai-manacher-animated.svg)
 
 _Side-by-side linear string indexing animations: Suffix Array $SA = [6, 5, 3, 1, 0, 4, 2]$ on $\text{"banana\$"}$ with Kasai's $O(n)$ LCP decrement $h = \max(0, h - 1)$ (left), paired with Manacher's `#`-padded palindrome mirror $[C, R]$ expanding radius $P[i]$ (right)._
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Z-Algorithm sentinel collision corrupting matches across arbitrary user input**
+
+- **Naive assumption / failure mode:** Concatenating `P + '$' + T` with a printable ASCII separator like `'$'` or `'#'` when searching free-form text, logs, or source code.
+- **Mechanism and observable signal:** If `'$'` appears inside `T` or `P`, a match can bridge across the separator boundary (or fail to halt at `length(P)`), causing false Z-values or missed matches in `zSearch`.
+- **Production practice and trade-off:** Use an out-of-band sentinel (such as code unit `\0` only if validated absent, or integer-array representation with `-1` as sentinel) or prefer KMP/Aho-Corasick when inputs span the full Unicode alphabet, trading Z-algorithm's compact code for sentinel-free safety.
+
+**Case 2: UTF-16 surrogate-pair splitting corrupting string indexing and palindromes**
+
+- **Naive assumption / failure mode:** Running character-by-character KMP, Manacher, or reversal algorithms directly on JavaScript `s[i]` indices when inputs contain emojis or non-BMP scripts (`> U+FFFF`).
+- **Mechanism and observable signal:** Non-BMP code points occupy two UTF-16 code units (high + low surrogate); Manacher splits surrogate pairs and returns unpaired lone surrogates (`\uD83D`), breaking JSON/UTF-8 encoders or reporting wrong substring lengths (`"😀".length === 2`).
+- **Production practice and trade-off:** Convert inputs via `Array.from(s)` when code-point semantics matter (or `Intl.Segmenter` for grapheme clusters), trading $O(n)$ array allocation for correct Unicode boundaries; stay on UTF-16 units only for byte/code-unit protocols.
+
+## Expert and Niche Boundary Cases
+
+- **Overlapping pattern matches in repetitive text — Trigger:** Searching `"AAAA"` inside `"AAAAABAAABA"` with KMP and resetting `j = 0` instead of `j = lps[j - 1]` after finding index `0`. **Observable signal:** Resetting `j = 0` skips the overlapping occurrence at index `1`, returning `[0]` instead of `[0, 1]`. **Blast radius:** Missed overlapping signatures in log scanners, bioinformatics motifs, and lexical tokenizers. **Decision/containment rule:** Always fall back to `j = lps[j - 1]` on full match so the longest proper border stays aligned. Proof: [`../examples/12-string-pattern-matching.test.ts`](../examples/12-string-pattern-matching.test.ts) › `"Module 12: String Algorithms and Pattern Matching"` — asserts `kmpSearch('AAAAABAAABA', 'AAAA')` returns `[0, 1]` and matches `String.prototype.indexOf` across 100 random strings.
+- **Kasai LCP adjacent-suffix indexing and boundary slot — Trigger:** Indexing `lcp[i]` between sorted suffix `sa[i]` and `sa[i - 1]` on `"banana"` (`sa = [5, 3, 1, 0, 4, 2]`) and forgetting to clamp `h = Math.max(0, h - 1)` when advancing in text order. **Observable signal:** Negative `h` causes out-of-bounds prefix checks or incorrect values instead of `[0, 1, 3, 0, 0, 2]` (`'a'/'ana' -> 1`, `'ana'/'anana' -> 3`, `'na'/'nana' -> 2`). **Blast radius:** Wrong distinct-substring counts or repeated-substring queries over large corpora. **Decision/containment rule:** Process suffixes in original text order, decrement `h` only if `h > 0`, and treat `lcp[0]` as undefined/sentinel `0`. Proof: [`../examples/12-string-pattern-matching.test.ts`](../examples/12-string-pattern-matching.test.ts) › `"Module 12: String Algorithms and Pattern Matching"` — asserts `lcp[1] === 1`, `lcp[2] === 3`, `lcp[3] === 0`, `lcp[4] === 0`, and `lcp[5] === 2` on `'banana'`.
+- **Aho-Corasick quadratic output reporting on nested dictionary words — Trigger:** Walking `fail` pointers to emit every matching pattern at every text position when a dictionary contains nested suffixes like `{"a", "aa", "aaa", ..., "a^k"}`. **Observable signal:** Per-character emission walks $O(k)$ failure links even on positions with few hits unless compressed via dictionary/output links (`dict[u]`), degrading scan latency toward $O(n \cdot k)$. **Blast radius:** Event-loop stalls during WAF, DLP, or keyword-filter scanning with attacker-influenced pattern sets. **Decision/containment rule:** Precompute shortcut dictionary links pointing strictly to the nearest suffix node with `isEnd === true` so each step only visits actual matches ($O(n + \sum |P_i| + \text{matches})$). Proof: non-executable — Aho-Corasick is taught in §4 without a runtime implementation in the test suite; see [§4](#4-multi-pattern-matching-the-aho-corasick-automaton).
+
+## Continuity
+
+- **Previous module:** [Module 11: Greedy Algorithms and Exchange Arguments](11-greedy-algorithms-and-exchange-arguments.md) completes the classical design paradigms before specialized string indexing.
+- **Next module:** [Module 13: Probabilistic Data Structures, Caches, and Randomized Algorithms](13-probabilistic-data-structures-and-randomized-algorithms.md) trades exact determinism for sub-linear streaming memory, $O(1)$ eviction caches, consistent hashing, and max-flow.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places Module 12 at stop 12 of the ordered curriculum route (linear string matching, automata, suffix arrays, and palindromes).
+- **Cross-track ownership:** [javascript · Module 13 §2: Regular-expression denial of service (ReDoS)](../../../languages/javascript/modules/13-correctness-security-pitfalls.md#2-regular-expression-denial-of-service-redos) owns backtracking-regex catastrophic complexity in JS; this track owns linear-time deterministic string matching and indexing algorithms.
 
 ## Interview Drill
 

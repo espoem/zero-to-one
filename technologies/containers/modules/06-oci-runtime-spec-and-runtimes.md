@@ -340,8 +340,13 @@ flowchart TD
 
 The following CLRS-style algorithm models the deterministic state transition and lifecycle hook execution protocol enforced by low-level OCI runtimes.
 
+**Implementation:** [`examples/ts/lib/containers-model.ts`](../examples/ts/lib/containers-model.ts) exports `OciRuntimeContainer`.
+
+<!-- algorithm: OCI-LIFECYCLE-TRANSITION lib=../examples/ts/lib/containers-model.ts#OciRuntimeContainer -->
+
 ```text
 OCI-LIFECYCLE-TRANSITION(containerBundle, initialOp)
+// invariant: state advances monotonically creating -> created -> running -> stopped, and a failed create hook aborts before created.
 1  state = "creating"
 2  spec = LoadBundleConfig(containerBundle)
 3  ValidateConfigSchema(spec)
@@ -391,6 +396,10 @@ OCI-LIFECYCLE-TRANSITION(containerBundle, initialOp)
 47
 48 return status.exitCode
 ```
+
+**Optimizations:** Hooks are grouped by namespace context and executed in a deterministic order, with `createRuntime` and `createContainer` failures cleaning up before any user process executes. `poststart` hooks are dispatched asynchronously so startup latency does not include them, while `poststop` runs after exit to release resources. The trade-off is that asynchronous poststart failures are reported only through logs and cannot roll back a running container.
+
+**Complexity:** $O(h)$ hook spawning plus process lifetime, $O(1)$ runtime state apart from hook output and logs.
 
 ### Invariants and Mathematical Properties
 
@@ -471,6 +480,40 @@ OCI-LIFECYCLE-TRANSITION(containerBundle, initialOp)
 - **Remediation**: Inspect the container engine and kubelet systemd journal logs (`journalctl -u containerd -e` or `crictl inspect`) to review low-level runtime error messages.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Create hook failure aborts before created**
+
+- **Naive assumption / failure mode:** A failed `createContainer` hook still leaves the container in the created state so an operator can start it manually after fixing the environment.
+- **Mechanism and observable signal:** The runtime treats a nonzero hook exit as a creation failure, runs cleanup, and never transitions to created or running; the engine reports the hook exit code and no running process appears, observable as an error from create with no subsequent startable container.
+- **Production practice and trade-off:** Make hook actions idempotent and clean up external resources on abort, accepting that partial setup may need its own rollback when the runtime aborts.
+
+**Case 2: Masked paths hide kernel memory from the container**
+
+- **Naive assumption / failure mode:** A read-only rootfs is enough to stop a container from reading host kernel memory and firmware interfaces.
+- **Mechanism and observable signal:** The runtime mounts empty or null filesystems over `maskedPaths` such as `/proc/kcore` and `/sys/firmware` and remounts `readonlyPaths` like `/proc/sysrq-trigger`; reads fail with permission or not-found errors instead of exposing host memory or sysctl writes.
+- **Production practice and trade-off:** Keep the runtime masked and read-only path lists in the shipped `config.json` and audit them per platform, accepting that some diagnostics and legacy tools cannot run inside the container.
+
+**Case 3: Runtime density changes under churn**
+
+- **Naive assumption / failure mode:** All OCI runtimes have the same per-container cost, so runtime choice only matters for startup benchmarks.
+- **Mechanism and observable signal:** The Go runtime binary and Cgo namespace bootstrap of `runc` carry larger executable and fork-exec memory overhead than the C implementation in `crun`; across many short-lived containers this amplifies RSS and scheduler pressure, observable as host memory usage and fork latency scaling with container churn.
+- **Production practice and trade-off:** Benchmark and select the C runtime for high-density or edge nodes while validating OCI feature parity, trading a second runtime implementation for lower per-container overhead.
+
+## Expert and Niche Boundary Cases
+
+- **Invalid lifecycle transitions are rejected — Trigger:** `start` is called on an already running container or `delete` is called without force on a running container. **Observable signal:** both calls throw errors that name the illegal state or running-container guard, while forced delete transitions the state to stopped. **Blast radius:** accepting illegal transitions would orphan processes or let a start command race a live workload. **Decision/containment rule:** enforce transition guards inside the runtime state object and surface the errors to the engine client. Proof: [`../examples/ts/06-oci-runtime-spec-and-runtimes.test.ts`](../examples/ts/06-oci-runtime-spec-and-runtimes.test.ts) › `"invalid lifecycle transitions are rejected by OCI runtime"` — the test asserts double start and unforced delete throw while forced delete reaches stopped.
+- **Lifecycle order never reverses — Trigger:** a container is created, started, killed, and then inspected at each step. **Observable signal:** observed states follow exactly creating, created, running, stopped with no skipped or reversed transition. **Blast radius:** a reversed transition breaks hook ordering, cgroup cleanup, and exit-status attribution. **Decision/containment rule:** model lifecycle state as a monotonic state machine and keep hook execution attached to transitions rather than caller timing. Proof: [`../examples/ts/06-oci-runtime-spec-and-runtimes.test.ts`](../examples/ts/06-oci-runtime-spec-and-runtimes.test.ts) › `"property-based test: valid state progression never reverses order"` — the property test asserts the observed state list equals the exact ordered sequence.
+- **crun memory and size advantage boundary — Trigger:** comparing runtime binaries and fork-exec overhead across runc and crun. **Observable signal:** crun reports a smaller executable and fork-exec memory overhead, with memory savings and executable size ratios of at least five. **Blast radius:** ignoring runtime overhead can exhaust memory or PID budgets on dense nodes before application load peaks. **Decision/containment rule:** include runtime overhead in node capacity math and validate feature parity before standardizing on the C runtime. Proof: [`../examples/ts/06-oci-runtime-spec-and-runtimes.test.ts`](../examples/ts/06-oci-runtime-spec-and-runtimes.test.ts) › `"runc vs crun runtime characteristics comparison"` — the test asserts Go versus C languages, lower crun footprint, and both ratios at least five.
+
+## Continuity
+
+- **Previous module:** [Module 05: OCI Image Specification: Manifests, Indexes, Content-Addressable Layers, and Referrers](05-oci-image-spec.md) — builds the prerequisite layer completed before this module.
+- **Next module:** [Module 07: OCI Distribution Specification and Registries: Push/Pull Protocol, Token Auth, and Skopeo](07-oci-distribution-and-registries.md) — continues from this module into the next layer of the stack.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — stop 6 of 12 on the ordered core route; see the mastery ladder for this module's checkpoints and shelf position.
+- **Cross-track ownership:** [kubernetes · Module 03 §3: The Container Runtime Interface (CRI)](../../../technologies/kubernetes/modules/03-node-internals.md#3-the-container-runtime-interface-cri) owns CRI service and kubelet runtime handoff; this track adds the OCI bundle, lifecycle hooks, and low-level runtime execution.
+- **Cross-track ownership:** [kubernetes · Module 04 §5: Graceful Termination & Zero-Downtime Draining](../../../technologies/kubernetes/modules/04-pods-and-workloads.md#5-graceful-termination--zero-downtime-draining) owns pod termination grace periods and draining; this track adds the runtime lifecycle state machine and stop-hook timing.
 
 ## Interview Drill
 

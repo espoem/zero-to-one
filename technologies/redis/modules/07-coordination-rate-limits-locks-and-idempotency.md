@@ -5,7 +5,7 @@ Beyond caching, Redis is the default "coordination store" of many backends: rate
 > [!NOTE]
 > Leases, fencing and the general distributed-lock problem, including the Kleppmann–Sanfilippo debate, are owned by [distributed-systems M08](../../../architecture/distributed-systems/modules/08-distributed-coordination-and-locks.md#3-the-redlock-critique-kleppmann-vs-redis). Idempotency theory is owned by [distributed-systems M10](../../../architecture/distributed-systems/modules/10-messaging-logs-and-delivery-semantics.md#3-delivery-semantics-and-exactly-once-processing). Rate limiters as system-design components belong to `architecture/system-design`. This module covers the Redis realisation and its delta.
 
-**Executable proofs:** [`examples/ts/07-coordination.test.ts`](../examples/ts/07-coordination.test.ts) with [`src/coordination.ts`](../examples/ts/src/coordination.ts) and the Lua files [`sliding_window.lua`](../examples/lua/sliding_window.lua) and [`token_bucket.lua`](../examples/lua/token_bucket.lua); [`examples/ts/integration/07-coordination.test.ts`](../examples/ts/integration/07-coordination.test.ts).
+**Executable proofs:** [`examples/ts/07-coordination.test.ts`](../examples/ts/07-coordination.test.ts) with [`lib/coordination.ts`](../examples/ts/lib/coordination.ts) and the Lua files [`sliding_window.lua`](../examples/lua/sliding_window.lua) and [`token_bucket.lua`](../examples/lua/token_bucket.lua); [`examples/ts/integration/07-coordination.test.ts`](../examples/ts/integration/07-coordination.test.ts).
 
 ---
 
@@ -426,6 +426,112 @@ HANDLE-IDEMPOTENT-REQUEST(req):
 | Leases without fencing allow two writers; fencing rejects the stale one | `negative: without fencing …`, `fencing tokens …` | `lock with fencing token …` |
 | Redlock quorum and validity | `Redlock arithmetic …` | — (multi-instance Redlock is not run; it needs five independent servers) |
 | Idempotency keys | three `idempotency …` tests | `idempotency key: …` |
+
+---
+
+## Key Algorithms in Code
+
+### GCRA admission check
+
+<!-- algorithm: GCRA_ALLOW lib=../examples/ts/lib/coordination.ts#Gcra -->
+
+```text
+GCRA_ALLOW(now)
+1   tat ← max(theoreticalArrivalTime, now)
+2   // invariant: a request is rejected iff now < tat − tolerance, and each admission advances the
+3   //            theoretical arrival time by exactly one emission interval
+4   if tat − now > tolerance then return false
+5   theoreticalArrivalTime ← tat + interval
+6   return true
+```
+
+The invariant holds because the single stored TAT represents the next allowed arrival and the tolerance encodes burst capacity in time units; the check and update are one atomic script step. Time and space are $O(1)$ with one integer key. Implemented in [`../examples/ts/lib/coordination.ts`](../examples/ts/lib/coordination.ts).
+
+**Optimizations:** one scalar TAT replaces a token-bucket hash (trade-off: fixed-rate cell model with burst encoded as tolerance); setting `PEXPIREAT` to TAT lets idle keys expire without a sweeper (trade-off: relies on a shared `now` source); executing as a Lua script makes check-and-update atomic (trade-off: script execution shares the single command thread).
+
+### Exact sliding log limiter
+
+<!-- algorithm: SLIDING_LOG_ALLOW lib=../examples/ts/lib/coordination.ts#SlidingLog -->
+
+```text
+SLIDING_LOG_ALLOW(now)
+1   log ← retain timestamps t in log with t > now − windowMs
+2   // invariant: log contains exactly the admitted request timestamps in (now − window, now],
+3   //            so admitting iff |log| < limit enforces the bound for every trailing window
+4   if |log| ≥ limit then return false
+5   append now to log
+6   return true
+```
+
+The invariant holds because pruning removes every timestamp at or before the window boundary and admission appends only the current time, keeping the log equal to the active trailing-window set. Work is $O(L)$ per call and $O(L)$ memory for limit $L$ (a Redis sorted set via `ZREMRANGEBYSCORE`, `ZCARD`, `ZADD`, `PEXPIRE`). Implemented in [`../examples/ts/lib/coordination.ts`](../examples/ts/lib/coordination.ts).
+
+**Optimizations:** the sorted-set timestamp score gives an exact window without estimation (trade-off: $O(L)$ memory per identity, unlike the two-key sliding counter); pruning only on request avoids idle work (trade-off: a key can hold stale members until next call unless `PEXPIRE` cleans it); Lua makes the four commands atomic (trade-off: script CPU).
+
+### Fencing-token storage write
+
+<!-- algorithm: FENCING_WRITE lib=../examples/ts/lib/coordination.ts#Storage -->
+
+```text
+FENCING_WRITE(storage, owner, token, value)
+1   // invariant: when fencing is enabled, any token strictly below the highest accepted token is rejected
+2   if storage.fencing and token < storage.maxToken then return false
+3   storage.maxToken ← max(storage.maxToken, token)
+4   append (owner, value) to storage.writes
+5   return true
+```
+
+The invariant holds because `maxToken` is monotonic and checked before the append, so even a paused stale lease holder cannot overwrite a newer holder's committed write. Time and space are $O(1)$ per write. Implemented in [`../examples/ts/lib/coordination.ts`](../examples/ts/lib/coordination.ts).
+
+**Optimizations:** checking a monotonic fencing token at the storage boundary closes the GC-pause hole that a TTL-only lease cannot (trade-off: the resource must support tokens and a monotonic issuer); keeping the lock purely for efficiency when duplicate work is harmless avoids that integration cost.
+
+### Idempotency-key state machine
+
+<!-- algorithm: IDEMPOTENCY_BEGIN lib=../examples/ts/lib/coordination.ts#IdempotencyStore -->
+
+```text
+IDEMPOTENCY_BEGIN(key, fingerprint)
+1   cur ← store[key]
+2   // invariant: the first request claims the key as processing; same key with a different fingerprint
+3   //            conflicts; a completed key replays its result; releasing on failure allows a retry
+4   if cur = null then store[key] ← processing(key, fingerprint); return PROCEED
+5   if cur.fingerprint ≠ fingerprint then return CONFLICT
+6   if cur.status = processing then return IN_PROGRESS
+7   return REPLAY(cur.result)
+```
+
+The invariant holds because the claim, completion and abort transitions preserve the stored fingerprint and status for every key, and conflict is checked before status replay. Time is $O(1)$ per lookup and space is proportional to live keys bounded by TTL. Implemented in [`../examples/ts/lib/coordination.ts`](../examples/ts/lib/coordination.ts).
+
+**Optimizations:** claiming with `SET … NX EX` before executing prevents concurrent duplicate side effects (trade-off: a crashed worker holds the claim until TTL or release); storing the request fingerprint catches client bugs (trade-off: hashing/extra state); releasing on known failures lets clients retry (trade-off: only safe when the outcome is known not to have happened).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A crashed idempotency worker leaves a permanent claim or a duplicate charge**
+
+- **Naive assumption / failure mode:** The API treats "in-progress" as a transient state and either waits forever or releases the key on any timeout, assuming the external side effect did not happen.
+- **Mechanism and observable signal:** A process death after charging but before writing the `done` record leaves the claim as `processing`; releasing blindly after a client timeout allows a retry to charge again, while never releasing makes retries fail with "in progress" until the key TTL. The observable signals are duplicate provider charges or rising 409 responses for a single order.
+- **Production practice and trade-off:** Record the idempotency key and side effect in the same durable database transaction for payments, pass the idempotency key to the provider, and use Redis only as the fast concurrent gate with the same key; the trade-off is a database write per request against duplicated money movements.
+
+**Case 2: The per-user session index outlives its session keys**
+
+- **Naive assumption / failure mode:** "Log out everywhere" iterates `SMEMBERS user:42:sessions` and assumes the set automatically shrinks as session keys expire or are evicted.
+- **Mechanism and observable signal:** Only the session keys carry TTLs; the index set never expires, so expired or evicted session IDs accumulate and the index grows without bound, and logout loops scan dead IDs (or miss live ones if cleanup is naive). The signal is a growing set cardinality and memory in `MEMORY USAGE` while active sessions are flat.
+- **Production practice and trade-off:** Refresh or prune the index lazily on reads/logins, cap its size, and never place sessions on an `allkeys-*` instance; the trade-off is cleanup CPU and complexity against stale index growth and wrong logged-in-device lists.
+
+## Expert and Niche Boundary Cases
+
+- **Fencing rejects the paused lease holder's stale write — Trigger:** Client 1 acquires a lock with token 1, pauses past the TTL while client 2 acquires token 2 and writes, then client 1 resumes and writes. **Observable signal:** The fencing storage rejects client 1's stale token, so only client 2's write is recorded. **Blast radius:** Without storage-side fencing both writers commit and an old value can overwrite a newer one. **Decision/containment rule:** Use locks with fencing tokens for correctness-critical resources and storage-enforced monotonic tokens; never assume a TTL alone prevents dual writers. Proof: [`../examples/ts/07-coordination.test.ts`](../examples/ts/07-coordination.test.ts) › `"fencing tokens: the storage rejects the paused client's stale token"` — asserts only `client-2` appears in the written history after the pause scenario.
+- **Reusing an idempotency key with a different request body is a conflict — Trigger:** A client retries a request key that is already stored but sends a different body fingerprint. **Observable signal:** `begin` returns `conflict` instead of in-progress, replay, or proceed. **Blast radius:** Silently replaying an old response for a different request hides client bugs and can confirm the wrong operation. **Decision/containment rule:** Always hash the request body and reject mismatches as a client error rather than replaying. Proof: [`../examples/ts/07-coordination.test.ts`](../examples/ts/07-coordination.test.ts) › `"negative: reusing an idempotency key with a different request body is a conflict"` — asserts the second call with a different body returns `conflict`.
+- **GCRA admits a burst and then enforces the sustained interval — Trigger:** A GCRA limiter configured for a fixed rate and burst receives a burst of requests at the same timestamp and one shortly after. **Observable signal:** Exactly the burst capacity is admitted at t = 0 and the next request is rejected until the emission interval elapses. **Blast radius:** Misconfigured burst tolerance either rejects legitimate bursts or allows sustained above-rate traffic. **Decision/containment rule:** Set burst from product traffic shape and derive tolerance as `burst × interval`; keep a single `now` source. Proof: [`../examples/ts/07-coordination.test.ts`](../examples/ts/07-coordination.test.ts) › `"GCRA allows a burst, then exactly the sustained rate"` — asserts the burst count and subsequent steady-state rejections.
+
+## Continuity
+
+- **Previous module:** [Module 06: Pub/Sub, Streams and List Queues](06-messaging-pubsub-streams-and-queues.md)
+- **Next module:** [Module 08: Query Engine, JSON, Vectors and Probabilistic Structures](08-query-engine-json-vectors-and-probabilistic.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 7 (rate limiters, locks and Redlock, fencing, leaderboards, sessions, idempotency keys).
+- **Cross-track ownership:** [distributed-systems · Module 08 §2: The Lease Mechanism and the GC Pause Trap](../../../architecture/distributed-systems/modules/08-distributed-coordination-and-locks.md#2-the-lease-mechanism-and-the-gc-pause-trap) owns leases, GC pauses and fencing theory; this track adds Redis `SET NX PX` tokens and Redlock arithmetic.
+- **Cross-track ownership:** [system-design · Module 08 §2: Rate Limiting Algorithms and Formal Proofs](../../../architecture/system-design/modules/08-rate-limiting-load-shedding-and-resilience.md#2-rate-limiting-algorithms-and-formal-proofs) owns rate-limiter proofs; this track adds atomic Redis/Lua realisations (GCRA, sliding log, token bucket, `INCREX`).
 
 ---
 

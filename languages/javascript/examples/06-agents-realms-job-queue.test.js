@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { Worker } from 'node:worker_threads';
 import { runNode } from './helpers/run-node.js';
-import { EventLoopModel } from './06-event-loop-model.js';
+import { EventLoopModel } from './lib/06-event-loop-model.js';
 
 const macrotask = () => new Promise((r) => setTimeout(r, 0));
 
@@ -211,7 +211,7 @@ describe('Agents (§9.6): a worker is a separate agent with its own event loop',
   });
 });
 
-describe('HTML processing model (executable model, examples/06-event-loop-model.js)', () => {
+describe('HTML processing model (executable model, examples/lib/06-event-loop-model.js)', () => {
   test('the classic puzzle: sync, microtasks, then tasks', () => {
     const el = new EventLoopModel();
     el.queueTask('script', 'script', () => {

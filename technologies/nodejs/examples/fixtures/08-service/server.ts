@@ -1,5 +1,5 @@
 // Entry point used by the graceful-shutdown test: node examples/fixtures/08-service/server.ts
-import { buildApp, installGracefulShutdown } from '../../08-service.ts';
+import { buildApp, installGracefulShutdown } from '../../lib/08-service.ts';
 
 const app = await buildApp({ slowMs: Number(process.env.SLOW_MS ?? 300) });
 installGracefulShutdown(app, { drainDelayMs: 0, deadlineMs: Number(process.env.DEADLINE_MS ?? 10_000) });

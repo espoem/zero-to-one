@@ -129,6 +129,76 @@ The SQS visibility timeout expiration, poison message dead-letter queue routing,
 | **Event Streaming** | Amazon Kinesis Data Streams | Cloud Pub/Sub (ordered) | Azure Event Hubs | Workers Analytics Engine |
 | **Dead Letter Queue** | SQS DLQ | Pub/Sub Dead Letter Topic | Service Bus DLQ | Queues Dead Letter Target |
 
+## 8. Algorithm: Visibility-Timeout Receive and Idempotent Acknowledgement
+
+<!-- algorithm: QUEUE_RECEIVE lib=../examples/lib/cloud-models.ts#CloudQueue -->
+
+```text
+QUEUE_RECEIVE(queue, now)
+1  i := first index in queue.messages where messages[i].visibleAfter <= now
+2  if i does not exist then
+3      return NIL
+4  end if
+5  msg := queue.messages[i]
+6  msg.receiveCount := msg.receiveCount + 1
+7  // invariant: receiveCount is incremented before the maxReceiveCount check, so a message enters the DLQ only when receiveCount > maxReceiveCount
+8  if msg.receiveCount > queue.maxReceiveCount then
+9      remove msg from queue.messages
+10     append msg to queue.deadLetterQueue
+11     return NIL
+12 end if
+13 msg.visibleAfter := now + queue.visibilityTimeoutMs
+14 // invariant: between receive and visibilityTimeoutMs expiry no receiver can select msg because visibleAfter > now
+15 return msg
+
+QUEUE_ACKNOWLEDGE(queue, messageId, idempotencyKey)
+1  remove any message with id = messageId from queue.messages
+2  if idempotencyKey in queue.processedKeys then
+3      // invariant: a key enters processedKeys at most once, so duplicate acknowledgements return processed=false and duplicate=true
+4      return {processed: false, duplicate: true}
+5  end if
+6  add idempotencyKey to queue.processedKeys
+7  return {processed: true, duplicate: false}
+```
+
+**Optimizations:** Indexing in-flight messages by visibility deadline would remove the linear scan on receive, trading $O(n)$ scan time for $O(\log n)$ heap operations and more bookkeeping; a TTL-bounded idempotency ledger bounds `processedKeys` memory growth at the cost of potentially reprocessing keys older than the window. **Complexity:** $O(n)$ time for a receive scan over $n$ queued messages, $O(1)$ expected time for acknowledgement in a hash set, and $O(n)$ space for queued and dead-letter envelopes.
+
+Implementation: [`examples/lib/cloud-models.ts`](../examples/lib/cloud-models.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Side effect committed before a dropped acknowledgement**
+
+- **Naive assumption / failure mode:** A consumer assumes that completing the business write and then calling DeleteMessage is effectively once even if the process crashes between them.
+- **Mechanism and observable signal:** The broker still owns the message until acknowledgement, so visibility timeout expiry redelivers it to another worker and the business side effect runs twice; the signal is duplicate rows or duplicate external calls for one message after a worker restart.
+- **Production practice and trade-off:** Record a unique idempotency key in the same atomic database transaction as the side effect so duplicate deliveries hit a unique constraint and are acknowledged without re-execution; the trade-off is an extra deduplication table and retention policy for keys.
+
+**Case 2: Outbox relay publishing twice after a crash between publish and mark-sent**
+
+- **Naive assumption / failure mode:** Adding a transactional outbox is assumed to make downstream delivery exactly-once because the event row is committed with the business write.
+- **Mechanism and observable signal:** If the relay publishes the event and crashes before recording the row as sent, it retries publication on restart, producing a duplicate event; the signal is two identical event IDs on the topic for one outbox row.
+- **Production practice and trade-off:** Treat outbox publication as at-least-once and require consumers to deduplicate by deterministic event ID, accepting eventual consistency and relay lag; the trade-off is consumer idempotency work in exchange for eliminating lost events.
+
+**Case 3: Assuming ordering in a standard queue with competing consumers**
+
+- **Naive assumption / failure mode:** A standard queue is assumed to deliver messages in publish order because tests with one worker observe order.
+- **Mechanism and observable signal:** Standard queues provide best-effort ordering with multiple workers receiving and acknowledging independently, so later events can arrive before earlier ones under retries; the signal is downstream state transitions applied out of order or stale updates overwriting newer ones.
+- **Production practice and trade-off:** Use a FIFO queue with message group IDs for strict per-group ordering, or make consumers order-tolerant with sequence checks; the trade-off is lower throughput and stricter group-level ordering constraints.
+
+## Expert and Niche Boundary Cases
+
+- **Poison-message DLQ threshold — Trigger:** A message is received and never acknowledged until its receive count exceeds `maxReceiveCount` of 3. **Observable signal:** The first three receives increment the receive count, and the fourth receive returns no main-queue message while moving one envelope to the dead-letter queue. **Blast radius:** A poison message without DLQ routing loops forever across workers, while an off-by-one threshold dead-letters messages that still have valid attempts remaining. **Decision/containment rule:** Configure a DLQ with a receive threshold and alarm on DLQ depth and age so poison messages are isolated without blocking the main queue. Proof: [`../examples/09-messaging-dlq-and-idempotency.test.ts`](../examples/09-messaging-dlq-and-idempotency.test.ts) › `"routes poison messages to Dead Letter Queue after maxReceiveCount is exceeded"` — asserts three receives succeed, the fourth returns null, and one dead-letter envelope carries the idempotency key.
+- **Idempotency ledger boundary for duplicate delivery — Trigger:** Two deliveries carry the same idempotency key and are acknowledged independently. **Observable signal:** The first acknowledgement returns `processed: true, duplicate: false`; the second returns `processed: false, duplicate: true`. **Blast radius:** Reprocessing a duplicate payment capture or order creation causes double-charging and corrupts financial state. **Decision/containment rule:** Treat the idempotency key as the consumer's commit boundary and persist processed keys atomically with side effects. Proof: [`../examples/09-messaging-dlq-and-idempotency.test.ts`](../examples/09-messaging-dlq-and-idempotency.test.ts) › `"proves idempotent consumer discards duplicated at-least-once deliveries"` — asserts the first acknowledgement is processed and the second is flagged duplicate.
+- **FIFO deduplication window limit — Trigger:** A producer retries the same deduplication ID outside the broker's finite deduplication window. **Observable signal:** The broker accepts the retry as a new message and delivers a duplicate to consumers despite FIFO deduplication being enabled. **Blast radius:** Duplicate business operations occur long after the original send when idempotency relies solely on the broker's window. **Decision/containment rule:** Pair broker deduplication with durable consumer-side idempotency keys whose retention matches the business retry horizon. Proof: non-executable — the broker's time-bounded deduplication window is provider-managed and not simulated by the deterministic suite in `../examples/`; see [Delivery Semantics: The Myth of "Exactly-Once"](#2-delivery-semantics-the-myth-of-exactly-once).
+
+## Continuity
+
+- **Previous module:** [Module 08: Managed Databases](08-managed-databases.md)
+- **Next module:** [Module 10: Serverless and Durable Workflows](10-serverless-and-durable-workflows.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 9 of 14 on the ordered route: establishes asynchronous delivery semantics before serverless workflow orchestration.
+- **Cross-track ownership:** [distributed-systems · Module 10 §3: Delivery Semantics and Exactly-Once Processing](../../../architecture/distributed-systems/modules/10-messaging-logs-and-delivery-semantics.md#3-delivery-semantics-and-exactly-once-processing) owns at-most-once, at-least-once, and idempotency theory; this track adds cloud queue visibility timeouts, DLQ routing, and consumer idempotency composition.
+- **Cross-track ownership:** [distributed-systems · Module 09 §6: The Dual-Write Problem and the Transactional Outbox](../../../architecture/distributed-systems/modules/09-distributed-transactions-and-atomic-commit.md#6-the-dual-write-problem-and-the-transactional-outbox) owns the dual-write problem and outbox theory; this track adds SQS, SNS, and EventBridge messaging realization.
+
 ---
 
 ## Interview Drill

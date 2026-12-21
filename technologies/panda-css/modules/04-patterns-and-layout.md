@@ -222,6 +222,61 @@ Validation that _does_ exist: `config_container_invalid`, `config_container_name
 
 ---
 
+## 4.7 Reference procedure: responsive pattern-prop mapping
+
+<!-- algorithm: MAP_RESPONSIVE lib=../examples/lib/04-pattern-props.ts#mapResponsive -->
+
+```text
+MAP_RESPONSIVE(value, mapper)
+1  if value is not a condition object then
+2    return mapper(value)
+3  out ← empty object
+4  for each (condition, entry) in value do
+5    // invariant: out maps every processed condition to mapper(entry)
+6    if entry is not undefined then out[condition] ← mapper(entry)
+7  return out
+```
+
+**Complexity:** O(number of condition entries) time and space for an object prop; O(1) for a scalar prop.
+
+**Optimizations:** A scalar fast path skips object allocation entirely, and a single pass rebuilds the condition object without mutating the incoming props object; the trade-off is a fresh object per responsive prop per call, which is negligible compared with emitting and serialising the resulting atoms.
+
+Implementation: [`examples/lib/04-pattern-props.ts`](../examples/lib/04-pattern-props.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A custom pattern transform closes over module state**
+
+- **Naive assumption / failure mode:** A pattern `transform` reads a mutable module variable or a runtime helper, assuming it runs only in the browser like a normal component.
+- **Mechanism and observable signal:** The compiler invokes the transform in its host at build time to emit CSS, while the generated runtime serialises the same transform for the browser; a closure over host state produces different classes at build and runtime or cannot be serialised, so snapshot CSS and DOM class names diverge for the same props.
+- **Production practice and trade-off:** Keep pattern transforms pure and self-contained, pass data through props, and test both the snapshot atoms and runtime class output; this limits expressiveness to foldable, serialisable logic in exchange for deterministic CSS.
+
+**Case 2: `blocklist` gives only type-level protection against overrides**
+
+- **Naive assumption / failure mode:** A team expects a pattern `blocklist: ['overflow', 'overflowX', 'overflowY']` to stop callers from overriding those properties at runtime.
+- **Mechanism and observable signal:** Property restrictions are TypeScript types; a `.js` call site, `as any`, or a generated wrapper can still pass `overflowX` and the compiler emits the atom, so the scroll container style is overridden in production despite a clean type build for typed callers.
+- **Production practice and trade-off:** Pair type-level pattern constraints with typechecked `.ts` consumers, lint rules and CSS snapshots; the trade-off is extra CI checks versus the ability to rely on runtime style guards that Panda intentionally does not provide.
+
+**Case 3: A nearest-container query reads an unintended intermediate container**
+
+- **Naive assumption / failure mode:** A card body uses the unnamed `@/md` condition assuming it always measures the card's own container, while an intermediate wrapper also declares `containerType: 'inline-size'`.
+- **Mechanism and observable signal:** Unnamed queries resolve against the nearest ancestor query container, so the intermediate wrapper becomes the measured box and the layout flips at the wrong width; the computed `flex-direction` changes when resizing the wrapper rather than the card.
+- **Production practice and trade-off:** Name the intended container (`containerName: 'card'`) and query `@card/md`, and render the component inside both narrow and wide container shells in tests; naming adds markup and theme names but removes ancestor ambiguity.
+
+## Expert and Niche Boundary Cases
+
+- **Responsive pattern props are mapped per breakpoint by the transform — Trigger:** A pattern prop receives a condition object such as `{ base: 'horizontal', md: 'vertical' }`. **Observable signal:** The transform emits base and `md:` atoms for each mapped property (`ov-x_auto`, `md:ov-x_hidden`, etc.), while a direct `===` comparison would see an object and take the wrong branch. **Blast radius:** Every responsive use of a custom pattern whose transform branches on the prop value. **Decision/containment rule:** Use the `map` helper (or an equivalent condition walk) inside every pattern transform that branches on a prop. Proof: [`../examples/tests/negative-extraction.test.ts`](../examples/tests/negative-extraction.test.ts) › `"responsive pattern props are mapped per breakpoint by the transform"` — asserts all five expected base and `md:` overflow and grid-template atoms exist.
+- **A pattern prop nested under a breakpoint leaks as a raw CSS property — Trigger:** A JSX call writes `<Grid columns={1} md={{ columns: 3 }} />` instead of putting the condition on the pattern prop. **Observable signal:** `md` becomes a style-prop condition and the transform never sees `columns: 3`; CSS contains `.md\:columns_3 { columns: 3 }` (multi-column text layout) and no responsive `grid-template-columns`. **Blast radius:** Layout of the whole grid and its text flow at that breakpoint. **Decision/containment rule:** Pass conditions inside the pattern prop (`columns={{ base: 1, md: 3 }}`) and add a fixture asserting no raw `columns` rule. Proof: [`../examples/tests/negative-extraction.test.ts`](../examples/tests/negative-extraction.test.ts) › `"a pattern prop nested in a breakpoint key bypasses the pattern and leaks as a CSS property"` — asserts the raw `.md\:columns_3` rule exists and the responsive `grid-template-columns` atom does not.
+- **Legacy `theme.containerSizes` is ignored silently in v2 — Trigger:** A v1 config keeps `theme.containerSizes` after upgrading to Panda 2.x. **Observable signal:** The CLI reports `diagnostics: 0` and the stylesheet contains no `@container` rule even though source uses `@card/wide` conditions. **Blast radius:** Every container-query layout silently stays at its base state. **Decision/containment rule:** Rename the key to `theme.containers`, add a CSS check for `@container` in CI, and reject legacy config keys in the upgrade audit. Proof: [`../examples/tests/negative-extraction.test.ts`](../examples/tests/negative-extraction.test.ts) › `"legacy theme.containerSizes is ignored: no @container rule"` — asserts no `@container` in the CSS and `diagnostics: 0` in the log.
+
+## Continuity
+
+- **Previous module:** [Module 03: The Styling API and Conditions](03-styling-api-and-conditions.md)
+- **Next module:** [Module 05: Design Tokens and Semantic Tokens](05-design-tokens.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 4 of 12 (patterns and layout).
+- **Cross-track ownership:** [css · Module 06 §2: CSS Grid: Track Sizing, Named Areas & The `1fr` Trap](../../../languages/css/modules/06-layout-flexbox-grid-subgrid-and-lanes.md#2-css-grid-track-sizing-named-areas--the-1fr-trap) owns grid track sizing and auto-placement; this track adds pattern prop typing, responsive transforms and `grid` helper expansion.
+- **Cross-track ownership:** [css · Module 08 §2: Size Container Queries](../../../languages/css/modules/08-containment-and-container-queries.md#2-size-container-queries) owns containment and container-query evaluation; this track adds `theme.containers`, `theme.containerNames` and `@name/size` condition lowering.
+
 ## Interview Drill
 
 <details><summary>1. What does a pattern compile to, and why does it add no CSS of its own?</summary>

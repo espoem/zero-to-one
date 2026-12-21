@@ -13,7 +13,7 @@ PromQL operates on two fundamental data types:
 
 ## Rate Extrapolation and Counter Reset Handling
 
-Counters in Prometheus only increase and reset to zero upon service restarts. To compute per-second rates from cumulative counters, engineers use `rate()` or `increase()`. `rate(v[d])` calculates the per-second average rate of increase of the time series over the range vector duration $d$. Crucially, PromQL automatically handles counter resets: if a counter drops from 1,000 to 0 due to an application restart, `rate()` detects the discontinuity and assumes the counter incremented by 1,000 plus the new value. Mathematical extrapolation ensures that if the range vector boundaries do not land precisely on scrape timestamps, linear extrapolation estimates the exact value at the range edges.
+Counters in Prometheus only increase and reset to zero upon service restarts. To compute per-second rates from cumulative counters, engineers use `rate()` or `increase()`. `rate(v[d])` calculates the per-second average rate of increase of the time series over the range vector duration $d$. Crucially, PromQL automatically handles counter resets: when a counter drops from 150 to 20 because the process restarted and restarted again from 0 to 20, `rate()` treats the post-reset sample as the reset contribution (adding 20, not `20 + 150`), so `100 → 150 → 20 → 70` yields a corrected increase of `50 + 20 + 50 = 120`. Prometheus then extrapolates the observed interval toward the range-vector edges when the first or last sample lies inside the window; the simplified runnable model below computes the reset-corrected increase over the supplied samples divided by `rangeSeconds` and intentionally omits edge extrapolation, which is recorded as a non-executable boundary in Study Case 1.
 
 ```mermaid
 flowchart TD
@@ -43,31 +43,38 @@ To compute percentiles (such as p99 latency) from classic histogram buckets, ope
 
 ## Algorithmic Mechanics and CLRS Pseudocode
 
-Below is the formal CLRS-style pseudocode and loop invariant proof for the telemetry processing mechanics covered in this module.
+<!-- algorithm: RATE_WITH_COUNTER_RESET lib=../examples/ts/lib/observability-model.ts#PromQLEngine -->
 
 ```text
-PROCEDURE ProcessTelemetryStream(Stream S, Integer MaxCardinality)
-    Let C be an empty Hash Set
-    Let MetricsBuffer be an empty Queue
-    FOR each telemetry record r IN S DO
-        IF Length(C) >= MaxCardinality AND r.key NOT IN C THEN
-            DISCARD r -- Cardinality limit exceeded
-            CONTINUE
-        END IF
-        INSERT r.key INTO C
-        ENQUEUE(MetricsBuffer, r)
-    END FOR
-    RETURN MetricsBuffer
-END PROCEDURE
+RATE_WITH_COUNTER_RESET(samples, rangeSeconds, scrapeIntervalSeconds)
+ 1  if rangeSeconds < 2 * scrapeIntervalSeconds or length(samples) < 2 then
+ 2      return null -- range too short to estimate a rate
+ 3  end if
+ 4  totalDelta = 0
+ 5  // invariant: totalDelta is the sum of reset-corrected increments across consecutive samples processed so far
+ 6  for i = 1 to length(samples) - 1 do
+ 7      diff = samples[i].value - samples[i - 1].value
+ 8      if diff < 0 then
+ 9          diff = samples[i].value -- counter reset: counter restarted at 0 and reached this value
+10      end if
+11      totalDelta = totalDelta + diff
+12  end for
+13  return totalDelta / rangeSeconds
 ```
+
+**Optimizations:** One pass over $n$ samples is $O(n)$ time and $O(1)$ extra space; the two-times-scrape-interval guard avoids returning noisy rates from fewer than two samples, and divisor reuse across samples keeps the inner loop arithmetic minimal. Streaming the running delta avoids storing normalized samples. The model deliberately stops at the sampled interval; production PromQL adds range-edge extrapolation on top of this corrected delta, which is not modeled here (see Study Case 1).
 
 ### Loop Invariant and Formal Proof
 
-**Initialization**: Prior to the first iteration of the loop, the cardinality set $C$ is empty, and no telemetry records have been processed, satisfying the cardinality bound $0 \le |C| \le \text{MaxCardinality}$.
+**Initialization**: Before iteration `i = 1`, `totalDelta = 0`, the empty sum over the prefix of zero differences.
 
-**Maintenance**: At the start of each iteration, if an incoming record contains a label key already present in $C$ or if $|C| < \text{MaxCardinality}$, the record is safely buffered and $C$ is updated. If the cardinality threshold is reached and a novel key arrives, the record is dropped, preserving the invariant $|C| \le \text{MaxCardinality}$.
+**Maintenance**: Each iteration computes the increment between samples `i-1` and `i`; when the value drops, the reset branch contributes the post-reset sample value (the counter restarted at 0 and reached that value), so `totalDelta` equals the sum of reset-corrected increments over the processed prefix.
 
-**Termination**: When the stream $S$ is fully consumed, the algorithm terminates with all retained metrics strictly bounded within the permitted cardinality ceiling.
+**Termination**: After the last pair, dividing `totalDelta` by `rangeSeconds` yields the per-second rate over the requested window, or `null` when the guard rejected the window.
+
+**Complexity:** $O(n)$ time for $n$ samples and $O(1)$ extra space.
+
+Canonical runnable implementation: [`examples/ts/lib/observability-model.ts`](../examples/ts/lib/observability-model.ts) (`PromQLEngine.rate`).
 
 ## Production Configuration and Implementation
 
@@ -123,6 +130,39 @@ For candidates preparing for the **Prometheus Certified Associate (PCA)** exam, 
 3. **Range Window Shorter Than 2x Scrape Interval**: Executing `rate(metric[3m])` when `scrape_interval` is 60s, resulting in gappy or missing data points because fewer than two scrape samples fall inside the window.
 4. **Unmatched Labels in Binary Operations**: Performing binary division between vectors with differing label sets without specifying `on(...)` or `ignoring(...)`, resulting in empty query results.
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Extrapolation inflates the increase of a counter that started mid-window**
+
+- **Naive assumption / failure mode:** The difference between the last and first samples in a range vector is assumed to equal the counter's true increase over the requested window.
+- **Mechanism and observable signal:** `rate()` and `increase()` extrapolate observed samples toward the window edges, so a counter whose first sample is not near the window start or a low-traffic series with sparse samples can report an increase larger than the observed delta; the observable signal is `increase()` exceeding the measured final-minus-initial delta, most visibly on low-traffic services.
+- **Production practice and trade-off:** Require enough samples per window and interpret boundary effects when alerting on low-volume series, or use a longer window that bounds the extrapolation error, trading alert latency for numeric accuracy.
+
+**Case 2: A many-to-one join fans out when the one-side has duplicate labels**
+
+- **Naive assumption / failure mode:** A metadata metric joined with `group_left` is assumed to have exactly one series per matching label group.
+- **Mechanism and observable signal:** Many-to-one matching multiplies each left-hand series by every matching right-hand series and raises a duplicate-group error when the one-side has more than one match; the observable signal is an executed query returning duplicate labels or a PromQL error reporting multiple matches for the group.
+- **Production practice and trade-off:** Aggregate the one-side down to a unique key (for example with `max by` or `sum by`) before joining, accepting one extra aggregation stage in exchange for a deterministic join.
+
+**Case 3: A subquery step shorter than the scrape interval multiplies evaluations without new samples**
+
+- **Naive assumption / failure mode:** Setting a subquery resolution finer than the scrape interval is assumed to improve temporal precision.
+- **Mechanism and observable signal:** A subquery evaluates its inner range expression on its own time grid; with a step smaller than the scrape interval, many grid points read the same underlying samples and still execute the inner function, so query work and duration rise while the result carries repeated values; the observable signal is a slow query whose sampled values change only at scrape-aligned steps.
+- **Production practice and trade-off:** Choose a subquery step at or above the scrape interval and precompute expensive inner expressions as recording rules, trading temporal resolution for query speed and reduced load on the TSDB.
+
+## Expert and Niche Boundary Cases
+
+- **Range shorter than twice the scrape interval returns no rate — Trigger:** an alert or dashboard evaluates `rate(metric[range])` where the range is less than two scrape intervals, such as 20 seconds for a 15-second scrape. **Observable signal:** `PromQLEngine.rate` returns `null` instead of a tiny or noisy number, so the series is absent from the result rather than rendered as zero. **Blast radius:** dashboards show gaps and alert rules that treat absence as safe can miss the condition entirely. **Decision/containment rule:** enforce a minimum range of at least twice the scrape interval in rule templates and handle no-data explicitly in alert expressions. Proof: [`../examples/ts/06-promql-mastery-and-recording-rules.test.ts`](../examples/ts/06-promql-mastery-and-recording-rules.test.ts) › "06 - PromQL rate calculation with counter reset correction and interval guard (Gotcha #7)" — asserts the rate helper returns `null` for a 20-second range with a 15-second scrape interval.
+- **Counter reset correction adds the post-reset value — Trigger:** a counter sample is lower than the previous sample because the process restarted or the counter reset inside the range window, for example `100 → 150 → 20 → 70` over 90 seconds. **Observable signal:** the reset branch substitutes the post-reset sample value (20) for the negative difference, so the corrected 90-second increase is `50 + 20 + 50 = 120` and the returned rate is `120/90 ≈ 1.333`. **Blast radius:** an uncorrected negative delta produces negative rate panels, while the wrong `curr + prev` formula overstates the reset contribution as 270 and suppresses alert thresholds during restarts. **Decision/containment rule:** keep reset correction on every rate path and pin the exact numeric result with a reset fixture whenever the counter pipeline changes. Proof: [`../examples/ts/06-promql-mastery-and-recording-rules.test.ts`](../examples/ts/06-promql-mastery-and-recording-rules.test.ts) › "06 - PromQL rate with counter reset and valid range" — asserts the reset fixture returns exactly `120/90` within `1e-12`.
+- **An `on()` join silently drops series with no partner — Trigger:** a binary operation restricts matching with `on(service)` and one operand lacks a series for a service present on the other side. **Observable signal:** the result vector contains only matched services, with unmatched series absent rather than zero-filled, so a ratio panel shows gaps for those services. **Blast radius:** alerts and capacity comparisons silently exclude the services whose metadata is missing. **Decision/containment rule:** audit cardinality of label sets on both sides of the join and add an explicit fallback or absent-series alert for services expected to have a partner. Proof: [`../examples/ts/06-promql-mastery-and-recording-rules.test.ts`](../examples/ts/06-promql-mastery-and-recording-rules.test.ts) › `"06 - Vector matching algebra (on, group_left)"` — asserts the `on(service)` join returns only the matched service and drops the unmatched left series.
+
+## Continuity
+
+- **Previous module:** [Module 05: Prometheus 3 Internals](05-prometheus-internals-and-tsdb.md) defines the TSDB series and native histograms that this module queries.
+- **Next module:** [Module 07: Alerting Architecture and Alertmanager](07-alerting-architecture-and-alertmanager.md) turns PromQL evaluations into alerting rules, routing, grouping, and inhibition.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at ordered route stop 6 of 13 at the end of the metrics storage and query stage.
+- **Cross-track ownership:** [system-design · Module 11 §2: Multi-Window Multi-Burn-Rate Alerting Math](../../../architecture/system-design/modules/11-reliability-slos-observability-and-dr.md#2-multi-window-multi-burn-rate-alerting-math) owns SLO reliability math and error-budget governance; this track adds the PromQL rate, vector-matching, and quantile computations that implement those signals.
+
 ## Interview Drill
 
 <details><summary><strong>Q1. Explain the mathematical difference between `rate()` and `irate()`. Why is `rate()` strongly recommended for alerting rules over `irate()`?</strong></summary>
@@ -152,7 +192,7 @@ A standard range query evaluates a function over a range vector at a single eval
 
 <details><summary><strong>Q5. How does PromQL handle counter resets when evaluating `rate()` or `increase()`?</strong></summary>
 
-When a service restarts, its monotonic counters reset to zero (e.g., dropping from 50,000 to 0). PromQL's `rate()` and `increase()` functions automatically scan the range vector for any point where a sample value is smaller than the preceding sample value. Upon detecting this drop, PromQL assumes a counter reset occurred and adds the value of the post-reset sample to the pre-reset total, ensuring the rate calculation remains accurate without artificial dips.
+When a service restarts, its monotonic counters reset to zero (e.g., dropping from 50,000 to 0). PromQL's `rate()` and `increase()` functions automatically scan the range vector for any point where a sample value is smaller than the preceding sample value. Upon detecting this drop, PromQL assumes the counter restarted at zero and adds only the post-reset sample value to the accumulated delta (for `100 → 150 → 20 → 70`, the corrected increase is `50 + 20 + 50 = 120`), then extrapolates the interval toward the window edges; this avoids artificial dips without double-counting the pre-reset value.
 </details>
 
 <details><summary><strong>Q6. Write a PromQL expression to detect memory usage exceeding 85% of total node memory, utilizing a metric join between memory usage and memory capacity.</strong></summary>
@@ -170,6 +210,9 @@ Assuming both metrics share matching instance labels, this divides active memory
 
 | Claim in Module | Verified in Test File | Test Case Description |
 | --- | --- | --- |
-| Rate extrapolation and counter reset handling | `../examples/ts/06-promql-mastery-and-recording-rules.test.ts` | `simulates rate calculation over counter resets and evaluates extrapolation` |
-| Vector matching algebra (`on`, `ignoring`, `group_left`) | `../examples/ts/06-promql-mastery-and-recording-rules.test.ts` | `tests vector binary matching operations and label grouping rules` |
-| Histogram quantile aggregation ordering | `../examples/ts/06-promql-mastery-and-recording-rules.test.ts` | `validates correct histogram quantile computation via sum(rate) by (le)` |
+| Short range guard returns no rate | `../examples/ts/06-promql-mastery-and-recording-rules.test.ts` | `"06 - PromQL rate calculation with counter reset correction and interval guard (Gotcha #7)"` — asserts a 20-second range at 15-second scrape returns null |
+| Counter reset correction uses post-reset value | `../examples/ts/06-promql-mastery-and-recording-rules.test.ts` | `"06 - PromQL rate with counter reset and valid range"` — asserts 100→150→20→70 over 90 s returns exactly 120/90 within 1e-12 |
+| Vector matching with on/group_left | `../examples/ts/06-promql-mastery-and-recording-rules.test.ts` | `"06 - Vector matching algebra (on, group_left)"` — asserts matching left/right rows yield value 20 and carry the right-hand tier label while unmatched rows drop |
+| Histogram rate aggregation ordering | `../examples/ts/06-promql-mastery-and-recording-rules.test.ts` | `"06 - Histogram quantile aggregation ordering (Gotcha #9)"` — asserts summed rates per le are 0.1 and 0.5 and the 0.99 quantile is 0.5 |
+
+Prometheus range-edge extrapolation is not executed by the hermetic model; edge extrapolation is a non-executable boundary in Study Case 1.

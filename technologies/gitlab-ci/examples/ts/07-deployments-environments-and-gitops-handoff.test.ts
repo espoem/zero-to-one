@@ -60,14 +60,16 @@ test('resource_group serializes deployments: running job forces queued jobs to w
   assert.equal(result.nextToRun, null, 'Queued job must wait until active deployment finishes');
 });
 
-test('resource_group mode newest_first selects newest commit, superseding older queued deploys', () => {
+test('resource_group mode newest_first selects highest pipelineId among waiting jobs without dropping older waiting jobs', () => {
+  // createdAt deliberately disagrees with pipelineId: the older pipeline (101)
+  // was created later in wall-clock terms, so only pipelineId ordering picks 302.
   const queue: DeploymentJob[] = [
     {
       id: 301,
       pipelineId: 101,
       commitSha: 'commit-older',
       environment: 'production',
-      createdAt: 1000,
+      createdAt: 5000,
       status: 'waiting',
     },
     {
@@ -75,7 +77,7 @@ test('resource_group mode newest_first selects newest commit, superseding older 
       pipelineId: 102,
       commitSha: 'commit-newest',
       environment: 'production',
-      createdAt: 2000,
+      createdAt: 1000,
       status: 'waiting',
     },
   ];
@@ -83,6 +85,8 @@ test('resource_group mode newest_first selects newest commit, superseding older 
   const result = evaluateResourceGroup('newest_first', queue, null);
   assert.equal(result.nextToRun?.id, 302);
   assert.equal(result.nextToRun?.commitSha, 'commit-newest');
+  assert.equal(queue.length, 2, 'Older waiting jobs remain queued, not dropped');
+  assert.ok(queue.some((job) => job.id === 301 && job.status === 'waiting'));
 });
 
 test('Environment rollback accurately targets previous verified deployment digest', () => {
@@ -132,6 +136,7 @@ test('GitOps handoff creates immutable digest commit and rejects mutable tags', 
   assert.equal(validCommit.repo, 'gitlab.com/org/gitops-manifests');
   assert.ok(validCommit.targetFile.includes('environments/production/apps/payments-api'));
   assert.ok(validCommit.commitMessage.includes('chore(gitops): promote payments-api'));
+  assert.ok(validCommit.commitMessage.includes('[skip ci]'));
 
   // Negative test: rejects mutable tag
   assert.throws(
@@ -140,12 +145,13 @@ test('GitOps handoff creates immutable digest commit and rejects mutable tags', 
   );
 });
 
-test('property test: newest_first always picks the job with maximal createdAt epoch', () => {
+test('property test: newest_first always picks the highest pipelineId even when createdAt disagrees', () => {
   fc.assert(
     fc.property(
       fc.array(
         fc.record({
           id: fc.integer({ min: 1, max: 10000 }),
+          pipelineId: fc.integer({ min: 1, max: 10000 }),
           createdAt: fc.integer({ min: 1000, max: 50000 }),
         }),
         { minLength: 1, maxLength: 10 },
@@ -153,7 +159,7 @@ test('property test: newest_first always picks the job with maximal createdAt ep
       (items) => {
         const queue: DeploymentJob[] = items.map((it) => ({
           id: it.id,
-          pipelineId: 1,
+          pipelineId: it.pipelineId,
           commitSha: 'sha',
           environment: 'production',
           createdAt: it.createdAt,
@@ -161,8 +167,8 @@ test('property test: newest_first always picks the job with maximal createdAt ep
         }));
 
         const res = evaluateResourceGroup('newest_first', queue, null);
-        const maxCreated = Math.max(...items.map((i) => i.createdAt));
-        assert.equal(res.nextToRun?.createdAt, maxCreated);
+        const maxPipelineId = Math.max(...items.map((i) => i.pipelineId));
+        assert.equal(res.nextToRun?.pipelineId, maxPipelineId);
       },
     ),
     { numRuns: 30 },

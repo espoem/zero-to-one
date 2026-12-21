@@ -106,6 +106,43 @@ given validationApplicative[E]: Applicative[[X] =>> Validation[E, X]] with
 
 **Why `Validation` cannot be a lawful `Monad`:** For `Monad[F]` to be consistent with `Applicative[F]`, `map2(fa, fb)(f)` derived from `flatMap(fa)(a => map(fb)(b => f(a, b)))` must agree with `Applicative.map2(fa, fb)(f)`. Yet if `fa = Failure(e1)` and `fb = Failure(e2)`, `flatMap(fa)(a => ...)` never receives an `a: A` to invoke its continuation, so it can only return `Failure(e1)`—discarding `e2`! Thus `Validation` is a lawful `Applicative` whose `map2` semantics are fundamentally incompatible with `Monad`.
 
+<!-- algorithm: TRAVERSE_ARRAY_OPTION lib=../examples/lib/05-monad-applicative-traverse-laws.ts#traverseArrayOption -->
+
+```text
+TRAVERSE_ARRAY_OPTION(xs, f)
+1 out <- []
+2 for i <- 0 to length(xs) - 1
+3   // invariant: out contains unwrapped Some results for xs[0 .. i - 1]; no None has occurred
+4   r <- f(xs[i])
+5   if r is None
+6     return None
+7   append r.value to out
+8 return Some(out)
+```
+
+If `f(xs[i])` yields `None`, `TRAVERSE_ARRAY_OPTION` returns `None` immediately; otherwise the loop finishes with every transformed value preserved in index order inside `Some(out)`.
+
+**Optimizations:** Fusing `map` and `sequence` into one iterative pass eliminates an intermediate `Option<B>[]` array and stops evaluating `f` after the first `None`, trading away multi-error reporting (use `TRAVERSE_ARRAY_VALIDATION` when all failures are required).
+
+**Complexity:** $O(n)$ worst-case time and space ($O(k)$ on early `None`), $O(1)$ stack space. Implementation: [`../examples/lib/05-monad-applicative-traverse-laws.ts`](../examples/lib/05-monad-applicative-traverse-laws.ts).
+
+<!-- algorithm: TRAVERSE_ARRAY_VALIDATION lib=../examples/lib/05-monad-applicative-traverse-laws.ts#traverseArrayValidation -->
+
+```text
+TRAVERSE_ARRAY_VALIDATION(xs, f)
+1 acc <- Success([])
+2 for i <- 0 to length(xs) - 1
+3   // invariant: acc holds either Success(mapped prefix) or Failure(all errors seen in xs[0 .. i - 1] in order)
+4   acc <- VALIDATION_MAP2(acc, f(xs[i]), (list, b) -> list ++ [b])
+5 return acc
+```
+
+Because `VALIDATION_MAP2` never short-circuits when `acc` is already `Failure`, every element `xs[i]` is evaluated and all failures accumulate left-to-right; if no element fails, `acc` holds `Success(mappedArray)`.
+
+**Optimizations:** Accumulating iteratively avoids the $O(n)$ stack depth of `foldRight` on `List`; note that `[...list, b]` and error-array spread copy prefixes per element ($O(n^2)$ total copies on long valid or all-invalid arrays), so production `Traverse` implementations accumulate into a local mutable buffer / `Chain` rope before wrapping in immutable `Success`/`Failure`.
+
+**Complexity:** $O(n^2)$ array-copy work in the immutable reference loop ($O(n)$ with amortized append buffer), $O(1)$ stack space. Implementation: [`../examples/lib/05-monad-applicative-traverse-laws.ts`](../examples/lib/05-monad-applicative-traverse-laws.ts).
+
 ### TypeScript Error-Accumulating `Validation` and Batch Traversal
 
 ```typescript
@@ -361,6 +398,36 @@ That fundamental barrier—monads failing to compose generically—is why practi
 2. **Expecting `MonadError` / `Either` to Accumulate Validation Errors:** Using `Either` in a `for`-comprehension or `traverse` aborts on the first invalid field. Use `Validation` / `ValidatedNel` (`Applicative`) at input boundaries, and convert `.toEither` only when transitioning to sequential business logic (`flatMap`).
 3. **Unlawful `Validation` `Monad` Adapter (`Validated.andThen`):** Converting `Validated` to `Either` inside a helper called `flatMap` breaks the consistency law between `Applicative.map2` and `Monad.flatMap`—so `for`-comprehensions silently drop accumulated errors compared to `mapN`.
 4. **Non-Stack-Safe `Traverse` on `List`:** Implementing `List`'s `traverse` via `foldRight` with `map2` overflows the stack on a 20,000-element list when `G` is a strict applicative (`Option`, `Validation`). Production `Traverse[List]` uses iterative accumulation (`foldLeft` + `reverse` or divide-and-conquer balanced splitting for associative effects).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Sequential `for`-comprehension doubling RPC tail latency on independent calls**
+
+- **Naive assumption / failure mode:** A BFF handler writes `for { u <- fetchUser(id); o <- fetchOrders(id) } yield Dashboard(u, o)` over `IO` or `Promise` assuming the runtime automatically parallelizes independent bindings.
+- **Mechanism and observable signal:** Because `for` desugars into monadic `flatMap`, `fetchOrders(id)` is neither constructed nor dispatched until `fetchUser(id)` completes; distributed traces show two non-overlapping sequential spans summing to `p99(user) + p99(orders)` instead of `max(p99(user), p99(orders))`.
+- **Production practice and trade-off:** Replace independent `flatMap` bindings with `Applicative.map2` / `parMapN` (or `Promise.all` over lazy thunks); parallel dispatch cuts latency toward `max(T1, T2)` at the cost of explicit concurrency limits, cancellation wiring, and losing data-dependent branching inside that block.
+
+**Case 2: `composeM` over `List` inside `Option` silently breaking associativity**
+
+- **Naive assumption / failure mode:** Because `List` has a `Traverse` instance, engineers use `composeM[Option, List]` to build a generic `Monad` for `Option[List[A]]` and refactor nested loops assuming all monad laws hold.
+- **Mechanism and observable signal:** `List`'s `sequence` does not satisfy every coherence axiom of a true distributive law with every outer monad `F` (for example, interleaving `List` with `State` or `Option` can change ordering/duplication when regrouping binds); property tests on `composeM` associativity fail on nested `flatMap` groupings.
+- **Production practice and trade-off:** Reach for dedicated, law-tested monad transformers (`OptionT`, `EitherT`, `StateT`) or `cats.Parallel` switching (`Either` ↔ `Validated`) rather than generic `composeM`; dedicated transformers add a thin wrapper type and explicit lifting calls, but preserve associativity unconditionally.
+
+## Expert and Niche Boundary Cases
+
+- **`Validation` satisfying all four Applicative laws without a lawful `Monad` — Trigger:** Running `validationApply` and `validationProduct` across randomized `Success` and `Failure` tuples checking identity, homomorphism, interchange, and product associativity. **Observable signal:** Every law holds identically across all `fast-check` runs (`seed: 111`), yet defining `flatMap` to convert to `Either` would drop second-branch errors compared to `validationMap2`. **Blast radius:** Mixing fail-fast `flatMap` and accumulating `map2` on the same type violates Applicative–Monad consistency and surprises callers expecting complete field-error lists. **Decision/containment rule:** Keep `Validation` strictly `Applicative` (no `flatMap`), and convert explicitly to `Either` via `Parallel` only at sequential workflow boundaries. Proof: [`../examples/typescript/05-monad-applicative-traverse-laws.test.ts`](../examples/typescript/05-monad-applicative-traverse-laws.test.ts) › `"Module 11: all 4 Applicative laws hold for Validation (accumulating errors)"` — asserts identity, homomorphism, interchange, and associativity across randomized `Validation` values (note: the non-existence of a consistent `flatMap` is proved algebraically in [§3](#validatione-a-vs-eithere-a)).
+- **Stateful `Traverse` preserving exact container shape during `zipWithIndex` — Trigger:** Traversing `['a', 'b', 'c']` using `traverseArrayState` with an integer counter state initialized at `0`, alongside verifying `traverseArrayOption(arr, Some) === Some(arr)`. **Observable signal:** Output preserves array length and order (`[['a', 0], ['b', 1], ['c', 2]]`), and negative-element validation accumulates every `neg:<n>` message in input order. **Blast radius:** Reordering elements or skipping `None` inside a custom `Traverse` breaks identity and silently misaligns indices with source elements. **Decision/containment rule:** Verify `traverse(xs, unit) == unit(xs)` and error-order preservation on every custom `Traverse` implementation. Proof: [`../examples/typescript/05-monad-applicative-traverse-laws.test.ts`](../examples/typescript/05-monad-applicative-traverse-laws.test.ts) › `"Module 11: Traverse identity law and State-based zipWithIndex"` — asserts identity into `Option`, complete error accumulation in `Validation`, and exact indexed output `[['a', 0], ['b', 1], ['c', 2]]`.
+- **Infinite `ZipList` `unit(a)` requiring constant corecursion — Trigger:** Implementing positional `ZipList` `Applicative` where `unit(a)` returns a finite singleton `LazyList(a)` instead of `LazyList.continually(a)`. **Observable signal:** `map2(unit(id), LazyList(1, 2, 3))((f, x) => f(x))` truncates to `LazyList(1)`, violating Applicative Left Identity! **Blast radius:** Silent data truncation on every zipped pipeline combining a scalar constant with a stream. **Decision/containment rule:** Define `ZipList.unit(a)` as the infinite repeating stream `LazyList.continually(a)` and avoid forcing `ZipList` to materialize without a finite peer stream. Proof: non-executable — the TypeScript suite in `../examples/` does not define a `ZipList` applicative instance; see [§3 `ZipList` (`LazyList` Under Positional Zipping)](#ziplist-lazylist-under-positional-zipping).
+
+## Continuity
+
+- **Previous module:** [Module 10: Functors, Monads & Kleisli Composition](10-functors-monads-and-kleisli-composition.md) presents `Functor` and `Monad` laws that `Applicative` intentionally weakens.
+- **Next module:** [Module 12: Effects, IO, Trampolining, ST & Streaming](12-effects-io-trampolining-st-and-streaming.md) applies free monads, trampolines, rank-2 `ST`, and resource-safe streaming to real-world I/O.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-four-parts-twelve-modules) places this module at Part 3, stop 11 (`Applicative` laws, `Validation`, `Traverse`, `Const`, fusion, and `composeM` limits).
+- **Cross-track ownership:** [languages/scala · Module 08 §1: Cats 2.13.0 Type-Class Hierarchy and Production Workhorses](../../../languages/scala/modules/08-typelevel-ecosystem-cats-and-cats-effect.md#1-cats-2130-type-class-hierarchy-and-data-types) owns Cats `ValidatedNel`, `Parallel`, and `OptionT` APIs; this track owns the four `Applicative` laws, `Const`/`Id` unification, and distributive-law composition limits.
+- **Cross-track ownership:** [languages/typescript · Module 14 §4.1: Transducers as Higher-Order Step-Reducer Transformations](../../../languages/typescript/modules/14-strict-fp-library-es2024-vs-es6.md#41-transducers-as-higher-order-step-reducer-transformations) owns TypeScript transducer composition; this track owns `Traverse` traversal fusion via product applicatives.
 
 ---
 

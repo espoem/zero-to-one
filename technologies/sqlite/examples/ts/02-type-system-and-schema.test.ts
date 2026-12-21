@@ -1,7 +1,8 @@
 // Module 02: storage classes, affinity, STRICT, rowid, constraints and foreign keys.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { open, scalar, errorCode } from './helpers.ts';
+import { open, scalar, errorCode } from './lib/helpers.ts';
+import { affinity, applyAffinity } from './lib/02-affinity.ts';
 
 const typesOf = (db: ReturnType<typeof open>, sql: string) =>
   db.prepare(sql).raw().all() as unknown[][];
@@ -323,4 +324,23 @@ describe('large integers across the JavaScript boundary', () => {
     const v = db.prepare('SELECT n FROM b').safeIntegers(true).pluck().get();
     assert.equal(v, 9007199254740993n);
   });
+});
+
+test('pure affinity rules match SQLite for the documented trap type names', () => {
+  assert.equal(affinity('BIGINT'), 'INTEGER');
+  assert.equal(affinity('VARCHAR(3)'), 'TEXT');
+  assert.equal(affinity('STRING'), 'NUMERIC');
+  assert.equal(affinity('FLOATING POINT'), 'INTEGER');
+  assert.equal(affinity('CHARINT'), 'INTEGER');
+  assert.equal(affinity(''), 'BLOB');
+  assert.equal(affinity('DOUBLE PRECISION'), 'REAL');
+  assert.equal(affinity('ANY'), 'NUMERIC');
+});
+
+test('applyAffinity converts only lossless values and leaves non-numeric text alone', () => {
+  assert.equal(applyAffinity('0042', 'NUMERIC'), 42);
+  assert.equal(applyAffinity('0042', 'TEXT'), '0042');
+  assert.equal(applyAffinity('abc', 'INTEGER'), 'abc');
+  assert.equal(applyAffinity(42, 'REAL'), 42);
+  assert.deepEqual(applyAffinity(new Uint8Array([1, 2]), 'TEXT'), new Uint8Array([1, 2]));
 });

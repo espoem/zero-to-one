@@ -174,6 +174,30 @@ classDiagram
 | `0x10 - 0x13` | `snaplen` | `uint32` | Snapshot length: maximum number of bytes captured per packet (e.g., `65535` or `262144`). |
 | `0x14 - 0x17` | `network` | `uint32` | Data Link Type (DLT). `1` = `LINKTYPE_ETHERNET` (10/100/1000Mbps Ethernet frames). |
 
+Implementation: [`../examples/lib/01-pcap-parser.ts`](../examples/lib/01-pcap-parser.ts) exports `parsePcapGlobalHeader` and `parsePcapPacketRecord`.
+
+<!-- algorithm: PARSE_PCAP_GLOBAL_HEADER lib=../examples/lib/01-pcap-parser.ts#parsePcapGlobalHeader -->
+
+```text
+PARSE_PCAP_GLOBAL_HEADER(buffer)
+  // invariant: every field read stays inside the 24-byte header and uses the endianness selected by magic_number
+  1 if length(buffer) < 24 then return ERROR "too small"
+  2 magic <- read_u32_be(buffer, 0)
+  3 little_endian <- (magic = 0xd4c3b2a1)
+  4 if magic != 0xa1b2c3d4 and not little_endian then return ERROR "bad magic"
+  5 version_major <- read_u16(buffer, 4, little_endian)
+  6 version_minor <- read_u16(buffer, 6, little_endian)
+  7 this_zone <- read_i32(buffer, 8, little_endian)
+  8 sig_figs <- read_u32(buffer, 12, little_endian)
+  9 snap_len <- read_u32(buffer, 16, little_endian)
+  10 network <- read_u32(buffer, 20, little_endian)
+  11 return header(magic, version_major, version_minor, this_zone, sig_figs, snap_len, network)
+```
+
+**Complexity:** $O(1)$ time and $O(1)$ auxiliary space (seven fixed-offset header fields).
+
+**Optimizations:** Rejecting short buffers before any decode avoids partial-state errors; choosing one endianness flag once removes per-field branches; returning a fixed-shape object lets callers read all seven fields without reparsing. The trade-off is that the original magic value is preserved alongside decoded fields, so callers must still inspect endianness when interpreting subsequent record headers.
+
 ### 2. Libpcap Packet Record Header (16 Bytes)
 
 | Byte Offset | Field Name | Data Type | Purpose & Canonical Value |
@@ -182,6 +206,27 @@ classDiagram
 | `0x04 - 0x07` | `ts_usec` | `uint32` | Microsecond fraction of arrival timestamp (or nanoseconds in nanosecond pcap). |
 | `0x08 - 0x0B` | `incl_len` | `uint32` | Number of packet bytes actually captured and saved in this record ($\le \text{snaplen}$). |
 | `0x0C - 0x0F` | `orig_len` | `uint32` | Actual length of packet as transmitted over the physical wire. |
+
+<!-- algorithm: PARSE_PCAP_PACKET_RECORD lib=../examples/lib/01-pcap-parser.ts#parsePcapPacketRecord -->
+
+```text
+PARSE_PCAP_PACKET_RECORD(buffer, offset)
+  // invariant: 0 <= offset and offset + 16 + incl_len <= length(buffer) before the frame slice is returned
+  1 if length(buffer) - offset < 16 then return ERROR "truncated record"
+  2 ts_sec <- read_u32_be(buffer, offset)
+  3 ts_usec <- read_u32_be(buffer, offset + 4)
+  4 incl_len <- read_u32_be(buffer, offset + 8)
+  5 orig_len <- read_u32_be(buffer, offset + 12)
+  6 frame_start <- offset + 16
+  7 frame_end <- frame_start + incl_len
+  8 if frame_end > length(buffer) then return ERROR "truncated frame"
+  9 frame <- slice(buffer, frame_start, frame_end)
+  10 return (record_header(ts_sec, ts_usec, incl_len, orig_len), frame, frame_end)
+```
+
+**Complexity:** $O(1)$ time excluding the zero-copy frame slice; $O(1)$ auxiliary space.
+
+**Optimizations:** Reading the 16-byte record header at a computed offset avoids rescanning earlier records; returning `frame_end` as `nextOffset` makes sequential file walks a single linear pass. The slice is a view rather than a copy, trading memory retention of the capture buffer for zero-copy parsing.
 
 If `incl_len < orig_len`, the packet was truncated during capture due to the configured `snaplen` parameter.
 
@@ -271,6 +316,38 @@ Despite paying for a 10 Gbps pipe, a single TCP stream achieves less than 0.07% 
 | **Packet Inspection** | Slow user-space `libpcap` copies every packet across kernel-user boundary using `recvfrom()`. | Zero-copy `AF_XDP` sockets and memory-mapped ring buffers (`PACKET_MMAP`). | Eliminates packet memory copies and TLB cache invalidation under multi-million packet-per-second loads. |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Snaplen Truncation Misread as Malformed Payload**
+
+- **Naive assumption / failure mode:** A pipeline assumes every captured record contains the complete on-wire packet and parses transport payloads from `incl_len` bytes without checking `orig_len`.
+- **Mechanism and observable signal:** When `snaplen` is smaller than the frame, `incl_len` records the captured prefix while `orig_len` retains the wire length; the frame slice ends early, so application payload decoders see truncated TLS/DNS records and emit parse errors or bogus payload lengths on frames that were valid on the wire.
+- **Production practice and trade-off:** Preserve both lengths in capture metadata and make analyzers distinguish capture truncation from protocol malformation; raising `snaplen` restores payload visibility at the cost of capture disk I/O and retention of sensitive payload bytes, while lowering it saves space but loses application evidence.
+
+**Case 2: High-BDP Path Starved by an Unscaled Window**
+
+- **Naive assumption / failure mode:** Operators upgrade a transatlantic path to 10 Gbps and assume single-stream throughput will scale because propagation delay and link rate are unchanged from the WAN design point.
+- **Mechanism and observable signal:** With an 80 ms RTT the BDP is roughly 100 MB, so an unscaled 64 KB window bounds one stream near 6.55 Mbps; link utilization stays low while every request pays the full RTT serialization cadence, visible as low throughput with low loss on a high-RTT path.
+- **Production practice and trade-off:** Negotiate RFC 7323 window scaling, size socket buffers to the path BDP, and pair large windows with pacing or AQM; the larger in-flight window raises per-connection memory and can deepen queues on bottleneck links unless queue management bounds delay.
+
+**Case 3: Full-Payload Capture Perturbing a Busy Tap**
+
+- **Naive assumption / failure mode:** An engineer attaches a default full-packet capture to a high-rate interface during an incident, assuming capture is passive and cannot change the traffic it observes.
+- **Mechanism and observable signal:** Copying every packet across the kernel-user boundary and writing it to disk consumes CPU and ring buffer space; once the capture ring overflows the kernel increments drop counters and missing packets distort retransmission and timing analysis, while the capture process itself appears busy.
+- **Production practice and trade-off:** Scope captures with a tight BPF filter, bounded snap length, and ring-buffered file rotation, or use zero-copy `AF_PACKET`/`AF_XDP` taps when line rate demands it; tighter filters and shorter snapshots reduce perturbation but may omit the bytes needed to prove payload-level corruption.
+
+## Expert and Niche Boundary Cases
+
+- **Checksum self-exclusion during incremental IPv4 verification — Trigger:** A router or host recomputes the IPv4 header checksum by summing all 16-bit words including bytes 10–11 where the old checksum is stored. **Observable signal:** The computed field mismatches a valid packet, or a packet whose checksum is valid is rejected after TTL decrement because the checksum words were summed twice. **Blast radius:** Every forwarded packet on the affected path fails verification or is silently dropped by checksum-offloading NICs and middleboxes. **Decision/containment rule:** Zero or skip the checksum field before folding the one's-complement sum, and validate recomputation by checking that including the stored checksum folds to all ones. Proof: [`../examples/01-pcap-and-packet-parser.test.ts`](../examples/01-pcap-and-packet-parser.test.ts) › `"property test: IPv4 checksum calculation satisfies one-complement property"` — generates headers with varying addresses and IDs, writes the computed checksum at bytes 10–11, and asserts `parseIPv4Header` reports `isValidChecksum === true`.
+- **Opposite-endian pcap global header swaps every multi-byte field — Trigger:** A capture written on a little-endian host is parsed on a big-endian reader so the magic reads as `0xd4c3b2a1` and all later 16/32-bit fields are byte-swapped. **Observable signal:** `versionMajor`, `snapLen`, and `network` decode to implausible values unless each field is read with the swapped endianness selected from the magic. **Blast radius:** Whole capture files become unreadable or silently yield wrong snapshot limits and link types. **Decision/containment rule:** Select per-file endianness from the two valid magic values before decoding any field and reject all other magic values. Proof: non-executable — the suite in `../examples/` exercises only the native big-endian magic path and does not construct a byte-swapped header; see [§3](#3-dissecting-the-wire-the-libpcap-binary-architecture).
+- **Truncated trailing packet record must fail before slicing — Trigger:** A capture file is cut mid-record after the 16-byte record header or partway through `incl_len` frame bytes. **Observable signal:** `frameEnd` exceeds `buffer.length`, so a slice without a bounds check silently returns short bytes that look like a malformed Ethernet frame. **Blast radius:** Downstream dissectors misattribute corruption and can read stale offsets from a partially loaded buffer. **Decision/containment rule:** Validate `offset + 16 + incl_len <= buffer.length` before creating any frame slice and treat the record as truncated. Proof: non-executable — the suite in `../examples/` covers global-header and IPv4 parsing but has no packet-record fixture; see [§3](#3-dissecting-the-wire-the-libpcap-binary-architecture).
+
+## Continuity
+
+- **Next module:** [Module 02: Link Layer Mechanics, Switching & Physical MTU Dynamics](02-link-layer-and-switching.md) descends into the Ethernet frame, VLAN tags, ARP/NDP, and MTU boundaries that carry the packets dissected here.
+- **Study path:** Stop 1 of 6 (Packet Foundations & Link Boundary) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-packet-foundations-to-linux-operations).
+- **Cross-track ownership:** [languages/javascript · Module 11 §2: Typed arrays and DataView](../../../languages/javascript/modules/11-binary-data-memory-model.md#2-typed-arrays-and-dataview) owns binary buffer views and host byte-order handling in the language runtime; this track owns wire-order layout, encapsulation, capture file headers, and latency economics.
 
 ## Interview Drill
 

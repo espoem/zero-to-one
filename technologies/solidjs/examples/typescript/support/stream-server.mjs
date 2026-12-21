@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 
 const src = `import { createMemo, Loading } from "solid-js";
 export function App() {
-  const data = createMemo(async () => { await new Promise((r) => setTimeout(r, 60)); return { n: 42 }; });
+  const data = createMemo(async () => { await new Promise((r) => setTimeout(r, 200)); return { n: 42 }; });
   return <main><h1>shell</h1><Loading fallback={<i>wait</i>}><b>{data().n}</b></Loading></main>;
 }`;
 const out = new URL('../.generated/', import.meta.url);

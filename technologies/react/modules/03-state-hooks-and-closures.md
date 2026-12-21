@@ -1,6 +1,6 @@
 # 03 · State, Hooks & Closures
 
-> **Track:** `technologies/react` · **React:** 19.3.1 · **Proofs:** [`examples/03-state/state.test.tsx`](../examples/03-state/state.test.tsx), [`examples/03-state/fetch-machine.ts`](../examples/03-state/fetch-machine.ts)
+> **Track:** `technologies/react` · **React:** 19.3.1 · **Proofs:** [`examples/03-state/state.test.tsx`](../examples/03-state/state.test.tsx), [`examples/03-state/fetch-machine.ts`](../examples/lib/03-fetch-machine.ts)
 >
 > **Cross-links.** Lexical scope and closures as a language mechanism are owned by [languages/javascript](../../../languages/javascript/README.md); this module covers only how React's render model _creates_ closures. Hook signatures, `useState<T>` inference, `useRef` overloads and discriminated-union action types are typed in [TypeScript M12](../../../languages/typescript/modules/12-typing-ui-frameworks.md).
 
@@ -108,22 +108,29 @@ DISPATCH-SET-STATE(fiber, queue, action)
 
 ### 3.2 Processing the queue during render
 
-In `updateReducer`, React walks the queue and applies every update whose lane is included in the current render's lanes:
+In `updateReducer`, React walks the queue and applies every update whose lane is included in the current render's lanes ([`03-update-queue.ts`](../examples/lib/03-update-queue.ts) models the queue and rebase steps):
+
+<!-- algorithm: PROCESS-QUEUE lib=../examples/lib/03-update-queue.ts#processUpdateQueue -->
 
 ```text
 PROCESS-QUEUE(hook, renderLanes)
-  state ← hook.baseState; newBase ← NIL; newBaseQueue ← []
-  for each update u in (hook.baseQueue ++ hook.queue.pending) do
-    if u.lane ⊄ renderLanes then                         ▷ not part of this render
-       if newBaseQueue = [] then newBase ← state          ▷ freeze base before first skip
-       append u to newBaseQueue
-    else
-       if newBaseQueue ≠ [] then append CLONE(u) with lane NoLane to newBaseQueue  ▷ keep for rebase
-       state ← u.hasEagerState ? u.eagerState : REDUCER(state, u.action)
-  hook.memoizedState ← state
-  hook.baseState ← (newBaseQueue = [] ? state : newBase)
-  hook.baseQueue ← newBaseQueue
+1   state ← hook.baseState; newBase ← NIL; newBaseQueue ← EMPTY-LIST()
+2   // invariant: every update already visited in this loop is either applied to state in enqueue order or retained in newBaseQueue, and newBase is the state before the first retained update
+3   for each update u in hook.baseQueue followed by hook.queue.pending do
+4       if u.lane ∉ renderLanes then
+5           if newBaseQueue = EMPTY-LIST() then newBase ← state
+6           APPEND(newBaseQueue, u)
+7       else
+8           if newBaseQueue ≠ EMPTY-LIST() then APPEND(newBaseQueue, CLONE(u) with lane NoLane)
+9           state ← u.hasEagerState ? u.eagerState : REDUCER(state, u.action)
+10  hook.memoizedState ← state
+11  hook.baseState ← (newBaseQueue = EMPTY-LIST() ? state : newBase)
+12  hook.baseQueue ← newBaseQueue
+13  hook.queue.pending ← NIL
+14  return state
 ```
+
+**Optimizations:** the circular pending list gives O(1) append and O(1) access to the oldest update; the base queue stores only skipped updates plus clones of applied updates that followed a skip, so a render costs O(q) time and O(q) space in the q updates it examines instead of replaying history from the beginning; the eager-state shortcut skips scheduling altogether when the computed state is `Object.is`-equal. The trade-off is that replays require reducers and updaters to be pure.
 
 ### 3.3 Rebasing: why updaters must be pure
 
@@ -192,7 +199,7 @@ A closure created during render $r$ captures $\sigma_r$. It becomes **stale** wh
 
 ### 6.2 Reducers as state machines
 
-`useReducer(reducer, initialArg, init?)` moves update logic out of event handlers into a pure function `(state, event) → state`. Modelled as a **finite-state machine** — a set of states $Q$, events $\Sigma$, and transition function $\delta: Q \times \Sigma \to Q$ — the reducer makes impossible states unrepresentable and illegal transitions explicit ([`fetch-machine.ts`](../examples/03-state/fetch-machine.ts)):
+`useReducer(reducer, initialArg, init?)` moves update logic out of event handlers into a pure function `(state, event) → state`. Modelled as a **finite-state machine** — a set of states $Q$, events $\Sigma$, and transition function $\delta: Q \times \Sigma \to Q$ — the reducer makes impossible states unrepresentable and illegal transitions explicit ([`fetch-machine.ts`](../examples/lib/03-fetch-machine.ts)):
 
 ```mermaid
 stateDiagram-v2
@@ -205,6 +212,22 @@ stateDiagram-v2
     success --> idle: RESET
     error --> idle: RESET
 ```
+
+<!-- algorithm: FETCH-MACHINE lib=../examples/lib/03-fetch-machine.ts#fetchMachine -->
+
+```text
+FETCH-MACHINE(state, event)
+1   // invariant: every (state, event) pair has a defined result; an illegal event returns the identical state reference
+2   if state.status ∈ {idle, error, success} then
+3       if event.type = FETCH then return {status: loading}
+4       if event.type = RESET then return {status: idle}
+5       return state
+6   if event.type = RESOLVE then return {status: success, data: event.data}
+7   if event.type = REJECT then return {status: error, error: event.error}
+8   return state
+```
+
+**Optimizations:** the tagged-union switch is an exhaustive O(1) dispatch over a constant number of states and events, and returning the same object for ignored events lets `useReducer` skip committing; the trade-off is that unexpected events are silently ignored rather than reported, so event producers must be modelled explicitly.
 
 Two design choices in that reducer matter at runtime:
 
@@ -328,6 +351,40 @@ The anti-pattern to avoid in interviews and code alike: **copying server data in
 | `<Context value>`, conditional `use(Context)`, custom hooks share logic not state | "context" (3 tests) |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: An impure updater produces different results during lane rebasing**
+
+- **Naive assumption / failure mode:** A state updater reads `Date.now()`, a ref, or another external value, or mutates the previous state object in place, and the team assumes it runs exactly once per click.
+- **Mechanism and observable signal:** With a transition updater `n => n + 10` and a later urgent updater `n => n * 2` from 0, the urgent render skips the transition update and shows 0, then the transition render replays both in enqueue order to reach 20; impure updaters run again during replay and in Strict Mode, producing non-deterministic output and repeated side effects.
+- **Production practice and trade-off:** Keep reducers and updaters pure functions of their arguments, move logging or side effects into event handlers or effects, and accept that updaters may execute more than once per logical update.
+
+**Case 2: External-store updates ignore transition scheduling**
+
+- **Naive assumption / failure mode:** Wrapping an external store's `set` call in `startTransition` is expected to make store-driven renders interruptible and non-blocking.
+- **Mechanism and observable signal:** `useSyncExternalStore` deliberately schedules store-change notifications synchronously so a concurrent render cannot commit torn snapshots, so an urgent store mutation still blocks in the same priority class and the screenshots or Profiler show synchronous renders despite the transition wrapper.
+- **Production practice and trade-off:** Keep store snapshots small and immutable, split rarely changing and frequently changing data into separate stores or contexts, and move non-urgent derived views into React state or `useDeferredValue`; the trade-off is consistency guarantees over interruptibility.
+
+**Case 3: An illegal reducer event is silently ignored instead of rejected**
+
+- **Naive assumption / failure mode:** A late `RESOLVE` response arriving after a `RESET` is expected to surface as an error or at least confirm that it was dropped; instead the reducer returns the same state object and nothing re-renders.
+- **Mechanism and observable signal:** The total state machine returns the identical state reference for illegal events, so `useReducer` bails out and logs no warning; the only observable signal is a missing UI update or absent effect while the network request reported success.
+- **Production practice and trade-off:** Model every event the transport can deliver, attach request identifiers so stale responses are classified explicitly, and log ignored transitions at the event boundary rather than inside the reducer, trading a little reducer simplicity for diagnosable stale-response handling.
+
+## Expert and Niche Boundary Cases
+
+- **Swapping hook kinds at the same list index warns about hook order — Trigger:** a component conditionally calls `useRef(0)` in one branch and `useState(0)` in the other at the same hook position. **Observable signal:** rerendering across the branch emits a console error matching `change in the order of Hooks` (or throws, depending on the hook kinds). **Blast radius:** hook state is matched only by list position, so later hooks can read another hook's `memoizedState` and queue, corrupting state silently before a crash. **Decision/containment rule:** call the same hooks in the same order and kind on every render; put conditional logic after hooks or extract separate components. Proof: [`../examples/03-state/state.test.tsx`](../examples/03-state/state.test.tsx) › `"NEGATIVE: swapping hook kinds at the same index warns about hook order"` — asserts the DEV hook-order warning fires when the same index changes hook kind.
+- **`use(Context)` works after an early return while `useContext` remains positional — Trigger:** a component returns early for `show={false}` and calls `use(Theme)` only in the other branch. **Observable signal:** the tree renders `<b>dark</b>` for the shown instance and `<i>hidden</i>` for the hidden one without a hook-order error, unlike a conditional `useState` or `useContext`. **Blast radius:** generalising the exemption to all hooks reintroduces hook-order crashes, while assuming `use` needs a provider-specific path breaks the React 19 `use` contract. **Decision/containment rule:** allow conditional `use` only for context and promise reads, keep stateful hooks unconditional at the top level, and use `<Theme value>` as the provider in React 19. Proof: [`../examples/03-state/state.test.tsx`](../examples/03-state/state.test.tsx) › `"<Context value> is the provider in React 19 and use(Context) may be conditional"` — asserts the conditional context read renders successfully under the value-form provider.
+- **SSR requires `getServerSnapshot` and uses it instead of `getSnapshot` — Trigger:** `renderToString` renders a component calling `useSyncExternalStore(subscribe, getSnapshot)` without a third argument, and another call provides a server snapshot returning `-1`. **Observable signal:** the first render throws `/Missing getServerSnapshot/`; the second renders `<p>-1</p>` rather than the client snapshot 7. **Blast radius:** a missing server snapshot crashes SSR, and a server snapshot that differs from the first client read produces hydration mismatches or recoverable client renders. **Decision/containment rule:** always pass a stable `getServerSnapshot` whose value matches the first client render, updating after hydration if the client value differs. Proof: [`../examples/03-state/state.test.tsx`](../examples/03-state/state.test.tsx) › `"getServerSnapshot is used for SSR and is required there"` — asserts server snapshot rendering and the throw when the third argument is absent.
+
+## Continuity
+
+- **Previous module:** [Module 02: The Fiber Reconciler & the Commit Phase](02-fiber-reconciler-and-commit.md) shows where the hook list lives on the fiber and how commits apply work.
+- **Next module:** [Module 04: Effects & Synchronization](04-effects-and-synchronization.md) covers what happens after commit when components reconcile external systems.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 03 of 12, the state and hooks layer between reconciliation and effects.
+- **Cross-track ownership:** [languages/javascript · Module 03 §4: Closures](../../../languages/javascript/modules/03-execution-contexts-scope-closures.md#4-closures) owns lexical environments and closure capture mechanics; this track adds React snapshots, stale closures and update queue rebasing.
+- **Cross-track ownership:** [languages/typescript · Module 12 §3: React: hooks, events, refs, context](../../../languages/typescript/modules/12-typing-ui-frameworks.md#3-react-hooks-events-refs-context) owns hook, reducer and ref typing; this track adds the runtime hook list, dispatcher and update queue behaviour.
 
 ## Interview Drill
 

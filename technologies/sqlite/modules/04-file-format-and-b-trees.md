@@ -1,6 +1,6 @@
 # Module 04: The File Format and B-Trees
 
-The SQLite database file is a public, stable, documented format ([fileformat2](https://www.sqlite.org/fileformat2.html)). Every version since 3.0.0 (2004) can read it, and the developers have committed to keeping it readable through 2050. Because the format is so stable, it can be taught byte by byte, and every claim can be proven by decoding files that SQLite wrote. This module does exactly that: [`examples/ts/file-format.ts`](../examples/ts/file-format.ts) is a ~200-line reader that decodes the header, B-tree pages, cells, varints and records, and [`examples/ts/04-file-format-and-b-trees.test.ts`](../examples/ts/04-file-format-and-b-trees.test.ts) checks it against real databases.
+The SQLite database file is a public, stable, documented format ([fileformat2](https://www.sqlite.org/fileformat2.html)). Every version since 3.0.0 (2004) can read it, and the developers have committed to keeping it readable through 2050. Because the format is so stable, it can be taught byte by byte, and every claim can be proven by decoding files that SQLite wrote. This module does exactly that: [`examples/ts/file-format.ts`](../examples/ts/lib/file-format.ts) is a ~200-line reader that decodes the header, B-tree pages, cells, varints and records, and [`examples/ts/04-file-format-and-b-trees.test.ts`](../examples/ts/04-file-format-and-b-trees.test.ts) checks it against real databases.
 
 > **Owned elsewhere.** The theory of slotted pages, B-trees versus B+trees, and the read/write/space amplification trade-off is taught in [data-systems Module 02 § 1](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#1-physical-page-organization-the-slotted-page-architecture) and [§ 2](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#2-in-place-update-engines-b-trees-btrees-and-b-link-trees). Buffer-pool theory is in [data-systems Module 04](../../../architecture/data-systems/modules/04-buffer-management-and-operating-system-io.md). This module is the SQLite realisation.
 
@@ -150,16 +150,20 @@ Cost: one page read per level. Fan-out for a table interior page is high, becaus
 
 SQLite stores integers in a **variable-length big-endian format** of 1 to 9 bytes ([§ 1.6](https://www.sqlite.org/fileformat2.html#varint)). The first eight bytes each contribute 7 bits, with the high bit meaning "another byte follows". A ninth byte, if reached, contributes all 8 bits, so 8 × 7 + 8 = 64 bits fit in nine bytes.
 
+<!-- algorithm: DECODE-VARINT lib=../examples/ts/lib/file-format.ts#decodeVarint -->
+
 ```text
 DECODE-VARINT(buf, off)
   1  v ← 0
-  2  for i ← 0 to 7                          ▹ invariant: v holds the 7·i payload bits read so far
+  2  for i ← 0 to 7                          ▹ // invariant: v holds the 7·i payload bits read so far
   3      b ← buf[off + i]
   4      v ← (v << 7) | (b & 0x7F)
   5      if b & 0x80 = 0: return (v, i + 1)
   6  v ← (v << 8) | buf[off + 8]              ▹ the 9th byte contributes all 8 bits
   7  return (as_signed_64(v), 9)
 ```
+
+**Optimizations:** the loop stops at the first byte whose continuation bit is clear, so small integers decode in one read (O(1) for 0..127 and O(log2 v) generally, at most 9 bytes); the ninth byte adds all 8 bits so 64-bit integers fit without a tenth byte. The trade-off is that negative values always take nine bytes, which is why SQLite never assigns negative rowids automatically. Implemented in [`../examples/ts/lib/file-format.ts`](../examples/ts/lib/file-format.ts) and round-trip tested over boundary and pseudo-random 64-bit values.
 
 | Value range                   | Bytes |
 | ----------------------------- | ----- |
@@ -199,15 +203,19 @@ Consequences of this format:
 
 A cell's payload may be larger than fits on one page. With usable size U, a table-leaf cell keeps its whole payload locally only if the payload _P_ ≤ X = U − 35. Otherwise ([§ 1.6](https://www.sqlite.org/fileformat2.html#b_tree_pages)):
 
+<!-- algorithm: LOCAL-PAYLOAD lib=../examples/ts/lib/file-format.ts#localPayloadSize -->
+
 ```text
 LOCAL-PAYLOAD(P, U)                     ▹ table-leaf cells; index cells use a smaller X
   1  X ← U − 35
-  2  if P ≤ X: return P
+  2  if P ≤ X: return P                  ▹ // invariant: P ≤ X needs no overflow page
   3  M ← ⌊(U − 12) · 32 / 255⌋ − 23        ▹ minimum local, 489 when U = 4096
   4  K ← M + ((P − M) mod (U − 4))
   5  if K ≤ X: return K                    ▹ fill the last overflow page exactly
   6  return M
 ```
+
+**Optimizations:** choosing the largest local prefix K that leaves the remainder an exact multiple of (U − 4) removes an almost-empty trailing overflow page; the trade-off is that a row rewrite may need to move the split point when payload size changes, and index cells use a different, smaller threshold. Implemented in [`../examples/ts/lib/file-format.ts`](../examples/ts/lib/file-format.ts). Complexity: O(1) time and space.
 
 After the local bytes comes a 4-byte page number, the head of a singly linked **overflow chain**. Each overflow page holds a 4-byte next-page pointer and U − 4 bytes of payload. The test stores a 10,000-byte BLOB on 4096-byte pages and checks that the local prefix matches `LOCAL-PAYLOAD`, that the overflow pointer is one of the pages `dbstat` labels `overflow`, and that the chain length is ⌈(P − local) / (U − 4)⌉.
 
@@ -282,7 +290,7 @@ In the 3.54 CLI, `.diskused` produces the per-object report that `sqlite3_analyz
 
 ## 9a. Lab: decode a row by hand
 
-The reader in [`examples/ts/file-format.ts`](../examples/ts/file-format.ts) is small enough to read in one sitting. The core of the record decoder:
+The reader in [`examples/ts/file-format.ts`](../examples/ts/lib/file-format.ts) is small enough to read in one sitting. The core of the record decoder:
 
 ```ts
 export function parseRecord(
@@ -351,6 +359,39 @@ The file format itself has not changed incompatibly since 3.0.0. Newer features 
 8. **Hand-editing `sqlite_schema` with `writable_schema`** corrupts the root-page mapping. Treat it as a last-resort recovery tool.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A hand-written reader forgets page 1's 100-byte header offset**
+
+- **Naive assumption / failure mode:** A tool decoding `sqlite_schema` treats every page as starting with a B-tree page header at offset 0.
+- **Mechanism and observable signal:** Page 1 begins with the 100-byte database header, so the B-tree header starts at byte 100; reading offset 0 yields the ASCII magic (`0x53` = 'S') instead of a valid page type and cell count, producing garbage or an exception.
+- **Production practice and trade-off:** Special-case page 1 in every raw reader and validate the page type against `{0x02, 0x05, 0x0a, 0x0d}` before parsing; for production tooling prefer the supported API or `.recover` rather than parsing pages by hand.
+
+**Case 2: A raw decoder assumes every record has the current column count**
+
+- **Naive assumption / failure mode:** After `ALTER TABLE ADD COLUMN`, an external reader expects each record header to contain one serial type per current column.
+- **Mechanism and observable signal:** Old records keep their original shorter serial-type list because trailing columns default to NULL or their declared default; reading the header yields fewer serial types than the schema's column count.
+- **Production practice and trade-off:** Pad missing trailing columns with defaults/NULLs when decoding and never rewrite the table for a simple add; readers must tolerate short records, while writers should still validate column types in `STRICT` tables.
+
+**Case 3: An index B-tree is assumed to store only keys in interior pages**
+
+- **Naive assumption / failure mode:** Capacity planning treats index B-trees like table B+trees, assuming interior pages hold only pointers and small divider keys.
+- **Mechanism and observable signal:** Index interior pages also carry full payload records (index columns plus rowid, or the full row for `WITHOUT ROWID`), so a 4,096-byte page holds fewer children and index trees are deeper than table trees for wide keys.
+- **Production practice and trade-off:** Index narrow columns or covering projections, and inspect `dbstat` levels for oversized indexes; wide covering indexes reduce table lookups but lower fan-out and increase write amplification.
+
+## Expert and Niche Boundary Cases
+
+- **Changing `page_size` is ignored in WAL mode — Trigger:** `PRAGMA page_size = 8192` followed by `VACUUM` on a database currently in WAL mode. **Observable signal:** The page size does not change; the pragma is silently ineffective until the database leaves WAL mode. **Blast radius:** Storage-layout changes and capacity assumptions silently diverge from reality. **Decision/containment rule:** Switch to `journal_mode = DELETE` (with no other connections) before changing `page_size` and running `VACUUM`, then re-enable WAL. Proof: [`../examples/ts/04-file-format-and-b-trees.test.ts`](../examples/ts/04-file-format-and-b-trees.test.ts) › `"page_size changes only via VACUUM, and never while in WAL mode"` — asserts the page size stays at its old value in WAL mode and changes only after leaving WAL and vacuuming.
+- **`auto_vacuum` change waits for a full VACUUM — Trigger:** `PRAGMA auto_vacuum = INCREMENTAL` is issued after tables already exist, and `incremental_vacuum` is expected to release pages immediately. **Observable signal:** The mode does not take effect (or pointer-map state is absent) until a full `VACUUM` rebuilds the file. **Blast radius:** Disk-reclamation plans fail and the file keeps growing on mobile or embedded devices. **Decision/containment rule:** Set `auto_vacuum` before creating the first table, or schedule a full `VACUUM` during a maintenance window after changing it. Proof: [`../examples/ts/04-file-format-and-b-trees.test.ts`](../examples/ts/04-file-format-and-b-trees.test.ts) › `"negative: changing auto_vacuum after tables exist needs a VACUUM to take effect"` — asserts the pragma is ineffective on an existing database until a full `VACUUM` is run.
+- **Overflow chain length follows the local-payload formula — Trigger:** A 10,000-byte BLOB is stored on 4,096-byte pages and its cell is decoded by a raw reader. **Observable signal:** The local prefix equals `localPayloadSize(P, U)`, the overflow pointer names a page reported as `overflow` by `dbstat`, and the chain length is `ceil((P - local) / (U - 4))`. **Blast radius:** Raw readers, forensic tools and custom VFSes miscompute payload boundaries and read truncated blobs. **Decision/containment rule:** Reuse the exact `X = U - 35`, `M = floor((U - 12) * 32 / 255) - 23` formula and follow the linked pages rather than assuming all payload is local. Proof: [`../examples/ts/04-file-format-and-b-trees.test.ts`](../examples/ts/04-file-format-and-b-trees.test.ts) › `"a payload larger than U-35 keeps a computed prefix locally and chains the rest"` — asserts the local prefix, overflow-page identity and chain length for a 10,000-byte BLOB.
+
+## Continuity
+
+- **Previous module:** [Module 03: The SQL Dialect and Its Modern Features](03-sql-dialect-and-features.md)
+- **Next module:** [Module 05: Transactions, Locking and the Rollback Journal](05-transactions-locking-and-rollback-journal.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 4, the physical file format.
+- **Cross-track ownership:** [data-systems · Module 02 §1: Physical Page Organization: The Slotted-Page Architecture](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#1-physical-page-organization-the-slotted-page-architecture) and [data-systems · §2: In-Place Update Engines: B-Trees, B+Trees, and B-Link Trees](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#2-in-place-update-engines-b-trees-btrees-and-b-link-trees) own slotted-page and B-tree theory; this track adds SQLite's byte-level header, varints, records, overflow pages and freelist.
 
 ## Interview Drill
 

@@ -214,6 +214,68 @@ In the browser's CSS Object Model (CSSOM), any declarations that appear after a 
 
 ---
 
+## Algorithm: Specificity calculation
+
+<!-- algorithm: SPECIFICITY lib=../examples/lib/02-specificity.ts#calculateSpecificity -->
+
+```text
+SPECIFICITY(selector)
+ 1  total ← (0, 0, 0)
+ 2  scan selector components from left to right, skipping whitespace and combinators
+ 3  for each component do
+ 4      // invariant: total equals the summed contribution of all components scanned so far
+ 5      if component is #id then total ← total + (1, 0, 0)
+ 6      else if component is .class or [attribute] then total ← total + (0, 1, 0)
+ 7      else if component is a pseudo-element then total ← total + (0, 0, 1)
+ 8      else if component is :where(...) then total ← total + (0, 0, 0)
+ 9      else if component is :is(...), :not(...), or :has(...) then
+10          total ← total + max over top-level comma branches of SPECIFICITY(branch)
+11      else if component is a pseudo-class then total ← total + (0, 1, 0)
+12      else if component is a type selector then total ← total + (0, 0, 1)
+13  return total
+```
+
+**Invariants:** The loop invariant holds because every branch adds exactly the specificity contribution mandated by Selectors Level 4 for that component, and the functional branches reduce to a smaller `SPECIFICITY` problem over their top-level comma branches, so the final tuple is the selector's specificity.
+
+**Complexity:** O(n) over the selector characters, with recursion bounded by nesting depth of functional pseudo-classes.
+
+**Optimizations:** A single left-to-right scan skips building an AST, and `:where()` skips its argument entirely because it always contributes zero; the trade-off is that malformed selectors are not rejected, only scored structurally.
+
+The runnable implementation lives in [`../examples/lib/02-specificity.ts`](../examples/lib/02-specificity.ts) (`calculateSpecificity`, `compareSpecificity`) and is exercised by the kernel tests in `../examples/`.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: :is() leaks the highest branch specificity into every grouped selector**
+
+- **Naive assumption / failure mode:** Grouping `.button` and `#checkout .button` inside `:is(...)` is assumed to let each branch keep its own specificity just like a comma list.
+- **Mechanism and observable signal:** `:is()` takes the maximum specificity among its arguments for the whole selector, so the rule acquires `(1, 0, 0)` even for `.button` matches; DevTools shows an unexpected ID column and later single-class overrides stop winning.
+- **Production practice and trade-off:** Use `:where()` for zero-specificity grouping or split branches into separate rules when they must keep distinct weights; splitting duplicates declarations but keeps override math predictable.
+
+**Case 2: Relational :has() selectors broaden style invalidation across sibling lists**
+
+- **Naive assumption / failure mode:** Replacing a JavaScript toggle class with `li:has(+ li.selected)` is assumed to cost the same as a simple class selector.
+- **Mechanism and observable signal:** The selector engine must track relational matches for every candidate subject, so toggling `selected` during rapid keyboard navigation shows elevated Recalculate Style time in the Performance panel and measurable INP growth on long lists.
+- **Production practice and trade-off:** Keep the `:has()` subject narrow with a child combinator, cap candidate scope with containment, and fall back to explicit state classes on very long lists; explicit classes add DOM bookkeeping but keep invalidation local.
+
+**Case 3: Loose declarations after nested rules change order without CSSNestedDeclarations**
+
+- **Naive assumption / failure mode:** The source block `.card { padding: 1rem; & > h2 { color: red; } color: blue; }` is assumed to keep `color: blue` after the nested rule in every engine.
+- **Mechanism and observable signal:** Engines implementing CSSNestedDeclarations group trailing declarations into an ordered node, while older nesting implementations hoisted them above the nested rule; the symptom is `h2` or the card landing on a different computed color in the older engine and `cssRules` serializing in the wrong order.
+- **Production practice and trade-off:** Write loose declarations before nested blocks or keep a compatibility rule, and verify the CSSOM order on target engines; leading declarations are visually less intuitive but avoid engine-specific cascade reordering.
+
+## Expert and Niche Boundary Cases
+
+- **:where() stays strictly zero-specificity even with IDs and classes inside — Trigger:** A reset rule `:where(#super-id.mega-class) p` competing with a plain type selector `p`. **Observable signal:** The computed color is blue from `p` `(0, 0, 1)`, never red from `:where(...) p` `(0, 0, 0)`. **Blast radius:** Any component default written with `:where()` can be overridden by the weakest author rule, which is intended for resets but surprising when copied into feature styles. **Decision/containment rule:** Reserve `:where()` for resets and base defaults; use `:is()` or explicit classes when the rule must hold its own weight. Proof: [`../examples/02-selectors-and-specificity.test.ts`](../examples/02-selectors-and-specificity.test.ts) › `"demonstrates that :where() has strictly zero specificity (0, 0, 0)"` — asserts the target paragraph receives blue from the type selector rather than red from the `:where()` rule.
+- **:has() styles the parent subject, not the child named in its argument — Trigger:** Matching `.card:has(> img)` to adjust the card when a direct image child exists. **Observable signal:** The card containing an `<img>` gets the green border while a text-only card keeps the gray default; the image itself is never the matched subject. **Blast radius:** Authors expecting to style the inner element through `:has()` describe selectors that match nothing or style the wrong ancestor. **Decision/containment rule:** Put the element to be styled before `:has()`, and use explicit combinators inside the relative argument to control which descendants count. Proof: [`../examples/02-selectors-and-specificity.test.ts`](../examples/02-selectors-and-specificity.test.ts) › `"proves that :has() selects parents conditionally based on child elements"` — asserts the card with a direct image child is green and the text-only card stays gray.
+- **A forgiving :is() list drops an unsupported branch without invalidating the rule — Trigger:** Grouping `:hover`, a vendor-only pseudo-class, and `:focus-visible` inside `:is(...)` for an older engine. **Observable signal:** The rule still applies through the supported branches, so the dropped branch is invisible until focus styling silently differs for that engine. **Blast radius:** Cross-browser focus and validation states diverge with no console error and no rule-discard signal. **Decision/containment rule:** Keep critical state selectors in separate rules or add `@supports selector(...)` feature gates so the missing branch is explicit and testable. Proof: non-executable — the suite cannot run an engine that lacks a specific pseudo-class branch; see [§1](#1-css-syntax-tokenization--error-recovery).
+
+## Continuity
+
+- **Previous module:** [Module 01: CSS as a Platform: Specifications, Baseline & Tooling](01-css-platform-specs-baseline-and-tooling.md) supplies the specification stages and build tooling that feed the parser.
+- **Next module:** [Module 03: The Cascade, Layers & Scope](03-cascade-layers-and-scope.md) consumes the specificity tuples computed here when resolving conflicting declarations.
+- **Study path:** Stop 02 of 15 in the ordered route in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route); mastery ladder row in [Mastery Ladder](../STUDY-PATH.md#mastery-ladder).
+- **Cross-track ownership:** pending owning-module gap (see .agents/OWNERSHIP.md) — native browser selector-engine and parser implementation internals have no separate owning track; this track owns syntax error recovery, selector matching, specificity math, and nesting semantics.
+
 ## Interview Drill
 
 <details><summary>1. Given the selector `:is(.alert, #notification) p`, what is its exact specificity tuple $(A, B, C)$?</summary>

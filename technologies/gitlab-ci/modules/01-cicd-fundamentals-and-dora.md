@@ -2,7 +2,7 @@
 
 > **Primary sources:** Jez Humble & David Farley, _Continuous Delivery: Reliable Software Releases through Build, Test, and Deployment Automation_ (Addison-Wesley, 2010); Dr. Nicole Forsgren, Jez Humble, & Gene Kim, _Accelerate: The Science of Lean Software and DevOps_ (IT Revolution, 2018); Martin Fowler, _Continuous Integration_ (2006) and _Patterns for Managing Source Code Branches_ (2020); GitLab Documentation (_Value Stream Analytics and DORA Metrics_, GitLab 19.x).
 >
-> **Executable proof:** [`examples/ts/01-cicd-fundamentals-and-dora.test.ts`](../examples/ts/01-cicd-fundamentals-and-dora.test.ts) asserts pipeline event triggering state machines, DORA metric statistical aggregation engines, and branch divergence conflict models.
+> **Executable proof:** [`examples/ts/01-cicd-fundamentals-and-dora.test.ts`](../examples/ts/01-cicd-fundamentals-and-dora.test.ts) asserts DORA metric classification and lead-time/rework calculations, trunk-branch lifecycle validation, and an unresolved-failure negative case.
 
 ---
 
@@ -213,6 +213,8 @@ Below are formal algorithms detailing the pipeline creation graph compiler and t
 
 ### 5.1 Pipeline Creation Service with DAG Cycle Detection
 
+<!-- algorithm: CREATE-PIPELINE lib=../examples/ts/lib/gitlab-ci-model.ts#buildPipelineDAG -->
+
 ```text
 CREATE-PIPELINE(Repo, CommitSHA, EventContext)
 1   rawConfig = FETCH-FILE-AT-REF(Repo, CommitSHA, ".gitlab-ci.yml")
@@ -238,7 +240,7 @@ CREATE-PIPELINE(Repo, CommitSHA, EventContext)
 21          ENQUEUE(queue, job)
 22
 23  visitedCount = 0
-24  // Loop invariant: queue contains all jobs whose dependencies have been completely resolved
+24  // invariant: queue contains all jobs whose dependencies have been completely resolved
 25  // and visitedCount equals the number of nodes processed without cycle detection.
 26  while not IS-EMPTY(queue)
 27      currJob = DEQUEUE(queue)
@@ -257,7 +259,13 @@ CREATE-PIPELINE(Repo, CommitSHA, EventContext)
 40  return pipeline
 ```
 
+**Optimizations:** Kahn topological validation is O(V + E) and detects cycles in one pass; expanding includes once avoids re-walking the configuration per job. Trade-off: the resolved configuration tree must stay in memory.
+
+Implementation: [`examples/ts/lib/gitlab-ci-model.ts`](../examples/ts/lib/gitlab-ci-model.ts)
+
 ### 5.2 DORA Metrics Statistical Aggregator
+
+<!-- algorithm: CALCULATE-DORA-METRICS lib=../examples/ts/lib/gitlab-ci-model.ts#calculateDORAMetrics -->
 
 ```text
 CALCULATE-DORA-METRICS(Deployments, Incidents, Commits, WindowStart, WindowEnd)
@@ -279,7 +287,7 @@ CALCULATE-DORA-METRICS(Deployments, Incidents, Commits, WindowStart, WindowEnd)
 16
 17  // 3. Lead Time for Changes (LTFC) - Median duration from commit to production deployment
 18  leadTimes = EMPTY-LIST()
-19  // Loop invariant: leadTimes holds the exact elapsed durations from initial commit timestamp
+19  // invariant: leadTimes holds the exact elapsed durations from initial commit timestamp
 20  // to deployment timestamp for all processed successful production releases.
 21  for each deploy in successfulDeploys
 22      for each commitSha in deploy.COMMITS
@@ -291,7 +299,7 @@ CALCULATE-DORA-METRICS(Deployments, Incidents, Commits, WindowStart, WindowEnd)
 28
 29  // 4. Failed Deployment Recovery Time (formerly MTTR) - time to recover from a failed deployment
 30  recoveryTimes = EMPTY-LIST()
-31  // Loop invariant: recoveryTimes contains all duration intervals (RESOLVED_AT - OPENED_AT)
+31  // invariant: recoveryTimes contains all duration intervals (RESOLVED_AT - OPENED_AT)
 32  // for valid production outages in the window.
 33  for each incident in validIncidents
 34      if incident.RESOLVED_AT != NIL
@@ -309,6 +317,8 @@ CALCULATE-DORA-METRICS(Deployments, Incidents, Commits, WindowStart, WindowEnd)
 
   return { DF: deploymentFrequency, CFR: cfr, LTFC: medianLTFC, FDRT: mttr, RWR: reworkRate }
 ```
+
+**Optimizations:** Filtering once and sorting once per window is O((D + C) log C); a streaming histogram can replace sorting when events exceed memory at the cost of approximate quantiles.
 
 ---
 
@@ -448,6 +458,39 @@ workflow:
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Green DORA in production, feature never reaches a user**
+
+- **Naive assumption / failure mode:** The team lands branch-by-abstraction seams daily behind a feature flag that stays off, then reads elite lead time for changes and deployment frequency as proof the feature shipped.
+- **Mechanism and observable signal:** Lead time in [Section 5.2](#52-dora-metrics-statistical-aggregator) ends at the production deployment timestamp of a commit, and enabling a flag is not a deployment event, so the median collapses while feature-path traffic in product telemetry remains zero — delivery metrics and user-visible delivery visibly diverge.
+- **Production practice and trade-off:** Define the activation milestone, such as the flag ramp percentage, as the delivery endpoint for feature work while keeping deploy-based lead time for platform work; the trade-off is extra exposure instrumentation and slower reported lead time for features.
+
+**Case 2: Branch-age check passes while merge-train queueing consumes the lead time**
+
+- **Naive assumption / failure mode:** A branch is merged within a day of opening its merge request, so the team concludes trunk-based development is healthy even though commits take days to reach production.
+- **Mechanism and observable signal:** With branch pipelines suppressed by `workflow:rules`, only the merge request or train pipeline is visible, and a push to a merge request already in a train cancels its in-progress train pipeline and removes the merge request from the train, so re-entry queues behind long predecessors; branch age stays green while commit-to-production lead time grows from queue wait rather than authoring time.
+- **Production practice and trade-off:** Report train queue wait as its own segment of lead time, cap concurrent train cars, and alert when branch age and lead time diverge; the trade-off is deliberate throughput limits and harder fairness decisions between authors.
+
+**Case 3: A protected push creates no pipeline at all**
+
+- **Naive assumption / failure mode:** A push to the protected default branch produces no usable pipeline, so the on-call engineer assumes a lost webhook or a suppressing `workflow:rules` clause and moves on.
+- **Mechanism and observable signal:** Creation in [Section 3.2](#32-compilation-and-lifecycle-of-gitlab-ciyml) fetches and expands includes before rules evaluation and DAG validation, so a broken include surfaces in one of two observable forms depending on include kind: a failed pipeline for a missing local file or an include loop, or no pipeline record at all for project-include access or path errors — absence of a row is only one of the two signals, distinct from a failed job.
+- **Production practice and trade-off:** Alert on expected protected pushes that create no pipeline, lint the expanded configuration in merge request pipelines, and keep include references resolvable; the trade-off is alert plumbing for a rare but silent trunk stall.
+
+## Expert and Niche Boundary Cases
+
+- **Bimodal lead-time distribution — Trigger:** bot dependency deploys (many near-zero lead times) and human feature deploys (long tail) are aggregated into one median lead time, producing a bimodal distribution whose median sits between the two modes. **Observable signal:** the median reads elite while the human-feature tail stays long in the underlying deployment list — a distribution-shape problem distinct from the deployment-count inflation in [§9.3](#93-vanity-dora-metrics-distortion). **Blast radius:** the team optimises the wrong cohort and misses the real bottleneck. **Decision/containment rule:** segment lead time by change class, report the tail (p90) alongside the median, and filter bots only for human-velocity views per [§9.3](#93-vanity-dora-metrics-distortion). Proof: [`../examples/ts/01-cicd-fundamentals-and-dora.test.ts`](../examples/ts/01-cicd-fundamentals-and-dora.test.ts) › `"DORA lead time segmentation: pooled median hides a slow human-feature cohort"`.
+- **Flag-ramp incident counted as rework — Trigger:** ramping a branch-by-abstraction toggle triggers a production incident and remediation deploys. **Observable signal:** deployment rework rate rises in the same window as a successful feature launch. **Blast radius:** a learning-oriented ramp looks like a delivery-quality regression in dashboards. **Decision/containment rule:** ramp gradually with a kill switch, and annotate rework deployments with the ramp change so the metric is read in context. Proof: non-executable — flag runtime and ramp behaviour are not modelled in the hermetic suites, which count rework deployments only; see [§2.2](#22-branch-by-abstraction-mechanics).
+- **Squash merge resets the lead-time start — Trigger:** a team switches to squash merges, so each merge request lands as a new merge-time commit instead of its original authoring commits. **Observable signal:** lead time for changes drops across teams with no process change while deployment frequency is flat, because the calculation now starts from the squash commit timestamp. **Blast radius:** leadership misreads an improvement in delivery speed that is only a Git-history rewrite. **Decision/containment rule:** measure lead time from the first source commit of the merge request (or preserve original commit timestamps) and compare cohorts before and after the merge policy change. Proof: non-executable — merge-policy commit rewriting is not modelled in the hermetic suites; the DORA aggregator only consumes supplied commit and deployment timestamps.
+- **Same SHA deployed twice under two pipeline kinds — Trigger:** a branch pipeline and a tag pipeline for one commit both record a production deployment of the same environment. **Observable signal:** deployment frequency counts one logical change twice while the deployed artifact is identical. **Blast radius:** throughput reads roughly double the real change rate for release weeks. **Decision/containment rule:** deduplicate deployments by commit SHA plus environment when reporting frequency. Proof: non-executable — deployment-record deduplication in GitLab DORA aggregation is server-side and not modelled in the hermetic suites; see [§6.1](#61-the-five-core-metrics).
+
+## Continuity
+
+- **Next module:** [Module 02: GitLab CI Execution Model and DAG](02-gitlab-ci-execution-model-and-dag.md) turns the declarative model from this module into stages, `needs`, rules, variables, artifacts, and merge trains.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md) places this fundamentals module at the start of the ordered route and its mastery ladder.
+- **Cross-track ownership:** [distributed-systems · Module 10 §3: Delivery Semantics and Exactly-Once Processing](../../../architecture/distributed-systems/modules/10-messaging-logs-and-delivery-semantics.md#3-delivery-semantics-and-exactly-once-processing) owns delivery semantics and idempotency theory; this track adds only the GitLab pipeline-creation and `workflow:rules` realisation.
+
 ## Interview Drill
 
 <details><summary>1. Explain the operational and technical difference between Continuous Delivery and Continuous Deployment.</summary>
@@ -485,21 +528,23 @@ When a push hits `gitlab-shell` or GitLab Workhorse, the server initiates Git ho
 Deployment Frequency is a throughput (velocity) metric, whereas CFR and MTTR are stability (quality) metrics. If an organization optimizes solely for Deployment Frequency, developers might release broken code in rapid micro-batches, resulting in high velocity but disastrous customer availability. CFR ensures that speed does not compromise quality by tracking the proportion of releases that cause production degradation. FDRT ensures that when deployments fail and require immediate intervention, automated rollback, telemetry, and low lead times allow the team to restore service almost instantaneously. Together, they form an equilibrium demonstrating true engineering maturity.
 </details>
 
----
-
-## 11. Proof Map and Verification
-
-The claims, state machines, and mathematical formulations presented in this module are verified by executable test suites in [`examples/ts/01-cicd-fundamentals-and-dora.test.ts`](../examples/ts/01-cicd-fundamentals-and-dora.test.ts):
-
-- **State Machine Verification**: Tests model the continuous integration transition states (`created` $\to$ `pending` $\to$ `running` $\to$ `success`/`failed`), verifying that non-passing intermediate commits block delivery promotion.
-- **DORA Aggregation Logic**: Tests execute the exact `CALCULATE-DORA-METRICS` algorithm over synthetic datasets of commits, deploys, and incidents, validating median LTFC calculation and CFR percentage bounds against edge cases (zero deploys, unresolved incidents).
-- **Branch Divergence Conflict Simulation**: Tests verify the mathematical model of branch drift, demonstrating that merge conflict probability correlates with branch age and commit volume.
-- **DAG Acyclicity Enforcement**: Tests execute Kahn's topological sort on declarative job dependency graphs, asserting that circular dependencies are caught and rejected prior to job scheduling.
-
-<details><summary>6. What is DORA's fifth metric, deployment rework rate, and what can distort it?</summary>
+<details><summary>8. What is DORA's fifth metric, deployment rework rate, and what can distort it?</summary>
 
 Deployment rework rate is the ratio of production deployments that are unplanned but triggered by a production incident to all production deployments in the window; it complements change failure rate (which measures deployments that fail/require remediation) by measuring the remediation deployments themselves. Distortions include counting staging or non-production deployments, mixing teams/services with different contexts, bot-driven deployments, and Goodhart-style gaming; track it per service over time alongside the other four metrics rather than inventing universal thresholds. The official DORA guide defines the five-metric model; the track's calculator counts `unplannedRework` production deployments and excludes non-production environments.
 
 - Ref: [modules/01-cicd-fundamentals-and-dora.md](01-cicd-fundamentals-and-dora.md#61-the-five-core-metrics), https://dora.dev/guides/dora-metrics-four-keys/
 
 </details>
+
+---
+
+## 10. Proof Map and Verification
+
+The DORA metric calculations, rework-rate accounting, and lead-time segmentation discussed in this module are verified by [`examples/ts/01-cicd-fundamentals-and-dora.test.ts`](../examples/ts/01-cicd-fundamentals-and-dora.test.ts):
+
+- **DORA Metric Classification**: Tests compute `calculateDORAMetrics` for elite-tier and low-tier synthetic teams, covering deployment frequency, median lead time, and change failure rate; only the elite-tier test asserts time to restore (`failedDeploymentRecoveryTime`).
+- **Lead-Time Property and Negative Case**: A property test asserts Lead Time for Changes is non-negative and matches the synthetic commit duration within 0.1 hours (single-point linear accuracy, not two-input monotonicity); a negative test asserts an unresolved production failure yields a 100% change failure rate and a recovery time of 0 hours, because no resolution timestamp exists; the model does not flag this gap.
+- **Rework Rate and Lead-Time Segmentation**: Tests count unplanned remediation deployments in the rework window and show that a pooled median hides a slow human-feature cohort.
+- **Trunk-Based Branch Lifecycle**: `validateTrunkBranchLifecycle` accepts sample feature branches under the 24-hour trunk rule and rejects over-limit lifespans plus branches not merged into trunk.
+
+Not executed in this suite: the continuous integration state-machine transition model and branch-drift conflict-probability simulation are conceptual; Kahn topological sorting is executed in [Module 02's suite](../examples/ts/02-gitlab-ci-execution-model-and-dag.test.ts), not here.

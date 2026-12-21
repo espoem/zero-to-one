@@ -183,6 +183,63 @@ Write the recipe's state styles with Panda conditions that already include the d
 
 ---
 
+## 8.6 Reference procedure: slot recipe application
+
+<!-- algorithm: APPLY_SLOT_RECIPE lib=../examples/lib/08-slot-recipe.ts#applySlotRecipe -->
+
+```text
+APPLY_SLOT_RECIPE(definition, props)
+1  resolved ← copy of definition.defaultVariants; override with defined props
+2  out ← empty map from slot name to class string
+3  for each slot in definition.slots do
+4    // invariant: every slot receives classes derived from the same resolved variant map
+5    classes ← [definition.name + "__" + slot]
+6    for each (variantKey, value) in resolved do
+7      append definition.name + "__" + slot + "--" + variantKey + "_" + value to classes
+8    out[slot] ← join(classes, " ")
+9  return out
+```
+
+**Complexity:** O(variant props + slots × resolved variant keys) time; O(slots × keys) class-string space.
+
+**Optimizations:** Resolving variants once and distributing the same map to every slot prevents parts from disagreeing and avoids repeating variant merges per slot; the trade-off is that every slot still receives a variant class token even when no CSS rule exists for that slot, adding harmless attribute bytes for consistency.
+
+Implementation: [`examples/lib/08-slot-recipe.ts`](../examples/lib/08-slot-recipe.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A slot recipe palette variant emits every palette variable**
+
+- **Naive assumption / failure mode:** A team assumes a slot recipe variant only declares the palette variables that a slot actually reads.
+- **Mechanism and observable signal:** `colorPalette` in a slot variant emits every palette variable the theme has for that color family on the slot, because the recipe cannot know which shades descendants will read; the `08-slot-recipes` snapshot declares all eleven `--colors-color-palette-*` for red and the stylesheet grows with palette variants × slots. The signal is a large token block in one slot variant and a CSS budget surprise.
+- **Production practice and trade-off:** Limit palette-bearing variants to the slots that genuinely need them or accept the emitted variables and budget CSS snapshots accordingly; the extra variables enable child slots to use any shade without extra config, at the cost of stylesheet size.
+
+**Case 2: An unstyled root keeps styles on its children**
+
+- **Naive assumption / failure mode:** A developer adds `unstyled` to an alert root expecting the whole alert to become unstyled, or wraps the root to drop all styling.
+- **Mechanism and observable signal:** `unstyled` empties only the root element's own slot class; the provider still builds and shares the slot map, so children rendered with `withContext` keep their title and description classes (and the default variant styles). The signal is an unclassed root with a styled title beside it.
+- **Production practice and trade-off:** Use `unstyled` to remove styling from a specific wrapper element while keeping context for children, or don't render the provider at all if the whole subtree must be styleless; this gives per-element control at the cost of remembering that context and classes are separate layers.
+
+**Case 3: Nested `PropsProvider` values shadow ancestor groups**
+
+- **Naive assumption / failure mode:** A `ButtonGroup` provides `size: 'lg'` through `PropsProvider`, and a nested compact toolbar provides `size: 'sm'`, assuming both revert independently when one unmounts.
+- **Mechanism and observable signal:** The nearest provider wins for descendant buttons because prop context resolves through the framework tree; buttons inside the nested group compute `sm` styles while siblings outside compute `lg`, and removing the outer provider changes only descendants not covered by the inner one.
+- **Production practice and trade-off:** Model provider scopes explicitly (one provider per visual grouping) and test nested groups; nesting enables local overrides without prop drilling but requires clear component boundaries so variant defaults do not leak between sections.
+
+## Expert and Niche Boundary Cases
+
+- **Root splits variant props and provides per-slot classes — Trigger:** A slot-recipe root receives a variant prop and a child part renders under it. **Observable signal:** The root emits its slot class plus the variant class and `data-slot`, forwards `defaultProps` such as `role="status"`, and does not leak the variant attribute into the DOM; the child receives its slot classes from context. **Blast radius:** Hand-rolled roots that forward all props leak variant attributes to the DOM and can leave child slots unstyled. **Decision/containment rule:** Build compound components with `createSlotRecipeContext`/`withProvider` and assert both class names and absence of variant attributes in SSR tests. Proof: [`../examples/tests/recipe-context.test.ts`](../examples/tests/recipe-context.test.ts) › `"root splits variant props and provides per-slot classes to children"` — asserts root and title class strings, `role="status"`, and that `status="danger"` is not forwarded to the DOM.
+- **A context part rendered outside its provider throws — Trigger:** A part created with `withContext` is rendered without an ancestor provider (for example a Storybook story for one slot or a portal rendered outside the tree). **Observable signal:** Server rendering and client rendering both throw an error matching `missing its Provider`. **Blast radius:** Any isolated part render, including test harnesses and portalled content that lost the provider ancestor. **Decision/containment rule:** Render every part under its root provider (or wrap the isolated subtree in the provider) and keep an explicit negative SSR test in both React and Solid. Proof: [`../examples/tests/recipe-context.test.ts`](../examples/tests/recipe-context.test.ts) › `"NEGATIVE: a withContext part outside its provider throws"` — asserts rendering the title part alone throws `/missing its Provider/`.
+- **`PropsProvider` supplies defaults while incoming props and `css` win — Trigger:** A provider supplies a shared variant value to two recipe buttons and one button overrides the variant and passes a `css` prop. **Observable signal:** The first button renders with the provider's variant class; the second overrides the variant class and appends the `css` utility class. **Blast radius:** Callers relying on provider defaults still need explicit overrides per property, and provider values must be tracked by extraction to emit CSS. **Decision/containment rule:** Use `PropsProvider` for group defaults and document that explicit props override them; include the provider wrapper in `jsx` tracking when variants are literal. Proof: [`../examples/tests/recipe-context.test.ts`](../examples/tests/recipe-context.test.ts) › `"PropsProvider shares variant props; incoming props and css win"` — asserts the first button uses `button--size_lg` and the second uses `button--size_sm` plus `c_red.500`.
+
+## Continuity
+
+- **Previous module:** [Module 07: Recipes (`cva`) and Config Recipes](07-recipes-and-config-recipes.md)
+- **Next module:** [Module 09: The JSX Factory and Style Props (React and Solid)](09-jsx-factory-and-style-props.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 8 of 12 (slot recipes and contexts).
+- **Cross-track ownership:** [typescript · Module 12 §3.6: Context without a meaningful default](../../../languages/typescript/modules/12-typing-ui-frameworks.md#36-context-without-a-meaningful-default) owns context typing and missing-default patterns; this track adds typed `PropsProvider` and recipe-context helpers.
+- **Cross-track ownership:** [react · Module 03 §6.4: Context](../../../technologies/react/modules/03-state-hooks-and-closures.md#64-context) owns React context propagation semantics; this track adds the generated slot context and its provider-required error.
+
 ## Interview Drill
 
 <details><summary>1. Why is a slot recipe better than one `cva` per part for a compound component?</summary>

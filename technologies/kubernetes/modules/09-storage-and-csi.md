@@ -328,50 +328,58 @@ Given a claim $C$ and a candidate volume $V$:
 4. **Volume Binding Affinity**: If $V$ specifies `nodeAffinity`, the selected scheduling node must satisfy the affinity terms.
 5. **Phase Invariant**: $V.\text{Phase} = \text{Available} \land C.\text{Phase} = \text{Pending}$.
 
+<!-- algorithm: MATCH_AND_BIND_PERSISTENT_VOLUME lib=../examples/ts/lib/kubernetes-model.ts#bindPvc -->
+
 ```text
-Algorithm: Match_And_Bind_PersistentVolume(Claim C, Set<Volume> volumes, Node targetNode)
+MATCH_AND_BIND_PERSISTENT_VOLUME(Claim C, Set<Volume> volumes, Node targetNode)
 Input: PersistentVolumeClaim C, candidate pool volumes, targetNode (if scheduled)
 Output: PersistentVolume boundPV or NULL (trigger dynamic provisioning)
 
-Invariant 1: A PV can never be bound to more than one active PVC (claimRef uniqueness).
-Invariant 2: Capacity over-provisioning is permitted, but under-provisioning is rejected.
+// invariant: A PV can never be bound to more than one active PVC (claimRef uniqueness).
+// invariant: Capacity over-provisioning is permitted, but under-provisioning is rejected.
 
-1:  bestCandidate ← NULL
-2:  minCapacityDiff ← ∞
-3:
-4:  for each V in volumes do
-5:      if V.phase ≠ "Available" then
-6:          continue
-7:      end if
-8:      if V.spec.storageClassName ≠ C.spec.storageClassName then
-9:          continue
-10:     end if
-11:     if not (C.spec.accessModes ⊆ V.spec.accessModes) then
-12:         continue
-13:     end if
-14:     if V.spec.capacity < C.spec.resources.requests.storage then
-15:         continue
-16:     end if
-17:     if targetNode ≠ NULL and V.spec.nodeAffinity ≠ NULL then
-18:         if not SatisfiesNodeAffinity(targetNode, V.spec.nodeAffinity) then
-19:             continue
-20:         end if
-21:     end if
-22:
-23:     capacityDiff ← V.spec.capacity - C.spec.resources.requests.storage
-24:     if capacityDiff < minCapacityDiff then
-25:         minCapacityDiff ← capacityDiff
-26:         bestCandidate ← V
-27:     end if
-28: end for
-29:
-30: if bestCandidate ≠ NULL then
-31:     AtomicBind(C, bestCandidate) // Updates C.spec.volumeName and bestCandidate.spec.claimRef
-32:     return bestCandidate
-33: else
-34:     return NULL // Enqueue for CSI dynamic provisioning
-35: end if
+ 1  bestCandidate ← NULL
+ 2  minCapacityDiff ← ∞
+ 3
+ 4  for each V in volumes do
+ 5  if V.phase ≠ "Available" then
+ 6  continue
+ 7  end if
+ 8  if V.spec.storageClassName ≠ C.spec.storageClassName then
+ 9  continue
+10  end if
+11  if not (C.spec.accessModes ⊆ V.spec.accessModes) then
+12  continue
+13  end if
+14  if V.spec.capacity < C.spec.resources.requests.storage then
+15  continue
+16  end if
+17  if targetNode ≠ NULL and V.spec.nodeAffinity ≠ NULL then
+18  if not SatisfiesNodeAffinity(targetNode, V.spec.nodeAffinity) then
+19  continue
+20  end if
+21  end if
+22
+23  capacityDiff ← V.spec.capacity - C.spec.resources.requests.storage
+24  if capacityDiff < minCapacityDiff then
+25  minCapacityDiff ← capacityDiff
+26  bestCandidate ← V
+27  end if
+28  end for
+29
+30  if bestCandidate ≠ NULL then
+31  AtomicBind(C, bestCandidate) // Updates C.spec.volumeName and bestCandidate.spec.claimRef
+32  return bestCandidate
+33  else
+34  return NULL // Enqueue for CSI dynamic provisioning
+35  end if
 ```
+
+**Optimizations:** Rejecting non-Available volumes, class mismatches, access-mode mismatches, and under-capacity volumes before computing affinity keeps the inner loop cheap, and choosing the smallest capacity fit avoids wasting oversized volumes. Binding atomically updates both objects so a crash cannot leave a half-claimed volume. The trade-off is that greedy least-waste matching can fragment heterogeneous capacity for later larger claims.
+
+**Complexity:** $O(V)$ candidate scans over $V$ persistent volumes, with constant-time checks per candidate after the index lookup.
+
+**Runnable implementation:** [`examples/ts/lib/kubernetes-model.ts`](../examples/ts/lib/kubernetes-model.ts) exports `bindPvc`, which this pseudocode mirrors and which is exercised by the track test suite.
 
 ---
 
@@ -498,6 +506,33 @@ spec:
 ```
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A bound PVC stays Pending until a consumer pod is scheduled**
+
+- **Naive assumption / failure mode:** A team creates a PVC using `WaitForFirstConsumer`, sees it remain `Pending`, and assumes the CSI provisioner or StorageClass is broken.
+- **Mechanism and observable signal:** With `WaitForFirstConsumer`, binding is intentionally delayed until the scheduler chooses a node topology for a pod referencing the claim; the PVC reports `Pending` while no consumer exists and binds only after the pod's node and zone are known.
+- **Production practice and trade-off:** Validate storage health by scheduling a consumer pod or a probe workload rather than treating PVC `Pending` alone as failure, and keep the scheduler's volume-binding plugin enabled; delayed binding prevents zone mismatch but hides readiness until scheduling.
+
+**Case 2: ReadWriteOnce permits two pods on one node to write concurrently**
+
+- **Naive assumption / failure mode:** An engineer assumes `ReadWriteOnce` means a single pod can mount the volume, so two replicas on the same node can safely share a claim.
+- **Mechanism and observable signal:** `RWO` restricts attachment to a single node, not a single pod; two pods scheduled onto the same node can both mount the block device and write concurrently, corrupting the filesystem while the API server still reports the claim as valid.
+- **Production practice and trade-off:** Use `ReadWriteOncePod` when strictly one pod must own the volume, or use `ReadWriteMany` storage for shared writers; strict pod ownership avoids corruption but constrains rescheduling and rolling updates.
+
+## Expert and Niche Boundary Cases
+
+- **Immediate binding pins a volume to a zone before scheduling — Trigger:** A `WaitForFirstConsumer`-less StorageClass binds a PVC to a PV in zone A and the pod is later scheduled in zone B. **Observable signal:** Binding succeeds initially, then the scheduling check reports `VolumeZoneMismatch` and refuses to bind the pod in the wrong zone. **Blast radius:** Pods remain Pending permanently with a topology conflict even though both compute and storage capacity exist elsewhere. **Decision/containment rule:** Use `WaitForFirstConsumer` for topology-constrained block storage in multi-zone clusters. Proof: [`../examples/ts/09-storage-and-csi.test.ts`](../examples/ts/09-storage-and-csi.test.ts) › `"negative test: Immediate volumeBindingMode causes VolumeZoneMismatch if pod is scheduled in another zone"` — asserts the mismatch error when an immediately bound PV's zone differs from the pod zone.
+- **WaitForFirstConsumer binds only after node selection — Trigger:** A pod referencing a delayed-binding PVC is not yet scheduled. **Observable signal:** Before scheduling, binding is deferred with a `WaitForFirstConsumer` message; once the scheduler selects a matching zone, the PV binds successfully. **Blast radius:** Premature binding would provision storage in an arbitrary zone and strand the pod; delayed binding preserves placement freedom at the cost of later visibility. **Decision/containment rule:** Provision StorageClasses with `WaitForFirstConsumer` and let the scheduler drive topology selection instead of manually pre-binding PVs. Proof: [`../examples/ts/09-storage-and-csi.test.ts`](../examples/ts/09-storage-and-csi.test.ts) › `"WaitForFirstConsumer delays PVC binding until scheduler chooses the pod node zone"` — asserts deferred binding before scheduling and successful binding in the selected zone.
+- **Under-capacity PV candidates are rejected before binding — Trigger:** A PVC requests more storage than a candidate PersistentVolume provides. **Observable signal:** Binding returns false with a capacity-insufficient error and no claimRef is attached. **Blast radius:** Binding an undersized volume would cause application write failures or data loss after mount. **Decision/containment rule:** Size PVs and storage classes with headroom and verify expansion support before resizing. Proof: [`../examples/ts/09-storage-and-csi.test.ts`](../examples/ts/09-storage-and-csi.test.ts) › `"negative test: insufficient PV capacity prevents binding"` — asserts the binding fails with a capacity-insufficient error.
+
+## Continuity
+
+- **Previous module:** [Module 08: Gateway API v1.7 and Ingress Migration](08-gateway-api-and-ingress-migration.md) routes traffic to stateful backends that depend on durable storage.
+- **Next module:** [Module 10: Cluster Lifecycle with kubeadm](10-cluster-lifecycle-and-kubeadm.md) covers node lifecycle, upgrades, and etcd backup that protect stateful clusters.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 9 of 14 in the core route and the CKA storage route.
+- **Cross-track ownership:** [cloud-foundations · Module 07 §3: Block Storage vs. File Storage](../../../architecture/cloud-foundations/modules/07-storage-classes-and-durability.md#3-block-storage-vs-file-storage) owns block versus file storage durability and attachment semantics; this track adds Kubernetes PV/PVC binding, CSI provisioning, access modes, and volume expansion.
 
 ## Interview Drill
 

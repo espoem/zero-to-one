@@ -247,6 +247,69 @@ Type imports also moved: `@pandacss/dev` exports only `Config`, `Preset` and `Us
 
 ---
 
+## 2.9 Reference procedure: preset and user config merge
+
+<!-- algorithm: MERGE_CONFIGS lib=../examples/lib/02-config-merge.ts#mergeConfigs -->
+
+```text
+MERGE_CONFIGS(presets, userConfig)
+1  resolved ← empty object
+2  for each preset in presets do
+3    // invariant: resolved equals the left-to-right merge of every preset processed so far
+4    resolved ← MERGE_LAYER(resolved, preset)
+5  return MERGE_LAYER(resolved, userConfig)
+
+MERGE_LAYER(base, override)
+1  out ← shallow copy of base
+2  for each (key, value) in override do
+3    if value is undefined then continue
+4    // invariant: every earlier key keeps its base value unless overridden by a later entry
+5    if base[key] and value are both plain objects then
+6      out[key] ← MERGE_LAYER(base[key], value)
+7    else out[key] ← value
+8  return out
+```
+
+**Complexity:** O(total nodes in all merged configs) time; O(depth × keys on overridden paths) new objects, with untouched subtrees shared by reference.
+
+**Optimizations:** Copy-on-write merging copies only containers along overridden paths and shares untouched subtrees; this keeps preset resolution linear in config size with small memory overhead, at the cost that callers must treat the resolved config as immutable when sharing subtrees.
+
+Implementation: [`examples/lib/02-config-merge.ts`](../examples/lib/02-config-merge.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Optional native compiler binary is absent in CI**
+
+- **Naive assumption / failure mode:** Teams cache `node_modules` or run `npm ci --omit=optional` to slim CI, assuming the Panda CLI is pure JavaScript.
+- **Mechanism and observable signal:** The compiler is delivered as an optional platform package (`@pandacss/compiler-<platform>`) containing a prebuilt binary; omitting optional dependencies makes loading the compiler fail in the CLI or plugin before any CSS is generated, usually as a missing native binding error rather than a config diagnostic.
+- **Production practice and trade-off:** Install with optional dependencies enabled, keep platform-specific cache keys, and smoke-test `panda doctor --json` in the CI image; this costs image size and per-platform cache entries for a deterministic native toolchain.
+
+**Case 2: Scoped preflight silently leaks into a host page**
+
+- **Naive assumption / failure mode:** A widget embedded into an existing page enables `preflight: true` globally and expects the reset to affect only the widget subtree.
+- **Mechanism and observable signal:** Preflight emits reset rules into `@layer reset`; without `{ scope: '.panda-root' }` (or element-level scoping) the reset matches host elements and changes their margins, list markers and box sizing, which shows up as host layout diffs in screenshot tests.
+- **Production practice and trade-off:** Use scoped preflight (or disable preflight) for embedded widgets and keep an unscoped reset only for standalone apps; scoping needs a wrapper root and slightly more verbose selectors, in exchange for protecting the host page.
+
+**Case 3: PostCSS treats a documentation or fixture stylesheet as the root file**
+
+- **Naive assumption / failure mode:** Any CSS file that mentions the Panda layer-order statement is treated as the replaceable root, so a team copies the statement into an example or design-token documentation sheet and processes the whole directory with PostCSS.
+- **Mechanism and observable signal:** The plugin replaces every processed file whose content contains `@layer reset, base, tokens, recipes, utilities;` with the full generated stylesheet, so the fixture file unexpectedly expands to the whole sheet and duplicates rules in the bundle.
+- **Production practice and trade-off:** Keep the layer statement in exactly one root CSS entry and exclude documentation or fixture files from the PostCSS pipeline; this requires discipline about which files the bundler processes but avoids duplicate generated CSS and surprising file rewrites.
+
+## Expert and Niche Boundary Cases
+
+- **Missing `preset-base` degrades utilities and conditions instead of failing the build — Trigger:** A v1-era config lists only a custom preset or `preset-panda` after upgrading to v2. **Observable signal:** The CLI emits an `unknown_condition` warning for `_hover`, token paths such as `red.500` leak into CSS as invalid values, and shorthands leak as invalid properties. **Blast radius:** Every utility, condition and pattern that depended on the implicit base preset. **Decision/containment rule:** List `@pandacss/preset-base` explicitly and run `panda --max-warnings 0` in CI. Proof: [`../examples/tests/negative-extraction.test.ts`](../examples/tests/negative-extraction.test.ts) › `"without @pandacss/preset-base: unknown_condition + raw, unresolved token values"` — asserts the `unknown_condition` warning, the raw `red.500` color and `p: 2px` leaks, and the raw `@card/wide` at-rule.
+- **PostCSS passthrough for stylesheets without the layer declaration — Trigger:** The PostCSS plugin processes a legacy or ordinary stylesheet that does not contain the Panda layer-order statement. **Observable signal:** The plugin returns the file byte-for-byte unchanged while only the root stylesheet expands into the generated sheet. **Blast radius:** A mistakenly placed layer statement turns a small file into a full duplicate of the generated CSS, while a missing one leaves styles ungenerated. **Decision/containment rule:** Keep the layer statement only in the root CSS entry and verify root replacement in an integration test. Proof: [`../examples/tests/integration-postcss.test.ts`](../examples/tests/integration-postcss.test.ts) › `"a CSS file without the layer declaration passes through untouched"` — asserts `result.css === input` for a file with `.legacy { color: red; }`.
+- **Preset precedence is strict left-to-right with user config last — Trigger:** Two presets and a user config define the same nested key. **Observable signal:** Earlier presets are overridden by later presets and finally by the user config, while keys defined only in an earlier preset survive; arrays are replaced rather than concatenated. **Blast radius:** A preset ordered after a brand preset can silently change tokens or breakpoints for the whole app. **Decision/containment rule:** Put base presets first, product presets next and the app config last, and test the resolved token values. Proof: [`../examples/tests/procedures.test.ts`](../examples/tests/procedures.test.ts) › `"mergeConfigs applies presets left to right with user config last"` — asserts left-to-right key precedence, untouched earlier keys, array replacement and non-mutation of inputs.
+
+## Continuity
+
+- **Previous module:** [Module 01: Static CSS-in-JS Mental Model and the v2 Architecture](01-mental-model-and-v2-architecture.md)
+- **Next module:** [Module 03: The Styling API and Conditions](03-styling-api-and-conditions.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 2 of 12 (setup and build integration).
+- **Cross-track ownership:** [javascript · Module 08 §1: Module Records and the three phases](../../../languages/javascript/modules/08-modules.md#1-module-records-and-the-three-phases) owns ESM semantics and module loading; this track adds Panda's ESM-only package rule, Node floor and the PostCSS CJS exception.
+- **Cross-track ownership:** [typescript · Module 06 §5.2: Ambient modules for non-code assets](../../../languages/typescript/modules/06-modules-declarations-and-tsconfig.md#52-ambient-modules-for-non-code-assets) owns `noUncheckedSideEffectImports` and ambient asset declarations; this track adds the `declare module '*.css'` fix in a Vite/Panda app.
+
 ## Interview Drill
 
 <details><summary>1. A team upgrades from Panda 1.x to 2.x. The build succeeds but most styles are gone. What are the first three things you check?</summary>

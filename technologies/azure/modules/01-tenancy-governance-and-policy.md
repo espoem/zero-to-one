@@ -643,6 +643,61 @@ The suite is hermetic: it needs no Azure subscription, because the properties un
 
 ---
 
+## Algorithmic Core: Scope Ancestry Walk
+
+<!-- algorithm: SCOPE-CHAIN lib=../examples/lib/azure-models.ts#scopeChain -->
+
+```text
+SCOPE-CHAIN(nodeId)
+1  chain = empty list
+2  seen = empty set
+3  current = nodeId
+4  while current is not null and current not in seen
+5      // invariant: chain holds the unique walk from nodeId up to the predecessor of current and seen contains exactly the ids in chain
+6      seen.add(current)
+7      chain.append(current)
+8      current = parent(current)
+9  reverse(chain)
+10 return chain
+```
+
+Implementation: `scopeChain` in [`../examples/lib/azure-models.ts`](../examples/lib/azure-models.ts).
+
+**Optimizations:** One iterative upward walk with a seen-set replaces recursion and guarantees termination on malformed cycles; appending and reversing once turns repeated prepends from O(d²) into O(d) at the cost of one O(d) reversal allocation. **Complexity:** O(d) time and O(d) space for d scope levels (at most six management-group levels plus tenant, subscription, resource group, and resource).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Budget action group repeats remediation while spend keeps climbing**
+
+- **Naive assumption / failure mode:** A budget alert wired to an action group caps monthly spend at the configured amount.
+- **Mechanism and observable signal:** Cost data arrives hours late and budget evaluation is asynchronous, so the threshold is crossed before any automation runs; repeated notifications can rerun a non-idempotent runbook while the instance count is unchanged, visible as duplicate Automation job logs or Action Group fired events.
+- **Production practice and trade-off:** Make the action group invoke an idempotent runbook with a recorded state marker, escalate from scale-down to a scoped Deny policy, and accept an hours-long spend overshoot unless a hard policy block is enabled.
+
+**Case 2: Subscription moved into a management group with inherited Deny**
+
+- **Naive assumption / failure mode:** Moving a subscription between management groups changes only reporting and billing.
+- **Mechanism and observable signal:** Every inherited policy and role assignment is recomputed on the new ancestor path; resources that are already non-compliant remain in place but their next update or delete fails with `403 RequestDisallowedByPolicy` and entries naming the new ancestor assignment in the Activity Log.
+- **Production practice and trade-off:** Trial the move under an audit/DoNotEnforce management group first, inventory non-compliant resources, pre-create time-boxed exemptions, and keep a move-back rollback; this adds migration ceremony but prevents an unmanageable production subscription.
+
+**Case 3: Tag inheritance Modify never converges because the resource group tag is absent**
+
+- **Naive assumption / failure mode:** A Modify assignment that copies `resourceGroup().tags['costCenter']` populates every child resource.
+- **Mechanism and observable signal:** When the resource group lacks the tag, the expression evaluates to null/empty and the child is not brought to compliance; the compliance report keeps the same resources NonCompliant after remediation with no deployment error and no tag change.
+- **Production practice and trade-off:** Pair the Modify policy with a Deny requiring the tag on resource groups, audit first, and remediate in waves; this blocks tag-less groups but prevents an endless compliance loop and incomplete showback.
+
+## Expert and Niche Boundary Cases
+
+- **Management-group depth boundary — Trigger:** A subscription sits under a seventh management-group level below the root. **Observable signal:** Depth validation returns `valid: false`, depth `7`, and a reason matching `exceeds the maximum of 6`; six levels validate. **Blast radius:** An over-deep branch cannot be represented as intended and policy/RBAC inheritance becomes hard to audit. **Decision/containment rule:** Flatten the hierarchy to six levels or fewer before onboarding workloads. Proof: [`../examples/01-governance-and-policy.test.ts`](../examples/01-governance-and-policy.test.ts) › `"Six management-group levels are valid; the seventh is rejected"` — asserts six levels are valid, seven are rejected, and the reason names the maximum of 6.
+- **Resource-group metadata-region outage — Trigger:** The resource group's location region is impaired while the resource's own region is healthy. **Observable signal:** `canPerformControlPlaneWrite` returns `allowed: false` with status `503` and a reason naming the healthy resource region, while the healthy/healthy case returns `200`. **Blast radius:** Every ARM deployment, tag update, role-assignment write, and move targeting the group fails even though data-plane traffic continues. **Decision/containment rule:** Consolidate resource groups into few deliberately chosen metadata regions, record that dependency in the DR runbook, and never rely on tag remediation during an incident. Proof: [`../examples/01-governance-and-policy.test.ts`](../examples/01-governance-and-policy.test.ts) › `"Negative: RG-region outage blocks ARM writes on resources in a healthy region"` — asserts the outage is blocked with 503 and the reason mentions the healthy region.
+- **Root-scope Deny overrides every compliant child — Trigger:** A deny-all assignment exists at the root management group alongside a child resource whose own fields look compliant. **Observable signal:** The property check returns `allowed: false` and the reason names `root-deny-all`; a non-compliant resource under an ancestor Deny is also refused at any depth from 1 to 6. **Blast radius:** Every descendant resource update is rejected regardless of child configuration or child-level grants. **Decision/containment rule:** Roll out root policies with `enforcementMode: DoNotEnforce` first, make exemptions expire, and keep an audited rollback path before tightening the root. Proof: [`../examples/01-governance-and-policy.test.ts`](../examples/01-governance-and-policy.test.ts) › `"property: Deny at any ancestor MG overrides compliant child scopes"` — asserts an ancestor deny rejects non-compliant resources at every tested management-group depth and root deny-all always wins.
+
+## Continuity
+
+- **Next module:** [Module 02: Microsoft Entra ID, RBAC, and Workload Identity](02-entra-id-rbac-and-workload-identity.md) — the identity plane that evaluates every control-plane and data-plane request.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 1 of 10; foundation shelf for the governance hierarchy and policy algebra.
+- **Cross-track ownership:** [cloud-foundations · Module 02 §4: Policy Inheritance and Service Control Policies (SCPs)](../../../architecture/cloud-foundations/modules/02-resource-hierarchy-and-governance.md#4-policy-inheritance-and-service-control-policies-scps) owns provider-neutral policy inheritance and guardrail theory; this track adds Azure's six-level management-group limit, definition/initiative/assignment layers, effect ordering, and remediation tasks.
+- **Cross-track ownership:** [cloud-foundations · Module 01 §3: Failure Domains: Regions, Availability Zones, and Edge](../../../architecture/cloud-foundations/modules/01-cloud-model-and-shared-responsibility.md#3-failure-domains-regions-availability-zones-and-edge) owns failure-domain theory; this track adds the resource-group metadata-region control-plane dependency and lock/SLA consequences.
+
 ## Interview Drill
 
 **Q1.** A resource group sits in `westeurope`. Its application runs in `northeurope` and its database in `westeurope`. During a Western Europe control-plane incident, the application is healthy but every deployment and tag update fails. Explain the mechanism and what you change afterwards.

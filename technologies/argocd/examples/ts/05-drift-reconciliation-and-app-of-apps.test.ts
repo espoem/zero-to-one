@@ -13,4 +13,10 @@ test('05-drift-reconciliation-and-app-of-apps: Drift Calculation with ignoreDiff
   // With ignoreDifferences for /spec/replicas
   const drift2 = calculateDrift(desired, live, ['/spec/replicas']);
   assert.strictEqual(drift2.isOutOfSync, false);
+
+  // Combined replica and image drift remains OutOfSync when only /spec/replicas is ignored
+  const desiredWithImage = { spec: { replicas: 3, image: 'nginx:1.25' } };
+  const liveWithImageDrift = { spec: { replicas: 5, image: 'nginx:1.26' } };
+  const combined = calculateDrift(desiredWithImage, liveWithImageDrift, ['/spec/replicas']);
+  assert.strictEqual(combined.isOutOfSync, true);
 });

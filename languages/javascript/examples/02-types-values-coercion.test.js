@@ -3,19 +3,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
 import { runNode } from './helpers/run-node.js';
-
-/** Neumaier compensated summation (see the pseudocode in module 02). */
-export function neumaierSum(xs) {
-  let s = 0;
-  let c = 0;
-  for (const x of xs) {
-    const t = s + x;
-    if (Math.abs(s) >= Math.abs(x)) c += s - t + x;
-    else c += x - t + s;
-    s = t;
-  }
-  return s + c;
-}
+import { neumaierSum } from './lib/02-neumaier-sum.js';
 
 describe('typeof (§13.5.3)', () => {
   test('the table, including the two historic special cases', () => {

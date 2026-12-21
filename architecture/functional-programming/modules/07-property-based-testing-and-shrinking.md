@@ -180,13 +180,24 @@ Why distinguish `Passed` from `Proved`? Consider `Prop.check(2 + 2 == 4)` or ver
 
 Evaluating `forAll(g: SGen[A])(f: A => Boolean): Prop` partitions `TestCases` evenly across sizes `0..max` using a lazy stream of `(RNG, A)` pairs (`LazyList.unfold`). Crucially, if the predicate `f(a)` throws an exception, `forAll` catches it and turns the exception message and stack summary into a `Falsified` value rather than aborting the enclosing combinators (`&&`, `||`) and losing the counterexample `a`.
 
+<!-- algorithm: FOR_ALL_SIZED_INT lib=../examples/lib/07-pbt-algorithms.ts#forAllSizedInt -->
+
 ```text
-forAll(g: SGen[A], p: A => Boolean)(max, n, rng):
-  casesPerSize := (n + (max - 1)) / max
-  props := [ forAll(g(i))(p) for i in 0 .. min(n, max) ]
-  combined := foldLeft(props, passedProp, (acc, next) => acc && next_with_cases(casesPerSize))
-  return combined.run(max, n, rng)
+FOR_ALL_SIZED_INT(maxSize, casesPerSize, genAt, predicate)
+1 for size <- 0 to maxSize
+2   // invariant: predicate(genAt(s, t)) returned true for all 0 <= s < size and all 0 <= t < casesPerSize
+3   for trial <- 0 to casesPerSize - 1
+4     x <- genAt(size, trial)
+5     if not predicate(x)
+6       return Falsified(size, x)
+7 return Passed
 ```
+
+Sweeping `size` upward from `0` ensures that the very first falsifying sample occurs at the smallest tested size budget `size`, and returning immediately on line 6 avoids generating or testing larger sizes after a counterexample is found.
+
+**Optimizations:** Ascending size scheduling acts as a coarse zero-overhead shrinker for container lengths and early-stopping skips all remaining trials on failure; however, it does not simplify values _within_ a single failing size bucket (combine with `SHRINK_INT` below for fine-grained minimization).
+
+**Complexity:** $O(\text{maxSize} \cdot \text{casesPerSize})$ predicate evaluations in the passing case, $O(1)$ extra space. Implementation: [`../examples/lib/07-pbt-algorithms.ts`](../examples/lib/07-pbt-algorithms.ts).
 
 In `forAll(ga: Gen[A])(p: A => Boolean)`, evaluating each sample lazily allows early termination on the very first counterexample without pre-generating all `n` inputs, and records `(a.toString, index)` into `Result.Falsified`.
 
@@ -257,6 +268,29 @@ object Tree:
   def intTree(target: Int, n: Int): Tree[Int] =
     Tree(n, () => shrinkInt(target, n).map(intTree(target, _)))
 ```
+
+<!-- algorithm: SHRINK_INT lib=../examples/lib/07-pbt-algorithms.ts#shrinkInt -->
+
+```text
+SHRINK_INT(target, n)
+1 out <- []
+2 cur <- n
+3 while cur != target
+4   // invariant: |cur - target| strictly decreases each iteration, ensuring termination at target
+5   half <- target + trunc((cur - target) / 2)
+6   if half = cur
+7     append target to out
+8     break
+9   append half to out
+10  cur <- half
+11 return out
+```
+
+Truncating toward zero halves the distance `|cur - target|` on every iteration (`42 -> 21 -> 10 -> 5 -> 2 -> 1 -> 0` and `-10 -> -5 -> -2 -> -1 -> 0`), and line 6 handles the final unit step where integer truncation would otherwise stall at `±1`.
+
+**Optimizations:** Halving shrinks arbitrarily large 32-bit values in at most $\lceil \log_2 |n - \text{target}| \rceil \le 32$ candidates instead of decrementing by `1` in $O(|n|)$ steps; the trade-off is that binary halving yields a 1-minimal candidate along one geometric trajectory rather than checking every adjacent value unless paired with a secondary neighborhood pass.
+
+**Complexity:** $O(\log |n - \text{target}|)$ time and candidate list length, $O(1)$ stack space. Implementation: [`../examples/lib/07-pbt-algorithms.ts`](../examples/lib/07-pbt-algorithms.ts).
 
 If we build `val evenGen = intTree(0, 42).map(_ * 2)`, every single node in the lazy shrink tree is guaranteed to be even (`42 -> 0, 22, 32, ...` mapped to `84 -> 0, 44, 64, ...`). There is no separate `Shrink[Int]` instance that could accidentally propose an odd integer such as `41` or `21`.
 
@@ -398,6 +432,36 @@ And a subtle negative counterexample: if you generate `f: A => B` using an impur
 | **Non-deterministic counterexamples** | Relying on `System.nanoTime()` or unseeded global PRNG inside properties | Thread explicit `RNG` seeds; log the exact failing `seed` and `size` so CI failures replay deterministically |
 | **Unbounded `SGen` recursion** | Tree generator calls `flatMap` twice at size `n` without halving budget (`n / 2`), causing exponential blowup $O(2^n)$ | Divide the size budget among recursive children (`size / 2`) so total node count remains $O(\text{size})$ |
 | **Swallowed exceptions masking bugs** | `forAll` catches `Throwable` inconsistently or crashes the whole runner without reporting the input | Catch non-fatal exceptions inside `forAll` and convert them to `Result.Falsified(input + stack, count)` |
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `suchThat` rejection filter starving CI generators on sparse predicates**
+
+- **Naive assumption / failure mode:** Authors generate valid sorted pairs or valid UUID strings by filtering a wide generator (`genPair.suchThat(([a, b]) => a === b)` or filtering random strings with a regex), assuming the runner simply keeps retrying quickly.
+- **Mechanism and observable signal:** Because the predicate accepts less than 1% of samples, the runner wastes CPU discarding values and aborts with "too many discards" / `GaveUp` errors (or silently scales down coverage across random seeds) without finding a real counterexample.
+- **Production practice and trade-off:** Construct valid values constructively via `map` and `flatMap` (`a` drawn first, `b` drawn directly from `[a, max]`) so acceptance rate stays 100%; constructive generators take more thought to write and can skew distribution weight unless balanced, but never starve or time out.
+
+**Case 2: Flaky CI property tests driven by unlogged seeds and wall-clock randomness**
+
+- **Naive assumption / failure mode:** A test suite mixes `Math.random()` / `Date.now()` into custom PBT generators or omits printing the failing PRNG seed in CI logs.
+- **Mechanism and observable signal:** A failure hits 1 in 500 CI runs; rerunning the exact commit locally passes cleanly with a fresh seed, turning deterministic algebraic falsification into an unreproducible flake that teams eventually disable or `.skip`.
+- **Production practice and trade-off:** Derive all draws purely from an explicit seed (logging `{ seed, path }` on every failure and pinning regressions as concrete seeds or unit tests alongside randomized CI runs); pinned seeds guarantee instant local replay while rotating CI seeds continue exploring new regions.
+
+## Expert and Niche Boundary Cases
+
+- **Unbounded recursive `SGen` tree expansion exploding exponentially — Trigger:** Generating a binary tree at budget `size = n` by passing `size` (or `n - 1`) unchanged to both left and right recursive child generators. **Observable signal:** Expected node count grows as $O(2^n)$, causing multi-second pauses, `RangeError`, or `OutOfMemoryError` even at modest `maxSize = 30`. **Blast radius:** CI test timeouts or OOM kills across entire test suites on innocent small size parameters. **Decision/containment rule:** Halve or randomly partition the remaining size budget across recursive children (`leftBudget = Math.floor(size / 2)`) so expected node count remains linear in `size`. Proof: non-executable — the TypeScript suite in `../examples/` does not include a recursive tree `SGen` generator; see [§7 Failure Modes and Negative Examples](#7-failure-modes-and-negative-examples).
+- **Integer truncation stall near `target ± 1` during shrinking — Trigger:** Computing `half = target + Math.trunc((cur - target) / 2)` when `|cur - target| === 1` without explicitly emitting `target` and breaking. **Observable signal:** Without the `half === cur` guard, `shrinkInt(0, 1)` computes `0 + Math.trunc(1 / 2) = 0`, whereas midpoint rounding toward `cur` (e.g., `Math.ceil` on positive deltas) stalls in an infinite loop at `1`. **Blast radius:** Hanging property minimizers that fail to report the found counterexample before CI timeout. **Decision/containment rule:** Use truncation toward `target` and keep an explicit progress check (`if (half === cur) { out.push(target); break; }`) so distance strictly decreases every step. Proof: [`../examples/typescript/07-pbt-algorithms.test.ts`](../examples/typescript/07-pbt-algorithms.test.ts) › `"Module 07: shrinkInt halves toward target monotonically and terminates at target"` — asserts `shrinkInt(0, 42)` emits `[21, 10, 5, 2, 1, 0]`, `shrinkInt(0, -10)` emits `[-5, -2, -1, 0]`, and `shrinkInt(0, 0)` returns `[]`.
+- **Sized sweep missing failures that occur only above `maxSize` — Trigger:** Running `forAllSizedInt` with a small `maxSize` (e.g., `10`) against a predicate whose bug activates only at larger thresholds (buffer resize at 64, stack overflow at 10,000, or 32-bit overflow). **Observable signal:** `forAllSizedInt` returns `Passed` cleanly at `maxSize` even though the universal property fails on larger realistic inputs. **Blast radius:** False confidence that a passing property run proves correctness across the whole domain. **Decision/containment rule:** Pair sized sweeps with explicit boundary-value generators (`0`, `-1`, `MAX_SAFE_INTEGER`, resize thresholds) and targeted negative tests at realistic production sizes. Proof: [`../examples/typescript/07-pbt-algorithms.test.ts`](../examples/typescript/07-pbt-algorithms.test.ts) › `"Module 07: forAllSizedInt falsifies at smallest failing size budget"` — verifies `forAllSizedInt` returns `{ tag: 'Falsified', size: 3, sample: 31 }` on failure and `{ tag: 'Passed' }` when all samples within `maxSize = 5` hold (the false-confidence bound above `maxSize` follows directly from loop termination at `size <= maxSize`).
+
+## Continuity
+
+- **Previous module:** [Module 06: Purely Functional Parallelism & Laws](06-purely-functional-parallelism-and-laws.md) defines the `Par` laws and bounded-pool deadlock failure tested by `forAllPar`.
+- **Next module:** [Module 08: Parser Combinators & Algebraic Design](08-parser-combinators-and-algebraic-design.md) applies the same algebra-first, law-driven design methodology to context-sensitive parsing.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-four-parts-twelve-modules) places this module at Part 2, stop 7 (`Gen`, `SGen`, `Prop`, shrinking architectures, and `Cogen`).
+- **Cross-track ownership:** [languages/scala · Module 10 §1: Property-Based and Compile-Time Testing with MUnit and ScalaCheck](../../../languages/scala/modules/10-production-scala-testing-interoperability-and-evolution.md#1-property-based-and-compile-time-testing-with-munit-136-and-scalacheck-1200) owns MUnit/ScalaCheck library APIs and JVM seed wiring; this track owns algebraic `Gen`/`SGen`/`Prop` design and shrinking-architecture trade-offs.
+- **Cross-track ownership:** [languages/javascript · README (testing theory — pending owning-module gap)](../../../languages/javascript/README.md) owns general test-pyramid placement and mutation testing (see `.agents/OWNERSHIP.md`); this track owns property-based testing algebra and `fast-check` law verification.
 
 ---
 

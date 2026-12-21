@@ -4,7 +4,7 @@ SQLite's core is small, but it is built to be extended _in-process_. A **virtual
 
 > **Owned elsewhere.** Inverted indexes, TF-IDF and the BM25 formula: [data-systems Module 03 § 2](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#2-inverted-indexes-and-text-retrieval-tf-idf-and-bm25). R-trees: [§ 3](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#3-multidimensional-and-spatial-indexing-r-trees-and-bkd-trees). Vector ANN: [§ 4](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#4-vector-search-and-approximate-nearest-neighbors-ann). For full-text search in PostgreSQL, see [technologies/postgres Module 05](../../postgres/modules/05-json-jsonb-and-full-text-search.md).
 
-Proofs: [`examples/ts/08-extensions.test.ts`](../examples/ts/08-extensions.test.ts) (31 tests) and the helper [`examples/ts/fts5-internals.ts`](../examples/ts/fts5-internals.ts), a reference BM25 and a segment-structure decoder that read only SQL-visible shadow tables.
+Proofs: [`examples/ts/08-extensions.test.ts`](../examples/ts/08-extensions.test.ts) (31 tests) and the helper [`examples/ts/fts5-internals.ts`](../examples/ts/lib/fts5-internals.ts), a reference BM25 and a segment-structure decoder that read only SQL-visible shadow tables.
 
 ---
 
@@ -108,17 +108,22 @@ score(d)  = − Σ_q  idf(q) · f(q,d)·(k₁ + 1) / ( f(q,d) + k₁·(1 − b +
 
 Three details differ from textbook BM25 and are worth knowing. (1) The **floor**: a term that occurs in more than about half of the rows has a negative textbook IDF, so SQLite substitutes `1e-6`. The test's word `common` appears in every row and every score it produces lies in (−1e-5, 0): such a term _cannot_ influence the ranking, which is the right behaviour for stop words but a surprise in a ten-row test table. (2) Column weights multiply the **term frequency**, not the final score, and they do not change |_d_|. (3) |_d_| and _avgdl_ are token counts across **all** columns, taken from `doc_docsize`: a varint per column per row, so `01 03` is one title token and three body tokens.
 
+<!-- algorithm: BM25-RANK lib=../examples/ts/lib/fts5-internals.ts#referenceBm25 -->
+
 ```text
 BM25-RANK(table, query)                       ▹ one pass over the rows that match
   1  N ← |rows|;  avgdl ← Σ docsize / N                       ▹ O(1): maintained in doc_data
   2  for each phrase q: n(q) ← count rows containing q       ▹ one extra index scan per phrase
   3  for each matching row d (in rowid order, from the posting-list intersection):
-  4      for each phrase q: f ← Σ weights of q's occurrences in d
-  5      score ← −Σ idf(q)·f·(k₁+1) / (f + k₁(1 − b + b|d|/avgdl))
-  6  sort by score ascending                                   ▹ best (most negative) first
+  4      // invariant: with f ≥ 1 the fraction lies in (0, k₁+1), so every score is strictly negative
+  5      for each phrase q: f ← Σ weights of q's occurrences in d
+  6      score ← −Σ idf(q)·f·(k₁+1) / (f + k₁(1 − b + b|d|/avgdl))
+  7  sort by score ascending                                   ▹ best (most negative) first
 ```
 
-The invariant that makes it testable: with _f_ ≥ 1 the fraction lies in (0, k₁+1), so every score is **strictly negative**, and monotone: more occurrences raise the magnitude, and extra length lowers it. [`referenceBm25()`](../examples/ts/fts5-internals.ts) re-derives the scores from the `fts5vocab` tables and `doc_docsize` and agrees with `bm25()` to 1e-12, with and without column weights. If you need a different ranking (for example demoting old rows), compute it in SQL on top of `bm25()` and keep the sign in mind: `ORDER BY bm25(doc) / (1 + age_days)` shrinks an old row's negative score toward zero and so sorts it later in ascending order, while the same expression with `DESC` would invert the whole ranking.
+**Optimizations:** `doc_docsize` keeps N and total length available without scanning text, and posting-list intersection skips non-matching rows, so scoring touches only matches; the trade-off is one posting scan per phrase plus an O(M log M) sort (avoided for `ORDER BY rank` top-N when FTS5 streams in rank order). Column weights multiply term frequency with no extra pass. Implemented in [`../examples/ts/lib/fts5-internals.ts`](../examples/ts/lib/fts5-internals.ts) and verified against `bm25()` to 1e-12.
+
+The invariant that makes it testable: with _f_ ≥ 1 the fraction lies in (0, k₁+1), so every score is **strictly negative**, and monotone: more occurrences raise the magnitude, and extra length lowers it. [`referenceBm25()`](../examples/ts/lib/fts5-internals.ts) re-derives the scores from the `fts5vocab` tables and `doc_docsize` and agrees with `bm25()` to 1e-12, with and without column weights. If you need a different ranking (for example demoting old rows), compute it in SQL on top of `bm25()` and keep the sign in mind: `ORDER BY bm25(doc) / (1 + age_days)` shrinks an old row's negative score toward zero and so sorts it later in ascending order, while the same expression with `DESC` would invert the whole ranking.
 
 `highlight(doc, col, open, close)` wraps matches in a column, and `snippet(doc, col, open, close, ellipsis, max_tokens)` extracts the best-matching fragment. Both are proven.
 
@@ -351,6 +356,39 @@ The last row is the quiet one. An index stores keys in the order the collation d
 12. **`prefix=` lists copied from a tutorial** inflate the index for lengths nobody queries. Proven to cost over 50 % more space in the test corpus.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: An R\*Tree bounding-box hit is treated as an exact geometric answer**
+
+- **Naive assumption / failure mode:** A query trusts an R*Tree `WHERE min_x <= ... AND max_x >= ...` result as the exact set of objects intersecting a polygon or window.
+- **Mechanism and observable signal:** R*Tree indexes bounding boxes only, with 32-bit float coordinates rounded outward, so a box that merely overlaps the window is returned; exact polygon containment needs Geopoly or an application predicate, and boundary points can report `1` on the edge versus `2` inside.
+- **Production practice and trade-off:** Use R*Tree as a cheap first filter and apply `geopoly_contains_point`/`geopoly_overlap` or exact geometry afterwards; the two-stage query costs an extra predicate per candidate but avoids false positives from box overlap and float rounding.
+
+**Case 2: A contentless FTS5 table refuses `DELETE` and returns NULL columns**
+
+- **Naive assumption / failure mode:** A team creates `content=''` to save storage and then updates or deletes rows through normal SQL, expecting the index to behave like a content table.
+- **Mechanism and observable signal:** Contentless tables store no text, so selecting columns returns NULL and plain `DELETE` fails because the original tokens cannot be recomputed; `contentless_delete=1` (3.43+) enables deletes by rowid but still does not return column values.
+- **Production practice and trade-off:** Prefer external content (`content='note'`) with insert/delete/update triggers so text lives once in a typed table and column values are readable, or use contentless only for append-only indexes where storage savings outweigh maintenance limits.
+
+**Case 3: The Porter stemmer is expected to handle non-English morphology**
+
+- **Naive assumption / failure mode:** A multilingual search box relies on `tokenize='porter'` to match inflected forms in Czech or another language.
+- **Mechanism and observable signal:** Porter is an English-only stemmer wrapping a tokenizer; English `writer` matches `writers`, while Czech inflection remains unmatched unless diacritics folding (`remove_diacritics 2`) and prefix queries cover it.
+- **Production practice and trade-off:** Use `unicode61` with diacritics folding for languages without a built-in stemmer and expand queries with prefixes; stemming gives compact recall for English but adds language-specific tokenizer complexity or custom extensions.
+
+## Expert and Niche Boundary Cases
+
+- **External-content UPDATE trigger passing `new.*` leaves ghost postings — Trigger:** An `AFTER UPDATE` trigger issues the FTS5 `'delete'` command with `new.*` instead of `old.*`, then the row text changes. **Observable signal:** The old term still matches the row, the plain `'integrity-check'` passes, but `'integrity-check'` with `rank = 1` fails with `SQLITE_CORRUPT_VTAB`; `'rebuild'` repairs it. **Blast radius:** Phantom matches can join a ghost rowid to an unrelated newer row that reused the id. **Decision/containment rule:** Always pass `old.*` to `'delete'` in update/delete triggers and run the rank-1 integrity check in CI after migrations. Proof: [`../examples/ts/08-extensions.test.ts`](../examples/ts/08-extensions.test.ts) › `"negative: an UPDATE trigger that passes new.* to the delete command leaves stale tokens; integrity-check with rank 1 detects it"` — asserts the stale `alpha` match, the plain check passing, `SQLITE_CORRUPT_VTAB` from rank-1 check, and repair by rebuild.
+- **IDF floor neutralizes terms present in most rows — Trigger:** A query searches for a term that appears in more than half the rows (or every row of a small corpus). **Observable signal:** The textbook IDF is non-positive, so SQLite substitutes `1e-6`; every score lies in `(-1e-5, 0)` and the term barely moves the ranking, leaving order determined by other terms or length. **Blast radius:** Stop-word-heavy or common-term queries return near-arbitrary order. **Decision/containment rule:** Filter stop words or down-weight terms with the `1e-6` floor in the application, and test ranking on a representative corpus size. Proof: [`../examples/ts/08-extensions.test.ts`](../examples/ts/08-extensions.test.ts) › `"a term present in more than half of the rows gets the IDF floor of 1e-6, so it barely ranks anything"` — asserts that a term present in every row yields scores within the tiny floor range.
+- **Trigram index returns nothing for one- and two-character queries — Trigger:** A `MATCH` or `LIKE` substring query shorter than three characters hits an FTS5 table using the trigram tokenizer. **Observable signal:** The query returns zero rows without raising an error, so search-as-you-type results are blank until the third character. **Blast radius:** First-keystroke autocomplete appears broken; users see empty results with no error. **Decision/containment rule:** Enforce a minimum query length of three or fall back to a `unicode61` prefix table or an indexed `LIKE 'ab%'` for shorter input. Proof: [`../examples/ts/08-extensions.test.ts`](../examples/ts/08-extensions.test.ts) › `"a query shorter than three characters finds nothing in a trigram index"` — asserts the empty result for a short substring query on a trigram table.
+
+## Continuity
+
+- **Previous module:** [Module 07: The Query Planner and the VDBE](07-query-planner-and-vdbe.md)
+- **Next module:** [Module 09: Concurrency in Applications](09-application-concurrency.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 8, extensions and virtual tables.
+- **Cross-track ownership:** [data-systems · Module 03 §2: Inverted Indexes and Text Retrieval: TF-IDF and BM25](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#2-inverted-indexes-and-text-retrieval-tf-idf-and-bm25) and [data-systems · §3: Multidimensional and Spatial Indexing: R-Trees and BKD-Trees](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#3-multidimensional-and-spatial-indexing-r-trees-and-bkd-trees) own inverted-index and R-tree theory; this track adds FTS5 segments, BM25 conventions, external-content triggers, R*Tree and virtual-table `xBestIndex` strategies.
 
 ## Interview Drill
 

@@ -4,13 +4,13 @@
 
 Welcome to the **Networking Systems Architecture Complete Learning Track**. This curriculum delivers an exhaustive, zero-to-one systems engineering reference synthesized from seminal computer networking literature (W. Richard Stevens' _TCP/IP Illustrated_, Kurose & Ross' _Computer Networking: A Top-Down Approach_, Douglas Comer's _Internetworking with TCP/IP_), foundational RFC standards (from RFC 768/791/793 up through RFC 9000/9114/9293/9438/9849/10024), IEEE specifications (802.3, 802.1Q, 802.11ax/be), and production internet infrastructure systems (Linux kernel Netfilter/iproute2/epoll, Google Maglev, Cloudflare edge BGP Anycast, and modern CDN architectures).
 
-Every layer of the protocol stack is grounded in formal state machines, exact binary wire layouts, packet capture dissections, and deterministic, runnable test suites in [examples/](./examples/).
+Every layer of the protocol stack is grounded in formal state machines, exact binary wire layouts, packet capture dissections, and deterministic, runnable test suites in [examples/](./examples/). Start with [STUDY-PATH.md](./STUDY-PATH.md) for the ordered route, mastery ladder, job routes, and ownership boundaries.
 
 ---
 
 ## 1. Certifications & Academic Standards
 
-This curriculum provides 100% full coverage for both official industry certification and senior technical interview loops:
+This curriculum provides 100% full coverage for both official industry certification and staff/principal technical interview loops:
 
 ### Official Certification: CompTIA Network+ (N10-009)
 
@@ -31,7 +31,7 @@ This curriculum provides 100% full coverage for both official industry certifica
 
 - **Target Roles**: Staff / Principal Site Reliability Engineer (SRE), Network Infrastructure Engineer, Cloud Systems Architect.
 - **Focus**: Deep-dive mechanical trade-offs: BGP Anycast stateful TCP collapse, Maglev consistent hashing, CUBIC vs BBR congestion control models, epoll edge vs level-triggered socket scheduling, Nagle / Delayed ACK deadlocks, HTTP Request Smuggling, and Post-Quantum hybrid TLS 1.3 MTU fragmentation.
-- **Interview Question Bank**: [exams/interview.md](./exams/interview.md) (60 original senior/staff questions across all 30 must-know networking concepts + 30-question 90-minute mock examination with scoring rubrics and distractor analysis).
+- **Interview Question Bank**: [exams/interview.md](./exams/interview.md) (60 original staff/principal questions across all 30 must-know networking concepts + 30-question 90-minute mock examination with scoring rubrics and distractor analysis).
 - **Cheatsheet & Concept Matrix**: [CHEATSHEET.md](./CHEATSHEET.md#11-30-must-know-networking-concepts-master-matrix) (30 Must-Know Networking Concepts Master Matrix mapping layers, primary RFCs, wire headers/ports, CLI diagnostics, and production failure modes).
 
 ---
@@ -139,7 +139,7 @@ All code examples and test suites run deterministically in modern Node.js and Ty
 # Enter the track directory
 cd architecture/networking
 
-# Run the complete test suite (14 suites, 33 tests)
+# Run the complete test suite (15 suites, 40 tests)
 mise exec -- npm test
 
 # Run the strict TypeScript typecheck

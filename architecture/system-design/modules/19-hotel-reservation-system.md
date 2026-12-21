@@ -1,4 +1,4 @@
-# Module 19 — Hotel Reservation System: Room-Type Inventory, Overbooking Economics, Concurrency Control, and OTA Scale-Out
+# Module 19: Hotel Reservation System — Room-Type Inventory, Overbooking Economics, Concurrency Control, and OTA Scale-Out
 
 This module designs a **hotel reservation system** from first principles — scaling from a global hotel chain (Marriott, Hilton) to a planetary Online Travel Agency (Booking.com, Expedia). Following ByteByteGo Chapter 22 (_Hotel Reservation System_) and primary hospitality revenue-management and database systems literature — Littlewood (1972) on marginal capacity pricing, Belobaba (1987, 1989) on Expected Marginal Seat/Room Revenue ($EMSR_b$), Coffman, Elphick, and Shoshani (1971) on deadlock resource ordering, Berenson et al. (SIGMOD 1995) on snapshot isolation anomalies, and Garcia-Molina and Salem (SIGMOD 1987) on compensating Sagas — we examine the room-type inventory model, correct a high-severity SQL off-by-one checkout bug in the source textbook, formalize controlled overbooking economics, layer four concurrency-control defenses against double-booking and multi-night deadlocks, scale reads and writes via `hotel_id` sharding and Debezium CDC caching, and define the pragmatic ACID boundary between reservation, inventory, and payment services.
 
@@ -457,6 +457,41 @@ All five quantitative and correctness invariants in this module are verified det
 | **Overbooking & Cancellation Conservation (`fast-check`) + 73M-Row / 16-Shard Capacity Math** | `fc.property` (`100` runs over `40` random overlapping bookings/retries/cancellations) + `estimateHotelSystemCapacity` | Proves `0 <= totalReserved <= cap` and exact conservation against active confirmed stays across every night; proves `~233,333.33` daily bookings (`~2.70 TPS` exact / `~3 TPS` mental anchor), `73,000,000` inventory rows (`5,000 × 20 × 730`), and `1,875 QPS/shard` across `16` `hotel_id` shards at `30,000 QPS`. |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Payment capture lands after hold expiry**
+
+- **Naive assumption / failure mode:** The payment saga submits a charge, the guest takes longer than the hold TTL at the payment page, the expiry sweeper releases the inventory and resells the room, and then the PSP capture webhook arrives for a reservation that no longer holds any nights.
+- **Mechanism and observable signal:** The ledger shows a settled capture with no matching confirmed reservation while the shared room is already sold to a second guest, visible as orphaned-payment rows whose `reservation_id` is in a cancelled-by-expiry state (see §5.2).
+- **Production practice and trade-off:** Give expiry a grace step that first marks the hold expiring, forbids resale for a short window while PSP state is polled, and auto-refunds plus priority-rebooks orphaned captures; the trade-off is briefly withholding sellable inventory near expiry in exchange for never double-selling a paid room.
+
+**Case 2: UTC date versus hotel-local business date**
+
+- **Naive assumption / failure mode:** Inventory rows are keyed by UTC date while the property sells by hotel-local business date, so a booking confirmed late evening in Tokyo lands on the wrong inventory night and the half-open range silently includes a night the guest never intended.
+- **Mechanism and observable signal:** Reconciliation between front-desk check-in lists and inventory counters diverges by exactly one night for properties east of UTC during their evening peak, with no oversell error because the wrong rows still respect the cap (see §2.2).
+- **Production practice and trade-off:** Store the business date in the property timezone carried on the `hotel_id` shard row and reject writes whose date set was computed in any other zone; the trade-off is timezone-aware date handling in every client in exchange for night counters that match the physical desk.
+
+**Case 3: Partial group block after deposit authorization**
+
+- **Naive assumption / failure mode:** A wedding party books ten rooms in one checkout, eight rooms reserve successfully, two fail sold-out mid-transaction, and the guest is partially charged a deposit for a block that was never atomically held.
+- **Mechanism and observable signal:** The reservation API returns a partial failure after the payment intent already authorized, and support sees a confirmed sub-block whose room count disagrees with the contracted block size in the CRM (see §3.2).
+- **Production practice and trade-off:** Treat group bookings as reserve-all-or-release-all sagas across the whole block before any payment authorization completes, with a single group aggregate that either holds every room or compensates every hold; the trade-off is longer all-or-nothing hold latency for large blocks in exchange for never confirming a half-block.
+
+## Expert and Niche Boundary Cases
+
+- **Leap-day and year-rollover horizon seeding — Trigger:** The rolling 730-day horizon seed crosses February 29 in a leap year or the December-to-January boundary where naive day arithmetic produces a missing or duplicated business date. **Observable signal:** `MAX(date) - CURRENT_DATE` coverage dips below the guardrail or a duplicate-key error appears only on leap rolls. **Blast radius:** Far-ahead wedding and conference bookings fail checkout for the affected dates. **Decision/containment rule:** Generate horizon dates with calendar arithmetic in the database and test the seeder against leap-year and year-rollover fixtures. Proof: non-executable — `examples/` proves half-open night expansion but seeds no rolling horizon and models no leap-day or year-rollover calendar arithmetic.
+- **Hot-row CAS retry storm — Trigger:** A flash sale concentrates one thousand concurrent buyers on one hot `hotel_id` plus `room_type_id` plus date row, so optimistic `version` CAS retries amplify into a self-inflicted retry storm. **Observable signal:** `OptimisticLockConflictError` rate and retry QPS climb together while successful commits stay flat. **Blast radius:** The hot row serializes the whole sale and sheds legitimate buyers as conflicts. **Decision/containment rule:** Switch the hot key to a bounded queue or pessimistic short hold with jittered backoff once conflict rate crosses the threshold. Proof: non-executable — `examples/` proves a stale CAS snapshot is rejected but models no thousand-buyer contention or retry amplification.
+- **Bimodal no-show breaks the static overbooking cap — Trigger:** A mass flight cancellation makes the no-show distribution bimodal, so the static 10 percent overbooking cap derived from normal no-show rates suddenly oversells far beyond walk capacity. **Observable signal:** Actual no-show rate tested against historical baseline diverges and the `OverbookingLimitExceededError` guard engages at sale time while walked-guest complaints spike at check-in. **Blast radius:** Every overbooked night in the disruption window generates walked guests and relocation cost. **Decision/containment rule:** Recompute the cap from live no-show evidence per property and night instead of trusting the static ratio during known disruption events. Proof: non-executable — `examples/` proves the static 10% cap arithmetic but models no bimodal no-show distribution or live cap recomputation.
+- **Shard-move in-flight holds — Trigger:** A `hotel_id` shard is rebalanced to a new primary while a multi-night booking spanning the move is in flight, so decrements land in both the old and new shards. **Observable signal:** Sum of `total_reserved` across old and new shards for the same nights exceeds the reservation count by the in-flight amount. **Blast radius:** Phantom holds suppress saleable inventory until reconciliation, or oversell if the new shard accepts the duplicate. **Decision/containment rule:** Fence the old shard with a routing epoch before migration and replay in-flight holds idempotently on the new shard. Proof: non-executable — shard migration is an operational procedure not modeled by the single-database examples.
+
+## Continuity
+
+- **Previous module:** [Module 18: Distributed Message Queue](18-distributed-message-queue.md) for the commit-log and CDC transport behind inventory updates and payment events.
+- **Next module:** [Module 20: Distributed Email](20-distributed-email-service.md) for guest confirmation mail and transactional delivery pipelines.
+- **Study path:** [STUDY-PATH.md — Stop 7 practice shelf](../STUDY-PATH.md#stop-7-practice-shelf-by-archetype) places this module on the **Transactional, inventory, and infrastructure** archetype route; its mastery-ladder row is in [§2.2](../STUDY-PATH.md#22-practice-shelf-modules-19).
+- **Cross-track ownership:** [data-systems · Module 05 §4: Concurrency Control Mechanisms](../../../architecture/data-systems/modules/05-transactions-acid-and-isolation-levels.md#4-concurrency-control-mechanisms) owns isolation and anomaly theory; this module adds canonical lock ordering and half-open inventory predicates for multi-night stays.
+- **Cross-track ownership:** [distributed-systems · Module 09 §5: The Sagas Pattern](../../../architecture/distributed-systems/modules/09-distributed-transactions-and-atomic-commit.md#5-the-sagas-pattern-long-running-distributed-workflows) owns saga correctness theory; this module adds the co-located Reservation plus Inventory boundary and Temporal payment compensation.
 
 ## Interview Drill
 

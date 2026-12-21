@@ -80,12 +80,13 @@ test('negative test: spec:inputs rejects invalid regex, invalid types, and missi
   assert.ok(res.errors.some((e) => e.includes('not in allowed options')));
 });
 
-test('extends and !reference resolution deep-merges configurations and reuses script blocks', () => {
+test('extends and !reference resolution recursively merges nested dictionaries and replaces arrays', () => {
   const rawConfig = {
     '.base-node-job': {
       image: 'node:26-alpine',
       before_script: ['corepack enable', 'pnpm install --frozen-lockfile'],
       variables: { CI: 'true', NODE_ENV: 'test' },
+      retry: { max: 1, when: 'always' },
     },
     'shared-scripts': {
       cleanup: ['rm -rf ./tmp', 'echo "Cleanup done"'],
@@ -93,6 +94,8 @@ test('extends and !reference resolution deep-merges configurations and reuses sc
     'test:unit': {
       extends: '.base-node-job',
       stage: 'test',
+      before_script: ['pnpm install --frozen-lockfile'],
+      variables: { NODE_ENV: 'ci' },
       script: ['pnpm test:unit'],
       after_script: { $ref: ['shared-scripts', 'cleanup'] },
     },
@@ -101,10 +104,9 @@ test('extends and !reference resolution deep-merges configurations and reuses sc
   const resolved = resolveReferencesAndExtends(rawConfig);
 
   assert.equal(resolved['test:unit'].image, 'node:26-alpine');
-  assert.deepEqual(resolved['test:unit'].before_script, [
-    'corepack enable',
-    'pnpm install --frozen-lockfile',
-  ]);
+  assert.deepEqual(resolved['test:unit'].before_script, ['pnpm install --frozen-lockfile']);
+  assert.deepEqual(resolved['test:unit'].variables, { CI: 'true', NODE_ENV: 'ci' });
+  assert.deepEqual(resolved['test:unit'].retry, { max: 1, when: 'always' });
   assert.deepEqual(resolved['test:unit'].after_script, ['rm -rf ./tmp', 'echo "Cleanup done"']);
   assert.equal(resolved['test:unit'].stage, 'test');
 });

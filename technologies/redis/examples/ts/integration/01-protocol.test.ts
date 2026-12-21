@@ -2,7 +2,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { Socket } from 'node:net';
-import { RespParser, encodeCommand, toJS, type RespValue } from '../src/resp.ts';
+import { RespParser, encodeCommand, toJS, type RespValue } from '../lib/resp.ts';
 import { getServer, shutdown } from './harness.ts';
 
 after(shutdown);

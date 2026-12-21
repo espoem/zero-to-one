@@ -34,7 +34,7 @@ test('live local runner emulator inspection: gitlab-ci-local', async (t) => {
   const probe = probeCliTool('gitlab-ci-local');
   if (!probe.installed) {
     return t.skip(
-      'gitlab-ci-local CLI is not installed on host. Run `npm install -g gitlab-ci-local` or use Docker to enable local pipeline execution.',
+      'gitlab-ci-local CLI is not available on PATH. Run `mise install` then `mise exec -- npm run test:integration` inside technologies/gitlab-ci to enable this probe.',
     );
   }
 
@@ -47,7 +47,7 @@ test('live supply-chain security tooling inspection: cosign v3 and syft', async 
 
   if (!cosignProbe.installed && !syftProbe.installed) {
     return t.skip(
-      'Neither cosign nor syft is installed in host PATH. Keyless signing and SBOM generation integration tests skipped.',
+      'Neither cosign nor syft is available on PATH. Run `mise install` then `mise exec -- npm run test:integration` inside technologies/gitlab-ci to enable these probes.',
     );
   }
 

@@ -81,12 +81,13 @@ This track covers foundational graduate and undergraduate distributed systems cu
 | **Principal/Staff Distributed Systems Loop** | Industry Standard (Google Cloud, AWS, Confluent, Cloudflare, Meta) | Staff/Principal System Design & Protocol Correctness Loop | [Distributed Systems Question Bank & Mock Exam](exams/interview.md) |
 
 - **Coverage Matrix**: Complete objective breakdown and weightings in [`exams/README.md`](exams/README.md).
-- **Question Bank & Mock Examination**: 75 scenario-based questions and a 90-minute timed mock exam in [`exams/interview.md`](exams/interview.md).
+- **Question Bank & Mock Examination**: 76 scenario-based questions and a 90-minute timed mock exam in [`exams/interview.md`](exams/interview.md).
 
 ---
 
 ## 3. Fast Reference & Terminology
 
+- **Study Path & Mastery Ladder**: Six-stop ordered route, per-module Mastery Ladder, job routes, and ownership boundaries in [`STUDY-PATH.md`](STUDY-PATH.md).
 - **Bilingual Index**: English ↔ Czech terminology mapping in [`GLOSSARY.md`](GLOSSARY.md).
 - **Operational Cheat Sheet**: Quick lookup of theorems, formulas, quorum intersections, Raft safety invariants, and gotchas in [`CHEATSHEET.md`](CHEATSHEET.md).
 
@@ -97,8 +98,11 @@ This track covers foundational graduate and undergraduate distributed systems cu
 All examples and proofs are hermetic TypeScript test suites running directly on Node 26 without external daemons:
 
 ```bash
-# Execute pinned toolchain
+# Execute pinned toolchain (node:test suites + bounded TLA-ts specs)
 mise exec -- npm test
+
+# Run bounded TLA-ts model checks only
+mise exec -- npm run test:tla
 
 # Run strict static type checking
 mise exec -- npm run typecheck

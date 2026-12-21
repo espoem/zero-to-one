@@ -288,6 +288,87 @@ export default defineConfig({ globalCss /* … */ });
 
 ---
 
+## 3.7 Reference procedures: style-object merge and breadth ordering
+
+### Merging style objects
+
+<!-- algorithm: MERGE_STYLE_OBJECTS lib=../examples/lib/03-style-merge.ts#mergeStyleObjects -->
+
+```text
+MERGE_STYLE_OBJECTS(objects)
+1  out ← empty object
+2  for each object in objects (skip undefined) do
+3    for each (key, value) in object (skip undefined) do
+4      // invariant: out contains the merged result of every object processed so far
+5      if value is an object then
+6        previous ← out[key] if it is an object, otherwise empty object
+7        out[key] ← MERGE_STYLE_OBJECTS(previous, value)
+8      else out[key] ← value
+9  return out
+```
+
+**Complexity:** O(total entries across all arguments) time and O(condition-path size) new containers; later arguments win per property and condition path.
+
+**Optimizations:** Building fresh nested objects while merging avoids mutating caller-owned style objects, so `css.raw()` results can be reused across components; the trade-off is one allocation per merged container along the changed path instead of in-place assignment.
+
+### Sorting atoms by property breadth
+
+<!-- algorithm: SORT_ATOMS_BY_BREADTH lib=../examples/lib/03-style-merge.ts#sortAtomsByBreadth -->
+
+```text
+SORT_ATOMS_BY_BREADTH(atoms)
+1  result ← copy of atoms
+2  for i ← 1 to length(result) - 1 do
+3    key ← result[i]
+4    j ← i - 1
+5    // invariant: result[0..i-1] is sorted by breadth descending, then property and value
+6    while j ≥ 0 and ORDER_KEY(result[j]) > ORDER_KEY(key) do
+7      result[j + 1] ← result[j]
+8      j ← j - 1
+9    result[j + 1] ← key
+10 return result
+```
+
+**Complexity:** O(n log n) comparisons with the comparator implementation (O(n²) for the insertion-sort formulation); O(n) additional space for the copied array.
+
+**Optimizations:** The comparator reads a constant-time breadth table instead of re-parsing shorthand expansion per comparison; caching the breadth map keeps sorting fast for large sheets, trading a small fixed memory table for fewer per-comparison expansions.
+
+Implementation: [`examples/lib/03-style-merge.ts`](../examples/lib/03-style-merge.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A peer-conditioned label sits before its input in the DOM**
+
+- **Naive assumption / failure mode:** A team adds `_peerInvalid` styling to a validation message and places the message before the invalid input in source order.
+- **Mechanism and observable signal:** Peer conditions compile to the following-sibling combinator (`~`), so the styled element must follow the peer; when it precedes the input, the computed style never changes even though the peer has `aria-invalid="true"` and Edge/Chrome DevTools shows the selector matching nothing.
+- **Production practice and trade-off:** Keep the `.peer` input before its dependent sibling in DOM order (or style an ancestor with `:has()`), and prove the relationship in a rendered test; this couples visual order to DOM order, which can be mitigated with layout ordering.
+
+**Case 2: `!important` on a recipe declaration inverts the layer contract**
+
+- **Naive assumption / failure mode:** A team adds `!important` to a recipe or migration override thinking it only beats legacy unlayered CSS, while relying on `css()` utilities to override the recipe.
+- **Mechanism and observable signal:** Importance changes cascade-layer ordering: a normal `utilities` rule no longer beats an important `recipes` declaration, and when both are important the earlier layer (`recipes`) wins. The signal is a caller `css` prop that no longer changes the computed property, forcing every override to escalate to `!important`.
+- **Production practice and trade-off:** Treat `!important` as a temporary migration escape hatch, never as a design-system default; use layer order and object merging for overrides and reserve important declarations for a bounded coexistence window.
+
+**Case 3: Nested `.group` ancestors trigger both hover scopes**
+
+- **Naive assumption / failure mode:** A card inside another hoverable card reuses the same `group` marker class, assuming only the nearest ancestor group controls the child.
+- **Mechanism and observable signal:** The group selector matches any ancestor with the marker class, so hovering the inner group also matches the outer selector and styles leak into nested children; DevTools shows both group selectors active on the same element.
+- **Production practice and trade-off:** Use distinct group markers or data-attribute conditions for nested scopes, or keep one interactive group per subtree; distinct markers avoid cascade surprises at the cost of explicit marker classes in markup.
+
+## Expert and Niche Boundary Cases
+
+- **Object merge removes conflicting atoms before emission — Trigger:** Two style objects set the same property, either directly or through `css.raw()`. **Observable signal:** The merged result contains one class for the surviving value; concatenating two precomputed class strings keeps both conflicting atoms and lets stylesheet order pick the winner. **Blast radius:** Callers who concatenate class strings get order-dependent winners decided by atom sorting rather than intent. **Decision/containment rule:** Accept `css`/`*Css` style objects from callers and merge with `css(base, override)` instead of string concatenation. Proof: [`../examples/tests/runtime.test.ts`](../examples/tests/runtime.test.ts) › `"later style objects win per property: css(a, b) merges objects, not strings"` — asserts `css({color:'orange.700'}, {color:'orange.300'})` and the `css.raw` form both return only `c_orange.300`.
+- **v2 border tiers close a per-side override regardless of merge order — Trigger:** An all-sides `border-width` combines with a per-side `border-inline-end` override in the same element. **Observable signal:** Breadth sorting places the per-side shorthand before `border-width`, so the all-sides width re-closes the side; only the longhand `border-inline-end-width` sorts after the shorthand and wins. **Blast radius:** Bracket and table components relying on per-side border overrides lose their open edge unless they use longhands. **Decision/containment rule:** Use longhand border properties when an override must win and verify the modeled ordering before relying on it. Proof: [`../examples/tests/procedures.test.ts`](../examples/tests/procedures.test.ts) › `"mergeStyleObjects merges condition paths and sortAtomsByBreadth emits longhands last"` — asserts `border-inline-end` sorts before `border-width` and `border-style`, and both sort before `border-inline-end-width`, while `padding` sorts before `padding-top`.
+- **Property breadth makes a longhand beat a shorthand independent of source order — Trigger:** A single style object writes `paddingTop` before `padding`, or merges them from separate arguments. **Observable signal:** The longhand atom sorts after the shorthand atom in breadth order, so the computed side reflects the longhand while other sides keep the shorthand; the browser fixture suite exercises the rendered result. **Blast radius:** Any component that overrides one side of a box shorthand must use longhands rather than relying on key order. **Decision/containment rule:** Match the override granularity to the property that must win and verify with computed styles. Proof: [`../examples/tests/procedures.test.ts`](../examples/tests/procedures.test.ts) › `"mergeStyleObjects merges condition paths and sortAtomsByBreadth emits longhands last"` — asserts the `padding-top` longhand ranks after the `padding` shorthand in the breadth-sorted atom list.
+
+## Continuity
+
+- **Previous module:** [Module 02: Installation and Build Integration](02-installation-and-build-integration.md)
+- **Next module:** [Module 04: Patterns and Layout](04-patterns-and-layout.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 3 of 12 (styling API and conditions).
+- **Cross-track ownership:** [css · Module 03 §2: Cascade Layers (`@layer`)](../../../languages/css/modules/03-cascade-layers-and-scope.md#2-cascade-layers-layer) owns cascade-layer order and importance inversion; this track adds Panda's utility/recipe layer placement and object-merge contract.
+- **Cross-track ownership:** [css · Module 02 §3: Specificity Mathematics: The (A, B, C) Tuple](../../../languages/css/modules/02-syntax-selectors-and-specificity.md#3-specificity-mathematics-the-a-b-c-tuple) owns selector specificity mathematics; this track adds condition placeholder substitution and the data-attribute twin selectors.
+
 ## Interview Drill
 
 <details><summary>1. What is the difference between `css(a, b)` and `cx(css(a), css(b))`?</summary>

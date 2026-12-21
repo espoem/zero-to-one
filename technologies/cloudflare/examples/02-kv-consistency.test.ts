@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { CentralKVStore } from './lib/edge-models.ts';
+import { CentralKVStore, classifyEdgeCacheFreshness } from './lib/edge-models.ts';
 
 describe('Module 04 & 05: Workers KV Eventual Consistency & Caching Dynamics', () => {
   it('serves reads from edge cache and hits central store on initial miss', async () => {
@@ -46,6 +46,17 @@ describe('Module 04 & 05: Workers KV Eventual Consistency & Caching Dynamics', (
 
     assert.equal(nrtRead.value, 'false'); // Stale read served from Tokyo edge cache!
     assert.equal(nrtRead.hit, 'edge-cache');
+  });
+
+  it('classifies cache freshness across max-age and stale-while-revalidate boundaries', () => {
+    // max-age=60, stale-while-revalidate=300 covers ages 0..360 inclusive (Module 04 §5)
+    assert.equal(classifyEdgeCacheFreshness(0, 60, 300), 'fresh');
+    assert.equal(classifyEdgeCacheFreshness(60, 60, 300), 'fresh');
+    assert.equal(classifyEdgeCacheFreshness(61, 60, 300), 'stale-while-revalidate');
+    assert.equal(classifyEdgeCacheFreshness(360, 60, 300), 'stale-while-revalidate');
+    assert.equal(classifyEdgeCacheFreshness(361, 60, 300), 'expired');
+    assert.equal(classifyEdgeCacheFreshness(2, 60), 'fresh');
+    assert.equal(classifyEdgeCacheFreshness(61, 60), 'expired');
   });
 
   it('simulates negative-lookup caching where missing keys are cached as null', async () => {

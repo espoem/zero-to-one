@@ -8,6 +8,7 @@ import {
   formatCloneFlags,
   evaluateIsolationBoundary,
   resolveOciExecutionChain,
+  planContainerSpawn,
   type CloneFlagName,
 } from './lib/containers-model.ts';
 
@@ -64,4 +65,24 @@ test('property-based test: clone flag combinations preserve bitwise roundtrip id
       assert.equal(parsed.length, selectedFlags.length);
     }),
   );
+});
+
+test('pure spawn planner derives clone flags and ordered lifecycle steps', () => {
+  const plan = planContainerSpawn({
+    namespaces: ['pid', 'network', 'mount', 'user'],
+    mountCount: 2,
+  });
+  assert.ok((plan.cloneFlags & CLONE_FLAGS.CLONE_NEWPID) !== 0);
+  assert.ok((plan.cloneFlags & CLONE_FLAGS.CLONE_NEWNS) !== 0);
+  assert.ok((plan.cloneFlags & CLONE_FLAGS.CLONE_NEWUSER) !== 0);
+  assert.deepEqual(plan.steps, [
+    'validate-spec',
+    'fork-with-namespaces',
+    'setup-mount-0',
+    'setup-mount-1',
+    'pivot-root',
+    'apply-seccomp',
+    'drop-capabilities',
+    'execve',
+  ]);
 });

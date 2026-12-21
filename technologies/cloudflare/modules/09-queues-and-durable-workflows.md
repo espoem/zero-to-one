@@ -268,6 +268,89 @@ export default {
 
 ---
 
+## 9. Executable Models: Queue Retry/DLQ and Workflow Step Replay
+
+### 9.1 Queue Batch Retry and Dead-Letter Routing
+
+<!-- algorithm: QUEUES_PROCESS_BATCH lib=../examples/lib/edge-models.ts#QueuesEngine -->
+
+```text
+QUEUES_PROCESS_BATCH(engine, messages, consumer)
+1   for each msg in messages
+2       isAcked = false; isRetried = false
+3       // invariant: each delivery ends in exactly one outcome — acknowledged or one retry/DLQ transition
+4       try
+5           await consumer(msg, {ack: sets isAcked, retry: sets isRetried})
+6           if isRetried or not isAcked
+7               msg.attempts = msg.attempts + 1
+8               if msg.attempts > engine.maxRetries then engine.deadLetterQueue.append(msg)
+9           else
+10              engine.ackedMessages.append(msg.id)
+11      catch
+12          msg.attempts = msg.attempts + 1
+13          if msg.attempts > engine.maxRetries then engine.deadLetterQueue.append(msg)
+```
+
+The per-message control flags isolate outcomes inside a batch: an explicit `ack()` records the message as done, while `retry()`, an unacknowledged return, or an exception all increment attempts and dead-letter only after exceeding `max_retries`. Implemented in [`../examples/lib/edge-models.ts`](../examples/lib/edge-models.ts) (`QueuesEngine`) and bounded-checked in `../examples/tla/09-queues-retry-dlq.tla.ts` (bounds: maxRetries 2, one message, 4 deliveries). Complexity is O(m) deliveries with O(1) state per message.
+
+**Optimizations:** explicit per-message acknowledgements let a consumer avoid redelivering the whole batch on one poison message (trade-off: the consumer must await each message's outcome and handle partial failures); dead-letter routing preserves poison payloads for later redrive instead of losing them after max retries (trade-off: operators must monitor and redrive the DLQ).
+
+### 9.2 Workflow Step Memoization on Replay
+
+<!-- algorithm: WORKFLOW_RUN_STEP lib=../examples/lib/edge-models.ts#WorkflowInstance -->
+
+```text
+WORKFLOW_RUN_STEP(workflow, name, stepFn)
+1   // invariant: a completed step closure executes at most once; every replay returns the memoized output for name
+2   if workflow.stepOutputs.has(name)
+3       return workflow.stepOutputs.get(name)
+4   output = await stepFn()
+5   workflow.stepOutputs.set(name, output)
+6   return output
+```
+
+Persisting the output keyed by step name before returning is what makes a replay after crash or long sleep skip side effects while reproducing the same value. Bounded-checked in `../examples/tla/09-workflow-replay.tla.ts` (bounds: one step name, 4 run/crash actions). Complexity is O(1) map lookup per replayed step plus the one-time step execution.
+
+**Optimizations:** memoizing only after the closure resolves prevents caching failed attempts so retries can re-run them (trade-off: a side effect followed by a crash before memoization can re-execute, so step bodies still need their own idempotency keys); JSON-serializable outputs keep replay state compact across isolates.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A non-deterministic idempotency key is generated outside `step.do`**
+
+- **Naive assumption / failure mode:** generating a random payment idempotency key once before `step.do()` is harmless because the value reaches the gateway only inside the step.
+- **Mechanism and observable signal:** on replay after `step.sleep()` or a restart, `crypto.randomUUID()` runs again before the memoized step lookup, so the gateway sees a different idempotency key for the same logical charge and processes the payment twice; billing logs show duplicate charges with different keys.
+- **Production practice and trade-off:** generate identifiers inside a memoized `step.do()` or derive them deterministically from the order id and return them as the step output; the trade-off is an extra step or larger memoized payload in exchange for stable replay inputs.
+
+**Case 2: Dead-letter redrive repeats a partially applied side effect**
+
+- **Naive assumption / failure mode:** messages reaching the DLQ contain no durable progress, so redriving them after a bug fix simply retries the whole handler.
+- **Mechanism and observable signal:** a consumer charges the card and then fails to write the receipt, exhausting retries into the DLQ; after the fix an operator redrives the message, the charge executes again, and downstream records show a duplicate transaction for the same message id.
+- **Production practice and trade-off:** persist the message idempotency key with the milestone results and make the consumer short-circuit completed side effects on redrive; the trade-off is extra idempotency storage and lookup work to keep DLQ recovery safe.
+
+**Case 3: Overlapping cron invocations when maintenance exceeds the schedule interval**
+
+- **Naive assumption / failure mode:** a `*/15 * * * *` scheduled handler is expected to run alone because the previous invocation should have finished before the next tick.
+- **Mechanism and observable signal:** a slow database maintenance pass runs longer than 15 minutes, so the next scheduled invocation starts concurrently and both issue deletes or updates on the same rows; logs show overlapping run timestamps, contention errors, and duplicated cleanup work.
+- **Production practice and trade-off:** guard the job with a Durable Object alarm or lease so one run owns the schedule, and make maintenance idempotent; the trade-off is occasionally skipping a tick versus allowing concurrent mutations.
+
+## Expert and Niche Boundary Cases
+
+- **Failed messages reach the DLQ only after exhausting retries — Trigger:** a queue consumer repeatedly calls `msg.retry()` or throws on the same message. **Observable signal:** the first retry increments attempts without adding the message to the DLQ, and the retry after attempts exceed `maxRetries` moves it to the dead-letter queue while successful messages remain acked. **Blast radius:** premature DLQ routing sends recoverable messages aside; late DLQ routing loops poison messages indefinitely. **Decision/containment rule:** tune `max_retries` with backoff and monitor DLQ depth, then redrive idempotently. Proof: [`../examples/05-r2-workflows.test.ts`](../examples/05-r2-workflows.test.ts) › `"routes failed messages to Dead Letter Queue after exhausting max retries in Queues"` — asserts the acked message is recorded, the first retry leaves the DLQ empty, and the second retry moves attempts to 3 and lands in the DLQ for maxRetries 2.
+- **Completed workflow steps replay from memoized output — Trigger:** a workflow resumes after a simulated crash or hibernation with an already completed step. **Observable signal:** the first step's closure execution count stays at 1 across replay while the next step runs once and the final result matches the memoized path. **Blast radius:** missing memoization re-charges cards or re-inserts rows on every sleep wake-up. **Decision/containment rule:** keep all non-deterministic values and side effects inside `step.do()` and store JSON-serializable outputs. Proof: [`../examples/05-r2-workflows.test.ts`](../examples/05-r2-workflows.test.ts) › `"replays Workflows skipping completed steps and preserving determinism"` — asserts step 1 executes exactly once despite crash and restart while step 2 executes once and returns the composed result.
+- **Workflow step outputs must be JSON-serializable — Trigger:** a `step.do()` returns a `Response` stream, class instance, or cyclic object. **Observable signal:** serialization fails instead of memoizing the step result, leaving the workflow unable to advance past that step. **Blast radius:** a stuck workflow instance that retries without committing progress. **Decision/containment rule:** return plain JSON-compatible objects or primitive payloads and move binary data to R2 with a reference key. Proof: non-executable — the hermetic `WorkflowInstance` stores raw values in a map without JSON serialization or a workflow engine; see [§7 Production Gotchas and Edge Failure Modes](#7-production-gotchas-and-edge-failure-modes).
+
+## Continuity
+
+- **Previous module:** [Module 08: R2 Object Storage and S3 Compatibility](08-r2-object-storage-and-s3-compatibility.md) emits object events that Queues and Workflows consume downstream.
+- **Next module:** [Module 10: Service Bindings and Composition](10-service-bindings-and-composition.md) composes queue consumers, workflow launchers, and other Workers through direct RPC and entrypoints.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Module 09 is route stop 9 of 12.
+- **Cross-track ownership:** [cloud-foundations · Module 10 §1: Event Source Mappings and Partial-Batch Failures](../../../architecture/cloud-foundations/modules/10-serverless-and-durable-workflows.md#1-event-source-mappings-and-partial-batch-failures) owns partial-batch failure semantics across cloud FaaS event sources; this track adds Cloudflare Queue `ack`/`retry`, DLQ routing, and Workflow replay.
+- **Cross-track ownership:** [distributed-systems · Module 10 §3: Delivery Semantics and Exactly-Once Processing](../../../architecture/distributed-systems/modules/10-messaging-logs-and-delivery-semantics.md#3-delivery-semantics-and-exactly-once-processing) owns at-least-once delivery and idempotency theory; this track adds Queue batching, DLQ redrive, and deterministic workflow memoization.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Explain the difference between Cloudflare Queues delivery guarantees and why consumers must be designed idempotently.</summary>

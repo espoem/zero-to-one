@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
-import { open, scalar, tempDir } from './helpers.ts';
-import { WriteQueue } from './write-queue.ts';
+import { open, scalar, tempDir } from './lib/helpers.ts';
+import { WriteQueue } from './lib/write-queue.ts';
+import { chooseTopology } from './lib/09-topology.ts';
 
 const tmp = tempDir();
 after(() => tmp.cleanup());
@@ -224,4 +225,23 @@ describe('a single-writer queue', () => {
       `batched ${batched.toFixed(1)} ms vs single ${single.toFixed(1)} ms`,
     );
   });
+});
+
+test('chooseTopology selects queue, multi-process or replication by writer placement', () => {
+  assert.equal(
+    chooseTopology({ allWritersInOneProcess: true, writersOnSeveralHosts: false }),
+    'WRITE_QUEUE',
+  );
+  assert.equal(
+    chooseTopology({ allWritersInOneProcess: false, writersOnSeveralHosts: false }),
+    'MULTI_PROCESS',
+  );
+  assert.equal(
+    chooseTopology({ allWritersInOneProcess: false, writersOnSeveralHosts: true }),
+    'SINGLE_HOST',
+  );
+  assert.equal(
+    chooseTopology({ allWritersInOneProcess: true, writersOnSeveralHosts: true }),
+    'WRITE_QUEUE',
+  );
 });

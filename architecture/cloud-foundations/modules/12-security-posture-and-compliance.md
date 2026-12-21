@@ -149,6 +149,67 @@ The policy-as-code guardrails blocking public S3 buckets and open SSH ingress on
 | **Data Perimeter** | Resource Control Policies (RCP) | VPC Service Controls | Service Endpoints / Private Link | Zero Trust Network Access |
 | **Policy-as-Code** | Terraform Policy / OPA | Google Cloud Policy Controller | Azure Policy (Bicep/ARM) | Wrangler Config Validation |
 
+## 9. Algorithm: Policy-as-Code Guardrail Scan
+
+<!-- algorithm: POLICY_GUARDRAIL_SCAN lib=../examples/lib/cloud-models.ts#PolicyGuardrailEngine -->
+
+```text
+POLICY_GUARDRAIL_SCAN(resource)
+1  violations := empty list
+2  if resource.type is an object-storage bucket type then
+3      if resource.acl = 'public-read' OR allow_public_access = true OR public_network_access_enabled = true then
+4          append SEC-01-NO-PUBLIC-OBJECT-STORAGE violation
+5      end if
+6  end if
+7  if resource.type is a network rule type then
+8      cidr := resource.cidr_blocks
+9      port := resource.from_port OR resource.ports OR resource.destination_port_range
+10     // invariant: NET-02 fires only when 0.0.0.0/0 is present together with port 22; a rule missing either conjunct emits no violation
+11     if 0.0.0.0/0 in cidr AND port = 22 then
+12         append NET-02-NO-OPEN-INGRESS-PORT-22 violation
+13     end if
+14 end if
+15 return violations
+```
+
+**Optimizations:** Evaluating each rule as $O(1)$ predicate checks over a resource avoids parsing a full plan graph at runtime, while compiling the same predicates into OPA/Rego or Terraform Policy allows vectorized evaluation against an entire plan; the trade-off is maintaining provider type and property aliases as new resource schemas appear. **Complexity:** $O(1)$ time per resource rule evaluation, $O(R)$ for a plan of $R$ resources, and $O(1)$ space per violation record.
+
+Implementation: [`examples/lib/cloud-models.ts`](../examples/lib/cloud-models.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Enabling data events for every object store in the account**
+
+- **Naive assumption / failure mode:** Turning on all CloudTrail data events is assumed to be a safe compliance default because audit logs are valuable.
+- **Mechanism and observable signal:** High-volume object reads and writes generate enormous event streams billed per event and stored indefinitely, so audit ingestion and storage charges can grow faster than workload cost; the signal is a data-event delivery and storage spike correlated with normal application traffic.
+- **Production practice and trade-off:** Enable data events selectively for compliance-critical buckets and route them through lifecycle retention or archive storage, keeping management events on by default; the trade-off is deliberate forensic coverage boundaries documented per bucket.
+
+**Case 2: Keyless image admission accepting any trusted CA identity**
+
+- **Naive assumption / failure mode:** An admission policy verifies that a container image has a valid signature from the public keyless signing infrastructure and assumes any valid signature proves it came from the company's pipeline.
+- **Mechanism and observable signal:** Without constraining issuer and subject claims to the corporate repository identity, an attacker can sign a malicious image with their own identity and pass verification; the signal is an admitted image whose signature identity does not match the expected CI subject.
+- **Production practice and trade-off:** Pin the admission policy to the expected issuer and subject or workflow identity, and verify signatures before scheduling; the trade-off is updating policy whenever repository or pipeline identity conventions change.
+
+**Case 3: Data perimeter enforced only by trusted-identity checks**
+
+- **Naive assumption / failure mode:** A data perimeter that blocks untrusted principals is assumed to prevent exfiltration by a compromised trusted role.
+- **Mechanism and observable signal:** A trusted identity can still copy data to an external resource or personal account if the trusted-resource and trusted-network conditions are missing; the signal is a successful write from a corporate role to a resource outside organization ownership.
+- **Production practice and trade-off:** Enforce trusted identity, trusted resource, and trusted network conditions together through organization policies, resource control policies, and endpoint policies; the trade-off is legitimate external sharing requires explicit, auditable exceptions.
+
+## Expert and Niche Boundary Cases
+
+- **Public object-storage guardrail — Trigger:** An infrastructure-as-code resource defines an object-storage bucket with a public ACL or public network flag. **Observable signal:** The guardrail returns rule `SEC-01-NO-PUBLIC-OBJECT-STORAGE` for the public bucket and null for the private bucket. **Blast radius:** A public-read bucket exposes stored data to internet discovery before any detective scan can remediate it. **Decision/containment rule:** Block public bucket properties in the pre-merge policy gate and keep detective scanning for drift and out-of-band changes. Proof: [`../examples/12-policy-as-code-and-guardrails.test.ts`](../examples/12-policy-as-code-and-guardrails.test.ts) › `"detects public object storage bucket in IaC resource definition"` — asserts the public-read bucket yields the SEC-01 violation and the private bucket yields null.
+- **Open SSH ingress guardrail — Trigger:** A security-group rule allows `0.0.0.0/0` ingress on TCP port 22 while another allows port 443 from the same range. **Observable signal:** The SSH rule returns `NET-02-NO-OPEN-INGRESS-PORT-22` and the HTTPS rule returns null. **Blast radius:** An internet-open SSH rule invites credential stuffing and exploitation across the entire attached network segment. **Decision/containment rule:** Reject `0.0.0.0/0` or `::/0` ingress on administrative ports at plan time and require a bastion or session-manager path. Proof: [`../examples/12-policy-as-code-and-guardrails.test.ts`](../examples/12-policy-as-code-and-guardrails.test.ts) › `"rejects open ingress port 22 on security group rules"` — asserts the `0.0.0.0/0:22` rule yields NET-02 and the `0.0.0.0/0:443` rule yields null.
+- **KMS key material never stored as arbitrary secret — Trigger:** An application attempts to store a database password or API token as key material inside a KMS key or expects KMS to return the stored password. **Observable signal:** The operation is invalid because KMS manages cryptographic keys and executes encrypt/decrypt, while secrets managers store and rotate arbitrary secret strings encrypted by KMS. **Blast radius:** Misusing key services as secret stores weakens rotation, audit, and key-policy boundaries for all encrypted data. **Decision/containment rule:** Keep keys in KMS and rotate secrets in a secrets manager integrated with KMS encryption. Proof: non-executable — HSM-backed key custody and secrets-manager rotation are provider-managed behaviors not simulated by the deterministic suite in `../examples/`; see [KMS Key Hierarchies and Secrets Management](#1-kms-key-hierarchies-and-secrets-management).
+
+## Continuity
+
+- **Previous module:** [Module 11: Resilience, Disaster Recovery and Multi-Region](11-resilience-dr-and-multi-region.md)
+- **Next module:** [Module 13: Observability and Operations](13-observability-and-operations.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 12 of 14 on the ordered route: covers KMS, audit trails, data perimeters, and policy-as-code before observability.
+- **Cross-track ownership:** [terraform · Module 08 §3: Open Policy Agent (OPA), Rego Semantics, and Conftest Plan Evaluation](../../../technologies/terraform/modules/08-testing-and-policy-as-code.md#3-open-policy-agent-opa-rego-semantics-and-conftest-plan-evaluation) owns policy-as-code engine semantics and plan evaluation; this track adds cloud guardrail rules and CI gate framing.
+- **Cross-track ownership:** [security-identity · Module 12 §4: Package Provenance, Sigstore & SLSA Framework](../../../architecture/security-identity/modules/12-supply-chain-and-dependency-security.md#4-package-provenance-sigstore--slsa-framework) owns supply-chain provenance and signing; this track adds cloud container admission verification and keyless signing context.
+
 ---
 
 ## Interview Drill

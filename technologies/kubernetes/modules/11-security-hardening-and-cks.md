@@ -469,35 +469,43 @@ resources:
 
 ## 10. Mathematical Model: CEL Admission Policy Evaluation Engine
 
+<!-- algorithm: EVALUATE_ADMISSION_POLICY lib=../examples/ts/lib/kubernetes-model.ts#evaluateAdmissionPolicy -->
+
 ```text
-Algorithm: Evaluate_Admission_Policy(Request req, Policy policy)
+EVALUATE_ADMISSION_POLICY(AdmissionRequest req, Policy policy)
 Input: AdmissionRequest req (resource, operation, object, userInfo), ValidatingAdmissionPolicy policy
 Output: AdmissionDecision (Admit or Deny with message)
 
-Invariant 1: All expressions in policy.validations must evaluate to boolean true for admission.
-Invariant 2: Evaluation halts immediately on first Deny if failurePolicy = Fail.
+// invariant: All expressions in policy.validations must evaluate to boolean true for admission.
+// invariant: Evaluation halts immediately on the first validation whose result is not boolean true.
 
-1:  if not MatchesConstraints(req, policy.spec.matchConstraints) then
-2:      return Decision(Admit)
-3:  end if
-4:
-5:  evalContext ← InitializeCELContext(
-6:      "object": req.object,
-7:      "oldObject": req.oldObject,
-8:      "request": req,
-9:      "params": ResolveParams(policy.spec.paramKind, req.namespace)
-10: )
-11:
-12: for each validation in policy.spec.validations do
-13:     result ← EvaluateCEL(validation.expression, evalContext)
-14:     if result ≠ true then
-15:         message ← FormatMessage(validation.message, evalContext)
-16:         return Decision(Deny, message)
-17:     end if
-18: end for
-19:
-20: return Decision(Admit)
+ 1  if not MatchesConstraints(req, policy.spec.matchConstraints) then
+ 2  return Decision(Admit)
+ 3  end if
+ 4
+ 5  evalContext ← InitializeCELContext(
+ 6  "object": req.object,
+ 7  "oldObject": req.oldObject,
+ 8  "request": req,
+ 9  "params": req.params
+10  )
+11
+12  for each validation in policy.spec.validations do
+13  result ← EvaluateCEL(validation.expression, evalContext)
+14  if result ≠ true then
+15  message ← FormatMessage(validation.message, evalContext)
+16  return Decision(Deny, message)
+17  end if
+18  end for
+19
+20  return Decision(Admit)
 ```
+
+**Optimizations:** Matching constraints first avoids building the CEL evaluation context for requests that the policy does not govern. Evaluating validations in order and stopping at the first false result minimizes work on rejected requests. The trade-off is that only the first failing validation message is returned, so policy authors should order checks by diagnostic value when they want several failures explained.
+
+**Complexity:** $O(V)$ validation expressions per matching request for $V$ rules, with constraint matching performed once before evaluation.
+
+**Runnable implementation:** [`examples/ts/lib/kubernetes-model.ts`](../examples/ts/lib/kubernetes-model.ts) exports `evaluateAdmissionPolicy` and its `evaluateCelExpression` parser, which this pseudocode mirrors and which are exercised by the track test suite. `evaluatePodSecurity` separately models Pod Security Standards field checks.
 
 ---
 
@@ -633,6 +641,41 @@ spec:
 ```
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Bound ServiceAccount token rotation and audience binding**
+
+- **Naive assumption / failure mode:** An application caches a projected ServiceAccount token indefinitely, assuming a workload token stays valid as long as the Pod exists and is valid against the API server regardless of audience.
+- **Mechanism and observable signal:** Bound tokens carry an expiration, target audience, and Pod UID binding; the kubelet rotates the file before expiry, and a token minted for Vault is rejected by the API server while a token for a deleted pod fails even before its expiry timestamp.
+- **Production practice and trade-off:** Re-read the projected token file per request, set the narrowest audience per consumer, and keep `automountServiceAccountToken: false` where no API call is needed; short-lived audience-bound tokens reduce blast radius but require clients to handle refresh and clock skew.
+
+**Case 2: CEL validations stop on the first denial**
+
+- **Naive assumption / failure mode:** A policy author assumes all `spec.validations` expressions are evaluated and every failure message is returned in one admission response.
+- **Mechanism and observable signal:** Policy evaluation iterates validations and returns Deny on the first expression whose result is not true, so a request violating two rules reports only the first failing message.
+- **Production practice and trade-off:** Order validation expressions so the most actionable failure appears first, and prefer independent tests in CI over relying on one admission error to explain multiple violations; fail-fast lowers admission cost but reduces multi-error diagnostics.
+
+**Case 3: User namespaces downgrade container root on the host**
+
+- **Naive assumption / failure mode:** A team sees UID 0 inside a container and assumes it maps to host root, either rejecting user namespaces as unsafe or skipping them because root looks privileged.
+- **Mechanism and observable signal:** With `hostUsers: false`, container UID 0 maps through a user namespace to an unprivileged host UID; inspecting `/proc/<pid>/uid_map` on the node shows the shifted mapping, while host kernel permission checks see only the unprivileged ID.
+- **Production practice and trade-off:** Enable user namespaces for workloads that need root inside the container while constraining host impact, but verify runtime and volume ownership compatibility first; the extra namespace layer improves kernel-escape containment at the cost of possible hostPath and UID mapping conflicts.
+
+## Expert and Niche Boundary Cases
+
+- **RBAC wildcard rules collapse least privilege — Trigger:** A rule grants `apiGroups: ["*"]`, `resources: ["*"]`, or `verbs: ["*"]` versus a narrow rule listing pods, services, and read verbs. **Observable signal:** The evaluator allows explicitly listed read operations and rejects unlisted delete/secret access, while a wildcard rule allows every request including cluster-admin-like actions. **Blast radius:** One wildcard binding can let a developer read Secrets or delete arbitrary resources cluster-wide. **Decision/containment rule:** Audit role rules for wildcard verbs and resources, replace them with explicit API-group/resource/verb grants, and remove `escalate`/`bind` from non-admin roles. Proof: [`../examples/ts/11-security-hardening-and-cks.test.ts`](../examples/ts/11-security-hardening-and-cks.test.ts) › `"RBAC evaluator enforces least privilege and handles wildcards"` — asserts narrow reads succeed while delete and secret reads fail, and wildcard rules allow all requests.
+- **Restricted Pod Security requires the full securityContext set — Trigger:** A pod in a restricted namespace omits `runAsNonRoot`, sets `allowPrivilegeEscalation: true`, lacks `capabilities.drop: [ALL]`, or omits an approved seccomp profile. **Observable signal:** Admission returns allowed=false with explicit violations for each missing field; a fully hardened pod with all fields passes with zero violations. **Blast radius:** A single missing restricted control such as dropped capabilities or seccomp leaves a container able to escalate or invoke broad syscalls on every node it schedules to. **Decision/containment rule:** Template restricted securityContext at the pod and container levels, test manifests against the restricted evaluator in CI, and provision writable emptyDir mounts where the app needs temporary files. Proof: [`../examples/ts/11-security-hardening-and-cks.test.ts`](../examples/ts/11-security-hardening-and-cks.test.ts) › `"negative test: Pod Security Admission restricted level requires runAsNonRoot, dropped capabilities, and seccomp"` — asserts all four violation categories for the non-compliant pod and zero violations for the hardened one.
+- **In-tree CEL admission avoids webhook availability coupling — Trigger:** A cluster enforces a policy through external validating webhooks with `failurePolicy: Fail` versus an in-tree `ValidatingAdmissionPolicy`. **Observable signal:** An unavailable webhook blocks API writes or requires fail-open exemptions, whereas CEL policy evaluation happens inside kube-apiserver without network round-trips. **Blast radius:** A self-hosted webhook failure can lock out pod creation across the cluster, including the webhook's own recovery. **Decision/containment rule:** Prefer in-tree CEL for stateless object validation, reserve webhooks for checks requiring external state, and exempt system namespaces when webhooks remain. Proof: non-executable — the track model executes CEL validation expressions and first-denial short-circuiting hermetically, but external webhook availability and the apiserver fail-open/fail-closed coupling require live admission webhook configuration; see [§6](#6-declarative-admission-validatingadmissionpolicy-in-tree-cel).
+
+## Continuity
+
+- **Previous module:** [Module 10: Cluster Lifecycle with kubeadm](10-cluster-lifecycle-and-kubeadm.md) establishes the PKI, control plane, and kubeconfig that this module hardens.
+- **Next module:** [Module 12: Extending Kubernetes](12-extending-kubernetes-crds-operators-helm.md) adds CRDs, admission policies, and operator controllers under these security constraints.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 11 of 14 in the core route and the CKS security-hardening route.
+- **Cross-track ownership:** [security-identity · Module 10 §1: Evolution of Access Control Models](../../../architecture/security-identity/modules/10-authorization-models.md#1-evolution-of-access-control-models) owns general authorization models and policy evaluation; this track adds Kubernetes RBAC verbs, bindings, aggregation, and privilege-escalation prevention.
+- **Cross-track ownership:** [containers · Module 12 §2: Linux Capabilities (capabilities(7))](../../containers/modules/12-security-and-supply-chain.md#2-linux-capabilities-capabilities7) owns Linux capabilities and privilege boundary mechanics; this track adds Pod Security Standards restricted profiles, seccomp, and container securityContext fields.
+- **Cross-track ownership:** [terraform · Module 08 §5: Kubernetes-Native Policy Engines: Kyverno vs Gatekeeper vs ValidatingAdmissionPolicy](../../terraform/modules/08-testing-and-policy-as-code.md#5-kubernetes-native-policy-engines-kyverno-vs-gatekeeper-vs-validatingadmissionpolicy) owns shared policy-as-code theory across OPA, CEL, and Kyverno; this track adds in-tree ValidatingAdmissionPolicy, webhook admission, and CKS enforcement patterns.
 
 ## Interview Drill
 

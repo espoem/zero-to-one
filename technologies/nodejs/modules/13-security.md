@@ -2,7 +2,7 @@
 
 > **Primary sources:** Node.js [`SECURITY.md` and threat model](https://github.com/nodejs/node/blob/main/SECURITY.md), Node.js API docs: [Permissions](https://nodejs.org/api/permissions.html), [VM ("not a security mechanism")](https://nodejs.org/api/vm.html), [`net.BlockList`](https://nodejs.org/api/net.html#class-netblocklist), [`crypto.timingSafeEqual`](https://nodejs.org/api/crypto.html#cryptotimingsafeequala-b), [`--disable-proto`](https://nodejs.org/api/cli.html#--disable-protomode); Node.js Learn: [Security best practices](https://nodejs.org/en/learn/getting-started/security-best-practices); npm documentation ([`npm ci`](https://docs.npmjs.com/cli/v11/commands/npm-ci), [`npm audit signatures`](https://docs.npmjs.com/cli/v11/commands/npm-audit), [provenance](https://docs.npmjs.com/generating-provenance-statements), [`ignore-scripts`](https://docs.npmjs.com/cli/v11/using-npm/config#ignore-scripts)); Davis et al., "The impact of regular expression denial of service (ReDoS) in practice" (FSE 2018); Arteau, "Prototype pollution attack in NodeJS application" (2018); OWASP SSRF Prevention Cheat Sheet.
 >
-> **Executable proof:** [`examples/13-security.test.ts`](../examples/13-security.test.ts) with utilities in [`examples/13-security.ts`](../examples/13-security.ts) and an npm fixture with a hostile install script in [`examples/fixtures/13-security/`](../examples/fixtures/13-security/). Permission-model and engine-flag behaviour is tested in child processes.
+> **Executable proof:** [`examples/13-security.test.ts`](../examples/13-security.test.ts) with utilities in [`examples/lib/13-security.ts`](../examples/lib/13-security.ts) and an npm fixture with a hostile install script in [`examples/fixtures/13-security/`](../examples/fixtures/13-security/). Permission-model and engine-flag behaviour is tested in child processes.
 
 Generic vulnerability classes (OWASP Top 10:2025, injection families, SSRF theory and DNS rebinding, deserialisation), threat modelling, cryptographic primitives, password hashing and supply-chain frameworks (SLSA, Sigstore, SBOMs) are owned by the security-identity track: [module 01](../../../architecture/security-identity/modules/01-threat-modeling-and-security-principles.md), [module 02](../../../architecture/security-identity/modules/02-crypto-primitives-for-engineers.md), [module 03](../../../architecture/security-identity/modules/03-passwords-and-secrets-at-rest.md), [module 11](../../../architecture/security-identity/modules/11-web-and-api-vulnerability-classes.md), [module 12](../../../architecture/security-identity/modules/12-supply-chain-and-dependency-security.md). Prototype pollution and ReDoS as _language_ phenomena are in [JavaScript module 13](../../../languages/javascript/modules/13-correctness-security-pitfalls.md). This module owns the Node delta: what Node's threat model promises, the permission model, the Node-specific shapes of those attacks, and the npm supply chain as Node developers meet it.
 
@@ -165,6 +165,23 @@ Keep symlinks out of granted trees (container images often contain them under `/
 ## 4. Prototype pollution in Node
 
 The mechanism (assigning through `__proto__`, `constructor.prototype`, the override mistake) is explained in [JavaScript module 13 §1](../../../languages/javascript/modules/13-correctness-security-pitfalls.md#1-prototype-pollution). Node-specific facts:
+
+The merge fix is a recursive walk that refuses prototype-polluting keys and defines, rather than assigns, each property—implemented in [`examples/lib/13-security.ts`](../examples/lib/13-security.ts#safeMerge):
+
+<!-- algorithm: SAFE-MERGE lib=../examples/lib/13-security.ts#safeMerge -->
+
+```text
+SAFE-MERGE(target, source)
+1  // invariant: keys __proto__, constructor and prototype are never copied or assigned
+2  for each own key k of source:
+3     if k ∈ {__proto__, constructor, prototype}: continue
+4     v ← source[k]; cur ← target[k]
+5     if v and cur are plain objects: SAFE-MERGE(cur, v)
+6     else: DEFINE-OWN-PROPERTY(target, k, v)
+7  return target
+```
+
+The walk is O(total keys visited) time and O(depth) stack space; **Optimizations:** `Object.defineProperty` writes an own property without invoking inherited setters (trades a slightly slower write for immunity to the `__proto__` setter), while skipping `constructor` and `prototype` rejects payloads that target those chains; the trade-off is that legitimate own keys with those names are dropped, and recursive merging of attacker-controlled deep objects should also be depth-bounded.
 
 - **`JSON.parse` creates an own property named `"__proto__"`** (the test asserts `Object.hasOwn(payload, '__proto__')`). It is harmless until a recursive merge, deep-set (`lodash.set`-style paths) or object-spread-into-existing-object helper copies it **with assignment**, which invokes the `__proto__` setter on the target. The negative test runs a naive merge of `{"__proto__": {"isAdmin": true}}` and every object in the process acquires `isAdmin === true`.
 - The fix has three layers: refuse dangerous keys in merge code (`safeMerge` skips `__proto__`, `constructor`, `prototype` and defines properties instead of assigning them; the test shows the payload no longer pollutes), avoid prototype lookups for untrusted keys (`Object.create(null)` dictionaries or `Map`), and validate request bodies against schemas with `additionalProperties: false` ([module 08 §3](08-building-services.md#3-schemas-validation-in-serialisation-out)).
@@ -372,6 +389,33 @@ HARDEN(service)
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: JSON Schema `pattern` becomes a single-threaded ReDoS amplifier**
+
+- **Naive assumption / failure mode:** A team assumes schema validation is a cheap first line of defence and puts a complex nested-quantifier regex into a `pattern` field validated by Ajv.
+- **Mechanism and observable signal:** Validation runs the pattern on the event-loop thread before the handler; one crafted long field drives catastrophic backtracking, event-loop delay jumps for every request, liveness probes time out, and the stack shows the validator regex in a CPU profile.
+- **Production practice and trade-off:** Bound field length in the schema before matching, write linear patterns without nested overlapping quantifiers, and use a linear-time engine for untrusted patterns; the trade-off is stricter/simpler validation patterns or a native regex dependency in exchange for predictable per-request validation cost.
+
+**Case 2: Install-script protection still lets a dependency run at runtime**
+
+- **Naive assumption / failure mode:** After adding `--ignore-scripts` to `npm ci`, a team treats all dependency code as constrained because no install script ran in CI.
+- **Mechanism and observable signal:** `--ignore-scripts` only blocks lifecycle scripts at install time; importing the package still executes its runtime code with full process authority, so a compromised dependency can read `process.env` or attempt file/network access during a request; audit logs or the permission model report unexpected `FileSystemRead`/network attempts.
+- **Production practice and trade-off:** Combine install-time defences (lockfile, provenance, `--ignore-scripts`, updated-package delay) with runtime least privilege (`--permission` and grants derived from `--permission-audit`, non-root, minimal secrets, egress policy); the trade-off is grant maintenance and occasional missing-capability failures for dependencies in exchange for a smaller blast radius if one is compromised.
+
+## Expert and Niche Boundary Cases
+
+- **IPv4-mapped IPv6 addresses bypass naive SSRF filters unless normalised — Trigger:** A DNS answer for an attacker hostname returns `::ffff:169.254.169.254`, an IPv4-mapped IPv6 form of the cloud metadata address. **Observable signal:** `ssrfSafeLookup` normalises the mapped address to IPv4 before checking the `BlockList`, so the connection is rejected with `E_SSRF_BLOCKED`; the test drives a fake resolver returning the mapped form and asserts the error code. **Blast radius:** A block list that only checks IPv4 strings or raw IPv6 prefixes lets the socket connect to the metadata service and leak credentials. **Decision/containment rule:** Perform the check in the connection's `lookup` on the actual resolved addresses, normalise IPv4-mapped IPv6, and apply it to every redirect hop or disable redirects. Proof: [`../examples/13-security.test.ts`](../examples/13-security.test.ts) › `"IPv4-mapped IPv6 addresses are normalised before checking (a common bypass)"` — asserts the lookup rejects the mapped metadata address with `E_SSRF_BLOCKED`.
+- **Linear-time regex engine handles catastrophic patterns — Trigger:** An untrusted input of 40 `a` characters followed by `!` is tested against `/^(a+)+$/`, a pattern that hangs the backtracking engine. **Observable signal:** With `--enable-experimental-regexp-engine` and the `l` flag the match returns `false` immediately in a child process, while the backtracking version is killed by timeout; the test asserts stdout `false`. **Blast radius:** Only patterns without backreferences or lookarounds can use the linear engine; falling back silently to the backtracking engine restores the stall. **Decision/containment rule:** Bound input lengths, lint patterns, and use a linear engine for untrusted regexes/input, verifying that unsupported constructs are rejected rather than downgraded; for untrusted user-supplied patterns, never compile them without a linear engine. Proof: [`../examples/13-security.test.ts`](../examples/13-security.test.ts) › `"the linear-time engine (/l flag, --enable-experimental-regexp-engine) answers instantly"` — asserts the linear engine returns `false` without timing out on the pathological input.
+- **Node core reads only own `child_process` options — Trigger:** `Object.prototype.shell` and `Object.prototype.env` are polluted by a vulnerable merge, then core `child_process.spawnSync` is called without own `shell`/`env` properties. **Observable signal:** Node 26 prints the literal argument `$((6*7))` and the child sees `INJECTED` as `undefined`, proving inherited option properties were ignored; the companion application gadget test still authorises a plain user object with inherited `isAdmin`. **Blast radius:** Core options are hardened, but application/library code that reads `user.isAdmin` or options through the prototype chain remains an authorisation or command-execution gadget. **Decision/containment rule:** Read security-relevant fields with `Object.hasOwn`, build option objects from null-prototype maps or validated schemas, and keep `--disable-proto=throw` where dependencies allow. Proof: [`../examples/13-security.test.ts`](../examples/13-security.test.ts) › `"Node 26 core ignores INHERITED child_process options: a polluted prototype does not enable shell or env"` — asserts the literal argument and `undefined` inherited env in a polluted child process.
+
+## Continuity
+
+- **Previous module:** [Module 12: Testing Node Code with `node:test`: Runner, Mocks, Snapshots, Coverage and Determinism](12-testing.md) — the hermetic child-process and fixture techniques used to verify these boundaries.
+- **Next module:** [Module 14: Production Operations: Signals and PID 1, Images, Single Executables, Source Maps, Upgrades and Version History](14-production-operations.md) — how these security controls and runtime versions reach and operate in production.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 13 (threat model, permission model, prototype pollution, ReDoS, `vm`, SSRF and npm supply chain).
+- **Cross-track ownership:** [architecture/security-identity · Module 12 §3: Build-Time Integrity: Lockfiles & Script Sandboxing](../../../architecture/security-identity/modules/12-supply-chain-and-dependency-security.md#3-build-time-integrity-lockfiles--script-sandboxing) owns supply-chain frameworks and SBOM/provenance theory; [languages/javascript · Module 13 §1: Prototype pollution](../../../languages/javascript/modules/13-correctness-security-pitfalls.md#1-prototype-pollution) owns language-level pollution mechanics; this track adds Node's threat model, permission model limits, Fastify/`--disable-proto` behaviour, ReDoS/SSRF realisations and npm install-script practice.
+
 ## Interview Drill
 
 <details><summary>1. What does Node's threat model trust, and what does that imply for npm dependencies?</summary>
@@ -422,14 +466,4 @@ No: Node core now reads only own properties of `child_process` options, so inher
 <details><summary>10. How would you introduce the permission model into an existing service?</summary>
 
 Run staging with `--permission-audit` and record every reported capability use, derive minimal grants, encode them in a versioned `node.config.json` `permission` block, enforce in staging and run tests and load, then enforce in production with alerts on `ERR_ACCESS_DENIED`, and drop boot-only permissions with `process.permission.drop()`. Keep symlinks out of granted directories and treat it as defence in depth, not isolation.
-</details>
-
-<details><summary>11. A service logs `ERR_ACCESS_DENIED` for `FileSystemRead` on `/root/.ssh/id_rsa` after a dependency update. What happened and what do you do?</summary>
-
-Code running in the process (almost certainly the updated dependency or one of its new transitive dependencies) tried to read a private key; the permission model blocked it. Treat it as a supply-chain incident: pin back to the previous lockfile, identify the package and version from the stack in the error, check whether other capabilities (network, child processes) were attempted, rotate any credentials the process could reach, and report the package to the registry.
-</details>
-
-<details><summary>12. Why must the SSRF check happen inside the socket's DNS lookup rather than before calling `fetch`?</summary>
-
-A separate pre-check resolves the name once and the client resolves it again when connecting; with a short TTL an attacker's DNS can answer with a public address the first time and a private one the second (DNS rebinding). Checking inside the lookup the connection uses means the validated address is the connected address, for every connection and every redirect hop.
 </details>

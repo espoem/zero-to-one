@@ -293,56 +293,64 @@ flowchart TD
 
 _Step-by-step mechanics (M05 band):_ (1) Compute `ratio = metric / target`; skip scaling if inside the $\pm 10\%$ tolerance band `[0.90, 1.10]`. (2) Calculate `desiredReplicas = ceil(cur * ratio)` clamped to `[minReplicas, maxReplicas]`. (3) Buffer scale-down recommendations over `stabilizationWindowSeconds` (`300s`), applying `max(window)` to prevent replica flapping during transient metric dips.
 
+<!-- algorithm: RECONCILE_HPA lib=../examples/ts/lib/kubernetes-model.ts#calculateHpaDesiredReplicas -->
+
 ```text
-Algorithm: ReconcileHPA
+RECONCILE_HPA(HPAAutoscaler H, MetricsClient M, ScaleClient S)
 Input: HPAAutoscaler H, MetricsClient M, ScaleClient S
 
-Invariant 1: Desired replicas is strictly bounded: H.Spec.MinReplicas <= R <= H.Spec.MaxReplicas.
-Invariant 2: Fluctuations within the tolerance band (|ratio - 1.0| <= Tolerance) result in zero scaling.
-Invariant 3: Scale-down recommendations are delayed by the duration of the stabilization window.
+// invariant: Desired replicas is strictly bounded: H.Spec.MinReplicas <= R <= H.Spec.MaxReplicas.
+// invariant: Fluctuations within the tolerance band (|ratio - 1.0| <= Tolerance) result in zero scaling.
+// invariant: Scale-down recommendations are delayed by the duration of the stabilization window.
 
-1.  Function Reconcile(H):
-2.      scaleObj := S.GetScale(H.Spec.ScaleTargetRef)
-3.      currentReplicas := scaleObj.Status.Replicas
-4.      if currentReplicas == 0 and not H.Spec.AllowScaleToZero then
-5.          return nil // Scaling disabled while target is manually scaled to zero
-6.      end if
-7.
-8.      currentMetric, err := M.GetMetric(H.Spec.Metrics)
-9.      if err != nil then return err end if
-10.
-11.     targetMetric := H.Spec.Metrics.TargetValue
-12.     ratio := currentMetric / targetMetric
-13.
-14.     // Step 1: Evaluate Tolerance Band
-15.     if Abs(ratio - 1.0) <= H.Spec.Tolerance then
-16.         return nil // Metric is within 10% tolerance; maintain state
-17.     end if
-18.
-19.     // Step 2: Calculate Raw Target Replicas
-20.     rawDesired := Ceil(currentReplicas * ratio)
-21.
-22.     // Step 3: Enforce Min / Max Bounds
-23.     clampedDesired := Max(H.Spec.MinReplicas, Min(rawDesired, H.Spec.MaxReplicas))
-24.
-25.     // Step 4: Apply Stabilization Window and Rate Limiting
-26.     now := CurrentTime()
-27.     if clampedDesired < currentReplicas then
-28.         RecordScaleDownRecommendation(H, clampedDesired, now)
-29.         stabilizedDesired := GetHighestRecommendationInWindow(H, now - H.Spec.Behavior.ScaleDown.StabilizationWindow)
-30.         finalScale := ApplyScaleDownPolicies(currentReplicas, stabilizedDesired, H.Spec.Behavior.ScaleDown.Policies)
-31.     else
-32.         RecordScaleUpRecommendation(H, clampedDesired, now)
-33.         finalScale := ApplyScaleUpPolicies(currentReplicas, clampedDesired, H.Spec.Behavior.ScaleUp.Policies)
-34.     end if
-35.
-36.     if finalScale != currentReplicas then
-37.         scaleObj.Spec.Replicas = finalScale
-38.         return S.UpdateScale(H.Spec.ScaleTargetRef, scaleObj)
-39.     end if
-40.     return nil
-41. End Function
+ 1  Function Reconcile(H):
+ 2  scaleObj := S.GetScale(H.Spec.ScaleTargetRef)
+ 3  currentReplicas := scaleObj.Status.Replicas
+ 4  if currentReplicas == 0 and not H.Spec.AllowScaleToZero then
+ 5  return nil // Scaling disabled while target is manually scaled to zero
+ 6  end if
+ 7
+ 8  currentMetric, err := M.GetMetric(H.Spec.Metrics)
+ 9  if err != nil then return err end if
+10
+11  targetMetric := H.Spec.Metrics.TargetValue
+12  ratio := currentMetric / targetMetric
+13
+14  // Step 1: Evaluate Tolerance Band
+15  if Abs(ratio - 1.0) <= H.Spec.Tolerance then
+16  return nil // Metric is within 10% tolerance; maintain state
+17  end if
+18
+19  // Step 2: Calculate Raw Target Replicas
+20  rawDesired := Ceil(currentReplicas * ratio)
+21
+22  // Step 3: Enforce Min / Max Bounds
+23  clampedDesired := Max(H.Spec.MinReplicas, Min(rawDesired, H.Spec.MaxReplicas))
+24
+25  // Step 4: Apply Stabilization Window and Rate Limiting
+26  now := CurrentTime()
+27  if clampedDesired < currentReplicas then
+28  RecordScaleDownRecommendation(H, clampedDesired, now)
+29  stabilizedDesired := GetHighestRecommendationInWindow(H, now - H.Spec.Behavior.ScaleDown.StabilizationWindow)
+30  finalScale := ApplyScaleDownPolicies(currentReplicas, stabilizedDesired, H.Spec.Behavior.ScaleDown.Policies)
+31  else
+32  RecordScaleUpRecommendation(H, clampedDesired, now)
+33  finalScale := ApplyScaleUpPolicies(currentReplicas, clampedDesired, H.Spec.Behavior.ScaleUp.Policies)
+34  end if
+35
+36  if finalScale != currentReplicas then
+37  scaleObj.Spec.Replicas = finalScale
+38  return S.UpdateScale(H.Spec.ScaleTargetRef, scaleObj)
+39  end if
+40  return nil
+41  End Function
 ```
+
+**Optimizations:** Early return inside the tolerance band suppresses replica flapping caused by small metric noise, and recording recommendations before applying the stabilization window converts potentially oscillating scale-downs into a max-over-window decision. Clamping to min/max last prevents invalid scale writes. The trade-off is slower reaction to genuine downward load changes in exchange for stability.
+
+**Complexity:** each reconcile is $O(1)$ metric arithmetic plus $O(window)$ scanning of buffered recommendations over the stabilization window.
+
+**Runnable implementation:** [`examples/ts/lib/kubernetes-model.ts`](../examples/ts/lib/kubernetes-model.ts) exports `calculateHpaDesiredReplicas`, which this pseudocode mirrors and which is exercised by the track test suite.
 
 ---
 
@@ -393,6 +401,33 @@ Invariant 3: Scale-down recommendations are delayed by the duration of the stabi
 - **Remediation**: Never commit raw Kubernetes Secrets to version control. Use secret management solutions such as HashiCorp Vault with the External Secrets Operator (ESO), Bitnami Sealed Secrets (asymmetric client-side encryption), or Mozilla SOPS.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: In-place resize is deferred instead of applied immediately**
+
+- **Naive assumption / failure mode:** A team patches a Pod's memory request and assumes the kubelet applies the new limit immediately to the running cgroup.
+- **Mechanism and observable signal:** KEP-1287 records the resize lifecycle in `status.resize` and `resourcesAllocated`; when the node lacks free capacity the request enters `Deferred`, and `Infeasible` is reserved for requests above node allocatable. Watching only the container's cgroup shows the old limit while the status field reports the pending state.
+- **Production practice and trade-off:** Check resize status and node headroom before treating a scale operation as complete, and choose `RestartNotRequired` or `RestartContainer` per resource in `resizePolicy`; in-place updates avoid pod disruption but deferred requests can sit indefinitely under saturation.
+
+**Case 2: Environment-variable configuration ignores a ConfigMap update**
+
+- **Naive assumption / failure mode:** An engineer edits a ConfigMap consumed through `envFrom` and expects running processes to observe the new value without a restart.
+- **Mechanism and observable signal:** Environment variables are copied into the process environment at container initialization, so `/proc/1/environ` retains the old value while a volume-mounted copy of the same ConfigMap updates through the kubelet's atomic symlink swap after its sync delay.
+- **Production practice and trade-off:** Use a content hash annotation on the pod template to trigger a rolling restart for env-based configuration, or mount the file volume and make the application reload on file change; restarting guarantees identical config across replicas but costs availability and warm-up.
+
+## Expert and Niche Boundary Cases
+
+- **HPA refuses to scale without CPU requests — Trigger:** An HPA targets a percentage CPU utilization metric while a container omits `resources.requests.cpu`. **Observable signal:** The HPA calculation throws `MissingResourceRequestError` naming `cpu` instead of producing a replica count. **Blast radius:** The workload stays frozen at its current replica count through a traffic spike even though metrics are available. **Decision/containment rule:** Enforce default requests with a LimitRange or validate requests in admission before attaching an HPA. Proof: [`../examples/ts/05-configuration-resources-and-autoscaling.test.ts`](../examples/ts/05-configuration-resources-and-autoscaling.test.ts) › `"negative test: HPA targeting CPU utilization fails when CPU requests are missing"` — asserts the specific error type and resource name when requests are absent.
+- **Scale-to-zero requires an explicit zero floor — Trigger:** A metric drops to zero and the HPA `minReplicas` is `0`. **Observable signal:** The desired replica calculation returns `0` for the zero-metric case while the normal scaled formula still clamps to `minReplicas`/`maxReplicas`. **Blast radius:** Without the explicit zero floor the workload stays at at least one replica, while enabling it with an unreliable metrics pipeline can cause cold-start outages. **Decision/containment rule:** Enable scale-to-zero only with a verified external/custom metric pipeline and a warm-up path for the first request. Proof: [`../examples/ts/05-configuration-resources-and-autoscaling.test.ts`](../examples/ts/05-configuration-resources-and-autoscaling.test.ts) › `"HPA v1.37 scale-to-zero support when metric drops to zero and minReplicas is 0"` — asserts the desired count becomes 0 only when `minReplicas` is 0.
+- **HPA and VPA must not share the same resource metric — Trigger:** An HPA scales on CPU utilization while a VPA also changes CPU requests for the same workload. **Observable signal:** HPA scale-out lowers average utilization and triggers scale-down while VPA shrinks requests, producing oscillating recommendations and replica counts. **Blast radius:** Replica churn and resource resizing can destabilize latency-sensitive services and defeat both autoscalers. **Decision/containment rule:** Pair HPA on business metrics with VPA on memory, or run VPA in recommendation-only mode when HPA owns CPU. Proof: non-executable — the track model implements the HPA formula but does not model a concurrent VPA recommender loop; see [§5.2](#52-the-hpa-vs-vpa-conflict-rule).
+
+## Continuity
+
+- **Previous module:** [Module 04: Pods and Workloads](04-pods-and-workloads.md) defines the Pods and Deployments that consume this configuration and scale under these policies.
+- **Next module:** [Module 06: Scheduling Architecture](06-scheduling-and-topology.md) places these resource requests onto nodes and handles eviction and disruption budgets.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 5 of 14 in the core route and the CKA/CKAD workload and configuration routes.
+- **Cross-track ownership:** [security-identity · Module 03 §5: Enterprise Secrets Management Architecture](../../../architecture/security-identity/modules/03-passwords-and-secrets-at-rest.md#5-enterprise-secrets-management-architecture) owns secrets management and encryption-at-rest principles; this track adds the Kubernetes Secret projection, KMS v2 envelope provider, and ConfigMap/Secret consumption vectors.
 
 ## Interview Drill
 

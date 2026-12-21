@@ -3,11 +3,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   LockfileManager,
-  computeSha256ZhHash,
-  computeH1Hash,
   executeRefresh,
+  applyWithSavedPlan,
+  dangerousApplyWithoutPlan,
   type StateV4,
+  type SavedPlanSnapshot,
 } from './lib/terraform-model.ts';
+import { computeSha256ZhHash, computeH1Hash } from './lib/terraform-crypto.ts';
 
 test('.terraform.lock.hcl verifies provider checksums (zh: and h1:)', () => {
   const manager = new LockfileManager();
@@ -120,26 +122,10 @@ test('CI gotcha: applying without a saved plan applies unreviewed drift', () => 
   // At 10:05 AM, someone manually edited the DB security group in AWS console.
   // At 10:10 AM, CI runs apply.
 
-  interface PlanSnapshot {
-    lineage: string;
-    serial: number;
-    plannedActions: Array<{ address: string; action: string }>;
-  }
-
-  const reviewedPlan: PlanSnapshot = {
+  const reviewedPlan: SavedPlanSnapshot = {
     lineage: 'prod-uuid-1',
     serial: 14,
     plannedActions: [{ address: 'aws_subnet.app', action: 'create' }],
-  };
-
-  // Safe approach: apply using saved plan checks serial & planned actions
-  const applyWithSavedPlan = (currentSerial: number, plan: PlanSnapshot) => {
-    if (currentSerial !== plan.serial) {
-      throw new Error(
-        `State serial changed from ${plan.serial} to ${currentSerial}; saved plan is stale!`,
-      );
-    }
-    return plan.plannedActions;
   };
 
   // If state serial advanced out-of-band:
@@ -148,8 +134,5 @@ test('CI gotcha: applying without a saved plan applies unreviewed drift', () => 
 
   // If applying without saved plan (plain `terraform apply`):
   // The runner re-plans at 10:10 AM and applies unintended out-of-band drift remediation alongside!
-  const dangerousApplyWithoutPlan = (driftDetected: boolean) => {
-    return driftDetected ? 'applies_unintended_diff' : 'applies_intended_diff';
-  };
   assert.equal(dangerousApplyWithoutPlan(true), 'applies_unintended_diff');
 });

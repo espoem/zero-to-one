@@ -63,3 +63,9 @@
 ## Resolution of findings (2026-10-30)
 
 All findings resolved before final gate. Track is verified, tested, fully documented, and ready for fast-forward merge into `main`.
+
+## Mastery revitalization lane (OpenCode delegated lane) · 2026-12-20
+
+- Completed mastery layers in all 15 modules (30 Study Cases, 45 Expert bullets), added `STUDY-PATH.md`, 28 pseudocode markers linked to `examples/lib/`, 6 positive + 6 negative TLA-ts specs with faithful mutants, anchored all 75 exam `Ref:` lines with official URLs and a complete 75-row scoring key. Track gates and scoped root checks passed (68 TS tests + 5 Python tests + `test:tla` 0 issues).
+- Modeled stateful specs: `03-breached-password-db`, `05-csrf-token-manager`, `06-refresh-token-rotation`, `07-federated-account-linking`, `10-rebac-authorization`, `14-crypto-shredding`.
+- TLA-ts triage: `01-threat-model.ts`, `02-crypto-primitives.ts`, `03-passwords.ts` (crypto wrappers; breach index modeled), `04-pki.ts`, `05-sessions.ts`, `06-oauth.ts`, `07-oidc.ts`, `08-jwt-dpop.ts`, `09-webauthn.ts`, `10-authorization.ts` (`CedarEngine`, `getInvoiceSecure`; `ReBACEngine` modeled), `11-vulnerability.ts`, `12-supply-chain.ts`, `13-secops.ts`, `14-envelope.ts` (key lifecycle modeled), `15-express-auth-bff.ts`, `16-defender-linux-triage.ts`, `python/auth_service.py` — tla: not applicable — stateless pure helpers, crypto/HTTP integration wrappers, or mirrored secondary-language harness with no discrete mutable state beyond modeled gaps.

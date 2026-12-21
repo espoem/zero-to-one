@@ -1,4 +1,4 @@
-# Module 05 — Caching Strategies, Stampede Defense, and Invalidation
+# Module 05: Caching Strategies, Stampede Defense, and Invalidation
 
 A cache is a deliberately stale, intentionally lossy copy of data placed closer to the consumer than the authoritative store. It trades correctness guarantees for latency and load: every cache hit avoids an expensive call to a database or service, but every cache copy is a new place for data to go wrong. This module treats caching as an engineering discipline rather than a library call: we classify the six topology patterns by read/write ratio, staleness tolerance, and failure blast radius; we analyze why textbook eviction policies fail under real Zipf-plus-scan traffic; we prove out the three production failure modes that turn a cache from a shield into an amplifier; and we close with negative caching and the Redis operational traps. The executable proofs for the hit-rate and single-flight claims live in `../examples/03-caching-and-hashing.test.ts`. Caching _theory_ — consistency models, dual-write hazards, invalidation semantics, and stampede analysis as abstract results — is owned by [`architecture/data-systems`](../../data-systems/README.md); this module contributes the composition, sizing, and failure-mode playbook. Eviction data structures and sketch math are owned by [`algorithms/dsa`](../../../algorithms/dsa/README.md).
 
@@ -192,19 +192,20 @@ Second, the cache proper is a **Segmented LRU**: a small **window** segment (abo
 
 The result is a policy that is simultaneously scan-resistant (one-hit keys are rejected at the door) and adaptive (frequency ages, so ghosts are eventually evicted and new hot keys are admitted). Under a Zipf workload with interleaved scans, W-TinyLFU closely approaches the theoretical optimum while using roughly 8–12 bits of metadata per entry.
 
-```text
-on_get(key):
-    if key in cache: record_frequency(key), return HIT
-    return MISS
+<!-- algorithm: WTINYLFU_ADMIT lib=../examples/lib/system-design-models.ts#WTinyLfuCache -->
 
-on_admit(candidate):
-    if frequency(candidate) > frequency(victim):
-        insert into window segment
-    else:
-        reject candidate                 # scan traffic dies here
-    if window segment full:
-        promote survivors to protected, evict LRU of protected
+```text
+WTINYLFU_ADMIT(candidate, victim, window, protected)
+1   // invariant: an admitted candidate has estimated frequency strictly above the victim's, so one-hit scans are rejected at the door
+2   if FREQUENCY(candidate) <= FREQUENCY(victim)
+3       return REJECT
+4   insert candidate into window segment
+5   if window segment full
+6       promote surviving window entries into protected and evict the protected LRU
+7   return ADMIT
 ```
+
+**Optimizations:** Four-bit Count-Min Sketch counters with periodic halving make frequency updates O(1) per access and bound metadata to roughly 8–12 bits per entry; the trade-off is a small probabilistic admission error controlled by sketch width and depth. The runnable implementation is `WTinyLfuCache` in [examples/lib/system-design-models.ts](../examples/lib/system-design-models.ts).
 
 ![W-TinyLFU and XFetch Animation: Count-Min Sketch Scan Filtering and Probabilistic Early Refresh Curve](../assets/05-wtinylfu-and-xfetch-animated.svg)
 
@@ -437,6 +438,43 @@ Before a caching layer ships, the following questions must have explicit answers
 - **Failure posture**: When the cache is entirely unavailable, does the system degrade to database reads rather than fail?
 
 The last item is the defining property of a well-designed cache: it must be a performance optimization whose removal leaves a slower but still correct system, never a hidden dependency whose loss is an outage.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Bloom rebuild publishes false absences for new keys**
+
+- **Naive assumption / failure mode:** The Bloom filter in front of negative caching in [§4.1](#41-negative-caching-and-bloom-filters) always represents the set of valid keys, so a definite-absent answer can be trusted at any moment.
+- **Mechanism and observable signal:** After a restart or deploy the filter is rebuilt empty or from a snapshot that predates keys created during the rebuild window, so legitimately created products are reported absent and then negative-cached for the sentinel TTL; the signal is NOT_FOUND responses for SKUs created inside the rebuild window together with a filter fill ratio well below its steady-state level.
+- **Production practice and trade-off:** Rebuild the filter into a shadow slot from the database plus a delta log of creates during rebuild, shorten negative TTLs during warmup, and bypass the filter on create-then-read paths; the trade-off is a longer warmup with temporary penetration exposure in exchange for not publishing false absences during recovery.
+
+**Case 2: Single-flight leader stalls in the failing zone**
+
+- **Naive assumption / failure mode:** Per-process single-flight coalescing in [§3.1](#31-cache-stampede--thundering-herd) is assumed safe because followers wait for the one loader, without considering what happens when that loader stalls during a zone failure.
+- **Mechanism and observable signal:** The coalescing leader sits in the failing zone and stalls on a garbage-collection pause or partitioned connection, followers exhaust their wait budget and each issue an independent database load exactly when the surviving zones have reduced capacity; the signal is coalescing wait timeouts and a database QPS spike timestamped to the zone event rather than to a cache expiry.
+- **Production practice and trade-off:** Bound follower waits well below client timeouts with stale-value fallback, heartbeat the leader and allow takeover on expiry, and put admission control in front of the database for the failover window; the trade-off is a small number of duplicate recomputations accepted deliberately instead of an unbounded stampede (see [§4.3](#43-observability-cache-slis)).
+
+**Case 3: Old-schema cache entries decode as zero defaults**
+
+- **Naive assumption / failure mode:** Cached payloads remain valid across deploys because invalidation handles data changes, so a rolling schema deploy can leave old serialized entries in place.
+- **Mechanism and observable signal:** A cached value written under the previous schema is decoded by new readers that treat the missing field as its zero default, producing zero-price or empty-field responses from cache hits while database reads decode correctly. The signal is default-valued fields appearing only on cache hits and only for entries older than the deploy, partitioned by cache rather than by service version.
+- **Production practice and trade-off:** Version cache keys or payloads by schema version, dual-read during the transition, and expire the old version keys at deploy completion; the trade-off is temporary double cache storage and a dual-decode path in exchange for schema deploys that cannot silently corrupt cached reads (see [§1.7](#17-decision-matrix) and [§6](#6-production-design-checklist)).
+
+## Expert and Niche Boundary Cases
+
+- **Active expiry under memory pressure evicts live keys — Trigger:** the cache approaches its memory ceiling while many expired keys await lazy and active expiry, so eviction in [§4.2](#42-redis-operational-traps) removes live hot entries. **Observable signal:** evicted-key rate rising while expired-key rate stays low, with hit ratio falling despite a nominally unchanged working set. **Blast radius:** effective capacity is the live-plus-expired footprint, not the logical dataset size. **Decision/containment rule:** hold memory headroom below the snapshot-safety ceiling and alert on the evicted-to-expired ratio, not only on total usage. Proof: non-executable — no live cache expiry-sampling harness under memory pressure exists in `../examples/`; see [§4.2](#42-redis-operational-traps).
+- **W-TinyLFU window undersized for the scan share — Trigger:** sequential scans larger than the window segment described in [§2.3](#23-w-tinylfu-admission-filter-plus-segmented-lru) stream through the window faster than the admission filter can learn frequencies. **Observable signal:** hit ratio collapsing during scan-shaped workloads although the Zipf steady state looked healthy in tests. **Blast radius:** scan resistance holds only while scan volume stays small relative to the window and admission statistics. **Decision/containment rule:** size the window against measured scan share and re-evaluate admission when the workload mix shifts toward scans. Proof: non-executable — no harness in `../examples/` varies the window fraction against scan share or asserts collapse when the window is undersized; see [§2.3](#23-w-tinylfu-admission-filter-plus-segmented-lru).
+- **Salted mutable keys skew versions across salts — Trigger:** a hot key is salted across replicas as in [§3.3](#33-hot-key--celebrity-key-saturation) while the underlying value is mutable and writes update only the primary salt. **Observable signal:** readers round-robin across salts observe alternating old and new versions of the same key. **Blast radius:** read-your-writes and monotonic-read expectations break per salt rather than per key. **Decision/containment rule:** salt only immutable or read-mostly values, or carry a version epoch checked on read for mutable hot keys. Proof: non-executable — no mutable-value salting harness in `../examples/` asserts per-salt version skew or a read-your-writes break; see [§3.3](#33-hot-key--celebrity-key-saturation).
+- **Bloom saturation pollutes the negative cache — Trigger:** distinct-key volume grows past the design count for the filter in [§4.1](#41-negative-caching-and-bloom-filters), raising the false-positive rate above its tuned bound. **Observable signal:** bogus keys leaking through to the negative cache at a rising rate and polluting entries faster than their short TTL reclaims them. **Blast radius:** penetration defense degrades measurably in proportion to oversubscription, measured here as negative-cache pollution rather than filter sizing alone. **Decision/containment rule:** size the filter for peak distinct keys with headroom, monitor fill ratio, and rebuild larger before saturation; cardinality sizing is owned by [Module 29 Expert](29-design-vocabulary-i-software-system-architecture.md#expert-and-niche-boundary-cases), and this case adds only the negative-cache sentinel TTL interaction in [§4.1](#41-negative-caching-and-bloom-filters). Proof: non-executable — no Bloom sizing or negative-cache pollution harness exists in `../examples/`; see [§4.1](#41-negative-caching-and-bloom-filters).
+
+## Continuity
+
+- **Previous module:** [Module 04: API Design and IDs](04-api-design-data-modeling-and-id-generation.md) defines the contracts and storage choices whose read paths this module caches.
+- **Next module:** [Module 06: Scaling and Partitioning](06-scaling-reads-writes-and-partitioning.md) scales the underlying stores and partitions that cache misses fall through to.
+- **Route next:** [Module 07: Async Queues and Workflows](07-asynchrony-queues-streams-and-workflows.md) is the next stop in the ordered seven-stop route; module numbers are an index, not the study sequence.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-seven-stops-foundation-first) places this module at Stop 4 (Caching and delivery), after the data stops at Stop 3.
+- **Cross-track ownership:** [data-systems · Module 09 §4: Cache Stampede (Thundering Herd) and the XFetch Algorithm](../../../architecture/data-systems/modules/09-caching-theory-and-consistency.md#4-cache-stampede-thundering-herd-and-the-xfetch-algorithm) owns caching and invalidation theory; this track adds only production composition, hot-key handling, and operational traps in [§3](#3-three-major-caching-production-failure-modes-and-proofs).
+- **Cross-track ownership:** [dsa · Module 13 §4: Cache Eviction Topologies: O(1) LRU and LFU Caches](../../../algorithms/dsa/modules/13-probabilistic-data-structures-and-randomized-algorithms.md#4-cache-eviction-topologies-o1-lru-and-lfu-caches) owns eviction-algorithm theory; this track adds only policy selection for production workloads and the pollution and aging failure modes in [§2](#2-eviction-policies-in-production).
+- **Cross-track ownership:** [redis · Module 04 §3: Stampede Protection in Redis](../../../technologies/redis/modules/04-caching-patterns.md#3-stampede-protection-in-redis) owns the Redis realisation of coalescing and locking; this track adds the topology selection and stale-read trade-offs in [§1](#1-cache-topology-patterns).
 
 ---
 

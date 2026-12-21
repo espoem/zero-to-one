@@ -88,6 +88,31 @@ Leaderless engines maintain replica consistency through two background mechanism
 1. **Read Repair**: When a client issues a quorum read ($R = 3$) and observes that Node 1 and Node 2 return version 5 while Node 3 returns stale version 4, the client (or coordinator) serves version 5 to the application and asynchronously sends an update to Node 3 to write version 5.
 2. **Sloppy Quorums and Hinted Handoff**: If a network partition isolates several primary replica nodes, the system accepts writes by storing temporary "hints" on reachable non-designated neighbor nodes. Once the network partition heals, the neighbor forwards the hinted writes back to the primary replicas.
 
+<!-- algorithm: QUORUM_READ_REPAIR lib=../examples/lib/07-replication-quorum.ts#QuorumCluster -->
+
+```text
+QUORUM_READ_REPAIR(key, R, targets, enableRepair)
+1  responses <- empty list
+2  for each node in targets
+3      // invariant: responses contains at most R (node, record) observations
+4      append (node, node.read(key)) to responses
+5      if length(responses) = R then break
+6  if length(responses) < R then error "read quorum failed"
+7  highest <- NIL
+8  for each (_, rec) in responses
+9      if rec != NIL and (highest = NIL or rec.version > highest.version)
+10         highest <- rec
+11 if enableRepair and highest != NIL
+12     for each (node, rec) in responses
+13         if rec = NIL or rec.version < highest.version
+14             node.write(key, highest.value, highest.version)
+15 return highest
+```
+
+**Complexity:** $O(R)$ network reads (executed in parallel for $O(1)$ round-trip tail latency of the $R$-th fastest responder) plus up to $R - 1$ asynchronous repair writes, using $O(R)$ response space. When $W + R > N$ over the same home replica set, the Pigeonhole Principle guarantees at least one sampled node holds the highest completed write version; repair writes converge lagging members monotonically because `node.write` ignores older versions.
+
+**Optimizations:** Production Dynamo-style engines issue digest-only reads to non-primary replicas to save payload bandwidth (fetching full bytes only on mismatch) and pair synchronous/async Read Repair with background Merkle-tree anti-entropy to heal keys that are never read, trading extra checksum CPU for low steady-state divergence. See [`../examples/lib/07-replication-quorum.ts`](../examples/lib/07-replication-quorum.ts).
+
 ![Dynamo Leaderless Replication: Sloppy Quorum, Read Repair, and Merkle Tree Anti-Entropy](../assets/07-sloppy-quorum-read-repair-merkle-animated.svg)
 
 _Step-by-step mechanics:_ (1) Under a partition isolating home replica `Node 3`, a sloppy quorum write stores a temporary hint on reachable neighbor `Node 4` so client writes remain available. (2) When the network link heals, `Node 4` replays the hinted `v5` payload back to `Node 3`. (3) During a quorum read ($R = 3$), the coordinator returns the freshest version (`v5`) and issues an asynchronous Read Repair update to reconcile stale `Node 3` (`v4`). (4) Background Merkle Tree anti-entropy compares hashes top-down, pruning matching subtrees and synchronizing only divergent key ranges.
@@ -249,6 +274,36 @@ To ensure correctness, the lock service must return a strictly monotonically inc
 - **Symptom**: Primary database disk usage reaches $100\%$, triggering an immediate crash.
 - **Root Cause**: A logical replication slot or standby slot was created for a replica or CDC pipeline that subsequently disconnected or was decommissioned. PostgreSQL retains all WAL segments on the primary to prevent the slot from falling behind.
 - **Mitigation**: Configure safety ceiling limits: `max_slot_wal_keep_size = 50GB`.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Sloppy quorum breaking strict `W + R > N` freshness during partial partitions**
+
+- **Naive assumption / failure mode:** Operators enable sloppy quorums (`hinted handoff`) while keeping `W + R > N` tuned on paper, assuming client reads continue to observe every acknowledged write during a replica outage.
+- **Mechanism and observable signal:** When writes spill onto temporary non-home neighbor nodes outside the canonical replica set, a read quorum targeting reachable home nodes misses the hint completely; clients observe temporary missing or reverted values until the partition heals and hinted-handoff replay finishes.
+- **Production practice and trade-off:** Use strict quorums (accepting temporary write rejections during partitions) for data requiring linearizable or read-your-writes visibility, and enable sloppy quorums only for idempotent, conflict-mergeable workloads that tolerate bounded staleness.
+
+**Case 2: Wall-clock Last-Write-Wins silently discarding newer writes under clock skew**
+
+- **Naive assumption / failure mode:** Configuring multi-leader conflict resolution as Last-Write-Wins (`LWW`) using server wall-clock timestamps assumes NTP keeps node clocks monotonically aligned across data centers.
+- **Mechanism and observable signal:** A node whose clock drifts ahead by a few hundred milliseconds stamps an earlier write higher than a causally subsequent write on a slower node; replication silently drops the newer update with no conflict counter or error log.
+- **Production practice and trade-off:** Replace physical-clock LWW with Hybrid Logical Clocks (HLC), version vectors, or CRDT merge semantics when silent overwrite is unacceptable, trading extra per-key version metadata and sibling-resolution logic for causal safety.
+
+## Expert and Niche Boundary Cases
+
+- **Pigeonhole overlap guarantees freshest version under `W + R > N` — Trigger:** With `N = 5`, writing `v2` to `[0, 1, 2]` (`W = 3`) and reading from `[2, 3, 4]` (`R = 3`). **Observable signal:** Read quorum intersects write quorum at node `2` and returns `v2` (`version = 2`), even though nodes `3` and `4` still hold `v1`. **Blast radius:** Any replica set using `W + R > N` remains subject to sloppy-quorum bypasses or concurrent partial writes lacking atomic consensus. **Decision/containment rule:** Require strict home-node membership for `W + R > N` reads, and use Raft/Paxos linearizable reads when concurrent writes cannot tolerate non-linearizable quorum races. Proof: [`../examples/07-replication-quorum.test.ts`](../examples/07-replication-quorum.test.ts) › `"guarantees observing the latest write when W + R > N"` — asserts `readQuorum('x', 3, [2, 3, 4])` returns `v2` (`version: 2`) after writing `v2` to `[0, 1, 2]`.
+- **Disjoint quorums yield silent stale reads when `W + R <= N` — Trigger:** With `N = 5`, writing `v2` to `[0, 1]` (`W = 2`) and reading from `[3, 4]` (`R = 2`) with Read Repair disabled. **Observable signal:** Read succeeds cleanly with `v1` (`version = 1`), showing zero error despite `v2` already returning write success. **Blast radius:** Stale inventory deductions, revoked permissions remaining active, or broken read-your-writes assumptions. **Decision/containment rule:** Never choose `W + R <= N` for workflows demanding read-after-write guarantees; explicitly document eventual-consistency tolerance on weak-quorum endpoints. Proof: [`../examples/07-replication-quorum.test.ts`](../examples/07-replication-quorum.test.ts) › `"negative test: permits stale reads when W + R <= N"` — asserts `readQuorum('stock', 2, [3, 4], false)` returns stale `v1` (`version: 1`) after `W = 2` committed `v2` to `[0, 1]`.
+- **Read Repair converges lagging replicas during quorum reads — Trigger:** Node `2` remains at `version = 1` after a `W = 2` write (`N = 3`) commits `version = 2` to nodes `0` and `1`; a client reads `[1, 2]` with `enableReadRepair = true`. **Observable signal:** Query returns `updated`, and node `2` advances from `version = 1` to `version = 2` with value `updated`. **Blast radius:** Cold keys never read remain stale indefinitely unless paired with background anti-entropy. **Decision/containment rule:** Enable Read Repair for hot keys and schedule background Merkle-tree anti-entropy for cold-key convergence and node replacements. Proof: [`../examples/07-replication-quorum.test.ts`](../examples/07-replication-quorum.test.ts) › `"performs automatic Read Repair on stale replica nodes during read quorum"` — asserts node `2` holds `version === 1` before reading `[1, 2]` and `version === 2` (`'updated'`) after Read Repair executes.
+
+## Continuity
+
+- **Previous module:** [Module 06: Durability, Write-Ahead Logging, and the ARIES Recovery Algorithm](06-durability-wal-and-crash-recovery.md)
+- **Next module:** [Module 08: Partitioning, Sharding, and Distributed Request Routing](08-partitioning-sharding-and-routing.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 7 of 12 on the ordered route; covers replication topologies, quorums, lag anomalies, and consensus boundaries.
+- **Cross-track ownership:** [distributed-systems · Module 05 §3: Quorum Systems and the ABD Protocol](../../../architecture/distributed-systems/modules/05-replication-protocols-and-quorums.md#3-quorum-systems-and-the-abd-protocol) owns formal linearizable register/ABD quorum proofs; this track owns storage replication topologies, lag anomalies, and CDC.
+- **Cross-track ownership:** [distributed-systems · Module 07 §1: Raft Roles and State Transition Machine](../../../architecture/distributed-systems/modules/07-raft-consensus-deep-dive.md#1-raft-roles-and-state-transition-machine) owns full Raft protocol mechanics; [distributed-systems · Module 08 §4: Fencing Tokens: Storage-Level Mutual Exclusion](../../../architecture/distributed-systems/modules/08-distributed-coordination-and-locks.md#4-fencing-tokens-storage-level-mutual-exclusion) owns fencing tokens and lease safety.
 
 ---
 

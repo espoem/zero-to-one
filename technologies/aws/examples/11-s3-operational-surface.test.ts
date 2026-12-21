@@ -1,47 +1,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-
-type S3EventName =
-  | 'ObjectCreated:Put'
-  | 'ObjectCreated:CompleteMultipartUpload'
-  | 'ObjectRemoved:Delete'
-  | 'ObjectRestore:Post';
-
-interface S3Event {
-  bucket: string;
-  key: string;
-  versionId: string;
-  eventName: S3EventName;
-}
-
-function eventDedupKey(event: S3Event): string {
-  return `${event.bucket}\u0000${event.key}\u0000${event.versionId}\u0000${event.eventName}`;
-}
-
-function containsLoop(
-  sourceBucket: string,
-  sourcePrefix: string,
-  destinationBucket: string,
-  destinationPrefix: string,
-): boolean {
-  return (
-    sourceBucket === destinationBucket &&
-    (sourcePrefix === '' ||
-      destinationPrefix.startsWith(sourcePrefix) ||
-      sourcePrefix.startsWith(destinationPrefix))
-  );
-}
-
-function encryptionOptionFor(requirement: {
-  dualLayerCompliance: boolean;
-  needsCustomerManagedKeyAudit: boolean;
-  legacyCustomerProvidedKey: boolean;
-}): 'SSE-S3' | 'SSE-KMS' | 'DSSE-KMS' | 'SSE-C' {
-  if (requirement.legacyCustomerProvidedKey) return 'SSE-C';
-  if (requirement.dualLayerCompliance) return 'DSSE-KMS';
-  if (requirement.needsCustomerManagedKeyAudit) return 'SSE-KMS';
-  return 'SSE-S3';
-}
+import {
+  eventDedupKey,
+  containsLoop,
+  encryptionOptionFor,
+  type S3Event,
+  type S3EventName,
+} from './lib/11-s3-operational-surface.ts';
 
 describe('S3 operational surface invariants', () => {
   it('deduplicates at-least-once notifications by bucket, key, versionId, and eventName', () => {

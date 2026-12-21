@@ -8,7 +8,7 @@ Following [AGENTS.md § Certification and Exam Coverage](../../../AGENTS.md) (pr
 
 | Format | What it looks like | Typical duration | Where this track covers it |
 | --- | --- | --- | --- |
-| Senior frontend technical interview | Concept questions on CSS-in-JS architecture, the cascade, build tooling, framework integration, debugging scenarios | 45–60 min | [`interview.md`](./interview.md) sections D1–D7 |
+| Frontend technical interview | Concept questions on CSS-in-JS architecture, the cascade, build tooling, framework integration, debugging scenarios | 45–60 min | [`interview.md`](./interview.md) sections D1–D7 |
 | Design-system interview / system design | Design a token system, theming, a component API (variants, slots, overrides), and how to ship it to many apps | 45–60 min | D4, D5, D6 questions + hands-on tasks |
 | Live coding / take-home | Build a component with recipes and tokens, fix missing styles, migrate a styled-component | 45–90 min | Hands-on tasks (each with a verification test in `examples/`) |
 
@@ -33,7 +33,7 @@ Each question in [`interview.md`](./interview.md) is tagged with its domain, a d
 
 ## Mock interview
 
-[`interview.md` § Mock interview](./interview.md#mock-interview) is a 60-minute, 25-question loop that mirrors a senior design-system interview (warm-up concepts → debugging scenarios → design questions → one hands-on task), with a scoring key and a pass bar.
+[`interview.md` § Mock interview](./interview.md#mock-interview) is a 60-minute, 25-question loop that mirrors a design-system interview (warm-up concepts → debugging scenarios → design questions → one hands-on task), with a scoring key and a pass bar.
 
 ## Integrity
 

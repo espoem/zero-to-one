@@ -28,6 +28,10 @@ graph TD
     C --- I --- A --- Auth --- NonRep
 ```
 
+Security controls are classified by implementation: **technical controls** (logical controls) are automated software or hardware mechanisms such as firewalls, encryption algorithms, and mutual TLS; **administrative (managerial) controls** are policies, procedures, training, and governance activities; **physical controls** are locks, badges, fences, and environmental safeguards; and **compensating controls** are alternate safeguards for a specific gap.
+
+Data classification assigns each asset a handling tier, commonly **Public**, **Internal**, **Confidential**, and **Restricted**, where Restricted covers data such as unmasked primary account numbers, cryptographic master keys, passwords, and biometric templates whose disclosure causes catastrophic legal, financial, or regulatory harm.
+
 ---
 
 ## 2. Trust Boundaries & Data Flow Diagrams (DFDs)
@@ -93,6 +97,8 @@ Data Store       |   | X | X | X | X |   |
 Data Flow        |   | X |   | X | X |   |
 ```
 
+Social engineering attacks exploit human trust rather than protocol flaws: **phishing** reaches victims by email, **smishing** by SMS, and **vishing** (voice phishing) by phone call, often impersonating IT helpdesk or management to extract credentials or push an MFA approval.
+
 ---
 
 ## 4. Attack Trees & Scoring Methodologies
@@ -132,6 +138,8 @@ Modern infrastructure teams replace DREAD with:
 - **CVSS v4.0 (Common Vulnerability Scoring System)**: Macro-metric capturing attack vector, attack complexity, privileges required, user interaction, and scope impact.
 - **EPSS (Exploit Prediction Scoring System)**: Machine-learning model estimating the empirical probability ($0.0 \le P \le 1.0$) that a software vulnerability will be weaponized in the wild within 30 days.
 - **SSVC (Stakeholder-Specific Vulnerability Categorization)**: A decision-tree framework prioritizing mitigation actions (Track, Attend, Act) based on exploitation status, utility, and safety impact.
+
+Quantitative risk scoring uses the **Single Loss Expectancy (SLE)**, the monetary loss expected from one risk event: $\text{SLE} = \text{Asset Value} \times \text{Exposure Factor (EF)}$, where EF is the fraction of asset value lost; multiplying by the **Annualized Rate of Occurrence (ARO)** gives the **Annualized Loss Expectancy (ALE)** as $\text{ALE} = \text{SLE} \times \text{ARO}$.
 
 ---
 
@@ -185,6 +193,59 @@ The 2025 edition of the OWASP Top 10 reflects modern cloud-native architectures,
 | **Supply Chain Posture** | Trusting public package registries blindly; running `npm install` without lockfile pinning. | **Strict Supply Chain Isolation**: `npm ci --ignore-scripts`, SBOM artifact tracking, and cryptographically verified provenance. |
 
 ---
+
+<!-- algorithm: TRUST_BOUNDARY_PROCESS_FLOW lib=../examples/lib/01-threat-model.ts#TrustBoundaryGateway -->
+
+## Algorithm: Trust Boundary Flow Mediation
+
+Implementation: [`examples/lib/01-threat-model.ts`](../examples/lib/01-threat-model.ts).
+
+```text
+TRUST_BOUNDARY_PROCESS_FLOW(packet, elements)
+1  src ← elements[packet.sourceId]
+2  dst ← elements[packet.destinationId]
+3  if src = NIL or dst = NIL then return DENY("unknown element")
+4  if src.trustZone ≠ dst.trustZone and dst.trustZone = InternalSecure then
+5      if packet.principal = NIL or not packet.principal.tokenValid then
+6          return DENY("unauthenticated trust-boundary crossing")
+7      // invariant: every admitted InternalSecure destination has an authenticated principal
+8      if packet.principal.role = unprivileged and dst.type = DataStore then
+9          return DENY("least-privilege violation")
+10 return ALLOW
+```
+
+The control flow preserves the invariant on every path: an InternalSecure destination is reached only after lines 5–6 authenticate the principal, and an unprivileged DataStore write is rejected at lines 8–9, so the returned decision matches the trust-boundary policy.
+
+**Complexity:** $O(1)$ time per packet and $O(|E|)$ space for the DFD element map; each packet performs two hash lookups and a constant number of predicate checks.
+
+**Optimizations:** Indexing DFD elements by ID trades $O(|E|)$ memory for $O(1)$ lookup instead of a linear scan per packet; ordering cheap identity and token checks before role/type predicates short-circuits rejected traffic without consulting downstream policy state, at the cost of requiring the DFD map to stay immutable for the gateway lifetime.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Staged mTLS enforcement at a trust boundary**
+
+- **Naive assumption / failure mode:** Turning on strict boundary authentication for every internal call at once, assuming service-to-service credentials and DFD registry entries are already complete across all teams.
+- **Mechanism and observable signal:** The gateway rejects any cross-zone packet lacking a valid principal, so an un-migrated caller shows a sustained 403/deny spike with the reason "unauthenticated boundary crossing" while downstream dependency graphs show the same caller as healthy at TCP level.
+- **Production practice and trade-off:** Run the gateway in shadow mode first, emit per-caller allow/deny metrics, migrate callers to workload identity, then enforce fail-closed; the trade-off is a longer rollout window opposed to a single-flag outage across internal services.
+
+**Case 2: Threat-model drift after adding a new data store**
+
+- **Naive assumption / failure mode:** Assuming the original DFD and STRIDE matrix still describe the system after a new queue or cache is inserted between an edge process and the core database.
+- **Mechanism and observable signal:** The new element receives no mapped threats, so the threat register silently lacks the repudiation or tampering rows that the element-to-threat mapping demands; review dashboards show coverage falling while tests still pass against the old fixture.
+- **Production practice and trade-off:** Keep the DFD as versioned code reviewed in the same change as architecture edits and gate on STRIDE coverage completeness; the trade-off is extra review friction on infrastructure diagrams for earlier detection of missing threats.
+
+## Expert and Niche Boundary Cases
+
+- **Authenticated unprivileged DataStore crossing — Trigger:** A DMZ principal with a valid token requests direct access to an InternalSecure DataStore. **Observable signal:** The gateway returns `allowed: false` with the least-privilege reason instead of forwarding the query. **Blast radius:** One over-privileged caller loses direct data-store access, preventing cross-tenant reads. **Decision/containment rule:** Keep the role/type check ahead of any downstream mediation and alert on repeated denials. Proof: [`../examples/01-threat-modeling-dfd.test.ts`](../examples/01-threat-modeling-dfd.test.ts) › `"enforces least privilege: unprivileged user cannot access internal DataStore directly"` — asserts the denial decision and the matching least-privilege reason.
+- **Arbitrary payload on unauthenticated boundary crossing — Trigger:** A public client sends a packet with arbitrary payload keys and no authenticated principal into an InternalSecure process. **Observable signal:** A property counterexample would surface an `allowed: true` result for a random payload; the current property run finds none. **Blast radius:** Any unauthenticated request reaching privileged internal processes. **Decision/containment rule:** Keep the fail-closed property test in CI and deny before reading payload content. Proof: [`../examples/01-threat-modeling-dfd.test.ts`](../examples/01-threat-modeling-dfd.test.ts) › `"property test: unauthenticated packets from UntrustedPublic can NEVER enter InternalSecure"` — asserts the deny result across generated payloads.
+- **Stale DFD registry marking an internal target as DMZ — Trigger:** A deployment reloads the element map with a mistyped trust zone so an internal service is classified as DMZ. **Observable signal:** Cross-zone policy silently allows traffic that previously crossed an InternalSecure boundary, with no policy error emitted. **Blast radius:** Every resource behind the misclassified zone loses its boundary control. **Decision/containment rule:** Treat the DFD map as immutable configuration validated at boot and alert on zone changes. Proof: non-executable — the suite constructs a fixed in-memory map and does not exercise dynamic topology reload; see [§2 Trust Boundaries & Data Flow Diagrams (DFDs)](#2-trust-boundaries--data-flow-diagrams-dfds).
+
+## Continuity
+
+- **Next module:** [Module 02: Cryptographic Primitives for Software Engineers](02-crypto-primitives-for-engineers.md) — the attacker model and trust boundaries established here feed the primitives that provide confidentiality, integrity, and authenticity at the boundary.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#2-mastery-ladder) — Stop 1 (Threat Models & Foundations); this module opens the ordered route and is the entry point for every job route.
+- **Cross-track ownership:** [system-design · Module 26 §1: Secure-by-Design vs. Damage Control: Shift-Left Economics and Pre-Code Threat Modeling](../../system-design/modules/26-secure-by-design-architecture.md#1-secure-by-design-vs-damage-control-shift-left-economics-and-pre-code-threat-modeling) owns end-to-end secure-by-design architecture and seven-layer API defense composition; this track owns STRIDE/DFD primitives, DREAD critique, and ASVS/OWASP taxonomy.
+- **Cross-track ownership:** [distributed-systems · Module 12 §4: Formal Methods: TLA+ and PlusCal](../../distributed-systems/modules/12-verification-testing-and-fault-injection.md#4-formal-methods-tla-and-pluscal) owns formal specification and bounded model-checking theory; this track adds bounded TLA-ts models of its own security state machines.
 
 ## Interview Drill
 

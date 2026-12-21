@@ -1,42 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
-
-export class SimulatedConnectedUDPSocket {
-  private boundLocalPort: number;
-  private connectedRemoteIp: string | null = null;
-  private connectedRemotePort: number | null = null;
-  private rxBuffer: Buffer[] = [];
-
-  constructor(localPort: number) {
-    this.boundLocalPort = localPort;
-  }
-
-  connect(remoteIp: string, remotePort: number): void {
-    this.connectedRemoteIp = remoteIp;
-    this.connectedRemotePort = remotePort;
-  }
-
-  receivePacket(packet: Buffer, srcIp: string, srcPort: number): boolean {
-    // If connected, kernel automatically filters out packets not matching connected peer
-    if (this.connectedRemoteIp && this.connectedRemotePort) {
-      if (srcIp !== this.connectedRemoteIp || srcPort !== this.connectedRemotePort) {
-        return false; // Silently discarded by kernel
-      }
-    }
-    this.rxBuffer.push(packet);
-    return true;
-  }
-
-  read(): Buffer | undefined {
-    return this.rxBuffer.shift();
-  }
-
-  getConnectedPeer(): { ip: string; port: number } | null {
-    if (!this.connectedRemoteIp || !this.connectedRemotePort) return null;
-    return { ip: this.connectedRemoteIp, port: this.connectedRemotePort };
-  }
-}
+import { SimulatedConnectedUDPSocket } from './lib/05-udp-socket.ts';
 
 describe('Module 05: UDP Socket Semantics & Lifecycle', () => {
   it('exchanges UDP datagrams over loopback using node:dgram', async () => {

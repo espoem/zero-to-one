@@ -4,7 +4,7 @@ Running SQLite in production means owning the jobs a database administrator does
 
 > **Owned elsewhere.** WAL/ARIES recovery theory, fsync semantics and the 2018 "fsyncgate" are in [data-systems Module 06](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md) and [Module 04 § 5](../../../architecture/data-systems/modules/04-buffer-management-and-operating-system-io.md#5-linux-storage-mechanics-the-fsyncgate-flaw-o_direct-and-io_uring). Backup and PITR for a client/server database: [technologies/postgres Module 12](../../postgres/modules/12-durability-backup-and-pitr.md).
 
-Proofs: [`examples/ts/10-durability-backup-and-operations.test.ts`](../examples/ts/10-durability-backup-and-operations.test.ts) (14 tests) and [`examples/ts/migrate.ts`](../examples/ts/migrate.ts).
+Proofs: [`examples/ts/10-durability-backup-and-operations.test.ts`](../examples/ts/10-durability-backup-and-operations.test.ts) (14 tests) and [`examples/ts/migrate.ts`](../examples/ts/lib/migrate.ts).
 
 ---
 
@@ -132,17 +132,22 @@ The file format has no per-page checksums by default. The `cksumvfs` extension s
 
 `sqlite3_backup_init/step/finish` copies a database page by page into another database ([backup.html](https://www.sqlite.org/backup.html)):
 
+<!-- algorithm: ONLINE-BACKUP lib=../examples/ts/lib/10-online-backup.ts#simulateOnlineBackup -->
+
 ```text
 ONLINE-BACKUP(src, dst, pages_per_step)
   1  b ← backup_init(dst, src)
   2  repeat
-  3      rc ← backup_step(b, pages_per_step)   ▹ read transaction on src for the duration of the step
-  4      if src was written by ANOTHER connection since the last step
-  5          the next step restarts from page 1  ▹ writes through the SAME connection are mirrored instead
-  6      sleep or yield between steps            ▹ lets writers in
-  7  until rc = SQLITE_DONE
-  8  backup_finish(b)
+  3      // invariant: copied pages never exceed the source page count and a restart loses progress only while external writes continue
+  4      rc ← backup_step(b, pages_per_step)   ▹ read transaction on src for the duration of the step
+  5      if src was written by ANOTHER connection since the last step
+  6          the next step restarts from page 1  ▹ writes through the SAME connection are mirrored instead
+  7      sleep or yield between steps            ▹ lets writers in
+  8  until rc = SQLITE_DONE
+  9  backup_finish(b)
 ```
+
+**Optimizations:** copying in bounded steps keeps each source read transaction short so writers are not blocked for the whole copy; a step of `-1` or a large page size eliminates restarts on busy databases at the cost of one long read transaction (harmless to writers in WAL mode). Running the backup through the writing connection mirrors writes instead of restarting. Implemented in [`../examples/ts/lib/10-online-backup.ts`](../examples/ts/lib/10-online-backup.ts). Complexity: O(pages) copied per pass, O(1) state beyond the copied prefix.
 
 better-sqlite3 exposes it as `await db.backup(dest, { progress })`, where `progress` returns the number of pages for the next step. `node:sqlite` exposes `backup(db, path)`. The test runs a backup in steps of five pages while another connection inserts a row after the first step, and the copy passes `integrity_check`.
 
@@ -235,7 +240,24 @@ EOF
 
 ## 5. Schema migrations with `user_version`
 
-`PRAGMA user_version` is a 32-bit integer in the database header (offset 60) that SQLite never interprets. It is the conventional schema version. [`migrate.ts`](../examples/ts/migrate.ts) applies a list of migrations:
+`PRAGMA user_version` is a 32-bit integer in the database header (offset 60) that SQLite never interprets. It is the conventional schema version. [`migrate.ts`](../examples/ts/lib/migrate.ts) applies a list of migrations:
+
+<!-- algorithm: MIGRATE lib=../examples/ts/lib/migrate.ts#migrate -->
+
+```text
+MIGRATE(user_version, migrations)
+  1  v ← user_version
+  2  if v > |migrations|: raise error        ▹ refuse old code on a newer schema
+  3  while v < |migrations|
+  4      BEGIN IMMEDIATE
+  5      // invariant: after each committed iteration, user_version = v and the schema matches migrations[1..v]
+  6      if user_version ≠ v: ROLLBACK; continue   ▹ another process migrated while we waited
+  7      apply migrations[v]; user_version ← v + 1; check foreign keys
+  8      COMMIT; v ← v + 1
+  9  return user_version
+```
+
+**Optimizations:** wrapping DDL and the `user_version` bump in one `BEGIN IMMEDIATE` transaction makes a failed migration roll back both together, and re-checking the version under the write lock makes concurrent starts idempotent at the cost of a single write-lock acquisition per migration. `MIGRATE` runs O(|migrations|) transactions in O(1) extra space. Bounded-checked by `../examples/ts/tla/10-migrations.tla.ts`.
 
 ```ts
 export function migrate(db: Database.Database, migrations: readonly Migration[]): number {
@@ -391,6 +413,39 @@ All page-level schemes use the per-page **reserved bytes** for an IV and MAC, wh
 9. **Untested restores.**
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `serialize()` of a WAL-mode database cannot be opened directly from memory**
+
+- **Naive assumption / failure mode:** A backup routine calls `db.serialize()` on a WAL-mode connection and opens the returned bytes with `new Database(buffer)`.
+- **Mechanism and observable signal:** The serialized image keeps WAL flags in the header (read/write version bytes = 2), so opening it from memory fails because there is no `-wal`/`-shm` companion; switching the source to `journal_mode=DELETE` checkpoints the WAL into the image and makes it openable.
+- **Production practice and trade-off:** Use `VACUUM INTO` or the backup API for live WAL databases, or switch/checkpoint before `serialize()` when an in-memory snapshot is required; the mode switch costs a checkpoint but produces a self-contained image.
+
+**Case 2: `PRAGMA data_version` is treated as a self-change counter**
+
+- **Naive assumption / failure mode:** An in-process cache reads `PRAGMA data_version`, performs its own writes, and expects the value to increase every time.
+- **Mechanism and observable signal:** `data_version` changes only when another connection commits; the connection's own commits leave it unchanged, so cache-invalidation logic either never invalidates on external writes (if misread) or thrashes on its own writes.
+- **Production practice and trade-off:** Compare `data_version` before serving cached data and invalidate when it changes; the check costs one cheap pragma per read but detects external commits without polling rows.
+
+**Case 3: A fixed-path `VACUUM INTO` backup fails on the second night**
+
+- **Naive assumption / failure mode:** A cron job runs `VACUUM INTO 'backup.db'` to the same path every night, assuming it overwrites the previous snapshot.
+- **Mechanism and observable signal:** `VACUUM INTO` refuses to write to an existing non-empty file and raises `SQLITE_ERROR`, so only the first run succeeds and later backups silently fail if exit codes are unmonitored.
+- **Production practice and trade-off:** Write to a timestamped or temporary name, validate it, and atomically rename over the previous snapshot; staging adds file management and cleanup but guarantees a complete, non-partial backup is swapped in.
+
+## Expert and Niche Boundary Cases
+
+- **A failing migration rolls back DDL and its version bump together — Trigger:** A migration adds a column and then fails on a syntax error inside the migration transaction. **Observable signal:** `migrate()` throws, `PRAGMA user_version` stays at the previous value (3), and the added column is absent. **Blast radius:** Half-applied schema with a version advertising success breaks later migrations and application startup. **Decision/containment rule:** Run each migration and its `user_version` bump in one `BEGIN IMMEDIATE` transaction and re-check the version under the write lock. Proof: [`../examples/ts/10-durability-backup-and-operations.test.ts`](../examples/ts/10-durability-backup-and-operations.test.ts) › `"negative: a failing migration rolls back with its version bump"` — asserts the throw, version 3, and the absent column.
+- **Old code refuses to run against a newer database — Trigger:** A binary that knows three migrations opens a database whose `user_version` is 9. **Observable signal:** `migrate()` throws `database is at version 9, newer than this code (3)` before touching the schema. **Blast radius:** Running older code against a newer schema can corrupt rows or silently misread columns. **Decision/containment rule:** Keep the downgrade refusal as a hard startup error and roll back deployments with schema-compatible app versions rather than bypassing the check. Proof: [`../examples/ts/10-durability-backup-and-operations.test.ts`](../examples/ts/10-durability-backup-and-operations.test.ts) › `"negative: refuses to run old code against a newer database"` — asserts the error for `user_version = 9` against three migrations.
+- **A changeset conflict aborts and leaves the target untouched — Trigger:** A changeset updates row 1 from old value 5 to 6, but the target replica already holds 99. **Observable signal:** `applyChangeset` returns `false` and the target row remains 99; a custom `onConflict` policy would be needed to omit or replace. **Blast radius:** A sync caller that ignores the false return thinks the change applied and diverges further. **Decision/containment rule:** Check the boolean result or install an explicit conflict handler matching the sync protocol (omit, replace, or abort). Proof: [`../examples/ts/10-durability-backup-and-operations.test.ts`](../examples/ts/10-durability-backup-and-operations.test.ts) › `"negative: a conflicting target makes applyChangeset abort by default"` — asserts the `false` result and that the diverged value 99 is preserved.
+
+## Continuity
+
+- **Previous module:** [Module 09: Concurrency in Applications](09-application-concurrency.md)
+- **Next module:** [Module 11: SQLite at the Edge and Distributed SQLite](11-edge-and-distributed-sqlite.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 10, durability, backups and operations.
+- **Cross-track ownership:** [data-systems · Module 06: Durability, WAL and Crash Recovery](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md) and [data-systems · Module 04 §5: Linux Storage Mechanics: The "fsyncgate" Flaw, O_DIRECT and io_uring](../../../architecture/data-systems/modules/04-buffer-management-and-operating-system-io.md#5-linux-storage-mechanics-the-fsyncgate-flaw-o_direct-and-io_uring) own crash-recovery and fsync theory; this track adds SQLite's durability chain, corruption catalogue, backup APIs, `user_version` migrations and changesets.
 
 ## Interview Drill
 

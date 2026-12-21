@@ -81,6 +81,33 @@ object TailRec:
 
 Every `run` transition is a direct tail call (`@tailrec` verified by `scalac`). Deeply nested recursion—even $10{,}000{,}000$ mutual `even`/`odd` bounces or `forever` event loops—executes in **constant stack memory**, moving continuation frames from the finite thread stack to garbage-collected heap objects.
 
+<!-- algorithm: RUN_TAIL_REC lib=../examples/lib/06-trampoline-free-and-streams.ts#runTailRec -->
+
+```text
+RUN_TAIL_REC(tr)
+1 current <- tr
+2 while true
+3   // invariant: evaluating current yields the exact same final A as evaluating tr (by Monad associativity)
+4   if current is Return(v)
+5     return v
+6   if current is Suspend(resume)
+7     current <- resume()
+8     continue
+9   // current is FlatMap(sub, k)
+10  if sub is Return(v)
+11    current <- k(v)
+12  else if sub is Suspend(resume)
+13    current <- FlatMap(resume(), k)
+14  else   // sub is FlatMap(innerSub, innerK)
+15    current <- FlatMap(innerSub, a -> FlatMap(innerK(a), k))
+```
+
+Each branch either terminates (`Return`), forces one suspended thunk, or rotates a left-nested `FlatMap(FlatMap(y, g), k)` rightwards into `FlatMap(y, a => FlatMap(g(a), k))`. Because Monad associativity preserves meaning under rotation, the loop never pushes recursive frames and terminates with the exact value of `tr`.
+
+**Optimizations:** Right-associating nested `FlatMap` nodes inside an iterative `while` loop turns $O(n)$ stack frames into $O(1)$ stack space across arbitrarily deep left- or right-associated binds; the cost is allocating one heap `FlatMap` node and closure per step instead of reusing fast native call-stack frames.
+
+**Complexity:** $O(n)$ total trampoline iterations (linear in binds/suspends), $O(1)$ call-stack space, $O(n)$ transient heap allocations (reclaimed incrementally by young-gen GC unless retained). Implementation: [`../examples/lib/06-trampoline-free-and-streams.ts`](../examples/lib/06-trampoline-free-and-streams.ts).
+
 ### TypeScript Iterative Trampoline Proof
 
 Because JavaScript/TypeScript engines (V8) do not guarantee tail-call optimisation across general calls, an explicit `while (true)` trampoline loop achieves the exact same $O(1)$ stack safety for millions of chained `flatMap` steps:
@@ -387,6 +414,48 @@ flowchart LR
     REL --> DONE["Emit Halt(End or Err) safely"]
 ```
 
+<!-- algorithm: BRACKET_RESOURCE lib=../examples/lib/06-trampoline-free-and-streams.ts#bracketResource -->
+
+```text
+BRACKET_RESOURCE(acquire, use, release)
+1 return Await(kill ->
+2   if kill is true return Halt()            // never acquired: nothing to release
+3   res <- acquire()
+4   released <- false
+5   releaseOnce() := if not released { released <- true; release(res) }
+6   // invariant: once acquired, releaseOnce runs at most once on Halt, kill, or thrown error
+7   return WRAP(use(res), releaseOnce)       // intercepts Halt, Emit(kill), and Await(kill)
+8 )
+```
+
+Before first pull (`kill = true`), `acquire` has not executed so line 2 returns `Halt()` cleanly with zero releases. Once acquired, `WRAP` forwards every step and ensures `releaseOnce()` executes in a `finally` block on normal `Halt`, downstream `kill`, or thrown exception from `use(res)`, guaranteeing idempotent single release.
+
+**Optimizations:** Deferring acquisition until the first pull prevents unused streams from opening file descriptors at graph-construction time; guarding `releaseOnce` with a local `released` flag prevents double-close faults across re-entrant kills at the cost of wrapping each downstream `Emit`/`Await` cell in one extra closure frame (chunked streams like FS2 amortize this over `Chunk[O]` batches).
+
+**Complexity:** $O(1)$ wrapper overhead per emitted element/step, $O(1)$ handle-cleanup guarantee. Implementation: [`../examples/lib/06-trampoline-free-and-streams.ts`](../examples/lib/06-trampoline-free-and-streams.ts).
+
+<!-- algorithm: TAKE_PROCESS lib=../examples/lib/06-trampoline-free-and-streams.ts#takeProcess -->
+
+```text
+TAKE_PROCESS(p, n)
+1 // invariant: at most n elements are emitted; reaching n immediately invokes KILL_PROCESS on upstream tail
+2 if n <= 0
+3   return KILL_PROCESS(p)
+4 if p is Halt
+5   return p
+6 if p is Emit(h, tail)
+7   if n = 1
+8     return Emit(h, () -> KILL_PROCESS(tail(true)))
+9   return Emit(h, killed -> KILL_PROCESS(tail(true)) if killed else TAKE_PROCESS(tail(false), n - 1))
+10 return Await(killed -> KILL_PROCESS(p.step(true)) if killed else TAKE_PROCESS(p.step(false), n))
+```
+
+When `n <= 0` or after emitting the `n`-th element (`n = 1`), `TAKE_PROCESS` immediately runs `KILL_PROCESS` on the remaining upstream process instead of dropping the reference, triggering upstream `BRACKET_RESOURCE` finalizers deterministically.
+
+**Optimizations:** Stopping immediately on the `n`-th element avoids pulling or parsing the remaining input (`O(n)` instead of `O(fileSize)`), while propagating `killed = true` through `Await` and `Emit` ensures cleanup runs even when an upstream `take` truncates an inner `take`; note that unguarded recursive `takeProcess` assumes pull depth fits in the call stack (production runtimes like FS2 run pulls on a trampolined `IO` loop).
+
+**Complexity:** $O(n)$ pulled elements (plus upstream cleanup chain), $O(1)$ buffered elements. Implementation: [`../examples/lib/06-trampoline-free-and-streams.ts`](../examples/lib/06-trampoline-free-and-streams.ts).
+
 Three architectural mechanisms turn `ProcessF` into a complete streaming engine:
 
 1. **Bracketed Resource Safety (`resource` / `onComplete`):** `Await` captures exceptions in `Either[Throwable, A]` rather than crashing; `onComplete(finalizer)` intercepts _both_ normal `End` and forced `Kill` (when downstream `take(5)` stops early!) and executes cleanup finalizers before propagating termination. Thus, `resource(acquire)(use)(release)` guarantees `release(handle)` runs deterministically even on early termination or upstream failure.
@@ -417,6 +486,36 @@ For full production coverage of Cats Effect `IO` fibers, `Resource`, and ZIO lay
 3. **Forgotten `Kill` Propagation in Naive Streams:** Writing a custom stream `pipe` that simply drops the upstream `Process` when downstream `Halt`s leaks open file handles and sockets! Downstream termination must send `Kill` upstream so `onComplete` / `Resource` finalizers execute.
 4. **Impure `try/finally` Across Async Boundaries:** Using JVM `try { use(res) } finally { res.close() }` around an asynchronous `IO` or `Promise` value closes the resource **immediately when the `IO` / `Promise` value is constructed**, long before the asynchronous callback runs (`UseAfterCloseException`). Only monadic `bracket` / `Resource` / stream `Scope` binds cleanup to actual asynchronous completion or cancelation.
 5. **Leaking `STRef` Out of Scope:** Attempting to stash an `STRef` in an `Option` or return it from `ST.runST` is caught at compile time by the rank-2 quantifier `[S] => ...`; weakening `ST.runST` to a rank-1 signature `def unsafeRunST[S, A](st: ST[S, A]): A` immediately breaks referential transparency by letting callers share and mutate escaped `STRef`s across independent expressions!
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `STRef` memoized behind a lazy `ST.apply` returning stale reads**
+
+- **Naive assumption / failure mode:** Authors implement `ST.apply[S, A](a: => A)` by caching `lazy val cached = a` inside `run(s)`, assuming referential transparency permits memoizing `ST` actions.
+- **Mechanism and observable signal:** Reusing `val r = ref.read` before and after `ref.write(99)` evaluates `cached` on the first run and returns the stale value `10` on the second run instead of `99`; tests asserting `(before, after) == (10, 99)` fail silently while pure code outside `ST` sees impossible state snapshots.
+- **Production practice and trade-off:** Evaluate `a` freshly inside every `run(s)` call in `ST.apply`, verifying reusable `STRef.read` actions explicitly (proven by the Scala 3 `STRef.read` reuse check in `../examples/scala/`); skipping memoization adds no caching benefit for pure constants but preserves soundness across mutable local references.
+
+**Case 2: Closing a pooled connection in synchronous `try/finally` around an async effect**
+
+- **Naive assumption / failure mode:** A streaming service acquires a DB cursor inside `try { return streamRows(cursor); } finally { cursor.close(); }` in TypeScript or Scala `Future`/`IO`.
+- **Mechanism and observable signal:** Constructing the stream/effect value returns immediately on the caller thread, running `finally` and closing `cursor` before downstream pulls row 1; production logs spike with `ClosedChannelException` / `CursorClosedError` even though the handler never threw synchronously.
+- **Production practice and trade-off:** Bind acquisition, use, and idempotent release inside `bracketResource` / `Resource` / `ZIO.acquireRelease` so release executes strictly after normal `Halt`, downstream error, or early `take` cancellation; this couples resource lifetimes to the effect interpreter (adding slight wrapper overhead) while eliminating use-after-close and handle-leak bugs.
+
+## Expert and Niche Boundary Cases
+
+- **Naive `IO` `flatMap` overflowing the call stack at 25,000 steps vs. `TailRec` at 100,000 steps — Trigger:** Chaining 25,000 sequential `naiveFlatMap` calls vs. 100,000 `flatMapTR` binds wrapping `Suspend`. **Observable signal:** `NaiveIO` throws `RangeError` upon invocation at 25,000 steps, whereas `runTailRec` returns `100_000` cleanly in constant stack space. **Blast radius:** Long-lived effect loops, retries, or event consumers crash production processes unless control flow is trampolined. **Decision/containment rule:** Never compose unbounded monadic loops over thunk-only `() => A` `IO`; always reify `FlatMap` on the heap with right-association (`TailRec`, `Free`, or Cats Effect `IO`). Proof: [`../examples/typescript/06-trampoline-free-and-streams.test.ts`](../examples/typescript/06-trampoline-free-and-streams.test.ts) › `"Module 12 negative test: naive recursive IO blows call stack at 25,000 flatMaps"` — asserts `naiveFlatMap` throws `RangeError` at 25,000 binds, paired with `"Module 12: TailRec trampoline executes 100,000 chained flatMaps in O(1) stack"` asserting `runTailRec(tr) === 100_000`.
+- **`bracketResource` releasing exactly once on early `take` and mid-stream error — Trigger:** Truncating a 4-row resource stream with `takeProcess(..., 2)` and triggering a downstream `Halt(new Error('downstream parse error'))` after emitting 1 row. **Observable signal:** Both executions decrement `openHandles` back to `0` and increment `closeCalls` by exactly `1` each (`closeCalls === 2` total), never leaking or double-closing the fake file handle. **Blast radius:** Omitting `killProcess` leaks open file descriptors until `EMFILE: too many open files`, while omitting the `released` guard double-closes handles on re-entrant kills. **Decision/containment rule:** Route every early exit and error branch through `killProcess` and guard finalizers with idempotent `releaseOnce` semantics (bounded model spec `12-process-bracket.tla.ts` also checks `releasedMatchesAcquired` and `atMostOneRelease`). Proof: [`../examples/typescript/06-trampoline-free-and-streams.test.ts`](../examples/typescript/06-trampoline-free-and-streams.test.ts) › `"Module 12: pull-based Process guarantees resource finalizer runs on early take() and on downstream error"` — asserts `openHandles === 0` and exact `closeCalls` (`1` after `take(2)`, `2` after `failAfterN`).
+- **`Free` interpreter losing stack safety when target monad `G` is non-trampolined — Trigger:** Calling `runFree(prog)(natTrans)` where `G` is a strict non-trampolined monad (`Option`, naive `State`, or eager `() => A`) on a 50,000-step `Free` program. **Observable signal:** Although `step(free)` rotates nested `FlatMap`s in $O(1)$ stack, the recursive `G.flatMap(t(r))(a => runFree(f(a))(t))` call grows `G`'s evaluation stack linearly until `StackOverflowError` / `RangeError`. **Blast radius:** Pure unit tests using an iterative `interpretConsolePure` loop pass while production async/effect interpreters crash under long programs. **Decision/containment rule:** Always target a stack-safe monad `G` (`TailRec`, `Par` actor trampoline, Cats Effect `IO`, or `while`-loop interpreter like `interpretConsolePure`) when interpreting unbounded `Free` ASTs. Proof: non-executable — the TypeScript suite in `../examples/` uses iterative `interpretConsolePure` on a 3-step console program rather than a 50,000-step `runFree` targeting a naive monad; see [§3 `Free[F[_], A]`, Pure Interpreters, and Non-Blocking `Async`](#3-freef_-a-pure-interpreters-and-non-blocking-async).
+
+## Continuity
+
+- **Previous module:** [Module 11: Applicative & Traversable Functors](11-applicative-and-traversable-functors.md) establishes the `Applicative`/`Traverse` abstractions preceding effects, trampolines, and pull streams.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-four-parts-twelve-modules) places this module at Part 4, stop 12 (track capstone: `IO`, `TailRec`, `Free`, rank-2 `ST`, pull-based `Process`, and modern runtimes).
+- **Cross-track ownership:** [languages/scala · Module 08 §2–3: Cats Effect 3.7.1 `IORuntime`, Cancelation, and `Resource`](../../../languages/scala/modules/08-typelevel-ecosystem-cats-and-cats-effect.md#2-cats-effect-371-ioruntime-and-fiber-scheduling) owns Cats Effect fiber work-stealing, `uncancelable`/`Poll`, and `Resource`; this track owns the foundational `IO`/`TailRec`/`Free` mechanics.
+- **Cross-track ownership:** [languages/scala · Module 09 §1: FS2 3.16.0 Pull-Based Chunked Streaming](../../../languages/scala/modules/09-functional-streaming-fs2-and-zio-ecosystem.md#1-fs2-3160-pull-based-chunked-streaming) owns FS2 `Chunk[O]`, `Scope`, and ZIO 2 `ZLayer`/`ZStream` production ecosystems; this track owns the conceptual `Process` transducer and bracket model.
+- **Cross-track ownership:** [languages/scala · Module 05 §5: Polymorphic Function Types and Rank-2 `ST`](../../../languages/scala/modules/05-type-level-scala-opaque-match-and-lambdas.md#5-polymorphic-function-types-and-rank-2-polymorphism-st) owns Scala 3 `[S] => () => ST[S, A]` compiler checking; this track owns contextual purity theory and the `ST` proof model.
 
 ---
 

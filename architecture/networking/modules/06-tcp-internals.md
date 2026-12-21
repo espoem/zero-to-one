@@ -88,6 +88,40 @@ stateDiagram-v2
 10. **`LAST_ACK`**: Passive closer has sent its own FIN and awaits the final ACK from active closer.
 11. **`TIME_WAIT`**: Active closer has sent final ACK, waiting $2 \times \text{MSL}$ before releasing the 4-tuple.
 
+Implementation: [`../examples/lib/06-tcp-fsm.ts`](../examples/lib/06-tcp-fsm.ts) exports `TCPStateMachine` and its `TCPState` union.
+
+<!-- algorithm: TCP_STATE_MACHINE lib=../examples/lib/06-tcp-fsm.ts#TCPStateMachine -->
+
+```text
+TCP_STATE_MACHINE(state, event)
+  // invariant: every accepted transition moves between states of the RFC 9293 FSM and TIME_WAIT is left only by timer expiry or RST
+  1 if event = ACTIVE_OPEN and state = CLOSED then return SYN_SENT
+  2 if event = PASSIVE_OPEN and state = CLOSED then return LISTEN
+  3 if event = RECEIVE_SYN and state = LISTEN then return SYN_RCVD
+  4 if event = RECEIVE_SYNACK and state = SYN_SENT then return ESTABLISHED
+  5 if event = RECEIVE_ACK then
+  6   if state = SYN_RCVD then return ESTABLISHED
+  7   if state = FIN_WAIT_1 then return FIN_WAIT_2
+  8   if state = CLOSING then return TIME_WAIT
+  9   if state = LAST_ACK then return CLOSED
+  10  return state  // ACK in ESTABLISHED leaves state unchanged
+  11 end if
+  12 if event = ACTIVE_CLOSE and state = ESTABLISHED then return FIN_WAIT_1
+  13 if event = RECEIVE_FIN then
+  14  if state = ESTABLISHED then return CLOSE_WAIT
+  15  if state = FIN_WAIT_1 then return CLOSING
+  16  if state = FIN_WAIT_2 then return TIME_WAIT
+  17 end if
+  18 if event = PASSIVE_CLOSE and state = CLOSE_WAIT then return LAST_ACK
+  19 if event = TIMER_2MSL and state = TIME_WAIT then return CLOSED
+  20 if event = RST then return CLOSED
+  21 return ERROR "illegal transition"
+```
+
+**Complexity:** $O(1)$ per event (constant state/action decision table).
+
+**Optimizations:** Encoding the FSM as an explicit state enum and directional event handlers makes illegal events fail loudly instead of silently corrupting sequence state; a table-driven form can compile the same transitions into a fixed lookup matrix. The trade-off is verbose handler code for 11 states versus a compact table whose event/state pair must be validated as data.
+
 ---
 
 ## 3. Handshake Mechanics & Cryptographic ISN Generation
@@ -338,6 +372,39 @@ _Step-by-step mechanics:_ (1) The scaled sliding window tracks `SND.UNA`, `SND.N
 | **TIME_WAIT Reuse** | Risky `tcp_tw_recycle` enabled on servers. | `tcp_tw_reuse = 1` using RFC 7323 timestamps; `tcp_tw_recycle` removed. | `tcp_tw_recycle` broke NAT clients whose non-synchronized timestamps caused dropped handshakes. |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `TIME_WAIT` Ephemeral Port Exhaustion on an Outbound Gateway**
+
+- **Naive assumption / failure mode:** An API gateway opens a fresh outbound TCP connection for every backend request and assumes the kernel will recycle ephemeral ports because the old sockets have closed.
+- **Mechanism and observable signal:** Each actively closed connection stays in `TIME_WAIT` for 60 seconds on Linux; at 1,000 requests per second to one backend, about 60,000 ephemeral ports are occupied, and new `connect()` calls fail with `EADDRNOTAVAIL` while `ss` shows a large `TIME_WAIT` population.
+- **Production practice and trade-off:** Reuse persistent keep-alive connections with pooling and enable timestamp-based `tcp_tw_reuse` only where safe; pooling holds idle sockets and backend mappings, while aggressive reuse requires monotonic timestamps and cannot resurrect the removed `tcp_tw_recycle` behavior without breaking NAT clients.
+
+**Case 2: SYN Cookies Sacrifice Options Under SYN Flood**
+
+- **Naive assumption / failure mode:** Operators treat SYN Cookies as a transparent failover for a full SYN queue and expect handshake performance and options to stay identical during an attack.
+- **Mechanism and observable signal:** When the SYN queue overflows, the server encodes connection state in the ISN and allocates no half-open state, so features carried in options such as window scaling, SACK, and timestamps may be omitted or limited; connections still complete, but throughput and RTT behavior degrade and `SyncookiesSent` rises sharply.
+- **Production practice and trade-off:** Enable SYN Cookies as a last-resort defense while sizing SYN backlogs and using edge SYN proxies or rate limits; cookies keep the service reachable during a flood but lose option-rich negotiation, so capacity planning should avoid relying on cookie mode in steady state.
+
+**Case 3: Nagle and Delayed ACK Stall a Write-Write-Read RPC**
+
+- **Naive assumption / failure mode:** A client sends request headers in one `write()` and a small body in a second `write()`, expecting both to hit the wire immediately because the connection is not congested.
+- **Mechanism and observable signal:** Nagle holds the second small write while the first is unacknowledged, and the server delays its ACK up to 40 ms waiting to piggyback on response data it cannot yet generate; every call shows an approximately 40 ms latency floor on the client that vanishes when writes are coalesced or `TCP_NODELAY` is enabled.
+- **Production practice and trade-off:** Coalesce small writes and set `TCP_NODELAY` on latency-sensitive request/response sockets; disabling Nagle removes the stall but increases packet count and per-packet processing overhead for workloads that would otherwise benefit from coalescing.
+
+## Expert and Niche Boundary Cases
+
+- **Full client/server handshake and sequential teardown cross every reachable state — Trigger:** A client performs active open and close against a server performing passive open and close on the same modeled connection pair. **Observable signal:** Client moves `CLOSED -> SYN_SENT -> ESTABLISHED -> FIN_WAIT_1 -> FIN_WAIT_2 -> TIME_WAIT -> CLOSED`, while server moves `CLOSED -> LISTEN -> SYN_RCVD -> ESTABLISHED -> CLOSE_WAIT -> LAST_ACK -> CLOSED` only on the corresponding events. **Blast radius:** Any missing or misordered transition leaves one side holding half-open state or releasing the 4-tuple before the peer is done. **Decision/containment rule:** Reject events not legal for the current state, and require the `2*MSL` timer before releasing `TIME_WAIT`. Proof: [`../examples/06-tcp-state-machine-and-nagle.test.ts`](../examples/06-tcp-state-machine-and-nagle.test.ts) › `"correctly models the client and server 3-way handshake and 4-way teardown"` — asserts every intermediate state on both endpoints, including `FIN_WAIT_2`, `CLOSE_WAIT`, `LAST_ACK`, `TIME_WAIT`, and final `CLOSED`.
+- **`TCP_NODELAY` plus half-close lets an echo server answer after client `end()` — Trigger:** A client writes `RequestData` and immediately half-closes its transmit direction while the server has `allowHalfOpen: true` and echoes data before closing its side. **Observable signal:** The server still receives the request after the client FIN, echoes `ECHO: RequestData`, and the client receives it before the socket is destroyed. **Blast radius:** Servers that close the whole socket on FIN lose the final response, and Nagle delays can make the half-close interaction appear as a hang. **Decision/containment rule:** Enable `allowHalfOpen` on protocol servers that reply after client EOF and set `TCP_NODELAY` on latency-sensitive sockets. Proof: [`../examples/06-tcp-state-machine-and-nagle.test.ts`](../examples/06-tcp-state-machine-and-nagle.test.ts) › `"verifies real Node.js socket configuration: TCP_NODELAY and half-close"` — creates a half-open echo server, sends `RequestData`, calls `client.end()`, and asserts the client received `ECHO: RequestData`.
+- **Simultaneous close enters `CLOSING` before `TIME_WAIT` — Trigger:** Both endpoints send FIN from `ESTABLISHED` before receiving the peer's FIN, so each reaches `FIN_WAIT_1` and then receives a FIN while waiting for the ACK of its own FIN. **Observable signal:** Each endpoint moves `FIN_WAIT_1 -> CLOSING -> TIME_WAIT` when the final ACK arrives, rather than passing through `FIN_WAIT_2`. **Blast radius:** Implementations that only model the sequential close miss `CLOSING` and can drop the connection or never arm the `2*MSL` timer. **Decision/containment rule:** Treat a FIN received in `FIN_WAIT_1` as a simultaneous close that enters `CLOSING` and completes on ACK. Proof: non-executable — the suite in `../examples/` models only the sequential client/server teardown and does not drive simultaneous FIN crossing; see [§2](#2-the-11-state-tcp-finite-state-machine-fsm).
+
+## Continuity
+
+- **Previous module:** [Module 05: UDP Semantics, Sockets API & Kernel Event Multiplexing](05-udp-and-sockets.md) establishes socket lifecycle, datagram checksums, and event-driven readiness used by TCP servers.
+- **Next module:** [Module 07: Congestion Control, Loss Recovery & Modern Pacing Engines](07-congestion-control.md) builds on TCP sequence/ACK mechanics to regulate shared network capacity.
+- **Study path:** Stop 3 of 6 (Transport Semantics, TCP & Congestion) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-packet-foundations-to-linux-operations).
+- **Cross-track ownership:** [technologies/nodejs · Module 07 §2: TCP with `node:net`](../../../technologies/nodejs/modules/07-networking-and-http.md#2-tcp-with-nodenet) owns Node's TCP socket API usage and server configuration; this track owns the RFC 9293 state machine, sequence/flow-control math, loss-recovery algorithms, and Nagle/Delayed ACK wire interactions.
 
 ## Interview Drill
 

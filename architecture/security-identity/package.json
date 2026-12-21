@@ -4,9 +4,10 @@
   "description": "Comprehensive Security & Identity Architecture Curriculum with Executable Proofs and CompTIA Security+ SY0-701 Preparation",
   "type": "module",
   "scripts": {
-    "test": "npm run test:ts && npm run test:py",
+    "test": "npm run test:ts && npm run test:py && npm run test:tla",
     "test:ts": "node --test \"examples/**/*.test.ts\"",
     "test:py": "cd examples/python && uv run --frozen --python 3.14.10 pytest -q",
+    "test:tla": "node ../../tools/tla-check/run.mjs examples/tla",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "oxlint -c ../../.oxlintrc.json . && cd examples/python && uv run --frozen --python 3.14.10 ruff check .",
     "fmt": "oxfmt -c ../../.oxfmtrc.json . && cd examples/python && uv run --frozen --python 3.14.10 ruff format .",

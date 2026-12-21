@@ -1,4 +1,4 @@
-# Module 12 — Canonical Designs I: Read-Heavy, Feed, and Content Systems
+# Module 12: Canonical Designs I — Read-Heavy, Feed, and Content Systems
 
 Synthesizing networking, caching, storage engines, and asynchronous pipelines under real interview constraints requires translating vague product prompts into explicit numbers, clean component boundaries, and defensible failure modes. Every canonical design in this module follows the five-stage Staff-level delivery progression—**Requirements**, **Back-of-Envelope Estimation**, **Core Entities & API**, **High-Level Architecture**, and **Deep Dives & Failure Modes**—while cross-linking underlying data structures and protocols to their owning tracks ([`algorithms/dsa`](../../../algorithms/dsa/README.md), [`architecture/data-systems`](../../data-systems/README.md), [`architecture/distributed-systems`](../../distributed-systems/README.md), [`architecture/networking`](../../networking/README.md), [`architecture/security-identity`](../../security-identity/README.md), and [`architecture/cloud-foundations`](../../cloud-foundations/README.md)).
 
@@ -1906,6 +1906,39 @@ In 2021, autocomplete interfaces demanded strict prefix accuracy. If a user made
 | **File Sync** | Byte transfer on edits + offline edit conflicts | FastCDC rolling-hash chunking + SHA-256 dedup + CAS revisions | 1-byte shift invalidating all fixed 4 MB chunks; silent LWW overwrite on reconnect |
 | **Web Crawler** | Host politeness vs throughput + URL scale | 2-stage Mercator frontier (priority + host heap) + Bloom/RocksDB + SimHash | DDoSing target hosts, sync `getaddrinfo` stalls, infinite calendar spider traps |
 | **Autocomplete** | Sub-10ms lookup under $350\text{k}$ keystroke QPS | Materialized Top-K Trie nodes + async snapshot swap + CDN 1–2 char cache | Subtree traversal latency spikes, write-lock contention, out-of-order client races |
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Cached permanent redirect defeats takedown**
+
+- **Naive assumption / failure mode:** Quarantining a malicious short code at the origin stops its redirects, because link takedown is enforced where the mapping is stored.
+- **Mechanism and observable signal:** Codes issued with cacheable permanent redirects already live in browser and intermediate caches, so takedown at origin does not revoke cached redirects and victims keep arriving at the destination; the signal is server redirect QPS falling (looks like success) while destination-side referrer reports for the code continue.
+- **Production practice and trade-off:** Use non-permanent redirects for untrusted or newly created codes, keep a short-TTL edge blocklist that overrides cached redirects, and rebuild click counts from server logs plus sampled edge logs (see [§1.5](#15-url-shortener-deep-dives--failure-modes) items 2 and 4); the trade-off is higher origin redirect load and reconstructed analytics in exchange for a takedown that actually takes effect within minutes.
+
+**Case 2: Pushed feed copy survives block and delete**
+
+- **Naive assumption / failure mode:** Blocking an author or deleting a post removes it from followers' feeds, because feed reads filter blocked and deleted content.
+- **Mechanism and observable signal:** Fan-out-on-write already materialized the post into follower timeline sorted sets, and hydration skips the block recheck that the celebrity pull-merge path performs, so the content survives in pushed timelines until it ages out; the signal is user reports of blocked content coexisting with merge-path filter logs showing zero violations.
+- **Production practice and trade-off:** Propagate delete and block tombstones over CDC into materialized timelines and recheck ACL state at hydration for pushed entries, accepting the added read cost (see [§2.5](#25-news-feed-deep-dives--failure-modes) items 1 and 5); the trade-off is hydration latency and invalidation traffic against a privacy guarantee that the pull path alone cannot provide for pushed copies.
+
+## Expert and Niche Boundary Cases
+
+- **Regional KGS range exhaustion — Trigger:** autoscaling churn abandons partially used ID ranges per region, so a region burns its partitioned namespace far faster than global creation rate predicts. **Observable signal:** per-region allocation watermark crossing warning thresholds years ahead of the global capacity plan. **Blast radius:** new-link writes in the exhausted region only, despite ample global space. **Decision/containment rule:** alert on per-region range burn rate, fence and reclaim ranges from dead instances, and expand code length per region before exhaustion. Proof: non-executable — no key-generation-service harness exists in `../examples/`; capacity arithmetic in [§1.2](#12-url-shortener-back-of-envelope-estimation) bounds the global space only.
+
+- **Transient robots.txt 5xx suppression — Trigger:** a host serves 5xx for `robots.txt` during a brief outage and the crawler caches a disallow-all interpretation for the full TTL. **Observable signal:** crawl yield for that host drops to zero while independent probes show the host healthy again within the hour. **Blast radius:** completeness for the affected host shard, silently, until robots cache expiry. **Decision/containment rule:** cache transient 5xx decisions for minutes rather than a day, refetch conditionally on recovery signals, and circuit-break per host instead of per shard. Proof: non-executable — no crawler harness exists in `../examples/`; the Frontier rules in [§5.5](#55-web-crawler-deep-dives--failure-modes) define politeness but not this cache interaction.
+
+- **Rendition-ladder incompleteness — Trigger:** one bitrate rendition lags the per-title ladder for a GOP window, so the published manifest references segments that do not exist yet. **Observable signal:** rebuffer ratio and segment 404s concentrate on a single rendition while aggregate playback health looks normal. **Blast radius:** viewers whose players select the incomplete rendition, title-wide but quality-specific. **Decision/containment rule:** publish a manifest window only when the complete ladder for that window is built, canary new encodes per title class, and fall back to a complete lower ladder on segment absence. Proof: non-executable — no adaptive-bitrate player harness exists in `../examples/`; see [§3.5](#35-video-streaming-deep-dives--failure-modes).
+
+## Continuity
+
+- **Previous module:** [Module 11: Reliability and DR](11-reliability-slos-observability-and-dr.md) supplies the burn-rate and degradation controls that gate changes across these canonical designs.
+- **Next module:** [Module 13: Canonical Designs II](13-canonical-designs-realtime-geo-and-streams.md) extends the same composition method to stateful and streaming systems.
+- **Study path:** [STUDY-PATH.md — Stop 7 practice shelf](../STUDY-PATH.md#stop-7-practice-shelf-by-archetype) places this module on the **Read-heavy content, search, and ranking** archetype route; its mastery-ladder row is in [§2.2](../STUDY-PATH.md#22-practice-shelf-modules-19).
+- **Cross-track ownership:** [data-systems · Module 09 §4: Cache Stampede (Thundering Herd) and the XFetch Algorithm](../../../architecture/data-systems/modules/09-caching-theory-and-consistency.md#4-cache-stampede-thundering-herd-and-the-xfetch-algorithm) owns stampede theory; this track adds per-design hydration points in feeds, redirects, and playback.
+- **Cross-track ownership:** [dsa · Module 13 §1: Bloom Filters: Zero False Negatives and Error Math](../../../algorithms/dsa/modules/13-probabilistic-data-structures-and-randomized-algorithms.md#1-bloom-filters-zero-false-negatives-and-error-math) owns Bloom filter sizing; this track adds negative-cache and crawler seen-URL composition around it.
+- **Cross-track ownership:** [networking · Module 13 §5: Content Delivery Networks (CDNs) & RFC 9111 Caching](../../../architecture/networking/modules/13-load-balancing-cdn-nat.md#5-content-delivery-networks-cdns--rfc-9111-caching) owns CDN caching mechanics; this track adds redirect-status, manifest, and takedown decisions that determine what may be cached.
 
 ---
 

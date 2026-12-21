@@ -8,11 +8,11 @@ This concluding module synthesizes the entire curriculum. It provides a definiti
 
 ## 1. Then vs Now: The Modern Python Revolution
 
-Senior engineers must frequently refactor legacy codebases and guide team conventions. The table and sections below illustrate how fundamental idioms have transitioned:
+Experienced engineers must frequently refactor legacy codebases and guide team conventions. The table and sections below illustrate how fundamental idioms have transitioned:
 
 | Domain | Then (Python 2.7 – 3.8) | Now (Python 3.11 – 3.15) | Core Driver |
 | --- | --- | --- | --- |
-| **Packaging & Env** | `pip`, `virtualenv`, `setup.py`, `requirements.txt` | `uv`, `pyproject.toml`, `uv.lock` | 100x faster Rust toolchain, deterministic locks |
+| **Packaging & Env** | `pip`, `virtualenv`, `setup.py`, `requirements.txt` | `uv`, `pyproject.toml`, `uv.lock` | Rust toolchain and deterministic locks (toolchain speedup not benchmarked here — unverified) |
 | **Generics & Types** | `from typing import TypeVar, Generic`; `T = TypeVar("T")` | `class Box[T]:`, `type Alias[T] = ...` (PEP 695) | Native AST syntax, clean scoping, automatic variance |
 | **Type Narrowing** | `TypeGuard[T]` (one-way narrowing) | `TypeIs[T]` (PEP 742, bidirectional narrowing) | Preserves false-branch type safety |
 | **Annotations** | Eager runtime evaluation at import time | `annotationlib` (PEP 649 / 749 deferred evaluation) | Zero import-time overhead, no string forward-ref hacks |
@@ -214,6 +214,84 @@ class AsyncOrchestrator:
 
         return self._results
 ```
+
+<!-- algorithm: ASYNC_ORCHESTRATOR_RUN lib=../examples/lib/orchestrator.py#AsyncOrchestrator -->
+
+```text
+ASYNC_ORCHESTRATOR_RUN(concurrency, max_queue_size, tasks)
+1  queue ← BOUNDED_QUEUE(maxsize=max_queue_size)
+2  results ← []
+3  async with TaskGroup as group
+4      workers ← [group.create_task(WORKER(queue, results)) for n in 1..concurrency]
+5      // invariant: every submitted task is either queued, executing, or already appended to results
+6      for each submitted task in tasks
+7          await queue.put(task)
+8      await queue.join()
+9      // invariant: join returns only after unfinished count reaches zero, so every accepted task settled
+10     queue.shutdown(immediate=false)
+11     for each worker in workers
+12         worker.cancel()
+13 return results
+```
+
+```text
+WORKER(queue, results)
+1  loop
+2      try
+3          task ← await queue.get()
+4      except CancelledError or QueueShutDown
+5          break
+6      trace ← contextvar.trace_context.get()
+7      try
+8          // invariant: deadline covers handler execution and finally decrements unfinished work exactly once
+9          async with timeout(task.timeout_seconds)
+10             append TaskResult(task.id, await_or_call(task.handler, task.payload), trace) to results
+11     except TimeoutError
+12         append TaskResult(task.id, error="TimeoutError", trace) to results
+13     except Exception as exc
+14         append TaskResult(task.id, error=str(exc), trace) to results
+15     finally
+16         queue.task_done()
+```
+
+**Complexity:** $O(T + Q)$ scheduling work for $T$ tasks and queue capacity $Q$; memory is $O(T)$ for retained results plus $O(Q)$ buffered tasks, bounded by `max_queue_size`.
+
+**Optimizations:** A bounded `asyncio.Queue` enforces backpressure without spawning one coroutine per task, `TaskGroup` guarantees cancellation and drain before scope exit, and `Queue.shutdown()` replaces per-worker sentinel `None` values; the trade-off is that results accumulate in memory until returned, so unbounded task streams need incremental result consumption. The implementation is extracted to [examples/lib/orchestrator.py](../examples/lib/orchestrator.py) and exercised by the Module 14 suite.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Trace context does not cross the task queue**
+
+- **Naive assumption / failure mode:** Setting a `ContextVar` trace ID in the submitting request and reading it inside each worker is assumed to propagate the caller's context through the queue.
+- **Mechanism and observable signal:** Each worker task copies the context that existed when the worker was created, not when a task was enqueued, so tasks submitted later from other request contexts all observe the worker's creation-time trace value; the observable signal is every `TaskResult` carrying the same or default `trace_id` regardless of which request submitted it.
+- **Production practice and trade-off:** Capture `trace_context.get()` at submission time and store the trace ID on the queued task envelope, restoring or using it inside the worker; the trade-off is a slightly larger task record in exchange for correct distributed trace correlation.
+
+**Case 2: Sync handler returning an awaitable is stored unawaited**
+
+- **Naive assumption / failure mode:** The orchestrator uses `inspect.iscoroutinefunction(handler)` to decide whether to await, assuming a synchronous callable that returns a coroutine or future is distinguishable before invocation.
+- **Mechanism and observable signal:** A lambda or factory that returns a coroutine is not itself a coroutine function, so the orchestrator stores the coroutine object as the result without awaiting it; the observable signal is a result that is a coroutine repr plus a `RuntimeWarning: coroutine ... was never awaited`.
+- **Production practice and trade-off:** Invoke the handler, then check `inspect.isawaitable(result)` and await it before recording the result; the trade-off is one runtime check per task in exchange for handling decorators, factories, and `functools.partial` wrappers uniformly.
+
+**Case 3: `queue.join()` returns between concurrent submissions**
+
+- **Naive assumption / failure mode:** A producer and the orchestrator's `join()`/`shutdown()` sequence run concurrently, assuming `join()` waits for every future task the producer might submit.
+- **Mechanism and observable signal:** `join()` unblocks as soon as the unfinished-task count reaches zero, which can happen between two producer submissions; the subsequent `shutdown()` then makes later `submit()` calls raise `asyncio.QueueShutDown`; the observable signal is rejected tasks after a drain that appeared to have completed.
+- **Production practice and trade-off:** Complete or close the producer before awaiting `join()` and shutting down the queue, or expose an explicit `close()`/sentinel contract that producers must obey; the trade-off is a stricter ownership protocol in exchange for a well-defined drain boundary.
+
+## Expert and Niche Boundary Cases
+
+- **Handler-raised `TimeoutError` is indistinguishable from a deadline — Trigger:** A handler synchronously or asynchronously raises the built-in `TimeoutError` while its `timeout_seconds` budget has not elapsed. **Observable signal:** The worker's `except TimeoutError` records the error string `TimeoutError` exactly as if `asyncio.timeout` had expired, losing the distinction between a code failure and a scheduling deadline. **Blast radius:** Retry and alerting policies that classify timeout errors differently from application failures. **Decision/containment rule:** Wrap deadline expiry in a distinct internal exception or record a flag from the timeout scope, and let handler errors preserve their own type and message. Proof: non-executable — the pytest suite asserts the timeout string `TimeoutError` for an orchestrator timeout (`test_capstone_orchestrator_execution`) but has no handler-raised `TimeoutError` inside the deadline to show indistinguishable classification; see [§3](#3-capstone-project-high-performance-asynchronous-task-orchestrator).
+- **Result list order is scheduling order, not submission order — Trigger:** Multiple concurrent workers complete tasks with varying latency and callers consume `results` assuming the original submission order. **Observable signal:** `TaskResult` entries appear in completion order, so downstream zipping with submitted task IDs misaligns results. **Blast radius:** Batch reports or response assembly that correlates results positionally. **Decision/containment rule:** Sort results by an explicit sequence number or task ID, or return a mapping keyed by task ID, rather than relying on append order. Proof: non-executable — the pytest suite indexes results by `task_id` (`test_capstone_orchestrator_execution`) and has no assertion on completion-order versus submission-order result lists; see [§3](#3-capstone-project-high-performance-asynchronous-task-orchestrator).
+- **`max_queue_size=0` removes backpressure — Trigger:** Constructing `AsyncOrchestrator` with `max_queue_size=0` from an unvalidated configuration value. **Observable signal:** `asyncio.Queue(maxsize=0)` is unbounded, so `submit()` never blocks producers and pending tasks grow without limit under sustained input. **Blast radius:** Memory exhaustion when traffic exceeds worker capacity. **Decision/containment rule:** Reject non-positive queue capacities at construction time and require an explicit opt-in for unbounded queues; the trade-off is stricter configuration validation in exchange for a guaranteed finite backlog. Proof: non-executable — the pytest suite constructs `AsyncOrchestrator` with `max_queue_size=5` (`test_capstone_orchestrator_execution`) and has no `max_queue_size=0` unbounded-buffer test; see [§3](#3-capstone-project-high-performance-asynchronous-task-orchestrator).
+
+## Continuity
+
+- **Previous module:** [Module 13: Production Python & Security](13-production-python-and-security.md) covered shutdown, telemetry, and hardened boundaries; this module consolidates version transitions and integrates them into the capstone orchestrator.
+- **Next module:** [Module 15: FastAPI, Pydantic & ASGI Service Architecture](15-fastapi-and-pydantic-services.md) applies the runtime, async, typing, and packaging foundations to service boundaries.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — this is stop 14 of 15 on the ordered route, covering the Then-vs-Now table, the 3.8–3.15 version history, and the asynchronous orchestrator capstone.
+- **Cross-track ownership:** [architecture/system-design · Module 07 §5: Backpressure, Bounded Queues, and Poison Messages](../../../architecture/system-design/modules/07-asynchrony-queues-streams-and-workflows.md#5-backpressure-bounded-queues-and-poison-messages) owns durable queue and backpressure architecture; this track adds the in-process `asyncio` orchestrator realization, cancellation, context propagation, and typed handler boundaries.
 
 ---
 

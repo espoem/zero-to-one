@@ -341,6 +341,33 @@ Then load-test with production-like concurrency and compare peak RSS with the bu
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Token cache retains large request bodies through sliced strings**
+
+- **Naive assumption / failure mode:** A service caches 20-character tokens extracted with `slice` from large JSON or form bodies and expects memory to scale with the cached token count.
+- **Mechanism and observable signal:** V8 can represent substrings of a long string as sliced strings that reference the parent, so each cached token keeps its multi-megabyte body alive; the heap floor after full collections rises with request volume while the token map itself is tiny.
+- **Production practice and trade-off:** Copy extracted substrings into fresh strings (for example through a Buffer round trip) or parse tokens directly into new strings/Buffers before caching; the trade-off is one allocation per cached value in exchange for releasing the request body after the response.
+
+**Case 2: Worker heaps omitted from the container memory budget**
+
+- **Naive assumption / failure mode:** Operators set `--max-old-space-size` below the container limit for the main process and assume the container cannot hit an OOM kill because the main heap is capped.
+- **Mechanism and observable signal:** Each worker isolate has its own V8 heap, and Buffer backing stores plus native memory also count toward RSS; the container reaches its cgroup limit while the main heap is well below its own limit, the kernel kills the process with SIGKILL (137), and no V8 heap-OOM message or snapshot exists.
+- **Production practice and trade-off:** Budget RSS across the main heap, each worker's `resourceLimits`, Buffers in flight and native memory, and set per-worker heap limits so a runaway worker fails with `ERR_WORKER_OUT_OF_MEMORY` instead of killing the container; the trade-off is smaller per-worker limits that may reject legitimately large tasks.
+
+## Expert and Niche Boundary Cases
+
+- **Listener closure keeps captured request state alive — Trigger:** A long-lived `EventEmitter` gains a listener per request, and the listener closure captures a large request object. **Observable signal:** After forced GC in a child process, a `WeakRef` to the request object still dereferences and the emitter reports one listener; removing the listener lets the object be collected. **Blast radius:** Every request leaks its scope and any timers or buffers captured by that closure, slowly raising the heap floor. **Decision/containment rule:** Scope subscriptions to the request or process lifetime you intend, remove them in `finally`/`{ signal }`, and inspect listener counts when the heap floor rises after full GC. Proof: [`../examples/10-v8-memory-and-gc.test.ts`](../examples/10-v8-memory-and-gc.test.ts) › `"negative: a listener on a long-lived emitter keeps its closure (and everything it captures) alive"` — asserts a `WeakRef` to the captured request remains alive while the listener exists.
+- **`Map` retains keys while `WeakMap` does not — Trigger:** A cache stores metadata keyed by request-scoped objects in a `Map` versus a `WeakMap`, then drops external references and forces GC. **Observable signal:** The `Map` key remains reachable through the map (WeakRef dereferences), while the `WeakMap` key is collected and its entry disappears; the test asserts both. **Blast radius:** Replacing an unbounded `Map` cache with `WeakMap` fixes leaks keyed by short-lived objects only when no other reference owns the key; entries then vanish unpredictably with GC, so it cannot implement size/TTL policies. **Decision/containment rule:** Use `WeakMap` when lifetime should exactly follow an object key, and a bounded LRU with explicit size/TTL for caches with eviction policy. Proof: [`../examples/10-v8-memory-and-gc.test.ts`](../examples/10-v8-memory-and-gc.test.ts) › `"a Map entry keeps its key alive; a WeakMap entry does not"` — asserts the `Map` key survives forced GC while the `WeakMap` key is collected.
+- **Heap limit arithmetic includes both generations — Trigger:** An operator sets `--max-old-space-size=100` and `=400` and computes container headroom from the old-space flag alone. **Observable signal:** `v8.getHeapStatistics().heap_size_limit` for 400 MiB is exactly 300 MiB above the 100 MiB setting because the limit includes the young-generation reservation as well as old space. **Blast radius:** Memory budgets under-provision the non-heap remainder and over-provision headroom, leading either to V8 heap OOM or container OOM kills. **Decision/containment rule:** Derive total heap budget from `heap_size_limit` (or `--max-old-space-size-percentage` against constrained memory), subtract it and worker heaps from the container limit, and leave room for Buffers/native memory and snapshots. Proof: [`../examples/10-v8-memory-and-gc.test.ts`](../examples/10-v8-memory-and-gc.test.ts) › `"--max-old-space-size raises or lowers the limit (heap_size_limit also counts the young generation)"` — asserts the measured 300 MiB difference between the two settings.
+
+## Continuity
+
+- **Previous module:** [Module 09: Concurrency and Scaling: Worker Threads, Pools, Shared Memory, Cluster and Processes](09-concurrency-and-scaling.md) — the worker isolates whose heaps share the process's RSS.
+- **Next module:** [Module 11: Diagnostics and Performance: Loop Delay, Profiles, Heap Snapshots, Reports and Async Context](11-diagnostics-and-performance.md) — how to observe the heap and loop behaviour this module bounds.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 10 (heap spaces, generational GC, memory flags, OOM modes, leaks and container budgets).
+- **Cross-track ownership:** [languages/javascript · Module 12 §6: Garbage collection basics](../../../languages/javascript/modules/12-engine-internals-v8.md#6-garbage-collection-basics) owns V8 engine and GC fundamentals; [technologies/containers · Module 03 §4: OOM Killer Mechanics and Exit Code 137](../../../technologies/containers/modules/03-cgroups-v2.md#4-oom-killer-mechanics-and-exit-code-137) owns cgroup OOM-kill mechanics; this track adds Node heap flags, Buffer/external accounting, leak diagnosis and container memory budgeting.
+
 ## Interview Drill
 
 <details><summary>1. Explain V8's generational garbage collection and why it suits a Node server.</summary>
@@ -391,14 +418,4 @@ Full collections must trace all live objects, so a multi-gigabyte cache lengthen
 <details><summary>10. How do you plan the memory limit of a container running a Node service?</summary>
 
 Budget RSS, not just the heap: old-generation limit plus young generation for the main isolate, each worker's heap, Buffers in flight (concurrency times stream high-water marks), native memory, and headroom for fragmentation and evidence capture. Set heap flags below the container limit accordingly, then validate peak RSS under realistic load and alert on both heap usage and RSS.
-</details>
-
-<details><summary>11. What does a falling "mu" value in `--trace-gc` output tell you?</summary>
-
-Mutator utilisation is the fraction of time the program runs JavaScript instead of the collector. A falling value under load means garbage collection is consuming a growing share of CPU and pause time, typically from high allocation rates with many survivors, or from a large and growing live heap near the limit. Reduce allocation and retention, resize the young generation, or bound the live data.
-</details>
-
-<details><summary>12. After upgrading from Node 22 to Node 26, p99 latency and memory change although the code did not. Where do you look first?</summary>
-
-At the engine: Node 26 ships V8 14.6 instead of 12.4, with different compiler tiers, heap layout and collector heuristics, and different defaults elsewhere (stream high-water marks, Buffer pool size). Compare `--trace-gc` and `gc` performance entries, heap space statistics and CPU profiles before and after on the same load, and re-check flags that were tuned for the old version.
 </details>

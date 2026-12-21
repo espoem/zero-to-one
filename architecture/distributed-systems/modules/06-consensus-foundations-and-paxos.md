@@ -181,6 +181,62 @@ _Step-by-step mechanics:_ (1) Single-Decree Paxos runs `Prepare/Promise` (Phase 
 
 ---
 
+<!-- algorithm: PAXOS_PREPARE_ACCEPT lib=../examples/lib/06-paxos.ts#PaxosCluster -->
+
+```text
+PAXOS_PREPARE_ACCEPT(acceptors, n, proposedVal, Q1, Q2)
+1  promises <- 0; maxNum <- 0; maxVal <- null
+2  for each a in Q1                                          // Phase 1a/1b
+3      // invariant: maxVal is the value with highest acceptedNum among promised acceptors seen so far in Q1
+4      if n > acceptors[a].promisedNum
+5          acceptors[a].promisedNum <- n; promises <- promises + 1
+6          if acceptors[a].acceptedNum > maxNum
+7              maxNum <- acceptors[a].acceptedNum; maxVal <- acceptors[a].acceptedVal
+8  if promises < floor(|acceptors|/2) + 1 then return ABORT
+9  val <- maxVal if maxVal != null else proposedVal          // Phase 2a adoption rule
+10 accepted <- 0
+11 for each a in Q2                                          // Phase 2b
+12     if n >= acceptors[a].promisedNum
+13         acceptors[a].promisedNum <- n
+14         acceptors[a].acceptedNum <- n; acceptors[a].acceptedVal <- val
+15         accepted <- accepted + 1
+16 return (accepted >= floor(|acceptors|/2) + 1, val)
+```
+
+Because every Phase 1 quorum $Q_1$ intersects every prior Phase 2 quorum $Q_2$ in at least one acceptor, if an earlier proposal $(n', v')$ was chosen by $Q_2$, the overlapping acceptor already holds $n' \ge \text{any lower promise}$ and forces the proposer to adopt the value with the highest `acceptedNum`, preserving Agreement across all higher proposal numbers. Time complexity is $O(|Q_1| + |Q_2|)$ messages ($2$ RTTs); space complexity is $O(1)$ persistent state per acceptor per decree.
+
+**Optimizations:** Multi-Paxos runs Phase 1 once per leader term across an infinite suffix of slots, cutting steady-state writes to $1$ RTT (Phase 2 only) at the cost of leader-failover election delay. Flexible Paxos shrinks $|Q_2|$ below majority by enlarging $|Q_1|$ so $|Q_1| + |Q_2| > N$, trading slower rare elections for lower steady-state write latency.
+
+Runnable TypeScript implementation: [`PaxosCluster`](../examples/lib/06-paxos.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Asymmetric Flexible Paxos Quorums Deployed Without Matching Elections**
+
+- **Naive assumption / failure mode:** An operator shrinks Phase 2 write quorum $|Q_2|$ from $4$ to $2$ on a $6$-node cluster to reduce write latency, leaving Phase 1 leader-election quorum $|Q_1|$ at its default majority ($4$).
+- **Mechanism and observable signal:** $|Q_1| + |Q_2| = 6 \le N$, so disjoint sets `{0,1,2,3}` (Phase 1) and `{4,5}` (Phase 2) can exist simultaneously; a newly elected leader misses committed Phase 2 entries on `{4,5}` and overwrites previously acknowledged writes (visible as disappearing committed keys after leader failover).
+- **Production practice and trade-off:** Enforce the configuration invariant $|Q_1| + |Q_2| > N$ in startup validation and cluster reconfiguration guards (requiring $|Q_1| = 5$ for $|Q_2| = 2$ when $N=6$); this preserves safety while accepting that Phase 1 elections can tolerate fewer simultaneous node outages ($N - |Q_1| = 1$).
+
+**Case 2: EPaxos Dependency-Graph Cycles Under Hot-Key Contention**
+
+- **Naive assumption / failure mode:** A team picks leaderless EPaxos for a global payment ledger assuming all writes hit the $1$-RTT fast path across regions.
+- **Mechanism and observable signal:** Concurrent writes touching the same account key conflict constantly, forcing fallbacks to the $2$-RTT slow path and building dense strongly connected components in the execution dependency DAG; tail latency rises sharply above Multi-Paxos while `fast_path_commit_ratio` collapses and CPU spent in topological sort spikes.
+- **Production practice and trade-off:** Partition hot, contending keys onto leader-based Multi-Paxos/Raft groups and reserve leaderless EPaxos for mostly non-interfering key spaces; this avoids slow-path storms at the expense of operating distinct routing/placement policies per workload.
+
+## Expert and Niche Boundary Cases
+
+- **Missing Phase 1b accepted value violates Paxos Agreement — Trigger:** A proposer executes Phase 2 with its own proposed value even though an acceptor in the overlapping quorum previously accepted a different value for a lower proposal number. **Observable signal:** Proposal 2 succeeds on a majority quorum with `'B'` after proposal 1 already achieved majority acceptance for `'A'`, splitting the single decree. **Blast radius:** Irrevocable safety violation in replicated consensus logs and metadata stores. **Decision/containment rule:** Always adopt the `acceptedVal` associated with the highest `acceptedNum` returned across all Phase 1b promises, and verify `Q1 ∩ Q2 != empty` on every quorum configuration change. Proof: [`../examples/06-paxos-and-zab.test.ts`](../examples/06-paxos-and-zab.test.ts) › `"Single-Decree Paxos reaches consensus on proposed value"` — verifies proposal 2 discovers `maxVal === 'ValueA'` on overlapping acceptor 1 and preserves `'ValueA'` across all acceptors (companion bounded spec `06-single-decree-paxos.tla.ts` exhaustively checks all majority quorum pairs, while its negative mutant drops `acceptedVal` reporting).
+- **Disjoint Flexible Paxos quorums break intersection invariant — Trigger:** Phase 1 quorum `{0,1,2}` and Phase 2 quorum `{5}` are configured on a 6-node cluster (`|Q1| + |Q2| = 4 <= 6`). **Observable signal:** `validateFlexibleQuorums(q1, q2)` returns `false`, confirming zero overlapping acceptors between election and replication sets. **Blast radius:** Newly elected leaders can silently lose committed entries from the disjoint write quorum. **Decision/containment rule:** Reject any asymmetric quorum pair failing `Q1 ∩ Q2 != empty` before deployment. Proof: [`../examples/06-paxos-and-zab.test.ts`](../examples/06-paxos-and-zab.test.ts) › `"Flexible Paxos validates asymmetric non-majority quorums"` — asserts `validateFlexibleQuorums(new Set([0, 1, 2]), new Set([5])) === false` and `true` for `{0..4} ∩ {4,5}`.
+- **Dueling proposers livelock indefinitely under symmetric retries — Trigger:** Two proposers run tight immediate retry loops whenever Phase 2 `Accept` is preempted by a higher `Prepare(n)`. **Observable signal:** `Prepare` RPC rate spikes continuously with zero values reaching majority `Accepted` status and client request queues timing out. **Blast radius:** Complete loss of consensus liveness (zero throughput) while safety remains intact. **Decision/containment rule:** Elect a stable leader (Multi-Paxos) and add randomized exponential backoff before retrying preempted `Prepare` rounds. Proof: non-executable — the local suite checks single-round quorum safety without simulating concurrent livelocking proposers; see [§2](#2-single-decree-paxos-protocol-mechanics).
+
+## Continuity
+
+- **Previous module:** [Module 05: Replication Protocols & Quorums](05-replication-protocols-and-quorums.md) establishes majority quorums, ABD registers, and SMR motivating full consensus.
+- **Next module:** [Module 07: Raft Consensus Deep Dive](07-raft-consensus-deep-dive.md) implements Multi-Paxos-equivalent consensus with explicit strong-leader log rules, persistence, and Pre-Vote.
+- **Study path:** Stop 4 of 6 (Consensus & Coordination) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-impossibility-to-global-consensus).
+- **Cross-track ownership:** [data-systems · Module 07 §5: Distributed Consensus: Paxos, Raft, and Distributed Lock Warnings](../../data-systems/modules/07-replication-mechanics-and-consensus.md#5-distributed-consensus-paxos-raft-and-distributed-lock-warnings) references consensus for database replication; this track owns Paxos, Flexible Paxos, EPaxos, and ZAB protocol proofs.
+- **Cross-track ownership:** [redis · Module 10 §5: Sentinel: quorum, failover and configuration epochs](../../../technologies/redis/modules/10-replication-and-sentinel.md#5-sentinel-quorum-failover-and-configuration-epochs) owns Sentinel's operational configuration-epoch failover delta; this track owns formal quorum intersection and epoch theory.
+
 ## Interview Drill
 
 <details><summary>1. In Phase 2a of Single-Decree Paxos, why is a proposer forbidden from choosing its own value if an acceptor reported an accepted value in Phase 1b?</summary>

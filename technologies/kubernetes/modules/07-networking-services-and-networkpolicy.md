@@ -341,52 +341,60 @@ Historically, external HTTP traffic entered the cluster via the **Ingress** reso
 
 ## 9. Formal Algorithm: NetworkPolicy Packet Filter Evaluation
 
+<!-- algorithm: EVALUATE_NETWORK_POLICY lib=../examples/ts/lib/kubernetes-model.ts#evaluateEgressPolicy -->
+
 ```text
-Algorithm: EvaluateNetworkPolicy
+EVALUATE_NETWORK_POLICY(Packet pkt, TargetPod P, PolicyRegistry Reg, Direction direction)
 Input: Packet pkt (SrcIP, DstIP, Protocol, Port), TargetPod P, PolicyRegistry Reg
 
-Invariant 1: If P is not selected by any policy in direction D, packet is accepted (Default-Allow).
-Invariant 2: If P is selected by at least one policy, packet is rejected unless at least one rule matches.
-Invariant 3: Egress DNS rules must evaluate UDP and TCP port 53 to prevent name resolution lockouts.
+// invariant: If P is not selected by any policy in direction D, packet is accepted (Default-Allow).
+// invariant: If P is selected by at least one policy, packet is rejected unless at least one rule matches.
+// invariant: Egress DNS rules must evaluate UDP and TCP port 53 to prevent name resolution lockouts.
 
-1.  Function Evaluate(pkt, P, direction):
-2.      matchingPolicies := Reg.GetPoliciesSelectingPod(P.Namespace, P.Labels, direction)
-3.
-4.      // Invariant 1: Default-Allow
-5.      if Length(matchingPolicies) == 0 then
-6.          return ActionAllow
-7.      end if
-8.
-9.      // Invariant 2: Isolated Mode (Additive Evaluation)
-10.     for each policy in matchingPolicies do:
-11.         rules := (direction == "Ingress") ? policy.Spec.Ingress : policy.Spec.Egress
-12.
-13.         for each rule in rules do:
-14.             if not PortMatches(rule.Ports, pkt.Protocol, pkt.Port) then
-15.                 continue
-16.             end if
-17.
-18.             peerMatches := false
-19.             peers := (direction == "Ingress") ? rule.From : rule.To
-20.
-21.             // An empty peer list allows all traffic on the specified ports!
-22.             if Length(peers) == 0 then return ActionAllow end if
-23.
-24.             for each peer in peers do:
-25.                 if EvaluatePeer(peer, pkt, direction) then
-26.                     peerMatches = true
-27.                     break
-28.                 end if
-29.             end for
-30.
-31.             if peerMatches then return ActionAllow end if
-32.         end for
-33.     end for
-34.
-35.     // No rule matched: Drop packet silently
-36.     return ActionDrop
-37. End Function
+ 1  Function Evaluate(pkt, P, direction):
+ 2  matchingPolicies := Reg.GetPoliciesSelectingPod(P.Namespace, P.Labels, direction)
+ 3
+ 4  // Invariant 1: Default-Allow
+ 5  if Length(matchingPolicies) == 0 then
+ 6  return ActionAllow
+ 7  end if
+ 8
+ 9  // Invariant 2: Isolated Mode (Additive Evaluation)
+10  for each policy in matchingPolicies do:
+11  rules := (direction == "Ingress") ? policy.Spec.Ingress : policy.Spec.Egress
+12
+13  for each rule in rules do:
+14  if not PortMatches(rule.Ports, pkt.Protocol, pkt.Port) then
+15  continue
+16  end if
+17
+18  peerMatches := false
+19  peers := (direction == "Ingress") ? rule.From : rule.To
+20
+21  // An empty peer list allows all traffic on the specified ports!
+22  if Length(peers) == 0 then return ActionAllow end if
+23
+24  for each peer in peers do:
+25  if EvaluatePeer(peer, pkt, direction) then
+26  peerMatches = true
+27  break
+28  end if
+29  end for
+30
+31  if peerMatches then return ActionAllow end if
+32  end for
+33  end for
+34
+35  // No rule matched: Drop packet silently
+36  return ActionDrop
+37  End Function
 ```
+
+**Optimizations:** Collecting only policies that select the target pod in the packet direction avoids walking unrelated objects. Evaluating policy rules additively and returning on the first permitting rule keeps the common allow path short, while an empty selected-policy set exits immediately with default-allow. The trade-off is that a single accidentally broad rule admits the packet, so policy authoring needs least-privilege peer and port selectors.
+
+**Complexity:** $O(P \cdot R)$ in the number of policies selecting the pod times rules per policy; default-allow and early permit paths terminate in $O(1)$ after selection.
+
+**Runnable implementation:** [`examples/ts/lib/kubernetes-model.ts`](../examples/ts/lib/kubernetes-model.ts) exports `evaluateEgressPolicy`, which this pseudocode mirrors and which is exercised by the track test suite.
 
 ---
 
@@ -451,6 +459,35 @@ Invariant 3: Egress DNS rules must evaluate UDP and TCP port 53 to prevent name 
 - **Remediation**: Ensure the CNI configuration explicitly sets `mtu: 1450` (or `9000 - 50 = 8950` on Jumbo Frame networks) across all node CNI configurations.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Combined peer selectors are ANDed while separate array entries are ORed**
+
+- **Naive assumption / failure mode:** An engineer expects a `from` block with both `namespaceSelector` and `podSelector` to allow either matching namespaces or matching pods, mirroring the behavior of two separate `from` entries.
+- **Mechanism and observable signal:** Separate array items are ORed, but keys inside one item are ANDed; placing both selectors in one item only admits pods in the selected namespace that also have the pod label, so traffic that should pass is silently dropped by the CNI dataplane.
+- **Production practice and trade-off:** Write least-privilege peer entries as separate items when either peer class should be admitted, and test with `kubectl exec` from a pod outside and inside the selector; explicit compound entries give tighter isolation but are easier to misread during review.
+
+**Case 2: A portless egress rule allows every port**
+
+- **Naive assumption / failure mode:** A team adds an egress rule with a destination selector but omits `ports`, assuming it permits only the application's default port.
+- **Mechanism and observable signal:** A rule with no `ports` matches all protocols and ports for its peers; evaluation returns allow for traffic to arbitrary ports, and the only evidence is that egress that should be blocked succeeds during a connectivity test.
+- **Production practice and trade-off:** Always enumerate protocol and port pairs in egress rules and review generated policies with a deny test; port-specific rules bound exfiltration but need updates whenever an application adds a dependency port.
+
+## Expert and Niche Boundary Cases
+
+- **ndots threshold decides whether search domains are tried — Trigger:** A pod resolves a name with fewer dots than `ndots:5` versus a trailing-dot or fully dotted FQDN. **Observable signal:** The short name expands through every search domain before the raw name is tried, while the trailing-dot name resolves immediately with one query. **Blast radius:** Under high request rates the extra queries multiply CoreDNS load and UDP conntrack contention. **Decision/containment rule:** Use trailing dots or lower `ndots` for external names in application configs and measure DNS latency separately from service latency. Proof: [`../examples/ts/07-networking-services-and-networkpolicy.test.ts`](../examples/ts/07-networking-services-and-networkpolicy.test.ts) › `"CoreDNS ndots:5 causes external domains with <5 dots to query cluster search domains first"` — asserts four search-domain queries precede the raw name for `api.stripe.com`, while a trailing dot resolves immediately.
+- **NetworkPolicy peer combining rules — Trigger:** A policy author combines `namespaceSelector` and `podSelector` in one `from`/`to` element versus listing them as separate elements. **Observable signal:** A single element requires both selectors to match the same peer, while separate elements accept either peer class. **Blast radius:** Misreading the combination rule either over-isolates a service or silently allows an unintended namespace. **Decision/containment rule:** During policy review, translate every peer element into "AND inside an item, OR across items" and verify with positive and negative connection tests. Proof: non-executable — the track model evaluates additive egress rules but does not represent combined namespace and pod peer selectors; see [§6.4](#64-the-and-vs-or-selector-rule).
+- **EndpointSlice chunking bounds watch payloads — Trigger:** A Service selects enough ready pods that a monolithic Endpoints document would exceed a bounded chunk. **Observable signal:** The EndpointSlice controller emits multiple slices capped near one hundred endpoints, and each pod change updates only the affected slice rather than every backend list. **Blast radius:** Without chunking, a single pod churn rewrites a multi-megabyte object and fans it out to every node proxy. **Decision/containment rule:** Consume EndpointSlice APIs instead of legacy Endpoints objects in controllers and network agents and monitor slice count per Service. Proof: non-executable — the track model does not simulate EndpointSlice chunking, only DNS expansion and egress policy evaluation; see [§4.2](#42-endpointslices-architecture).
+
+## Continuity
+
+- **Previous module:** [Module 06: Scheduling Architecture](06-scheduling-and-topology.md) decides where pods run before this module connects them over the cluster network.
+- **Next module:** [Module 08: Gateway API v1.7 and Ingress Migration](08-gateway-api-and-ingress-migration.md) builds on Service backends with north-south HTTP and L4 routing.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 7 of 14 in the core route and the CKA/CKS networking routes.
+- **Cross-track ownership:** [networking · Module 08 §1: The Global DNS Resolution Hierarchy](../../../architecture/networking/modules/08-dns.md#1-the-global-dns-resolution-hierarchy) owns recursive DNS resolution and caching theory; this track adds CoreDNS cluster search domains, ndots expansion, and EndpointSlice DNS records.
+- **Cross-track ownership:** [networking · Module 13 §6: Network Address Translation (NAT) & Traversal (STUN / TURN / ICE)](../../../architecture/networking/modules/13-load-balancing-cdn-nat.md#6-network-address-translation-nat--traversal-stun--turn--ice) owns NAT and transport-address translation mechanics; this track adds Service ClusterIP DNAT, kube-proxy modes, and conntrack behavior.
+- **Cross-track ownership:** [containers · Module 09 §3: Packet Traversal and Netfilter / nftables NAT Mechanics](../../containers/modules/09-container-networking.md#3-packet-traversal-and-netfilter--nftables-nat-mechanics) owns Linux netfilter and container veth packet traversal; this track adds CNI pod networking, NetworkPolicy enforcement, and overlay MTU handling.
 
 ## Interview Drill
 

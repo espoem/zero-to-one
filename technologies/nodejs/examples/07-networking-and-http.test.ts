@@ -321,7 +321,7 @@ describe('HTTP/2', () => {
 });
 
 describe('handler and client utilities (07-http-utils.ts)', async () => {
-  const { readBody, HttpError, withRetry } = await import('./07-http-utils.ts');
+  const { readBody, HttpError, withRetry } = await import('./lib/07-http-utils.ts');
 
   async function bodyServer(limit: number) {
     const s = http.createServer(async (req, res) => {

@@ -192,6 +192,71 @@ For GitOps workflows where infrastructure configuration files must reside in Git
 
 ---
 
+<!-- algorithm: PASSWORD_HASH_ARGON2ID lib=../examples/lib/03-passwords.ts#hashPassword -->
+
+## Algorithm: Argon2id Password Hashing and k-Anonymity Lookup
+
+Implementation: [`examples/lib/03-passwords.ts`](../examples/lib/03-passwords.ts) and [`examples/lib/03-breached-index.ts`](../examples/lib/03-breached-index.ts).
+
+```text
+PASSWORD_HASH_ARGON2ID(password, salt, pepper)
+1  h0 ← BLAKE2b(password, salt, pepper, params)
+2  memory ← allocate 19 MiB matrix initialized from h0
+3  for pass ← 1 to 2 do
+4      // invariant: each block is derived from two previously computed blocks
+5      fill memory with hybrid data-independent then data-dependent indexing
+6  return finalize(memory) truncated to 32 bytes
+```
+
+Argon2id first fills the memory matrix with data-independent addressing to resist cache timing, then switches to data-dependent addressing to raise GPU/ASIC cost; the 16-byte salt prevents rainbow tables and the external pepper prevents offline cracking after a database dump.
+
+<!-- algorithm: K_ANONYMITY_BREACH_LOOKUP lib=../examples/lib/03-breached-index.ts#BreachedHashIndex -->
+
+```text
+K_ANONYMITY_BREACH_LOOKUP(password, index)
+1  digest ← SHA1(password)
+2  prefix ← first 5 hex characters of digest
+3  suffix ← remaining 35 hex characters of digest
+4  candidates ← index.queryPrefix(prefix)
+5  for candidate in candidates do
+6      // invariant: only the 5-character prefix leaves the client boundary
+7      if candidate = suffix then return BREACHED
+8  return NOT_BREACHED
+```
+
+The prefix query leaks only an equivalence class of many passwords; matching the suffix locally means the external service never learns whether the candidate is present.
+
+**Complexity:** Argon2id is $O(m)$ memory and $O(t \cdot m)$ work in the memory cost $m$ and passes $t$ ($m = 19\text{ MiB}$, $t = 2$ recommended); k-anonymity lookup is $O(\log B)$ hash plus $O(k)$ scan of returned suffixes for bucket size $k$.
+
+**Optimizations:** Hard-coded 19 MiB memory fills are a deliberate anti-optimization that trades server CPU and RAM for GPU/ASIC resistance; constraining the HIBP query to a 5-hex prefix reduces both network transfer and privacy exposure but sends hundreds of suffix candidates that the client must scan locally.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Pepper rotated without versioning stored hashes**
+
+- **Naive assumption / failure mode:** Rotating the KMS pepper in place and assuming every stored Argon2id hash will still verify because the salt lives in the database row.
+- **Mechanism and observable signal:** Verification of existing users fails because the recomputed hash uses the new pepper while the stored hash used the old one; login failure rates jump for all accounts created before the rotation and only users who reset passwords recover.
+- **Production practice and trade-off:** Store a pepper key version alongside each hash and verify with the old key during a dual-pepper overlap before retiring it; the trade-off is key-version metadata and a dual-read window versus mass account lockout.
+
+**Case 2: Breach check bypassed when the range API is unavailable**
+
+- **Naive assumption / failure mode:** Treating the HIBP range lookup as a best-effort call that falls through to allowing registration when the external API times out or rate-limits.
+- **Mechanism and observable signal:** A registration spike with breached credentials proceeds during a network partition, visible as a drop in breach-check invocations while signup success rate rises and credential-stuffing alerts follow.
+- **Production practice and trade-off:** Cache range responses or run a local breached-password dataset and fail closed for known-breached buckets while allowing bounded risk; the trade-off is additional storage and operational complexity against refusing all signups during outages.
+
+## Expert and Niche Boundary Cases
+
+- **Distinct salts defeat identical-password correlation — Trigger:** Two accounts choose the same password and receive independently generated 16-byte salts. **Observable signal:** Their stored Argon2id hashes differ despite identical plaintext. **Blast radius:** A single rainbow table or cross-account hash comparison would otherwise expose shared passwords. **Decision/containment rule:** Generate salts from a CSPRNG per credential and never reuse them. Proof: [`../examples/03-passwords-and-secrets.test.ts`](../examples/03-passwords-and-secrets.test.ts) › `"property test: different salts always produce distinct Argon2id hashes for identical passwords"` — asserts distinct hashes for random salt pairs across generated passwords.
+- **Long passphrase beyond the 72-byte bcrypt ceiling — Trigger:** Two passphrases share their first 72 bytes and differ only after byte 72. **Observable signal:** Simulated bcrypt truncation produces an identical hash while Argon2id produces distinct hashes. **Blast radius:** Any bcrypt-backed credential with suffix-only entropy allows one password to authenticate as the other. **Decision/containment rule:** Use Argon2id for new credentials and reject or rehash legacy bcrypt beyond the ceiling. Proof: [`../examples/03-passwords-and-secrets.test.ts`](../examples/03-passwords-and-secrets.test.ts) › `"proves the bcrypt 72-byte truncation vulnerability vs Argon2id unbounded support"` — asserts equal truncated bcrypt hashes and unequal Argon2id hashes for the two long passwords.
+- **Breached password detection without plaintext leakage — Trigger:** A user submits a known-breached password while the breach corpus is held remotely. **Observable signal:** The k-anonymity lookup returns breached only for the compromised password and not for a unique passphrase. **Blast radius:** If the full hash or password were sent, the breach service would learn the credential; local matching prevents that. **Decision/containment rule:** Query only the 5-character prefix and compare suffixes locally. Proof: [`../examples/03-passwords-and-secrets.test.ts`](../examples/03-passwords-and-secrets.test.ts) › `"demonstrates k-Anonymity breached password defense without leaking plaintext password"` — asserts breached detection for `P@ssw0rd1` and non-detection for an unbreached passphrase.
+
+## Continuity
+
+- **Previous module:** [Module 02: Cryptographic Primitives for Software Engineers](02-crypto-primitives-for-engineers.md) — supplies the hash/HMAC/KDF building blocks reused by Argon2id and HIBP lookups.
+- **Next module:** [Module 04: Public Key Infrastructure, X.509 & Mutual TLS (mTLS)](04-pki-x509-and-mtls.md) — moves from human credentials to machine identities and certificate chains.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#2-mastery-ladder) — Stop 1 (Threat Models & Foundations); complete before the identity protocol stops.
+- **Cross-track ownership:** [gitlab-ci · Module 08 §1: The Crisis of Static Credentials in CI/CD](../../../technologies/gitlab-ci/modules/08-secrets-management-and-cloud-oidc.md#1-the-crisis-of-static-credentials-in-cicd) owns CI/CD secret custody and OIDC-to-cloud federation mechanics; this track owns password hashing, pepper/salt architecture, breached-password checking, and secrets-at-rest theory.
+
 ## Interview Drill
 
 <details><summary>1. A developer argues: "We don't need Argon2id because we pre-hash all passwords with SHA-256 before feeding them into bcrypt, which solves bcrypt's 72-byte limit and makes it super fast." Critique this architecture.</summary>

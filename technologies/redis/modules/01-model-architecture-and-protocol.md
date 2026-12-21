@@ -191,7 +191,7 @@ The first byte of every reply element names its type:
 
 ### 4.1 Operational semantics of the parser
 
-Our parser ([`src/resp.ts`](../examples/ts/src/resp.ts)) is a direct transcription of the grammar. In pseudocode:
+Our parser ([`lib/resp.ts`](../examples/ts/lib/resp.ts)) is a direct transcription of the grammar. In pseudocode:
 
 ```text
 PARSE(buf, pos):                                 ▷ returns (value, nextPos) or INCOMPLETE
@@ -406,6 +406,70 @@ Migration pitfalls: enabling `io-threads` on a 2-vCPU VM usually makes things _s
 | Pipelining divides only the RTT term | `latency model …` | — (timing is not asserted against a server: non-deterministic) |
 
 Integration tests in this module run unchanged on Redis 7.x, so they were executed while authoring against a local 7.0.15 binary; on the pinned `redis:8.10.3` image they are expected to behave identically.
+
+---
+
+## Key Algorithms in Code
+
+### RESP frame parsing
+
+<!-- algorithm: RESP_FRAME lib=../examples/ts/lib/resp.ts#RespParser -->
+
+```text
+RESP_FRAME(buffer, pos, depth, maxBulk, maxDepth)
+1   if depth > maxDepth then error 'nesting too deep'
+2   if pos >= length(buffer) then return INCOMPLETE
+3   prefix ← buffer[pos]; line ← READ_CRLF(buffer, pos + 1)
+4   if line is incomplete then return INCOMPLETE
+5   // invariant: every returned frame is syntactically complete, and no incomplete parse consumes bytes
+6   if prefix = '*' or prefix = '~' or prefix = '>' or prefix = '%' then
+7       count ← PARSE_INT(line); children ← empty list
+8       for i ← 1 to count do
+9           child ← RESP_FRAME(buffer, nextPos, depth + 1, maxBulk, maxDepth)
+10          if child = INCOMPLETE then return INCOMPLETE
+11          append child.value to children
+12      return (typed aggregate, child.end)
+13  if prefix = '$' then
+14      len ← PARSE_INT(line)
+15      if len > maxBulk then error 'bulk length exceeds limit'
+16      if len < 0 then return (null bulk, line.end)
+17      if buffer has fewer than line.end + len + 2 bytes then return INCOMPLETE
+18      require bytes after payload equal CRLF else error 'payload not terminated'
+19      return (bulk payload, line.end + len + 2)
+20  return (simple/integer/error/double/boolean value from line, line.end)
+```
+
+The invariant holds because the parser only advances past bytes after a complete line or payload and returns INCOMPLETE without mutating the input when more bytes are needed; `maxBulk` and `maxDepth` reject hostile lengths before allocating or recursing. Complexity is $O(B)$ over the frame bytes $B$ plus $O(d)$ recursion depth $d$; pipelined frames keep only `pending` bytes of buffer. Implemented in [`../examples/ts/lib/resp.ts`](../examples/ts/lib/resp.ts).
+
+**Optimizations:** length-prefixed bulk strings avoid escaping and make binary payloads safe (trade-off: a hostile declared length must be checked before buffering it), and incremental buffer concatenation lets arbitrary chunking preserve a reply (trade-off: repeated small chunks copy pending bytes). RESP3 typed replies remove the RESP2 flat-map ambiguity (trade-off: clients must negotiate `HELLO 3` and handle push frames).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: RESP3 push frames interleave with pipelined command replies**
+
+- **Naive assumption / failure mode:** A client or proxy assumes the Nth RESP frame read on a connection always answers the Nth pipelined command.
+- **Mechanism and observable signal:** Under `HELLO 3`, server-initiated push messages (Pub/Sub deliveries and client-tracking invalidations) and attributes can sit between command replies, so a parser that pairs frames by position mis-associates payloads; the signal is a deserialized value attached to the wrong key or a handler waiting forever while `CLIENT LIST` shows `resp=3`.
+- **Production practice and trade-off:** Use a RESP3-aware client that dispatches push frames through a separate callback keyed on frame type, or keep Pub/Sub on a dedicated connection; the trade-off is an extra connection or push-router complexity against misrouted replies and stalled handlers.
+
+**Case 2: Background AOF fsync stall masquerades as a slow command**
+
+- **Naive assumption / failure mode:** Operators chase `SLOWLOG GET` after a latency spike and conclude that no command is slow, so the problem must be the network.
+- **Mechanism and observable signal:** The main thread still performs the `write(2)` into the kernel page cache while the `bio` thread fsyncs; when the storage volume stalls (for example expiring cloud IOPS credits), the main thread blocks inside the write path before the event loop, and `SLOWLOG` records nothing while `aof_delayed_fsync` rises and `INFO persistence` stays superficially healthy.
+- **Production practice and trade-off:** Track `LATENCY` events and persistence counters alongside `SLOWLOG`, isolate the AOF volume on dedicated low-latency storage, and consider `no-appendfsync-on-rewrite yes` during rewrites; this trades a bounded durability window and storage cost for stable command latency.
+
+## Expert and Niche Boundary Cases
+
+- **Bulk length rejected before allocation — Trigger:** A malicious or corrupt client sends a RESP header declaring a bulk string above configured `proto-max-bulk-len` (for example a 16-byte test limit with `$17`). **Observable signal:** `RESP_FRAME` raises `RespProtocolError` immediately rather than waiting for or buffering the announced payload. **Blast radius:** Without the pre-buffer check one connection can force hundreds of megabytes of allocation per frame. **Decision/containment rule:** Keep `proto-max-bulk-len` bounded relative to client memory and close the connection on `RespProtocolError`. Proof: [`../examples/ts/01-model-and-protocol.test.ts`](../examples/ts/01-model-and-protocol.test.ts) › `"negative: bulk length above proto-max-bulk-len is refused before buffering it"` — asserts the parser throws as soon as the oversize header arrives, with no payload bytes supplied.
+- **Hostile nesting depth bounded — Trigger:** A client sends deeply nested aggregate frames such as repeated `*1\r\n` prefixes. **Observable signal:** With `maxDepth` set below the nesting, the parser throws `RespProtocolError` instead of recursing until the process stack overflows. **Blast radius:** One crafted connection could crash every client on a single-threaded server. **Decision/containment rule:** Keep the depth cap enabled and fail closed on protocol errors. Proof: [`../examples/ts/01-model-and-protocol.test.ts`](../examples/ts/01-model-and-protocol.test.ts) › `"negative: hostile nesting depth is bounded"` — asserts a 20-level nested input is rejected when `maxDepth` is 8.
+- **Chunk boundary invariance — Trigger:** A single wire reply arrives split at any byte boundary between two reads. **Observable signal:** Every split point produces the same decoded sequence (`[['hello', 42n], 'OK']`) after combining both `push` calls. **Blast radius:** Framing bugs manifest as random parse errors or corrupted values only under certain TCP segmentation. **Decision/containment rule:** Keep parser state across reads and never assume one read equals one frame; the property test is the regression guard. Proof: [`../examples/ts/01-model-and-protocol.test.ts`](../examples/ts/01-model-and-protocol.test.ts) › `"incremental parsing: replies split at every byte boundary still parse identically"` — asserts identical decoded output for every byte cut across a pipelined wire buffer.
+
+## Continuity
+
+- **Next module:** [Module 02: Core Data Types, Internal Encodings and Complexity](02-core-data-types-encodings-and-complexity.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 1 (execution model, RESP wire protocol, licensing).
+- **Cross-track ownership:** [distributed-systems · Module 12 §4: Formal Methods: TLA+ and PlusCal](../../../architecture/distributed-systems/modules/12-verification-testing-and-fault-injection.md#4-formal-methods-tla-and-pluscal) owns formal specification and bounded model checking; this track adds Redis execution-model failure modes and the RESP2/RESP3 parser proofs.
 
 ---
 

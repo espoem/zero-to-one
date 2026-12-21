@@ -7,3 +7,12 @@ run = "uv run pytest"
 
 [tasks.typecheck]
 run = "uv run mypy examples"
+
+[tasks.lint]
+run = "uv run ruff check ."
+
+[tasks.fmt]
+run = "uv run ruff format ."
+
+[tasks."fmt:check"]
+run = "uv run ruff format --check ."

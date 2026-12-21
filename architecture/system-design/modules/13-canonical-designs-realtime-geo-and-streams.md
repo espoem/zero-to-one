@@ -1,4 +1,4 @@
-# Module 13 — Canonical Designs II: Real-Time, Geospatial, and Write-Heavy Systems
+# Module 13: Canonical Designs II — Real-Time, Geospatial, and Write-Heavy Systems
 
 Real-time communication, continuous geospatial telemetry, high-throughput stream aggregation, time-series monitoring, and distributed job scheduling share a defining architectural constraint: write velocity and tail latency dominate over simple read caching. Naive relational polling, unpartitioned queues, or wall-clock ordering collapse under millions of concurrent sockets, hundreds of thousands of location updates per second, or out-of-order mobile events. This module works through six canonical write-heavy and real-time designs end to end, from requirements and back-of-the-envelope capacity sizing to wire contracts, component composition, and production failure modes.
 
@@ -1390,6 +1390,39 @@ RETURNING t.*;
 | **`SKIP`** | Discards missed ticks; jumps to next future cron fire time | Low (with deterministic jitter) | Cache warmers, periodic health probes, telemetry rollups |
 | **`FIRE_ONCE_NOW`** | Collapses all missed runs into one immediate catch-up execution | Moderate (stagger via jitter pool) | Daily invoice generation, subscription renewals |
 | **`CATCH_UP_ALL`** | Enqueues one execution per missed interval sequentially | Very high (needs per-tenant concurrency cap) | Strict hourly/daily billing or regulatory ETL backfills |
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Gateway drain duplicates delivery via push fallback**
+
+- **Naive assumption / failure mode:** Draining a chat gateway is safe once connections are closed, because undelivered messages simply fall back to APNs/FCM push.
+- **Mechanism and observable signal:** The server persisted the message and the client acknowledgement was lost during drain, so the client retries with the same client message ID while the session registry still routes push to the draining gateway and the offline push path also fires; the signal is duplicate delivery receipts for one `(conversation_id, client_msg_id)` arriving from two channels.
+- **Production practice and trade-off:** Hand the session record to a surviving gateway with a grace window, check the delivered cursor by server sequence before notifying on either path, and deduplicate client-side by `(conversation_id, client_msg_id)` (see [§1.5](#15-chat-deep-dives--failure-modes) gateway draining and offline push); the trade-off is slower drains and cursor checks on the push path in exchange for exactly one user-visible delivery.
+
+**Case 2: Scheduler catch-up overloads notification provider**
+
+- **Naive assumption / failure mode:** Scheduler misfire handling is contained once jobs are re-claimed, because each job's own retry policy governs downstream load.
+- **Mechanism and observable signal:** After an outage, catch-up execution of billing jobs bursts into the notification pipeline, provider 429 backoff blocks P1 workers, and scheduler lag metrics trigger further catch-up claims; the signal is scheduler lag, queue depth, and provider throttle errors rising together in a self-sustaining loop.
+- **Production practice and trade-off:** Decouple claim rate from downstream capacity with an egress token bucket, cap per-tenant concurrent catch-up executions, and shed `SKIP`-policy jobs before protecting `FIRE_ONCE_NOW` jobs (see [§6.5](#65-scheduler-deep-dives--failure-modes) misfire policies and [§2.5](#25-notification-deep-dives--failure-modes) provider handling); the trade-off is deliberately late catch-up for low-criticality jobs against stopping a metastable backlog across two subsystems.
+
+## Expert and Niche Boundary Cases
+
+- **Conversation bucket split during sequencing — Trigger:** a hot conversation crosses a storage bucket boundary while the sequencer keeps allocating sequence IDs, so one conversation spans two bucket ranges. **Observable signal:** clients render gaps or out-of-order messages only for conversations that recently split. **Blast radius:** the single hot conversation, not chat globally. **Decision/containment rule:** allocate sequence IDs independently of storage bucketing, tolerate gaps client-side, and sort rendering by server sequence rather than arrival order. Proof: non-executable — no chat sequencer harness exists in `../examples/`; the sequence discipline in [§1.5](#15-chat-deep-dives--failure-modes) is the reference.
+
+- **Dedup-state TTL shorter than allowed lateness — Trigger:** click dedup state in the stream processor expires before the watermark's allowed lateness for tunnel-buffered mobile clicks, so a replayed click after eviction counts twice. **Observable signal:** streamed counts exceed the nightly exact recount for the same ad and window, concentrated in late-arriving cohorts. **Blast radius:** advertiser billing accuracy for the late cohort. **Decision/containment rule:** size dedup TTL to at least allowed lateness plus the reconciliation window, and derive dedup identity from the event rather than the SDK retry attempt. Proof: non-executable — no stream-aggregator harness exists in `../examples/`; the dedup and watermark rules in [§4.5](#45-ad-click-deep-dives--failure-modes) bound the interaction.
+
+- **Backward clock step in a timing-wheel dispatcher — Trigger:** NTP steps a dispatcher clock backward by minutes, so wheel slots stall or re-fire while database lease claiming uses database time. **Observable signal:** duplicate `(job_id, scheduled_fire_time)` attempts at downstream services from one dispatcher shard. **Blast radius:** jobs claimed by the affected dispatcher during the step. **Decision/containment rule:** drive wheel ticks from a monotonic clock, take claim windows from database time, and require downstream idempotency keys so re-fires collapse. Proof: non-executable — no timing-wheel harness exists in `../examples/`; the claim and fencing rules in [§6.5](#65-scheduler-deep-dives--failure-modes) define the containment.
+
+## Continuity
+
+- **Previous module:** [Module 12: Canonical Designs I](12-canonical-designs-read-heavy-and-content.md) establishes the composition method this module extends to stateful realtime systems.
+- **Next module:** [Module 14: Canonical Designs III](14-canonical-designs-transactional-and-staff.md) applies the same method where correctness, not freshness, is the binding constraint.
+- **Study path:** [STUDY-PATH.md — Stop 7 practice shelf](../STUDY-PATH.md#stop-7-practice-shelf-by-archetype) places this module on the **Realtime, geospatial, and streaming** archetype route; its mastery-ladder row is in [§2.2](../STUDY-PATH.md#22-practice-shelf-modules-19).
+- **Cross-track ownership:** [distributed-systems · Module 10 §3: Delivery Semantics and Exactly-Once Processing](../../../architecture/distributed-systems/modules/10-messaging-logs-and-delivery-semantics.md#3-delivery-semantics-and-exactly-once-processing) owns delivery-semantics theory; this track adds gateway drain, push fallback, and scheduler-claim composition.
+- **Cross-track ownership:** [data-systems · Module 11 §5: Time Semantics and Windowing: Event Time, Watermarks, and Windows](../../../architecture/data-systems/modules/11-stream-processing-and-event-logs.md#5-time-semantics-and-windowing-event-time-watermarks-and-windows) owns watermark theory; this track adds ad-click billing reconciliation and late-mobile-click handling.
+- **Cross-track ownership:** [networking · Module 13 §1: Layer 4 vs. Layer 7 Load Balancing Architecture](../../../architecture/networking/modules/13-load-balancing-cdn-nat.md#1-layer-4-vs-layer-7-load-balancing-architecture) owns L4/L7 routing mechanics; this track adds stateful WebSocket session placement and draining above it.
 
 ---
 

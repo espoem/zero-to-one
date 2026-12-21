@@ -159,6 +159,35 @@ Robust test suites verify not only what a system does when given valid inputs, b
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Module-scoped mutable fixture leaks state across tests**
+
+- **Naive assumption / failure mode:** A fixture creates a mutable list or in-memory database once at module scope to speed up the suite, assuming each test restores or ignores prior contents.
+- **Mechanism and observable signal:** Pytest reuses the same fixture instance for every test in the module, so a test that appends records or mutates flags changes what later tests observe; the observable signal is an order-dependent failure that passes when the test is run alone and fails in the full suite.
+- **Production practice and trade-off:** Keep mutable state in function-scoped fixtures, or reset state in fixture teardown and assert fresh isolation; the trade-off is higher setup cost per test in exchange for order-independent, reproducible failures.
+
+**Case 2: Patching the definition site instead of the lookup site**
+
+- **Naive assumption / failure mode:** A test patches `billing.gateway.Gateway` while the code under test imported the class directly with `from billing.gateway import Gateway`, and assumes the production call is intercepted.
+- **Mechanism and observable signal:** The patch replaces the attribute on the definition module, while the consumer holds a reference bound at import time; the mock is never called and the real dependency runs, or the test asserts on an unused mock; the observable signal is an assertion that the mock was called zero times or an unexpected network attempt during tests.
+- **Production practice and trade-off:** Patch the name where it is looked up, or inject the dependency through a constructor/fixture instead of patching module globals; the trade-off is explicit seams in production code in exchange for tests that exercise the real call path.
+
+## Expert and Niche Boundary Cases
+
+- **`assume()` filtering can exhaust Hypothesis health checks — Trigger:** A property test calls `assume(condition)` with a condition that rejects most generated inputs. **Observable signal:** Hypothesis reports too many filtered examples or an unsatisfiable property instead of a counterexample, or silently explores far fewer cases. **Blast radius:** Properties that appear tested while almost no inputs reach the assertion. **Decision/containment rule:** Express input constraints in the strategy (`min_value`, `max_size`, `filter` only when necessary) rather than discarding examples in the test body. Proof: non-executable — the pytest suite runs ordinary Hypothesis properties but has no `assume()`-filtered property configured to trigger a health-check failure; see [§3](#3-property-based-testing-with-hypothesis).
+- **Generator fixture failing before `yield` skips teardown — Trigger:** A generator fixture acquires resource A, then raises while acquiring resource B before reaching its `yield`. **Observable signal:** Pytest never enters the teardown phase of that fixture, so resource A is not released by code after the `yield`. **Blast radius:** Partial acquisitions leak file handles, connections, or locks for the rest of the test session. **Decision/containment rule:** Wrap multi-resource setup in `try/finally` or `ExitStack` inside the fixture, or use a fixture factory with explicit cleanup; the trade-off is a little more setup code in exchange for cleanup on partial failure. Proof: non-executable — the pytest suite has no fixture that raises before its `yield` to verify teardown is skipped and an acquired resource leaks; `test_fixture_lifecycle` covers the normal yield path only; see [§1.1](#11-the-teardown-invariant-generator-fixtures).
+- **`-W error` turns unrelated deprecations into failures — Trigger:** CI runs pytest with warnings promoted to errors while a dependency or platform emits a new `DeprecationWarning` during an unrelated test. **Observable signal:** Tests fail on the warning before reaching their assertions, even though behavior is unchanged. **Blast radius:** Whole suites become blocked by third-party release cadence rather than product regressions. **Decision/containment rule:** Use `pytest.warns` for intentional warning contracts and narrowly scoped warning filters for known third-party sources, keeping unexpected warnings visible in local and periodic strict runs. Proof: non-executable — the pytest suite tests positive `pytest.warns` contracts (`test_warning_contract_verification`) but has no `-W error` run with an unrelated third-party `DeprecationWarning`; see [§5](#5-negative-testing--warning-contracts).
+
+## Continuity
+
+- **Previous module:** [Module 10: Asyncio Internals & Structured Concurrency](10-asyncio-internals-and-structured-concurrency.md) introduced async cancellation and context invariants; this module provides the test techniques used to verify them deterministically.
+- **Next module:** [Module 12: Performance Profiling & Optimization](12-performance-profiling-and-optimization.md) turns from correctness proofs to measurement-driven performance work.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — this is stop 11 of 15 on the ordered route, covering fixtures, parametrization, Hypothesis properties and shrinking, mock drift, and warning contracts.
+- **Cross-track ownership:** [architecture/functional-programming · Module 07 §3: Test-Case Minimisation and Shrinking Architectures](../../../architecture/functional-programming/modules/07-property-based-testing-and-shrinking.md#3-test-case-minimisation-and-shrinking-architectures) owns algebraic property-based testing and shrinking theory; this track adds pytest fixture injection, `create_autospec` mock drift, and Hypothesis mechanics.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. How does Hypothesis's "shrinking" mechanism work when a property test fails?</summary>

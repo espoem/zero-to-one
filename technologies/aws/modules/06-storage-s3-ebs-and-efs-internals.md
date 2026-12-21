@@ -80,6 +80,31 @@ Each partitioned prefix in an Amazon S3 bucket natively supports:
 
 These quotas apply **per partitioned prefix**, not per bucket. A bucket containing 10 distinct prefixes can achieve an aggregate throughput of 35,000 PUT requests and 55,000 GET requests per second without configuration changes.
 
+Verified implementation: [`06-s3-prefix-partitioning.ts`](../examples/lib/06-s3-prefix-partitioning.ts) (`S3BucketPartitionSimulation`).
+
+<!-- algorithm: S3_PUT_OBJECT lib=../examples/lib/06-s3-prefix-partitioning.ts#S3BucketPartitionSimulation -->
+
+```text
+S3_PUT_OBJECT(bucketState, key, content, preconditions)
+ 1  prefix ← directory portion of key up to and including the last "/"
+ 2  partition ← findOrCreatePartition(bucketState, prefix)
+ 3  partition.currentPuts ← partition.currentPuts + 1
+ 4  if partition.currentPuts > 3500 then
+ 5    // invariant: split count advances once per crossing of the 3,500 PUT/s threshold on a prefix
+ 6    bucketState.partitionSplits ← bucketState.partitionSplits + 1
+ 7    record sub-partitions for the saturated prefix
+ 8  existing ← bucketState.objects[key]
+ 9  // invariant: conditional preconditions reject stale writes with 412 without changing the stored object
+10  if preconditions.ifNoneMatch = "*" and existing exists then return 412 PreconditionFailed
+11  if preconditions.ifNoneMatch is ETag and existing.etag = preconditions.ifNoneMatch then return 412 PreconditionFailed
+12  if preconditions.ifMatch exists and (existing missing or existing.etag ≠ preconditions.ifMatch) then return 412 PreconditionFailed
+13  etag ← quoted md5Hex(content)
+14  bucketState.objects[key] ← new stored object with etag, content, versionId, lastModified
+15  return 200 OK with etag and partitionId
+```
+
+**Optimizations:** Checking preconditions before hashing or allocating a version ID avoids wasted storage work on rejected writes; maintaining per-prefix counters makes split detection O(1) per request while costing one map lookup per operation, and lazy partition creation avoids pre-provisioning empty prefixes. **Complexity:** O(1) average hash-map operations plus O(L) time to hash content of length L; O(objects + prefixes) space.
+
 ### Autonomous Prefix Partition Splitting
 
 When an application generates sustained request volume exceeding baseline thresholds on a specific prefix, S3 automatically detects the I/O concentration:
@@ -430,6 +455,45 @@ Prefer SSE-S3 by default, SSE-KMS/DSSE-KMS when key policies, audit, or dual-lay
 
 ---
 
+Verified implementation: [`11-s3-operational-surface.ts`](../examples/lib/11-s3-operational-surface.ts) (`eventDedupKey`, `containsLoop`, `encryptionOptionFor`).
+
+<!-- algorithm: S3_EVENT_DEDUP lib=../examples/lib/11-s3-operational-surface.ts#eventDedupKey -->
+
+```text
+S3_EVENT_DEDUP(event)
+ 1  // invariant: the key is stable for identical events and changes when bucket, key, versionId, or eventName changes
+ 2  return event.bucket + NUL + event.key + NUL + event.versionId + NUL + event.eventName
+ 3  consumer stores the key in a seen-set before applying the idempotent write
+ 4  if seen-set already contains the key then skip duplicate delivery
+```
+
+**Optimizations:** A delimiter that cannot appear in S3 bucket, key, versionId, or event names (`\u0000`) avoids escaping and keeps key construction O(field bytes); storing the composite key in a bounded idempotency store trades memory for duplicate suppression, and a TTL or version-bound store bounds state growth. **Complexity:** O(B + K + V + E) time and space to build the composite key from its four fields.
+
+<!-- algorithm: S3_NOTIFICATION_LOOP lib=../examples/lib/11-s3-operational-surface.ts#containsLoop -->
+
+```text
+S3_NOTIFICATION_LOOP(sourceBucket, sourcePrefix, destinationBucket, destinationPrefix)
+ 1  // invariant: loops are possible only when the writer targets the same bucket and prefixes overlap in either containment direction
+ 2  if sourceBucket ≠ destinationBucket then return false
+ 3  if sourcePrefix = "" or destinationPrefix startsWith sourcePrefix or sourcePrefix startsWith destinationPrefix then return true
+ 4  return false
+```
+
+**Optimizations:** Comparing only normalized prefix strings is O(min(len)) instead of enumerating objects in the bucket; an empty source prefix is treated as a match for the whole bucket in O(1), and disjoint prefixes exit early after two string comparisons. **Complexity:** O(P) time for the shorter prefix length P; O(1) space.
+
+<!-- algorithm: S3_ENCRYPTION_SELECT lib=../examples/lib/11-s3-operational-surface.ts#encryptionOptionFor -->
+
+```text
+S3_ENCRYPTION_SELECT(requirement)
+ 1  // invariant: the least complex option that satisfies every flag is returned, with legacy SSE-C taking precedence when explicitly required
+ 2  if requirement.legacyCustomerProvidedKey then return SSE-C
+ 3  if requirement.dualLayerCompliance then return DSSE-KMS
+ 4  if requirement.needsCustomerManagedKeyAudit then return SSE-KMS
+ 5  return SSE-S3
+```
+
+**Optimizations:** Ordered predicate evaluation short-circuits in at most three comparisons and avoids constructing candidate lists; placing SSE-C first ensures an explicit legacy requirement is never silently upgraded to a KMS option that changes the client key contract. **Complexity:** O(1) time and space.
+
 ## 11. Then vs Now: Evolution of AWS Storage Architecture
 
 | Dimension | Legacy Architecture (Then) | Modern Cloud Standard (Now) |
@@ -440,6 +504,40 @@ Prefer SSE-S3 by default, SSE-KMS/DSSE-KMS when key policies, audit, or dual-lay
 | **S3 Object Ownership** | Complex ACLs where external uploaders retained ownership of objects. | Bucket Owner Enforced disabling ACLs and granting 100% ownership to bucket owner. |
 | **EBS IOPS Scaling** | gp2 required purchasing unneeded storage gigabytes to earn baseline IOPS. | gp3 provides 3,000 IOPS baseline and decouples IOPS/throughput from volume size. |
 | **EFS Throughput** | Bursting credit buckets that degraded performance when credits drained. | Serverless Elastic Throughput scaling dynamically with pay-per-use economics. |
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: S3 Standard-IA minimum billable size on tiny log objects**
+
+- **Naive assumption / failure mode:** Moving millions of 4 KB JSON log files from S3 Standard to Standard-IA reduces storage cost proportionally.
+- **Mechanism and observable signal:** Standard-IA enforces a 128 KB minimum billable object size and charges per-GB retrieval fees, so each tiny object is billed as 128 KB regardless of actual size; Cost and Usage Report line items show storage cost rising instead of falling after the transition.
+- **Production practice and trade-off:** Keep small active objects in S3 Standard or aggregate them into larger Parquet objects before lifecycle transition, and model retrieval fees before moving; the trade-off is additional aggregation or compaction code and query-design changes.
+
+**Case 2: Same-bucket S3 notification loop**
+
+- **Naive assumption / failure mode:** A Lambda triggered by S3 `ObjectCreated:*` can write derived artifacts back into the same bucket without causing a loop.
+- **Mechanism and observable signal:** If the writer targets the same bucket and a prefix that the notification rule matches, each output becomes a new event; S3 delivers at-least-once, so invocations, S3 PUTs, and notification deliveries surge recursively and duplicate event identities appear in logs.
+- **Production practice and trade-off:** Write outputs to a distinct destination bucket or a disjoint prefix excluded from the notification filter, and deduplicate by `(bucket, key, versionId, eventName)`; the trade-off is additional bucket or prefix conventions and IAM permissions.
+
+**Case 3: EBS io2 Multi-Attach on a non-clustered filesystem**
+
+- **Naive assumption / failure mode:** Attaching one `io2 Block Express` volume to multiple EC2 instances is enough to share files because the block device is visible on every host.
+- **Mechanism and observable signal:** ext4, XFS, and NTFS cache inode and free-block state locally and have no distributed lock manager, so concurrent hosts overwrite each other's metadata; the filesystem errors or mounts read-only and kernel logs report metadata corruption.
+- **Production practice and trade-off:** Use a clustered filesystem with distributed locking (GFS2, OCFS2, or a clustered database engine) or choose Amazon EFS for shared POSIX access; the trade-off is cluster-management complexity or EFS latency characteristics.
+
+## Expert and Niche Boundary Cases
+
+- **Conditional write precondition boundary — Trigger:** Two writers race to create or replace the same S3 key using only unconditional `PutObject`. **Observable signal:** The later writer overwrites the earlier object; adding `If-None-Match: *` makes the second create return HTTP 412, while `If-Match` with a stale ETag also returns 412. **Blast radius:** Lost updates in ingestion pipelines, ledger snapshots, or lock-file protocols. **Decision/containment rule:** Require conditional headers for read-modify-write and treat 412 as a retryable conflict with bounded backoff. Proof: [`../examples/05-s3-partitioning.test.ts`](../examples/05-s3-partitioning.test.ts) › `"Conditional Write: If-None-Match: * succeeds on initial put and fails on overwrite"` — asserts the initial create returns 200, the duplicate create returns 412, and a matching `If-Match` update succeeds.
+- **Per-prefix write rate split at 3,501st request — Trigger:** A workload sustains more than 3,500 PUT/POST/DELETE requests per second on one prefix. **Observable signal:** The simulation reports a partition split count of 1 only after the 3,501st request on that prefix, while the first 3,500 stay on one partition. **Blast radius:** Hot prefixes throttle with HTTP 503 `SlowDown` until S3 splits the partition and clients back off with jitter. **Decision/containment rule:** Ramp traffic gradually, use logical prefixes, and implement SDK exponential backoff for 503 responses instead of hash-prefixing keys. Proof: [`../examples/05-s3-partitioning.test.ts`](../examples/05-s3-partitioning.test.ts) › `"Rate limit scaling: Exceeding 3,500 PUT/s triggers partition splitting"` — asserts no split at 3,500 writes and one split on the 3,501st write.
+- **Presigned URL lifetime bounded by STS token expiry — Trigger:** An application generates an hour-long presigned URL using credentials from an assumed role or Lambda execution environment. **Observable signal:** The URL fails immediately after the temporary STS session expires even when `X-Amz-Expires` still has remaining seconds, while the pure URL expiration test only covers the query timestamp boundary. **Blast radius:** External clients fail uploads or downloads unexpectedly during long-lived workflows if callers assume the presigned lifetime is independent of the signing session. **Decision/containment rule:** Keep presigned lifetimes shorter than the remaining STS session lifetime, or generate URLs from a role session with a suitably long duration and refresh on expiry. Proof: non-executable — the remaining STS session lifetime is not part of the pure URL signature model; only query-window expiration is executed by the presigned URL suite.
+
+## Continuity
+
+- **Previous module:** [Module 05: Serverless Event-Driven Architecture](05-serverless-event-driven-architecture.md) consumes S3 events and large payloads through notification and claim-check patterns.
+- **Next module:** [Module 07: Relational Databases: RDS, Aurora, and DSQL](07-relational-databases-rds-aurora-and-dsql.md) moves from object and block durability to quorum-replicated relational storage.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at Stage 3, stop 6 of 14 on the ordered route.
+- **Cross-track ownership:** [cloud-foundations · Module 07 §1: Object Storage: Durability vs. Availability](../../../architecture/cloud-foundations/modules/07-storage-classes-and-durability.md#1-object-storage-durability-vs-availability) owns storage-class and durability theory; this track adds S3 prefix partitioning, Object Lock modes, Bucket Owner Enforced, EBS gp3/io2, and EFS throughput modes.
+- **Cross-track ownership:** [data-systems · Module 02 §1: Physical Page Organization: The Slotted-Page Architecture](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#1-physical-page-organization-the-slotted-page-architecture) owns storage-engine page layout and durability internals; this track adds AWS block, object, and managed file-system service semantics.
 
 ---
 

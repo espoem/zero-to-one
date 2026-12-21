@@ -701,6 +701,40 @@ try {
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A parsed discriminant widens and bypasses exhaustiveness**
+
+- **Naive assumption / failure mode:** A state renderer relies on a `never`-checked switch over a discriminated union and assumes every runtime state comes from the typed union, even after the payload has passed through `JSON.parse` or an unchecked cast.
+- **Mechanism and observable signal:** Inference cannot recover a literal discriminant once a value is widened to `string` or supplied through `as`; the compiler accepts the switch, and an unknown state reaches `assertNever` at runtime, throwing `Unhandled state` in production logs.
+- **Production practice and trade-off:** Parse the boundary payload with a schema that validates the discriminant before entering the renderer, and keep the assertion as the final runtime guard; the parse adds boundary cost but makes the union honest, while the guard remains necessary for defence in depth.
+
+**Case 2: Truthiness filters are not inferred as type predicates**
+
+- **Naive assumption / failure mode:** A developer writes `items.filter(Boolean)` or `items.filter((x) => !!x)` and expects the result to drop `null` and `undefined` from the element type, then passes it to code requiring non-null elements.
+- **Mechanism and observable signal:** Inferred predicates require a narrowing expression that is exact in both directions; truthiness excludes `0`, `""`, `false`, and `NaN` from the false branch without describing them in the predicate, so `filter(Boolean)` keeps the nullable element type and downstream code either errors or needs a cast.
+- **Production practice and trade-off:** Use an explicit predicate such as `(x): x is NonNullable<T> => x !== null && x !== undefined`, which narrows without losing falsy-but-valid values; the trade-off is one named helper instead of a terse callback, and a deliberate policy for whether `""` and `0` are valid data.
+
+**Case 3: Overlapping `switch (true)` cases shadow later branches**
+
+- **Naive assumption / failure mode:** A formatter writes ordered `switch (true)` cases with a broad pattern before a narrower one, assuming the compiler treats them as a matching table rather than as sequential `if` comparisons.
+- **Mechanism and observable signal:** JavaScript evaluates `switch (true)` cases top to bottom and stops at the first matching strict equality, while TypeScript narrows each case from the union left after prior cases; the broad branch consumes values the narrow branch intended to handle, and the narrow branch's variable becomes `never` without any runtime warning.
+- **Production practice and trade-off:** Order cases from most specific to most general and cover the remainder in `default` with `assertNever`; this keeps narrowing sound at the cost of making the reader check ordering, so keep the branch list short or replace it with a tagged union switch.
+
+## Expert and Niche Boundary Cases
+
+- **`typeof null` keeps `null` in the object branch — Trigger:** Narrowing `object | null | string` with `if (typeof x === 'object')` and reading properties without a separate null check. **Observable signal:** Inside the branch the type remains `object | null`; the test confirms `keys(null)` returns `[]` only because the branch still tests `x === null`. **Blast radius:** Runtime `TypeError` when a nullable API result flows into object handling guarded only by `typeof`. **Decision/containment rule:** Add `x !== null` (or use a discriminant) before treating a `typeof` object result as non-null. Proof: [`../examples/03-unions-narrowing/control-flow.test.ts`](../examples/03-unions-narrowing/control-flow.test.ts) › `"typeof null is 'object': narrow null out explicitly"` — asserts the narrow branch is still `object | null` and that `keys(null)` returns `[]` through the extra guard.
+- **`let` destructuring breaks union correlation — Trigger:** Destructuring `{ kind, payload }` from a `let` binding and then checking `kind === 'n'`. **Observable signal:** With a `const` or parameter binding `payload` narrows to `number`, while with `let` the compiler keeps `number | string` and rejects assigning it to a number. **Blast radius:** Handler code written after a refactor from parameter to local `let` stops narrowing or needs casts that mask invalid states. **Decision/containment rule:** Destructure from a `const` or from the parameter directly, or keep the whole object and narrow `msg.kind` before reading `msg.payload`. Proof: [`../examples/03-unions-narrowing/control-flow.test.ts`](../examples/03-unions-narrowing/control-flow.test.ts) › `"destructured discriminated unions narrow when destructured from a parameter or const"` — asserts `payload` is `number` for the parameter form and stays `number | string` for the `let` form.
+- **Closure narrowing survives only after the last assignment — Trigger:** Capturing a `let` variable or parameter inside a callback after an `if (x !== null)` guard. **Observable signal:** With no later assignment the callback sees `string`; if any assignment exists later in the function, the callback sees `string | null` and the compiler reports **TS18047** on the property access. **Blast radius:** Adding one assignment near the end of a long function silently invalidates narrowing in callbacks defined above it. **Decision/containment rule:** Capture a narrowed `const` copy for callbacks, or keep the mutable variable out of asynchronous closures entirely. Proof: [`../examples/03-unions-narrowing/control-flow.test.ts`](../examples/03-unions-narrowing/control-flow.test.ts) › `"closures keep narrowing only after the last assignment (TS 5.4+)"` — asserts the stable callback compiles and pushes `'ABC'`, while the reassigned variable's callback is a `@ts-expect-error` TS18047.
+
+## Continuity
+
+- **Previous module:** [Module 02: Essential Types & Functions](02-essential-types-and-functions.md) introduced types as sets of values and the core function, promise, and iterator types used here.
+- **Next module:** [Module 04: Objects, Assignability & the "Weird Parts"](04-objects-assignability-and-weird-parts.md) formalises the assignability relation that every narrowing branch relies on.
+- **Study path:** Stop 3 of the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [javascript · Module 02 §7: Equality: four algorithms](../../../languages/javascript/modules/02-types-values-coercion.md#7-equality-four-algorithms) owns runtime equality semantics behind `===`, truthiness, and `switch`; this track adds type-level filtering across the control-flow graph.
+- **Cross-track ownership:** [javascript · Module 03 §4: Closures](../../../languages/javascript/modules/03-execution-contexts-scope-closures.md#4-closures) owns closure environments and captured bindings; this track adds closure-scoped narrowing rules such as the last-assignment boundary.
+
 ## Interview Drill
 
 <details><summary>1. How does control-flow narrowing work under the hood?</summary>

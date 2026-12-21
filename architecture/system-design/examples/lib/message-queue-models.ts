@@ -38,6 +38,30 @@ export interface LookupResult {
   readonly linearScans: number;
 }
 
+/** Portable UTF-8 byte length (equivalent to Buffer.byteLength(text, 'utf8') without Node host globals). */
+function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
 /**
  * Append-only segmented commit log modeled on Kafka's `.log` + sparse `.index` files.
  * Rolls over to a fresh segment when `maxSegmentBytes` is exceeded and drops expired
@@ -58,8 +82,7 @@ export class SegmentedCommitLog {
   }
 
   append(key: string | null, payload: string, timestampMs: number, leaderEpoch = 0): LogRecord {
-    const byteSize =
-      Buffer.byteLength(payload, 'utf8') + (key ? Buffer.byteLength(key, 'utf8') : 0) + 32;
+    const byteSize = utf8ByteLength(payload) + (key ? utf8ByteLength(key) : 0) + 32;
     let active = this.segments.at(-1);
 
     if (!active || active.bytes + byteSize > this.maxSegmentBytes) {

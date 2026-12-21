@@ -214,6 +214,39 @@ Test "existing useMemo is kept and its deps are checked against the inferred one
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A shared package ships uncompiled while the application bundle is compiled**
+
+- **Naive assumption / failure mode:** Enabling the React Compiler for the application is expected to stop re-renders from a shared UI library, because the library components are ordinary function components.
+- **Mechanism and observable signal:** Memoisation comes from generated code, not from React itself; a library built without the compiler still creates fresh props and elements on each parent render, so the Profiler shows the vendor subtree rendering on every click even though the app's own components skip.
+- **Production practice and trade-off:** Ship library builds compiled with the plugin and a `target` matching the lowest supported React, while keeping existing manual `memo` in place until tests prove removal safe; the trade-off is a more complex library release matrix for consistent render counts across bundles.
+
+**Case 2: A runtime gating flag splits cohorts into compiled and uncompiled behaviour**
+
+- **Naive assumption / failure mode:** The `gating` option is treated as a harmless A/B switch, so tests and performance dashboards mix both variants interchangeably.
+- **Mechanism and observable signal:** Gating emits both versions behind a runtime flag, so one session can render cached JSX while another recreates it; effect dependency identity and Profiler render counts differ by cohort, and a test that flips the flag can show different timings or effect counts on consecutive runs.
+- **Production practice and trade-off:** Resolve the flag coherently per session, log the variant with telemetry, and test both compiled and uncompiled paths; the trade-off is controlled rollout against extra variant bookkeeping.
+
+**Case 3: Directive drift leaves components silently uncompiled in annotation mode**
+
+- **Naive assumption / failure mode:** After enabling the compiler, every component is assumed to be memoised, including new files added without a `"use memo"` directive in annotation mode or files carrying a forgotten `"use no memo"` opt-out.
+- **Mechanism and observable signal:** In annotation mode only functions marked `"use memo"` produce a cache (`_c(n)`), and `"use no memo"` emits a `CompileSkip` event with no cache; the observable signal is missing `_c(` in generated code and re-renders in the Profiler for those components.
+- **Production practice and trade-off:** Log compiler events in CI, track opt-outs with owners, and start in annotation mode only with a burn-down plan before widening to inference; the trade-off is slower rollout for visibility into every skipped function.
+
+## Expert and Niche Boundary Cases
+
+- **Targeting React 18 swaps the runtime import to `react-compiler-runtime` — Trigger:** compile a component with `{ target: "18" }` for an application still on React 17 or 18. **Observable signal:** the generated code imports from `react-compiler-runtime` instead of `react/compiler-runtime`. **Blast radius:** without that package installed the built bundle fails to resolve its cache hook at runtime, and a mismatch between `target` and the React version mixes runtime entry points. **Decision/containment rule:** install and pin `react-compiler-runtime` when using `target: "18"` or `"17"`, and align the target with the lowest React version the bundle supports. Proof: [`../examples/09-compiler/compiler.test.tsx`](../examples/09-compiler/compiler.test.tsx) › `'target "18" imports the runtime from react-compiler-runtime (for React 17/18 apps)'` — asserts the generated import specifier for target 18.
+- **Manual `useMemo` is preserved and the component still gets a cache — Trigger:** compile a component that uses `useMemo(() => [x], [x])` while inference compiles the component. **Observable signal:** the compiler emits `CompileSuccess` and the generated source still contains a `_c(` cache. **Blast radius:** removing existing manual memo or assuming the compiler replaces it without test coverage can change dependency identity and effect firing; the test proves integration, not that every dependency disagreement is reported. **Decision/containment rule:** leave existing `useMemo`/`useCallback`/`memo` in place until tests prove removal safe, and watch `preserve-manual-memoization` diagnostics when touching dependencies. Proof: [`../examples/09-compiler/compiler.test.tsx`](../examples/09-compiler/compiler.test.tsx) › `"existing useMemo is kept and its deps are checked against the inferred ones"` — asserts the component compiles successfully and still emits the compiler cache.
+- **`exhaustive-deps` remains active alongside compiler-powered lint rules — Trigger:** lint an effect that reads `id` with an empty dependency array under `eslint-plugin-react-hooks` 7 recommended preset. **Observable signal:** the linter reports `react-hooks/exhaustive-deps`. **Blast radius:** teams that assume the compiler or React 19 rules replace dependency linting can merge stale-closure bugs while other rules pass. **Decision/containment rule:** keep `exhaustive-deps` warnings in CI even after enabling the compiler, and fix them with reactive deps or `useEffectEvent` rather than suppression. Proof: [`../examples/09-compiler/compiler.test.tsx`](../examples/09-compiler/compiler.test.tsx) › `"exhaustive-deps still reports missing dependencies"` — asserts the reported rule id for the missing `id` dependency.
+
+## Continuity
+
+- **Previous module:** [Module 08: Actions, Forms & Optimistic UI](08-actions-forms-and-optimistic-ui.md) builds mutation flows whose re-render cost the compiler reduces automatically.
+- **Next module:** [Module 10: Errors & Resilience](10-errors-and-resilience.md) covers what happens when compiled components or their children throw during render and effects.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 09 of 12, after the runtime model and before production resilience and operations.
+- **Cross-track ownership:** [technologies/solidjs · Module 10 §4: React 19 vs Solid 2: the mental models](../../../technologies/solidjs/modules/10-migration-and-react-comparison.md#4-react-19-vs-solid-2-the-mental-models) owns the React-versus-Solid mental-model comparison; this track adds the React Compiler pipeline, generated cache code and lint/adoption deltas.
+
 ## Interview Drill
 
 <details><summary>1. What does the React Compiler actually do?</summary>

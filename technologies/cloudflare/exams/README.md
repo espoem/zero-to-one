@@ -1,6 +1,6 @@
 # Cloudflare Technical Interview & Architecture Assessment
 
-This directory provides the preparation question bank, mock examination, and domain coverage matrix for the **Senior Edge Infrastructure & Distributed Systems Technical Interview Loop** specializing in Cloudflare Workers and edge computing architectures.
+This directory provides the preparation question bank, mock examination, and domain coverage matrix for the **Edge Infrastructure & Distributed Systems Technical Interview Loop** specializing in Cloudflare Workers and edge computing architectures.
 
 ---
 

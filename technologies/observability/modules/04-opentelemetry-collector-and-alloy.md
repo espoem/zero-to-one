@@ -75,31 +75,30 @@ Observability pipelines typically deploy collectors in two complementary topolog
 
 ## Algorithmic Mechanics and CLRS Pseudocode
 
-Below is the formal CLRS-style pseudocode and loop invariant proof for the telemetry processing mechanics covered in this module.
+<!-- algorithm: ADMIT_COLLECTOR_BATCH lib=../examples/ts/lib/observability-model.ts#CollectorPipelineSimulator -->
 
 ```text
-PROCEDURE ProcessTelemetryStream(Stream S, Integer MaxCardinality)
-    Let C be an empty Hash Set
-    Let MetricsBuffer be an empty Queue
-    FOR each telemetry record r IN S DO
-        IF Length(C) >= MaxCardinality AND r.key NOT IN C THEN
-            DISCARD r -- Cardinality limit exceeded
-            CONTINUE
-        END IF
-        INSERT r.key INTO C
-        ENQUEUE(MetricsBuffer, r)
-    END FOR
-    RETURN MetricsBuffer
-END PROCEDURE
+ADMIT_COLLECTOR_BATCH(spans, memoryLimitBytes, currentMemoryBytes)
+ 1  // invariant: the batch is forwarded unchanged only while current heap stays within the configured limit
+ 2  if currentMemoryBytes > memoryLimitBytes then
+ 3      raise MemoryLimiterExceeded -- apply backpressure, force GC, or drop the batch
+ 4  end if
+ 5  return spans
 ```
+
+**Optimizations:** The admission check is $O(1)$ per batch and avoids scanning individual spans before export; placing the limiter first means an over-limit batch is rejected before any processor allocates per-span state, trading early telemetry loss for process survival. A spike headroom below the hard limit reduces oscillation at the boundary.
 
 ### Loop Invariant and Formal Proof
 
-**Initialization**: Prior to the first iteration of the loop, the cardinality set $C$ is empty, and no telemetry records have been processed, satisfying the cardinality bound $0 \le |C| \le \text{MaxCardinality}$.
+**Initialization**: Before any batch is processed the limiter has not admitted a batch over its configured limit, so the bounded-memory admission invariant holds.
 
-**Maintenance**: At the start of each iteration, if an incoming record contains a label key already present in $C$ or if $|C| < \text{MaxCardinality}$, the record is safely buffered and $C$ is updated. If the cardinality threshold is reached and a novel key arrives, the record is dropped, preserving the invariant $|C| \le \text{MaxCardinality}$.
+**Maintenance**: Any batch arriving while `currentMemoryBytes > memoryLimitBytes` raises before forwarding, so no above-limit batch enters downstream processors; batches within the limit pass through unchanged.
 
-**Termination**: When the stream $S$ is fully consumed, the algorithm terminates with all retained metrics strictly bounded within the permitted cardinality ceiling.
+**Termination**: Every admitted batch either raises the limiter error or is returned intact, preserving the configured memory ceiling and batch integrity.
+
+**Complexity:** $O(1)$ time and space for the guard; forwarding costs $O(n)$ references for a batch of $n$ spans.
+
+Canonical runnable implementation: [`examples/ts/lib/observability-model.ts`](../examples/ts/lib/observability-model.ts) (`CollectorPipelineSimulator.process`).
 
 ## Production Configuration and Implementation
 
@@ -155,6 +154,39 @@ For the **OpenTelemetry Certified Associate (OTCA)** exam, candidates must maste
 3. **Load Balancer Sticky Session Failures**: Using standard round-robin load balancing instead of consistent hashing by `trace_id` in front of tail sampling collectors, causing spans of the same trace to land on different collector nodes and be dropped.
 4. **OTTL Syntax Errors on Collector Startup**: Deploying invalid OTTL transformation expressions that fail type checking, causing the collector daemon to crash upon initialization.
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Memory limiter placed after the batch processor cannot shed before buffering**
+
+- **Naive assumption / failure mode:** Adding a `memory_limiter` processor anywhere in the `processors` list is assumed to bound collector memory.
+- **Mechanism and observable signal:** A batch processor ahead of the limiter accumulates spans before the limiter observes heap pressure, so the buffer grows past the limit before rejection begins; the observable signal is collector heap rising through the limit while limiter refusal metrics remain flat until after the spike.
+- **Production practice and trade-off:** Put `memory_limiter` first in every processor pipeline so rejection happens before buffering or enrichment, accepting that some telemetry is dropped at the edge before it can be sampled or redacted.
+
+**Case 2: A gateway outage triggers retry amplification from every agent**
+
+- **Naive assumption / failure mode:** Each agent's exporter is expected to buffer and retry indefinitely without impacting the recovering gateway.
+- **Mechanism and observable signal:** When the gateway is unavailable, every agent retries in parallel and queues grow in memory; when the gateway returns, synchronized retries spike traffic and memory, observable as climbing agent queue depth, exporter retry counters, and gateway saturation after recovery.
+- **Production practice and trade-off:** Bound the sending queue, enable backoff with jitter, and spread gateway endpoints so agents shed or queue within limits, trading dropped or delayed telemetry during an outage for a recovery that does not melt down.
+
+**Case 3: OTTL redaction before tail sampling erases the attribute the policy needs**
+
+- **Naive assumption / failure mode:** Processor order is treated as irrelevant because each processor is assumed to see the same span attributes.
+- **Mechanism and observable signal:** If OTTL drops or renames `status.code` or route attributes before tail sampling evaluates `status.code == ERROR`, the sampling policy no longer recognizes failing traces; the observable signal is the tail-sampling keep ratio falling back to the probabilistic policy while error traces vanish from storage.
+- **Production practice and trade-off:** Order redaction after sampling decisions or preserve the attributes used by sampling policies until the decision completes, accepting that sensitive values remain briefly buffered in collector memory.
+
+## Expert and Niche Boundary Cases
+
+- **Above-limit batches are rejected by the memory guard — Trigger:** a collector batch arrives while current process memory exceeds the configured limit. **Observable signal:** the limiter raises a memory-limiter rejection instead of forwarding the batch, and the collector remains alive to shed subsequent load. **Blast radius:** the rejected batch's spans or metrics are not exported, so a root cause during the memory spike may be missing from storage. **Decision/containment rule:** size the hard and spike limits with batch overhead in mind, monitor limiter refusals, and keep a local agent buffer downstream of the application where possible. Proof: [`../examples/ts/04-opentelemetry-collector-and-alloy.test.ts`](../examples/ts/04-opentelemetry-collector-and-alloy.test.ts) › "04 - Memory limiter backpressure trigger and OOM prevention (Gotcha #5)" — asserts `CollectorPipelineSimulator.process` throws when current memory exceeds the limit.
+- **Trace-ID hashing pins each trace to one tail-sampling collector — Trigger:** a scaled tail-sampling deployment receives spans of one trace through a load-balancing exporter. **Observable signal:** hashing the trace ID against the ring resolves to one of the registered collector instances, so all spans of that trace land on the same node. **Blast radius:** round-robin routing splits spans across collectors, making each collector see a partial trace and drop it. **Decision/containment rule:** route by trace ID with a consistent-hash ring before tail sampling and verify membership in the ring; the bounded TLA-ts ring model additionally checks determinism across repeated lookups. Proof: [`../examples/ts/04-opentelemetry-collector-and-alloy.test.ts`](../examples/ts/04-opentelemetry-collector-and-alloy.test.ts) › "04 - Tail sampling hash routing across collector instances (Gotcha #6)" — asserts a lookup on a two-node ring returns one of the two added collector nodes.
+- **Gateway topology is a shared dependency for every agent — Trigger:** the central gateway cluster becomes unreachable while agents keep receiving application traffic. **Observable signal:** agents accumulate their bounded queues and then drop telemetry, while application requests remain healthy because they write only to the local agent. **Blast radius:** cross-service visibility disappears for every node whose gateway route fails, even though the applications themselves are unaffected. **Decision/containment rule:** run multiple gateway endpoints with failover, size agent queues to the longest tolerable outage, and alert on queue saturation rather than only on gateway health. Proof: non-executable — multi-process gateway failure and failover timing are deployment behaviours outside the hermetic examples.
+
+## Continuity
+
+- **Previous module:** [Module 03: Instrumentation in Practice](03-instrumentation-nodejs-and-python.md) produces the OTLP telemetry that the collector pipelines in this module receive and route.
+- **Next module:** [Module 05: Prometheus 3 Internals](05-prometheus-internals-and-tsdb.md) explains the TSDB head block, WAL, compaction, and native histograms that metric pipelines feed.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at ordered route stop 4 of 13 between instrumentation and the metrics storage engine.
+- **Cross-track ownership:** [dsa · Module 13 §5: Consistent Hashing Algorithms](../../../algorithms/dsa/modules/13-probabilistic-data-structures-and-randomized-algorithms.md#5-consistent-hashing-algorithms) owns consistent-hashing algorithm theory; this track adds collector tail-sampling load-balancing routing and its bounded ring model.
+
 ## Interview Drill
 
 <details><summary><strong>Q1. Explain the role of the Memory Limiter Processor in the OpenTelemetry Collector. What exact actions does it take when memory pressure crosses the configured threshold?</strong></summary>
@@ -198,6 +230,9 @@ The `spanmetrics` connector consumes incoming trace spans as they pass through t
 
 | Claim in Module | Verified in Test File | Test Case Description |
 | --- | --- | --- |
-| Memory limiter threshold and backpressure activation | `../examples/ts/04-opentelemetry-collector-and-alloy.test.ts` | `verifies memory limiter configuration parsing and simulated OOM backpressure triggers` |
-| OTTL transformation rule validation | `../examples/ts/04-opentelemetry-collector-and-alloy.test.ts` | `tests OTTL syntax rules for attribute sanitization and log dropping` |
-| Tail sampling processor and load balancing config | `../examples/ts/04-opentelemetry-collector-and-alloy.test.ts` | `validates tail sampling decision wait window and hash routing configuration` |
+| Collector memory limiter rejects over-limit batches | `../examples/ts/04-opentelemetry-collector-and-alloy.test.ts` | `"04 - Memory limiter backpressure trigger and OOM prevention (Gotcha #5)"` — asserts over-limit memory throws while equal-to-limit passes |
+| Consistent hash routing pins trace IDs | `../examples/ts/04-opentelemetry-collector-and-alloy.test.ts` | `"04 - Tail sampling hash routing across collector instances (Gotcha #6)"` — asserts repeated lookups choose the same node and an empty ring returns null |
+| OTTL-style attribute filtering | `../examples/ts/04-opentelemetry-collector-and-alloy.test.ts` | `"04 - OTTL-style attribute filtering drops configured attributes"` — asserts dropping /healthz spans retains only /payments |
+| Collector pipeline stage ordering | `../examples/ts/04-opentelemetry-collector-and-alloy.test.ts` | `"04 - Collector pipeline ordering validation"` — asserts memory_limiter before processors is valid and after processors is rejected |
+
+Tail-sampling decision windows and production OTTL processor execution are server-side behaviors; the hermetic suite models hash routing, attribute filtering and pipeline ordering.

@@ -165,6 +165,57 @@ When building cloud storage where the storage server itself is untrusted or pote
 
 ---
 
+<!-- algorithm: PBFT_COMMIT_CHECK lib=../examples/lib/13-byzantine-pbft.ts#PbftNode -->
+
+```text
+PBFT_COMMIT_CHECK(node, phase, fromNode, digest, expectedDigest)
+1  // invariant: prepared iff |prepareVotes| >= 2*f and committed iff |commitVotes| >= 2*f + 1 over distinct matching digests
+2  if digest != expectedDigest then return false
+3  if phase = PREPARE
+4      add fromNode to node.prepareVotes
+5      if |node.prepareVotes| >= 2 * node.f then node.prepared <- true
+6      return node.prepared
+7  if phase = COMMIT
+8      add fromNode to node.commitVotes
+9      if |node.commitVotes| >= 2 * node.f + 1 then node.committed <- true
+10     return node.committed
+11 return false
+```
+
+Because `prepareVotes` and `commitVotes` are sets keyed by distinct replica IDs and reject mismatched digests, with $N \ge 3f + 1$ any two quorums of size $2f + 1$ intersect in at least $f + 1$ replicas — guaranteeing at least one honest node in the intersection to prevent equivocating primaries from committing two different digests at the same `(view, seq)`. Per-node check time is $O(1)$ using hash sets; cluster-wide message complexity per round is $O(N^2)$ across all-to-all Prepare and Commit broadcasts, and vote-set space per sequence number is $O(N)$.
+
+**Optimizations:** Replacing all-to-all broadcasts with threshold BLS/aggregate signatures routed through the leader (HotStuff) collapses per-round message complexity from $O(N^2)$ to $O(N)$ at the cost of extra round latency (3-phase pipelining) and cryptographic pairing overhead. Checkpointing and garbage-collecting vote sets every $K$ sequence numbers bounds memory from $O(\text{history} \cdot N)$ to $O(K \cdot N)$.
+
+Runnable TypeScript implementation: [`PbftNode`](../examples/lib/13-byzantine-pbft.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Equivocating Vote Accepted Twice via Unverified Sender Identity**
+
+- **Naive assumption / failure mode:** A BFT prototype counts incoming `Prepare` and `Commit` votes in a plain integer counter instead of deduplicating by authenticated sender ID.
+- **Mechanism and observable signal:** A single malicious replica replays its own `Prepare` message twice (or spoofs another node's ID without MAC/signature checks), crossing the `2f` threshold with only `1` distinct voter and letting an equivocating primary finalize conflicting blocks across peers (`commit_count >= 2f+1` while unique valid signers `< 2f+1`).
+- **Production practice and trade-off:** Authenticate every consensus message with verified asymmetric signatures or MAC vectors and record votes strictly in a per-`(view, seq, digest)` set indexed by unique replica ID; this adds signature verification CPU cost per message while preserving the $3f+1$ intersection proof.
+
+**Case 2: Network Eclipse Isolates Honest Miners Into a Minority Fork**
+
+- **Naive assumption / failure mode:** Engineers assume Nakamoto Proof-of-Work resists attacks as long as honest global hash power exceeds 50%, ignoring peer-discovery topology.
+- **Mechanism and observable signal:** An adversary monopolizes all inbound and outbound TCP connections of a victim node (eclipse attack), feeding it an attacker-mined stale chain while isolating it from the true heaviest-work tip (observable as stale peer head timestamps, low peer ASN diversity, and sudden deep reorgs when the eclipse breaks).
+- **Production practice and trade-off:** Enforce outbound peer bucketing across distinct Autonomous Systems / subnets, anchor persistent trusted peers, and alert on anomalous block-arrival rate drops; this adds small peering configuration overhead while preventing localized split-brain views below 51% global hash power.
+
+## Expert and Niche Boundary Cases
+
+- **2f + 1 cluster fails Byzantine safety while 3f + 1 holds — Trigger:** Deploying $N = 3$ for $f = 1$ (or $N = 5$ for $f = 2$) under mixed crash and Byzantine faults. **Observable signal:** `canTolerateByzantine(3, 1)` and `canTolerateByzantine(5, 2)` both return `false` because honest respondents `N - 2f` fail to strictly exceed `f` traitors. **Blast radius:** A single silent node plus a single equivocating node leaves honest replicas unable to outvote the liar, breaking Agreement or liveness. **Decision/containment rule:** Provision strictly $N \ge 3f + 1$ authenticated voting replicas for BFT, or stay on CFT ($2f + 1$) inside a single trusted administrative boundary. Proof: [`../examples/13-byzantine-pbft-and-bounds.test.ts`](../examples/13-byzantine-pbft-and-bounds.test.ts) › `"Mathematical 3f + 1 bound: 2f + 1 fails, 3f + 1 succeeds for Byzantine tolerance"` — asserts `canTolerateByzantine(3, 1) === false`, `(4, 1) === true`, `(5, 2) === false`, and `(7, 2) === true`.
+- **PBFT requires distinct 2f prepares and 2f + 1 commits — Trigger:** Replica `1` receives 1 matching prepare (`< 2f`), then a 2nd distinct matching prepare (`= 2f`), then 2 commits (`< 2f+1`), then a 3rd distinct commit (`= 2f+1`) in an $N=4, f=1$ cluster. **Observable signal:** `prepared` flips `true` strictly on the 2nd distinct matching prepare and `committed` flips `true` strictly on the 3rd distinct matching commit. **Blast radius:** Weakening either threshold to `f` or `2f` breaks quorum intersection with Byzantine equivocators. **Decision/containment rule:** Keep the exact `2f` Prepare and `2f + 1` Commit thresholds keyed on distinct authenticated replica IDs. Proof: [`../examples/13-byzantine-pbft-and-bounds.test.ts`](../examples/13-byzantine-pbft-and-bounds.test.ts) › `"PBFT reaches Prepared state on 2f prepares and Committed on 2f + 1 commits"` — asserts exact `prepared`/`committed` state transitions at counts 1→2 and 2→3 (companion bounded spec `13-pbft-node.tla.ts` checks all sender/digest combinations, and its negative mutant sets the threshold to `f`).
+- **View-change liveness stall under continuous Byzantine primary slowdown — Trigger:** A malicious primary stays just fast enough to stay below view-change timeouts while censoring specific client transactions or withholding `Pre-Prepare` from a subset of backups. **Observable signal:** Overall block/commit heartbeat continues, yet targeted client requests expire repeatedly without triggering a view change. **Blast radius:** Selective censorship and client-specific starvation with no crash alert. **Decision/containment rule:** Let clients broadcast unfulfilled requests directly to all replicas after timeout so honest backups escalate view changes with escalating timeouts. Proof: non-executable — the local PBFT simulator models single-view `Pre-Prepare`/`Prepare`/`Commit` without view-change timers; see [§3](#3-practical-byzantine-fault-tolerance-pbft).
+
+## Continuity
+
+- **Previous module:** [Module 12: Verification, DST & Fault Injection](12-verification-testing-and-fault-injection.md) covers simulation and formal verification tooling needed to audit adversarial protocols.
+- **Next module:** [Module 14: Real-World Systems, Sharding & Capstone](14-distributed-systems-in-practice-and-capstone.md) brings together replication, consensus, clocks, and sharding in production architectures and the Multi-Raft capstone.
+- **Study path:** Stop 6 of 6 (Verification, BFT & Capstone) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-impossibility-to-global-consensus).
+- **Cross-track ownership:** [security-identity · Module 02 §6: Asymmetric Primitives: Signatures & Key Exchange](../../security-identity/modules/02-crypto-primitives-for-engineers.md#6-asymmetric-primitives-signatures--key-exchange) owns digital signature and hashing primitives; this track owns the $3f+1$ bound, PBFT, Sybil defense, and Nakamoto consensus theory.
+- **Cross-track ownership:** [security-identity · Module 01 §2: Trust Boundaries & Data Flow Diagrams (DFDs)](../../security-identity/modules/01-threat-modeling-and-security-principles.md#2-trust-boundaries--data-flow-diagrams-dfds) owns threat-modeling boundary analysis; this track maps single-vs-multi-trust-boundary choices to CFT vs BFT.
+
 ## Interview Drill
 
 <details><summary>1. Why can a Crash-Fault-Tolerant system survive with 2f + 1 nodes, while a Byzantine system strictly requires 3f + 1 nodes?</summary>

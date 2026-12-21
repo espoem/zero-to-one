@@ -9,4 +9,7 @@ test('03-applications-and-manifest-sources: Multi-Source Values Resolution', () 
   const template = 'replicaCount: 3\nconfigFrom: $vals/values.yaml';
   const resolved = resolveMultiSourceValues(sources, template);
   assert.ok(resolved.includes('resolved-from-envs/prod/values.yaml'));
+
+  const missingRef = resolveMultiSourceValues(sources, 'configFrom: $missing/values.yaml');
+  assert.ok(missingRef.includes('missing-ref'));
 });

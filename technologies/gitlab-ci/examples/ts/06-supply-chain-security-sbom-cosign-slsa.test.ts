@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
+import { actionRefPolicy, privilegedTriggerPolicy } from './lib/github-actions-policy.ts';
 import {
   verifyCycloneDXSBOM,
   signAndGenerateSigstoreBundle,
@@ -118,7 +119,7 @@ test('Sigstore Cosign v3 keyless signing with GitLab OIDC id_tokens and Rekor tr
   assert.equal(verification.error, undefined);
 });
 
-test('negative test: Cosign bundle verification fails on audience or issuer mismatch', () => {
+test('negative test: Cosign bundle verification fails on issuer mismatch', () => {
   const artifactDigest = 'sha256:valid-digest-123456';
   const oidcClaims = {
     iss: 'https://untrusted-gitlab.attacker.io', // Untrusted issuer!
@@ -256,25 +257,6 @@ test('property test: valid matching hashes across all components always verify C
     { numRuns: 20 },
   );
 });
-
-function actionRefPolicy(uses: string, trustedOwner: string): { allowed: boolean; reason: string } {
-  const match = /^([^/@]+)\/([^/@]+)(?:\/[^@]+)?@(.+)$/.exec(uses);
-  if (!match) return { allowed: false, reason: 'malformed action reference' };
-  const owner = match[1]!;
-  const ref = match[3]!;
-  if (owner === trustedOwner) return { allowed: true, reason: 'trusted owner' };
-  if (/^[0-9a-f]{40}$/.test(ref)) return { allowed: true, reason: 'full commit SHA' };
-  return { allowed: false, reason: 'mutable tag on third-party action' };
-}
-
-function privilegedTriggerPolicy(
-  trigger: string,
-  checksOutUntrusted: boolean,
-  executesCode: boolean,
-): boolean {
-  const privileged = trigger === 'pull_request_target' || trigger === 'workflow_run';
-  return !(privileged && checksOutUntrusted && executesCode);
-}
 
 test('GitHub Actions policy: third-party actions require full-SHA pins unless owner trusted', () => {
   const sha = '0123456789abcdef0123456789abcdef01234567';

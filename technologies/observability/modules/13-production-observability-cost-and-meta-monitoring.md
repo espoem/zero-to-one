@@ -57,6 +57,21 @@ Comprehensive production observability requires deep integration with Kubernetes
 
 ## 5. CLRS-Style Pseudocode: Cardinality Limiter & Cardinality Auditor
 
+<!-- algorithm: CHECK_SERIES_LIMIT lib=../examples/ts/lib/observability-model.ts#CardinalityGovernanceEngine -->
+
+```text
+CHECK_SERIES_LIMIT(seriesCount, limit)
+ 1  // invariant: admission succeeds only while seriesCount stays at or below the configured limit
+ 2  if seriesCount > limit then
+ 3      raise SeriesLimitExceeded(seriesCount, limit)
+ 4  end if
+ 5  return true
+```
+
+**Optimizations:** The admission guard is $O(1)$ in time and space and runs at the ingestion boundary before series allocation; tracking per-metric counters avoids letting one noisy metric consume a global budget, at the cost of maintaining counters and configuration per metric.
+
+Canonical runnable implementation: [`examples/ts/lib/observability-model.ts`](../examples/ts/lib/observability-model.ts) (`CardinalityGovernanceEngine.checkSeriesLimit`). The TypeScript sketch below shows a per-metric series guard for exposition.
+
 Below is a deterministic TypeScript implementation simulating a production cardinality governance filter that drops metric series exceeding label value cardinality thresholds.
 
 ```typescript
@@ -114,6 +129,39 @@ export class CardinalityGovernanceEngine {
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Meta-monitoring shares the failure domain of the stack it observes**
+
+- **Naive assumption / failure mode:** A separate lightweight Prometheus instance deployed inside the same cluster and relying on the same alert delivery path is assumed to report on the primary stack during an outage.
+- **Mechanism and observable signal:** A cluster-wide control-plane or networking failure removes primary and meta-monitoring reachability and notification delivery together, so no alert arrives; the observable signal is silence rather than a page, detectable only by an external heartbeat that stops receiving Watchdog-style messages.
+- **Production practice and trade-off:** Host meta-monitoring and a dead-man heartbeat outside the primary failure domain and alert on missing heartbeats, accepting an extra cluster or external service in exchange for visibility during total outages.
+
+**Case 2: eBPF auto-instrumentation and an SDK emit duplicate spans for the same request**
+
+- **Naive assumption / failure mode:** Adding eBPF kernel probes alongside an already instrumented SDK is assumed to add coverage without changing existing traces.
+- **Mechanism and observable signal:** Both instrumentation paths observe the same socket or HTTP/gRPC boundary and each emits a server or client span, so traces contain duplicate spans for one request; the observable signal is doubled span counts per trace and span-metrics series that overcount request rate, while business attributes still appear only on SDK spans.
+- **Production practice and trade-off:** Choose one instrumentation path per process or signal and tag spans with their source if both are temporarily required, accepting either reduced business context from eBPF alone or host coverage gaps outside SDK-instrumented services.
+
+**Case 3: Always-on high-frequency continuous profiling adds production overhead and storage cost**
+
+- **Naive assumption / failure mode:** Continuous profiling at a high sampling rate across every process is assumed to be free because profiles are small relative to logs and traces.
+- **Mechanism and observable signal:** Periodic instruction-pointer and allocation sampling has CPU, symbolization, and serialization cost that scales with sampling frequency and process count; the observable signal is measurable CPU and memory overhead on busy services and a profile store growing with every process, while most profiles show no actionable bottleneck.
+- **Production practice and trade-off:** Sample a subset of replicas or lower the profiling rate for steady-state operations and raise it during incident investigations, trading complete coverage for bounded cost.
+
+## Expert and Niche Boundary Cases
+
+- **Series above the limit are rejected — Trigger:** a metric pipeline attempts to admit 150,000 active series against a 100,000-series ceiling. **Observable signal:** the governance guard raises a series-limit error instead of admitting the over-budget series. **Blast radius:** if rejection is unhandled at ingest, telemetry from the offending pipeline is lost while the rest of the stack continues. **Decision/containment rule:** enforce the limit at the collection edge with explicit drop and alerting so rejection is visible before it affects an SLO dashboard. Proof: [`../examples/ts/13-production-observability-cost-and-meta-monitoring.test.ts`](../examples/ts/13-production-observability-cost-and-meta-monitoring.test.ts) › "13 - Series limit rejection violation" — asserts `checkSeriesLimit` throws for 150,000 series against a 100,000 limit.
+- **Series below the limit are admitted — Trigger:** a pipeline presents 50,000 active series against the same 100,000-series ceiling. **Observable signal:** the guard returns `true`, allowing ingestion to proceed normally. **Blast radius:** if the guard rejected valid under-limit traffic, healthy services would lose metrics despite being inside budget. **Decision/containment rule:** verify both sides of the admission boundary and keep a safety margin so normal growth does not cross the limit between checks. Proof: [`../examples/ts/13-production-observability-cost-and-meta-monitoring.test.ts`](../examples/ts/13-production-observability-cost-and-meta-monitoring.test.ts) › "13 - Telemetry cost governance and series limit enforcement" — asserts `checkSeriesLimit(50000, 100000)` returns `true`.
+- **A global series limit hides which metric caused the breach — Trigger:** one debug metric with an unbounded label consumes most of the global series budget while critical services grow their series alongside it. **Observable signal:** the guard throws only on the aggregate count when the limit is crossed, naming neither the offending metric nor the noisy label, so unrelated pipelines sharing the limit fail too. **Blast radius:** a noisy non-critical metric can crowd out admission or trigger failures for payment-critical series. **Decision/containment rule:** apply per-metric and per-tenant limits alongside the global guard and alert on top series growth before the ceiling is reached. Proof: non-executable — the guard takes only an aggregate series count and does not track per-metric attribution; no active example covers distributional fairness.
+
+## Continuity
+
+- **Previous module:** [Module 12: Elastic Observability and Kibana 9.5](12-elastic-observability-kibana-and-edot.md) finishes the platform comparison; this module closes the track with production governance, meta-monitoring, and cost control across both stacks.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at ordered route stop 13 of 13, the final operations shelf and route endpoint.
+- **Cross-track ownership:** [kubernetes · Module 13 §3: The Metrics API and Pressure Stall Information (PSI)](../../kubernetes/modules/13-observability-and-troubleshooting.md#3-the-metrics-api-and-pressure-stall-information-psi) owns Kubernetes metrics and pressure-stall primitives; this track adds telemetry cost governance, meta-monitoring, and eBPF/Pyroscope operations on top of them.
+- **Cross-track ownership:** [containers · Module 03 §3: Pressure Stall Information (PSI)](../../containers/modules/03-cgroups-v2.md#3-pressure-stall-information-psi) owns cgroups v2 resource controllers and PSI mechanics; this track adds the Kubernetes-level observability integration and cost controls that consume them.
+
 ## Interview Drill
 
 <details><summary>1. What is cardinality explosion, and how do you detect and remediate it in Prometheus and Loki?</summary>
@@ -150,7 +198,11 @@ Prometheus 3 introduces native UTF-8 metric and label names, native OpenTelemetr
 
 ## 9. Proof Map
 
-| Claim in Module | Verification Test in `examples/ts/` |
-| :-- | :-- |
-| Cardinality governance engine and threshold dropping | `../examples/ts/13-production-observability-cost-and-meta-monitoring.test.ts` (`it("drops metric samples exceeding cardinality limits")`) |
-| Version history and feature matrix validation | `../examples/ts/13-production-observability-cost-and-meta-monitoring.test.ts` (`it("validates version matrix compliance")`) |
+| Claim in Module | Verified in Test File | Test Case Description |
+| --- | --- | --- |
+| Series limit admission | `../examples/ts/13-production-observability-cost-and-meta-monitoring.test.ts` | `"13 - Telemetry cost governance and series limit enforcement"` — asserts 50,000 series under a 100,000 limit is allowed |
+| Series limit rejection | `../examples/ts/13-production-observability-cost-and-meta-monitoring.test.ts` | `"13 - Series limit rejection violation"` — asserts 150,000 series throws against a 100,000 limit |
+| Head vs tail sampling retention model | `../examples/ts/13-production-observability-cost-and-meta-monitoring.test.ts` | `"13 - Sampling head vs tail cost reduction analysis"` — asserts zero-percent head sampling retains none while tail sampling retains all error traces |
+| Meta-monitoring target health | `../examples/ts/13-production-observability-cost-and-meta-monitoring.test.ts` | `"13 - Meta-monitoring Prometheus target health check"` — asserts healthy and degraded target sets report up/down counts |
+
+Version-matrix compliance and production metric dropping are operational guidance; the hermetic suite models series limits, sampling retention math and target-health aggregation.

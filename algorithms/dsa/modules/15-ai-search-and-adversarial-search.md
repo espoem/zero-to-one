@@ -30,22 +30,31 @@ An **agent** is the entity that perceives the current state and chooses actions 
 
 Search maintains a **frontier** of candidate **nodes**. A node is not a state: it records the state, the parent node, the action taken from the parent, and the path cost $g$ from $s_0$ (`node.parent` chains reconstruct the solution by backtracking). The generic loop pops one node from the frontier by a discipline-specific rule, goal-tests it, marks it **explored**, and adds its children. Loop invariant: the frontier holds exactly the generated-but-unexpanded nodes, `explored` holds exactly the expanded states, and every frontier node's parent chain is a valid path from $s_0$ whose accumulated cost is its $g$. States are identified in the frontier and explored set by a canonical encoding (`key()` in the test file), which must be injective over states: a coarse key silently merges distinct states and can prune the only solution:
 
+<!-- algorithm: GRAPH_SEARCH lib=../examples/lib/15-ai-search-and-adversarial-search.ts#search -->
+
 ```text
-frontier ← { node(s0) };  explored ← ∅
-repeat:
-  if frontier is empty: return "no solution"
-  node ← remove(frontier)                    // discipline decides which node
-  if GoalTest(node.state): return the parent-chain actions of node
-  explored ← explored ∪ { node.state }
-  for each action a in Actions(node.state):
-    child ← node(state = Result(node.state, a), parent = node, action = a, g = node.g + step(a))
-    if child.state in explored: skip
-    else if child.state in frontier:
-      stack/queue disciplines: skip (first discovery wins)
-      priority disciplines: keep the cheaper g (replace the queued node,
-        or push a duplicate and skip the stale entry when popped)
-    else: add child to frontier
+GRAPH_SEARCH(problem, discipline)
+1  frontier = { node(state = problem.initial, parent = NIL, action = NIL, g = 0) }
+2  explored = empty set
+3  repeat
+4      // invariant: frontier holds generated-but-unexpanded nodes; explored holds expanded states; every parent chain is valid with cost g
+5      if frontier is empty  return NIL
+6      node = REMOVE(frontier, discipline)
+7      if problem.isGoal(node.state)  return RECONSTRUCT_ACTIONS(node)
+8      ADD(explored, key(node.state))
+9      for each (action, nextState, cost) in problem.actions(node.state)
+10         if key(nextState) in explored  continue
+11         child = node(nextState, node, action, node.g + cost)
+12         if key(nextState) in frontier
+13             if discipline is priority and child.g < existing.g  REPLACE(frontier, child)
+14         else  INSERT(frontier, child)
 ```
+
+**Complexity:** $O(V + E)$ for stack/queue disciplines over the explored implicit graph; $O((V + E) \log V)$ for priority queues (with frontier memory $O(b^{d+1})$ for BFS, $O(bm)$ for tree DFS, and $O(V)$ explored states for graph search).
+
+**Optimizations:** Goal-testing on removal (never generation) preserves optimality contracts for A* and uniform-cost BFS; using a ring buffer or head-index queue prevents `Array.prototype.shift()` from turning BFS into $O(V^2)$, and pushing lazy duplicates to a binary heap avoids $O(n)$ priority-queue membership scans.
+
+**Implementation:** [`15-ai-search-and-adversarial-search.ts`](../examples/lib/15-ai-search-and-adversarial-search.ts) (`search`).
 
 Two facts in this loop carry the whole lecture. First, **the goal test runs on removal, not on generation**, because the discipline's ordering guarantee (depth, depth-first order, $f = g + h$) only speaks about popped nodes. Second, the **explored set is what separates graph search from tree search**: without it, a reversible action (slide right, then left) can regenerate ancestors indefinitely. On the test suite's two-cycle fixture DFS never reaches the goal (the cap at 50 expansions in the test is what stops the reproduction), and the same trap exists in mazes, whose moves are reversible: a regenerated parent sitting on top of the stack can bury an earlier-generated goal branch indefinitely. Modules 07–08 implicitly assume graph search (a visited array over explicit vertices); §3 makes the tree-search variants and their failure modes explicit.
 
@@ -90,6 +99,36 @@ The numbers explain why the lecture immediately optimises this. Tic-tac-toe has 
 
 **Alpha-beta pruning** computes the identical minimax value while skipping subtrees that cannot influence the choice. The search carries $\alpha$, the best value the maximiser can already guarantee along the current path, and $\beta$, the best the minimiser can already guarantee; once $\alpha \ge \beta$ at any node, the remaining siblings are irrelevant — the opponent at the next level already has a reply at least as good for them as anything this subtree can offer (CS50's example: a maximiser holding a $4$ need not finish evaluating a branch already containing a $3$ for the minimiser, since the minimiser takes the minimum regardless of the unexplored siblings). With perfect move ordering the node count drops from $O(b^d)$ to $O(b^{d/2})$; with poor ordering it degrades back toward plain minimax, so production engines order moves by captures and heuristics first.
 
+<!-- algorithm: ALPHA_BETA lib=../examples/lib/15-ai-search-and-adversarial-search.ts#alphaBeta -->
+
+```text
+ALPHA_BETA(s, alpha, beta)
+1  if TERMINAL(s)  return (UTILITY(s), NIL)
+2  if PLAYER(s) == MAX
+3      best = -INF; bestAct = NIL
+4      for each a in ACTIONS(s)
+5          // invariant: alpha is the best value MAX can guarantee along the path so far
+6          val = ALPHA_BETA(RESULT(s, a), alpha, beta).value
+7          if val > best  best = val; bestAct = a
+8          alpha = max(alpha, best)
+9          if alpha >= beta  break
+10     return (best, bestAct)
+11 best = +INF; bestAct = NIL
+12 for each a in ACTIONS(s)
+13     // invariant: beta is the best value MIN can guarantee along the path so far
+14     val = ALPHA_BETA(RESULT(s, a), alpha, beta).value
+15     if val < best  best = val; bestAct = a
+16     beta = min(beta, best)
+17     if alpha >= beta  break
+18 return (best, bestAct)
+```
+
+**Complexity:** $O(b^d)$ worst-case time, $O(b^{d/2})$ with optimal move ordering, and $O(d)$ recursion stack space.
+
+**Optimizations:** Pruning on `alpha >= beta` eliminates provably irrelevant sibling subtrees without altering the root value for a full window `(-INF, +INF)`; ordering candidate moves by captures or killer heuristics maximizes early cutoffs, while fail-soft return bounds inside transposition tables must carry exact/lower/upper flags so pruned bounds are never reused as exact values.
+
+**Implementation:** [`15-ai-search-and-adversarial-search.ts`](../examples/lib/15-ai-search-and-adversarial-search.ts) (`alphaBeta`).
+
 The invariant needs its scope stated: a **root call with a full window** $(-\infty, +\infty)$ returns exactly the minimax value, while internal pruned calls may return fail-soft bounds (a lower or upper bound on the substate value) rather than the exact value — safe only because ancestors compare returns against their own window. The test suite asserts the root-call equivalence exhaustively over all $5{,}000+$ reachable tic-tac-toe states (memoised minimax as ground truth) and strictly fewer node visits on a branching midgame board. The bugs that actually break the root value are unsound ones: tightening a bound from a returned value that was only a bound, or treating a pruned return as exact. Lesser slips — testing the cutoff before updating $\alpha/\beta$, pruning on `>` instead of `>=`, carrying bounds across sibling subtrees — normally preserve the root value and merely lose pruning (equal values may then resolve to a different tie-broken action, which is why tie-breaking is specified separately). Note the scope boundary: like tree-search A*, alpha-beta over a _game tree_ revisits transposed positions reached by different move orders; engines memoise them in a transposition table, which is graph search (§2) applied to §5's tree — but table entries store window- and depth-dependent exact/lower/upper bounds, not bare state values, and reusing a pruned return as an exact value breaks the invariant above.
 
 ---
@@ -109,6 +148,33 @@ The cost of the horizon is that **optimality is surrendered**: depth-limited min
 This module is an original adaptation of CS50's Introduction to Artificial Intelligence with Python, Lecture 0 (Search): [lecture notes](https://cs50.harvard.edu/ai/notes/0/), [lecture slides (PDF)](https://cdn.cs50.net/ai/2020/spring/lectures/0/lecture0.pdf) and [demonstration source](https://cdn.cs50.net/ai/2020/spring/lectures/0/src0/). Lecture text, examples and the maze fixture layout were re-derived independently; the maze fixture's 11-expansion DFS count was verified against the reference demonstration before being asserted as a regression test. Completeness/optimality conditions follow the standard treatment (Russell & Norvig, _Artificial Intelligence: A Modern Approach_) as specialised to this track's Modules 07–09.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Transposition-table cache poisoning from storing pruned alpha-beta return values as exact**
+
+- **Naive assumption / failure mode:** Memoizing `alphaBeta(state, alpha, beta)` returns in a plain `Map<stateKey, value>` identical to plain minimax memoization.
+- **Mechanism and observable signal:** An internal call that hit a beta or alpha cutoff returns only a lower or upper bound on the true minimax value; reusing that bound under a wider or shifted window corrupts ancestor cutoffs and can flip the chosen root move silently.
+- **Production practice and trade-off:** Store `{ value, depth, flag: 'exact' | 'lower' | 'upper' }` in every transposition-table entry (and compare against the current `[alpha, beta]` window before returning), trading extra entry metadata and branch logic for safe graph-search reuse of game states.
+
+**Case 2: Horizon-effect blunders when heuristic evaluations outscale forced terminal scores**
+
+- **Naive assumption / failure mode:** Scoring terminal wins at `+1000` while letting an additive evaluation function reach `+1200` on a flashy non-terminal board position inside depth-limited minimax.
+- **Mechanism and observable signal:** At depth `d >= 1`, the engine prefers a mirage non-terminal branch over an immediate forced win (or pushes a forced loss one ply past the horizon via pointless delaying moves), losing games that full 1-ply lookahead would win immediately.
+- **Production practice and trade-off:** Keep terminal win/loss utilities lexicographically dominant over every heuristic score (e.g., strictly above max possible `eval`), and add quiescence search on volatile tactical leaves, trading extra selective leaf expansion for reliable mate and blunder detection.
+
+## Expert and Niche Boundary Cases
+
+- **BFS suboptimality on non-uniform edge costs — Trigger:** Using FIFO BFS to find minimum-cost paths when edges carry unequal weights (`S -> G` costs `5`, while `S -> A -> G` costs `1 + 1 = 2`). **Observable signal:** BFS pops the depth-1 goal `S -> G` before depth-2 `S -> A -> G` and returns cost `5`, whereas A* with `h = 0` (Dijkstra) returns `2`. **Blast radius:** Silently inflated route, latency, or billing path costs whenever step costs stop being uniform. **Decision/containment rule:** Restrict BFS optimality claims strictly to uniform positive step costs; use Dijkstra or A* with a consistent heuristic once edge weights diverge. Proof: [`../examples/15-ai-search-and-adversarial-search.test.ts`](../examples/15-ai-search-and-adversarial-search.test.ts) › `"BFS returns a suboptimal path when edge costs are not uniform (counterexample)"` — asserts BFS returns `['S>G']` with cost `5` while A* (`h = 0`) returns `['S>A', 'A>G']` with cost `2`.
+- **Admissible-but-inconsistent heuristic breaking closed-set graph A-star — Trigger:** Running closed-set graph A* (no node reopening) with a heuristic satisfying `h(n) <= h*(n)` everywhere yet violating `h(A) <= c(A, B) + h(B)` on edge `A -> B`. **Observable signal:** Graph A* pops and closes `B` at `f = g = 2` before expanding `A` (`f = 2.5`), discarding the cheaper `S -> A -> B` path (`g = 1.5`) and returning cost `3` instead of optimum `2.5`; tree search still returns `2.5`. **Blast radius:** Suboptimal shortest-path results even when the heuristic passes unit checks for admissibility. **Decision/containment rule:** Prove consistency (`triangle inequality`) for closed-set graph A*, or reopen explored nodes whenever rediscovered with a strictly smaller `g`. Proof: [`../examples/15-ai-search-and-adversarial-search.test.ts`](../examples/15-ai-search-and-adversarial-search.test.ts) › `"admissible but inconsistent heuristic: closed-set graph A* is suboptimal, tree search is not"` — asserts graph A* returns cost `3` while tree A* (`useExplored: false`) recovers optimum `2.5`.
+- **DFS non-termination on reversible cyclic state spaces without `explored` — Trigger:** Running tree-search DFS (`useExplored: false`) on a state space with reversible actions (`A -> B` and `B -> A` pushed onto the stack after `B -> G`). **Observable signal:** Search exhausts its expansion cap (`maxExpansions: 50`) returning `null` while bouncing forever between `A` and `B`, whereas enabling `explored` returns `['A>B', 'B>G']`. **Blast radius:** Infinite loops and CPU starvation on mazes, puzzles, or planning domains with reversible moves. **Decision/containment rule:** Always track an injective canonical state key in `explored` for graph search, or use iterative deepening / cycle-path checking on infinite spaces. Proof: [`../examples/15-ai-search-and-adversarial-search.test.ts`](../examples/15-ai-search-and-adversarial-search.test.ts) › `"DFS without an explored set cycles on a cyclic state space (capped proof)"` — asserts `useExplored: false` hits the `50`-expansion cap and returns `null`, whereas graph DFS returns `['A>B', 'B>G']`.
+- **Exhaustive Manhattan-distance optimality across all 4×4 walled grids — Trigger:** Moving orthogonally on unit-cost 4-neighbor grids with arbitrary wall configurations across all `2^14` masks (3,828 solvable). **Observable signal:** Any wall only lengthens optimal cost and each cardinal step changes Manhattan distance by at most `1`, so A* must agree identically with BFS on cost and reachability and every step must replay legally. **Blast radius:** Diagonal-move addition (`cost = 1` per diagonal) immediately invalidates admissibility and consistency, causing overestimates and suboptimal routes. **Decision/containment rule:** Use Manhattan only for 4-neighbor unit moves (switch to Chebyshev for 8-neighbor unit moves or Octile for `1/sqrt(2)` diagonals). Proof: [`../examples/15-ai-search-and-adversarial-search.test.ts`](../examples/15-ai-search-and-adversarial-search.test.ts) › `"exhaustive sweep: A* with Manhattan heuristic matches BFS optimum on every 4x4 maze"` — checks all `2^14` 4×4 wall masks, asserting exact cost parity with BFS, wall-free cells, and unit Manhattan steps on every path.
+
+## Continuity
+
+- **Previous module:** [Module 14: Parallel Algorithms, Concurrency Foundations, and Interview Execution](14-parallel-algorithms-concurrency-and-interview-execution.md) covers parallel Work-Span bounds, concurrency primitives, and live interview execution.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places Module 15 at stop 15 of the ordered curriculum route (implicit AI search, informed heuristics, and adversarial search).
+- **Cross-track ownership:** [ml-foundations · Module 04 §3: Generative Adversarial Networks (GAN)](../../../algorithms/ml-foundations/modules/04-transformers-autoencoders-gans-diffusion-gnn.md#3-generative-adversarial-networks-gan) treats continuous GAN minimax (a distinct concept sharing only saddle notation); [ai-engineering · Module 04 §1: Harness Engineering & Loop Engineering](../../../architecture/ai-engineering/modules/04-agent-harness-and-orchestration-engineering.md#1-harness-engineering--loop-engineering) treats modern LLM agents (distinct from classical search agents). This module owns the formal search-problem tuple, A* optimality counterexamples, and game-tree minimax/alpha-beta.
 
 ## Interview Drill
 

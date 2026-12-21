@@ -230,6 +230,29 @@ The table must be **bounded** (otherwise memory grows with the number of request
 | Table plus per-client **watermark**: drop entries $\le \text{ack}$ and reject any $s \le \text{watermark}$ as stale | until acked | Correct. Table holds only the in-flight window |
 | One outstanding request per client, keep only `(lastSeq, lastResult)` (Raft thesis §6.3) | one entry per client | Correct, but needs session expiry |
 
+<!-- algorithm: AT_MOST_ONCE_WATERMARK lib=../examples/lib/02b-rpc-sessions-swim.ts#CounterServer -->
+
+```text
+AT_MOST_ONCE_WATERMARK(req, done, watermark)
+1  // invariant: (req.client, s) is in done iff watermark[req.client] < s and (req.client, s) executed
+2  if (req.client, req.seq) in done
+3      return (req.seq, done[(req.client, req.seq)])
+4  if req.seq <= watermark[req.client]
+5      return (req.seq, STALE)
+6  result <- EXECUTE_ONCE(req)
+7  done[(req.client, req.seq)] <- result
+8  for s <- watermark[req.client] + 1 to req.ack
+9      delete done[(req.client, s)]
+10 watermark[req.client] <- max(watermark[req.client], req.ack)
+11 return (req.seq, result)
+```
+
+Every incoming request falls into one of three disjoint branches: replay from `done` (executed and not yet GC'd), reject as `STALE` (at or below the monotonic watermark, hence already executed and acknowledged), or execute exactly once (strictly above `watermark`, immediately inserted into `done`). Deleting entries with $s \le \text{ack}$ only after checking the watermark guarantees a delayed duplicate arriving post-GC hits the `STALE` branch instead of re-executing. Lookup and insertion run in $O(1)$ amortized time; GC runs in $O(\Delta \text{ack})$ amortized $O(1)$ per executed request, and memory stays bounded at $O(C \cdot W)$ for $C$ clients and in-flight window $W$.
+
+**Optimizations:** Constraining each client to a single outstanding request collapses the per-client map to a single `(lastSeq, lastResult)` tuple ($O(C)$ space total), trading off request pipelining concurrency. Batching GC on a periodic sweep cuts write overhead on the hot path at the cost of temporarily holding acknowledged responses.
+
+Runnable TypeScript implementation: [`CounterServer`](../examples/lib/02b-rpc-sessions-swim.ts).
+
 ```typescript
 handle(r: Req): Reply {
   const cached = this.done.get(`${r.client}:${r.seq}`);
@@ -323,12 +346,28 @@ Weak completeness can be boosted to strong by gossiping suspicions, so W ≅ S a
 
 ### Implementing ◇P under partial synchrony
 
+<!-- algorithm: HEARTBEAT_DETECTOR lib=../examples/lib/02b-rpc-sessions-swim.ts#heartbeatRun -->
+
 ```text
-HEARTBEAT-DETECTOR(q monitors p):         // sender: every π ticks, send "alive" to q
-  Δ_q <- initial timeout
-  on tick: if now - last_arrival(p) > Δ_q then suspect(p)
-  on heartbeat from p: if p ∈ suspected then unsuspect(p); Δ_q <- Δ_q + increment
+HEARTBEAT_DETECTOR(arrivals, period, initialTimeout, increment, gst, horizon)
+1  timeout <- initialTimeout; lastArrival <- 0; suspected <- false
+2  for now <- 1 to horizon
+3      // invariant: after GST, whenever a false suspicion resolves, timeout strictly increases by increment toward period + delta
+4      while next arrival <= now
+5          lastArrival <- pop(arrivals)
+6          if suspected
+7              suspected <- false
+8              timeout <- timeout + increment
+9      nowSuspect <- (now - lastArrival) > timeout
+10     suspected <- nowSuspect
+11 return (suspected, timeout)
 ```
+
+After GST, inter-arrival gaps are bounded by $\pi + \delta$; every spurious timeout raises `timeout` by a positive constant `increment`, so after at most $\lceil(\pi + \delta - \Delta_0)/\text{increment}\rceil$ false alarms `timeout` exceeds the post-GST upper bound and false suspicions cease forever (eventual strong accuracy). Conversely, once a node crashes, `now - lastArrival` grows without bound and permanently exceeds any finite `timeout` (strong completeness). Time complexity is $O(H + A)$ across horizon ticks $H$ and arrivals $A$; space complexity is $O(1)$ beyond the arrival stream.
+
+**Optimizations:** Tracking an exponentially weighted moving mean and variance (as in $\Phi$-Accrual) adapts `timeout` smoothly without waiting for false suspicions to trigger step increases, trading off sensitivity to sudden bimodal GC pauses (which inflate variance and slow real-crash detection).
+
+Runnable TypeScript implementation: [`heartbeatRun`](../examples/lib/02b-rpc-sessions-swim.ts).
 
 **Eventual strong accuracy.** After GST, delays are at most $\delta$, so consecutive arrivals are at most $\pi + \delta$ ticks apart. Every false suspicion raises $\Delta_q$ by a fixed increment; after finitely many suspicions $\Delta_q \ge \pi + \delta$ and no further false suspicion occurs. **Strong completeness.** A crashed process stops sending, so $\text{now} - \text{last-arrival}$ grows without bound and eventually exceeds any finite $\Delta_q$, permanently.
 
@@ -393,6 +432,34 @@ Design rules that follow:
 | DDIA 2e ch. 9, "Fault Detection", "Timeouts and Unbounded Delays", "Synchronous Versus Asynchronous Networks" | Choosing timeouts; bounded delay networks | §9-10 |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Health Check Passes While Payload Traffic Fails**
+
+- **Naive assumption / failure mode:** A load balancer relies on `GET /healthz` returning `200 OK` from memory to conclude an upstream RPC worker is healthy for live customer requests.
+- **Mechanism and observable signal:** A saturated thread pool, full TLS accept queue, or hung disk device blocks real write RPCs while `/healthz` stays sub-millisecond; monitoring reports 100% healthy nodes (`O_detector = healthy`) alongside rising client-side p99 timeouts and HTTP 504 spikes (`O_app = failed`), defining a gray failure.
+- **Production practice and trade-off:** Combine synthetic end-to-end canaries with proxy-side client error-rate outlier detection to drain degraded nodes without falsely promoting them as dead; this catches silent blackholes quickly while accepting minor probe overhead and careful tuning to avoid draining all pods during a shared downstream outage.
+
+**Case 2: Naive Idempotency GC Re-Executes Delayed Duplicates**
+
+- **Naive assumption / failure mode:** To cap memory, an RPC server deletes `(clientId, seqNum)` from its dedupe table as soon as a client sends `ack >= seqNum`, treating any unknown key as a fresh operation.
+- **Mechanism and observable signal:** A switch buffers a duplicate of `(c, 5)` past the client's retry and subsequent `(c, 6, ack=5)`; when the delayed copy finally arrives, lookup misses and the handler executes a second time, silently incrementing counters or charging balances (`executions > completed_ops`).
+- **Production practice and trade-off:** Retain a single monotonic per-client watermark integer alongside the in-flight map and reject any `seqNum <= watermark` as `STALE`; memory stays $O(1)$ per idle client while sacrificing the ability to replay exact historical responses once acknowledged.
+
+## Expert and Niche Boundary Cases
+
+- **Unbounded retry fan-out multiplies linearly across service depth — Trigger:** $L$ chained RPC layers each allow $a$ attempts per call against a failing leaf dependency without a shared retry budget or deadline. **Observable signal:** Leaf request volume spikes by $a^L$ (e.g., 27× for $L=3, a=3$) and remains pinned even after the triggering fault clears. **Blast radius:** Exhausts leaf connection pools and pushes downstream storage into a self-sustaining metastable collapse. **Decision/containment rule:** Cap outbound retries per hop with a ratio budget (e.g., 10%) and propagate absolute caller deadlines so retries stop once the caller times out. Proof: [`../examples/02b-rpc-sessions-detectors-and-swim.test.ts`](../examples/02b-rpc-sessions-detectors-and-swim.test.ts) › `"3 layers x 3 attempts turn 1 request into 27 leaf calls"` — asserts `leafCalls(3, 1, 3, null) === 27` and `leafCalls(3, 1000, 3, null) === 27_000`.
+- **SWIM single degraded edge masks live target under direct-only probes — Trigger:** Asymmetric packet loss affects only the link between prober `0` and target `1` (80% loss each way) while other paths lose 2%. **Observable signal:** With $k=0$ indirect helpers, direct probes falsely suspect live node `1` in most protocol periods, churning cluster membership gossip. **Blast radius:** Unnecessary leader failovers, shard rebalances, and membership flapping across healthy clusters. **Decision/containment rule:** Enable $k \ge 3$ indirect `PING-REQ` probes (bounded at $1 + 4k$ messages per node period) plus incarnation-number refutations and Lifeguard self-health backoff. Proof: [`../examples/02b-rpc-sessions-detectors-and-swim.test.ts`](../examples/02b-rpc-sessions-detectors-and-swim.test.ts) › `"k = 0 (direct only) wrongly suspects a live node most periods; k = 3 almost never"` — asserts `direct.falseSuspects > 800` while `indirect.falseSuspects < 40` over 2,000 periods.
+- **Static failure-detector timeout below post-GST delay bound flaps forever — Trigger:** A heartbeat detector keeps a fixed timeout $\Delta_q < \pi + \delta$ after GST (where period $\pi=10$, max delay $\delta=20$, fixed $\Delta_q=15$). **Observable signal:** Repeated suspect/unsuspect transitions occur indefinitely after GST (`falseSuspicionsAfter > 0` across >90% of seeds). **Blast radius:** Persistent churn in consensus elections and connection pools despite a stabilized network. **Decision/containment rule:** Adapt timeouts upward on every false suspicion (or derive them from a windowed $\Phi$-Accrual distribution with a minimum standard-deviation floor) to achieve $\Diamond P$. Proof: [`../examples/02b-rpc-sessions-detectors-and-swim.test.ts`](../examples/02b-rpc-sessions-detectors-and-swim.test.ts) › `"negative: a fixed timeout smaller than period + delta keeps flapping forever"` — asserts more than 90 of 100 seeds flap after GST when `adaptive: false` (companion bounded spec `02b-rpc-watermark.tla.ts` separately checks the per-client watermark at-most-once invariant).
+
+## Continuity
+
+- **Previous module:** [Module 01: System Models & Impossibility Proofs](01-system-models-and-impossibility.md) defines the partial-synchrony timing model and FLP bounds under which failure detectors and RPC retries operate.
+- **Next module:** [Module 03: Time, Physical Clocks & Ordering](03-time-clocks-and-ordering.md) addresses why physical wall clocks cannot safely order events or enforce lease ownership without logical clocks and fencing tokens.
+- **Study path:** Stop 1 of 6 (Foundations, Networks & Time) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-impossibility-to-global-consensus).
+- **Cross-track ownership:** [system-design · Module 08 §5: Retry Storms and Metastable Failures](../../system-design/modules/08-rate-limiting-load-shedding-and-resilience.md#5-retry-storms-and-metastable-failures) owns circuit-breaker and limiter composition; this track owns retry amplification, idempotency watermarks, and failure-detector theory.
+- **Cross-track ownership:** [javascript · Module 07 §4: Cancellation: `AbortController` and `AbortSignal`](../../../languages/javascript/modules/07-async-in-depth.md#4-cancellation-abortcontroller-and-abortsignal) owns language-level cancellation primitives; this track owns distributed deadline propagation and at-most-once protocol semantics.
 
 ## Interview Drill
 

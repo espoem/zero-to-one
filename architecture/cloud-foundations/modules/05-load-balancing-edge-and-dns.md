@@ -112,6 +112,57 @@ The DNS failover timeline calculations, JVM caching latency bounds, and L4 vs. L
 | **Global CDN** | Amazon CloudFront | Cloud CDN | Azure Front Door | Cloudflare CDN |
 | **Anycast Edge Accelerator** | AWS Global Accelerator | External Application LB (Native) | Azure Front Door | Cloudflare Global Network |
 
+## 9. Algorithm: DNS Failover Stale Window Bound
+
+<!-- algorithm: DNS_STALE_WINDOW lib=../examples/lib/05-edge-and-dns.ts#calculateMaximumClientStaleWindow -->
+
+```text
+DNS_STALE_WINDOW(config)
+1  effectiveCache := max(config.configuredTtlSeconds, config.jvmDnsCacheSeconds)
+2  // invariant: effectiveCache is at least both the configured resolver TTL and the client-side cache lifetime, so the stale window cannot be smaller than either caching layer
+3  staleWindow := config.detectionSeconds + effectiveCache
+4  return staleWindow
+```
+
+**Optimizations:** Reducing the bound to a constant-time maximum of two cache timers avoids simulating every recursive resolver in the path; the trade-off is that a stricter model can add resolver-imposed TTL floors as another term. **Complexity:** $O(1)$ time and $O(1)$ space.
+
+Implementation: [`examples/lib/05-edge-and-dns.ts`](../examples/lib/05-edge-and-dns.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Cache key inflation from volatile headers**
+
+- **Naive assumption / failure mode:** Including `User-Agent`, all cookies, and every query parameter in the CDN cache key is assumed to improve correctness without hurting cacheability.
+- **Mechanism and observable signal:** Each browser or cookie variation becomes a distinct cache key, so the edge hit ratio collapses toward zero and origin request volume rises; the signal is a near-zero edge cache hit ratio alongside increased origin latency and egress.
+- **Production practice and trade-off:** Normalize the cache key to protocol, host, path, and only the query parameters that alter content, and publish immutable content-hashed asset URLs; the trade-off is a deliberate invalidation and versioning discipline instead of relying on header fragmentation.
+
+**Case 2: Deployment terminating targets before in-flight requests finish**
+
+- **Naive assumption / failure mode:** Deregistering or terminating old instances immediately after a health check change is assumed to be safe because new instances are already healthy.
+- **Mechanism and observable signal:** Active requests on the draining target are cut when the process exits, producing a burst of HTTP 502 or 504 responses during the rollout; the signal is error spikes aligned with deployment timestamps and healthy new targets.
+- **Production practice and trade-off:** Combine health-check thresholds with a deregistration delay and application-level graceful shutdown so new traffic stops first and in-flight requests drain; the trade-off is slower deployments and longer-lived target capacity during rollouts.
+
+**Case 3: Client-side DNS cache extending a failover window**
+
+- **Naive assumption / failure mode:** Lowering the authoritative record TTL to a few seconds is assumed to make DNS failover near-instantaneous during a regional outage.
+- **Mechanism and observable signal:** Recursive resolvers may enforce a TTL floor and some client runtimes cache resolutions independently, so clients keep sending traffic to the failed region; the signal is continued timeouts from a subset of clients after the DNS record already points to the healthy region.
+- **Production practice and trade-off:** Use DNS failover for multi-minute regional recovery and front critical endpoints with anycast or a global reverse proxy for sub-second steering; the trade-off is additional global ingress cost and configuration complexity.
+
+## Expert and Niche Boundary Cases
+
+- **DNS stale window bound — Trigger:** A regional endpoint fails and clients depend on DNS failover while the runtime caches a resolved address longer than the configured record TTL. **Observable signal:** The computed stale window is detection time plus the larger of the configured TTL and the client cache duration: 90 seconds for a standard client and 330 seconds when the JVM cache is 300 seconds. **Blast radius:** Underestimating the stale window leaves client traffic black-holed to the failed region longer than the recovery runbook predicts. **Decision/containment rule:** Size the failover RTO from the maximum cache layer in the actual client population, not only the authoritative TTL. Proof: [`../examples/05-load-balancing-and-dns-failover.test.ts`](../examples/05-load-balancing-and-dns-failover.test.ts) › `"models DNS TTL caching latency and client-side failover delay"` — asserts 90 seconds for the standard client and 330 seconds for the client with a 300-second JVM cache.
+- **Layer 4 passthrough versus Layer 7 inspection — Trigger:** A load balancer must either preserve the source IP without inspecting HTTP headers or inspect headers and forward the original client IP explicitly. **Observable signal:** The Layer 4 model reports no HTTP header inspection and native source IP preservation, while the Layer 7 model reports header inspection and requires `X-Forwarded-For` or PROXY protocol. **Blast radius:** Assuming Layer 4 path routing or Layer 7 native source IP preservation breaks security rules that key on client IP or routing policy. **Decision/containment rule:** Select the load-balancer layer from protocol inspection and source-IP requirements, and ensure application logs consume the agreed forwarding header. Proof: [`../examples/05-load-balancing-and-dns-failover.test.ts`](../examples/05-load-balancing-and-dns-failover.test.ts) › `"differentiates L4 connection passthrough from L7 TLS-terminating reverse proxies"` — asserts header inspection is false and native IP preservation true for L4, and the inverse for L7.
+- **Anycast edge versus regional VIP route convergence — Trigger:** A client must reach a failed regional endpoint while BGP anycast withdraws and reconverges routes globally. **Observable signal:** Regional DNS and virtual IP steering converge on network timescales while client caches and application connection pools lag behind. **Blast radius:** Treating anycast advertisement as an instant application failover signal leaves stale connections pinned to the failed region. **Decision/containment rule:** Place anycast at globally replicated edge ingress and treat regional VIP failover as a multi-minute steering mechanism. Proof: non-executable — BGP anycast route convergence and regional VIP steering are not simulated by the deterministic suite in `../examples/`; see [Anycast vs. Regional Routing](#2-anycast-vs-regional-routing).
+
+## Continuity
+
+- **Previous module:** [Module 04: Virtual Networking and CIDR Planning](04-virtual-networking.md)
+- **Next module:** [Module 06: Compute Models and Elasticity](06-compute-models.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 5 of 14 on the ordered route: covers global traffic distribution and its DNS caching limits before compute elasticity.
+- **Cross-track ownership:** [networking · Module 13 §1: Layer 4 vs. Layer 7 Load Balancing Architecture](../../../architecture/networking/modules/13-load-balancing-cdn-nat.md#1-layer-4-vs-layer-7-load-balancing-architecture) owns load-balancer architecture and distribution algorithms; this track adds managed cloud health checks, connection draining, and anycast acceleration.
+- **Cross-track ownership:** [networking · Module 13 §5: Content Delivery Networks (CDNs) & RFC 9111 Caching](../../../architecture/networking/modules/13-load-balancing-cdn-nat.md#5-content-delivery-networks-cdns--rfc-9111-caching) owns CDN and HTTP caching mechanics; this track adds cloud cache-key inflation and immutable asset versioning.
+- **Cross-track ownership:** [networking · Module 08 §6: Caching Dynamics: Negative Caching & Serve-Stale](../../../architecture/networking/modules/08-dns.md#6-caching-dynamics-negative-caching--serve-stale) owns DNS resolver caching dynamics; this track adds cloud GSLB failover and client-side DNS cache limits.
+
 ---
 
 ## Interview Drill

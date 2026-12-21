@@ -287,6 +287,36 @@ hostssl production_db   oauth_user      0.0.0.0/0               oauth
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `pg_hba.conf` first-match shadow exposing password login instead of OAuth/SCRAM**
+
+- **Naive assumption / failure mode:** Operators append a tighter `hostssl ... scram-sha-256` or `oauth` rule at the bottom of `pg_hba.conf`, assuming PostgreSQL evaluates the most specific CIDR mask or strictest method across the file.
+- **Mechanism and observable signal:** PostgreSQL stops at the **first matching rule** top-to-bottom; an earlier broad `host all all 10.0.0.0/8 md5` rule short-circuits authentication, letting clients downgrade to deprecated MD5 (emitting deprecation warnings in server logs and bypassing the intended `oauth`/`scram-sha-256` policy), and `SELECT * FROM pg_hba_file_rules` shows rule order shadowing later entries.
+- **Production practice and trade-off:** Place narrowest, strictest rules (specific roles, databases, `hostssl`, `oauth`/`scram-sha-256`) at the top and audit `pg_hba_file_rules` after every reload (`pg_reload_conf()`); strict ordering requires explicit reload checks in CI to prevent accidental lockouts.
+
+**Case 2: `CREATE POLICY` leaking cross-tenant rows through a `SECURITY DEFINER` view or leaky function**
+
+- **Naive assumption / failure mode:** Teams enable RLS on base tables and assume every view or helper function referencing those tables filters rows automatically for calling tenants.
+- **Mechanism and observable signal:** Prior to PG15 (or whenever `security_invoker = true` is omitted on a view), views execute with the **view owner's** privileges and bypass RLS unless `FORCE ROW LEVEL SECURITY` applies to a non-superuser owner; similarly, non-`LEAKPROOF` functions pushed before RLS checks can reveal row existence via division-by-zero or timing errors.
+- **Production practice and trade-off:** Create tenant-facing views `WITH (security_invoker = true)`, grant `EXECUTE` only to audited `LEAKPROOF` predicates where appropriate, and keep non-superuser ownership separate from runtime roles; `security_invoker` shifts privilege checks to callers, requiring explicit base-table grants paired with RLS policies.
+
+## Expert and Niche Boundary Cases
+
+- **`RLS WITH CHECK` rejects cross-tenant writes despite table `INSERT` grant — Trigger:** An application role holds `GRANT INSERT` on a tenant table and sets `app.current_tenant = '1'`, then executes `INSERT` with `tenant_id = 2`. **Observable signal:** PostgreSQL aborts the statement with a row-level security policy violation error even though role-level RBAC permits `INSERT`. **Blast radius:** Prevents tenant data-poisoning writes; misconfigured policies missing `WITH CHECK` default to reusing `USING` only if omitted on `FOR ALL`/`FOR INSERT` carefully. **Decision/containment rule:** Declare both `USING` and `WITH CHECK` explicitly on multi-tenant `FOR ALL` policies and verify negative cross-tenant inserts in CI. Proof: [`../examples/10-programming-security.test.ts`](../examples/10-programming-security.test.ts) › `"RLS WITH CHECK blocks cross-tenant INSERT even when role holds table INSERT privilege"` — asserts cross-tenant insert rejects with `/row-level security policy/i`.
+- **Unset tenant GUC fails closed for runtime role while owner bypasses without `FORCE` — Trigger:** A pooled connection forgets to set `app.current_tenant` before querying, or a migration/reporting job connects as the table owner without `FORCE ROW LEVEL SECURITY`. **Observable signal:** The unprivileged runtime role reads `0` rows (fail-closed via `NULLIF(..., '')::int`), whereas the table owner reads all `2` rows across every tenant. **Blast radius:** Silent multi-tenant data exposure if any service or ORM accidentally connects as the table owner or superuser. **Decision/containment rule:** Apply `ALTER TABLE ... FORCE ROW LEVEL SECURITY` and connect applications strictly with non-owner, non-superuser roles. Proof: [`../examples/10-programming-security.test.ts`](../examples/10-programming-security.test.ts) › `"RLS USING returns zero rows when session tenant GUC is unset while table owner bypasses without FORCE"` — asserts `reader_role` sees `0` rows while table owner sees `2` rows.
+- **`SECURITY DEFINER` pinned `search_path` neutralizes caller schema shadowing — Trigger:** A caller sets `search_path = attacker_schema, public` containing a lookalike table before invoking a `SECURITY DEFINER` routine. **Observable signal:** With `SET search_path = pg_catalog, pg_temp` and schema-qualified references (`trusted_app.config`), the routine returns `'trusted'` rather than `'hijacked'`. **Blast radius:** Prevents privilege escalation to routine owner (often DBA/superuser) on shared clusters. **Decision/containment rule:** Mandate `SET search_path = pg_catalog, pg_temp` plus explicit schema qualification on every `SECURITY DEFINER` function and review via `pg_proc.proconfig`. Proof: [`../examples/10-programming-security.test.ts`](../examples/10-programming-security.test.ts) › `"SECURITY DEFINER routine pinned with search_path = pg_catalog, pg_temp ignores caller schema shadowing"` — asserts the call returns `'trusted'` despite attacker schema first in caller `search_path`.
+
+## Continuity
+
+- **Previous module:** [Module 09: Vacuum Internals, Freezing, Bloat Mitigation & Storage Reclamation](09-vacuum-freezing-and-bloat.md)
+- **Next module:** [Module 11: Partitioning, Connection Architecture, Drivers & Zero-Downtime Migrations](11-partitioning-connections-and-application-integration.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — Ordered route stop 10 (PL/pgSQL, volatility, transition tables, RBAC, `SECURITY DEFINER`, RLS, OAuth 2.0).
+- **Cross-track ownership:** [security-identity · Module 10 §1: Evolution of Access Control Models](../../../architecture/security-identity/modules/10-authorization-models.md#1-evolution-of-access-control-models) owns general RBAC/ABAC/ReBAC theory; this track owns PostgreSQL RLS, `SECURITY DEFINER` defenses, and SQL injection/schema privilege boundaries.
+- **Cross-track ownership:** [security-identity · Module 06 §1: The OAuth 2.1 Architectural Taxonomy](../../../architecture/security-identity/modules/06-oauth-2-1-core.md#1-the-oauth-21-architectural-taxonomy) owns OAuth 2.1/OIDC token flows; this track adds PostgreSQL 18 `pg_hba.conf` `oauth` authentication integration.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Explain the "search_path hijacking" vulnerability in `SECURITY DEFINER` functions and how to mitigate it.</summary>

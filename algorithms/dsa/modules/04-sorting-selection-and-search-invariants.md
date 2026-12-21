@@ -34,32 +34,50 @@ flowchart TD
 
 Elementary $\Theta(n^2)$ sorts are the baseline against which adaptive and divide-and-conquer sorts are measured. They also expose two different kinds of loop invariant: an **exchange invariant** for bubble sort and an **extreme-element prefix invariant** for selection sort.
 
+<!-- algorithm: BUBBLE_SORT lib=../examples/lib/04-sorting-and-selection.ts#bubbleSortWithStats -->
+
 ```text
-BUBBLE-SORT(A, n)
-  for i = 1 to n - 1
-    swapped = false
-    for j = 1 to n - i
-      if A[j] > A[j + 1]
-        exchange A[j] with A[j + 1]
-        swapped = true
-    if not swapped
-      break
-  return A
+BUBBLE_SORT(A, n)
+1  for i = 1 to n - 1
+2      // invariant: A[n-i+2 : n] holds the i-1 largest elements in sorted order
+3      swapped = false
+4      for j = 1 to n - i
+5          if A[j] > A[j + 1]
+6              exchange A[j] with A[j + 1]
+7              swapped = true
+8      if not swapped
+9          break
+10 return A
 ```
+
+**Complexity:** $O(n)$ best-case time on sorted input, $\Theta(n^2)$ average and worst-case time, and $O(1)$ auxiliary space.
+
+**Optimizations:** The `swapped` flag exits immediately after one clean pass ($n - 1$ comparisons instead of $n(n-1)/2$), and tightening the inner limit to `n - i` skips the already-finalized suffix; it still performs one swap per inversion, making it unsuitable for large unsorted inputs.
+
+**Implementation:** [`04-sorting-and-selection.ts`](../examples/lib/04-sorting-and-selection.ts) (`bubbleSortWithStats`).
 
 **Bubble sort invariant:** immediately before the inner loop for pass $i$, the suffix $A[n-i+2 \ldots n]$ contains the $i-1$ largest elements in sorted order, and every element in $A[1 \ldots n-i+1]$ is $\le$ the first element of that suffix. After the inner loop, the maximum of the remaining prefix has moved to $A[n-i+1]$, extending the sorted suffix by one. Adjacent exchanges only swap strictly out-of-order pairs, so equal keys preserve their relative order (**stable**). If a full pass performs zero swaps, the prefix is already sorted and early exit yields $\Theta(n)$ best-case comparisons; worst-case comparisons are $\Theta(n^2)$ and swaps equal the number of inversions.
 
+<!-- algorithm: SELECTION_SORT lib=../examples/lib/04-sorting-and-selection.ts#selectionSortWithStats -->
+
 ```text
-SELECTION-SORT(A, n)
-  for i = 1 to n - 1
-    min = i
-    for j = i + 1 to n
-      if A[j] < A[min]
-        min = j
-    if min != i:
-      exchange A[i] with A[min]   // at most n-1 effective exchanges
-  return A
+SELECTION_SORT(A, n)
+1  for i = 1 to n - 1
+2      // invariant: A[1 : i-1] holds the i-1 smallest elements in final sorted order
+3      min = i
+4      for j = i + 1 to n
+5          if A[j] < A[min]
+6              min = j
+7      if min != i
+8          exchange A[i] with A[min]
+9  return A
 ```
+
+**Complexity:** $\Theta(n^2)$ comparisons across best, average, and worst cases; at most $n - 1$ exchanges; $O(1)$ auxiliary space.
+
+**Optimizations:** Guarding `if min != i` avoids self-swaps (0 writes on sorted inputs, minimizing write-wear on flash-like media), at the trade-off of remaining non-adaptive ($\Theta(n^2)$ comparisons even when sorted) and unstable in place.
+
+**Implementation:** [`04-sorting-and-selection.ts`](../examples/lib/04-sorting-and-selection.ts) (`selectionSortWithStats`).
 
 **Selection sort invariant:** at the start of iteration $i$, the prefix $A[1 \ldots i-1]$ is sorted and contains the $i-1$ smallest elements of the original input in final position. The inner loop finds the minimum of $A[i \ldots n]$; exchanging it into $A[i]$ extends the sorted prefix by one and never changes the sorted prefix. Selection sort performs exactly $\frac{n(n-1)}{2}$ comparisons regardless of input order and at most $n-1$ exchanges, so it is attractive when writes are costly, but it is **not stable** in the standard in-place form: swapping the minimum across intervening equal keys changes their relative order.
 
@@ -112,8 +130,30 @@ _Animated Lomuto single-scan partitioning (physical element swap, final pivot pl
 Standard in modern C++ `std::sort` (complemented by Dijkstra's 3-way Dutch National Flag partition when duplicate keys dominate):
 
 1. Begins with Quicksort (median-of-3 pivot); when 3-way partitioning is used, swapping $A[i] > p$ with $A[gt]$ decrements `gt` without advancing `i` because the swapped-in element is unseen, leaving the `== pivot` band permanently out of recursion and achieving the $O(n H)$ entropy-optimal bound.
-2. Monitors recursion depth: if depth exceeds $2 \lfloor \log_2 n \rfloor$, it switches to **Heapsort**, guaranteeing $O(n \log n)$ worst-case time even on adversarial median-of-3 killer inputs.
-3. For small partitions ($n \le 16$), it switches to **Insertion Sort** to maximize L1 CPU cache locality.
+
+<!-- algorithm: QUICKSORT_3WAY lib=../examples/lib/04-sorting-and-selection.ts#quickSort3Way -->
+
+```text
+QUICKSORT_3WAY(A, lo, hi)
+1  if lo >= hi  return
+2  lt = lo; i = lo + 1; gt = hi; pivot = A[lo]
+3  while i <= gt
+4      // invariant: A[lo : lt-1] < pivot, A[lt : i-1] == pivot, A[gt+1 : hi] > pivot
+5      if A[i] < pivot
+6          exchange A[lt] with A[i]; lt = lt + 1; i = i + 1
+7      else if A[i] > pivot
+8          exchange A[i] with A[gt]; gt = gt - 1
+9      else
+10         i = i + 1
+11 QUICKSORT_3WAY(A, lo, lt - 1)
+12 QUICKSORT_3WAY(A, gt + 1, hi)
+```
+
+**Complexity:** $O(n \log n)$ expected time ($O(n)$ when unique keys are $O(1)$), $O(n^2)$ worst case with a fixed pivot, and $O(\log n)$ expected recursion stack space.
+
+**Optimizations:** Excluding `[lt, gt]` eliminates duplicate-key recursion altogether, and randomizing the pivot or switching to Heapsort past $2\lfloor\log_2 n\rfloor$ depth (Introsort) prevents $O(n^2)$ killer inputs, trading slightly higher constant factors on distinct-key inputs for linear duplicate handling.
+
+**Implementation:** [`04-sorting-and-selection.ts`](../examples/lib/04-sorting-and-selection.ts) (`quickSort3Way`). 2. Monitors recursion depth: if depth exceeds $2 \lfloor \log_2 n \rfloor$, it switches to **Heapsort**, guaranteeing $O(n \log n)$ worst-case time even on adversarial median-of-3 killer inputs. 3. For small partitions ($n \le 16$), it switches to **Insertion Sort** to maximize L1 CPU cache locality.
 
 ![Dijkstra 3-Way Dutch National Flag partitioning and Introsort hybrid guardrail animated diagram](../assets/04-b-quicksort-3way-dnf-and-introsort-animated.svg)
 
@@ -217,6 +257,33 @@ Whenever a problem asks to minimize a maximum or maximize a minimum (e.g., _Capa
 _Animated comparison of Hoare Quickselect single-branch discard, BFPRT Median-of-Medians 5-element column proof ($30\%/70\%$ worst-case linear split vs groups-of-3 failure), and `binarySearchFirstTrue` over a monotone predicate domain._
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Multi-column UI sorting breaking silently under unstable in-place algorithms**
+
+- **Naive assumption / failure mode:** Sorting records by secondary key (timestamp) and then sorting by primary key (status) using an unstable partition or swap-based sort, assuming equal primary keys retain their prior timestamp order.
+- **Mechanism and observable signal:** Non-adjacent swaps move an earlier equal-key record past a later equal-key record, leaving rows visually jittering or inconsistently ordered across identical-key pages even though the primary-key comparator itself reports sorted order.
+- **Production practice and trade-off:** Rely on a stable algorithm (TimSort, merge sort, or ES2019+ `Array.prototype.sort`) or include the tie-breaker explicitly in the comparator, trading TimSort's $O(n)$ temporary merge buffer (worst case $n/2$) for deterministic order preservation.
+
+**Case 2: Non-monotonic predicate breaking "Binary Search on Answer" boundaries**
+
+- **Naive assumption / failure mode:** Applying `binarySearchFirstTrue` to an optimization feasibility check `P(x)` that has a valley or resource interaction causing `P(x) = true` while `P(x + 1) = false`.
+- **Mechanism and observable signal:** The invariant assumes all `false` values strictly precede all `true` values; discarding the left or right half after a single probe silently skips the true optimum, returning a feasible-but-suboptimal or infeasible boundary value.
+- **Production practice and trade-off:** Prove $P(x) \implies P(x + 1)$ mathematically before coding, and add property tests checking `P(ans) === true && P(ans - 1) === false` on small exhaustive instances; use linear scan, ternary search (strictly unimodal), or DP when monotonicity does not hold.
+
+## Expert and Niche Boundary Cases
+
+- **Selection-sort stability reversal on equal keys — Trigger:** Applying standard in-place selection sort to tagged records whose equal keys span an intervening smaller minimum, such as `[(2, a), (2, b), (1, c)]`. **Observable signal:** Output order becomes `[(1, c), (2, b), (2, a)]`, reversing equal-key tags `a` and `b`. **Blast radius:** Silent ordering regressions in multi-key sort pipelines and pagination cursors. **Decision/containment rule:** Never assume in-place selection sort is stable; use bubble/insertion/TimSort or compare a tie-breaker key when stability is required. Proof: [`../examples/04-sorting-and-selection.test.ts`](../examples/04-sorting-and-selection.test.ts) › `"selection sort is unstable in-place: equal key 2 changes relative order"` — asserts `['1:c', '2:b', '2:a']` on `[(2,'a'), (2,'b'), (1,'c')]`.
+- **Bubble-sort swap count equals exact inversion count — Trigger:** Using swap counts as a disorder metric or assuming bubble sort makes strictly fewer swaps than insertion shifts. **Observable signal:** On every tested permutation, bubble sort swaps match `inversionCount(keys)` exactly (`n(n-1)/2` on strictly reversed input, `0` on all-equal input). **Blast radius:** Underestimating swap-amplified write traffic on flash or transactional stores when choosing adjacent-exchange sorts over selection sort (`<= n - 1` exchanges). **Decision/containment rule:** Prefer selection sort only when write cost dwarfs comparison cost and instability is acceptable; otherwise use TimSort/insertion sort. Proof: [`../examples/04-sorting-and-selection.test.ts`](../examples/04-sorting-and-selection.test.ts) › `"property: bubble swaps equal the inversion count and selection swaps stay bounded"` — asserts `bubble.stats.swaps === inversionCount(keys)` and `selection.stats.swaps <= Math.max(0, keys.length - 1)` across 150 random arrays.
+- **Groups-of-3 Median-of-Medians losing $O(n)$ worst-case bound — Trigger:** Shrinking BFPRT group size from 5 to 3 in an attempt to simplify median computation. **Observable signal:** Recurrence becomes $T(n) = T(n/3) + T(2n/3) + O(n)$ where $1/3 + 2/3 = 1$, pushing runtime from linear $O(n)$ to $\Theta(n \log n)$ via Akra-Bazzi. **Blast radius:** Worst-case latency regression on deterministic selection callers expecting strict linear guarantees. **Decision/containment rule:** Keep group size at least 5 (`1/5 + 7/10 = 9/10 < 1`) for deterministic worst-case $O(n)$, or accept randomized Quickselect when expected $O(n)$ suffices. Proof: non-executable — BFPRT is proven analytically via Akra-Bazzi and is not implemented separately from Quickselect in the test suite; see [§4](#deterministic-on-worst-case-median-of-medians-bfprt).
+
+## Continuity
+
+- **Previous module:** [Module 03: Hashing, Hash Tables & Collision Resolution](03-hashing-and-hash-tables.md) bypassed comparison bounds with expected $O(1)$ hashing; Module 04 establishes the $\Omega(n \log n)$ comparison lower bound and monotone search.
+- **Next module:** [Module 05: Interview Pattern Catalog: Linear & Two Pointers](05-interview-patterns-linear-and-pointers.md) applies sorted-order elimination, monotonic structures, and sweep-line event sorting to linear problems.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places Module 04 at stop 4 of the ordered curriculum route (sorting, selection, and binary search on answer).
+- **Cross-track ownership:** [javascript · Module 13 §6: Sorting](../../../languages/javascript/modules/13-correctness-security-pitfalls.md#6-sorting) owns ECMAScript `Array.prototype.sort` lexicographic-default and stability spec rules; this track owns comparison lower bounds, partitioning, and selection algorithms.
 
 ## Interview Drill
 

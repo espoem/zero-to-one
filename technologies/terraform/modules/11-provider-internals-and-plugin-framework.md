@@ -227,39 +227,33 @@ Plan modifiers allow provider authors to dynamically compute attributes or alter
 
 ### Plan Modification State Calculation Algorithm
 
-```
-Algorithm: ComputePlannedResourceState
-Input: State PriorState, Config ProposedConfig, Schema ResourceSchema
-Output: State PlannedState, PlanAction PlannedAction
+<!-- algorithm: COMPUTE_PLANNED_RESOURCE_STATE lib=../examples/ts/lib/terraform-model.ts#PluginFrameworkSimulator -->
 
-1. Initialize PlannedState = Clone(ProposedConfig)
-2. Initialize PlannedAction = ACTION_NOOP
-3. if PriorState is NULL then:
-4.     PlannedAction = ACTION_CREATE
-5.     for each attr in ResourceSchema.ComputedAttributes do:
-6.         if PlannedState.Get(attr) is NULL then:
-7.             PlannedState.Set(attr, VALUE_UNKNOWN)
-8.         end if
-9.     end for
-10.    return (PlannedState, PlannedAction)
-11. end if
-12. // Resource exists; determine if Update or Replace is required
-13. for each (attr, schemaDef) in ResourceSchema.Attributes do:
-14.    PriorVal = PriorState.Get(attr)
-15.    ConfigVal = ProposedConfig.Get(attr)
-16.    if ConfigVal is NULL and schemaDef.Computed then:
-17.        // Apply UseStateForUnknown logic
-18.        PlannedState.Set(attr, PriorVal)
-19.    else if ConfigVal != PriorVal then:
-20.        if schemaDef.HasModifier(RequiresReplace) then:
-21.            PlannedAction = ACTION_REPLACE
-22.        else if PlannedAction != ACTION_REPLACE then:
-23.            PlannedAction = ACTION_UPDATE
-24.        end if
-25.    end if
-26. end for
-27. return (PlannedState, PlannedAction)
+```text
+COMPUTE_PLANNED_RESOURCE_STATE(PriorState, ProposedConfig, ResourceSchema)
+1  plannedState = clone(ProposedConfig)
+2  action = NOOP
+3  if PriorState is null
+4      // invariant: every computed attribute absent from config is marked unknown for create
+5      for each computed attribute attr in ResourceSchema
+6          if plannedState.get(attr) is null then plannedState.set(attr, UNKNOWN)
+7      return (plannedState, CREATE)
+8  for each (attr, schemaDef) in ResourceSchema.attributes
+9      // invariant: a computed attribute omitted in config inherits PriorState exactly when not overridden
+10     priorVal = PriorState.get(attr)
+11     configVal = ProposedConfig.get(attr)
+12     if configVal is null and schemaDef.computed then plannedState.set(attr, priorVal)
+13     else if configVal != priorVal
+14         if schemaDef has RequiresReplace modifier then action = REPLACE
+15         else if action != REPLACE then action = UPDATE
+16 return (plannedState, action)
 ```
+
+**Complexity:** $O(A)$ schema attribute comparisons per resource plan, with constant work per plan modifier; DynamicValue MessagePack serialization is linear in payload bytes.
+
+**Optimizations:** `UseStateForUnknown` preserves stable computed values such as ARNs and prevents perpetual diffs, while `RequiresReplace` moves immutable changes into the replacement phase; explicit Null versus Unknown wrapper types remove zero-value ambiguity at the cost of more verbose provider code and bounded gRPC message sizes requiring pagination.
+
+**Implementation:** [terraform-model.ts](../examples/ts/lib/terraform-model.ts) (`PluginFrameworkSimulator`, `ProviderSchema`, `PlanModifier`).
 
 ### CRUD Lifecycle Implementation Mechanics
 
@@ -400,6 +394,33 @@ Acceptance tests are gated behind the `TF_ACC=1` environment variable. When exec
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: UseStateForUnknown preserves a stale prior value when refresh is skipped**
+
+- **Naive assumption / failure mode:** A computed attribute omitted from configuration is refreshed from the cloud before plan, so `UseStateForUnknown` only preserves an accurate current value.
+- **Mechanism and observable signal:** When a plan runs with refresh skipped, the prior state may predate an out-of-band endpoint or ARN rotation; `UseStateForUnknown` copies that stale prior value into the planned state, producing an unchanged plan while cloud console data shows the new value.
+- **Production practice and trade-off:** Avoid skipped refresh on resources with critical computed attributes, or add a postcondition or scheduled refresh-only audit; running refresh adds cloud API latency and quota use, but prevents stale computed values from masking drift.
+
+**Case 2: TF_ACC unset causes acceptance tests to skip silently**
+
+- **Naive assumption / failure mode:** A green `go test ./...` run in CI proves the provider's CRUD lifecycle works against the cloud API.
+- **Mechanism and observable signal:** Provider acceptance tests check `TF_ACC` and skip when it is unset, so a CI job without `TF_ACC=1` reports success with zero acceptance assertions while a CRUD or schema defect only appears during a real apply.
+- **Production practice and trade-off:** Run a dedicated acceptance job with `TF_ACC=1` against a sandbox account or local emulator and fail when required acceptance tests are skipped; real cloud runs cost money and can be flaky, but they are the only end-to-end CRUD proof.
+
+## Expert and Niche Boundary Cases
+
+- **Schema validation diagnostics — Trigger:** A resource configuration omits a required attribute or names a resource type absent from the provider schema. **Observable signal:** Validation returns `valid: false` with diagnostics naming `Missing required attribute 'vpc_id'` and `Unknown resource type 'aws_nonexistent_service'`. **Blast radius:** Invalid configurations fail before provider RPC planning begins. **Decision/containment rule:** Validate configuration against the provider schema before calling plan and surface structured diagnostics to users. Proof: [`../examples/ts/11-provider-internals-and-plugin-framework.test.ts`](../examples/ts/11-provider-internals-and-plugin-framework.test.ts) › `"provider schema validation and diagnostics"` — asserts valid config passes and missing-attribute plus unknown-type diagnostics are produced.
+- **UseStateForUnknown retention — Trigger:** A resource is created with no prior state, then planned again with unchanged configuration and a known prior ARN. **Observable signal:** Creation marks `arn` as unknown, while the update plan retains the prior ARN instead of regenerating an unknown value. **Blast radius:** Retaining a known ARN avoids perpetual diffs and downstream unknown propagation when the computed value actually stayed stable. **Decision/containment rule:** Apply `UseStateForUnknown` only to computed attributes whose value cannot change without configuration changing. Proof: [`../examples/ts/11-provider-internals-and-plugin-framework.test.ts`](../examples/ts/11-provider-internals-and-plugin-framework.test.ts) › `"plan modifiers: UseStateForUnknown retains prior state when config is unchanged"` — asserts unknown on create and retained prior ARN on unchanged update.
+- **CRUD lifecycle transition — Trigger:** A provider simulator creates a resource, reads it, updates its size, then deletes it. **Observable signal:** The created resource is `ACTIVE`, read returns the same record, update changes `sizeGb` to 100, and read after delete returns `null`. **Blast radius:** A broken read or delete transition leaves phantom state or undeleted cloud assets. **Decision/containment rule:** Implement and test all four CRUD transitions against the same lifecycle state machine. Proof: [`../examples/ts/11-provider-internals-and-plugin-framework.test.ts`](../examples/ts/11-provider-internals-and-plugin-framework.test.ts) › `"CRUD lifecycle simulation: Create, Read, Update, Delete"` — asserts create/read/update and post-delete read-null behavior.
+
+## Continuity
+
+- **Previous module:** [Module 10: Collaborative IaC Operations: HCP Terraform, Atlantis, GitLab State, and Saved-Plan Pipelines](10-hcp-terraform-and-ci-workflows.md)
+- **Next module:** [Module 12: Production State Architecture, Blast Radius, BSL Licensing, OpenTofu 1.13 Parity, and Version History](12-production-architecture-and-opentofu.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Ordered route stop 11 of 12, the provider plugin internals and protocol boundary layer.
+- **Cross-track ownership:** [distributed-systems · Module 02 §1: Remote Procedure Call (RPC) Semantics](../../../architecture/distributed-systems/modules/02-networks-rpc-and-failure-detection.md#1-remote-procedure-call-rpc-semantics) owns RPC transport and delivery semantics; this track adds Terraform Protocol v6 provider RPCs, DynamicValue serialization, and plugin process isolation.
+
 ## Interview Drill
 
 <details><summary>1. Why does Terraform execute providers as independent child operating system processes over gRPC rather than linking them as dynamic shared libraries (`.so`)?</summary>
@@ -495,7 +516,7 @@ Acceptance tests are gated behind the `TF_ACC=1` environment variable. When exec
 Every theoretical assertion and design pattern in this module is verified deterministically in the local test suite:
 
 - **Hermetic Test File**: [`../examples/ts/11-provider-internals-and-plugin-framework.test.ts`](../examples/ts/11-provider-internals-and-plugin-framework.test.ts)
-  - `testTernaryLogic()`: Validates Null, Unknown, and Known value states and proves ternary assertion behavior.
-  - `testPlanModificationEngine()`: Simulates `PlanResourceChange`, verifying `UseStateForUnknown` and `RequiresReplace` action transformations.
-  - `testReadDriftRemoval()`: Proves that receiving a 404 response in `ReadResource` triggers state removal rather than a fatal diagnostic error.
-  - `testInconsistentPlanDetection()`: Asserts that modifications to known attributes during `Apply` are detected and flagged as fatal protocol violations.
+  - `provider schema validation and diagnostics`: Verifies required-attribute and unknown-resource diagnostics.
+  - `plan modifiers: UseStateForUnknown retains prior state when config is unchanged`: Verifies unknown-on-create and retained prior ARN on update.
+  - `CRUD lifecycle simulation: Create, Read, Update, Delete`: Verifies create/read/update/delete transitions and post-delete null read.
+  - Bounded TLA-ts spec `examples/ts/tla/11-plan-modifiers.tla.ts` models plan-modifier state transitions.

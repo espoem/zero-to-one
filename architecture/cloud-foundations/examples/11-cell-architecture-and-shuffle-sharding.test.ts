@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { ShuffleShardAllocator } from './lib/cloud-models.ts';
+import { operationalCellsAfterFailure, type Cell } from './lib/11-resilience.ts';
 
 describe('Module 11: Cell-Based Architecture & Shuffle Sharding', () => {
   it('exponentially expands fault isolation domains using shuffle sharding', () => {
@@ -25,13 +26,6 @@ describe('Module 11: Cell-Based Architecture & Shuffle Sharding', () => {
   });
 
   it('proves cell-based architectures contain blast radius to independent self-contained units', () => {
-    interface Cell {
-      cellId: string;
-      controlPlaneIndependent: boolean;
-      dataPlaneIndependent: boolean;
-      activeCustomers: number;
-    }
-
     const cells: Cell[] = [
       {
         cellId: 'cell-eu-1a',
@@ -48,7 +42,7 @@ describe('Module 11: Cell-Based Architecture & Shuffle Sharding', () => {
     ];
 
     // Failure of cell-eu-1a leaves cell-eu-1b 100% operational
-    const remainingOperationalCapacity = cells.filter((c) => c.cellId !== 'cell-eu-1a');
+    const remainingOperationalCapacity = operationalCellsAfterFailure(cells, 'cell-eu-1a');
     assert.equal(remainingOperationalCapacity.length, 1);
     assert.equal(remainingOperationalCapacity[0]!.activeCustomers, 2500);
   });

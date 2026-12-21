@@ -463,6 +463,41 @@ All five mathematical and architectural proofs for this module are implemented i
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Handoff leaves two live sessions delivering duplicates**
+
+- **Naive assumption / failure mode:** A gateway drain closes a phone's WebSocket during a Wi-Fi to cellular handoff, the client reconnects to a second gateway while the first session still appears alive, and the user receives every friend update twice from two subscriptions.
+- **Mechanism and observable signal:** Duplicate frames carry the same publisher sequence from two gateway sessions, and per-user push counts double exactly for users who crossed networks during the drain window (see §4.3).
+- **Production practice and trade-off:** Fence each user session with a monotonically increasing connection epoch stored with the subscription, so the newer gateway's subscription supersedes the older one at the pub/sub tier; the trade-off is a session-store write per reconnect in exchange for exactly one live delivery path per user.
+
+**Case 2: Queued frame delivers a removed friend's position**
+
+- **Naive assumption / failure mode:** A user removes a friend, the gateway unsubscribes, but a location update published milliseconds earlier is still queued in the pub/sub tier and delivers the removed friend's fresh position after the removal was acknowledged.
+- **Mechanism and observable signal:** Post-removal delivery audit logs show delivered frames whose publisher no longer appears in the recipient's friend graph version at delivery time (see §3.2).
+- **Production practice and trade-off:** Stamp every frame with the graph version at publish time and re-check membership against the gateway's local graph copy before forwarding, dropping frames from superseded versions; the trade-off is a per-frame membership check on the hot path in exchange for removals that take effect immediately rather than eventually.
+
+**Case 3: Whale publisher saturates a serving shard**
+
+- **Naive assumption / failure mode:** Capacity math assumed at most 400 friends per user, but a public figure with 50,000 followers publishes one location update that fans out to fifty thousand pushes and saturates the serving shard for everyone else on it.
+- **Mechanism and observable signal:** Per-shard push rate spikes to orders of magnitude above the 60k to 80k pushes-per-second healthy band for the duration of one heartbeat, with ordinary users' update latency spiking in the same window (see §5.1).
+- **Production practice and trade-off:** Route whale publishers onto dedicated sampled channels with coarsened cadence and follower-tiered update frequency, isolating their fan-out from ordinary shards; the trade-off is visibly staler locations for whale followers in exchange for predictable latency for the remaining ninety-nine percent.
+
+## Expert and Niche Boundary Cases
+
+- **OS background suspension past presence TTL — Trigger:** Mobile operating systems suspend background timers under battery-saver modes, stretching the nominal 30-second heartbeat past the 600-second presence TTL while the app remains open. **Observable signal:** Friends vanish from the map mid-session and reappear on the next foreground fix, with gaps clustering by device OS version. **Blast radius:** Presence correctness silently depends on handset power policy rather than server health. **Decision/containment rule:** Treat TTL expiry as degraded presence with a re-bootstrap handshake on resume instead of a hard disappearance. Proof: non-executable — `examples/` proves a silent friend expires after the 600 s TTL but models no OS suspension of background timers while the app remains open.
+- **Flight and reacquisition false positives — Trigger:** A friend sharing location from a commercial flight cruises near 250 m/s, and GPS reacquisition after a tunnel or urban canyon can jump far enough in one sample pair to imply more than the 300 m/s impossible-velocity guard — as can a supersonic or strong-tailwind segment — so legitimate tracks are flagged as spoofers. **Observable signal:** Velocity-guard blocks cluster on flight origin-destination pairs and on post-gap reacquisition jumps, with otherwise consistent tracks before and after. **Blast radius:** The anti-stalking guard censors exactly the fast-moving and just-reacquired friends it should serve. **Decision/containment rule:** Replace the single-pair guard with a sustained-velocity check requiring continued impossibility across several samples, and suppress velocity judgment across a declared GPS gap, before freezing output. Proof: non-executable — for anti-trilateration, examples/ models 0.5-mile distance quantization (alongside fan-out sizing, 600 s TTL eviction, LEFT_RADIUS routing, 9-cell geohash discovery, and ring resharding); it has no 300 m/s velocity guard, flight track, tunnel reacquisition jump, or sustained-velocity check.
+- **Bucket-intersection privacy erosion — Trigger:** Repeated 0.5-mile bucketed distance samples from three distinct vantage points intersect into a region far smaller than one bucket, because bucket boundaries at different observers carry independent information. **Observable signal:** No single frame leaks precision, yet a patient observer's feasible region shrinks below the intended privacy radius over hours. **Blast radius:** The anti-trilateration defense degrades with observation time rather than failing at once. **Decision/containment rule:** Add Laplace noise per observer epoch and rotate bucket offsets so constraints from different epochs cannot be combined. Proof: non-executable — `examples/` proves 0.5-mile distance quantization but models no multi-vantage bucket-intersection attack over time.
+- **Hot virtual-node channels — Trigger:** One celebrity channel hashes onto a single virtual node whose shard also carries the default load, so consistent hashing balances channel count while concentrating push CPU on one shard. **Observable signal:** Per-shard push rate diverges from the fleet mean by an order of magnitude despite balanced channel counts. **Blast radius:** A single popular publisher degrades latency for every subscriber sharing that virtual node. **Decision/containment rule:** Replicate hot channels across shards with publisher-side fan-out splitting and alert on per-shard push rate rather than channel count. Proof: non-executable — `examples/` proves consistent-hash relocation minimality but models no celebrity channel concentrating push CPU on one virtual node.
+
+## Continuity
+
+- **Previous module:** [Module 22: Proximity Service](22-proximity-service.md) for static POI proximity that this module contrasts with moving-target presence.
+- **Next module:** [Module 24: Digital Wallet](24-digital-wallet.md) for deterministic event-sourced ledgers at extreme transfer rates.
+- **Study path:** [STUDY-PATH.md — Stop 7 practice shelf](../STUDY-PATH.md#stop-7-practice-shelf-by-archetype) places this module on the **Realtime, geospatial, and streaming** archetype route; its mastery-ladder row is in [§2.2](../STUDY-PATH.md#22-practice-shelf-modules-19).
+- **Cross-track ownership:** [redis · Module 06 §1: Pub/Sub](../../../technologies/redis/modules/06-messaging-pubsub-streams-and-queues.md#1-pubsub) owns Redis and Valkey pub/sub mechanics; this module adds stateful gateway fan-out, sharded pub/sub rings, and moving-target membership handling.
+- **Cross-track ownership:** [networking · Module 12 §2: WebSockets on the Wire, the RFC 6455 Upgrade and Framing](../../../architecture/networking/modules/12-realtime-and-rpc.md#2-websockets-on-the-wire-the-rfc-6455-upgrade--framing) owns WebSocket protocol mechanics; this module adds gateway draining, session fencing, and presence TTL composition at 10M concurrent sockets.
+
 ## Interview Drill
 
 ### Question 1: Why does Nearby Friends use a per-user Pub/Sub channel (`user_ch:{user_id}`) instead of querying the shared Geohash / Quadtree spatial index from Module 22 (Proximity Service)?

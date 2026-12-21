@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.testclient import TestClient
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from lib.asgi_boundary import RawResponse, Route, project_response, resolve_route
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 
@@ -438,3 +439,24 @@ def test_websocket_round_trip() -> None:
     with TestClient(app).websocket_connect("/ws") as client:
         client.send_text("hi")
         assert client.receive_text() == "echo:hi"
+
+
+def test_route_resolution_and_egress_projection_library_boundaries() -> None:
+    """Pure boundary model proves no 422 fall-through and direct-Response bypass."""
+    routes = [
+        Route("GET", ("items", "{item_id}"), {"item_id": int}, "item_detail"),
+        Route("GET", ("items", "special"), {}, "item_special"),
+    ]
+    assert resolve_route(routes, "GET", "/items/special").status == 422
+    routed = resolve_route(routes, "GET", "/items/42")
+    assert routed.status == 200
+    assert routed.handler == "item_detail"
+    assert routed.params == {"item_id": 42}
+    assert resolve_route(routes, "GET", "/missing").status == 404
+    assert resolve_route(routes, "POST", "/items/special").status == 405
+
+    payload: dict[str, Any] = {"id": 1, "name": "Ada", "password": "secret"}
+    assert project_response(payload, frozenset({"id", "name"})) == {"id": 1, "name": "Ada"}
+    raw = RawResponse(payload)
+    assert project_response(raw, frozenset({"id", "name"})) is raw
+    assert project_response(payload, None) == payload

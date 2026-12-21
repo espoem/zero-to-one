@@ -2,17 +2,13 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import * as jose from 'jose';
+import { computeDPoPAth, verifyDPoPProof } from './lib/08-jwt-dpop.ts';
 
 /**
  * Module 08: JOSE Architecture, JWT Vulnerabilities & Sender-Constrained Tokens (DPoP)
  * Demonstrates defense against alg:none and RS256/HS256 algorithm confusion,
  * explicit typ enforcement (RFC 9068), and DPoP Proof verification (RFC 9449).
  */
-
-// Compute DPoP access token hash (ath)
-function computeDPoPAth(accessToken: string): string {
-  return crypto.createHash('sha256').update(accessToken, 'ascii').digest('base64url');
-}
 
 describe('Module 08: JWT Vulnerabilities & DPoP Sender-Constraining', () => {
   it("rejects forged tokens using alg: 'none' via strict algorithm allowlists", async () => {
@@ -109,18 +105,13 @@ describe('Module 08: JWT Vulnerabilities & DPoP Sender-Constraining', () => {
       .sign(clientKeys.privateKey);
 
     // 2. Resource Server verifies DPoP Proof
-    // Parse header to extract the client's embedded public JWK
-    const protectedHeader = jose.decodeProtectedHeader(dpopProof);
+    const { protectedHeader, payload } = await verifyDPoPProof(dpopProof, {
+      htm: httpMethod,
+      htu: httpTargetUri,
+      accessToken,
+    });
     assert.equal(protectedHeader.typ, 'dpop+jwt');
     assert.ok(protectedHeader.jwk);
-
-    const importedClientKey = await jose.importJWK(protectedHeader.jwk as jose.JWK, 'ES256');
-
-    // Verify signature with client's public key
-    const { payload } = await jose.jwtVerify(dpopProof, importedClientKey, {
-      typ: 'dpop+jwt',
-      algorithms: ['ES256'],
-    });
 
     // Enforce DPoP invariants:
     assert.equal(payload.htm, httpMethod);

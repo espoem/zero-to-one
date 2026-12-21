@@ -251,6 +251,67 @@ export default {
 
 ---
 
+## 9. Executable Model: Edge Cache Read Path
+
+<!-- algorithm: KV_EDGE_CACHE_GET lib=../examples/lib/edge-models.ts#EdgePoPKVStore -->
+
+```text
+KV_EDGE_CACHE_GET(pop, key, nowMs)
+1   entry = pop.localCache.get(key)
+2   // invariant: a cached entry is reusable only while nowMs - entry.cachedAtMs < entry.ttlMs
+3   if entry exists and nowMs - entry.cachedAtMs < entry.ttlMs
+4       if entry.value == null then return (null, NEGATIVE_CACHE)
+5       return (entry.value, EDGE_CACHE)
+6   record = pop.centralStore.readPrimary(key)
+7   if record is missing
+8       pop.localCache.set(key, {value: null, cachedAtMs: nowMs, ttlMs: pop.defaultCacheTtlMs})
+9       return (null, NEGATIVE_CACHE)
+10  pop.localCache.set(key, {value: record.value, cachedAtMs: nowMs, ttlMs: pop.defaultCacheTtlMs, metadata: record.metadata})
+11  return (record.value, CENTRAL)
+```
+
+The TTL guard on line 3 enforces the freshness invariant before any hit is returned; a miss populates the PoP cache with either the central value or a cached negative result, which explains why newly created keys can remain invisible at a PoP until expiry or invalidation. Implemented in [`../examples/lib/edge-models.ts`](../examples/lib/edge-models.ts) (`EdgePoPKVStore`) and bounded-checked in `../examples/tla/05-kv-edge-cache.tla.ts` (bounds: two PoPs, TTL 1, clock 0–3, 5 actions). Complexity is O(1) expected per local-map lookup plus one central round trip on a miss.
+
+**Optimizations:** negative caching prevents repeated central lookups for missing keys (trade-off: a newly created key stays hidden at that PoP until TTL expiry or invalidation); storing metadata alongside the cached value makes `list()`-style filtering possible without reading full values (trade-off: bounded 1 KiB metadata budget and extra per-entry memory).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Layered TTLs extend flag staleness past the propagation window**
+
+- **Naive assumption / failure mode:** a KV write propagates globally within 60 seconds, so a feature flag flips everywhere within that minute.
+- **Mechanism and observable signal:** the case-study flag engine combines a 10-second isolate memory cache with `cacheTtl: 300`; the isolate refreshes from a KV edge cache that can itself be five minutes stale, so the effective staleness window becomes roughly five minutes rather than 60 seconds, visible as delayed flag flips in one region.
+- **Production practice and trade-off:** size `cacheTtl` and in-isolate caches together against the product's staleness budget, or move strict toggles to a Durable Object; the trade-off is more central reads and latency in exchange for bounded convergence.
+
+**Case 2: Metadata growth crosses the 1 KiB key budget**
+
+- **Naive assumption / failure mode:** arbitrary JSON can be added to KV metadata to power `list()` filtering without changing stored values.
+- **Mechanism and observable signal:** metadata is capped at 1,024 bytes, so adding an index field causes `put()` to reject while local mocks accept it; `list()` views in production lack the new field and code filtering on it drops or misclassifies keys.
+- **Production practice and trade-off:** keep metadata to a small stable schema and store rich payloads in the value or R2; the trade-off is an extra value read for rich filtering in exchange for predictable write success and metadata size.
+
+**Case 3: The 60-second `cacheTtl` floor hides a five-second intent**
+
+- **Naive assumption / failure mode:** passing `cacheTtl: 5` makes an edge PoP refresh a key every five seconds.
+- **Mechanism and observable signal:** the platform floors `cacheTtl` at 60 seconds, so a config change or rollback appears not to take effect for up to a minute while the caller's code suggests five-second freshness; the signal is a stale read window matching the platform minimum rather than the configured value.
+- **Production practice and trade-off:** design flag and config tolerances around the 60-second minimum, or use a strongly consistent store for low-latency revocation; the trade-off is reduced central-store load versus accepting a longer minimum staleness window.
+
+## Expert and Niche Boundary Cases
+
+- **First read misses to central, second read hits the edge cache — Trigger:** a key is read twice at the same PoP within its cache TTL. **Observable signal:** the first call returns `hit: "central"` with the stored value and the second returns `hit: "edge-cache"` without a central read. **Blast radius:** a warm cache hit serves stale data for up to TTL; a miss path that unexpectedly repeats points to imminent expiry or eviction. **Decision/containment rule:** instrument hit-source ratios and alert on central-miss spikes instead of assuming every read is local. Proof: [`../examples/02-kv-consistency.test.ts`](../examples/02-kv-consistency.test.ts) › `"serves reads from edge cache and hits central store on initial miss"` — asserts the first read is a `central` hit with the stored value and the second is an `edge-cache` hit.
+- **Negative lookup blocks a newly created key — Trigger:** a PoP caches a missing-key result and the key is created in the central store before that negative entry expires. **Observable signal:** subsequent reads keep returning `null` from `negative-cache` even though the central value is non-null, and only eviction or TTL expiry reveals the value. **Blast radius:** newly provisioned tokens, aliases, or routes fail to resolve in the PoP that observed the miss first. **Decision/containment rule:** avoid negative-sensitive security decisions in KV and invalidate or version keys after creation when immediate visibility is required. Proof: [`../examples/02-kv-consistency.test.ts`](../examples/02-kv-consistency.test.ts) › `"simulates negative-lookup caching where missing keys are cached as null"` — asserts the created value stays invisible until explicit eviction, after which the read returns the value from central.
+- **Read-modify-write has no atomic primitive — Trigger:** two Workers in different PoPs read a counter or lock key concurrently and write a derived value back. **Observable signal:** lost increments or two concurrent holders of a supposed lock, because KV offers no compare-and-swap or increment operation. **Blast radius:** counters drift downward and mutual exclusion fails across regions. **Decision/containment rule:** implement atomic counters, leases, and locks in a single-threaded Durable Object and keep KV for read-heavy, write-light data. Proof: non-executable — the hermetic model runs single-writer sequential reads and writes and cannot interleave concurrent isolates or lost updates; see [§5 Architectural Selection: Best Uses vs Critical Anti-Patterns](#5-architectural-selection-best-uses-vs-critical-anti-patterns).
+
+## Continuity
+
+- **Previous module:** [Module 04: Caching and Edge Content Delivery](04-caching-and-edge-content-delivery.md) covers HTTP cache objects and invalidation; KV adds a globally replicated key-value store with explicit `cacheTtl` bounds.
+- **Next module:** [Module 06: Durable Objects and Actor Model](06-durable-objects-and-actor-model.md) introduces the strongly consistent single-threaded actor alternative for state that cannot tolerate KV's eventual consistency.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Module 05 is route stop 5 of 12.
+- **Cross-track ownership:** [data-systems · Module 09 §4: Cache Stampede (Thundering Herd) and the XFetch Algorithm](../../../architecture/data-systems/modules/09-caching-theory-and-consistency.md#4-cache-stampede-thundering-herd-and-the-xfetch-algorithm) owns stampede prevention and cache penetration theory; this track adds KV negative-lookup caching and its 60-second minimum edge TTL.
+- **Cross-track ownership:** [distributed-systems · Module 04 §2: The Consistency Hierarchy](../../../architecture/distributed-systems/modules/04-consistency-models-and-linearizability.md#2-the-consistency-hierarchy) owns eventual consistency and session-guarantee definitions; this track adds central-store plus edge-cache propagation behavior and KV anti-patterns.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Explain the architectural trade-offs of Workers KV's central store and edge cache design.</summary>

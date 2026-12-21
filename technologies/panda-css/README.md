@@ -2,7 +2,7 @@
 
 > **Verified against** `@pandacss/dev` 2.4.0 (+ `@pandacss/preset-base`, `@pandacss/preset-panda`, `@pandacss/vite` 2.4.0, native `@pandacss/compiler` on linux-x64), TypeScript 7.0.2, Node 26.12.1, Vite 8.3.5, React 19.3.1, Solid 1.9.17, PostCSS 8.5.32, Playwright 1.64.1 pinned (tests executed with the preinstalled 1.63.0 / Chromium 153; see [Running the tests](#running-the-tests)) on **2026-10-29** (tests re-run 2026-10-30).
 
-Panda CSS is a styling engine from the Chakra UI team: you write typed style objects, recipes and tokens in TypeScript; a Rust compiler built on Oxc reads your source without running it and emits one atomic, cascade-layered stylesheet plus a generated, typed `styled-system` package. This track teaches **Panda 2.x** (2.0.0 shipped 2026-09-29) from the mental model to compiler internals, shipping design systems and migrating from 0.x/1.x, with every claim backed by an executable test.
+Panda CSS is a styling engine from the Chakra UI team: you write typed style objects, recipes and tokens in TypeScript; a Rust compiler built on Oxc reads your source without running it and emits one atomic, cascade-layered stylesheet plus a generated, typed `styled-system` package. This track teaches **Panda 2.x** (2.0.0 shipped 2026-09-29) from the mental model to compiler internals, shipping design systems and migrating from 0.x/1.x, with every claim backed by an executable test. Follow the ordered route, per-module Mastery Ladder and job routes in [STUDY-PATH.md](./STUDY-PATH.md).
 
 ## Prerequisites
 
@@ -55,6 +55,7 @@ technologies/panda-css/
     ├── fixtures/               # positive + negative extraction fixtures, misconfig configs, CSS snapshots, v1 project
     ├── monorepo/               # packages/ds (panda lib) + apps/web (designSystem)
     ├── bench/jsx-style-props/  # type-cost benchmark (all vs minimal)
+    ├── lib/                    # reference procedure implementations behind module pseudocode and procedures tests
     ├── scripts/                # v2 upgrade audit
     └── tests/                  # node --test suites (+ Playwright)
 ```
@@ -76,6 +77,8 @@ Lint and format checks run against the shared root configs: `npm run lint` and `
 
 | Suite | Proves |
 | --- | --- |
+| `procedures.test.ts` | Reference procedures behind the module pseudocode markers (Modules 01–12): atom encoding, config/style merge, pattern props, token graph, theme selectors, recipe resolution, slot recipes, JSX props, literal folding, build-info replay and the v2 upgrade audit, with no Panda CLI or network |
+| `project-atom-registry.test.ts` | The per-file refcounted atom registry modelled by `examples/tla/10-atom-registry.tla.ts`: shared atoms stay active, stale atoms are removed on replace, and removing a file cannot drop another file's atoms |
 | `css-snapshots.test.ts` | Each positive fixture compiles (one CLI run per file) to the committed CSS in `examples/fixtures/__snapshots__/` |
 | `negative-extraction.test.ts` | Dynamic values, default/namespace imports, shadowing, unsupported helpers, JIT recipes, renamed wrappers, pattern-prop traps, and v1 → v2 misconfigurations produce **no** CSS (or the documented warning) |
 | `runtime.test.ts` | Class strings from `css`, `cx`, `cva`, `sva` and config recipes |
@@ -89,15 +92,15 @@ Lint and format checks run against the shared root configs: `npm run lint` and `
 
 **Playwright** is pinned as a devDependency (`playwright@1.64.1`, the stable release on 2026-10-30); `npx playwright install chromium` downloads the matching browser (Chrome for Testing 156). Browser binaries are tied to the Playwright build that downloaded them, so [`helpers/browser.ts`](./examples/tests/helpers/browser.ts) tries the pinned build first and then any other `playwright` resolvable from `NODE_PATH`, using the first one that launches Chromium, and prints which one it used (`# e2e using playwright …`). If none can launch, the e2e suites **skip with the reason** instead of failing. In the authoring sandbox `playwright install` was not allowed: the pinned 1.64.1 had no browser, so the suites ran on the preinstalled Playwright 1.63.0 with Chromium 153.0.8010.12. Results on Chrome 156 have not been observed here.
 
-Last run (2026-10-29): `npm run typecheck` clean; `npm test` **118/118 passing**; Mermaid diagrams parse with Mermaid 11 and 12 (`tools/mermaid-check`).
+Last run (2026-12-20): `npm run typecheck` clean; `npm test` **86/86 passing** where Playwright/Chromium is unavailable (the six e2e suites, 45 browser tests in total, skip cleanly with the missing-browser reason; the suite is 131 tests with Chromium); TLA-ts 1 positive + 1 negative spec, 0 issues; Mermaid diagrams parse with Mermaid 11 and 12 (`tools/mermaid-check`).
 
 ## Certifications & Exams
 
-**No official certification exists for Panda CSS** (verified 2026-10-29: neither Chakra Systems, the OpenJS Foundation nor any recognised third party offers one). Per AGENTS.md, the track prepares for the recognised substitute, the **senior frontend / design-system interview format**:
+**No official certification exists for Panda CSS** (verified 2026-10-29: neither Chakra Systems, the OpenJS Foundation nor any recognised third party offers one). Per AGENTS.md, the track prepares for the recognised substitute, the **frontend / design-system interview format**:
 
 | Exam / format | Vendor | Guide | Version / date verified | Product version | Status | Format |
 | --- | --- | --- | --- | --- | --- | --- |
-| Senior frontend technical interview (CSS-in-JS / build tooling) | Industry practice (no vendor) | [`exams/README.md`](./exams/README.md) | 2026-10-29 | Panda 2.4 | Active practice | Concept + debugging questions, 45–60 min |
+| Frontend technical interview (CSS-in-JS / build tooling) | Industry practice (no vendor) | [`exams/README.md`](./exams/README.md) | 2026-10-29 | Panda 2.4 | Active practice | Concept + debugging questions, 45–60 min |
 | Design-system interview / system design | Industry practice | [`exams/README.md`](./exams/README.md) | 2026-10-29 | Panda 2.4 | Active practice | Token/theming/component-API design, 45–60 min |
 | Live coding / take-home | Industry practice | [`exams/interview.md`](./exams/interview.md) hands-on tasks | 2026-10-29 | Panda 2.4 | Active practice | Build/fix/migrate a component, 45–90 min; each task has a verification test |
 

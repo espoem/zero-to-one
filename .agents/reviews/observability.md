@@ -32,3 +32,12 @@
 ## Resolution (author fills)
 
 - [x] All findings resolved, implemented in `observability-model.ts`, tested across 52 rigorous test cases, and verified.
+
+## Mastery revitalization lane (OpenCode delegated lane) · 2026-12-20
+
+- Completed mastery layers in all 13 modules (39 Study Cases, 39 Expert bullets), added `STUDY-PATH.md`, 14 pseudocode markers linked to `examples/ts/lib/observability-model.ts`, 2 positive + 2 negative TLA-ts specs with faithful mutants, anchored all 65 exam Refs with official URLs, added mock examination and complete 65-row scoring key. Track gates and scoped root checks passed (53 tests + `test:tla` 0 issues).
+- Modeled stateful specs: `09-loki-ingester` (stream cardinality), `10-consistent-hash-ring` (ring wrap-around).
+- TLA-ts triage: cardinality product, traceparent parser, PromQL rate loop, burn-rate functions, dashboard schema predicate, ESQL simulator, series-limit guard, collector memory guard, TSDB compaction, native histogram quantile scan, Alertmanager router, `correlateLogRecord` — tla: not applicable — pure stateless arithmetic/transform/route helpers.
+- Residual concerns from lane (not fixed): pre-existing module Proof Map tables cite titles that do not match active tests and some placeholder tests are vacuous; modules 08–13 retain original inline TS sketches that differ in places from canonical `observability-model.ts` (canonical implementation is linked/marked by pseudocode markers).
+
+- Correction (2026-12-20, cycle-2 integration): the residual concern above about Proof Map titles and vacuous placeholder tests is superseded. All 13 modules now carry 52 exact-title Proof Map rows matched to lib-backed `observability-model.ts` assertions, and the 53 hermetic tests pass. The modules 08–13 inline sketches note remains historical context only.

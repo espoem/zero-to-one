@@ -255,6 +255,59 @@ def get_safe_file_content(base_dir: Path, user_supplied_path: str) -> str:
     return target_path.read_text(encoding="utf-8")
 ```
 
+<!-- algorithm: RESOLVE_SAFE_PATH lib=../examples/lib/safe_path.py#resolve_safe_path -->
+
+```text
+RESOLVE_SAFE_PATH(base_dir, user_supplied_path)
+1  base ← canonicalize(base_dir)
+2  target ← canonicalize(base / user_supplied_path)
+3  // invariant: containment is checked on the canonical path after symlinks and ".." are resolved
+4  if target is not inside base
+5      raise PermissionError("Directory traversal detected")
+6  if target is not an existing regular file
+7      raise FileNotFoundError
+8  return target
+```
+
+**Complexity:** $O(P)$ path resolution for $P$ path components, plus one `stat` syscall; independent of file size because only the path is validated before open.
+
+**Optimizations:** Resolving both sides before `is_relative_to` collapses `..`, absolute components, and symlinks into one containment predicate; validating a single canonical path avoids blacklist string matching; the trade-off is a time-of-check-to-time-of-use window between validation and open, which production code narrows by opening with directory file descriptors and `O_NOFOLLOW` when the directory is attacker-writable. The implementation lives in [examples/lib/safe_path.py](../examples/lib/safe_path.py).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Custom log fields overwrite reserved telemetry keys**
+
+- **Naive assumption / failure mode:** A JSON formatter merges arbitrary `extra_fields` into the log payload with `payload.update(record.extra_fields)`, assuming extra keys add context and never collide with core fields.
+- **Mechanism and observable signal:** A caller-supplied or deserialized field named `level`, `message`, or `timestamp` replaces the canonical value in the emitted JSON; the observable signal is logs whose severity is spoofed or whose message no longer matches the event, breaking alert rules and audit queries.
+- **Production practice and trade-off:** Namespace custom attributes under a dedicated key or reject reserved names before merging, and validate structured fields at the logging boundary; the trade-off is a stricter log schema in exchange for trustworthy alerting and audit trails.
+
+**Case 2: PEP 686 UTF-8 default meets legacy-encoded files**
+
+- **Naive assumption / failure mode:** A service upgraded to Python 3.15 assumes existing data files written with a legacy locale encoding will still decode because they worked on previous deployments.
+- **Mechanism and observable signal:** Default text encoding is now UTF-8 rather than the host locale, so reading a legacy file with `open(path, "r")` now raises `UnicodeDecodeError` or decodes bytes differently instead of using the old locale codec; the observable signal is startup or batch failures only on migrations containing non-UTF-8 data.
+- **Production practice and trade-off:** Audit external file and pipe boundaries, pass an explicit encoding for legacy formats, and migrate stored data to UTF-8 before switching interpreters; the trade-off is explicit encoding annotations or one-time conversion work in exchange for predictable cross-platform behaviour.
+
+**Case 3: `SIGTERM` handler exits before draining active work**
+
+- **Naive assumption / failure mode:** A signal handler sets a shutdown flag and the main coroutine exits immediately, assuming the container runtime will wait for in-flight requests or background tasks.
+- **Mechanism and observable signal:** Exiting `asyncio.run` cancels unfinished tasks and closes resources while non-daemon workers or pending writes may still be active; the observable signal is client connection resets, lost in-flight transactions, or the orchestrator sending `SIGKILL` after the grace period because teardown exceeded its budget.
+- **Production practice and trade-off:** Stop accepting new work first, drain active requests and background tasks with a bounded timeout, flush telemetry, and close pools before exiting with status zero; the trade-off is added shutdown orchestration complexity in exchange for no dropped requests during deploys.
+
+## Expert and Niche Boundary Cases
+
+- **Signal handlers are restricted to the main thread — Trigger:** A library or embedded service calls `signal.signal` or installs a loop signal handler from a worker thread. **Observable signal:** Registration raises `ValueError` or an equivalent runtime error because Python delivers signals only to the main thread, and `loop.add_signal_handler` is additionally Unix-oriented. **Blast radius:** Service startup crashes when the application entry point is hosted inside a worker thread. **Decision/containment rule:** Install signal handlers in the process main thread during entry-point setup and communicate shutdown to worker threads through events or queues. Proof: non-executable — the pytest suite registers `loop.add_signal_handler` on the main thread (`test_asyncio_signal_handling_lifecycle`) but has no worker-thread `signal.signal` rejection test; see [§1.1](#11-synchronous-vs-asynchronous-signal-handling).
+- **HMAC-signing pickle authenticates but does not sanitize — Trigger:** A service verifies an HMAC over a pickle payload before calling `pickle.loads`, while the signing key is shared with an untrusted client or another compromised service. **Observable signal:** Signature verification passes and `__reduce__` executes arbitrary callables during unpickle because integrity protection never constrains the payload's instruction stream. **Blast radius:** Any trust boundary that accepts signed pickle from partially trusted producers. **Decision/containment rule:** Use signatures only between fully trusted producers of the same secret, and never unpickle external or cross-tenant data regardless of HMAC; prefer JSON or typed schemas at boundaries. Proof: non-executable — the pytest suite demonstrates `__reduce__` execution and HMAC tamper rejection separately (`test_pickle_reduce_execution_and_hmac_tamper_proofing`) but has no validly signed malicious pickle test showing HMAC does not sanitize; see [§5.1](#51-the-pickle-remote-code-execution-rce-exploit).
+- **Time-of-check to time-of-use window after path canonicalization — Trigger:** An attacker with write access to a directory inside the allowed root swaps a validated regular file for a symlink between `is_relative_to` validation and `read_text`. **Observable signal:** The canonical check passed on the old target, while the open follows the new symlink to a path outside the sandbox. **Blast radius:** File-serving endpoints where upload or cache directories are writable by less-privileged users. **Decision/containment rule:** Open with directory file descriptors and no-follow semantics where supported, or store files under server-generated names in directories not writable by request handlers; the trade-off is platform-specific low-level I/O in exchange for closing the race. Proof: non-executable — the pytest suite tests canonical path-traversal rejection (`test_path_traversal_defense`) but has no symlink-swap race between validation and read; see [§5.3](#53-path-traversal-defenses).
+
+## Continuity
+
+- **Previous module:** [Module 12: Performance Profiling & Optimization](12-performance-profiling-and-optimization.md) covered measurement-driven hot-path work; this module adds lifecycle, telemetry, packaging, and security hardening for production services.
+- **Next module:** [Module 14: Then vs Now, Version History & Capstone](14-then-vs-now-version-history-and-capstone.md) synthesizes the track's changes across releases and integrates the orchestration capstone.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — this is stop 13 of 15 on the ordered route, covering graceful signals, structured JSON logs, PEP 686 UTF-8 mode, minimal `uv` containers, and pickle/subprocess/path defenses.
+- **Cross-track ownership:** [architecture/security-identity · Module 11 §3: A05:2025 — The Injection Families](../../../architecture/security-identity/modules/11-web-and-api-vulnerability-classes.md#3-a052025--the-injection-families) owns generic injection and insecure-deserialization taxonomy; [technologies/containers · Module 08 §5: Multi-Stage Pipeline Architecture and Attack Surface Reduction](../../../technologies/containers/modules/08-building-images-dockerfile-and-buildkit.md#5-multi-stage-pipeline-architecture-and-attack-surface-reduction) owns container build theory; this track adds Python-specific pickle, subprocess, path, logging, and signal realization.
+
 ---
 
 ## Interview Drill

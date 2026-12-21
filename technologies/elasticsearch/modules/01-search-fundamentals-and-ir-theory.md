@@ -139,6 +139,21 @@ Three differences from the textbook formula in the data-systems module matter:
 2. **No $(k_1 + 1)$ factor in the numerator.** Lucene 8 dropped this constant because it does not change the ranking. Elasticsearch's explain output still shows a `boost` of `2.2` (that is, $k_1 + 1$) on many versions, kept for score compatibility with older indices. Rankings are identical either way; absolute scores differ by a constant factor. Never compare raw scores across clusters or versions.
 3. **The length is quantised** (§2.3).
 
+<!-- algorithm: BM25_SCORE lib=../examples/lib/search.ts#bm25 -->
+
+```text
+BM25_SCORE(tf, fieldLengthByte, stats, k1, b)
+ 1  avgdl ← stats.sumTotalTermFreq / stats.docCount
+ 2  if stats.docCount = 0 or avgdl = 0 then return 0
+ 3  norm ← byte4ToInt(fieldLengthByte)
+ 4  idf ← ln(1 + (stats.docCount - stats.docFreq + 0.5) / (stats.docFreq + 0.5))
+ 5  tfNorm ← tf / (tf + k1 · (1 - b + b · norm / avgdl))
+ 6  // invariant: idf > 0 because the log argument exceeds 1 for every docFreq ≥ 0, and 0 ≤ tfNorm < 1 because the denominator exceeds tf when k1 > 0 and b ≥ 0
+ 7  return idf · tfNorm
+```
+
+**Optimizations:** Lucene omits the constant $(k_1 + 1)$ numerator (it preserves ranking and saves a multiply per term), stores the document length in a single quantised byte via `intToByte4` (4–7 bytes saved per doc per field at the cost of up to ~1/8 relative length error), and evaluates only postings blocks whose impact upper bound can enter the top $k$ (block-max WAND). The textbook form is [data-systems · Module 03 §2](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#2-inverted-indexes-and-text-retrieval-tf-idf-and-bm25); the tested implementation is [`../examples/lib/search.ts`](../examples/lib/search.ts) (`bm25`). Time $O(1)$ per scored term per document (excluding postings traversal); space $O(1)$ beyond the postings.
+
 ### 3.1 A worked example
 
 The test corpus has four `title` values with token counts 4, 12, 2 and 2, so $\mathrm{avgdl} = 20/4 = 5$. For the query `sugar`, only doc 3 matches, with $\mathit{tf} = 1$, $|d| = 2$, $N = 4$, $n = 1$:
@@ -378,6 +393,33 @@ Elasticsearch implements these in the **Ranking Evaluation API** (`_rank_eval`) 
 - **Fix:** none needed; it is by design. If length matters more precisely, add an explicit numeric length field and use it in a `function_score`/`rank_feature` clause.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Shard-local BM25 statistics flip ranking after a split**
+
+- **Naive assumption / failure mode:** Relevance is a property of the document text, so adding primary shards through `_split` or reindexing into more primaries leaves the ranking unchanged.
+- **Mechanism and observable signal:** Each shard scores with its own $N$, $n_t$ and $\mathrm{avgdl}$ (§4); splitting remaps documents onto $kP$ shards, so two near-identical documents land in shards with different local statistics and `_explain` shows different `n`, `N` and `avgdl` values while scores drift even though no text changed.
+- **Production practice and trade-off:** For strict score parity use one primary or `search_type=dfs_query_then_fetch`, which adds a statistics round trip and cost; for large uniform indices accept shard-local variance and gate relevance changes with ranking comparisons rather than raw score assertions.
+
+**Case 2: Update churn plus length-norm quantisation shifts unrelated scores**
+
+- **Naive assumption / failure mode:** Updating one document changes only that document's score, and the old version disappears from the index immediately.
+- **Mechanism and observable signal:** An update is a delete plus an insert; the tombstoned copy stays in postings and still inflates `docFreq` and `avgdl` until a merge, while `intToByte4` maps lengths 1000 and 1010 to the same byte; `_explain` reports rising `n` and `avgdl` drift on untouched documents and `_cat/segments` shows deleted-doc ratios climbing.
+- **Production practice and trade-off:** Accept nondeterministic raw scores during writes, or force-merge/reindex a read-only snapshot for reproducible evaluation; force-merging costs I/O and write amplification, and delaying it keeps the score drift.
+
+## Expert and Niche Boundary Cases
+
+- **Term-dictionary byte order diverges from UTF-16 collation — Trigger:** A `range` query, `terms` aggregation or `composite` page boundary on a `keyword` field containing characters outside the BMP or full-width forms. **Observable signal:** Returned order and range membership follow unsigned UTF-8 bytes, so results disagree with JavaScript `localeCompare` or `String` comparison. **Blast radius:** Range filters, composite cursors and bucket ordering silently skip or reorder values when the application assumes UTF-16 order. **Decision/containment rule:** Treat keywords as opaque byte strings; use an ICU collation keyword for linguistic ordering and numeric/date fields for ordered ranges. Proof: [`../examples/01-search-fundamentals.test.ts`](../examples/01-search-fundamentals.test.ts) › `"keeps the term dictionary sorted by UTF-8 bytes, not UTF-16 code units"` — asserts the term dictionary order for the conflicting pair follows UTF-8 bytes.
+- **Lucene's idf clamp keeps every query term non-decreasing — Trigger:** A query adds a term that appears in every document (for example a stop word that survived analysis) next to a selective term. **Observable signal:** The document's BM25 score rises or stays equal rather than falling, because `idf is always positive` for any `docFreq ≤ docCount`. **Blast radius:** Relevance engineers relying on a classic RSJ idf or a coordination factor get unexpected score inflation and cannot use common-term presence as a penalty. **Decision/containment rule:** Express exclusion with `must_not` or filter context, never by hoping a common term lowers the score; tune `b`, `k1` or query boosts instead. Proof: [`../examples/01-search-fundamentals.test.ts`](../examples/01-search-fundamentals.test.ts) › `"idf is always positive (Lucene adds 1 inside the log), even for a term in every doc"` — asserts the computed idf is greater than zero when `docFreq === docCount`.
+- **Filter-context equivalence still carries zero score through compound queries — Trigger:** The same selective clause is placed in `bool.filter` in one query and `bool.must` in another. **Observable signal:** Both return the identical document set, while the filter form reports score 0 and the must form reports positive BM25; switching a UI-only constraint to `filter` preserves membership and drops ranking work. **Blast radius:** Moving a clause between contexts changes sort order under `_score`, and moving a ranking clause into `filter` can collapse scores to zero for every hit. **Decision/containment rule:** Put yes/no constraints (tenant, status, ACL) in `filter`; keep free-text intent in `must`/`should` and verify the score tree with `_explain`. Proof: [`../examples/01-search-fundamentals.test.ts`](../examples/01-search-fundamentals.test.ts) › `"a filter clause contributes 0 to the score; the same clause in must contributes BM25"` — asserts the same matching ids with score 0 under `filter` and positive scores under `must`.
+
+## Continuity
+
+- **Next module:** [Module 02: Cluster Architecture, the Write Path and Near-Real-Time Search](02-cluster-architecture-and-near-real-time-search.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 1 (retrieval and BM25 foundation).
+- **Cross-track ownership:** [data-systems · Module 03 §2: Inverted Indexes and Text Retrieval: TF-IDF and BM25](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#2-inverted-indexes-and-text-retrieval-tf-idf-and-bm25) owns general inverted-index, TF-IDF and BM25 theory; this track adds Lucene's exact BM25 idf, one-byte norms, segment structures, per-shard statistics and block-max WAND.
+- **Cross-track ownership:** [data-systems · Module 03 §4: Vector Search and Approximate Nearest Neighbors (ANN)](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#4-vector-search-and-approximate-nearest-neighbors-ann) owns ANN theory; this track adds Lucene's HNSW-per-segment realisation in Module 09.
 
 ## Interview Drill
 

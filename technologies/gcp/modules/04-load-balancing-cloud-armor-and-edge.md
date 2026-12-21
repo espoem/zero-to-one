@@ -73,6 +73,31 @@ flowchart TD
 | **External Passthrough Network LB** | Layer 4 | Regional | Compute Engine Instance Groups, Zonal NEGs. | **Preserves original client IP** directly in IP header (Direct Server Return); handles non-HTTP protocols; millions of QPS. |
 | **Internal Passthrough Network LB** | Layer 4 | Regional | Compute Engine Instance Groups, Zonal NEGs. | Direct Andromeda SDN kernel forwarding; zero proxy latency; private RFC 1918 VIP; high-throughput database tiers. |
 
+### Load Balancer Selection Procedure
+
+The decision tree is implemented as `selectLoadBalancer` in [`../examples/lib/04-edge-models.ts`](../examples/lib/04-edge-models.ts) and verified by the suite in `../examples/07-edge-cdn-and-lb.test.ts`.
+
+<!-- algorithm: LOAD_BALANCER_SELECT lib=../examples/lib/04-edge-models.ts#selectLoadBalancer -->
+
+```text
+LOAD_BALANCER_SELECT(request)
+ 1  if request.layer = L7                                // invariant: every L7 request terminates at an Application Load Balancer, never a network LB
+ 2      if request.exposure = INTERNAL
+ 3          return INTERNAL_APPLICATION
+ 4      if request.scope = REGIONAL
+ 5          return REGIONAL_EXTERNAL_APPLICATION          // invariant: regional policy keeps proxy termination inside one region
+ 6      return GLOBAL_EXTERNAL_APPLICATION
+ 7  if request.proxyMode = PROXY
+ 8      return EXTERNAL_PROXY_NETWORK
+ 9  if request.exposure = INTERNAL
+10      return INTERNAL_PASSTHROUGH_NETWORK
+11  return EXTERNAL_PASSTHROUGH_NETWORK                  // invariant: L4 passthrough uses Direct Server Return and preserves the client IP
+```
+
+**Complexity:** $O(1)$ time and $O(1)$ space over the four request attributes.
+
+**Optimizations:** A fixed decision order checks the protocol layer first and eliminates every incompatible backend type in one branch, avoiding a matrix scan; the selector intentionally omits backend-health and capacity checks so policy selection stays pure and testable, leaving those runtime checks to the data plane.
+
 ---
 
 ## 3. Serverless Network Endpoint Groups (Serverless NEGs)
@@ -162,6 +187,35 @@ gcloud compute url-maps invalidate-cdn-cache corp-web-url-map \
   --path="/assets/*.js" \
   --async
 ```
+
+### Cloud CDN Cacheability Decision Procedure
+
+The cache-mode decision is implemented as `evaluateCdnCacheability` in [`../examples/lib/04-edge-models.ts`](../examples/lib/04-edge-models.ts) and verified by the suite in `../examples/07-edge-cdn-and-lb.test.ts`.
+
+<!-- algorithm: CDN_CACHE_DECISION lib=../examples/lib/04-edge-models.ts#evaluateCdnCacheability -->
+
+```text
+CDN_CACHE_DECISION(mode, response)
+ 1  if response.statusCode != 200
+ 2      return NOT_CACHEABLE                    // invariant: non-200 responses never enter the edge cache
+ 3  directives <- LOWERCASE(response.cacheControl or '')
+ 4  forbidden <- MATCHES(directives, /private|no-store|no-cache/)
+ 5  if mode = FORCE_CACHE_ALL
+ 6      return CACHEABLE                       // invariant: FORCE_CACHE_ALL overrides every origin Cache-Control directive
+ 7  if mode = USE_ORIGIN_HEADERS
+ 8      if not MATCHES(directives, /\bpublic\b/) or not POSITIVE_MAX_AGE(directives) or forbidden
+ 9          return NOT_CACHEABLE
+10      return CACHEABLE
+11  if forbidden                               // CACHE_ALL_STATIC respects origin no-cache directives
+12      return NOT_CACHEABLE
+13  if contentType in STATIC_TYPES or STARTS_WITH(contentType, image/, font/, video/, audio/)
+14      return CACHEABLE
+15  return NOT_CACHEABLE                       // dynamic API payloads stay uncached by default
+```
+
+**Complexity:** $O(|h|)$ time and $O(1)$ space in the length of the `Cache-Control` header string.
+
+**Optimizations:** Evaluating the HTTP 200 and mode checks before parsing directives short-circuits the common static-asset path; `FORCE_CACHE_ALL` skips directive parsing entirely, which is fastest but removes the origin's private/no-store safety net, so it must only be enabled on backends that never emit personalized responses.
 
 ---
 
@@ -284,7 +338,7 @@ flowchart TD
 
 ## 8. Hands-On Verification & Lab Exercise
 
-To verify that the load balancing models, Cloud Armor rules, and edge routing configurations are functionally validated, execute the test runner:
+The CDN cacheability, cache-key, and load-balancer selector models in [`../examples/lib/04-edge-models.ts`](../examples/lib/04-edge-models.ts) are exercised by `examples/07-edge-cdn-and-lb.test.ts`; run the track test runner to verify the full edge model suite:
 
 ```bash
 cd technologies/gcp
@@ -293,10 +347,44 @@ mise exec -- npm test
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Cloud CDN cache key omits a tenant-varying header**
+
+- **Naive assumption / failure mode:** caching is safe because each tenant uses a distinct path or cookie, and Cloud CDN's default cache key includes everything that distinguishes responses.
+- **Mechanism and observable signal:** the cache key is composed only of host, URI path, sorted whitelisted query parameters, and selected headers; a response that varies by an omitted header such as `Accept-Language` or a custom tenant header collapses two variants into one key, so the second tenant receives the first tenant's cached body with `X-Cache-Status: HIT`.
+- **Production practice and trade-off:** include the varying header in the cache key or split tenants onto distinct Host/backend buckets, then purge the affected path; adding headers to the key increases cache fragmentation and lowers hit ratio, while omitting them risks cross-tenant leakage.
+
+**Case 2: Per-IP Cloud Armor rate limiting bans a corporate NAT egress**
+
+- **Naive assumption / failure mode:** rate limiting keyed on the client IP punishes only abusive clients because each user has a unique address.
+- **Mechanism and observable signal:** an office or carrier NAT presents thousands of legitimate employees behind one source IP, so requests to a rule such as 100 requests per minute per IP trip the threshold and return HTTP 429 or a temporary ban to the whole office; the signal is a burst of 429 responses concentrated on one IP while per-user traffic stays normal.
+- **Production practice and trade-off:** key the rate limit on an authenticated identifier, cookie, or route-specific header, or raise thresholds for shared egress; per-user keys require trustworthy identity or cookies and can be rotated by attackers, while per-IP keys are cheap but blunt behind NAT.
+
+**Case 3: Missing or stale DNS authorization CNAME blocks Certificate Manager renewal**
+
+- **Naive assumption / failure mode:** once a Google-managed certificate is attached to a target HTTPS proxy it renews indefinitely without further DNS changes.
+- **Mechanism and observable signal:** Certificate Manager validates domain ownership through a DNS authorization record such as `_acme-challenge.example.com`; if that CNAME is removed or delegated to a zone that no longer answers it during renewal, the certificate returns to a provisioning or failed state and clients see TLS handshake failures at the load balancer edge while the backend remains healthy.
+- **Production practice and trade-off:** delegate the authorization records to a DNS zone controlled by the platform team and monitor certificate provisioning state and expiry; automated DNS delegation adds IAM and zone-management complexity but avoids a manual renewal outage.
+
+## Expert and Niche Boundary Cases
+
+- **USE_ORIGIN_HEADERS refuses responses without public positive max-age — Trigger:** a backend responds with HTTP 200 and either `private, max-age=3600`, `public, max-age=0`, or no Cache-Control at all while the backend cache mode is `USE_ORIGIN_HEADERS`; **Observable signal:** the cache decision is not cacheable, so every request traverses the backbone to the origin; **Blast radius:** origin latency and egress cost for that route, not data leakage; **Decision/containment rule:** set explicit `public, max-age=<positive>` on truly shareable responses and leave authenticated responses private; Proof: [`../examples/07-edge-cdn-and-lb.test.ts`](../examples/07-edge-cdn-and-lb.test.ts) › `"USE_ORIGIN_HEADERS requires public cacheable directives with positive max-age"` — asserts private and zero-max-age responses are rejected while `public, max-age=86400` is cacheable.
+- **CACHE_ALL_STATIC skips dynamic JSON while caching static assets — Trigger:** the default `CACHE_ALL_STATIC` mode receives a response with a static content type such as `text/javascript` or a dynamic `application/json` response; **Observable signal:** the static asset is cacheable with no origin directives while the JSON response is not cached; **Blast radius:** dynamic API routes accidentally served from a shared cache only if the content type is misclassified or the mode is changed to `FORCE_CACHE_ALL`; **Decision/containment rule:** keep API and static routes on separate backend services with separate cache modes; Proof: [`../examples/07-edge-cdn-and-lb.test.ts`](../examples/07-edge-cdn-and-lb.test.ts) › `"CACHE_ALL_STATIC caches static assets and skips dynamic JSON responses"` — asserts JavaScript is cacheable and `application/json` is not under the default mode.
+- **Certificate Maps decouple hostname scale from proxy reconfiguration — Trigger:** a load balancer must serve a new exact hostname or wildcard alongside existing certificates without replacing the Target HTTPS Proxy; **Observable signal:** adding a certificate map entry binds the new domain pattern to a certificate while the proxy still references the same single certificate map, which scales past 100,000 domains; **Blast radius:** a mis-ordered or missing map entry affects only the hostnames matching that pattern, while a proxy replacement would touch every hostname on the load balancer; **Decision/containment rule:** manage exact and wildcard entries through a map resource with explicit priority and verify DNS authorization for each managed certificate; Proof: non-executable — the suite covers cache and load-balancer selection, not Certificate Manager map resolution; see [§7 Certificate Manager and TLS Automation Architecture](#7-certificate-manager-and-tls-automation-architecture).
+
+## Continuity
+
+- **Previous module:** [Module 03: VPC Networking, Firewalls, and Hybrid Connectivity](03-vpc-networking-firewalls-and-hybrid-connectivity.md) supplies the global VPC, subnets, and hybrid paths that load balancer backends and health checks target.
+- **Next module:** [Module 05: Compute Engine, Cloud Run, and GKE](05-compute-engine-cloud-run-and-gke.md) adds the compute backends behind load balancers, serverless NEG targets, and autoscaling fleets.
+- **Study path:** [STUDY-PATH.md § Ordered Route](../STUDY-PATH.md#ordered-route) — stop 4 of 10; follows VPC networking and precedes compute, serverless, and SRE ingress paths.
+- **Cross-track ownership:** [cloud-foundations · Module 05 §1: Layer 4 vs. Layer 7 Load Balancing](../../../architecture/cloud-foundations/modules/05-load-balancing-edge-and-dns.md#1-layer-4-vs-layer-7-load-balancing) owns L4/L7 load-balancing theory; this track adds GFE Anycast Application Load Balancers, passthrough network LBs, Serverless NEGs, and regional sovereignty choices.
+- **Cross-track ownership:** [cloud-foundations · Module 05 §4: Edge Caching and Content Delivery Networks (CDNs)](../../../architecture/cloud-foundations/modules/05-load-balancing-edge-and-dns.md#4-edge-caching-and-content-delivery-networks-cdns) owns CDN and cache-key theory; this track adds GCP cache modes, cache-key query whitelists, Cloud Armor priorities, and IAP identity assertions.
+
 ## 9. Interview Drill: Architectural Questions & Scenarios
 
 <details>
-<summary><b>Q1: An enterprise deploys an internal web application on private Compute Engine instances. A junior engineer proposes deploying a VPN concentrator so remote employees can access the tool. Why is Identity-Aware Proxy (IAP) superior to a traditional VPN, and how does the backend verify the caller's identity securely?</b></summary>
+<summary><b>Q1: An enterprise deploys an internal web application on private Compute Engine instances. A solutions architect proposes deploying a VPN concentrator so remote employees can access the tool. Why is Identity-Aware Proxy (IAP) superior to a traditional VPN, and how does the backend verify the caller's identity securely?</b></summary>
 
 **Answer**: **Why IAP is Superior to VPN**:
 

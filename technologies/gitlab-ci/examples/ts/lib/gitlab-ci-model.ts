@@ -166,6 +166,35 @@ export function calculateDORAMetrics(
   };
 }
 
+export interface TrunkBranchPolicy {
+  maxBranchLifespanHours: number;
+  requireMergedToTrunk?: boolean;
+}
+
+export interface FeatureBranchLifecycle {
+  name: string;
+  lifespanHours: number;
+  mergedToTrunk: boolean;
+}
+
+export function validateTrunkBranchLifecycle(
+  branches: FeatureBranchLifecycle[],
+  policy: TrunkBranchPolicy,
+): { valid: boolean; violations: string[] } {
+  const violations: string[] = [];
+  for (const branch of branches) {
+    if (branch.lifespanHours > policy.maxBranchLifespanHours) {
+      violations.push(
+        `Branch ${branch.name} exceeded the ${policy.maxBranchLifespanHours}h trunk-based limit (${branch.lifespanHours}h)`,
+      );
+    }
+    if (policy.requireMergedToTrunk && !branch.mergedToTrunk) {
+      violations.push(`Branch ${branch.name} is not merged into trunk`);
+    }
+  }
+  return { valid: violations.length === 0, violations };
+}
+
 // ============================================================================
 // 2. GitLab CI Execution Model, Stages vs Needs DAG & Precedence (Module 02)
 // ============================================================================
@@ -194,6 +223,7 @@ export interface ArtifactConfig {
 export interface NeedDependency {
   job: string;
   artifacts?: boolean;
+  optional?: boolean;
 }
 
 export interface JobDefinition {
@@ -317,11 +347,20 @@ export function resolveArtifactPropagation(
     return jStageIndex < targetStageIndex && j.artifacts && j.artifacts.paths.length > 0;
   });
 
-  if (!targetJob.needs || targetJob.needs.length === 0) {
+  if (targetJob.needs === undefined) {
     // Classic stage execution: implicitly downloads artifacts from ALL earlier stages!
     return {
       downloadedFrom: earlierJobsWithArtifacts.map((j) => j.name),
       skippedEarlierStageJobs: [],
+    };
+  }
+
+  if (targetJob.needs.length === 0) {
+    // needs: [] means zero dependencies anywhere in the pipeline: the job starts
+    // immediately at pipeline creation and downloads no earlier-stage artifacts.
+    return {
+      downloadedFrom: [],
+      skippedEarlierStageJobs: earlierJobsWithArtifacts.map((j) => j.name),
     };
   }
 
@@ -390,47 +429,78 @@ export function validateArtifactConfig(artifacts?: ArtifactConfig): {
   return { safe: true };
 }
 
-// 14-Level Variable Precedence Hierarchy in GitLab CI/CD
+// 15-Tier Variable Precedence Hierarchy in GitLab CI/CD (highest to lowest)
 export interface VariableScopeContext {
-  triggerVariables?: Record<string, string>; // 1
-  scheduledVariables?: Record<string, string>; // 2
-  manualVariables?: Record<string, string>; // 3
-  parentPipelineVariables?: Record<string, string>; // 4
+  policyVariables?: Record<string, string>; // 1
+  manualVariables?: Record<string, string>; // 2
+  triggerVariables?: Record<string, string>; // 3 (pipeline variable: triggers API)
+  scheduledVariables?: Record<string, string>; // 3 (pipeline variable: schedule)
+  parentPipelineVariables?: Record<string, string>; // 3 (pipeline variable: upstream pipeline)
+  projectEnvVariables?: Record<string, string>; // 4
   projectVariables?: Record<string, string>; // 5
-  projectEnvVariables?: Record<string, string>; // 6
+  groupEnvVariables?: Record<string, string>; // 6
   groupVariables?: Record<string, string>; // 7
-  groupEnvVariables?: Record<string, string>; // 8
-  instanceVariables?: Record<string, string>; // 9
-  jobVariables?: Record<string, string>; // 10
-  rootVariables?: Record<string, string>; // 11
-  inheritedVariables?: Record<string, string>; // 12
-  predefinedVariables?: Record<string, string>; // 13
+  instanceVariables?: Record<string, string>; // 8
+  dotenvVariables?: Record<string, string>; // 9
+  jobRuleVariables?: Record<string, string>; // 10
+  jobVariables?: Record<string, string>; // 11
+  workflowRuleVariables?: Record<string, string>; // 12
+  rootVariables?: Record<string, string>; // 13
   deploymentVariables?: Record<string, string>; // 14
+  predefinedVariables?: Record<string, string>; // 15
 }
 
 export function resolveVariablePrecedence(
   varName: string,
   ctx: VariableScopeContext,
 ): { value: string | undefined; level: number; source: string } {
+  const nonOverridable = new Set([
+    'CI_ENVIRONMENT_ID',
+    'CI_ENVIRONMENT_SLUG',
+    'CI_ENVIRONMENT_URL',
+    'CI_PAGES_URL',
+  ]);
+  if (
+    nonOverridable.has(varName) &&
+    ctx.predefinedVariables &&
+    Object.prototype.hasOwnProperty.call(ctx.predefinedVariables, varName)
+  ) {
+    return {
+      value: ctx.predefinedVariables[varName],
+      level: 15,
+      source: 'Predefined variables (non-overridable)',
+    };
+  }
   const levels: Array<{ level: number; source: string; vars?: Record<string, string> }> = [
-    { level: 1, source: 'Trigger variables', vars: ctx.triggerVariables },
-    { level: 2, source: 'Scheduled pipeline variables', vars: ctx.scheduledVariables },
-    { level: 3, source: 'Manual pipeline run variables', vars: ctx.manualVariables },
+    { level: 1, source: 'Policy variables', vars: ctx.policyVariables },
+    { level: 2, source: 'Manual job variables', vars: ctx.manualVariables },
+    { level: 3, source: 'Pipeline variables (triggers API)', vars: ctx.triggerVariables },
+    { level: 3, source: 'Pipeline variables (pipeline schedule)', vars: ctx.scheduledVariables },
     {
-      level: 4,
-      source: 'Pipeline variables (parent/downstream)',
+      level: 3,
+      source: 'Pipeline variables (upstream pipeline)',
       vars: ctx.parentPipelineVariables,
     },
+    {
+      level: 4,
+      source: 'Project-level environment-scoped variables',
+      vars: ctx.projectEnvVariables,
+    },
     { level: 5, source: 'Project-level CI variables', vars: ctx.projectVariables },
-    { level: 6, source: 'Project-level environment variables', vars: ctx.projectEnvVariables },
+    {
+      level: 6,
+      source: 'Group-level environment-scoped variables',
+      vars: ctx.groupEnvVariables,
+    },
     { level: 7, source: 'Group-level CI variables', vars: ctx.groupVariables },
-    { level: 8, source: 'Group-level environment variables', vars: ctx.groupEnvVariables },
-    { level: 9, source: 'Instance-level variables', vars: ctx.instanceVariables },
-    { level: 10, source: 'Job-level .gitlab-ci.yml variables', vars: ctx.jobVariables },
-    { level: 11, source: 'Root-level .gitlab-ci.yml variables', vars: ctx.rootVariables },
-    { level: 12, source: 'Inherited variables', vars: ctx.inheritedVariables },
-    { level: 13, source: 'Predefined variables', vars: ctx.predefinedVariables },
+    { level: 8, source: 'Instance-level variables', vars: ctx.instanceVariables },
+    { level: 9, source: 'dotenv report variables', vars: ctx.dotenvVariables },
+    { level: 10, source: 'Job-level rules:variables', vars: ctx.jobRuleVariables },
+    { level: 11, source: 'Job-level .gitlab-ci.yml variables', vars: ctx.jobVariables },
+    { level: 12, source: 'workflow:rules:variables', vars: ctx.workflowRuleVariables },
+    { level: 13, source: 'Root-level (global) .gitlab-ci.yml variables', vars: ctx.rootVariables },
     { level: 14, source: 'Deployment variables', vars: ctx.deploymentVariables },
+    { level: 15, source: 'Predefined variables', vars: ctx.predefinedVariables },
   ];
 
   for (const lvl of levels) {
@@ -464,10 +534,17 @@ export function buildPipelineDAG(jobs: Record<string, JobDefinition>): {
     if (job.needs) {
       for (const n of job.needs) {
         const depName = typeof n === 'string' ? n : n.job;
-        if (adj.has(depName)) {
-          adj.get(depName)?.push(name);
-          inDegree.set(name, (inDegree.get(name) ?? 0) + 1);
+        const optional = typeof n === 'string' ? false : n.optional === true;
+        if (!adj.has(depName)) {
+          if (optional) {
+            continue;
+          }
+          throw new Error(
+            `Job '${name}' needs '${depName}', which is missing or pruned by rules: pipeline creation fails unless the need is declared optional.`,
+          );
         }
+        adj.get(depName)?.push(name);
+        inDegree.set(name, (inDegree.get(name) ?? 0) + 1);
       }
     }
   }
@@ -572,13 +649,29 @@ export function resolveReferencesAndExtends(rawConfig: Record<string, any>): Rec
   for (const [key, job] of Object.entries(output)) {
     if (job && typeof job === 'object' && job.extends) {
       const baseKeys = Array.isArray(job.extends) ? job.extends : [job.extends];
+      const isPlainObject = (value: any): value is Record<string, any> =>
+        value !== null && typeof value === 'object' && !Array.isArray(value);
+      const deepMerge = (
+        base: Record<string, any>,
+        override: Record<string, any>,
+      ): Record<string, any> => {
+        const merged: Record<string, any> = { ...base };
+        for (const [field, value] of Object.entries(override)) {
+          if (field === 'extends') continue;
+          merged[field] =
+            isPlainObject(value) && isPlainObject(merged[field])
+              ? deepMerge(merged[field] as Record<string, any>, value)
+              : value;
+        }
+        return merged;
+      };
       let mergedBase: Record<string, any> = {};
       for (const baseKey of baseKeys) {
         if (output[baseKey]) {
-          mergedBase = { ...mergedBase, ...output[baseKey] };
+          mergedBase = deepMerge(mergedBase, output[baseKey]);
         }
       }
-      output[key] = { ...mergedBase, ...job };
+      output[key] = deepMerge(mergedBase, job);
       delete output[key].extends;
     }
   }
@@ -876,7 +969,7 @@ export function signAndGenerateSigstoreBundle(
   artifactDigest: string,
 ): SigstoreCosignBundle {
   return {
-    mediaType: 'application/vnd.dev.sigstore.bundle+json;version=0.2',
+    mediaType: 'application/vnd.dev.sigstore.bundle.v0.3+json',
     verificationMaterial: {
       certificate: {
         claims: { ...oidcClaims },
@@ -1053,8 +1146,12 @@ export function evaluateResourceGroup(
   if (mode === 'oldest_first') {
     next = [...pendingJobs].sort((a, b) => a.createdAt - b.createdAt)[0] ?? null;
   } else if (mode === 'newest_first') {
-    // Newest first automatically supersedes older queued deployments
-    next = [...pendingJobs].sort((a, b) => b.createdAt - a.createdAt)[0] ?? null;
+    // GitLab selects by descending pipeline ID among created/scheduled/waiting jobs;
+    // createdAt only breaks ties when pipeline IDs are equal in synthetic fixtures.
+    next =
+      [...pendingJobs].sort(
+        (a, b) => b.pipelineId - a.pipelineId || b.createdAt - a.createdAt,
+      )[0] ?? null;
   } else {
     // unordered
     next = pendingJobs[0] ?? null;
@@ -1129,7 +1226,7 @@ export function createGitOpsHandoffCommit(
     targetFile: `environments/${manifest.environment}/apps/${manifest.app}/values.yaml`,
     oldDigest: previousDigest,
     newDigest: immutableDigest,
-    commitMessage: `chore(gitops): promote ${manifest.app} to ${immutableDigest} in ${manifest.environment}`,
+    commitMessage: `chore(gitops): promote ${manifest.app} to ${immutableDigest} in ${manifest.environment} [skip ci]`,
   };
 }
 

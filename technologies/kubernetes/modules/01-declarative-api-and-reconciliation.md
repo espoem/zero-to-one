@@ -293,84 +293,92 @@ If Manager $B$ attempts to apply a manifest declaring a field currently owned by
 
 The following algorithm formalizes the execution loop executed by every standard Kubernetes controller (e.g., ReplicaSet Controller, Deployment Controller).
 
+<!-- algorithm: LEVEL_TRIGGERED_RECONCILE lib=../examples/ts/lib/kubernetes-model.ts#ControllerReconciler -->
+
 ```text
-Algorithm: LevelTriggeredReconcile
+LEVEL_TRIGGERED_RECONCILE(Key k, Queue Q, Indexer Indexer, Client Client)
 Input: Key k = (Namespace, Name), Queue Q, InformerIndexer Indexer, APIServerClient Client
 
-Invariant 1: At the start of every reconcile pass, the controller evaluates the latest cached
-             in-memory state of the object, never relying on stale closure arguments.
-Invariant 2: When spec != status, mutations are issued strictly against subresources to eliminate
-             spec generation race conditions.
-Invariant 3: Errors encountered during network I/O or optimistic lock conflicts (HTTP 409)
-             result in rate-limited requeuing with exponential backoff.
+// invariant: At the start of every reconcile pass, the controller evaluates the latest cached
+// in-memory state of the object, never relying on stale closure arguments.
+// invariant: When spec != status, mutations are issued strictly against subresources to eliminate
+// spec generation race conditions.
+// invariant: Errors encountered during network I/O or optimistic lock conflicts (HTTP 409)
+// result in rate-limited requeuing with exponential backoff.
 
-1.  Function RunWorker():
-2.      while true do:
-3.          k, shutdown := Q.Get()
-4.          if shutdown then return
-5.          err := Reconcile(k)
-6.          if err == nil then
-7.              Q.Forget(k)
-8.          else
-9.              if Q.NumRequeues(k) < MAX_RETRY_LIMIT then
-10.                 Q.AddRateLimited(k)
-11.             else
-12.                 Q.Forget(k)
-13.                 LogTerminalError("Reconciliation dropped after max retries", k, err)
-14.             end if
-15.         end if
-16.         Q.Done(k)
-17.     end while
-18. End Function
+ 1  Function RunWorker():
+ 2  while true do:
+ 3  k, shutdown := Q.Get()
+ 4  if shutdown then return
+ 5  err := Reconcile(k)
+ 6  if err == nil then
+ 7  Q.Forget(k)
+ 8  else
+ 9  if Q.NumRequeues(k) < MAX_RETRY_LIMIT then
+10  Q.AddRateLimited(k)
+11  else
+12  Q.Forget(k)
+13  LogTerminalError("Reconciliation dropped after max retries", k, err)
+14  end if
+15  end if
+16  Q.Done(k)
+17  end while
+18  End Function
 
-19. Function Reconcile(k):
-20.     liveObj, exists := Indexer.GetByKey(k)
-21.     if not exists then
-22.         // Object was deleted from etcd; child garbage collection is handled by OwnerReferences
-23.         return nil
-24.     end if
-25.
-26.     // Evaluate Deletion Lifecycle
-27.     if liveObj.Metadata.DeletionTimestamp != nil then
-28.         if HasFinalizer(liveObj, "corp.internal/drain-protection") then
-29.             err := PerformExternalDrain(liveObj)
-30.             if err != nil then return err
-31.             return RemoveFinalizer(Client, liveObj, "corp.internal/drain-protection")
-32.         end if
-33.         return nil
-34.     end if
-35.
-36.     // Select Active Managed Children via Label Selectors
-37.     selector := ParseSetBasedSelector(liveObj.Spec.Selector)
-38.     children := Indexer.ByIndex("labels", selector)
-39.     activeChildren := FilterActiveNonTerminating(children)
-40.
-41.     // Compute Delta Error
-42.     diff := liveObj.Spec.Replicas - Length(activeChildren)
-43.     if diff > 0 then
-44.         for i := 1 to diff do
-45.             newChild := ConstructPodTemplate(liveObj)
-46.             AttachOwnerReference(newChild, liveObj, controller=true, blockOwnerDeletion=true)
-47.             err := Client.Create(newChild)
-48.             if err != nil then return err
-49.         end for
-50.     else if diff < 0 then
-51.         victims := SelectEvictionVictims(activeChildren, Abs(diff))
-52.         for each victim in victims do
-53.             err := Client.Delete(victim)
-54.             if err != nil then return err
-55.         end for
-56.     end if
-57.
-58.     // Update Observed Status
-59.     newStatus := ComputeStatus(activeChildren, liveObj.Metadata.Generation)
-60.     if NeedsStatusUpdate(liveObj.Status, newStatus) then
-61.         liveObj.Status = newStatus
-62.         return Client.UpdateStatus(liveObj)
-63.     end if
-64.     return nil
-65. End Function
+19  Function Reconcile(k):
+20  liveObj, exists := Indexer.GetByKey(k)
+21  if not exists then
+22  // Object was deleted from etcd; child garbage collection is handled by OwnerReferences
+23  return nil
+24  end if
+25
+26  // Evaluate Deletion Lifecycle
+27  if liveObj.Metadata.DeletionTimestamp != nil then
+28  if HasFinalizer(liveObj, "corp.internal/drain-protection") then
+29  err := PerformExternalDrain(liveObj)
+30  if err != nil then return err
+31  return RemoveFinalizer(Client, liveObj, "corp.internal/drain-protection")
+32  end if
+33  return nil
+34  end if
+35
+36  // Select Active Managed Children via Label Selectors
+37  selector := ParseSetBasedSelector(liveObj.Spec.Selector)
+38  children := Indexer.ByIndex("labels", selector)
+39  activeChildren := FilterActiveNonTerminating(children)
+40
+41  // Compute Delta Error
+42  diff := liveObj.Spec.Replicas - Length(activeChildren)
+43  if diff > 0 then
+44  for i := 1 to diff do
+45  newChild := ConstructPodTemplate(liveObj)
+46  AttachOwnerReference(newChild, liveObj, controller=true, blockOwnerDeletion=true)
+47  err := Client.Create(newChild)
+48  if err != nil then return err
+49  end for
+50  else if diff < 0 then
+51  victims := SelectEvictionVictims(activeChildren, Abs(diff))
+52  for each victim in victims do
+53  err := Client.Delete(victim)
+54  if err != nil then return err
+55  end for
+56  end if
+57
+58  // Update Observed Status
+59  newStatus := ComputeStatus(activeChildren, liveObj.Metadata.Generation)
+60  if NeedsStatusUpdate(liveObj.Status, newStatus) then
+61  liveObj.Status = newStatus
+62  return Client.UpdateStatus(liveObj)
+63  end if
+64  return nil
+65  End Function
 ```
+
+**Optimizations:** The worker pool reads keys only from the rate-limited queue and forgets a key after success, so a burst of duplicate events for one object collapses into one reconciliation. Processing children through indexed label lookups instead of a full scan bounds each pass to the matching ReplicaSet set. The trade-off is that stale index entries can delay a single pass until the next watch resync, which is why reconciliation stays level-triggered.
+
+**Complexity:** one reconciliation pass costs $O(N + c)$ where $c$ is the number of active children matching the selector and $N$ is the indexed lookup cost; queued retries are bounded by `MAX_RETRY_LIMIT`.
+
+**Runnable implementation:** [`examples/ts/lib/kubernetes-model.ts`](../examples/ts/lib/kubernetes-model.ts) exports `ControllerReconciler`, which this pseudocode mirrors and which is exercised by the track test suite.
 
 ---
 
@@ -424,6 +432,33 @@ Understanding the progression of declarative API paradigms prevents architectura
 - **Remediation**: Never manually re-label live production pods without understanding ownership links. Perform rolling updates by updating the Pod template (`spec.template.metadata.labels`) while maintaining an invariant, stable selector (`spec.selector.matchLabels`).
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Forced Server-Side Apply takeover strands the previous manager**
+
+- **Naive assumption / failure mode:** A platform team assumes that once a controller owns `spec.replicas`, another manager with `force=true` can take it over without affecting future applies from the original manager.
+- **Mechanism and observable signal:** `force=true` deletes `spec.replicas` from the original manager's `fieldsV1` entry and records the field under the forcing manager; the next non-forced apply by the original manager fails with an HTTP 409 conflict naming `spec.replicas` and the new owner.
+- **Production practice and trade-off:** Give each automation domain a stable manager name and a disjoint field set, reserve `--force-conflicts` for an explicit migration window, and migrate ownership in one coordinated change; forced takeover is fast but makes subsequent non-forced applies fail until ownership is renegotiated.
+
+**Case 2: Foreground deletion waits behind a `blockOwnerDeletion` child**
+
+- **Naive assumption / failure mode:** An operator assumes `kubectl delete` removes the parent Deployment immediately and that child cleanup happens later in the background.
+- **Mechanism and observable signal:** Foreground propagation stamps the parent with `deletionTimestamp` and the `foregroundDeletion` finalizer, then waits for children whose `ownerReferences` set `blockOwnerDeletion: true`; the parent remains `Terminating` while a child controller cannot delete its object, and the child still exists in the API.
+- **Production practice and trade-off:** Use background propagation for leaf-owned workloads unless a child must outlive or gate parent removal, and audit `blockOwnerDeletion` owners during readiness checks; foreground deletion gives ordered teardown but couples parent disappearance to every blocking child's health.
+
+## Expert and Niche Boundary Cases
+
+- **SSA conflict rejects without `force` — Trigger:** A second field manager applies a different value to a field recorded in another manager's `fieldsV1`. **Observable signal:** `FieldOwnershipConflictError` reports the exact `spec.<field>` path and current manager instead of writing to etcd. **Blast radius:** The patched object keeps the old value while the caller assumes the change landed. **Decision/containment rule:** Treat the conflict as a controller design signal, inspect `managedFields`, and only use `force` after confirming ownership intent. Proof: [`../examples/ts/01-declarative-api-and-reconciliation.test.ts`](../examples/ts/01-declarative-api-and-reconciliation.test.ts) › `"negative test: server-side apply detects field manager conflict without force flag"` — asserts the conflict path `spec.replicas`, the current manager, and that the apply throws rather than overwrite.
+- **SSA idempotence under repeated identical patches — Trigger:** The same manager re-applies an unchanged manifest after a successful apply. **Observable signal:** Spec values and metadata identity remain equal across repeated applies even though `resourceVersion` and timestamps change. **Blast radius:** Non-idempotent controllers would otherwise churn etcd and trigger watch feedback loops on every resync. **Decision/containment rule:** Keep manager names stable and make desired manifests deterministic so repeated reconciles converge without owning new fields. Proof: [`../examples/ts/01-declarative-api-and-reconciliation.test.ts`](../examples/ts/01-declarative-api-and-reconciliation.test.ts) › `"property-based test: Server-Side Apply is idempotent for identical patches"` — asserts the spec replicas and object name are unchanged after applying the same patch twice.
+- **Atomic list ownership vs. associative list keying — Trigger:** Two managers apply different entries of `spec.template.spec.containers` and the OpenAPI schema declares the list atomic instead of keyed by `name`. **Observable signal:** The second manager's apply either conflicts on the whole list or the first manager's sidecar entry disappears from the live object. **Blast radius:** Sidecars and injected containers can vanish cluster-wide when one manager replaces an atomic list. **Decision/containment rule:** Rely on `x-kubernetes-list-type: map` plus `x-kubernetes-list-map-keys` for shared arrays and keep atomic arrays owned by a single manager. Proof: non-executable — the track model flattens scalar field ownership and does not encode OpenAPI list-type semantics; see [§6.2](#62-the-modern-standard-server-side-apply-ssa).
+
+## Continuity
+
+- **Next module:** [Module 02: Control Plane Internals](02-control-plane-internals.md) traces how these API objects reach etcd through the kube-apiserver request pipeline and informer caches.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 1 of 14 and starts the declarative-reconciliation and CKA/CKAD foundation route.
+- **Cross-track ownership:** [terraform · Module 01 §2: Declarative Convergence vs. Imperative Orchestration](../../terraform/modules/01-iac-and-terraform-model.md#2-declarative-convergence-vs-imperative-orchestration) owns the declarative desired-state convergence model; this track adds the Kubernetes object, selector, ownerReference, and Server-Side Apply mechanics.
+- **Cross-track ownership:** [argocd · Module 05 §1: Introduction and Drift Detection Mechanics](../../argocd/modules/05-drift-reconciliation-and-app-of-apps.md#1-introduction-and-drift-detection-mechanics) owns GitOps drift detection and self-heal policy; this track adds the Kubernetes API controller, finalizer, and managedFields mechanics.
 
 ## Interview Drill
 

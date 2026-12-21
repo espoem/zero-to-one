@@ -63,3 +63,8 @@ SYLLABUS_AUDIT.md
 # Agent runtime scratch (pi task dirs and local scratch)
 .pi/tasks/
 .scratch/
+
+# TLA-ts generated failure traces and caches
+Program_TTrace_*.tla
+Program_TTrace_*.bin
+.tlacache/

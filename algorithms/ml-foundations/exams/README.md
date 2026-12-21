@@ -1,6 +1,6 @@
 # Machine Learning Foundations: Exam & Interview Coverage Matrix
 
-No single vendor-neutral certification covers numerical ML internals, classical statistical pipelines, eight neural architectures, LLM KV-cache compression, quantization, and production drift detection together. This track prepares engineers for the **Senior / Staff ML Engineer Interview Loop** alongside overlapping domains of **AWS Certified Machine Learning Engineer – Associate (`MLA-C01`)**, mapping every competency domain to modules, runnable proofs, and the 60-question bank in [`ml-foundations.md`](ml-foundations.md).
+No single vendor-neutral certification covers numerical ML internals, classical statistical pipelines, eight neural architectures, LLM KV-cache compression, quantization, and production drift detection together. This track prepares engineers for the **ML Engineer Technical Interview Loop** alongside overlapping domains of **AWS Certified Machine Learning Engineer – Associate (`MLA-C01`)**, mapping every competency domain to modules, runnable proofs, and the 60-question bank in [`ml-foundations.md`](ml-foundations.md).
 
 ---
 

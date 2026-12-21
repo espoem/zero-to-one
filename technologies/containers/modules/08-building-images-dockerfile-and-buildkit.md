@@ -296,8 +296,13 @@ Buildah eliminates the Docker socket entirely from CI/CD runners, preventing con
 
 The following algorithm formalizes how BuildKit evaluates the LLB directed acyclic graph, pruning unreachable operations and scheduling independent nodes concurrently.
 
+**Implementation:** [`examples/ts/lib/containers-model.ts`](../examples/ts/lib/containers-model.ts) exports `BuildKitCacheAnalyzer`.
+
+<!-- algorithm: EVALUATE-LLB-DAG lib=../examples/ts/lib/containers-model.ts#BuildKitCacheAnalyzer -->
+
 ```text
 EVALUATE-LLB-DAG(Graph G = (V, E), TargetNodes T, CacheStore C, WorkerPool W)
+// invariant: ReadyQueue holds exactly the unreached nodes whose in-degree is zero, and cache keys depend only on content hashes and parent keys.
 1  Reachable = FIND-REACHABLE-SUBGRAPH(G, T)
 2  InDegree = COMPUTE-IN-DEGREES(Reachable)
 3  ReadyQueue = ALLOCATE-QUEUE()
@@ -329,6 +334,10 @@ EXECUTE-NODE(u, C, InDegree, ReadyQueue)
 10     if InDegree[v] == 0
 11         ENQUEUE(ReadyQueue, v)
 ```
+
+**Optimizations:** Backward reachability prunes unused stages before scheduling, and Kahn topological scheduling exposes independent branches for concurrent workers while detecting malformed cycles. Cache lookup before execution avoids rerunning cached operations, and rollback of unreachable nodes avoids unnecessary work. The trade-off is that a single content change at a shallow node invalidates all downstream cache keys by design, so Dockerfile ordering and cache mounts become the main optimization lever.
+
+**Complexity:** $O(V + E)$ scheduling work plus cache lookup for each reachable node, with $O(V + E)$ space for the DAG and in-degree map and $O(B)$ hashing for changed file bytes $B$.
 
 ---
 
@@ -421,6 +430,40 @@ RUN apt-get update && apt-get install -y --no-install-recommends large-package \
 ```
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Timestamps do not change a cache key but do change image digests**
+
+- **Naive assumption / failure mode:** Touching a source file without changing its bytes triggers a rebuild, while a build that embeds timestamps is still reproducible.
+- **Mechanism and observable signal:** Content hashing ignores file modification times, so `git checkout` timestamp churn does not invalidate `COPY` caches and only content or permission changes bust them; however, timestamps inside produced layers still change image digests unless clamped by `SOURCE_DATE_EPOCH`, observable as stable cache keys with differing output digests.
+- **Production practice and trade-off:** Use content hashes for cache behavior and force timestamp rewriting for reproducibility, accepting that time-dependent build steps need an explicit fixed epoch.
+
+**Case 2: Remote cache backends widen the trust boundary**
+
+- **Naive assumption / failure mode:** A remote BuildKit cache only stores build artifacts, so enabling it does not add a security surface.
+- **Mechanism and observable signal:** Cache backends such as registry or CI caches return layer snapshots on cache hit, so any principal able to write to the cache can influence what a later build consumes; observable evidence is a cache hit producing an unexpected binary digest or a new artifact not explained by current inputs.
+- **Production practice and trade-off:** Authenticate and scope cache repositories to trusted builders and prefer immutable or access-controlled cache storage for release builds, trading cache hit rate for supply-chain integrity.
+
+**Case 3: Pruned LLB stages hide broken instructions**
+
+- **Naive assumption / failure mode:** Every Dockerfile stage is built during a multi-stage build, so a broken command in any stage fails the build.
+- **Mechanism and observable signal:** BuildKit resolves reachability from the target output and prunes unreferenced stages, so a failing command inside a stage not used by the target is never executed; observable as a successful build with no log lines from the unused stage even though its `RUN` command would fail if built directly.
+- **Production practice and trade-off:** Build every stage explicitly in CI when it is expected to remain valid and delete obsolete stages, trading extra build time for catching rot early.
+
+## Expert and Niche Boundary Cases
+
+- **Optimal layering preserves dependency cache prefix — Trigger:** source code changes while the dependency manifest stays byte-identical. **Observable signal:** the first three optimal steps register cache hits and the first cache bust moves to the source-copy step. **Blast radius:** bad instruction ordering turns one source edit into a full dependency reinstall across every CI run. **Decision/containment rule:** copy manifests before installing dependencies and copy application source afterward, keeping the expensive install step behind a narrow content hash. Proof: [`../examples/ts/08-building-images-dockerfile-and-buildkit.test.ts`](../examples/ts/08-building-images-dockerfile-and-buildkit.test.ts) › `"optimal Dockerfile layering caches expensive npm ci dependencies across source edits"` — the test asserts steps zero through two hit cache and the first cache bust occurs at step three.
+- **Identical inputs produce identical cache keys — Trigger:** two builds run the same instruction sequence with the same file content hashes. **Observable signal:** every step produces an identical cache key across both builds regardless of the actual hash strings. **Blast radius:** nondeterministic cache keys defeat caching and make build behavior differ across runners. **Decision/containment rule:** derive cache keys from a deterministic rolling hash over parents, instruction text, and sorted file hashes. Proof: [`../examples/ts/08-building-images-dockerfile-and-buildkit.test.ts`](../examples/ts/08-building-images-dockerfile-and-buildkit.test.ts) › `"property-based test: identical instructions and file digests produce identical LLB cache keys"` — the property test asserts corresponding cache keys are equal for arbitrary file hashes.
+- **mtime exclusion from cache keys — Trigger:** a filesystem copy updates file modification times without changing file contents. **Observable signal:** the cache key remains stable because modification timestamps are not part of the content digest. **Blast radius:** including mtimes would cause spurious rebuilds after every clone or checkout across CI runners. **Decision/containment rule:** hash content and permissions rather than timestamps and enforce reproducibility through `SOURCE_DATE_EPOCH` instead of cache behavior. Proof: non-executable — content-hash key derivation excludes mtime by specification and the current hermetic suite does not assert a timestamp-only cache hit; see [§3](#3-cryptographic-cache-invalidation-mechanics).
+
+## Continuity
+
+- **Previous module:** [Module 07: OCI Distribution Specification and Registries: Push/Pull Protocol, Token Auth, and Skopeo](07-oci-distribution-and-registries.md) — builds the prerequisite layer completed before this module.
+- **Next module:** [Module 09: Container Networking: veth Pairs, Bridges, nftables NAT, DNS, and Rootless Pasta](09-container-networking.md) — continues from this module into the next layer of the stack.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — stop 8 of 12 on the ordered core route; see the mastery ladder for this module's checkpoints and shelf position.
+- **Cross-track ownership:** [gitlab-ci · Module 06 §5: In-toto and SLSA v1.0 Provenance Attestation](../../../technologies/gitlab-ci/modules/06-supply-chain-security-sbom-cosign-slsa.md#5-in-toto-and-slsa-v10-provenance-attestation) owns CI provenance attestation flow and SLSA levels; this track adds the BuildKit LLB build graph and cache semantics that provenance records.
+- **Cross-track ownership:** [security-identity · Module 12 §4: Package Provenance, Sigstore & SLSA Framework](../../../architecture/security-identity/modules/12-supply-chain-and-dependency-security.md#4-package-provenance-sigstore--slsa-framework) owns provenance trust models and artifact signing theory; this track adds the Dockerfile, secret-mount, and layer-construction realization.
 
 ## Interview Drill
 

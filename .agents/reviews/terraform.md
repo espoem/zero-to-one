@@ -147,3 +147,10 @@ _No P0 blockers found. All deterministic checks (`npm test`, `typecheck`, `lint`
 - [x] P2 #8 fixed in working tree (verified)
 - [x] P3 #1 fixed in working tree (verified)
 - [x] P3 #2 fixed in working tree (verified)
+
+## Mastery revitalization lane (OpenCode delegated lane) · 2026-12-20
+
+- Completed mastery layers in all 12 modules (24 Study Cases, 36 Expert bullets), added `STUDY-PATH.md`, 12 pseudocode markers linked to `examples/ts/lib/terraform-model.ts`, 7 positive + 7 negative TLA-ts specs with faithful mutants, anchored exam Refs and complete 65-question scoring key. Track gates and scoped root checks passed (57 tests + `test:tla` 0 issues).
+- Modeled stateful specs: `01-dag-scheduling`, `03-refresh-modes`, `04-resource-addressing`, `04-lifecycle-protection`, `06-state-lock-cas`, `07-state-refactor`, `11-plan-modifiers`.
+- TLA-ts triage: `terraform-crypto.ts` (SHA-256/AES-GCM/PBKDF2 wrappers), `terraform-ci.ts` (stateless artifact verifier/CI helpers), pure evaluators/serializers in `terraform-model.ts` (Kleene logic, typeCheck, variable evaluation, plan render, state filter, lockfile manager, policy evaluator, address/hash helpers) — tla: not applicable — deterministic single-shot functions or crypto/integration wrappers; stateful protocol pieces are modeled above.
+- Residual: integration suite requires live Docker/CLI and was not run by lane (unchanged skip/fixture behavior).

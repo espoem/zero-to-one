@@ -70,7 +70,7 @@ The curriculum is structured into 13 self-contained, progressive modules:
 
 ### [Module 09 — Vacuum Internals, Freezing, Bloat Mitigation & Storage Reclamation](./modules/09-vacuum-freezing-and-bloat.md)
 
-- **Concepts**: MVCC bloat mechanics, dead tuple accumulation, Free Space Map (`_fsm`) and Visibility Map (`_vm`), Heap-Only Tuples (HOT) intra-page updates and `fillfactor` tuning, autovacuum daemon activation mathematics and per-table aggressive configuration, 32-bit Transaction ID (XID) and MultiXact wraparound mathematical boundaries, emergency freeze scans, the three critical vacuum horizon blockers (long transactions, inactive replication slots, orphaned 2PC prepared transactions), PostgreSQL 18 partitioned maintenance semantics (`VACUUM (ONLY)`), and PostgreSQL 19 native `REPACK CONCURRENTLY`.
+- **Concepts**: MVCC bloat mechanics, dead tuple accumulation, Free Space Map (`_fsm`) and Visibility Map (`_vm`), Heap-Only Tuples (HOT) intra-page updates and `fillfactor` tuning, autovacuum daemon activation mathematics and per-table aggressive configuration, 32-bit Transaction ID (XID) and MultiXact wraparound mathematical boundaries, emergency freeze scans, the three critical vacuum horizon blockers (long transactions, inactive replication slots, orphaned 2PC prepared transactions), PostgreSQL 18 partitioned maintenance semantics (`VACUUM ONLY`), and PostgreSQL 19 native `REPACK CONCURRENTLY`.
 - **Runnable Example**: [`examples/09-vacuum-freezing-and-bloat.ts`](./examples/09-vacuum-freezing-and-bloat.ts) (`npm run test:09`)
 
 ### [Module 10 — Server Programming, Functions, Procedures & Security Architecture](./modules/10-server-programming-and-security.md)
@@ -97,7 +97,7 @@ The curriculum is structured into 13 self-contained, progressive modules:
 
 ## 2. Certifications & Exams
 
-This track directly aligns with and prepares candidates for the official EnterpriseDB (EDB) PostgreSQL certification programs and recognized senior database engineering interview loops:
+This track directly aligns with and prepares candidates for the official EnterpriseDB (EDB) PostgreSQL certification programs and recognized database reliability engineering interview loops:
 
 - **EnterpriseDB Certified Associate (EDB-CA-PG18)**:
   - **Vendor**: EnterpriseDB (EDB)
@@ -109,7 +109,7 @@ This track directly aligns with and prepares candidates for the official Enterpr
   - **Exam Guide**: [EnterpriseDB Training & Certification](https://www.enterprisedb.com/training)
   - **Target Version**: PostgreSQL 18.x
   - **Format**: Scenario-based, architectural, and operational troubleshooting examination; 90 minutes; passing score 70%.
-- **Senior Database Reliability Engineer / DBA Technical Interview Loop**:
+- **Staff-Level Database Reliability Engineer / DBA Technical Interview Loop**:
   - Anchored in CMU 15-445/645 (Database Systems), Kleppmann's _Designing Data-Intensive Applications_ (DDIA), and production post-mortems from high-throughput OLTP clusters.
 
 Full certification domain mappings and question banks:
@@ -121,6 +121,7 @@ Full certification domain mappings and question banks:
 
 ## 3. Fast Lookup Reference & Terminology
 
+- **[STUDY-PATH.md](./STUDY-PATH.md)**: Ordered learning route, per-module mastery ladder, job-to-be-done routes, and cross-track ownership boundaries.
 - **[CHEATSHEET.md](./CHEATSHEET.md)**: Syntax snippets, operators, DDL templates, DML patterns, JSONB operations, and EXPLAIN configurations.
 - **[GLOSSARY.md](./GLOSSARY.md)**: Comprehensive bilingual English ↔ Czech terminology index adhering to repository standards.
 

@@ -93,6 +93,27 @@ flowchart TD
     Comp -->|"exists x: V_A[x] > V_B[x] AND exists y: V_A[y] < V_B[y]"| Conc["V_A || V_B (Concurrent Conflict / Sibling branch)"]
 ```
 
+<!-- algorithm: VECTOR_CLOCK_COMPARE lib=../examples/lib/03-clocks-and-fencing.ts#VectorClock -->
+
+```text
+VECTOR_CLOCK_COMPARE(v1, v2)
+1  hasLess <- false; hasGreater <- false
+2  for i <- 0 to length(v1) - 1
+3      // invariant: hasLess iff exists k < i with v1[k] < v2[k]; hasGreater iff exists k < i with v1[k] > v2[k]
+4      if v1[i] < v2[i] then hasLess <- true
+5      if v1[i] > v2[i] then hasGreater <- true
+6  if not hasLess and not hasGreater then return EQUAL
+7  if hasLess and not hasGreater then return LESS
+8  if hasGreater and not hasLess then return GREATER
+9  return CONCURRENT
+```
+
+The loop tracks strict dominance in both coordinate directions; at termination, neither flag set means coordinate-wise equality, only `hasLess` means $V_1 \le V_2 \land V_1 \neq V_2$ ($V_1 \to V_2$), only `hasGreater` means $V_2 \to V_1$, and both flags set proves incomparability ($V_1 \parallel V_2$). Time complexity is $O(N)$ for $N$ nodes; space complexity is $O(1)$ auxiliary (and $O(N)$ per stored clock vector).
+
+**Optimizations:** Replacing fixed-size arrays with Hybrid Logical Clocks `(l, c)` cuts per-message metadata from $O(N)$ to $O(1)$ (64 bits), trading away exact concurrency detection in favor of a physical-drift-bounded causal order. Dotted Version Vectors compress sibling metadata in leaderless stores when actors outnumber servers.
+
+Runnable TypeScript implementation: [`VectorClock`](../examples/lib/03-clocks-and-fencing.ts).
+
 ```typescript
 export function compareVectorClocks(
   v1: number[],
@@ -185,6 +206,52 @@ flowchart TD
 ```
 
 ---
+
+<!-- algorithm: FENCED_WRITE lib=../examples/lib/03-clocks-and-fencing.ts#FencedStorage -->
+
+```text
+FENCED_WRITE(store, token, value)
+1  // invariant: store.highestToken is monotonically non-decreasing across all accepted writes
+2  if token < store.highestToken
+3      return REJECT("fencing token expired")
+4  store.highestToken <- token
+5  store.data <- value
+6  return ACCEPT
+```
+
+Checking `token < store.highestToken` atomically at the storage boundary rejects every write originating from a stale lease holder once any successor carrying a higher token has written, even after arbitrary client GC pauses or VM suspensions. Time and space complexity are both $O(1)$ per key/shard register (one integer high-water mark stored alongside the value).
+
+**Optimizations:** Persisting `highestToken` in the same atomic conditional write (CAS / SQL `WHERE fencing_token <= $1`) eliminates an extra read round-trip, trading off slightly wider row metadata for atomic storage-side enforcement.
+
+Runnable TypeScript implementation: [`FencedStorage`](../examples/lib/03-clocks-and-fencing.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: NTP Slew vs. Step Corrupting Lease Timers and LWW**
+
+- **Naive assumption / failure mode:** Application workers compute remaining lease TTL with `Date.now()` and stamp database rows using local wall-clock time, assuming NTP guarantees monotonic, aligned timestamps across hosts.
+- **Mechanism and observable signal:** After a VM resume or clock step, `CLOCK_REALTIME` jumps backwards or leads peers by hundreds of milliseconds; lease expiry checks prematurely renew or stay alive past expiration, and LWW drops newer writes with zero error logs (observable only via sudden `chrony`/`ntpd` step events and missing row versions).
+- **Production practice and trade-off:** Use `CLOCK_MONOTONIC` strictly for local elapsed timeouts, never rely on wall-clock LWW for causal updates, and attach logical clocks or TrueTime-style uncertainty intervals to cross-node writes; this adds small metadata or commit-wait latency while eliminating silent clock-skew overwrites.
+
+**Case 2: Vector Clock Explosion from Ephemeral Client IDs**
+
+- **Naive assumption / failure mode:** A team embeds per-client or per-container UUIDs as entries in a Dynamo-style vector clock attached to every shopping-cart or document key.
+- **Mechanism and observable signal:** Auto-scaling pods and mobile reinstalls continuously append new keys to the vector map without pruning; serialized record headers bloat past kilobytes, pushing p99 payload size, network egress, and deserialization GC pauses upward linearly with churned actor count.
+- **Production practice and trade-off:** Scope vector clock entries strictly to stable server/replica IDs (or use HLCs `(l, c)` when exact conflict siblings are not needed) and prune dormant actor entries beyond a bounded retention window; pruning shrinks metadata at the risk of losing exact concurrency history for long-offline actors.
+
+## Expert and Niche Boundary Cases
+
+- **Equal-token retry ambiguity on strict-inequality fence — Trigger:** A storage fence checks `token < highestToken` rather than `<=` so a holder of the active token can retry after a timeout. **Observable signal:** A retried non-idempotent payload carrying the same token passes the fence check and overwrites the earlier write from that same token epoch. **Blast radius:** Intra-epoch duplicate writes break idempotency even when cross-epoch stale holders are rejected. **Decision/containment rule:** Pair `<` fences with per-operation idempotency keys, or enforce `<=` for single-use token-to-write leases. Proof: non-executable — the suite exercises a strictly lower stale token (`33 < 34`) rather than equal-token retries; see [§6](#6-distributed-leases-gc-pauses-and-fencing-tokens).
+- **Lamport scalar order hides true concurrency — Trigger:** Two isolated nodes perform local events (`P1` sends nothing; `P2` ticks locally) producing `L(a) = 1 < L(b) = 2`. **Observable signal:** Comparing scalar Lamport timestamps suggests `a -> b` even though no causal message path exists between `P1` and `P2`. **Blast radius:** Conflict-resolution logic built on scalar timestamps silently discards concurrent branches instead of surfacing siblings. **Decision/containment rule:** Use Vector Clocks (comparing coordinate-wise dominance) whenever detecting `a || b` concurrency is required. Proof: [`../examples/03-clocks-ordering-and-fencing.test.ts`](../examples/03-clocks-ordering-and-fencing.test.ts) › `"Vector Clocks accurately distinguish causal sequence from concurrency"` — asserts `VectorClock.compare` returns `'CONCURRENT'` for `[1,1,0]` vs `[0,0,1]` and `[1,0,0]` vs `[0,0,1]`.
+- **TrueTime uncertainty spikes stall commits globally — Trigger:** GPS antenna loss, leap-second smearing drift, or datacenter network faults widen TrueTime uncertainty $\epsilon$ far above normal ~1–7 ms bounds. **Observable signal:** Commit-wait pause durations ($2\epsilon$) climb sharply, driving read-write transaction tail latency and lock hold times up across shards while `TT.now()` interval width alerts fire. **Blast radius:** Cross-shard lock queues back up and saturate concurrency limits without data corruption. **Decision/containment rule:** Preserve safety by waiting the full reported $2\epsilon$ (never bypass commit-wait), alert on uncertainty percentiles before SLA breach, and shift read-only traffic to bounded-staleness snapshots. Proof: non-executable — hardware GPS/atomic clock uncertainty widening is outside the hermetic local suite; see [§5](#5-google-spanners-truetime-and-commit-wait).
+
+## Continuity
+
+- **Previous module:** [Module 02: Networks, RPC & Failure Detection](02-networks-rpc-and-failure-detection.md) explains why RPC timeouts and retries cannot distinguish slow peers from crashed ones.
+- **Next module:** [Module 04: Consistency Models & Linearizability](04-consistency-models-and-linearizability.md) formalizes real-time precedence and linearizability checking on top of these ordering primitives.
+- **Study path:** Stop 2 of 6 (Time & Consistency) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-impossibility-to-global-consensus).
+- **Cross-track ownership:** [data-systems · Module 07 §1: Replication Architectures: Single-Leader, Multi-Leader, and Leaderless](../../data-systems/modules/07-replication-mechanics-and-consensus.md#1-replication-architectures-single-leader-multi-leader-and-leaderless) owns multi-leader LWW conflict handling in storage engines; this track owns physical/logical clocks, HLC, TrueTime commit-wait, and fencing tokens.
+- **Cross-track ownership:** [redis · Module 07 §2: Distributed locks](../../../technologies/redis/modules/07-coordination-rate-limits-locks-and-idempotency.md#2-distributed-locks) owns Redis-specific Redlock implementation details; this track owns the lease/GC-pause failure theory and fencing contract.
 
 ## Interview Drill
 

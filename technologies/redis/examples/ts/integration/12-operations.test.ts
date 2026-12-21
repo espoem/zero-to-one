@@ -4,7 +4,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from 'redis';
 import { connect, needDedicated, needVersion, k, shutdown } from './harness.ts';
-import { parseInfo } from '../src/ops.ts';
+import { parseInfo } from '../lib/ops.ts';
 
 after(shutdown);
 

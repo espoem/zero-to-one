@@ -12,13 +12,13 @@ Per the repository certification standard, this track prepares engineers for the
 | --- | --- | --- | --- | --- |
 | **Functional Programming in Scala Specialization** (5 courses) | EPFL / Scala Center (Coursera) | Active | Programming assignments + graded quizzes across FP design, parallel computation, Spark/big-data FP, and capstone | Graded test suites (>= 80% per assignment) |
 | **Effective Programming in Scala** | EPFL / Scala Center (Coursera) | Active | Scala 3 syntax, ADTs, type classes, collections, error modeling, testing, and concurrency assignments | Graded programming labs + quizzes |
-| **Senior Scala & Functional Systems Interview Loop** | Industry standard | Active | Technical architecture & live coding covering Scala 3 type system, `given`/`using`, metaprogramming, Cats Effect 3 / ZIO, FS2 streaming, and JVM 25 concurrency | Problem correctness, type-safety proofs, concurrency soundness |
+| **Advanced Scala & Functional Systems Interview Loop** | Industry standard | Active | Technical architecture & live coding covering Scala 3 type system, `given`/`using`, metaprogramming, Cats Effect 3 / ZIO, FS2 streaming, and JVM 25 concurrency | Problem correctness, type-safety proofs, concurrency soundness |
 
 > **Exam delta.** Legacy EPFL Scala 2 materials and older Scala interview rubrics still reference `sealed trait` + `case object` ADTs, `Stream`, `implicit val`/`implicit def`, `AnyVal` value classes, and `kind-projector` (`*`). This track teaches Scala 3.10.1 idioms (`enum`, `LazyList`, `given`/`using`, `opaque type`, native `[X] =>> F[S, X]` type lambdas) alongside explicit "Then vs now" equivalents so you can answer both Scala 3 and migration questions accurately.
 
 ## 2. Domain → Module Coverage Matrix
 
-Weights reflect the combined syllabus emphasis of EPFL's Scala Center specializations and Senior Scala & Functional Systems interview loops (totaling 100%).
+Weights reflect the combined syllabus emphasis of EPFL's Scala Center specializations and advanced Scala & Functional Systems interview loops (totaling 100%).
 
 | # | Domain | Weight | Modules | Runnable Examples | Questions | Status |
 | --- | --- | --- | --- | --- | --- | --- |

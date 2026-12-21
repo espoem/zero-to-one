@@ -161,6 +161,8 @@ flowchart TD
 - The Relying Party validates the Logout Token's cryptographic signature, destroys the corresponding server-side session in Redis, and rejects future requests.
 - **Architectural Advantage**: Highly reliable; completely unaffected by browser cookie blocking, network dropouts on the client, or closed tabs.
 
+Logout terminates active sessions, whereas **identity deprovisioning (offboarding)** is the broader IAM lifecycle process that disables the account, revokes tokens and refresh grants, and removes group and role assignments across directories, cloud providers, and SaaS applications; unremediated orphan accounts remain a common audit finding.
+
 ---
 
 ## 6. SAML 2.0 vs OpenID Connect Architectural Comparison
@@ -223,6 +225,72 @@ This provides non-repudiation and complete auditability: Service B knows that Us
 | **Downstream Auth** | Forwarding raw user credentials between services. | **OAuth Token Exchange (RFC 8693)** with audience scoping. |
 
 ---
+
+<!-- algorithm: COMPUTE_AT_HASH lib=../examples/lib/07-oidc.ts#computeAtHash -->
+
+## Algorithm: OIDC `at_hash` Binding and Federated Account Linking
+
+Implementation: [`examples/lib/07-oidc.ts`](../examples/lib/07-oidc.ts) and [`examples/lib/07-federated-linking.ts`](../examples/lib/07-federated-linking.ts).
+
+```text
+COMPUTE_AT_HASH(accessToken, alg)
+1  digest ← HashFor(alg, accessToken)          // SHA-256 for RS256/ES256, SHA-512 for EdDSA
+2  left ← first floor(len(digest) / 2) bytes of digest
+3  return base64url-no-padding(left)
+// invariant: at_hash is a deterministic function of the paired access token
+```
+
+Taking the leftmost half of the alg-matched digest yields a short deterministic commitment that binds the ID Token to the access token issued alongside it without exposing the token itself.
+
+<!-- algorithm: LINK_FEDERATED_ACCOUNT lib=../examples/lib/07-federated-linking.ts#linkOrAuthenticateFederatedUser -->
+
+```text
+LINK_FEDERATED_ACCOUNT(claims, trustedIssuer, userDatabase)
+1  if claims.iss ≠ trustedIssuer then return FAIL("untrusted_issuer")
+2  for each user in userDatabase do
+3      if (claims.iss, claims.sub) in user.federatedLinks then
+4          return OK(user)
+5  if claims.email = NIL then return FAIL("missing_email_claim")
+6  if claims.email_verified ≠ TRUE then return FAIL("email_not_verified_rejection")
+7  user ← userDatabase.get(claims.email)
+8  if user = NIL then return FAIL("user_not_found")
+9  user.federatedLinks.add((claims.iss, claims.sub))
+10 return OK(user)
+// invariant: an unverified email never creates a federated link
+```
+
+The search is anchored on the immutable `(iss, sub)` pair first, and email-based linking is gated on `email_verified: true`, so a multi-tenant IdP cannot mint a link to an unverified address.
+
+**Complexity:** `at_hash` is $O(n)$ over the access-token length with one hash; federated linking is $O(U \cdot L)$ to scan local users' link lists plus $O(1)$ email lookup, where $U$ is users and $L$ links per user.
+
+**Optimizations:** Keying an index by `(iss, sub)` makes the common re-authentication path $O(1)$ instead of scanning all users, trading memory for latency; checking the issuer before any database scan rejects tokens from untrusted providers at the boundary.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Multi-tenant IdP account takeover through an unverified email**
+
+- **Naive assumption / failure mode:** Automatically linking a federated identity to an existing local account whenever the `email` claim string matches, assuming the IdP verified mailbox ownership.
+- **Mechanism and observable signal:** An attacker creates a tenant under the same IdP with `victim@company.com` and `email_verified: false`; the SaaS app links it to the existing user and the audit log records a first-time federated login with a new `(iss, sub)` pair for an existing account.
+- **Production practice and trade-off:** Ignore unverified emails and anchor identity to `(iss, sub)`, requiring the existing user to authenticate locally before adding a new link; the trade-off is an extra linking step and link-resolution latency against account-takeover prevention.
+
+**Case 2: Identity injection through `/userinfo` with a token minted for another client**
+
+- **Naive assumption / failure mode:** Treating a successful `/userinfo` call with an OAuth access token as proof that the current browser authenticated to this application.
+- **Mechanism and observable signal:** An attacker replays a token minted for a different client; the app accepts the profile response and logs in as the victim without any ID Token whose `aud` equals its own client id.
+- **Production practice and trade-off:** Require a validated OIDC ID Token with matching `iss`, `aud`, `nonce`, and `at_hash` on every login and never derive authentication from access-token profile calls; the trade-off is additional client-side validation code and JWKS cache management.
+
+## Expert and Niche Boundary Cases
+
+- **`at_hash` changes with the paired access token — Trigger:** An access token is swapped for a tampered token between authorization and token validation. **Observable signal:** Recomputed `at_hash` differs from the ID Token claim, and the same token deterministically yields the same 22-character base64url value. **Blast radius:** Without `at_hash` validation, an attacker can inject a different access token alongside a valid ID Token. **Decision/containment rule:** Recompute `at_hash` using the ID Token's signing algorithm and compare exactly. Proof: [`../examples/07-oidc-id-token-validation.test.ts`](../examples/07-oidc-id-token-validation.test.ts) › `"correctly computes OIDC at_hash per RFC specification"` — asserts deterministic length-22 output and a different hash for a tampered token.
+- **Attacker tenant with unverified victim email — Trigger:** A federated login arrives from the trusted issuer with an existing user's email but `email_verified: false`. **Observable signal:** Linking rejects with `email_not_verified_rejection` and the local user's `federatedLinks` stays empty. **Blast radius:** Direct takeover of any local account whose email exists at a multi-tenant IdP. **Decision/containment rule:** Refuse email-based linking unless `email_verified === true` and keep explicit user-mediated linking for new providers. Proof: [`../examples/07-oidc-id-token-validation.test.ts`](../examples/07-oidc-id-token-validation.test.ts) › `"prevents the nOAuth account takeover attack by enforcing email_verified: true"` — asserts the unverified attempt is rejected and the verified attempt adds exactly one link.
+- **ID Token accepted only after issuer, audience, and algorithm checks — Trigger:** A relying party verifies an ID Token signed by the IdP with a fixed algorithm allowlist, expected issuer, and client audience. **Observable signal:** Verification yields the subject, nonce, and `at_hash` claims only when all checks pass. **Blast radius:** Skipping any claim check enables token confusion or cross-client replay. **Decision/containment rule:** Verify with `algorithms: ['RS256']`, exact `issuer`, and exact `audience` before reading claims. Proof: [`../examples/07-oidc-id-token-validation.test.ts`](../examples/07-oidc-id-token-validation.test.ts) › `"mints and mathematically validates an OIDC ID Token using jose"` — asserts verified `sub`, `nonce`, and `at_hash` after strict `jwtVerify` options.
+
+## Continuity
+
+- **Previous module:** [Module 06: OAuth 2.1 Core Protocol & The RFC 9700 Security BCP](06-oauth-2-1-core.md) — furnishes the authorization-code and refresh-token mechanics underneath OIDC.
+- **Next module:** [Module 08: JOSE Architecture, JWT Vulnerabilities & Sender-Constrained Tokens (DPoP)](08-tokens-jose-and-sender-constraining.md) — hardens the token encodings and proof-of-possession layer used by OIDC and APIs.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#2-mastery-ladder) — Stop 2 (Identity, Tokens & PKI); completes the OAuth/OIDC identity loop before token-level JOSE attacks.
+- **Cross-track ownership:** [cloud-foundations · Module 03 §3: Workload Identity Federation: Eliminating Static Keys](../../cloud-foundations/modules/03-identity-and-authorization-models.md#3-workload-identity-federation-eliminating-static-keys) owns cloud IAM federation and workload identity exchange realizations; this track owns OIDC Core validation, `at_hash`/nonce binding, federated account linking, and nOAuth-class defenses.
 
 ## Interview Drill
 

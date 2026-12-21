@@ -159,6 +159,56 @@ _Step-by-step mechanics:_ (1) In Chain Replication and CRAQ, writes propagate fr
 
 ---
 
+<!-- algorithm: ABD_READ_WITH_REPAIR lib=../examples/lib/05-replication-quorums.ts#AbdRegister -->
+
+```text
+ABD_READ_WITH_REPAIR(replicas, readQuorum, repairQuorum)
+1  maxVer <- -1; maxVal <- 0
+2  for each idx in readQuorum
+3      // invariant: (maxVer, maxVal) holds the highest version observed across visited indices of readQuorum
+4      if replicas[idx].version > maxVer
+5          maxVer <- replicas[idx].version; maxVal <- replicas[idx].val
+6  for each idx in repairQuorum
+7      // invariant: every visited replica in repairQuorum has version >= maxVer
+8      if replicas[idx].version < maxVer
+9          replicas[idx].version <- maxVer; replicas[idx].val <- maxVal
+10 return maxVal
+```
+
+Because `readQuorum` and `repairQuorum` are majority sets ($R, W > N/2$), any subsequent reader's majority quorum intersects `repairQuorum` in at least one replica whose version is now $\ge \text{maxVer}$, preventing new-then-old regressions across completed reads. Time complexity is $O(R + W)$ messages ($2$ RTTs); space complexity is $O(1)$ auxiliary per read.
+
+**Optimizations:** Skipping the write-back phase when all respondents in `readQuorum` already report the identical `maxVer` (the "fast read" path) reduces read latency from $2$ RTTs to $1$ RTT in the steady state, trading away nothing on safety because a unanimous majority already guarantees overlap with every future read quorum.
+
+Runnable TypeScript implementation: [`AbdRegister`](../examples/lib/05-replication-quorums.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: CRAQ Read Amplification Under Hot Writes**
+
+- **Naive assumption / failure mode:** Operators switch from classic Chain Replication to CRAQ assuming every non-tail node will absorb hot-key reads locally with zero Tail traffic.
+- **Mechanism and observable signal:** Under high write rates to a small set of keys, entries remain `DIRTY` while updates traverse the chain; every read hitting a `DIRTY` key triggers an extra version-check RPC to the Tail, raising Tail QPS and p99 read latency above single-hop Chain Replication (visible as elevated `dirty_read_tail_checks` metrics).
+- **Production practice and trade-off:** Route hot frequently-mutated keys directly to the Tail (or use bounded-staleness reads where tolerable) while reserving CRAQ offloading for read-mostly keys; this protects the Tail from double-hop bursts while accepting slight read skew toward Tail capacity.
+
+**Case 2: Lease Reads Serving Stale Data After Hypervisor Pause**
+
+- **Naive assumption / failure mode:** A Raft cluster enables physical-clock Lease Reads to remove the heartbeat RTT on linearizable reads, assuming VM vCPU scheduling pauses stay shorter than the lease window.
+- **Mechanism and observable signal:** A noisy neighbor or live-migration freeze suspends the old leader past its lease expiration; followers elect a new leader and commit newer writes, while the old leader briefly wakes up and serves pre-freeze RAM values (`last_applied < current_commit_index` relative to the new term) until it observes a higher-term RPC.
+- **Production practice and trade-off:** Default to `ReadIndex` (majority heartbeat quorum confirmation) across virtualized clouds where pause bounds are unverified, enabling Lease Reads only with monotonic timers, Check-Quorum, and strict clock-drift guardrails; this trades 1 intra-region RTT of read latency for immunity to pause-induced stale reads.
+
+## Expert and Niche Boundary Cases
+
+- **Partial write plus naive quorum read causes new-then-old regression — Trigger:** Writer updates only node `0` (`N=3, R=W=2`), then Reader 1 queries `{0, 1}` (returning `1`) and a strictly later Reader 2 queries `{1, 2}` (returning `0`). **Observable signal:** Client-observed register values regress from `1` back to `0` despite $R + W = 4 > 3$. **Blast radius:** Breaks atomic/linearizable semantics for single-writer multi-reader stores even without node crashes. **Decision/containment rule:** Execute the ABD write-back phase to a write quorum before returning from any read (or adopt the unanimous-quorum fast-read optimization). Proof: [`../examples/05-replication-quorums-and-abd.test.ts`](../examples/05-replication-quorums-and-abd.test.ts) › `"Naive quorum without read-repair demonstrates new-then-old anomaly"` — asserts `readNaive([0, 1]) === 1` followed by `readNaive([1, 2]) === 0` (companion bounded spec `05-abd-register.tla.ts` checks no regression after repair).
+- **Tail replacement race in Chain Replication drops acknowledged reads — Trigger:** The chain Tail crashes immediately after sending a write ACK or before confirming reconfiguration, and the coordinator promotes the penultimate node before confirming it holds the exact committed tail suffix. **Observable signal:** Clients briefly read pre-failover values or miss acknowledged tail writes immediately following chain reconfiguration. **Blast radius:** Silent read regression across all keys mapped to the recovering chain until the new Tail catches up. **Decision/containment rule:** Route chain membership transitions through a consensus-backed configuration manager that promotes only the penultimate node guaranteed to have seen every write forwarded to the old Tail. Proof: non-executable — the chain model in `../examples/` runs a static 3-node in-memory chain without Tail crash-failover; see [§2](#2-chain-replication-and-craq).
+- **Follower ReadIndex lag stalls read latency during snapshot install — Trigger:** A client performs a Follower Read while the follower is installing a large snapshot or lagging behind the leader's `readIndex`. **Observable signal:** Follower-read latency spikes sharply while local `lastApplied < readIndex` waits block indefinitely or time out. **Blast radius:** Local-read offload turns into tail-latency amplification and connection-pool saturation on slow followers. **Decision/containment rule:** Bound the follower wait budget and redirect reads to the leader or another caught-up replica once lag exceeds the read timeout threshold. Proof: non-executable — follower catch-up and snapshot stalls are not modeled in the local register suite; see [§5](#5-linearizable-read-strategies-in-smr).
+
+## Continuity
+
+- **Previous module:** [Module 04: Consistency Models & Linearizability](04-consistency-models-and-linearizability.md) defines the Herlihy-Wing contract verified on replicated registers here.
+- **Next module:** [Module 06: Consensus Foundations, Paxos & ZAB](06-consensus-foundations-and-paxos.md) replaces fixed-chain/single-writer replication with general fault-tolerant consensus over arbitrary failures.
+- **Study path:** Stop 3 of 6 (Replication & Quorums) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-impossibility-to-global-consensus).
+- **Cross-track ownership:** [data-systems · Module 07 §2: Quorum Consensus Mathematics: $W + R > N$](../../data-systems/modules/07-replication-mechanics-and-consensus.md#2-quorum-consensus-mathematics-w--r--n) owns storage-level quorum configuration trade-offs; this track owns the formal ABD proof, Chain Replication/CRAQ, and SMR ReadIndex/Lease strategies.
+- **Cross-track ownership:** [system-design · Module 16 §3: Tunable Quorums and Why W + R > N Is Not Linearizability](../../system-design/modules/16-distributed-key-value-store.md#3-tunable-quorums-and-why-w--r--n-is-not-linearizability) composes tunable quorums in KV system design; this track owns the protocol invariant and executable proof.
+
 ## Interview Drill
 
 <details><summary>1. In Chain Replication, why does serving reads strictly from the Tail guarantee linearizability?</summary>

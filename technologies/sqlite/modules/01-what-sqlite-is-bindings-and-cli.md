@@ -26,8 +26,11 @@ The source is in the **public domain**, not merely open source. The project does
 
 The official guidance ([Appropriate Uses For SQLite](https://www.sqlite.org/whentouse.html)) frames the choice precisely: _"SQLite does not compete with client/server databases. SQLite competes with fopen()."_ The decision checklist from that page, restated as a procedure:
 
+<!-- algorithm: CHOOSE-ENGINE lib=../examples/ts/lib/01-choose-engine.ts#chooseEngine -->
+
 ```text
 CHOOSE-ENGINE(workload)
+  // invariant: the first disqualifying check decides the answer; all later checks are skipped
   1  if the data is separated from the application by a network
   2      return CLIENT/SERVER            ▹ locking over network filesystems is unreliable
   3  if many concurrent writers cannot take turns
@@ -36,6 +39,8 @@ CHOOSE-ENGINE(workload)
   6      return CLIENT/SERVER            ▹ 281 TB hard ceiling; real filesystems cap lower
   7  return SQLITE                        ▹ "almost always a better solution"
 ```
+
+**Optimizations:** the checklist short-circuits on the first disqualifying condition, so each answer is O(1) time and O(1) space; the trade-off is that a "yes" on any single axis (for example network-shared data) redirects to a client/server design even when the other axes fit SQLite comfortably. Implemented in [`../examples/ts/lib/01-choose-engine.ts`](../examples/ts/lib/01-choose-engine.ts) and tested by the module suite. Complexity: O(1) time, O(1) space.
 
 Where SQLite fits well, per the same page: embedded devices and IoT, the **application file format** (replacing File → Save), websites under roughly 100K hits per day (a conservative figure), data analysis, a cache of enterprise data, a server-side database _behind one application server_, a data-transfer format, an archive container, a replacement for ad-hoc files, internal or temporary databases, and stand-ins for an enterprise DBMS in demos and tests.
 
@@ -160,7 +165,7 @@ The fourth answer lives in the file itself. Bytes 96–99 of the [database heade
 
 ### 3.2 A startup version gate
 
-Asserting the version in tests catches drift in CI. A production service should also refuse to start on an engine that is too old or known-bad. The gate below lives in [`examples/ts/version-gate.ts`](../examples/ts/version-gate.ts) and is exercised by the module's tests, including the negative cases.
+Asserting the version in tests catches drift in CI. A production service should also refuse to start on an engine that is too old or known-bad. The gate below lives in [`examples/ts/version-gate.ts`](../examples/ts/lib/version-gate.ts) and is exercised by the module's tests, including the negative cases.
 
 ```ts
 export function versionNumber(v: string): number {
@@ -351,6 +356,38 @@ The 2026 releases add a new chapter: 3.53.x and 3.54.0 contain "countless fixes 
 6. **Using SQLite across a network share.** Covered in [Module 09](./09-application-concurrency.md#6-network-filesystems-and-containers). It is the single most common cause of corruption reports.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A second `:memory:` connection expects the first connection's tables**
+
+- **Naive assumption / failure mode:** A test opens `:memory:` twice, creates a table on the first handle, and queries it on the second, assuming both point at one database.
+- **Mechanism and observable signal:** A plain `:memory:` database is private to its connection and allocated as an anonymous temp file or heap pages, so the second connection reports `no such table` while its own schema is empty; there is no file lock or WAL to share.
+- **Production practice and trade-off:** Use a temporary file on disk (or a named `file:memdb1?vfs=memdb` URI when shared cache is acceptable) and close all handles for cleanup; a real file gives normal locking and backup semantics at the cost of filesystem I/O and cleanup.
+
+**Case 2: One SQLite connection shared across worker threads for "parallelism"**
+
+- **Naive assumption / failure mode:** A service keeps one connection handle and posts work to several worker threads so queries run concurrently.
+- **Mechanism and observable signal:** Serialized builds (`THREADSAFE=1`) protect the connection with a mutex, so calls only take turns, while multi-thread builds (`THREADSAFE=2`, better-sqlite3) forbid concurrent use entirely and can surface misuse or corruption; CPU profiles show no throughput gain and lock-wait latency.
+- **Production practice and trade-off:** Open one connection per thread or worker and pool read connections; readers run in parallel in WAL mode, at the cost of one schema parse and one private page cache per connection.
+
+**Case 3: `immutable=1` on a file while another process is still writing**
+
+- **Naive assumption / failure mode:** A reporting job opens the live database with `immutable=1` because it only reads and wants to skip lock checks.
+- **Mechanism and observable signal:** `immutable=1` promises SQLite that the file never changes, disabling locking and change detection; pages are read without coordination and a concurrent writer can produce stale rows, torn reads, or `SQLITE_CORRUPT` errors.
+- **Production practice and trade-off:** Reserve `immutable=1` for truly static distribution files or snapshots produced with `VACUUM INTO`; use `mode=ro` for ordinary read-only access, which still takes locks and needs `-shm`/directory access in WAL mode, or open a copy when isolation from writers is mandatory.
+
+## Expert and Niche Boundary Cases
+
+- **Header provenance after mixed-binding writes — Trigger:** A database file is written first by better-sqlite3 13.0.3 (SQLite 3.53.4) and later modified by `node:sqlite` (SQLite 3.54.0). **Observable signal:** Bytes 96–99 change from `3053004` to `3054000` (`SQLITE_VERSION_NUMBER` of the last writer) while the magic string and page size stay constant. **Blast radius:** Support tooling that reads the header to attribute a corrupt file or assumes one engine version across writers. **Decision/containment rule:** Read offset 96 together with the change counter and treat the version as per-modification provenance; pin and assert the engine in each writing process. Proof: [`../examples/ts/01-what-sqlite-is.test.ts`](../examples/ts/01-what-sqlite-is.test.ts) › `"offset 96 holds SQLITE_VERSION_NUMBER of the last writer"` — writes with better-sqlite3, checks 3053004, reopens with node:sqlite, and asserts 3054000.
+- **Silent date-modifier NULL across bindings — Trigger:** A query uses `date('2026-02-10','end of month')` on a host whose binding bundles SQLite 3.53.4 while another host bundles 3.54.0. **Observable signal:** The 3.54.0 binding returns `'2026-02-28'`; the 3.53.4 binding returns `NULL` with no error because unknown modifiers yield NULL. **Blast radius:** Derived billing dates and expiry columns become NULL silently on one deployment target. **Decision/containment rule:** Gate startup on the SQLite version or use the portable `start of month`/`+1 month`/`-1 day` idiom, and add a NOT NULL check on derived date columns. Proof: [`../examples/ts/01-what-sqlite-is.test.ts`](../examples/ts/01-what-sqlite-is.test.ts) › `"the same 3.54 feature exists in one binding and not in another"` — asserts node:sqlite returns `2026-02-28` and better-sqlite3 returns `null` for the same query.
+- **Denylist exemption beyond the version floor — Trigger:** `requireSqlite()` runs against a withdrawn release (`3.52.0`) or an affected WAL-reset version such as `3.45.1`, both numerically above a normal minimum. **Observable signal:** The gate throws `denied: withdrawn release` or `denied: WAL-reset race...` instead of accepting the floor. **Blast radius:** A multi-process WAL deployment ships the pre-3.51.3 reset race or a backward-incompatible withdrawn release. **Decision/containment rule:** Keep the denylist check independent of the minimum-version comparison and exempt only documented backport releases (`3.44.6`, `3.50.7`). Proof: [`../examples/ts/01-what-sqlite-is.test.ts`](../examples/ts/01-what-sqlite-is.test.ts) › `"negative: denylisted versions are refused even above the floor"` — asserts `3.52.0` and `3.45.1` throw from the gate while `3.53.4` passes.
+
+## Continuity
+
+- **Next module:** [Module 02: Type System and Schema](02-type-system-and-schema.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 1, the entry point for the full track.
+- **Cross-track ownership:** [data-systems · Module 01 §1: Formal Foundations: Relational Algebra and Relational Calculus](../../../architecture/data-systems/modules/01-data-models-and-query-languages.md#1-formal-foundations-relational-algebra-and-relational-calculus) owns relational data models; this track adds SQLite's embedded in-process engine, bindings, defaults and result codes.
 
 ## Interview Drill
 

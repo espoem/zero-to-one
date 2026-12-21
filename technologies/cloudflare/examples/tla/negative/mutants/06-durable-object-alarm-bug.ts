@@ -1,0 +1,90 @@
+// Mutant: runScheduledAlarm ignores the due timestamp and fires any pending alarm immediately, clearing it early.
+
+export class DurableObjectActor {
+  private readonly id: string;
+  private readonly storage = new Map<string, string>();
+  private alarmTimestamp: number | null = null;
+  private activeOperations = 0;
+  private callLog: string[] = [];
+
+  constructor(id: string) {
+    this.id = id;
+  }
+
+  getId(): string {
+    return this.id;
+  }
+
+  async sqlTransaction<R>(
+    operation: (tx: {
+      get: (k: string) => string | undefined;
+      put: (k: string, v: string) => void;
+    }) => Promise<R>,
+  ): Promise<R> {
+    const backup = new Map(this.storage);
+    const stagedChanges = new Map<string, string>();
+
+    const tx = {
+      get: (k: string) => (stagedChanges.has(k) ? stagedChanges.get(k) : this.storage.get(k)),
+      put: (k: string, v: string) => {
+        stagedChanges.set(k, v);
+      },
+    };
+
+    try {
+      const result = await operation(tx);
+      for (const [k, v] of stagedChanges.entries()) {
+        this.storage.set(k, v);
+      }
+      return result;
+    } catch (err) {
+      this.storage.clear();
+      for (const [k, v] of backup.entries()) {
+        this.storage.set(k, v);
+      }
+      throw err;
+    }
+  }
+
+  getStorage(key: string): string | undefined {
+    return this.storage.get(key);
+  }
+
+  setAlarm(timestamp: number): void {
+    this.alarmTimestamp = timestamp;
+  }
+
+  getAlarm(): number | null {
+    return this.alarmTimestamp;
+  }
+
+  deleteAlarm(): void {
+    this.alarmTimestamp = null;
+  }
+
+  async runScheduledAlarm(nowMs: number, alarmHandler: () => Promise<void>): Promise<boolean> {
+    void nowMs;
+    if (this.alarmTimestamp !== null) {
+      this.alarmTimestamp = null;
+      await alarmHandler();
+      return true;
+    }
+    return false;
+  }
+
+  async executeWithGates(label: string, externalIo?: () => Promise<void>): Promise<void> {
+    this.activeOperations++;
+    this.callLog.push(`start:${label}:active=${this.activeOperations}`);
+
+    if (externalIo) {
+      await externalIo();
+    }
+
+    this.activeOperations--;
+    this.callLog.push(`end:${label}:active=${this.activeOperations}`);
+  }
+
+  getCallLog(): readonly string[] {
+    return this.callLog;
+  }
+}

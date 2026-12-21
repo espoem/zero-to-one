@@ -12,6 +12,7 @@ import types
 from typing import Any
 
 import pytest
+from lib.import_machinery import ModuleSpec, import_module
 
 
 def test_sys_modules_cache_and_reload() -> None:
@@ -105,3 +106,50 @@ def test_importlib_metadata_inspection() -> None:
     assert "pytest" in installed
     assert "mypy" in installed
     assert "ruff" in installed
+
+
+def test_import_machinery_model_caches_modules_and_isolates_cycles() -> None:
+    """Model proves sys.modules cache, pre-execution registration, and failure rollback."""
+    executed: list[str] = []
+
+    def make_loader(tag: str) -> Any:
+        def loader(module: Any, modules: dict[str, Any]) -> None:
+            executed.append(tag)
+            if tag == "a":
+                b = import_module("b", find_spec, modules)
+                module.attrs["from_b"] = b.attrs["value"]
+            elif tag == "b":
+                a = import_module("a", find_spec, modules)
+                module.attrs["saw_uninitialized"] = not a.initialized
+                module.attrs["value"] = 7
+
+        return loader
+
+    specs = {
+        "a": ModuleSpec("a", make_loader("a")),
+        "b": ModuleSpec("b", make_loader("b")),
+    }
+
+    def find_spec(name: str) -> ModuleSpec | None:
+        return specs.get(name)
+
+    modules: dict[str, Any] = {}
+    first = import_module("a", find_spec, modules)
+    assert first.initialized is True
+    assert first.attrs["from_b"] == 7
+    assert modules["b"].attrs["saw_uninitialized"] is True
+    assert executed == ["a", "b"]
+
+    cached = import_module("a", find_spec, modules)
+    assert cached is first
+    assert executed == ["a", "b"]
+
+    failing_specs = {
+        "boom": ModuleSpec(
+            "boom",
+            lambda module, _modules: (_ for _ in ()).throw(RuntimeError("exec failed")),
+        )
+    }
+    with pytest.raises(RuntimeError, match="exec failed"):
+        import_module("boom", failing_specs.get, modules)
+    assert "boom" not in modules

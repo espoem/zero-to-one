@@ -98,6 +98,40 @@ _Step-by-step mechanics:_ (1) Each backend $B_i$ hashes to `(offset_i, skip_i)` 
 
 ---
 
+Implementation: [`../examples/lib/13-maglev.ts`](../examples/lib/13-maglev.ts) exports `MaglevLookupTable`; the distribution algorithms in §7 are implemented in [`../examples/lib/15-balancing-core.ts`](../examples/lib/15-balancing-core.ts) and [`../examples/lib/15-load-balancing.ts`](../examples/lib/15-load-balancing.ts).
+
+<!-- algorithm: MAGLEV_TABLE lib=../examples/lib/13-maglev.ts#MaglevLookupTable -->
+
+```text
+MAGLEV_TABLE(backends, M)
+  // invariant: each backend permutation is a full-period permutation because gcd(skip, M) = 1 for prime M; every slot is filled once and only unfilled slots are claimed
+  1 lookup_table <- array of M entries initialized to EMPTY
+  2 for each backend b in backends do
+  3   offset[b] <- hash1(b) mod M
+  4   skip[b] <- (hash2(b) mod (M - 1)) + 1
+  5   next[b] <- 0
+  6 end for
+  7 filled <- 0
+  8 while filled < M do
+  9   for each backend b in backends do
+  10    candidate <- (offset[b] + next[b] * skip[b]) mod M
+  11    while lookup_table[candidate] != EMPTY do
+  12      next[b] <- next[b] + 1
+  13      candidate <- (offset[b] + next[b] * skip[b]) mod M
+  14    end while
+  15    lookup_table[candidate] <- b
+  16    next[b] <- next[b] + 1
+  17    filled <- filled + 1
+  18    if filled = M then break
+  19  end for
+  20 end while
+  21 return lookup_table
+```
+
+**Complexity:** $O(M \cdot B)$ worst-case slot probes for $B$ backends and prime table size $M$; lookup is $O(1)$ after one hash modulo $M$.
+
+**Optimizations:** Two independent hash functions generate each backend's permutation arithmetically without storing an $M$-entry array per backend; round-robin turn-taking spreads each backend's slots and minimizes disruption when a backend is removed. The trade-off is that deterministic table construction must be re-derived by every load-balancer node from the same backend list (or shared via a control plane), and filling cost grows with table size.
+
 ## 4. Layer 7 Reverse Proxying & Client IP Preservation
 
 When an L7 proxy (e.g., Envoy, Nginx, AWS ALB) terminates a client's TCP/TLS connection and establishes a new upstream connection to a backend application server, the backend observes the proxy's IP as the socket peer. Preserving the real client's IP is critical for security logging, rate limiting, and fraud prevention:
@@ -224,6 +258,20 @@ flowchart TD
 
 Assigns request $k$ to backend $k \bmod N$ in strictly cyclic order ($O(1)$ time, $O(1)$ state). It assumes homogeneous hardware and uniform per-request service time; when request costs are heavy-tailed or one backend slows down due to garbage collection or thermal throttling, RR keeps feeding the degraded node at an equal rate, amplifying tail latency.
 
+<!-- algorithm: ROUND_ROBIN lib=../examples/lib/15-load-balancing.ts#RoundRobinBalancer -->
+
+```text
+ROUND_ROBIN(state, backends)
+  // invariant: cursor always indexes one backend within [0, N-1] and advances by exactly 1 modulo N per selection
+  1 selected <- backends[state.cursor mod length(backends)]
+  2 state.cursor <- (state.cursor + 1) mod length(backends)
+  3 return selected
+```
+
+**Complexity:** $O(1)$ time and $O(1)$ mutable state per pick.
+
+**Optimizations:** Modulo cursor arithmetic needs no per-backend counters or locks when each picker owns its state; `state.cursor mod N` is kept exact by reducing after increment. The trade-off is blindness to backend latency and request cost, so one degraded backend keeps receiving its full cyclic share.
+
 ### 2. Weighted Round Robin (Nginx Smooth WRR)
 
 Each backend $B_i$ carries a static capacity weight $w_i > 0$, targeting share $w_i / W$ where $W = \sum_{i=0}^{N-1} w_i$. Naive block WRR emits $w_i$ consecutive requests to $B_i$ before moving on, inducing micro-bursts and queue overflows on the highest-weight server. **Nginx Smooth WRR** prevents bursting by maintaining a dynamic `current-weight` $c_i$ (initialized to $0$) for every backend and executing three steps per request:
@@ -232,6 +280,24 @@ $$c_i \leftarrow c_i + w_i \quad (\forall i), \qquad s = \arg\max_i c_i, \qquad 
 
 Over every cycle of $W$ requests, the sum invariant $\sum_i c_i = 0$ holds and every backend receives exactly $w_i$ requests interleaved smoothly (for weights $[5, 1, 1]$, the exact 7-request sequence is `[A, A, B, A, C, A, A]`, never 5 consecutive requests to `A`). Online selection scans $O(N)$ per pick (since every $c_i$ changes on each request), or serves in $O(1)$ from a precomputed $W$-length cyclic schedule.
 
+<!-- algorithm: SMOOTH_WEIGHTED_RR lib=../examples/lib/15-balancing-core.ts#SmoothWeightedRoundRobinBalancer -->
+
+```text
+SMOOTH_WEIGHTED_RR(state)
+  // invariant: sum of current_weight over all backends is zero after every pick, and every W = sum(weights) picks grant each backend exactly weight_i picks
+  1 best <- first backend
+  2 for each backend node in state.nodes do
+  3   node.current_weight <- node.current_weight + node.weight
+  4   if node.current_weight > best.current_weight then best <- node
+  5 end for
+  6 best.current_weight <- best.current_weight - state.total_weight
+  7 return best.id
+```
+
+**Complexity:** $O(B)$ time per pick over $B$ backends (or $O(1)$ per pick from a precomputed $W$-entry cyclic schedule), with $O(B)$ state.
+
+**Optimizations:** Maintaining a signed current-weight per backend interleaves weighted picks smoothly so a weight-5 backend never emits a 5-request burst; a precomputed schedule removes the per-pick scan when weights change rarely. The trade-off is that the dynamic vector mutates on every pick, and the schedule variant must be rebuilt atomically when weights or membership change.
+
 ### 3. Least Connections (LC)
 
 Routes to the backend minimizing weighted active in-flight connections $a_i$:
@@ -239,6 +305,24 @@ Routes to the backend minimizing weighted active in-flight connections $a_i$:
 $$s = \arg\min_i \frac{a_i}{w_i}$$
 
 Because $a_i$ tracks live concurrency, LC naturally diverts traffic away from backends stalled on slow queries or holding long-lived WebSocket and gRPC streams. **Operational pitfall:** a newly added or fast-failing backend reports $a_i \approx 0$ and attracts a thundering herd of new connections; mitigate this with `slow_start` weight ramping, `max_conns` caps, and passive health checks that eject backends returning rapid `5xx` errors.
+
+<!-- algorithm: LEAST_CONNECTIONS lib=../examples/lib/15-balancing-core.ts#LeastConnectionsBalancer -->
+
+```text
+LEAST_CONNECTIONS(state)
+  // invariant: chosen backend minimizes active_i / weight_i over all backends and its active count is incremented by exactly one
+  1 best <- state.nodes[0]; best_score <- best.active / best.weight
+  2 for each candidate in state.nodes[1 ..] do
+  3   score <- candidate.active / candidate.weight
+  4   if score < best_score then best <- candidate; best_score <- score
+  5 end for
+  6 best.active <- best.active + 1
+  7 return best.id
+```
+
+**Complexity:** $O(B)$ time per selection and release over $B$ backends.
+
+**Optimizations:** Comparing `active / weight` integer-scaled or rational scores avoids floating-point error and lets higher-weight nodes absorb proportionally more concurrency; decrementing active on release keeps the signal current for long-lived streams. The trade-off is that a newly added or fast-failing backend starts at `active = 0` and can attract a thundering herd unless slow-start ramping and health ejection are enforced.
 
 ### 4. Least Response Time (EWMA + Power of Two Random Choices)
 
@@ -254,6 +338,24 @@ $$L_{\max}^{\text{P2C}} = \frac{\ln \ln n}{\ln 2} + \Theta(1) = \Theta(\ln \ln n
 
 This achieves near-optimal balance in strictly $O(1)$ per-request time without cross-proxy coordination.
 
+<!-- algorithm: EWMA_P2C lib=../examples/lib/15-balancing-core.ts#LeastResponseTimeP2CBalancer -->
+
+```text
+EWMA_P2C(state)
+  // invariant: exactly two distinct backend candidates are sampled uniformly without replacement, and the candidate with lower ewma*(active+1)/weight is chosen
+  1 if length(state.nodes) = 1 then state.nodes[0].active <- state.nodes[0].active + 1; return state.nodes[0].id
+  2 i <- floor(random() * length(state.nodes))
+  3 j <- floor(random() * (length(state.nodes) - 1)); if j >= i then j <- j + 1
+  4 a <- state.nodes[i]; b <- state.nodes[j]
+  5 chosen <- a if score(a) <= score(b) else b
+  6 chosen.active <- chosen.active + 1
+  7 return chosen.id
+```
+
+**Complexity:** $O(1)$ time per selection (two random samples and two scores); EWMA update on release is $O(1)$.
+
+**Optimizations:** Sampling two random backends instead of scanning all $B$ keeps selection constant-time and bounds maximum load to $\Theta(\ln \ln B)$ under balls-into-bins analysis; EWMA with $\alpha \in [0.1, 0.3]$ filters single-request jitter. The trade-off is that the randomized sampling introduces variance and depends on a seeded PRNG for reproducible tests, and stale EWMA estimates can briefly misrank a recovered backend.
+
 ### 5. IP Hash & The CGNAT / RFC 6598 Trap
 
 IP Hash provides stateless session affinity at L4 or L7 by mapping a hash of the client IP (Nginx `ip_hash` uses the first 3 IPv4 octets `/24` or the full 128-bit IPv6 address) modulo $N$: $\text{idx} = h(\text{ip-prefix}) \bmod N$. **Production traps:**
@@ -261,9 +363,42 @@ IP Hash provides stateless session affinity at L4 or L7 by mapping a hash of the
 - **CGNAT / RFC 6598 Hot-Spotting:** Carrier-Grade NAT (`100.64.0.0/10`, [RFC 6598](https://www.rfc-editor.org/rfc/rfc6598.html)) and corporate VPN egress gateways multiplex thousands of mobile or office subscribers behind a single public IPv4 address (or `/24` block). IP Hash collapses the entire subscriber cohort onto one backend, saturating it while sibling nodes sit idle.
 - **Affinity Breakage & Modulo Churn:** Mobile handoffs (Wi-Fi $\leftrightarrow$ 4G/5G) mutate client IP mid-session, and changing $N \to N \pm 1$ remaps $\approx N / (N + 1)$ of all flows.
 
+<!-- algorithm: IP_HASH lib=../examples/lib/15-load-balancing.ts#IpHashBalancer -->
+
+```text
+IP_HASH(backends, client_ip)
+  // invariant: identical normalized client keys map to the same index mod N, so every picker without shared state agrees on the backend
+  1 key <- normalize_ipv4(client_ip) if mask_ipv4_slash24 else client_ip
+  2 index <- hash_u32(key) mod length(backends)
+  3 return backends[index]
+```
+
+**Complexity:** $O(1)$ time and $O(1)$ state per lookup plus $O(N)$ backend list storage.
+
+**Optimizations:** Hashing a `/24` prefix (or full IPv6 address) keeps affinity across client reconnects without cookies; computing the hash locally avoids a shared affinity table. The trade-off is severe CGNAT hotspotting because thousands of subscribers behind one RFC 6598 gateway share a key, and modulo indexing remaps about $N/(N+1)$ of keys when the backend count changes.
+
 ### 6. Consistent Hashing (Karger Ring & Maglev)
 
 To preserve cache locality and session affinity across node churn, **Consistent Hashing** (Karger et al., STOC 1997) maps both keys and $V$ virtual nodes (`vnodes`) per server onto a circular integer ring $[0, 2^{32} - 1]$; each key routes to the first vnode clockwise via binary search in $O(\log(NV))$ time. Adding or removing 1 server among $N$ remaps only $\approx 1 / (N + 1)$ of keys (versus $\approx N / (N + 1)$ for modulo hashing), while virtual nodes bound per-server variance to $O(1 / \sqrt{V})$. For the full theoretical treatment of Karger rings, Jump Consistent Hash (Lamping & Veach, 2014), and Rendezvous (HRW) hashing, see [DSA Module 13 §5](../../../algorithms/dsa/modules/13-probabilistic-data-structures-and-randomized-algorithms.md#5-consistent-hashing-algorithms); for $O(1)$ prime-table L4 packet switching without ring traversal, see [Section 3 (Google Maglev Consistent Hashing)](#3-google-maglev-consistent-hashing).
+
+<!-- algorithm: CONSISTENT_HASH_RING lib=../examples/lib/15-load-balancing.ts#ConsistentHashRing -->
+
+```text
+CONSISTENT_HASH_RING(ring, key)
+  // invariant: the ring stays sorted by hash point; routing returns the first virtual node with point >= hash(key), wrapping to index 0
+  1 target <- hash_u32(key)
+  2 lo <- 0; hi <- length(ring) - 1
+  3 while lo <= hi do
+  4   mid <- (lo + hi) >>> 1
+  5   if ring[mid].point < target then lo <- mid + 1 else hi <- mid - 1
+  6 end while
+  7 idx <- lo if lo < length(ring) else 0
+  8 return ring[idx].backend
+```
+
+**Complexity:** $O(\log(NV))$ lookup time with $N$ backends and $V$ virtual nodes per backend; building the ring is $O(NV \log(NV))$ for hashing and sorting.
+
+**Optimizations:** Placing $V$ virtual nodes per backend spreads each server across the ring so removal remaps only $\approx 1/(N+1)$ of keys and per-server variance shrinks as $O(1/\sqrt{V})$; binary search avoids walking the ring per request. The trade-off is memory and sort cost proportional to $NV$, and the ring tracks key affinity only, not backend CPU or latency load.
 
 ### Algorithm Comparison Matrix
 
@@ -297,6 +432,40 @@ See [`15-load-balancing-algorithms.test.ts`](../examples/15-load-balancing-algor
 | **Edge Caching** | Static TTL expiration forcing full synchronous origin refetches. | `stale-while-revalidate` (RFC 5861) serving edge cache with background refresh. | Cuts origin load to zero and delivers instant sub-millisecond response latency. |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: PROXY Protocol Accepted on a Public Listener Enables Client-IP Spoofing**
+
+- **Naive assumption / failure mode:** An operator enables PROXY protocol v2 parsing on a backend listener to preserve client IPs, assuming only the trusted load balancer can reach that listener.
+- **Mechanism and observable signal:** A client that can reach the backend port directly sends a forged PROXY header claiming `127.0.0.1` or an allowlisted IP before the real request; the backend sets the socket peer from the header, bypassing IP allowlists and corrupting access logs, or binary v2 bytes are misread as HTTP and produce 400 errors on TLS connections.
+- **Production practice and trade-off:** Bind PROXY-protocol listeners only to a private proxy subnet or enforce firewall/source-address ACLs, and strictly validate v1/v2 headers with length limits; restricting the listener removes the spoofing path at the cost of requiring network separation between edge and backends.
+
+**Case 2: CDN Cache Key Ignores `Vary`/Encoding and Serves Cross-Variant Content**
+
+- **Naive assumption / failure mode:** A CDN caches responses keyed only by URL path and assumes all clients can consume the same representation and that CORS or compression differences are harmless.
+- **Mechanism and observable signal:** A response cached for `Accept-Encoding: gzip` is served to a client that cannot decode it, or a response carrying `Access-Control-Allow-Origin` for one origin is reused for another; users see decode failures, CORS errors, or personal data appearing across sessions while CDN hit ratio stays high.
+- **Production practice and trade-off:** Normalize cache keys around `Vary`, encoding, and CORS origins, respect `private`/`s-maxage`, and purge on key-policy changes; adding dimensions reduces origin load but fragments the cache and lowers hit ratio, while over-normalizing can serve wrong representations.
+
+**Case 3: Cold-Start Thundering Herd on a Newly Added Least-Connections Backend**
+
+- **Naive assumption / failure mode:** An autoscaler adds new backends and the least-connections balancer immediately sends them a large share because their in-flight count is zero.
+- **Mechanism and observable signal:** New pods have empty caches, JIT warmup, or connection pool cold state, so the burst drives up tail latency and 5xx rates on the new backend while older backends appear underutilized; the balancer keeps preferring the new backend until its connection count catches up, amplifying the warmup failure.
+- **Production practice and trade-off:** Apply slow-start weight ramping, per-backend `max_conns` caps, outlier ejection, and readiness gates; ramping protects cold resources but under-utilizes new capacity during warmup, and aggressive outlier ejection can remove healthy nodes during a cluster-wide slowdown.
+
+## Expert and Niche Boundary Cases
+
+- **Maglev table distributes virtual server slots evenly across backends — Trigger:** A Maglev table of prime size 1009 is populated for four backends. **Observable signal:** Each backend owns a count within 15% of the mean 252.25 slots, proving the deterministic permutation fill spreads slots rather than clustering them. **Blast radius:** Uneven permutation fill concentrates flows on one backend and defeats L4 load balancing even with identical table state everywhere. **Decision/containment rule:** Use two independent hashes to build full-period permutations modulo prime `M` and fill slots round-robin across backends so each permutation claims empty entries in bounded order. Proof: [`../examples/13-l4-consistent-hashing-maglev.test.ts`](../examples/13-l4-consistent-hashing-maglev.test.ts) › `"populates Maglev lookup table with even distribution across backends"` — computes per-backend slot counts and asserts each ratio to mean lies between 0.85 and 1.15.
+- **Maglev backend removal preserves most surviving flow mappings — Trigger:** A Maglev table with five backends (`nodeA` through `nodeE`) is compared with a table after removing `nodeE` across 1,000 synthetic flows. **Observable signal:** Flows whose original selection was not `nodeE` continue selecting the same surviving backend more than 85% of the time. **Blast radius:** If removal reshuffles slots globally, almost every existing TCP flow loses affinity and connection state collapses on a single node failure. **Decision/containment rule:** Recompute permutations only for the surviving backend set and reuse the deterministic table so only slots previously owned by failed backends move. Proof: [`../examples/13-l4-consistent-hashing-maglev.test.ts`](../examples/13-l4-consistent-hashing-maglev.test.ts) › `"demonstrates minimal disruption property when removing a backend node"` — asserts the preservation rate over unaffected flows exceeds 0.85.
+- **Modulo IP hash collapses CGNAT subscribers and churns almost all keys on resize — Trigger:** 250 subscribers in `100.64.42.0/24` are hashed across five backends, and a 10-node ring is compared with a 9-node ring across 10,000 keys. **Observable signal:** All 250 CGNAT subscribers collapse onto a single backend under `/24` IP hash, modulo hash remaps about 90% of keys on removal, while the consistent ring remaps about 10% and moves zero keys owned by surviving backends. **Blast radius:** Hash affinity starves sibling backends behind carrier NAT and turns a routine node drain into a full cache-miss and reconnection storm. **Decision/containment rule:** Avoid client-IP affinity behind CGNAT, and use consistent hashing or bounded-load hashing for stateful key assignment so churn is proportional to the removed node's share. Proof: [`../examples/15-load-balancing-algorithms.test.ts`](../examples/15-load-balancing-algorithms.test.ts) › `"ConsistentHashRing remaps ~1/(N+1) keys on node removal vs ~N/(N+1) for modulo IpHash"` — asserts ring churn in (0.06, 0.14), zero moved keys owned by surviving nodes, and modulo churn above 0.85.
+
+## Continuity
+
+- **Previous module:** [Module 12: Real-Time Protocols: WebSockets, Server-Sent Events & gRPC](12-realtime-and-rpc.md) defines the application protocols that edge proxies terminate, route, and cache.
+- **Next module:** [Module 14: Linux Network Operations, Packet Diagnostics & Troubleshooting Runbooks](14-linux-networking-ops.md) moves from edge design into hands-on Linux packet, socket, firewall, and overlay diagnostics.
+- **Study path:** Stop 5 of 6 (QUIC, Real-Time & Edge) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-packet-foundations-to-linux-operations).
+- **Cross-track ownership:** [algorithms/dsa · Module 13 §5: Consistent Hashing Algorithms](../../../algorithms/dsa/modules/13-probabilistic-data-structures-and-randomized-algorithms.md#5-consistent-hashing-algorithms) owns Karger ring, jump, and rendezvous consistent-hashing theory and proofs; this track owns Maglev table construction, load-balancing selection algorithms, CDN caching semantics, and NAT traversal mechanics.
+- **Cross-track ownership:** [architecture/system-design · Module 03 §2: L4 vs L7 Load Balancing Composition](../../system-design/modules/03-networking-edge-and-cdn-composition.md#2-l4-vs-l7-load-balancing-composition) owns system-level LB/CDN/DNS composition and capacity trade-offs; this track owns DSR packet mechanics, Maglev hashing, client-IP preservation, RFC 9111 caching directives, and NAT/STUN/TURN/ICE traversal mechanics.
 
 ## Interview Drill
 

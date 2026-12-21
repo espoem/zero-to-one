@@ -201,22 +201,24 @@ A call is in **tail position** if the caller performs _no further computation_ o
 
 By passing an explicit **accumulator** parameter, we transform a non-tail recursion into a tail-recursive loop:
 
-```text
-FACTORIAL-TAIL(n):
-  GO(k, acc):
-    if k <= 1 return acc
-    return GO(k - 1, k * acc)   // tail call: no work remains after GO returns
-  return GO(n, 1)
+<!-- algorithm: FACTORIAL_TAIL lib=../examples/lib/07-pbt-algorithms.ts#factorialTail -->
 
-FIB-TAIL(n):
-  if n == 0 return 0
-  GO(remaining, prev, curr):
-    if remaining <= 1 return curr
-    return GO(remaining - 1, curr, prev + curr)
-  return GO(n, 0, 1)
+```text
+FACTORIAL_TAIL(n)
+1 k <- n
+2 acc <- 1
+3 while k > 1
+4   // invariant: k >= 1 and acc * k! = n!
+5   acc <- acc * k
+6   k <- k - 1
+7 return acc
 ```
 
-- **Loop Invariant for `GO(k, acc)` in `FACTORIAL-TAIL`**: At the start of every call to `GO(k, acc)` for $n \ge 1$, $k \ge 1$ and $\text{acc} \cdot k! = n!$. When $k = 1$, $\text{acc} \cdot 1! = n!$, proving partial correctness, and $k$ decreases strictly by 1 each step, guaranteeing termination in $O(n)$ steps and $O(1)$ stack space.
+The loop invariant holds before line 3 for $n \ge 1$ because $k = n$ and $1 \cdot n! = n!$; multiplying `acc` by `k` and decrementing `k` preserves $\text{acc} \cdot k! = n!$ on every iteration, so termination at $k = 1$ yields $\text{acc} = n!$. For $n \le 1$ the loop body executes zero times and returns `1`. Companion recurrence `FIB-TAIL(n)` maintains the analogous invariant $(\text{prev}, \text{curr}) = (F_{n-r}, F_{n-r+1})$ while decrementing $r$ to $1$.
+
+**Optimizations:** Replacing non-tail multiplication `n * factorial(n - 1)` with an explicit accumulator lowers stack depth from $O(n)$ frames to $O(1)$ stack space (bytecode `goto` under `@tailrec` in Scala or a `while` loop in TypeScript). Using `BigInt` (`1n`) prevents IEEE-754 mantissa precision loss beyond $18!$ ($2^{53} - 1$), trading fixed-width register speed and constant word size for arbitrary-precision heap allocation as digits grow.
+
+**Complexity:** $O(n)$ multiplications (bit complexity grows super-linearly with operand bit-length under `BigInt`), $O(1)$ stack space. Implementation: [`../examples/lib/07-pbt-algorithms.ts`](../examples/lib/07-pbt-algorithms.ts).
 
 ### JVM Lowering (`@tailrec`) vs V8 Execution
 
@@ -371,6 +373,35 @@ Because foundational FP literature (including _Functional Programming in Scala_,
 | Intermediate IR | Pickled Scala 2 signatures in JVM classfile annotations | **TASTy** (Typed Abstract Syntax Trees) `.tasty` files | Enables whole-AST inlining, cross-version binary stability, and Scala 2.13 interoperability |
 
 For full details on Scala 3's compiler pipeline, TASTy serialization, and JVM bytecode lowering (including how `@tailrec` and function values compile to JVM `invokedynamic` / lambda metafactories), see [Scala 3 Module 01: Toolchain, TASTy, and JVM Lowering](../../../languages/scala/modules/01-scala3-toolchain-tasty-and-jvm-lowering.md).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Side-effecting pricing helper reordered by memoization or retry**
+
+- **Naive assumption / failure mode:** A checkout service caches or retries `buyCoffee(cc)` assuming its return value describes the entire computation, even though the helper silently bills the gateway and writes a ledger row as a side effect.
+- **Mechanism and observable signal:** Retrying a timed-out HTTP call or hoisting a shared expression out of a loop invokes the gateway twice; payment telemetry shows duplicate authorization IDs for a single order ID and customer chargebacks spike while unit tests using mocked gateways stay green.
+- **Production practice and trade-off:** Return pure immutable `Charge` descriptions and coalesce them per card at the imperative boundary before issuing one idempotent charge request; this adds a data-allocation pass and an explicit interpreter step, but eliminates duplicate side effects and lets pricing logic run without network mocks.
+
+**Case 2: Floating-point rounding drift in pure `Charge` aggregation**
+
+- **Naive assumption / failure mode:** Replacing `BigDecimal` with JavaScript `number` (`4.5`) in `combineCharges` keeps the function referentially transparent, so teams assume coalesced totals match summed line items to the penny.
+- **Mechanism and observable signal:** Summing decimal fractions like `0.1 + 0.2` in binary IEEE-754 produces `0.30000000000000004`, so reconciliation jobs flag one-cent discrepancies between coalesced gateway captures and invoice line totals even though every function is pure and deterministic.
+- **Production practice and trade-off:** Represent monetary charges as integer minor units (`BigInt` cents) or `BigDecimal` instead of binary floats; integer arithmetic eliminates base-2 rounding drift while requiring explicit currency-scale metadata and rounding policies at division boundaries.
+
+## Expert and Niche Boundary Cases
+
+- **JVM `@tailrec` silently defeated by `try`/`catch` or subclass override — Trigger:** A recursive method has its self-call placed inside a `try`/`catch` block or lacks `final`/`private` visibility in a non-sealed class. **Observable signal:** Compilation with `@tailrec` fails with a tail-position or overridability error, and omitting `@tailrec` silently emits recursive `invokevirtual` frames until `StackOverflowError` under deep inputs. **Blast radius:** Thread-pool worker crashes or process aborts on unexpectedly long inputs after refactoring. **Decision/containment rule:** Annotate every self-tail-recursive helper with `@tailrec` and mark it `private`, `final`, or local; use an explicit `while` loop or `TailRec` trampoline when exception handlers or mutual recursion are needed. Proof: non-executable — JVM bytecode lowering and `@tailrec` compiler rejection are not exercised by the TypeScript suite in `../examples/`; see [§4 JVM Lowering (`@tailrec`) vs V8 Execution](#jvm-lowering-tailrec-vs-v8-execution).
+- **V8 omitting ES2015 Proper Tail Calls — Trigger:** Running a strict-mode mutually recursive or self-tail-recursive function in Node 26 without converting it to a loop or trampoline. **Observable signal:** Call-stack frames accumulate linearly until `RangeError: Maximum call stack size exceeded` once recursion exceeds the engine stack limit (~10,000 frames depending on frame size). **Blast radius:** Request handlers or batch jobs abort on deeply nested ASTs or long lists even when the source code is syntactically in tail position. **Decision/containment rule:** Never rely on PTC in V8/Node; use explicit loops like `factorialTail` for direct recursion and heap-reified trampolines (`TailRec`) for mutual or higher-order recursion. Proof: [`../examples/typescript/07-pbt-algorithms.test.ts`](../examples/typescript/07-pbt-algorithms.test.ts) › `"Module 01: factorialTail computes exact BigInt factorial iteratively"` — verifies iterative `factorialTail(25)` produces the exact `BigInt` result `15_511_210_043_330_985_984_000_000n` in constant stack space without recursive call frames.
+- **Capture-unaware substitution and strict-mode $\eta$-expansion — Trigger:** Applying naive textual substitution $(\lambda x.\lambda y.\, x)\, y \to \lambda y.\, y$ in a compiler macro/refactor, or applying $\eta$-contraction $\lambda x.\, f(x) \to f$ in a call-by-value language when `f` throws or diverges at definition time. **Observable signal:** Macro expansion binds a previously free outer variable to an inner parameter (returning the identity instead of a constant function), or refactoring `x => f(x)` to `f` shifts an exception/hang from invocation time to module initialization time. **Blast radius:** Silent semantic corruption in code generators and premature startup crashes during eager initialization. **Decision/containment rule:** Always perform $\alpha$-renaming (hygienic fresh binders) before substituting terms, and restrict $\eta$-contraction in strict languages to expressions proven pure and terminating. Proof: non-executable — $\lambda$-calculus macro hygiene and eager $\eta$-contraction divergence are semantic metatheorems not asserted by the runtime suite in `../examples/`; see [§3 Untyped and Simply-Typed $\lambda$-Calculus](#3-untyped-and-simply-typed-lambda-calculus).
+
+## Continuity
+
+- **Next module:** [Module 02: Persistent Data Structures & Structural Sharing](02-persistent-data-structures-and-structural-sharing.md) applies referential transparency to immutable heap DAGs, structural sharing, and stack-safe folds.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-four-parts-twelve-modules) places this module at Part 1, stop 1 (track entry point covering purity, $\lambda$-calculus, tail calls, and parametricity).
+- **Cross-track ownership:** [languages/scala · Module 01 §4: JVM Lowering Mechanics (`@tailrec`)](../../../languages/scala/modules/01-scala3-toolchain-tasty-and-jvm-lowering.md#4-jvm-lowering-mechanics-erasure-boxing-singletons-and-tailrec) owns JVM bytecode lowering, TASTy serialization, and `@main` entry-point mechanics; this track owns language-neutral referential transparency, $\lambda$-calculus, and parametricity theory.
+- **Cross-track ownership:** [languages/typescript · Module 14 §2.1: Sum Types (`Option<T>` and `Result<T, E>`) and Algebraic Laws](../../../languages/typescript/modules/14-strict-fp-library-es2024-vs-es6.md#21-sum-types-option-and-result-and-algebraic-laws) owns TypeScript-specific strict FP compiler-profile parity and internal subpath packaging; this track owns the foundational substitution model and free theorems.
 
 ---
 

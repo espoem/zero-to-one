@@ -371,6 +371,64 @@ Zod 4's `.default(v)` short-circuits with an _output_ value, so the Zod 3 meanin
 
 ---
 
+## Pseudocode: Library-Neutral Standard Schema Parsing
+
+<!-- algorithm: PARSE_WITH_STANDARD_SCHEMA lib=../examples/lib/11-standard-schema.ts#parseWith -->
+
+The consumer in §4 accepts any `StandardSchemaV1`, awaits an asynchronous `validate`, and turns issues into an error. The extracted implementation is [`examples/lib/11-standard-schema.ts`](../examples/lib/11-standard-schema.ts); [`boundaries.test.ts`](../examples/11-runtime-boundaries/boundaries.test.ts) imports it directly.
+
+```text
+PARSE_WITH_STANDARD_SCHEMA(schema, value)
+ 1  result ← schema["~standard"].validate(value)
+ 2  if result is a Promise then result ← await result
+        // invariant: a returned value is only produced from the validation branch without issues
+ 3  if result.issues is present then
+ 4      throw Error(join(issue.message for issue in result.issues, "; "))
+ 5  return result.value
+```
+
+**Invariants and correctness.** The Standard Schema contract splits the result into either `{ value }` or `{ issues }`; the check on line 3 rejects the latter before line 5 reads `value`, so a caller can only receive `StandardSchemaV1.InferOutput<S>` after a successful validation. Awaiting a returned promise preserves the same contract for asynchronous schemas, and the static return type comes from the phantom `types` property without any runtime coupling to the validator library.
+
+**Complexity.** $O(I)$ to join $I$ issue messages on failure and $O(1)$ plus the validator's own cost on success; stack space is $O(1)$ outside the validator.
+
+**Optimizations:** Short-circuit message formatting by throwing the first issue when callers only need a reason, trading diagnostics completeness for time; for hot synchronous schemas, branch on `result instanceof Promise` before allocating async context, trading code size for one fewer microtask boundary.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Error messages echo rejected input and leak secrets into logs**
+
+- **Naive assumption / failure mode:** A custom validation layer formats `issue.input` into the error message so developers can see the offending value, and the API logger records error messages verbatim.
+- **Mechanism and observable signal:** The unified error function and issue objects include the raw input; a rejected password, token, or card field appears in logs or in a 400 response body, observable as credential material in log storage and client telemetry.
+- **Production practice and trade-off:** Return stable localised messages and log only field paths and issue codes, redacting input at the error boundary; this reduces debugging fidelity for malformed payloads but keeps secrets out of logs and responses.
+
+**Case 2: A codec's encode path is not the inverse of decode**
+
+- **Naive assumption / failure mode:** A codec for ISO dates is added to a form and storage boundary under the assumption that encoding a decoded value always reproduces the original wire string.
+- **Mechanism and observable signal:** `decode` and `encode` are two independent functions; if decode parses to a local date or drops sub-second precision, encode returns a different ISO string than the input, so round-tripped records drift and cache keys or comparison checks fail silently.
+- **Production practice and trade-off:** Add property tests asserting `encode(decode(wire)) === wire` for the accepted wire domain, or store a canonical normalised form deliberately; the round-trip check adds test cost but catches lossy conversions before they reach persisted data.
+
+**Case 3: Plain unions multiply validation work and error noise**
+
+- **Naive assumption / failure mode:** A high-volume ingestion path validates tagged events with `z.union([A, B, C, D])` and assumes the library stops inspecting members once one matches, or at least reports a concise failure.
+- **Mechanism and observable signal:** A plain union tries every member and, on failure, returns one `invalid_union` issue containing every member's errors; a batch of malformed records produces O(members) validation work per record and an error tree that is hard to map back to the failing field.
+- **Production practice and trade-off:** Model tagged data with `z.discriminatedUnion` on the discriminant so validation dispatches to one member and errors point at the real field; the schema must keep the discriminant key consistent across every variant, and untagged payloads still need a plain union or an explicit pre-parse tag.
+
+## Expert and Niche Boundary Cases
+
+- **`.default` short-circuits while `.prefault` parses the substituted input — Trigger:** Applying a transform to a schema before adding `.default(99)` versus `.prefault('abc')`, then parsing `undefined`. **Observable signal:** `.default` returns `99` without running the transform, while `.prefault` returns `3` after transforming `'abc'`; the default must match the output type and the prefault the input type. **Blast radius:** Migrating Zod 3 defaults to Zod 4 silently changes the value produced for missing fields, especially when transforms follow the default. **Decision/containment rule:** Use `.prefault` when the default should flow through the schema and `.default` only for already-parsed outputs, and test `parse(undefined)` for each schema. Proof: [`../examples/11-runtime-boundaries/boundaries.test.ts`](../examples/11-runtime-boundaries/boundaries.test.ts) › `".default short-circuits; .prefault is parsed like input"` — asserts the default path returns `99` and the prefault path returns the transformed length `3`.
+- **An async refinement makes synchronous `parse` throw — Trigger:** Adding an `async` refinement to a schema that existing handlers parse synchronously. **Observable signal:** `parse('ada')` throws with a message requiring `parseAsync`, while `await parseAsync('ada')` returns `'ada'` and `safeParseAsync('taken')` reports the refinement message. **Blast radius:** Any synchronous caller of a shared schema begins throwing at runtime even though the static types did not change. **Decision/containment rule:** Keep schemas synchronous and move I/O-bound checks after the synchronous parse, or migrate every caller to the async API explicitly. Proof: [`../examples/11-runtime-boundaries/advanced-schemas.test.ts`](../examples/11-runtime-boundaries/advanced-schemas.test.ts) › `"an async refinement makes parse() throw; parseAsync() is required"` — asserts the synchronous throw and the awaited async parse results.
+- **Discriminated unions report the failing member while plain unions report every member — Trigger:** Parsing `{ kind: 'a', n: 'x' }` against both a plain union and a discriminated union of the same members. **Observable signal:** The discriminated union reports a single issue at path `n`, whereas the plain union reports an `invalid_union` issue containing all member failures. **Blast radius:** Form and API error mapping becomes nested and noisy on plain unions, and validation cost grows with member count. **Decision/containment rule:** Use `z.discriminatedUnion` whenever payloads carry a reliable tag, and reserve plain unions for untagged shapes. Proof: [`../examples/11-runtime-boundaries/advanced-schemas.test.ts`](../examples/11-runtime-boundaries/advanced-schemas.test.ts) › `"discriminated unions report the failing member, plain unions report every member"` — asserts the tagged union issue path is `['n']` and the plain union code is `invalid_union`.
+
+## Continuity
+
+- **Previous module:** [Module 10: Type-Safe API Design Patterns](10-type-safe-api-design-patterns.md) built brands and predicates that describe internal contracts; this module supplies the runtime parsing that makes those types honest at trust boundaries.
+- **Next module:** [Module 12: Typing UI Frameworks — React & Solid (Typing Only)](12-typing-ui-frameworks.md) applies boundary typing to JSX props, hooks, and framework components.
+- **Study path:** Stop 11 of the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [javascript · Module 02 §1: The eight language types](../../../languages/javascript/modules/02-types-values-coercion.md#1-the-eight-language-types) owns runtime values and type categories; this track adds schema-derived input/output types and parse-don't-validate boundaries.
+- **Cross-track ownership:** [javascript · Module 02 §6: Conversions: the abstract operations](../../../languages/javascript/modules/02-types-values-coercion.md#6-conversions-the-abstract-operations) owns coercion semantics at runtime; this track adds `z.coerce`, `.prefault`, and validator error contracts.
+
 ## Interview Drill
 
 <details><summary>1. Why is <code>JSON.parse(text) as User</code> dangerous, and what does "parse, don't validate" propose instead?</summary>

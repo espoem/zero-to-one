@@ -132,6 +132,60 @@ The hidden network charge calculations (NAT gateway processing, cross-AZ traffic
 | **Generation 4: Serverless Containers & Automated Bin-Packing** | 2018–2023 | Scale-to-zero serverless runtimes (AWS Fargate, Cloud Run, Lambda); Karpenter just-in-time Kubernetes node autoscaling; automated spot instance interruption handling. | Cold start latencies; ephemeral compute connection exhaustion against relational databases requiring serverless proxies; egress markup fees on API gateways. |
 | **Generation 5: Edge Wasm, Sustainable FinOps & FOCUS 1.0** | 2024–2026 | Sub-millisecond WebAssembly isolates at the edge (Cloudflare Workers, Fastly Compute); FinOps Open Cost and Usage Specification (FOCUS v1.0/v1.1) standardizing multi-cloud billing schemas; unit economics tied to business KPIs and carbon emissions. | Complex multi-cloud billing reconciliation without unified FOCUS pipelines; egress vendor lock-in penalized by modern zero-egress alternatives (Cloudflare R2). |
 
+## 9. Algorithm: FinOps Multi-Dimensional Cost Aggregation
+
+<!-- algorithm: FINOPS_TOTAL_COST lib=../examples/lib/cloud-models.ts#FinOpsCalculator -->
+
+```text
+FINOPS_TOTAL_COST(usage)
+1  computeCost := usage.computeHours * usage.computeHourlyRate
+2  natProcessingCost := usage.dataProcessedByNatGb * 0.045
+3  crossAzCost := usage.crossAzDataTransferGb * 0.02
+4  internetEgressCost := usage.publicEgressGb * 0.09
+5  storageCost := usage.storageGbMonth * usage.storageRatePerGbMonth
+6  // invariant: totalCost is the exact sum of the five priced dimensions, and totalNetworkCost counts only NAT, cross-AZ, and egress so network percentage excludes compute and storage
+7  totalCost := computeCost + natProcessingCost + crossAzCost + internetEgressCost + storageCost
+8  networkCost := natProcessingCost + crossAzCost + internetEgressCost
+9  networkCostPercentage := totalCost = 0 ? 0 : round((networkCost / totalCost) * 100, 2)
+10 return rounded cost breakdown and networkCostPercentage
+```
+
+**Optimizations:** Closed-form aggregation runs in constant time and keeps network dimensions separate so hidden transfer charges surface instead of hiding inside a single total; the trade-off is fixed benchmark rates that ignore per-region pricing tiers, free egress allowances, and commitment discounts. **Complexity:** $O(1)$ time and $O(1)$ space.
+
+Implementation: [`examples/lib/cloud-models.ts`](../examples/lib/cloud-models.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Chatty cross-AZ microservices outgrowing compute spend**
+
+- **Naive assumption / failure mode:** Optimizing instance family and right-sizing compute is assumed to control the monthly bill because compute is the visible line item.
+- **Mechanism and observable signal:** Every request crossing an Availability Zone boundary is billed in both directions and uncompressed payloads amplify transfer volume, so network charges can exceed compute by an order of magnitude; the signal is a finance report where network dimensions dominate total spend while compute utilization is efficient.
+- **Production practice and trade-off:** Introduce AZ-aware routing or co-locate chatty service pairs in the same AZ, and compress or batch inter-service traffic; the trade-off is tighter availability coupling for co-located pairs and extra engineering complexity for topology-aware clients.
+
+**Case 2: Retroactively tagging resources after the invoice arrives**
+
+- **Naive assumption / failure mode:** A team assumes it can apply cost allocation tags next week and correct the current month's cost attribution.
+- **Mechanism and observable signal:** Billing meters stamp tags at the time of usage, so tagging an existing resource later applies only to future usage and historical charges remain in the untagged or unallocated bucket; the signal is an unallocated cost line that never shrinks when tags are added.
+- **Production practice and trade-off:** Enforce the four mandatory tags with policy-as-code at provisioning time and treat missing tags as a blocked deployment; the trade-off is a short provisioning gate that prevents untagged spend from ever entering the ledger.
+
+**Case 3: Over-committing three-year savings plans for spiky workloads**
+
+- **Naive assumption / failure mode:** Committing the full observed peak capacity for three years is assumed to maximize discount savings because the peak is expected to recur.
+- **Mechanism and observable signal:** Commitment discounts cover hourly spend or instance families whether or not capacity is used, so spiky or seasonal workloads leave committed capacity idle while still paying for it; the signal is commitment utilization dropping below the commitment baseline during off-peak days.
+- **Production practice and trade-off:** Layer commitments over the steady-state minimum, cover predictable diurnal bases with shorter terms, and leave spikes to on-demand or spot capacity; the trade-off is a lower blended discount rate in exchange for flexibility and no stranded commitment spend.
+
+## Expert and Niche Boundary Cases
+
+- **Hidden network charges dominating compute — Trigger:** A monthly workload profile consumes 720 compute hours at $0.136/hour while moving 10,000 GB through a NAT gateway, 20,000 GB cross-AZ, and 1,000 GB to the public internet. **Observable signal:** Compute costs $97.92 while network charges total $940, producing a $1,049.42 bill with network exceeding 85% of the total. **Blast radius:** Optimizing compute-only hides the dominant cost driver and misses architecture changes such as endpoints and AZ locality. **Decision/containment rule:** Break bills down by network dimension and evaluate private endpoints and AZ-aware routing before committing to compute savings plans. Proof: [`../examples/14-finops-unit-economics-and-cost.test.ts`](../examples/14-finops-unit-economics-and-cost.test.ts) › `"exposes hidden network charges (NAT processing + cross-AZ egress) dominating compute bills"` — asserts compute $97.92, NAT $450, cross-AZ $400, egress $90, storage $11.50, total $1,049.42, and network share above 85%.
+- **Commitment discount versus on-demand unit cost — Trigger:** A steady 24/7 workload is priced on-demand at $0.50/hour against a three-year all-upfront rate of $0.17/hour. **Observable signal:** Annual on-demand cost is $4,380 versus $1,489.20 on the commitment, a saving above $2,800 per year. **Blast radius:** Paying on-demand for a truly steady baseline leaves large savings unclaimed, while committing spiky workloads strands unused spend. **Decision/containment rule:** Commit only the verified steady-state baseline and model break-even utilization before purchasing. Proof: [`../examples/14-finops-unit-economics-and-cost.test.ts`](../examples/14-finops-unit-economics-and-cost.test.ts) › `"demonstrates commitment discounts (Savings Plans / Reserved Instances) vs on-demand unit economics"` — asserts $4,380 on-demand versus $1,489.20 annual commitment cost and savings above $2,800.
+- **Unit economics versus absolute spend growth — Trigger:** Total cloud spend grows 20% while business transaction volume grows 100% over the same period. **Observable signal:** Total spend rises while cost per business transaction falls by roughly 40%, showing improving efficiency despite a larger invoice. **Blast radius:** Managing only absolute spend can trigger cost cuts that harm a growing service even as unit economics improve, or mask inefficiency while revenue grows faster. **Decision/containment rule:** Track cost per canonical business unit alongside absolute spend and set targets on the unit metric. Proof: non-executable — business volume and unit-cost trend normalization are not simulated by the deterministic suite in `../examples/`; see [Unit Economics: Beyond Absolute Cloud Spend](#3-unit-economics-beyond-absolute-cloud-spend).
+
+## Continuity
+
+- **Previous module:** [Module 13: Observability and Operations](13-observability-and-operations.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 14 of 14 on the ordered route: the FinOps capstone integrates pricing dimensions, commitments, tagging, and unit economics.
+- **Cross-track ownership:** [networking · Module 13 §6: Network Address Translation (NAT) & Traversal (STUN / TURN / ICE)](../../../architecture/networking/modules/13-load-balancing-cdn-nat.md#6-network-address-translation-nat--traversal-stun--turn--ice) owns NAT mechanics; this track adds cloud NAT Gateway processing fees, cross-AZ transfer pricing, and FinOps unit economics.
+
 ---
 
 ## Interview Drill

@@ -170,6 +170,62 @@ In dynamic container environments (Kubernetes), IP addresses churn constantly.
 
 ---
 
+<!-- algorithm: FAIR_LOCK_ACQUIRE_RELEASE lib=../examples/lib/08-lock-queue.ts#DistributedLockQueue -->
+
+```text
+FAIR_LOCK_ACQUIRE_RELEASE(queue, notifications, clientId, op)
+1  // invariant: queue is sorted by strictly increasing seq; at most one client (queue[0]) holds the lock
+2  if op = ACQUIRE
+3      seq <- queue.sequenceCounter + 1; queue.sequenceCounter <- seq
+4      append (clientId, seq) to queue
+5      return (queue[0].clientId = clientId, seq)
+6  if op = WATCH_PREDECESSOR
+7      idx <- index of clientId in queue
+8      if idx <= 0 then return false
+9      notifications[queue[idx - 1].clientId] <- wakeup(clientId)
+10     return true
+11 if op = RELEASE
+12     if queue is empty or queue[0].clientId != clientId then return false
+13     remove queue[0]
+14     if clientId in notifications
+15         invoke and delete notifications[clientId]
+16     return true
+```
+
+Each waiter registers a one-shot watch exclusively on its immediate predecessor `queue[idx - 1]`. When `queue[0]` releases, removing the head and invoking only `notifications[clientId]` guarantees FIFO lock ownership with strictly $O(1)$ wakeups per release instead of $O(N)$ broadcast wakeups. Acquire and release run in $O(1)$ amortized time (with a deque/linked list; $O(N)$ on array `shift()` and `findIndex()`); space complexity is $O(W)$ for $W$ active waiters.
+
+**Optimizations:** Replacing the array queue with an ordered map or doubly-linked list indexed by `clientId` turns `watchPredecessor` and `release` from $O(W)$ into $O(1)$, trading extra pointer memory per waiter. Deleting a middle waiter's crashed ephemeral node triggers only its single successor to re-watch `idx - 1`, preserving $O(1)$ notification fan-out.
+
+Runnable TypeScript implementation: [`DistributedLockQueue`](../examples/lib/08-lock-queue.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Missing Predecessor Cleanup Creates Dead Watch Gap**
+
+- **Naive assumption / failure mode:** A lock client assumes its `watchPredecessor` target remains alive until explicitly released and never retries lookup if the predecessor node vanishes between `listChildren()` and `watch()`.
+- **Mechanism and observable signal:** If predecessor `lock-002` crashes and its ephemeral node disappears right before `lock-003` attaches a watch, the watch returns `NoNode` immediately; a client that ignores or swallows `NoNode` hangs forever holding zero active watches while `lock-003` never acquires the lock (`queue_wait_time` climbs unboundedly with idle lock holder).
+- **Production practice and trade-off:** Always loop back to `listChildren()` whenever `watch()` reports `NoNode`, re-checking whether the client is now at `queue[0]` or attaching to the new predecessor; this closes the TOCTOU window at the cost of one extra read round-trip during concurrent crashes.
+
+**Case 2: etcd Watch Compaction Breaking Long-Lived Lock Coordinators**
+
+- **Naive assumption / failure mode:** A coordination client reconnects after a long partition and resumes watching from its last saved `mod_revision`, assuming etcd retains revision history indefinitely.
+- **Mechanism and observable signal:** Periodic etcd compaction purges revisions older than the compaction watermark; the client's watch stream terminates immediately with `ErrCompacted` (`mvcc: required revision has been compacted`), stalling lock failover and service-discovery updates if unhandled.
+- **Production practice and trade-off:** On `ErrCompacted`, perform a full snapshot `Get` of the lock/service prefix at the current cluster revision and restart the watch from `header.revision + 1`; this bounds etcd MVCC storage size while requiring idempotent reconciliation in every watcher.
+
+## Expert and Niche Boundary Cases
+
+- **Immediate-successor wakeup eliminates thundering herds on FIFO release — Trigger:** Three clients (`client_1`, `client_2`, `client_3`) enqueue sequentially, with `client_2` watching `client_1` and `client_3` watching `client_2`; `client_1` releases. **Observable signal:** `client2Woken` flips `true` and `currentHolder` becomes `'client_2'`, while `client3Woken` stays `false` until `client_2` releases. **Blast radius:** Broadcasting release notifications to all waiters causes $O(W^2)$ metadata read storms against ZooKeeper/etcd when $W$ is large. **Decision/containment rule:** Always watch only the immediately preceding sequential entry rather than the parent lock prefix. Proof: [`../examples/08-distributed-locks-and-coordination.test.ts`](../examples/08-distributed-locks-and-coordination.test.ts) › `"Sequential lock queue guarantees FIFO fairness without thundering herds"` — asserts `client2Woken === true`, `client3Woken === false`, and `currentHolder === 'client_2'` after `client_1` releases (companion bounded spec `08-lock-queue.tla.ts` checks FIFO wakeup safety across all phases).
+- **Double-check omission lets non-owner release active lock — Trigger:** A paused former holder executes an unconditional `delete` after its lease expired and another client re-acquired the lock. **Observable signal:** `lock.currentHolder` drops to the wrong client or `null` while the new holder is still executing inside the critical section. **Blast radius:** Mutual exclusion breaks immediately across two live workers without even waiting for storage writes. **Decision/containment rule:** Guard every release with owner verification (`queue[0].clientId === clientId` or etcd `If(mod_revision == myRev) Delete`) plus downstream storage fencing tokens. Proof: non-executable — the lock-queue test exercises only owner-initiated releases without testing a non-owner release attempt; see [§5](#5-coordination-primitives-in-etcd-and-zookeeper).
+- **Session keepalive skew under split brain deletes live ephemeral key — Trigger:** A healthy client can reach a Kubernetes API node or proxy, yet its heartbeat TCP stream to the ZooKeeper/etcd leader stalls beyond the session TTL. **Observable signal:** The coordination service expires the lease and deletes the ephemeral lock znode while the client process remains alive and reports healthy local metrics. **Blast radius:** Simultaneous lock ownership between old and new holders for the entire overlap window. **Decision/containment rule:** Combine monotonic client-side lease-expiration self-abort with storage-side fencing tokens derived from `mod_revision` or `zxid` so late writes always fail closed. Proof: non-executable — session-timeout expiration and TCP keepalive stalls are outside the in-memory lock queue suite; see [§2](#2-the-lease-mechanism-and-the-gc-pause-trap).
+
+## Continuity
+
+- **Previous module:** [Module 07: Raft Consensus Deep Dive](07-raft-consensus-deep-dive.md) supplies the replicated state machine behind etcd and Raft-based coordination services.
+- **Next module:** [Module 09: Distributed Transactions & Atomic Commit](09-distributed-transactions-and-atomic-commit.md) extends coordination from single-resource exclusion to multi-resource atomic commit and sagas.
+- **Study path:** Stop 4 of 6 (Consensus & Coordination) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-impossibility-to-global-consensus).
+- **Cross-track ownership:** [redis · Module 07 §2: Distributed locks](../../../technologies/redis/modules/07-coordination-rate-limits-locks-and-idempotency.md#2-distributed-locks) owns Redis Redlock/Lua lock commands; this track owns Kleppmann's safety critique, fencing tokens, and fair sequential lock queues.
+- **Cross-track ownership:** [data-systems · Module 07 §5: Distributed Consensus: Paxos, Raft, and Distributed Lock Warnings](../../data-systems/modules/07-replication-mechanics-and-consensus.md#5-distributed-consensus-paxos-raft-and-distributed-lock-warnings) cross-links lock hazards from storage replication; this track owns the coordination protocols and proofs.
+
 ## Interview Drill
 
 <details><summary>1. Why is Redlock insufficient for mission-critical storage writes where correctness is non-negotiable?</summary>

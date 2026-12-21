@@ -1,6 +1,6 @@
 # Module 13 — Rendering Pipeline & Performance
 
-CSS is often perceived as a purely declarative design language, but every style rule directly commands the browser's high-performance graphic rendering engine. Modern browser rendering engines (such as Chromium's RenderingNG, WebKit, and Gecko) are complex multi-process pipelines that transform HTML, CSS, and assets into hardware textures rasterized by the GPU. A single poorly designed CSS selector or interleaved JavaScript DOM read can force the browser into **Layout Thrashing**, while animating un-promoted layout properties can drag frame rates from 120fps down to single digits. Understanding the rendering lifecycle and its direct impact on Google's **Core Web Vitals** (CLS and INP) is a prerequisite for senior web engineering.
+CSS is often perceived as a purely declarative design language, but every style rule directly commands the browser's high-performance graphic rendering engine. Modern browser rendering engines (such as Chromium's RenderingNG, WebKit, and Gecko) are complex multi-process pipelines that transform HTML, CSS, and assets into hardware textures rasterized by the GPU. A single poorly designed CSS selector or interleaved JavaScript DOM read can force the browser into **Layout Thrashing**, while animating un-promoted layout properties can drag frame rates from 120fps down to single digits. Understanding the rendering lifecycle and its direct impact on Google's **Core Web Vitals** (CLS and INP) is a prerequisite for production web engineering.
 
 ---
 
@@ -185,6 +185,65 @@ To optimize First Contentful Paint (FCP), modern build pipelines extract **Criti
 | **Layout Shift Defense** | Hacky padding-bottom percentage wrappers on containers | Native `aspect-ratio` and font metric overrides (`size-adjust`) |
 
 ---
+
+## Algorithm: Layout thrashing detection
+
+<!-- algorithm: DETECT_LAYOUT_THRASHING lib=../examples/lib/13-pipeline-analyzer.ts#PipelineAnalyzer -->
+
+```text
+DETECT_LAYOUT_THRASHING(operations)
+ 1  thrashingEvents ← 0
+ 2  pendingWrite ← false
+ 3  for each op in operations do
+ 4      // invariant: pendingWrite is true iff at least one write has occurred since the last read that forced layout
+ 5      if op = write then pendingWrite ← true
+ 6      else if op = read and pendingWrite then
+ 7          thrashingEvents ← thrashingEvents + 1
+ 8          pendingWrite ← false
+ 9  return thrashingEvents
+```
+
+**Invariants:** The loop invariant holds because writes only set the pending flag and a read under the flag both counts one forced layout and clears the flag, matching the browser's demand that a read after a dirty write must flush layout once; reads with no pending write observe a clean cache and add nothing.
+
+**Complexity:** O(n) time and O(1) extra space for n operations.
+
+**Optimizations:** One streaming pass detects thrashing without materializing layout timings; the trade-off is that it models the declared read/write sequence rather than measuring actual browser layout work, so it cannot see synchronous layout forced by third-party code outside the sequence.
+
+The runnable implementation lives in [`../examples/lib/13-pipeline-analyzer.ts`](../examples/lib/13-pipeline-analyzer.ts) (`PipelineAnalyzer`) and is exercised by the tests in `../examples/13-rendering-pipeline-performance.test.ts` and bounded-model-checked by `../examples/tla/13-pipeline-thrashing.tla.ts`.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Unconstrained :has() parent selectors inflate style recalculation during typing**
+
+- **Naive assumption / failure mode:** A selector such as `body:has(.active-modal)` is assumed to be a cheap way to toggle global overflow and theme state.
+- **Mechanism and observable signal:** Every DOM mutation makes the style engine re-evaluate candidate ancestors for the relational selector, so the Performance panel shows Recalculate Style time growing with DOM size and the input-to-next-paint metric worsens during typing or modal animations.
+- **Production practice and trade-off:** Toggle a class or attribute on a bounded ancestor instead, keep `:has()` subjects small, and use containment to bound invalidation; explicit state classes require JavaScript bookkeeping but keep style invalidation local.
+
+**Case 2: Unreserved media and font swaps produce CLS even with GPU-only animations**
+
+- **Naive assumption / failure mode:** Relying on `transform` and `opacity` animations is assumed to keep the page free of layout instability.
+- **Mechanism and observable signal:** Images without dimensions and metric-mismatched web fonts reflow surrounding content on load, registering layout-shift entries and moving elements during paint; the shift is independent of animation property choice.
+- **Production practice and trade-off:** Reserve media boxes with `aspect-ratio` or width/height, match fallback font metrics, and only then optimize animations; reserving space adds markup or token rules but prevents late shifts.
+
+**Case 3: Deferred stylesheet loading without a reliable fallback leaves the page unstyled**
+
+- **Naive assumption / failure mode:** Moving a stylesheet into a `rel="preload"` plus `onload` swap is assumed to defer it safely without blocking paint.
+- **Mechanism and observable signal:** If the onload handler is stripped by a content policy, disabled, or races with first paint, the stylesheet is never promoted to `rel="stylesheet"` and the page stays in an unstyled FOUC state; the Network panel shows the CSS fetched but not applied.
+- **Production practice and trade-off:** Keep critical CSS inline, promote deferred CSS with a tested pattern that includes a `<noscript>` fallback, and verify both JavaScript-enabled and disabled renders; maintaining critical CSS extraction adds build complexity.
+
+## Expert and Niche Boundary Cases
+
+- **Only transform and opacity classify as composite-only properties — Trigger:** Classifying animation properties to decide which can run on the compositor thread. **Observable signal:** `transform` and `opacity` return true while `filter`, `backdrop-filter`, and `top` return false because they require paint or layout invalidation. **Blast radius:** Animating `filter`, `backdrop-filter`, or `top` on every frame drags paint or layout work onto the main thread and causes jank. **Decision/containment rule:** Animate transform and opacity for motion; treat filter and backdrop-filter as paint costs and verify on low-end devices. Proof: [`../examples/13-rendering-pipeline-performance.test.ts`](../examples/13-rendering-pipeline-performance.test.ts) › `"correctly classifies composite-only animation properties"` — asserts true for transform/opacity and false for filter/backdrop-filter/top.
+- **Color and filter changes invalidate paint rather than layout — Trigger:** Querying the invalidation stage for `color`, `background-color`, `box-shadow`, and `filter`. **Observable signal:** All four resolve to `paint`, which bypasses layout but still re-records display items and re-rasters affected layers. **Blast radius:** Assuming a color or shadow animation is free causes continuous repaint of large layers and competes with main-thread input work. **Decision/containment rule:** Isolate frequently repainted effects in small layers and prefer transform/opacity animation where visual equivalence allows. Proof: [`../examples/13-rendering-pipeline-performance.test.ts`](../examples/13-rendering-pipeline-performance.test.ts) › `"verifies paint-stage invalidation for color and filter changes"` — asserts the invalidation stage is paint for color, background-color, box-shadow, and filter.
+- **Interleaved writes and reads force one layout per read after a write — Trigger:** A loop performing write/read pairs versus batching three reads followed by three writes, modelled by the bounded TLA-ts spec `../examples/tla/13-pipeline-thrashing.tla.ts` over sequences of length up to 3. **Observable signal:** The interleaved sequence reports 3 thrashing events while the batched sequence reports 0; within the bounded domain each read after pending writes increments exactly once. **Blast radius:** Interleaving style mutations with geometry reads in list rendering forces synchronous layout on every iteration and collapses frame rate. **Decision/containment rule:** Batch all writes, then all reads, or schedule reads before writes with requestAnimationFrame, and test the ordering invariant. Proof: [`../examples/13-rendering-pipeline-performance.test.ts`](../examples/13-rendering-pipeline-performance.test.ts) › `"detects forced synchronous layout and layout thrashing in read/write interleaving"` — asserts 3 thrashing events for the interleaved sequence and 0 for the batched sequence.
+
+## Continuity
+
+- **Previous module:** [Module 12: Responsive & Accessible CSS](12-responsive-and-accessible-css.md) defines the media-query and interaction constraints whose rendering cost is measured here.
+- **Next module:** [Module 14: CSS Architecture & Design Tokens](14-css-architecture-and-design-tokens.md) scales the performance and cascade decisions into a cross-platform token and styling architecture.
+- **Study path:** Stop 13 of 15 in the ordered route in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route); mastery ladder row in [Mastery Ladder](../STUDY-PATH.md#mastery-ladder).
+- **Cross-track ownership:** [javascript · Module 06 §4: The HTML event loop processing model](../../../languages/javascript/modules/06-agents-realms-job-queue.md#4-the-html-event-loop-processing-model) owns the HTML event-loop and rendering-step schedule; this track owns style, layout, paint, and compositing stages and their invalidation costs.
+- **Cross-track ownership:** [distributed-systems · Module 12 §4: Formal Methods: TLA+ and PlusCal](../../../architecture/distributed-systems/modules/12-verification-testing-and-fault-injection.md#4-formal-methods-tla-and-pluscal) owns formal-verification theory; this track adds bounded TLA-ts models for stateful CSS performance helpers.
 
 ## Interview Drill
 

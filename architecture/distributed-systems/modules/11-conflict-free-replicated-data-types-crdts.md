@@ -151,7 +151,7 @@ flowchart LR
 
 When elements are deleted in CRDT sets or sequences, they cannot be deleted from memory immediately because a late-arriving message from a partitioned peer could resurrect them. Instead, they are replaced by **Tombstones**.
 
-- **The Tombstone Bloat Problem**: In long-lived documents, deleted text leaves thousands of tombstone records in memory, consuming megabytes of RAM.
+- **The Tombstone Bloat Problem**: In long-lived documents, deleted text leaves thousands of tombstone records in memory, consuming megabytes of RAM; production sequence CRDTs (Yjs, Automerge) also run-length encode adjacent tombstones to compress the metadata before garbage collection.
 - **Causal Stability Solution**: A tombstone $(e, \text{tag})$ can be permanently expunged from memory if and only if **all active replicas in the cluster have acknowledged observing the delete operation**. This is determined using vector clocks: once a delete's version vector is causally dominated by all nodes, the tombstone is safely purged.
 
 ![CRDTs Animation: G-Counter/PN-Counter Max Join, OR-Set Add-Wins, Sequence CRDTs, and Tombstone GC](../assets/11-crdts-counters-orset-sequence-animated.svg)
@@ -179,6 +179,54 @@ flowchart TD
 ```
 
 ---
+
+<!-- algorithm: OR_SET_MERGE lib=../examples/lib/11-crdts.ts#ORSet -->
+
+```text
+OR_SET_MERGE(self, other)
+1  // invariant: every (elem, tag) in self.addSet union other.addSet survives iff tag is not in self.tombstoneSet union other.tombstoneSet
+2  for each (elem, tags) in other.addSet
+3      if elem not in self.addSet then self.addSet[elem] <- empty set
+4      for each t in tags
+5          add t to self.addSet[elem]
+6  for each t in other.tombstoneSet
+7      add t to self.tombstoneSet
+8  return self
+```
+
+Because set union is commutative, associative, and idempotent, merging `(addSet, tombstoneSet)` in any delivery order or with arbitrary duplicate deliveries converges to the exact same pair of sets; an element remains present if and only if at least one of its tags was added without being observed and tombstoned by a concurrent remove (Add-Wins semantics). Time complexity is $O(\sum |tags_e| + |T|)$ over `other`'s elements and tombstones; space complexity is $O(\text{total tags ever added})$ until causal-stability GC removes dominated tombstones.
+
+**Optimizations:** Replacing explicit UUID tombstone sets with compact dotted version vectors (causal contexts) reduces metadata from $O(\text{all removes})$ to $O(N)$ per replica in the steady state, trading slightly subtler delta-state serialization. Shipping only delta-mutators ($\delta$-CRDTs) avoids resending the entire `addSet` on every sync tick.
+
+Runnable TypeScript implementation: [`ORSet`](../examples/lib/11-crdts.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Premature Tombstone Eviction Resurrects Deleted Items**
+
+- **Naive assumption / failure mode:** A team sets a fixed 7-day TTL on OR-Set tombstones to reclaim memory, assuming offline devices always sync within a week.
+- **Mechanism and observable signal:** A laptop reconnects after 10 days carrying the old `(item, tag_1)` in its `addSet`; because `tag_1` was already evicted from the server's `tombstoneSet`, the merge resurrects the deleted item silently (`reappeared_deleted_items` customer reports with zero error logs).
+- **Production practice and trade-off:** Evict tombstones only via causal stability (once every known replica's version vector dominates the delete), or archive/reset replicas that remain offline beyond the max epoch window requiring a fresh state snapshot; this prevents ghost resurrections at the cost of extra memory or re-sync overhead for long-offline peers.
+
+**Case 2: Global Uniqueness Constraint Violated by Concurrent CRDT Adds**
+
+- **Naive assumption / failure mode:** A multi-region app stores usernames or seat reservations inside an OR-Set or LWW-Map CRDT to stay available offline.
+- **Mechanism and observable signal:** Two disconnected regions concurrently assign the same username to different users (`add('alice', tag_1)` and `add('alice', tag_2)`); both operations succeed locally, and merging preserves both entries or silently drops one user's claim, violating a domain invariant that cannot be merged without coordination.
+- **Production practice and trade-off:** Reserve CRDTs strictly for conflict-tolerant monotonic/commutative domains (carts, collaborative docs, presence sets) and route global uniqueness invariants through consensus/strong consistency (CP); accept offline unavailability on operations requiring mutual exclusion.
+
+## Expert and Niche Boundary Cases
+
+- **OR-Set Add-Wins preserves element under concurrent remove and re-add — Trigger:** Replica 1 observes `('apple', 'tag_1')` and calls `remove('apple')` concurrently with Replica 2 calling `add('apple', 'tag_2')`. **Observable signal:** After bidirectional `merge`, `s1.has('apple')` and `s2.has('apple')` both return `true` because `'tag_2'` is absent from `tombstoneSet`. **Blast radius:** Treating a single tombstoned tag as deleting the whole key (a common remove-wins bug) silently drops concurrent inserts across offline peers. **Decision/containment rule:** Store globally unique tags per add and check existence by verifying at least one untombstoned tag remains. Proof: [`../examples/11-crdt-convergence.test.ts`](../examples/11-crdt-convergence.test.ts) › `"OR-Set guarantees Add-Wins semantics during concurrent add/remove"` — asserts both `s1.has('apple')` and `s2.has('apple')` are `true` after concurrent remove/add and mutual merge (companion bounded spec `11-crdt-or-set.tla.ts` verifies convergence; its negative mutant implements the faulty remove-wins check).
+- **G-Counter merge satisfies commutativity and associativity across arbitrary increments — Trigger:** Three replicas apply arbitrary non-negative increments in `[0, 100]` and merge in permuted orders and groupings (`merge(a, b)` vs `merge(b, a)` and `merge(merge(a, b), c)` vs `merge(a, merge(b, c))`). **Observable signal:** Every pairwise and grouped merge produces identical counter sums across 100 fast-check runs. **Blast radius:** Allowing negative decrements directly on a G-Counter breaks monotonicity and silently resurrects pre-decrement totals during `max` merges. **Decision/containment rule:** Enforce strictly non-negative deltas on G-Counters and compose two G-Counters (`P`, `N`) for signed PN-Counters. Proof: [`../examples/11-crdt-convergence.test.ts`](../examples/11-crdt-convergence.test.ts) › `"Property test: G-Counter merge is commutative and associative"` — property-tests 100 generated triples `(v1, v2, v3)` with seed `42` asserting equal merged values for commutativity and associativity.
+- **Character interleaving anomaly in naive sequence CRDTs — Trigger:** Two users concurrently insert multi-character words (`"hello"` and `"world"`) at the exact same gap between two existing characters in a naive fractional-index CRDT. **Observable signal:** Merged document text interleaves characters (`"hweolrllod"`) even though convergence holds identically on all replicas. **Blast radius:** Convergence is formally satisfied yet user-visible text becomes garbled during simultaneous typing. **Decision/containment rule:** Use maximal-non-interleaving tree CRDTs (such as Fugue or YATA with left/right origin tracking) instead of raw fractional floats. Proof: non-executable — the CRDT suite covers G-Counter and OR-Set without implementing a sequence/text CRDT; see [§4](#4-collaborative-text-and-sequence-crdts).
+
+## Continuity
+
+- **Previous module:** [Module 10: Messaging, Distributed Logs & Partitioning](10-messaging-logs-and-delivery-semantics.md) represents the totally ordered server-side log alternative to coordination-free CRDTs.
+- **Next module:** [Module 12: Verification, DST & Fault Injection](12-verification-testing-and-fault-injection.md) introduces the deterministic simulation, Jepsen, and formal model-checking methods that prove protocols correct.
+- **Study path:** Stop 5 of 6 (Transactions, Logs & CRDTs) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-impossibility-to-global-consensus).
+- **Cross-track ownership:** [data-systems · Module 07 §1: Replication Architectures: Single-Leader, Multi-Leader, and Leaderless](../../data-systems/modules/07-replication-mechanics-and-consensus.md#1-replication-architectures-single-leader-multi-leader-and-leaderless) owns database multi-leader replication mechanics; this track owns CRDT join-semilattice theory and SEC proofs.
+- **Cross-track ownership:** [system-design · Module 16 §4: Conflict Resolution, Failure Detection, and Anti-Entropy Repair](../../system-design/modules/16-distributed-key-value-store.md#4-conflict-resolution-failure-detection-and-anti-entropy-repair) composes vector clocks and anti-entropy in KV design; this track owns formal CRDT convergence.
 
 ## Interview Drill
 

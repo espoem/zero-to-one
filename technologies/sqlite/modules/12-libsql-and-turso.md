@@ -152,7 +152,22 @@ The tests prove both halves of the semantics, with two connections on one file:
 - **Disjoint rows commit concurrently.** Two `BEGIN CONCURRENT` transactions update rows 1 and 2 and both commit. In SQLite the second writer would have received `SQLITE_BUSY`.
 - **Same row: one loses.** The second writer's `UPDATE` fails immediately with a **write-write conflict**, which ends its transaction (an explicit `ROLLBACK` afterwards fails with "no transaction is active"). Retrying the whole transaction succeeds, and the final value counts both increments: no lost update.
 
-This is optimistic concurrency control with row-level conflict detection: transactions proceed without locks and the conflict is detected when two transactions write the same row. Compared with SQLite's design:
+This is optimistic concurrency control with row-level conflict detection: transactions proceed without locks and the conflict is detected when two transactions write the same row.
+
+<!-- algorithm: MVCC-CONFLICT lib=../examples/ts/lib/12-mvcc.ts#mvccConflict -->
+
+```text
+MVCC-CONFLICT(writeSetA, writeSetB)
+  1  for each (txA, rowA) in writeSetA
+  2      for each (txB, rowB) in writeSetB
+  3          // invariant: txA and txB are distinct transactions of one database; a match means a write-write conflict
+  4          if txA ≠ txB and rowA = rowB: return true
+  5  return false
+```
+
+**Optimizations:** comparing row-level write sets makes disjoint-row commits independent, and an indexed write set (ordered by row id) can turn the nested loop into a merge join in O(|A| + |B|) time at the cost of sorting; the bounded model runs O(|A|·|B|) on small sets. The trade-off is that hot rows produce repeated aborts and retries. Implemented in [`../examples/ts/lib/12-mvcc.ts`](../examples/ts/lib/12-mvcc.ts) and exercised by the Turso MVCC tests.
+
+Compared with SQLite's design:
 
 |  | SQLite WAL | Turso MVCC |
 | --- | --- | --- |
@@ -403,6 +418,38 @@ The central constraint of classic SQLite is that WAL mode permits **strictly one
 10. **Encrypted databases with keys in code**, or lost keys.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Post-filtering a `vector_top_k` result collapses recall**
+
+- **Naive assumption / failure mode:** A query asks `vector_top_k(index, query, 10)` for 10 neighbours and applies a category `WHERE` filter afterwards, assuming ten filtered results return.
+- **Mechanism and observable signal:** `vector_top_k` returns approximate nearest neighbours from the DiskANN index before the relational filter; a selective filter can discard most of the ten, so the result has fewer rows than `LIMIT` requested.
+- **Production practice and trade-off:** Over-fetch (for example `k × 10`), filter and then `LIMIT`, or filter first and run exact `vector_distance_cos` on the smaller candidate set; over-fetching raises ANN and sort cost but restores recall.
+
+**Case 2: `batch(..., 'write')` is assumed to apply statements before a failure**
+
+- **Naive assumption / failure mode:** A client sends a multi-statement batch and assumes earlier statements commit even if a later statement fails.
+- **Mechanism and observable signal:** A write batch runs inside one transaction over one round trip, so a failing statement rolls back the whole batch and no partial rows are visible; an interactive transaction shows the same all-or-nothing boundary.
+- **Production practice and trade-off:** Group statements that must be atomic into one `batch(..., 'write')` and handle one rejection for the whole unit; for partial progress use separate batches or explicit transactions, trading round trips for finer commit granularity.
+
+**Case 3: The built-in CDC table grows without a trimming consumer**
+
+- **Naive assumption / failure mode:** Enabling `PRAGMA capture_data_changes_conn('full')` is assumed to rotate or prune old change rows automatically.
+- **Mechanism and observable signal:** Every insert, update and delete is appended to `turso_cdc` with change ids and before/after images; without a consumer deleting processed rows, the table and database file grow continuously.
+- **Production practice and trade-off:** Run a consumer that reads by change id and trims acknowledged rows under a retention window; trimming frees space but must not race downstream consumers that still need older changes.
+
+## Expert and Niche Boundary Cases
+
+- **An MVCC write-write conflict ends the loser's transaction — Trigger:** Two connections open `BEGIN CONCURRENT` and update the same row; the first commits. **Observable signal:** The second `UPDATE` rejects with `conflict`, an explicit `ROLLBACK` then fails with `no transaction is active`, and retrying the whole transaction succeeds so no update is lost. **Blast radius:** Retrying only the failed statement inside the dead transaction always fails; uncontended hot rows can thrash with retries. **Decision/containment rule:** Wrap `BEGIN CONCURRENT` in a bounded retry loop that rolls back and reruns the whole transaction, and use SQLite serialisation for hot single-row counters. Proof: [`../examples/ts/12-libsql-and-turso.test.ts`](../examples/ts/12-libsql-and-turso.test.ts) › `"negative: two concurrent writers to the same row conflict; the loser must roll back and retry"` — asserts the conflict rejection, the failed rollback on the dead transaction, and the final incremented value after whole-transaction retry.
+- **`F32_BLOB(3)` does not enforce vector dimension by itself — Trigger:** A row is inserted with a two-dimensional vector into an unindexed `F32_BLOB(3)` column. **Observable signal:** The insert succeeds because the declaration is only affinity; only `libsql_vector_idx` or distance functions reject a dimension mismatch. **Blast radius:** Malformed embeddings enter the table and break search or silently distort nearest-neighbour results. **Decision/containment rule:** Validate dimensions with a `CHECK (vector_extract(...))` or always index and query through the vector index, and validate at the application boundary. Proof: [`../examples/ts/12-libsql-and-turso.test.ts`](../examples/ts/12-libsql-and-turso.test.ts) › `"negative: F32_BLOB(3) alone does not enforce the dimension; the vector index does"` — shows the short vector inserts, then the indexed path rejects `2 != 3`.
+- **libSQL's 3.45.1 base lacks post-3.45 functions — Trigger:** Code uses `json_pretty()`, two-argument `iif()`, `unistr()` or 3.54 date modifiers against `@libsql/client`. **Observable signal:** Calls fail with no-such-function errors or return `NULL` for unknown modifiers, while the same SQL works on 3.54 bindings. **Blast radius:** Features developed on upstream SQLite silently break or return NULL on the libSQL backend. **Decision/containment rule:** Gate SQL by backend capability/version and prefer portable idioms, or run feature checks per environment in CI. Proof: [`../examples/ts/12-libsql-and-turso.test.ts`](../examples/ts/12-libsql-and-turso.test.ts) › `"negative: lacks every upstream change since 3.45"` — asserts the representative post-3.45 functions/modifiers are absent on libSQL 3.45.1.
+
+## Continuity
+
+- **Previous module:** [Module 11: SQLite at the Edge and Distributed SQLite](11-edge-and-distributed-sqlite.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 12 (final stop), libSQL and Turso.
+- **Cross-track ownership:** [data-systems · Module 05 §4: Concurrency Control Mechanisms](../../../architecture/data-systems/modules/05-transactions-acid-and-isolation-levels.md#4-concurrency-control-mechanisms) owns optimistic concurrency and MVCC theory; [data-systems · Module 03 §4: Vector Search and Approximate Nearest Neighbors (ANN)](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#4-vector-search-and-approximate-nearest-neighbors-ann) owns DiskANN theory. This track owns libSQL and Turso Database realisations, compatibility matrix and version history.
 
 ## Interview Drill
 

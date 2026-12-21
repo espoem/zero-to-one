@@ -2,7 +2,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
-import { ComposeDagResolver, type ComposeServiceDef } from './lib/containers-model.ts';
+import {
+  ComposeDagResolver,
+  deepMergeComposeSpecs,
+  type ComposeServiceDef,
+} from './lib/containers-model.ts';
 
 test('compose dependency DAG computes correct topological startup ordering', () => {
   const resolver = new ComposeDagResolver();
@@ -109,4 +113,22 @@ test('property-based test: unprofiled services are always included in every prof
       assert.equal(filtered[0]?.name, 'always-active');
     }),
   );
+});
+
+test('deep merge preserves base environment keys while replacing command arrays', () => {
+  const merged = deepMergeComposeSpecs(
+    {
+      environment: { A: '1', B: '2' },
+      command: ['server', '--port', '80'],
+      ports: ['8080:80'],
+    },
+    {
+      environment: { B: '3', C: '4' },
+      command: ['server', '--debug'],
+      ports: ['8080:80', '8443:443'],
+    },
+  );
+  assert.deepEqual(merged.environment, { A: '1', B: '3', C: '4' });
+  assert.deepEqual(merged.command, ['server', '--debug']);
+  assert.deepEqual(merged.ports, ['8080:80', '8443:443']);
 });

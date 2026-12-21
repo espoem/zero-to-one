@@ -1,160 +1,25 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
+import {
+  CircuitBreaker,
+  type FunnelSpec,
+  DEFAULT_FUNNEL,
+  funnelStages,
+  validateFunnelSpec,
+  funnelBudgetMs,
+  funnelUnderfill,
+  feedQps,
+  type TrainingEvent,
+  pointInTimeWeight,
+  temporalSplit,
+} from './lib/25-circuit-breaker-and-recommendation-funnel.ts';
 
 /**
  * Deterministic proofs for Instagram-corpus deltas in System Design:
  * 1) circuit-breaker state machine with permit tokens, generations, and probe deadlines (Module 08 §5.3),
  * 2) recommendation-feed funnel sizing and per-stage latency budget (Module 09 §7).
  */
-
-type BreakerState = 'CLOSED' | 'OPEN' | 'HALF_OPEN';
-
-interface BreakerConfig {
-  failureThreshold: number;
-  successThreshold: number;
-  cooldownMs: number;
-  maxHalfOpenProbes: number;
-  probeTimeoutMs?: number;
-}
-
-interface ProbePermit {
-  id: number;
-  generation: number;
-  kind: 'normal' | 'probe';
-  deadlineMs: number;
-}
-
-interface ActivePermit extends ProbePermit {
-  deadlineMs: number;
-}
-
-function validateBreakerConfig(config: BreakerConfig): Required<BreakerConfig> {
-  const probeTimeoutMs = config.probeTimeoutMs ?? 5_000;
-  if (!Number.isInteger(config.failureThreshold) || config.failureThreshold < 1) {
-    throw new RangeError('failureThreshold must be an integer >= 1');
-  }
-  if (!Number.isInteger(config.successThreshold) || config.successThreshold < 1) {
-    throw new RangeError('successThreshold must be an integer >= 1');
-  }
-  if (!Number.isInteger(config.maxHalfOpenProbes) || config.maxHalfOpenProbes < 1) {
-    throw new RangeError('maxHalfOpenProbes must be an integer >= 1');
-  }
-  if (!Number.isFinite(config.cooldownMs) || config.cooldownMs < 0) {
-    throw new RangeError('cooldownMs must be finite and >= 0');
-  }
-  if (!Number.isFinite(probeTimeoutMs) || probeTimeoutMs <= 0) {
-    throw new RangeError('probeTimeoutMs must be finite and > 0');
-  }
-  return { ...config, probeTimeoutMs };
-}
-
-class CircuitBreaker {
-  state: BreakerState = 'CLOSED';
-  private readonly config: Required<BreakerConfig>;
-  private consecutiveFailures = 0;
-  private halfOpenSuccesses = 0;
-  private openedAtMs = 0;
-  private generation = 0;
-  private nextPermitId = 1;
-  private readonly active = new Map<number, ActivePermit>();
-
-  constructor(config: BreakerConfig) {
-    this.config = validateBreakerConfig(config);
-  }
-
-  get activeProbeCount(): number {
-    let count = 0;
-    for (const permit of this.active.values()) {
-      if (permit.kind === 'probe') count += 1;
-    }
-    return count;
-  }
-
-  private reopen(nowMs: number): void {
-    this.state = 'OPEN';
-    this.openedAtMs = nowMs;
-    this.halfOpenSuccesses = 0;
-    this.generation += 1;
-  }
-
-  private expireProbes(nowMs: number): void {
-    let expiredCurrentProbe = false;
-    for (const [id, permit] of this.active) {
-      if (permit.kind === 'probe' && permit.deadlineMs <= nowMs) {
-        this.active.delete(id);
-        if (this.state === 'HALF_OPEN' && permit.generation === this.generation) {
-          expiredCurrentProbe = true;
-        }
-      }
-    }
-    if (expiredCurrentProbe) this.reopen(nowMs);
-  }
-
-  admit(nowMs: number): ProbePermit | null {
-    this.expireProbes(nowMs);
-    if (this.state === 'OPEN') {
-      if (nowMs < this.openedAtMs + this.config.cooldownMs) return null;
-      this.state = 'HALF_OPEN';
-      this.halfOpenSuccesses = 0;
-      this.generation += 1;
-    }
-    if (this.state === 'HALF_OPEN') {
-      if (this.activeProbeCount >= this.config.maxHalfOpenProbes) return null;
-      const permit: ActivePermit = {
-        id: this.nextPermitId++,
-        generation: this.generation,
-        kind: 'probe',
-        deadlineMs: nowMs + this.config.probeTimeoutMs,
-      };
-      this.active.set(permit.id, permit);
-      return permit;
-    }
-    const permit: ActivePermit = {
-      id: this.nextPermitId++,
-      generation: this.generation,
-      kind: 'normal',
-      deadlineMs: Number.POSITIVE_INFINITY,
-    };
-    this.active.set(permit.id, permit);
-    return permit;
-  }
-
-  complete(permit: ProbePermit, nowMs: number, success: boolean): boolean {
-    const active = this.active.get(permit.id);
-    if (!active || active.generation !== permit.generation || active.kind !== permit.kind) {
-      return false; // unknown, duplicate, or already-settled permit: idempotent no-op
-    }
-    this.active.delete(permit.id);
-    if (active.kind === 'normal') {
-      if (this.state !== 'CLOSED' || active.generation !== this.generation) return true;
-      if (success) {
-        this.consecutiveFailures = 0;
-      } else {
-        this.consecutiveFailures += 1;
-        if (this.consecutiveFailures >= this.config.failureThreshold) {
-          this.reopen(nowMs);
-        }
-      }
-      return true;
-    }
-    if (this.state !== 'HALF_OPEN' || active.generation !== this.generation) {
-      return true; // stale probe: releases its slot but cannot affect the current episode
-    }
-    if (success) {
-      this.halfOpenSuccesses += 1;
-      if (this.halfOpenSuccesses >= this.config.successThreshold) {
-        this.state = 'CLOSED';
-        this.consecutiveFailures = 0;
-        this.halfOpenSuccesses = 0;
-        this.generation += 1;
-      }
-    } else {
-      this.reopen(nowMs);
-    }
-    return true;
-  }
-}
 
 describe('Circuit breaker state machine', () => {
   it('opens after threshold failures, rejects during cooldown, and closes after probes succeed', () => {
@@ -384,74 +249,6 @@ describe('Circuit breaker state machine', () => {
   });
 });
 
-interface FunnelSpec {
-  catalogueItems: number;
-  retrieve: number;
-  preRank: number;
-  rank: number;
-  reRank: number;
-  retrieveMs: number;
-  preRankMs: number;
-  rankMs: number;
-  reRankMs: number;
-  networkMs: number;
-  latencyBudgetMs: number;
-  minServeCandidates?: number;
-}
-
-const DEFAULT_FUNNEL: FunnelSpec = {
-  catalogueItems: 10_000_000,
-  retrieve: 1_000,
-  preRank: 200,
-  rank: 50,
-  reRank: 20,
-  retrieveMs: 60,
-  preRankMs: 30,
-  rankMs: 50,
-  reRankMs: 30,
-  networkMs: 20,
-  latencyBudgetMs: 200,
-};
-
-function funnelStages(spec: FunnelSpec): number[] {
-  return [spec.catalogueItems, spec.retrieve, spec.preRank, spec.rank, spec.reRank];
-}
-
-function validateFunnelSpec(spec: FunnelSpec): void {
-  const stages = funnelStages(spec);
-  if (stages.some((value) => !Number.isFinite(value) || value < 0)) {
-    throw new RangeError('stage cardinalities must be finite and non-negative');
-  }
-  for (let i = 1; i < stages.length; i++) {
-    if (stages[i]! > stages[i - 1]!) {
-      throw new RangeError('stage cardinalities must be monotone non-increasing');
-    }
-  }
-  const stageMs = [spec.retrieveMs, spec.preRankMs, spec.rankMs, spec.reRankMs, spec.networkMs];
-  if (stageMs.some((value) => !Number.isFinite(value) || value < 0)) {
-    throw new RangeError('stage budgets must be finite and non-negative');
-  }
-  if (!Number.isFinite(spec.latencyBudgetMs) || spec.latencyBudgetMs < 0) {
-    throw new RangeError('latencyBudgetMs must be finite and non-negative');
-  }
-  if (funnelBudgetMs(spec) > spec.latencyBudgetMs) {
-    throw new RangeError('sum of per-stage budget caps exceeds latencyBudgetMs');
-  }
-}
-
-function funnelBudgetMs(spec: FunnelSpec): number {
-  return spec.retrieveMs + spec.preRankMs + spec.rankMs + spec.reRankMs + spec.networkMs;
-}
-
-function funnelUnderfill(spec: FunnelSpec): number {
-  const minServe = spec.minServeCandidates ?? 20;
-  return Math.max(0, minServe - spec.reRank);
-}
-
-function feedQps(dailyActiveUsers: number, loadsPerUserPerDay: number): number {
-  return (dailyActiveUsers * loadsPerUserPerDay) / 86_400;
-}
-
 describe('Recommendation feed funnel', () => {
   it('valid stages are monotone, stage-budget caps sum to 190 ms under a 200 ms cap, and QPS sizing matches', () => {
     validateFunnelSpec(DEFAULT_FUNNEL);
@@ -520,33 +317,6 @@ describe('Recommendation feed funnel', () => {
     );
   });
 });
-
-interface TrainingEvent {
-  key: string;
-  eventTime: number;
-  createdTime: number;
-  weight: number;
-}
-
-function pointInTimeWeight(events: readonly TrainingEvent[], key: string, cutoff: number): number {
-  let total = 0;
-  for (const event of events) {
-    if (event.key === key && event.eventTime <= cutoff && event.createdTime <= cutoff) {
-      total += event.weight;
-    }
-  }
-  return total;
-}
-
-function temporalSplit(
-  events: readonly TrainingEvent[],
-  threshold: number,
-): { train: TrainingEvent[]; test: TrainingEvent[] } {
-  return {
-    train: events.filter((event) => event.eventTime < threshold),
-    test: events.filter((event) => event.eventTime >= threshold),
-  };
-}
 
 describe('Recommendation point-in-time features and temporal leakage', () => {
   it('future events and post-cutoff backfills cannot change a point-in-time feature snapshot', () => {

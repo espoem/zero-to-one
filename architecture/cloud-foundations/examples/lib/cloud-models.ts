@@ -131,6 +131,48 @@ export class IamEvaluator {
 }
 
 // -------------------------------------------------------------
+// OIDC Workload Identity Federation Claim Validation
+// -------------------------------------------------------------
+
+export interface OidcTokenClaims {
+  iss: string;
+  sub: string;
+  aud: string;
+  exp: number;
+}
+
+export function validateFederation(
+  claims: OidcTokenClaims,
+  expectedIssuer: string,
+  expectedRepoSub: string,
+  expectedAudience: string,
+  now: number,
+): boolean {
+  if (claims.iss !== expectedIssuer) return false;
+  if (claims.sub !== expectedRepoSub) return false;
+  if (claims.aud !== expectedAudience) return false;
+  if (claims.exp <= now) return false;
+  return true;
+}
+
+// -------------------------------------------------------------
+// VPC Peering Reachability (direct edges only, no transitivity)
+// -------------------------------------------------------------
+
+export interface PeeringConnection {
+  from: string;
+  to: string;
+}
+
+export function canRouteDirectly(
+  peerings: readonly PeeringConnection[],
+  src: string,
+  dst: string,
+): boolean {
+  return peerings.some((p) => (p.from === src && p.to === dst) || (p.from === dst && p.to === src));
+}
+
+// -------------------------------------------------------------
 // CIDR Allocation & Overlap Detection
 // -------------------------------------------------------------
 
@@ -327,9 +369,14 @@ export class CloudQueue {
     this.maxReceiveCount = maxReceiveCount;
   }
 
-  public enqueue(body: string, idempotencyKey: string, now: number = Date.now()): void {
+  public enqueue(
+    body: string,
+    idempotencyKey: string,
+    now: number = Date.now(),
+    id?: string,
+  ): void {
     const msg: MessageEnvelope = {
-      id: `msg-${Math.random().toString(36).slice(2, 9)}`,
+      id: id ?? `msg-${Math.random().toString(36).slice(2, 9)}`,
       body,
       idempotencyKey,
       receiveCount: 0,

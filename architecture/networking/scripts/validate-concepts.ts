@@ -2,7 +2,7 @@
 /**
  * Deterministic validation harness for the 30 Must-Know Networking Concepts in zero-to-one.
  * Verifies comprehensive coverage across curriculum modules, bilingual glossary,
- * cheatsheet master matrix, and the senior interview preparation bank.
+ * cheatsheet master matrix, and the staff/principal interview preparation bank.
  */
 
 import * as fs from 'node:fs';
@@ -336,7 +336,7 @@ if (refCount < matches.length) {
 // Check mock exam section
 if (
   !interviewContent.includes(
-    '## Mock Examination: Senior Systems Networking Technical Interview Loop',
+    '## Mock Examination: Staff/Principal Systems Networking Technical Interview Loop',
   )
 ) {
   fail(`Missing Mock Examination section in interview.md`);

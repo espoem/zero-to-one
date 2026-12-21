@@ -88,6 +88,33 @@ $$F_\beta = (1 + \beta^2)\,\frac{\text{Precision}\cdot\text{Recall}}{\beta^2\,\t
 - **ROC-AUC** plots $\text{TPR}$ vs. $\text{FPR} = \frac{FP}{FP + TN}$ across all $\tau \in [0, 1]$. Notice that $\text{FPR}$ divides false positives by the **total negative count** $N_- = FP + TN$. When positives are `1%` ($N_- = 99{,}000$, $N_+ = 1{,}000$), `1,000` false alarms raise $\text{FPR}$ by only `0.01`, keeping ROC-AUC artificially high (`> 0.96`), even though **Precision collapses to 50%**.
 - **PR-AUC (Average Precision)** plots $\text{Precision} = \frac{TP}{TP + FP}$ vs. $\text{Recall}$, directly penalizing every false positive against true positives regardless of $N_-$. Under severe class imbalance (fraud, anomaly detection, rare disease), **PR-AUC is the primary ranking metric**; ROC-AUC masks false-positive floods.
 
+<!-- algorithm: AVERAGE_PRECISION lib=../examples/ts/lib/02-metrics-and-thresholding.ts#averagePrecision -->
+
+```text
+AVERAGE_PRECISION(labels, scores)
+1  if len(labels) != len(scores) or len(labels) == 0 then error "invalid input lengths"
+2  totalPos <- sum(labels)
+3  if totalPos == 0 then error "requires at least one positive label"
+4  order <- sort pairs (labels[i], scores[i]) by score descending
+5  tp <- 0; fp <- 0; prevRecall <- 0; ap <- 0; i <- 0
+6  while i < len(order)
+7      // invariant: tp, fp count all rows with score strictly greater than order[i].score; ap equals partial PR sum through prevRecall
+8      currentScore <- order[i].score
+9      while i < len(order) and order[i].score == currentScore
+10         // invariant: all rows processed in this inner loop share currentScore
+11         if order[i].label == 1 then tp <- tp + 1 else fp <- fp + 1
+12         i <- i + 1
+13     recall <- tp / totalPos
+14     precision <- tp / (tp + fp)
+15     ap <- ap + (recall - prevRecall) * precision
+16     prevRecall <- recall
+17 return ap
+```
+
+Time complexity: $\mathcal{O}(n \log n)$ dominated by sorting scores; space complexity: $\mathcal{O}(n)$ for the sorted index pairs. Reference implementation: [`../examples/ts/lib/02-metrics-and-thresholding.ts`](../examples/ts/lib/02-metrics-and-thresholding.ts) (`averagePrecision`).
+
+**Optimizations:** Batching tied scores in the inner loop guarantees permutation-invariant AP in a single linear pass after sorting, avoiding quadratic threshold sweeps ($\mathcal{O}(n^2)$) and tie-ordering bias; trade-off is allocating the $\mathcal{O}(n)$ sorted pair array instead of streaming quantiles.
+
 ### 3.3 Calibration & Proper Scoring Rules
 
 Ranking metrics (ROC-AUC, PR-AUC) are invariant to monotonic score transformations and do **not** verify whether $\hat{p} = 0.20$ means a `20%` empirical event rate. Use proper scoring rules whenever probabilities feed expected-value cost matrices ($\mathbb{E}[\text{Loss}] = \hat{p} \cdot C_{\text{fraud}}$):
@@ -115,9 +142,56 @@ Consider a payment gateway processing `100,000` transactions/day with a `1%` fra
 
 $$\tau^* = \frac{C_{FP}}{C_{FP} + C_{FN}} = \frac{5}{5 + 200} \approx 0.0244$$
 
+<!-- algorithm: BAYES_THRESHOLD lib=../examples/ts/lib/02-metrics-and-thresholding.ts#bayesOptimalThreshold -->
+
+```text
+BAYES_THRESHOLD(costFp, costFn)
+1  if costFp < 0 or costFn < 0 or costFp + costFn == 0 then error "invalid cost matrix"
+2  // invariant: break-even p satisfies p * costFn == (1 - p) * costFp
+3  return costFp / (costFp + costFn)
+```
+
+Time complexity: $\mathcal{O}(1)$; space complexity: $\mathcal{O}(1)$. Reference implementation: [`../examples/ts/lib/02-metrics-and-thresholding.ts`](../examples/ts/lib/02-metrics-and-thresholding.ts) (`bayesOptimalThreshold`).
+
+**Optimizations:** Solving the linear indifference equation analytically eliminates grid search over candidate thresholds once probabilities are calibrated; trade-off is sensitivity to miscalibration and non-stationary misclassification costs, which require periodic post-hoc recalibration.
+
 3. **Metric stack**: Select model hyperparameters on `average_precision` (PR-AUC), verify probability calibration via Brier score + reliability diagram on a fresh time-ordered calibration window, and set $\tau$ to maximize net dollar savings rather than defaulting to `0.5`. (See [`examples/py/test_ml_pipeline_and_drift.py`](../examples/py/test_ml_pipeline_and_drift.py) for the executable proof.)
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Global target encoding before K-fold partitioning**
+
+- **Naive assumption / failure mode:** Computing smoothed category target means (such as per-merchant fraud rates) once across the training table prior to `cross_validate` treats the encoder as a stateless mapping.
+- **Mechanism and observable signal:** Each row's own label `y_i` and validation-fold labels leak into its encoded feature value; cross-validation PR-AUC climbs sharply on high-cardinality categories with count `1–3` while live holdout PR-AUC drops back toward the base rate.
+- **Production practice and trade-off:** Place `TargetEncoder(cv=5)` inside the `Pipeline` so encodings use inner out-of-fold means with empirical-Bayes shrinkage toward the global prior; trade-off is higher fitting latency and slightly noisier estimates on rare categories.
+
+**Case 2: Threshold overfitting on the reported evaluation slice**
+
+- **Naive assumption / failure mode:** Sweeping hundreds of probability thresholds `tau` directly on the final test split and reporting the peak $F_1$ or dollar savings as expected production performance.
+- **Mechanism and observable signal:** Optimizing a discontinuous step function over finite positive counts latches onto local ranking noise; realized production precision and recall diverge asymmetrically around the selected `tau` despite unchanged ranking AUC.
+- **Production practice and trade-off:** Separate training, calibration/threshold selection, and final chronological evaluation into three disjoint windows; trade-off is slightly fewer rows available to each stage.
+
+**Case 3: Optimizing unweighted log-loss while paying dollar-weighted fraud losses**
+
+- **Naive assumption / failure mode:** Relying on unweighted binary cross-entropy alone to gate a payment classifier treats a `$5` micro-transaction miss identically to a `$5,000` wire-fraud loss.
+- **Mechanism and observable signal:** Aggregate log-loss and Brier score stay healthy while slice-level false-negative dollar loss spikes on the top 1% transaction-amount decile.
+- **Production practice and trade-off:** Keep unweighted proper scoring rules to preserve calibrated probabilities `p_hat`, then apply transaction-specific Bayes costs `p_hat * C_FN(amount) > (1 - p_hat) * C_FP` at decision time rather than distorting training weights; trade-off is maintaining an accurate per-event cost function alongside the model.
+
+## Expert and Niche Boundary Cases
+
+- **Tied-score ordering distortion in PR-AUC — Trigger:** Quantized risk scores or shallow decision trees emit identical predicted probabilities for mixed positive and negative examples. **Observable signal:** Row-by-row integration shifts reported AP depending on input array permutation, whereas batched tie-group evaluation yields a single invariant value. **Blast radius:** Non-deterministic CI eval gates or inflated AP whenever positives accidentally sort before tied negatives. **Decision/containment rule:** Group every row sharing the exact same score into one recall-precision update step before summing `(recall - prevRecall) * precision`. Proof: [`../examples/ts/04-strided-and-metrics.test.ts`](../examples/ts/04-strided-and-metrics.test.ts) › `"batches tied scores into one precision-recall step independent of input ordering"` — asserts identical AP `0.5` across three permutations of tied `[1, 0, 1, 0]` labels.
+- **Zero-positive-prediction threshold collapse (`TP + FP = 0`) — Trigger:** An overly strict threshold `tau` or downward-drifted probabilities predict zero positives across an entire evaluation slice. **Observable signal:** Unprotected `TP / (TP + FP)` returns `NaN`, causing silent comparison bypass (`NaN < alert_floor` is `false`) in automated monitoring. **Blast radius:** Masked 0% recall outage or crashed nightly F-beta reports. **Decision/containment rule:** Define explicit zero-denominator behavior (`precision = 0`, `fBeta = 0`) and track predicted-positive rate alongside precision so silent zero-flagging triggers an alert. Proof: [`../examples/ts/04-strided-and-metrics.test.ts`](../examples/ts/04-strided-and-metrics.test.ts) › `"returns zero precision and F1 when threshold suppresses all positive predictions"` — asserts `tp=0`, `fp=0`, `precision=0`, `fBeta=0`, and `fpr=0` (no `NaN`) at threshold `0.9`.
+- **All-negative slice passed to Average Precision — Trigger:** Low-volume canary windows or narrow regional slices contain zero positive ground-truth labels (`totalPos === 0`). **Observable signal:** `RangeError` (or undefined `0 / 0` recall denominator) inside AP evaluation. **Blast radius:** Crashed slice-monitoring jobs or false severity-1 alerts if undefined AP is coerced to `0.0`. **Decision/containment rule:** Guard AP computation on `totalPos > 0`, emit an explicit insufficient-positives status instead of `0.0`, and evaluate ranking metrics only over windows meeting a minimum positive count. Proof: [`../examples/ts/04-strided-and-metrics.test.ts`](../examples/ts/04-strided-and-metrics.test.ts) › `"rejects datasets containing zero positive labels"` — asserts `RangeError` for all-negative labels, empty arrays, and mismatched lengths.
+
+## Continuity
+
+- **Previous module:** [Module 01: Python for AI & Data Engineering](01-python-for-ai-and-data-engineering.md) — supplies the leakage-free splits and strided numerical buffers consumed by `scikit-learn` pipelines.
+- **Next module:** [Module 03: Neural Networks — MLP, CNN, and LSTM](03-neural-networks-mlp-cnn-lstm.md) — extends parameterized ERM from linear/tabular basis functions into learned deep representations.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-learning-route) — Stop 2 of 6 on the ordered core route.
+- **Cross-track ownership:** [architecture/system-design · Module 25 §3.2: Why Verbalized LLM Confidence Fails: Calibration, ECE, Brier Score, and Drift](../../../architecture/system-design/modules/25-reliable-ai-systems.md#32-why-verbalized-llm-confidence-fails-calibration-ece-brier-score-and-drift) owns application-layer LLM confidence calibration and HITL routing architecture; this track owns the foundational statistical ERM, proper scoring rules, and cost-optimal Bayes thresholding theory.
+- **Cross-track ownership:** [architecture/system-design · Module 25 §3.3: Cost-Matrix Uncertainty Routing and Capacity-Bounded HITL Architecture](../../../architecture/system-design/modules/25-reliable-ai-systems.md#33-cost-matrix-uncertainty-routing-and-capacity-bounded-hitl-architecture) owns capacity-bounded review queues fed by calibrated probabilities; this track owns the base confusion-matrix and threshold derivations.
 
 ## 5. Interview Drill
 

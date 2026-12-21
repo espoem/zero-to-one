@@ -1,7 +1,7 @@
 # Toolchain for technologies/kubernetes. Run everything through mise:
 #   mise install && mise exec -- npm install && mise exec -- npm test
 [tools]
-node = "26"
+node = "26.13.0"
 "npm:typescript" = "7.0.2"
 kubectl = "1.37.2"
 kind = "0.33.0"

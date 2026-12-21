@@ -233,7 +233,7 @@ def test_list_reversal_involution(xs: list[int]) -> None:
 
 ## 8. Performance & Defensive Security Guardrails
 
-| Requirement | Anti-Pattern | Senior Production Idiom |
+| Requirement | Anti-Pattern | Production Idiom |
 | --- | --- | --- |
 | **Subprocess Execution** | `subprocess.run(f"cat {arg}", shell=True)` | `subprocess.run(["cat", arg], shell=False, check=True)` |
 | **Path Traversal Defense** | `if ".." not in user_path:` | `if not (base / user_path).resolve().is_relative_to(base.resolve()): raise PermissionError` |

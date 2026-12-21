@@ -102,3 +102,10 @@ Test status (Node 26.12.1): `npm test` → **Test Files 10 passed (10), Tests 16
 - **C1 resolved**: Updated M09 line 229 to state that `graphSize()` returns zeros in tests lacking the `observe` export condition because it resolves to the production stub; real root traversal requires `observe`/`development` conditions on `@solidjs/signals/attribution`.
 - **C2 noted**: Confirmed M08 text-mismatch silence as intentional framework behavior.
 - **State transition**: Track `solidjs` has passed authoring, challenger review, verifier review, and final gate checks. Ready for merge.
+
+## Mastery revitalization lane (OpenCode delegated lane) · 2026-12-20
+
+- Completed mastery layers in all 10 modules (30 Study Cases, 30 Expert bullets), added `STUDY-PATH.md`, 4 pseudocode markers linked to `examples/lib/`, 4 positive + 5 negative TLA-ts specs with faithful mutants, neutralized tier labels and completed 60-question scoring key. Track gates and scoped root checks passed (227 tests + `test:tla` 0 issues).
+- Modeled stateful specs: `01-reactive-propagation`, `04-keyed-map`, `06-async-flights`, `07-transaction-overlay` (2 invariants).
+- TLA-ts triage: none — all four new library implementations are modeled by TLA-ts specs.
+- Adjacent fix: raised hydration streaming test fixture delay 60ms→200ms to remove intermittent flakiness (assertions unchanged; three consecutive green runs).

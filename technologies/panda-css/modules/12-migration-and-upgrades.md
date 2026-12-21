@@ -199,6 +199,66 @@ The previous version of this course ended with 25 rules written for 0.x. Here th
 
 ---
 
+## 12.6 Reference procedure: upgrade audit
+
+<!-- algorithm: AUDIT_UPGRADE lib=../examples/lib/12-upgrade-audit.ts#audit -->
+
+```text
+AUDIT_UPGRADE(directory)
+1  findings ← empty list
+2  for each file in WALK(directory) do
+3    text ← blank comment spans in file contents while preserving newlines
+4    isConfig ← file name matches panda.config.*
+5    for each rule in RULES do
+6      // invariant: every emitted finding points at the original file and line because comment text was replaced in place
+7      if rule.configOnly and not isConfig then continue
+8      for each match m of rule.regex in text do
+9        line ← 1 + number of newlines before m.start
+10       append Finding(rule, file, line, rule.severity, rule.fix)
+11   if isConfig and text declares presets without preset-base then
+12     append Finding("preset-base-missing", file, 1, "silent", "Add @pandacss/preset-base")
+13 return findings
+```
+
+**Complexity:** O(F × R × average file length) regular-expression time where R is the fixed rule table (13 regex rules plus one config check), and O(findings) space.
+
+**Optimizations:** Blanking comments in one pass keeps offsets and line numbers intact so findings need no position remapping, and skipping config-only rules for component files avoids useless scans; the trade-off is a heuristic scanner that can match strings or JSX and therefore complements rather than replaces `panda doctor` and `panda --max-warnings 0`.
+
+Implementation: [`examples/lib/12-upgrade-audit.ts`](../examples/lib/12-upgrade-audit.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Runtime-injected legacy styles cannot be layered during coexistence**
+
+- **Naive assumption / failure mode:** A team migrating from Emotion or styled-components layers global legacy CSS below Panda, then expects newly migrated Panda components to win over every legacy rule during the transition.
+- **Mechanism and observable signal:** Static legacy CSS can be imported with `@import url(legacy.css) layer(legacy)`, but runtime-injected `<style>` tags are unlayered and unlayered declarations beat every layered Panda utility; a migrated child loses padding to an un-migrated parent's descendant selector and computed styles show the legacy value winning.
+- **Production practice and trade-off:** Migrate leaf components first so overrides flow from Panda outward, layer static global styles below Panda, and accept that runtime-injected styles cannot be demoted without removing the runtime library; the migration order is constrained by the cascade, trading independent component rollout for predictable precedence.
+
+**Case 2: Dynamic class-name selection stops generating CSS after leaving Tailwind**
+
+- **Naive assumption / failure mode:** A component builds a class name at runtime such as `bg-${tone}-500` or selects among string constants assembled at runtime; after migrating to Panda the team assumes the same pattern still works because theme values look like token paths.
+- **Mechanism and observable signal:** Panda extraction folds AST expressions rather than scanning arbitrary strings; runtime-built strings and non-literal selections produce no atoms, so elements render unstyled while the source looks similar to Tailwind's text-scanned class detection. Preflight and utility naming also differ, so screenshot diffs appear even on statically translated classes.
+- **Production practice and trade-off:** Inventory runtime-composed class names before migration and replace finite sets with recipe variants, keep the CSS-variable bridge for continuous values, and run screenshot tests for preflight differences; the upfront inventory slows the switch but prevents silent style loss.
+
+**Case 3: Phased monorepo rollout mixes a v2 package with a v1 app**
+
+- **Naive assumption / failure mode:** A monorepo upgrades its design-system package to Panda 2.x and publishes `panda lib` artifacts while one application remains on Panda 1.x for a release, assuming the older app can still consume the package.
+- **Mechanism and observable signal:** v2 `panda lib` replaces the v1 build-info and package export layout; the v1 app does not understand the new manifest and its component styles disappear or its config fails to resolve the package, so the app builds with unstyled components. The signal is missing recipe classes and package resolution errors in the lagging app only.
+- **Production practice and trade-off:** Upgrade the design-system package and all consuming apps in one release train (or publish a compatibility artifact for the migration window), and verify each app against the new package; coordinated rollout constrains deploy independence in exchange for consistent runtime and class semantics.
+
+## Expert and Niche Boundary Cases
+
+- **Audit flags the silent v1 idioms in a legacy project — Trigger:** The audit runs against the v1-era fixture project with missing preset-base, `containerSizes`, root hooks, `emitPackage`, removed options, array conditions, `panda ship`, `createStyleContext`, default style imports and template literals. **Observable signal:** Every rule is found and the silent rules are exactly `containerSizes`, default-import-of-styles, `emitPackage`, `preset-base-missing` and removed options. **Blast radius:** Teams relying only on `tsc` or a successful build miss these silent failures and ship broken styles. **Decision/containment rule:** Run the audit before upgrading and resolve every silent finding, then gate with warnings-as-errors and snapshots. Proof: [`../examples/tests/migration.test.ts`](../examples/tests/migration.test.ts) › `"upgrade audit finds every v1 idiom in the fixture project"` — asserts all eleven rule names are reported and the silent severity set equals the five dangerous rules.
+- **The migrated v2 track itself is audit-clean — Trigger:** The same audit scans the track's React, Solid, system and monorepo v2 examples. **Observable signal:** Each directory produces an empty finding list, so the audit does not false-positive on modern configs. **Blast radius:** A noisy audit would erode trust and hide real silent findings during upgrades. **Decision/containment rule:** Keep the audit in CI against representative v2 projects and review new rules against them before release. Proof: [`../examples/tests/migration.test.ts`](../examples/tests/migration.test.ts) › `"the v2 track itself passes the audit"` — asserts `audit(dir)` returns `[]` for `examples/react`, `examples/solid`, `examples/system` and `examples/monorepo`.
+- **Runtime dynamic values survive migration through a static CSS variable bridge — Trigger:** A component needs a user-supplied color that cannot be statically extracted. **Observable signal:** Extraction emits only the static variable-reading atom `c_var(--badge-tone)` while dropping dynamic prop and random values; setting `--badge-tone` inline at runtime makes the browser compute `rgb(1, 2, 3)` for that element. **Blast radius:** Passing the dynamic value directly in `css({ color: user.color })` emits nothing; an inline variable bypasses token typing and must be validated by the app. **Decision/containment rule:** Use recipes for finite value sets and reserve the CSS-variable bridge for genuinely continuous runtime values. Proof: [`../examples/tests/negative-extraction.test.ts`](../examples/tests/negative-extraction.test.ts) › `"dynamic values (props, Math.random) emit nothing; a CSS variable reference does"` — asserts the only emitted color/opacity class is `c_var(--badge-tone)`.
+
+## Continuity
+
+- **Previous module:** [Module 11: Monorepos and Shipping a Design-System Library](11-monorepos-and-design-system-libraries.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 12 of 12 (migration, upgrades and v2 catalogue).
+- **Cross-track ownership:** [css · Module 14 §1: The Evolution of CSS Architecture](../../../languages/css/modules/14-css-architecture-and-design-tokens.md#1-the-evolution-of-css-architecture) owns the architectural comparison of runtime and zero-runtime CSS-in-JS; this track adds concrete styled-components, Emotion, Stitches and Tailwind translation maps.
+- **Cross-track ownership:** [css · Module 03 §2: Cascade Layers (`@layer`)](../../../languages/css/modules/03-cascade-layers-and-scope.md#2-cascade-layers-layer) owns cascade-layer precedence and the unlayered hazard; this track adds the migration coexistence layer import recipe and leaf-first migration order.
+
 ## Interview Drill
 
 <details><summary>1. How do you migrate `color: ${p => p.$color}` from styled-components?</summary>

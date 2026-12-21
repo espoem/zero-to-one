@@ -2,7 +2,7 @@
 
 > **Primary sources:** GitLab CI/CD Components & Catalog Documentation (GitLab 19.x); GitLab YAML Reference ([`include`, `spec:inputs`, `trigger:include:artifact`](https://docs.gitlab.com/ci/yaml/)); Continuous Delivery Architecture Standards for Monorepos and Enterprise Governance.
 >
-> **Executable proof:** [`examples/ts/03-pipeline-reuse-components-and-child-pipelines.test.ts`](../examples/ts/03-pipeline-reuse-components-and-child-pipelines.test.ts) asserts component input interpolation engines, recursive deep-merging algorithms, array-override semantics, and dynamic child pipeline YAML generation.
+> **Executable proof:** [`examples/ts/03-pipeline-reuse-components-and-child-pipelines.test.ts`](../examples/ts/03-pipeline-reuse-components-and-child-pipelines.test.ts) asserts component input schema validation, top-level `extends` and `!reference` resolution, and dynamic child pipeline YAML generation.
 
 ---
 
@@ -271,11 +271,13 @@ Below are formal algorithms detailing compile-time component input substitution 
 
 ### 5.1 Component Input AST Interpolator
 
+<!-- algorithm: INTERPOLATE-SPEC-INPUTS lib=../examples/ts/lib/gitlab-ci-model.ts#validateComponentInputs -->
+
 ```text
 INTERPOLATE-SPEC-INPUTS(ComponentAST, InputDeclarations, PassedInputs)
 1   // Step 1: Validate input types and assign defaults
 2   resolvedInputs = EMPTY-DICTIONARY()
-3   // Loop invariant: For every declared input key processed, resolvedInputs[key]
+3   // invariant: For every declared input key processed, resolvedInputs[key]
 4   // holds a value that strictly conforms to its declared type schema.
 5   for each (inputName, inputSpec) in InputDeclarations
 6       if inputName in PassedInputs
@@ -319,12 +321,18 @@ RECURSIVE-SUBSTITUTE(Node, ResolvedInputs)
 25      return Node
 ```
 
+**Optimizations:** A single pass over declared inputs is O(inputs + tokens); precomputed defaults avoid repeated lookup. Trade-off: interpolation runs before final merge so later overrides cannot change already validated types.
+
+Implementation: [`examples/ts/lib/gitlab-ci-model.ts`](../examples/ts/lib/gitlab-ci-model.ts)
+
 ### 5.2 Associative Deep Merge Engine
+
+<!-- algorithm: DEEP-MERGE-CONFIG lib=../examples/ts/lib/gitlab-ci-model.ts#resolveReferencesAndExtends -->
 
 ```text
 DEEP-MERGE-CONFIG(TargetMap, SourceMap)
 1   // Merges SourceMap into TargetMap with GitLab CI precedence rules
-2   // Invariant: TargetMap retains non-overlapping keys; overlapping keys are reconciled
+2   // invariant: TargetMap retains non-overlapping keys; overlapping keys are reconciled
 3   // according to type semantics (maps are merged recursively, arrays/scalars are replaced).
 4   for each (key, sourceVal) in SourceMap
 5       if key not in TargetMap
@@ -341,6 +349,8 @@ DEEP-MERGE-CONFIG(TargetMap, SourceMap)
 16              TargetMap[key] = sourceVal
 17  return TargetMap
 ```
+
+**Optimizations:** Recursive key-by-key merge is O(K) per source; replacing arrays instead of concatenating avoids accidental duplication. Trade-off: callers that mutate shared nested objects need an explicit deep copy.
 
 ---
 
@@ -412,6 +422,40 @@ generate-pipeline:
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Two included components emit the same job name and one silently overwrites the other**
+
+- **Naive assumption / failure mode:** A pipeline includes two different scan components from different files and assumes both scan jobs will run because the source files differ.
+- **Mechanism and observable signal:** Deep merge in [Section 3.2](#32-recursive-deep-merge-conflict-resolution) merges dictionaries by key, so two jobs carrying the identical compiled name collapse into one definition (the later definition wins) before rules evaluation — observable as a single scan job in the pipeline graph with no compile error.
+- **Production practice and trade-off:** Give each component's jobs distinct names through its stage or name input, and lint the compiled pipeline for silently dropped jobs; the trade-off is naming discipline against an invisible missing scan.
+
+**Case 2: The generated child runs with empty configuration the parent resolved**
+
+- **Naive assumption / failure mode:** The generator job resolves a service's environment, image, and feature settings in the parent context, so child jobs are assumed to see the same values because the parent triggered them.
+- **Mechanism and observable signal:** The child pipeline parses the generated YAML as an independent configuration under [Section 4.2](#42-dynamic-child-pipeline-mechanics), and parent job `variables:` are not inherited by the child — only values the generator writes into the generated YAML (or passes at trigger time) are visible, observable as child jobs resolving empty or default configuration while static parent jobs on the same commit resolve correctly.
+- **Production practice and trade-off:** Have the generator emit an explicit `variables:` block into the generated YAML for every key child jobs consume, and snapshot-test the generated YAML for required keys; the trade-off is a generator-owned configuration contract against silently empty child configuration.
+
+**Case 3: Parent times out red while the child pipeline later succeeds**
+
+- **Naive assumption / failure mode:** The trigger job receives the same generic job timeout as every other job, on the assumption that timeout means the child failed.
+- **Mechanism and observable signal:** With `strategy: depend` the parent trigger job stays `running` mirroring the child under [Section 4.3](#43-concrete-dynamic-child-pipeline-implementation), so a shorter parent timeout fires first — observable as a red parent trigger job beside a child pipeline that completes green afterwards.
+- **Production practice and trade-off:** Exempt trigger jobs from generic timeouts or set them beyond the child's observed duration, and alert on parent-child status divergence; the trade-off is slower detection of genuinely stuck children.
+
+## Expert and Niche Boundary Cases
+
+- **Expired generated artifact at trigger time — Trigger:** the generating job's artifact `expire_in` lapses before a manually delayed trigger job runs. **Observable signal:** the trigger job fails to fetch the generated YAML although the generator succeeded. **Blast radius:** the child pipeline never starts and the parent stalls at its final stage. **Decision/containment rule:** size `expire_in` to the longest manual delay in the flow or regenerate on demand. Proof: non-executable — artifact retention and expiry are GitLab server behaviours not exercised by the hermetic suites; see [§4.3](#43-concrete-dynamic-child-pipeline-implementation).
+- **Boolean input type depends on interpolation position — Trigger:** a boolean `spec:inputs` value is used as a standalone full YAML node in one template place and quoted inside a string or condition in another. **Observable signal:** the full-node form preserves the native YAML boolean in compiled YAML, while quoted or embedded forms compile to text such as `"true"`, so inclusion or script comparison flips by position. **Blast radius:** component consumers get opposite job inclusion from the same passed value. **Decision/containment rule:** use full-node `$[[ inputs.flag ]]` for structural booleans and the quoted `"$[[ inputs.flag ]]" == "true"` idiom in conditions, and validate compiled YAML in the component's own test pipeline. Proof: non-executable — compile-time YAML type preservation during server interpolation is not exercised by the hermetic suites; see [§2.2](#22-compilation-and-interpolation-mechanics--inputsx--vs-ci_var).
+- **Component input named like a predefined CI variable — Trigger:** a `spec:inputs` key reuses a predefined variable's name and the template writes `$[[ inputs.CI_COMMIT_SHA ]]` in `script:` while expecting the per-pipeline runtime value of `$CI_COMMIT_SHA`. **Observable signal:** GitLab replaces inputs at pipeline creation with the consumer-supplied literal or input default, so the compiled script freezes a tag or path across pipelines instead of reading the runtime `$CI_COMMIT_SHA` variable. **Blast radius:** artifacts overwrite each other or point at a stale commit. **Decision/containment rule:** name inputs distinctly from predefined variables, reference inputs only through the compile-time `$[[ inputs.<name> ]]` namespace, and consume runtime variables as `$CI_*` in script lines. Proof: non-executable — compile-time input interpolation versus runtime predefined-variable expansion is a GitLab server behaviour not exercised by the hermetic suites; see [§2](#2-the-gitlab-cicd-components-architecture-and-the-cicd-catalog).
+- **Child `needs` pointing back at a parent job — Trigger:** the generated child YAML declares a job with `needs: [generate-monorepo-pipeline]` expecting the parent generator job to act as its prerequisite. **Observable signal:** child pipeline creation fails with a configuration error because the named job does not exist in the child graph, although the parent generator succeeded. **Blast radius:** the whole child pipeline never starts and the parent stalls at its trigger stage. **Decision/containment rule:** keep the child graph self-contained — child jobs may only `needs` jobs inside the generated YAML, and parent-to-child data flows only through the generated YAML artifact consumed at trigger time. Proof: non-executable — cross-pipeline `needs` validation is a GitLab server behaviour not exercised by the hermetic suites; see [§4.2](#42-dynamic-child-pipeline-mechanics).
+
+## Continuity
+
+- **Previous module:** [Module 02: GitLab CI Execution Model and DAG](02-gitlab-ci-execution-model-and-dag.md) provides the `needs`, artifacts, and rules semantics that composition mechanisms must preserve.
+- **Next module:** [Module 04: Runners, Executors, and Container Builds](04-runners-executors-and-container-builds.md) runs the composed pipeline on runner fleets and shows the image-build security boundary.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md) places composition after the execution model and before runner architecture in the route.
+- **Cross-track ownership:** [security-identity · Module 12 §1: Supply Chain Threat Vectors and Attack Topologies](../../../architecture/security-identity/modules/12-supply-chain-and-dependency-security.md#1-supply-chain-threat-vectors--attack-topologies) owns supply-chain threat modelling; this track adds only the GitLab include and catalog controls that close the pipeline-code path.
+
 ## Interview Drill
 
 <details><summary>1. Explain why YAML anchors cannot be used across multiple files with `include:`, and how `!reference` tags solve this limitation.</summary>
@@ -455,11 +499,12 @@ Platform security teams often define a base hidden job (e.g., `.compliance_base`
 
 ---
 
-## 10. Proof Map and Verification
+## 9. Proof Map and Verification
 
-The algorithmic behaviors, AST interpolation, and merge semantics detailed in this module are proven by executable test suites in [`examples/ts/03-pipeline-reuse-components-and-child-pipelines.test.ts`](../examples/ts/03-pipeline-reuse-components-and-child-pipelines.test.ts):
+The component input validation, extends/`!reference` resolution, and dynamic child pipeline generation covered in this module are verified by [`examples/ts/03-pipeline-reuse-components-and-child-pipelines.test.ts`](../examples/ts/03-pipeline-reuse-components-and-child-pipelines.test.ts):
 
-- **Component Input Interpolation**: Tests execute `INTERPOLATE-SPEC-INPUTS`, verifying that compile-time tokens (`$[[ inputs.var ]]`) are replaced with strongly typed strings, booleans, and arrays while enforcing schema constraints and erroring on missing inputs.
-- **Deep Merge Engine Assertions**: Tests execute `DEEP-MERGE-CONFIG`, asserting that nested dictionary keys merge associatively while array fields follow strict replacement semantics, validating the array overwrite rule.
-- **Dynamic YAML Generation**: Tests verify the dynamic pipeline generator engine, generating valid `.gitlab-ci.yml` artifacts based on simulated Git diff change vectors and asserting correct parent-child trigger structures.
-- **Reference Resolution**: Tests model `!reference` resolution across isolated job definitions, confirming that cross-job script references resolve cleanly without global variable leakage.
+- **Component Input Schema Validation**: Tests exercise `validateComponentInputs` for `spec:inputs` types, default values, allowed options, and regex validation, with a negative test rejecting invalid regex, invalid types, and missing required parameters.
+- **Extends and `!reference` Resolution**: Tests exercise `resolveReferencesAndExtends` to apply `extends` and resolve `$ref`/`!reference` script blocks into the extending job.
+- **Dynamic Child Pipeline Generation**: Tests exercise `generateDynamicChildPipeline` to build targeted build and test jobs for modified services, and a property test asserts active job count equals 2× the number of changed services.
+
+Not executed in this suite: compile-time `$[[ inputs.<name> ]]` token interpolation (`INTERPOLATE-SPEC-INPUTS`) and the abstract `DEEP-MERGE-CONFIG` pseudocode are conceptual; the suite validates input schemas and the library's reference resolution only.

@@ -22,6 +22,7 @@ import {
 } from 'solid-js';
 import { render, cleanup } from '@solidjs/testing-library';
 import { captureDiagnostics, deferred, settle } from './support/diagnostics.ts';
+import { TransactionRunner } from '../lib/07-transaction.ts';
 
 afterEach(() => {
   cleanup();
@@ -445,5 +446,43 @@ describe('07 · transaction internals', () => {
     await settle();
     flush();
     expect(isPending(() => todo.updatedAt)).toBe(false);
+  });
+});
+
+describe('07 · transaction overlay model (examples/lib/07-transaction.ts)', () => {
+  it('model: optimistic overlay is displayed while plain writes stay authoritative', () => {
+    const tx = new TransactionRunner();
+    tx.begin();
+    tx.writePlain(1);
+    tx.writeOptimistic(2);
+    expect(tx.display()).toBe(2);
+    expect(tx.authoritative()).toBe(1);
+    expect(tx.committed).toBe(0);
+    expect(tx.isPending()).toBe(true);
+    tx.settle(true);
+    expect(tx.committed).toBe(1);
+    expect(tx.display()).toBe(1);
+    expect(tx.hasOverlay).toBe(false);
+    expect(tx.open).toBe(false);
+  });
+
+  it('model: failed settlement discards both staged writes and overlay', () => {
+    const tx = new TransactionRunner();
+    tx.begin();
+    tx.writePlain(1);
+    tx.writeOptimistic(2);
+    tx.settle(false);
+    expect(tx.committed).toBe(0);
+    expect(tx.display()).toBe(0);
+    expect(tx.hasStaged).toBe(false);
+    expect(tx.hasOverlay).toBe(false);
+    expect(tx.settleCount).toBe(1);
+  });
+
+  it('model: optimistic write outside an open transaction is a no-op', () => {
+    const tx = new TransactionRunner();
+    tx.writeOptimistic(3);
+    expect(tx.hasOverlay).toBe(false);
+    expect(tx.display()).toBe(0);
   });
 });

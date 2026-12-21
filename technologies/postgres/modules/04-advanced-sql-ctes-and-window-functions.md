@@ -362,6 +362,61 @@ Both engines support standard window functions (`ROW_NUMBER`, `RANK`, `LAG`, `LE
 
 ---
 
+## Gaps-and-Islands Grouping Procedure
+
+<!-- algorithm: FIND_DATE_ISLANDS lib=../examples/lib/04-gaps-and-islands.ts#findDateIslands -->
+
+```text
+FIND_DATE_ISLANDS(days)
+1   1. if days is empty then return []
+2   2. distinct ← sort(deduplicate(days)) ascending
+3   3. groups ← empty map from integer key to (startDay, endDay, length)
+4   4. for i ← 0 to length(distinct) − 1
+5   5.     // invariant: within any consecutive run of distinct dates,
+6   6.     //            (distinct[i] − (i + 1)) stays strictly constant; across any gap ≥ 2 it increases
+7   7.     key ← distinct[i] − (i + 1)
+8   8.     if key not in groups
+9   9.         groups[key] ← (distinct[i], distinct[i], 1)
+10   10.    else
+11   11.        groups[key].endDay ← distinct[i]; groups[key].length ← groups[key].length + 1
+12   12. return values(groups) sorted by startDay ascending
+```
+
+The invariant holds because deduplication guarantees `distinct[i] - distinct[i-1] ≥ 1`; equality holds iff the two days are consecutive, keeping `distinct[i] - (i + 1)` unchanged, while any gap `≥ 2` increases the key strictly and starts a new island. Complexity is $O(n \log n)$ time from sorting/deduplication and $O(n)$ space. Implemented in [`../examples/lib/04-gaps-and-islands.ts`](../examples/lib/04-gaps-and-islands.ts) and cross-checked against a gap-scan oracle (`findDateIslandsNaive`).
+
+**Optimizations:** When a B-tree index already delivers ordered distinct values, PostgreSQL skips the explicit Sort node for `ROW_NUMBER() OVER (ORDER BY ...)`, cutting CPU latency and memory use (trade-off: requires maintaining the index on write-heavy tables); grouping via `LAG` plus a running flag avoids hash-table grouping over negative integer keys (trade-off: adds an extra window pass).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Writable CTE snapshot visibility surprising developers expecting sequential writes**
+
+- **Naive assumption / failure mode:** Developers chain an `UPDATE` CTE and a `SELECT` against the same base table in one `WITH` statement, expecting the outer query to observe the modified rows on the base table.
+- **Mechanism and observable signal:** All sub-statements inside a single writable-CTE query share the **exact same MVCC snapshot**; reading the base table directly in the outer query sees the pre-mutation rows rather than the CTE changes, producing silent stale reads or duplicate inserts despite zero SQL errors.
+- **Production practice and trade-off:** Always read from the CTE alias fed by `RETURNING` (not the target table itself) when chaining mutations in one statement, or split dependent steps across sequential statements inside a transaction; splitting adds round-trips and requires explicit ordering if later statements depend on earlier row visibility.
+
+**Case 2: `RANGE` peer expansion inflating financial running totals on batch imports**
+
+- **Naive assumption / failure mode:** Analysts write `SUM(amount) OVER (ORDER BY created_at)` expecting a row-by-row running ledger balance.
+- **Mechanism and observable signal:** Because the SQL standard defaults `OVER (ORDER BY ...)` to `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`, rows imported with identical timestamps share a single peer group and emit identical cumulative sums across every peer row instead of stepping sequentially.
+- **Production practice and trade-off:** Specify `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` with a deterministic tiebreaker (`ORDER BY created_at, id`); this adds sort-key width in the executor sort buffer in exchange for reproducible, step-wise running totals.
+
+## Expert and Niche Boundary Cases
+
+- **Duplicate dates fracture row-number gap-and-islands grouping — Trigger:** Repeated dates enter `activity_date - ROW_NUMBER()` without a prior `DISTINCT` step. **Observable signal:** `ROW_NUMBER()` increments on the duplicate while `activity_date` stays flat, decrementing `island_key` and splitting one consecutive run into false islands. **Blast radius:** Under-reported user streaks and inflated churn counts across analytics dashboards. **Decision/containment rule:** Deduplicate keys inside a `DISTINCT` CTE or `GROUP BY` before subtracting `ROW_NUMBER()`. Proof: [`../examples/04-analytics-ctes.test.ts`](../examples/04-analytics-ctes.test.ts) › `"findDateIslands matches naive gap-scan oracle across deterministic shuffled inputs with duplicates"` — asserts `findDateIslands` matches `findDateIslandsNaive` across duplicate-containing and 50 seeded shuffled cases.
+- **Peer-group sum collapse under implicit `RANGE` frame — Trigger:** Multiple rows share an identical `ORDER BY` value in `SUM(amount) OVER (ORDER BY ts)` with no explicit frame clause. **Observable signal:** Row 1 (`amount = 100`) reports `300` instead of `100` because it includes peer row 2 (`amount = 200`). **Blast radius:** Overstated point-in-time balance checks and false overdraft alerts. **Decision/containment rule:** Require explicit `ROWS BETWEEN ...` whenever a calculation represents row-level accumulation. Proof: [`../examples/04-analytics-ctes.test.ts`](../examples/04-analytics-ctes.test.ts) › `"RANGE default frame merges peer timestamps while ROWS produces strictly incremental running sums"` — asserts `range_sum` returns `[300, 300, 350]` while `rows_sum` returns `[100, 300, 350]`.
+- **Recursive CTE `CYCLE` terminates directed loops without infinite worktable growth — Trigger:** Cyclic edges (for example `(1, 2)` and `(2, 1)`) enter a `WITH RECURSIVE` graph walk lacking loop guards. **Observable signal:** Without `CYCLE`, execution consumes temp/RAM until statement timeout or disk exhaustion; with `CYCLE dst SET is_cycle USING path`, PostgreSQL flags `is_cycle = true` and stops expanding the looping branch. **Blast radius:** Unbounded CPU and temp-file growth on corrupted parent-child hierarchies. **Decision/containment rule:** Attach declarative `CYCLE` (or a depth cap) to every recursive graph query over untrusted edge data. Proof: [`../examples/04-analytics-ctes.test.ts`](../examples/04-analytics-ctes.test.ts) › `"recursive CTE CYCLE clause halts traversal on a 2-node directed cycle and flags is_cycle"` — asserts the query terminates and emits at least one row with `is_cycle === true`.
+
+## Continuity
+
+- **Previous module:** [Module 03: SQL Querying, Filtering, Joins & Mutations](03-sql-querying-filtering-and-joins.md)
+- **Next module:** [Module 05: Semi-Structured Data, JSONB & Full-Text Search](05-json-jsonb-and-full-text-search.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — Ordered route stop 4 (CTEs, recursion/`CYCLE`, window frames, gaps-and-islands, analytics).
+- **Cross-track ownership:** [data-systems · Module 01 §2: Normalization Theory: Functional Dependencies to BCNF](../../../architecture/data-systems/modules/01-data-models-and-query-languages.md#2-normalization-theory-functional-dependencies-to-bcnf) owns recursive Datalog fixed-point foundations; this track adds PostgreSQL's CTE inlining/`AS MATERIALIZED`, writable CTEs, `CYCLE`, and window frame mechanics.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. How did PostgreSQL 12 change CTE optimization, and when must you use `AS MATERIALIZED`?</summary>

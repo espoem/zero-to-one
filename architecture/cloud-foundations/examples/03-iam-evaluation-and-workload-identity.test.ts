@@ -1,6 +1,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { IamEvaluator, type IamPolicy } from './lib/cloud-models.ts';
+import {
+  IamEvaluator,
+  type IamPolicy,
+  type OidcTokenClaims,
+  validateFederation,
+} from './lib/cloud-models.ts';
 
 describe('Module 03: IAM Evaluation & Workload Identity', () => {
   it('demonstrates explicit deny overrides broad allow permissions', () => {
@@ -73,46 +78,30 @@ describe('Module 03: IAM Evaluation & Workload Identity', () => {
 
   it('proves OIDC workload identity eliminates static long-lived credentials', () => {
     // Workload identity exchange simulation (GitLab CI/CD JWT -> STS AssumeRoleWithWebIdentity)
-    interface OidcTokenClaims {
-      iss: string;
-      sub: string;
-      aud: string;
-      exp: number;
-    }
-
-    function validateFederation(
-      claims: OidcTokenClaims,
-      expectedIssuer: string,
-      expectedRepoSub: string,
-      now: number,
-    ): boolean {
-      if (claims.iss !== expectedIssuer) return false;
-      if (claims.sub !== expectedRepoSub) return false;
-      if (claims.exp <= now) return false;
-      return true;
-    }
-
     const validToken: OidcTokenClaims = {
       iss: 'https://gitlab.com',
       sub: 'project_path:org/infra:ref_type:branch:ref:main',
       aud: 'https://aws.amazon.com',
       exp: 1800000000,
     };
+    const expectedSub = 'project_path:org/infra:ref_type:branch:ref:main';
+    const expectedAudience = 'https://aws.amazon.com';
+    const now = 1700000000;
 
     assert.ok(
-      validateFederation(
-        validToken,
-        'https://gitlab.com',
-        'project_path:org/infra:ref_type:branch:ref:main',
-        1700000000,
-      ),
+      validateFederation(validToken, 'https://gitlab.com', expectedSub, expectedAudience, now),
+    );
+    assert.strictEqual(
+      validateFederation(validToken, 'https://evil.com', expectedSub, expectedAudience, now),
+      false,
     );
     assert.strictEqual(
       validateFederation(
         validToken,
-        'https://evil.com',
-        'project_path:org/infra:ref_type:branch:ref:main',
-        1700000000,
+        'https://gitlab.com',
+        expectedSub,
+        'https://other.example',
+        now,
       ),
       false,
     );

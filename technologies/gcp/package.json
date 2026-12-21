@@ -5,7 +5,8 @@
   "description": "Executable proofs, IAM policy evaluation models, and architecture simulations for the Zero-to-One GCP track",
   "type": "module",
   "scripts": {
-    "test": "node --experimental-strip-types --test \"examples/**/*.test.ts\"",
+    "test": "node --experimental-strip-types --test \"examples/**/*.test.ts\" && npm run test:tla",
+    "test:tla": "node ../../tools/tla-check/run.mjs examples/tla",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "oxlint -c ../../.oxlintrc.json .",
     "fmt": "oxfmt -c ../../.oxfmtrc.json .",

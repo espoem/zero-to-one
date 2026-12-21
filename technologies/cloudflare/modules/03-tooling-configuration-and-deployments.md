@@ -246,6 +246,41 @@ jobs:
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Production environment inherits a development binding**
+
+- **Naive assumption / failure mode:** defining an `env.production` block is assumed to replace every top-level binding and `vars` entry.
+- **Mechanism and observable signal:** named environments inherit top-level settings and only override the keys they declare, so a production deploy that omits `kv_namespaces` or a D1 binding can write into the development namespace; the signal is production logs referencing development IDs or data appearing across environments.
+- **Production practice and trade-off:** declare every production binding explicitly, review the resolved environment config in CI, and use separate accounts or namespaces for non-production; the trade-off is duplicated configuration in exchange for an auditable isolation boundary.
+
+**Case 2: Code rollback does not undo a database migration**
+
+- **Naive assumption / failure mode:** `wrangler versions deploy stable=100%` is expected to restore the complete previous system state after a bad release.
+- **Mechanism and observable signal:** version deployments switch Worker code, but schema changes, backfills, and committed D1 rows remain; the previous code version then reads a schema it does not understand and error rates persist after rollback, with data-shape errors in Workers Logs.
+- **Production practice and trade-off:** pair rollback with expand-and-contract migrations that keep old and new application versions compatible for a window; the trade-off is extra migration phases and temporary dual-shape storage instead of instant single-step schema change.
+
+**Case 3: Remote development pointed at live production bindings**
+
+- **Naive assumption / failure mode:** `wrangler dev --remote` is treated as a faster local dev mode with the same safety as local Miniflare state.
+- **Mechanism and observable signal:** remote mode executes on edge staging infrastructure bound to real cloud resources, so a test `put`, `delete`, or migration mutates live KV or D1 data; the signal is unexpected production data changes correlated with a developer session.
+- **Production practice and trade-off:** point remote development at dedicated staging resources with scoped tokens and forbid production namespace IDs in local config; the trade-off is maintaining parallel staging resources for higher-fidelity testing.
+
+## Expert and Niche Boundary Cases
+
+- **Generated `Env` drift survives a green typecheck — Trigger:** `wrangler.jsonc` changes a binding name or drops a resource while stale `worker-configuration.d.ts` still declares the old shape. **Observable signal:** TypeScript compiles against the ambient interface but the deployed isolate receives `undefined` for the binding at runtime. **Blast radius:** every route touching the renamed binding fails after deploy despite passing static checks. **Decision/containment rule:** run `wrangler types` in CI and reject any diff in the generated declaration file. Proof: non-executable — the hermetic suite contains no `wrangler types` schema generator or TypeScript declaration drift check; see [§2 Capability Bindings and Static Type Generation (`wrangler types`)](#2-capability-bindings-and-static-type-generation-wrangler-types).
+- **Canary traffic percentage does not attribute errors per version — Trigger:** a 90/10 version split is deployed while error dashboards aggregate only by script name. **Observable signal:** overall error rate rises modestly and engineers cannot tell whether the canary version or the stable version produced the failures. **Blast radius:** delayed rollback decision while a faulty version keeps serving a slice of global traffic. **Decision/containment rule:** tag telemetry with the deployed version ID and define a canary abort threshold before splitting traffic. Proof: non-executable — the suite does not emulate Cloudflare version deployment or version-dimensioned telemetry; see [§4 Gradual Deployments, Versioning, and Rollbacks](#4-gradual-deployments-versioning-and-rollbacks).
+
+## Continuity
+
+- **Previous module:** [Module 02: Runtime Internals and workerd](02-runtime-internals-and-workerd.md) explains the runtime that `wrangler.jsonc` and compatibility dates configure.
+- **Next module:** [Module 04: Caching and Edge Content Delivery](04-caching-and-edge-content-delivery.md) covers the cache layers that deployed Worker routes sit in front of.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Module 03 is route stop 3 of 12.
+- **Cross-track ownership:** [terraform · Module 11 §1: Provider Architecture and the go-plugin Subsystem](../../../technologies/terraform/modules/11-provider-internals-and-plugin-framework.md#1-provider-architecture-and-the-go-plugin-subsystem) owns provider plugin protocol and schema mechanics; this track adds the Cloudflare Provider v5 resources for Workers scripts and routes.
+- **Cross-track ownership:** [security-identity · Module 03 §5: Enterprise Secrets Management Architecture](../../../architecture/security-identity/modules/03-passwords-and-secrets-at-rest.md#5-enterprise-secrets-management-architecture) owns secrets lifecycle and storage theory; this track adds `.dev.vars`, `wrangler secret put`, and isolate-injected `env` secrets.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. How does `wrangler types` enhance TypeScript safety, and how should it be incorporated into CI/CD?</summary>

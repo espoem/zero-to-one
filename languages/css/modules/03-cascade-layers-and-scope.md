@@ -250,6 +250,64 @@ initial default    computed value   inherited; else      User/UA origin   previo
 
 ---
 
+## Algorithm: Cascade comparison
+
+<!-- algorithm: CASCADE_COMPARE lib=../examples/lib/03-cascade-sort.ts#compareCascade -->
+
+```text
+CASCADE_COMPARE(a, b)
+ 1  if originRank(a.origin, a.important) ≠ originRank(b.origin, b.important) then
+ 2      return originRank(a) - originRank(b)
+ 3  if a.origin = author then
+ 4      // invariant: normal declarations rank unlayered > later layer > earlier layer; important declarations invert that order
+ 5      if layerRank(a) ≠ layerRank(b) then return layerRank(a) - layerRank(b)
+ 6  if a.inline ≠ b.inline then return a.inline ? +1 : -1
+ 7  if a.specificity ≠ b.specificity then return lexicographicCompare(a.specificity, b.specificity)
+ 8  if a.scopeProximity ≠ b.scopeProximity then return b.scopeProximity - a.scopeProximity
+ 9  return a.order - b.order
+```
+
+**Invariants:** Each step applies one cascade criterion in the formal order (origin and importance, layers with important inversion, inline, specificity, scope proximity, source order) and halts on the first difference, so the sign of the result is exactly the higher-priority declaration; transitivity follows because the tuple of criteria is compared lexicographically.
+
+**Complexity:** O(1) per declaration pair, O(n) to pick a winner by one linear scan.
+
+**Optimizations:** Comparing scalar precomputed ranks before specificity avoids tuple allocation and allows early exit; the linear scan avoids sorting all declarations unless diagnostics need a full order.
+
+The runnable implementation lives in [`../examples/lib/03-cascade-sort.ts`](../examples/lib/03-cascade-sort.ts) (`compareCascade`, `pickWinningDeclaration`) and is exercised by the kernel tests in `../examples/`.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: revert-layer drops to the UA default when no earlier layer declared the property**
+
+- **Naive assumption / failure mode:** A component rule using `background-color: revert-layer` is assumed to restore the application's base brand background.
+- **Mechanism and observable signal:** `revert-layer` rolls the cascade back to the previous layer that declared that property; if the base layer declared only `color`, the background falls through to the User-Agent default instead of the nearest visual brand value, visible as a gray native button on hover or state change.
+- **Production practice and trade-off:** Declare complete base-layer fallbacks for every property a higher layer reverts, or revert only inside components with a documented layer contract; the explicit base rules add duplication but make rollback deterministic.
+
+**Case 2: Scope proximity picks a nearer theme root even when it is declared earlier**
+
+- **Naive assumption / failure mode:** A later `@scope (.light-theme)` override is expected to beat an earlier `@scope (.dark-theme)` rule because source order usually settles ties.
+- **Mechanism and observable signal:** With identical specificity, the cascade evaluates scope proximity before order of appearance, so a `<p>` one hop inside `.dark-theme` and two hops inside `.light-theme` stays dark even after the light scope is appended.
+- **Production practice and trade-off:** Keep scope roots adjacent to the components they theme, or raise specificity or layer priority when a parent theme must win; moving scope boundaries simplifies reasoning but can add wrapper elements.
+
+**Case 3: Unlayered vendor CSS loaded late overrides every layered utility**
+
+- **Naive assumption / failure mode:** After declaring `@layer reset, tokens, components, utilities`, a utility class is expected to beat any third-party stylesheet because its layer is last.
+- **Mechanism and observable signal:** Unlayered author declarations sit above all layered author declarations for normal rules regardless of specificity, so a late unlayered `.btn { display: inline-flex }` wins over `.hidden` in `utilities` and the hidden control stays visible.
+- **Production practice and trade-off:** Import vendor CSS into an explicit layer with `@import url(...) layer(vendor)` or wrap it in `@layer vendor { ... }`; this depends on the vendor build not injecting unlayered runtime styles and adds a wrapper for every legacy asset.
+
+## Expert and Niche Boundary Cases
+
+- **Cascade layers beat selector specificity for normal declarations — Trigger:** A low-specificity `.u-blue` utility in a later layer competing with an ID-heavy selector in an earlier layer. **Observable signal:** The computed color is blue from `.u-blue`, because the layer comparison resolves the conflict before specificity is inspected. **Blast radius:** Legacy high-specificity framework rules placed in an early layer silently lose to utilities, changing interactive states across the product. **Decision/containment rule:** Order layers deliberately and keep third-party overrides in their own late layer or unlayered, then verify representative conflicts in computed style. Proof: [`../examples/03-cascade-layers-and-scope.test.ts`](../examples/03-cascade-layers-and-scope.test.ts) › `"proves that layer order beats selector specificity for normal declarations"` — asserts `#main .card.active` in `base` loses to `.u-blue` in `utilities` with computed blue.
+- **!important inverts cascade-layer priority — Trigger:** Marking a rule `!important` in both an earlier `base` layer and a later `overrides` layer. **Observable signal:** The earlier `base !important` declaration wins green over the later `overrides !important` red, opposite to the normal layer order. **Blast radius:** Defensive reset layers marked `!important` unexpectedly defeat component-level `!important` fixes, and teams used to normal layer order misdiagnose the override direction. **Decision/containment rule:** Avoid `!important` in layered architecture; when it is unavoidable, document that earlier layers win so the critical constraint belongs in the earliest layer. Proof: [`../examples/03-cascade-layers-and-scope.test.ts`](../examples/03-cascade-layers-and-scope.test.ts) › `"demonstrates the !important layer inversion rule"` — asserts the `base`-layer `!important` green wins over the `overrides`-layer `!important` red.
+- **Unlayered author styles defeat every layered rule at equal origin — Trigger:** An unlayered `p` rule with specificity `(0, 0, 1)` competing with a layered `#target` rule in `framework`. **Observable signal:** The unlayered `p` rule wins blue despite lower specificity; the ID selector inside the layer is never reached. **Blast radius:** Dropping a third-party reset or legacy stylesheet outside `@layer` can override the entire layered design system when loaded later. **Decision/containment rule:** Keep all author CSS layered, wrap vendor CSS with `@import ... layer(...)`, and lint for unlayered rules outside the intended entry layer. Proof: [`../examples/03-cascade-layers-and-scope.test.ts`](../examples/03-cascade-layers-and-scope.test.ts) › `"proves unlayered author styles beat all layered author styles"` — asserts the unlayered `p` rule wins blue over the layered `#target` rule.
+
+## Continuity
+
+- **Previous module:** [Module 02: Syntax, Selectors & Specificity](02-syntax-selectors-and-specificity.md) defines the `(A, B, C)` tuple that the cascade consumes after origin, layers, and scope proximity.
+- **Next module:** [Module 04: Value Processing & Units](04-value-processing-and-units.md) takes the single cascaded declaration selected here through specified, computed, used, and actual values.
+- **Study path:** Stop 03 of 15 in the ordered route in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route); mastery ladder row in [Mastery Ladder](../STUDY-PATH.md#mastery-ladder).
+- **Cross-track ownership:** [panda-css · Module 12 §12.1: From runtime CSS-in-JS](../../../technologies/panda-css/modules/12-migration-and-upgrades.md#121-from-runtime-css-in-js-styled-components-emotion-stitches) adds framework migration and layer-coexistence recipes; this track owns the formal cascade sort, `@layer` precedence and inversion, and `@scope` proximity.
+
 ## Interview Drill
 
 <details><summary>1. In normal (non-important) author declarations, why does an unlayered rule with specificity `(0, 0, 1)` override a rule inside an `@layer` that has specificity `(1, 0, 0)`?</summary>

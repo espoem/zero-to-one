@@ -20,7 +20,7 @@ Which Linux kernel system call is primarily responsible for creating a new proce
 - Why not A: `fork()` duplicates an existing process without configuring namespace isolation flags.
 - Why not C: `execve()` executes a new program within the existing process space rather than creating a new process/namespace.
 - Why not D: `ptrace()` is used for process tracing, debugging, and system call interception.
-- Ref: [modules/02-linux-namespaces.md](../modules/02-linux-namespaces.md), https://man7.org/linux/man-pages/man2/clone.2.html
+- Ref: [modules/02-linux-namespaces.md](../modules/02-linux-namespaces.md#1-formal-foundations-the-eight-linux-namespaces), https://man7.org/linux/man-pages/man2/clone.2.html
 
 </details>
 
@@ -40,7 +40,7 @@ An engineer runs a containerized Node.js application where the application proce
 - Why not A: Memory exhaustion causes OOM termination (exit code 137), not SIGTERM grace period timeouts.
 - Why not C: OverlayFS locking affects disk I/O, not process signal delivery.
 - Why not D: Capability bounding restricts system call privileges, not signal handling behavior of PID 1.
-- Ref: [modules/02-linux-namespaces.md](../modules/02-linux-namespaces.md), https://man7.org/linux/man-pages/man7/pid_namespaces.7.html
+- Ref: [modules/02-linux-namespaces.md](../modules/02-linux-namespaces.md#1-formal-foundations-the-eight-linux-namespaces), https://man7.org/linux/man-pages/man7/pid_namespaces.7.html
 
 </details>
 
@@ -59,7 +59,7 @@ Which of the following namespace types are supported by the Linux kernel for con
 **A, B, D, E.** Linux supports mount (`mnt`), network (`net`), process ID (`pid`), IPC (`ipc`), UTS, user (`user`), cgroup, and time namespaces. There is no dedicated `sched` namespace in the Linux kernel.
 
 - Why not C: `sched` is not a Linux namespace type.
-- Ref: [modules/02-linux-namespaces.md](../modules/02-linux-namespaces.md), https://man7.org/linux/man-pages/man7/namespaces.7.html
+- Ref: [modules/02-linux-namespaces.md](../modules/02-linux-namespaces.md#1-formal-foundations-the-eight-linux-namespaces), https://man7.org/linux/man-pages/man7/namespaces.7.html
 
 </details>
 
@@ -79,11 +79,11 @@ In cgroups v2, which unified control file is used to configure hard CPU bandwidt
 - Why not A: `cpu.weight` replaces cgroups v1 `cpu.shares` for proportional weight-based CPU allocation.
 - Why not C: `cpu.shares` was used in cgroups v1 and is deprecated in cgroups v2.
 - Why not D: `cpu.stat` provides read-only usage statistics and throttling counters, not configuration limits.
-- Ref: [modules/03-cgroups-v2.md](../modules/03-cgroups-v2.md), https://docs.kernel.org/admin-guide/cgroup-v2.html
+- Ref: [modules/03-cgroups-v2.md](../modules/03-cgroups-v2.md#1-formal-foundations-the-cgroups-v2-unified-hierarchy), https://docs.kernel.org/admin-guide/cgroup-v2.html
 
 </details>
 
-### Q-CONT-005 · D1 Linux Kernel Primitives · difficulty 2 · hands-on
+### Q-CONT-005 · D1 Linux Kernel Primitives · difficulty 2 · scenario
 
 You are debugging a container that crashes unexpectedly under heavy load with exit code 137. Which kernel mechanism and diagnostic file should you inspect first?
 
@@ -99,7 +99,7 @@ You are debugging a container that crashes unexpectedly under heavy load with ex
 - Why not B: Filesystem journaling errors cause I/O lockups or read-only remounts, not standard container exit 137.
 - Why not C: Socket buffer issues result in connection drops or network timeouts, not process exit 137.
 - Why not D: Exceeding `pid_max` causes `fork()` failures with `EAGAIN`, not sudden container termination.
-- Ref: [modules/03-cgroups-v2.md](../modules/03-cgroups-v2.md), https://docs.kernel.org/admin-guide/cgroup-v2.html
+- Ref: [modules/03-cgroups-v2.md](../modules/03-cgroups-v2.md#1-formal-foundations-the-cgroups-v2-unified-hierarchy), https://docs.kernel.org/admin-guide/cgroup-v2.html
 
 </details>
 
@@ -119,7 +119,7 @@ What does Pressure Stall Information (PSI) measure in the Linux kernel?
 - Why not A: Hardware thermal monitoring is handled by `lm-sensors`, not kernel PSI.
 - Why not C: Packet drops are tracked via network interface counters (`ip -s link`).
 - Why not D: Inode counts are retrieved via filesystem statistics (`statvfs`).
-- Ref: [modules/03-cgroups-v2.md](../modules/03-cgroups-v2.md), https://docs.kernel.org/admin-guide/accounting/psi.html
+- Ref: [modules/03-cgroups-v2.md](../modules/03-cgroups-v2.md#1-formal-foundations-the-cgroups-v2-unified-hierarchy), https://docs.kernel.org/admin-guide/accounting/psi.html
 
 </details>
 
@@ -139,7 +139,7 @@ A container running with unprivileged user namespaces maps UID 0 inside the cont
 - Why not A: Unprivileged user namespaces prevent container root from possessing real host root privileges.
 - Why not C: UID 65534 is used for unmapped overflow operations, not successfully mapped container root files.
 - Why not D: UID -1 is invalid for filesystem object ownership.
-- Ref: [modules/02-linux-namespaces.md](../modules/02-linux-namespaces.md), https://man7.org/linux/man-pages/man7/user_namespaces.7.html
+- Ref: [modules/02-linux-namespaces.md](../modules/02-linux-namespaces.md#1-formal-foundations-the-eight-linux-namespaces), https://man7.org/linux/man-pages/man7/user_namespaces.7.html
 
 </details>
 
@@ -157,7 +157,7 @@ Which file in `/proc/<pid>/` contains the UID mapping table for a process's user
 **A.** `/proc/<pid>/uid_map` (and `gid_map`) defines the mapping of user IDs between the process's user namespace and its parent namespace.
 
 - Why not B, C, D: These are not valid procfs paths for namespace user mappings.
-- Ref: [modules/02-linux-namespaces.md](../modules/02-linux-namespaces.md), https://man7.org/linux/man-pages/man7/user_namespaces.7.html
+- Ref: [modules/02-linux-namespaces.md](../modules/02-linux-namespaces.md#1-formal-foundations-the-eight-linux-namespaces), https://man7.org/linux/man-pages/man7/user_namespaces.7.html
 
 </details>
 
@@ -179,7 +179,7 @@ Order the following steps taken by the Linux kernel when creating a new process 
 **A.** First, `clone()` is invoked with `CLONE_NEWPID` (2). The newly created process is assigned a PID in the parent namespace (3), and within the new child PID namespace, it is allocated PID 1 (1).
 
 - Why not B, C, D: Incorrect chronological order of kernel allocation.
-- Ref: [modules/02-linux-namespaces.md](../modules/02-linux-namespaces.md), https://man7.org/linux/man-pages/man7/pid_namespaces.7.html
+- Ref: [modules/02-linux-namespaces.md](../modules/02-linux-namespaces.md#1-formal-foundations-the-eight-linux-namespaces), https://man7.org/linux/man-pages/man7/pid_namespaces.7.html
 
 </details>
 
@@ -199,7 +199,7 @@ What is the primary role of an init process (such as `tini`) when running as PID
 - Why not A: Cgroups are managed by the host kernel and runtime, not PID 1.
 - Why not C: TLS key rotation is handled by application-level logic or secret managers.
 - Why not D: OCI bundles are prepared by container engines (Docker/Podman), not container init processes.
-- Ref: [modules/02-linux-namespaces.md](../modules/02-linux-namespaces.md), https://github.com/krallin/tini
+- Ref: [modules/02-linux-namespaces.md](../modules/02-linux-namespaces.md#1-formal-foundations-the-eight-linux-namespaces), https://github.com/krallin/tini
 
 </details>
 
@@ -218,7 +218,7 @@ Which cgroups v2 controllers are commonly enabled by container runtimes to manag
 **A, B, C, D.** The `cpu`, `memory`, `io`, and `pids` controllers are standard cgroups v2 controllers used to restrict CPU bandwidth, RAM consumption, block I/O bandwidth, and maximum process counts. `net_cls` is a legacy cgroups v1 network classifier.
 
 - Why not E: `net_cls` belongs to cgroups v1 and is not part of the standard cgroups v2 controller set.
-- Ref: [modules/03-cgroups-v2.md](../modules/03-cgroups-v2.md), https://docs.kernel.org/admin-guide/cgroup-v2.html
+- Ref: [modules/03-cgroups-v2.md](../modules/03-cgroups-v2.md#1-formal-foundations-the-cgroups-v2-unified-hierarchy), https://docs.kernel.org/admin-guide/cgroup-v2.html
 
 </details>
 
@@ -238,7 +238,7 @@ What happens when a cgroup exceeds its configured `pids.max` limit in cgroups v2
 - Why not A: Process limits do not trigger kernel panics.
 - Why not C: Process limits restrict creation (`EAGAIN`), they do not actively kill existing processes unless OOM memory limits are reached.
 - Why not D: PID limits do not throttle network traffic.
-- Ref: [modules/03-cgroups-v2.md](../modules/03-cgroups-v2.md), https://docs.kernel.org/admin-guide/cgroup-v2.html
+- Ref: [modules/03-cgroups-v2.md](../modules/03-cgroups-v2.md#1-formal-foundations-the-cgroups-v2-unified-hierarchy), https://docs.kernel.org/admin-guide/cgroup-v2.html
 
 </details>
 
@@ -258,7 +258,7 @@ An administrator notices high CPU throttling (`cpu.stat` throttling metrics incr
 - Why not B: Storage drivers affect disk I/O, not CPU scheduler throttling.
 - Why not C: Network interfaces affect packet processing, not CPU quota calculations.
 - Why not D: Image manifests are static metadata and do not impact runtime CPU scheduling.
-- Ref: [modules/03-cgroups-v2.md](../modules/03-cgroups-v2.md), https://docs.kernel.org/admin-guide/cgroup-v2.html
+- Ref: [modules/03-cgroups-v2.md](../modules/03-cgroups-v2.md#1-formal-foundations-the-cgroups-v2-unified-hierarchy), https://docs.kernel.org/admin-guide/cgroup-v2.html
 
 </details>
 
@@ -278,7 +278,7 @@ Which OverlayFS directory layer stores modifications, new files, and deletions m
 - Why not A: `lowerdir` contains read-only image layers.
 - Why not C: `workdir` is an internal scratch directory used by OverlayFS for atomic copy operations.
 - Why not D: `merged` is the unified view directory presented to the container.
-- Ref: [modules/04-filesystems-and-storage.md](../modules/04-filesystems-and-storage.md), https://docs.kernel.org/filesystems/overlayfs.html
+- Ref: [modules/04-filesystems-and-storage.md](../modules/04-filesystems-and-storage.md#1-formal-foundations-the-linux-overlayfs-architecture), https://docs.kernel.org/filesystems/overlayfs.html
 
 </details>
 
@@ -298,7 +298,7 @@ When a file located in a read-only lower image layer is modified inside a contai
 - Why not B: Lower layers are read-only and cannot be modified or have files removed directly; deletions are handled via whiteout files.
 - Why not C: Modifying a file requires a physical copy to the upper layer, not a symlink.
 - Why not D: OCI registries are not involved in local runtime filesystem operations.
-- Ref: [modules/04-filesystems-and-storage.md](../modules/04-filesystems-and-storage.md), https://docs.kernel.org/filesystems/overlayfs.html
+- Ref: [modules/04-filesystems-and-storage.md](../modules/04-filesystems-and-storage.md#1-formal-foundations-the-linux-overlayfs-architecture), https://docs.kernel.org/filesystems/overlayfs.html
 
 </details>
 
@@ -317,7 +317,7 @@ Which components are mandated by the OCI Image Specification v1.1? (Select all t
 **A, B, D.** The OCI Image Specification defines the Image Manifest, Image Configuration JSON, and content-addressable layer tarballs (or blobs). Kubernetes YAMLs and Helm charts belong to orchestration specifications, not image specs.
 
 - Why not C, E: Kubernetes YAML and Helm charts are orchestrator concepts outside the OCI Image Spec.
-- Ref: [modules/05-oci-image-spec.md](../modules/05-oci-image-spec.md), https://github.com/opencontainers/image-spec
+- Ref: [modules/05-oci-image-spec.md](../modules/05-oci-image-spec.md#1-formal-foundations-content-addressable-image-storage), https://github.com/opencontainers/image-spec
 
 </details>
 
@@ -337,7 +337,7 @@ What is the primary benefit of content-addressable storage (CAS) in OCI containe
 - Why not A: Content hashes change if file content changes, making renaming irrelevant to the address.
 - Why not C: Encryption key rotation is a storage management feature, not CAS itself.
 - Why not D: Compression uses standard algorithms (gzip, zstd), not proprietary ones tied to CAS.
-- Ref: [modules/05-oci-image-spec.md](../modules/05-oci-image-spec.md), https://github.com/opencontainers/image-spec
+- Ref: [modules/05-oci-image-spec.md](../modules/05-oci-image-spec.md#1-formal-foundations-content-addressable-image-storage), https://github.com/opencontainers/image-spec
 
 </details>
 
@@ -355,7 +355,7 @@ What does the OCI Runtime Specification file `config.json` describe for a contai
 **B.** The `config.json` file defined by the OCI Runtime Specification contains all parameters required by an OCI runtime (such as runc or crun) to instantiate a container bundle, including namespace configurations, rootfs paths, process arguments, and device permissions.
 
 - Why not A, C, D: These are outside the scope of the OCI runtime bundle specification.
-- Ref: [modules/06-oci-runtime-spec-and-runtimes.md](../modules/06-oci-runtime-spec-and-runtimes.md), https://github.com/opencontainers/runtime-spec
+- Ref: [modules/06-oci-runtime-spec-and-runtimes.md](../modules/06-oci-runtime-spec-and-runtimes.md#1-formal-foundations-of-the-oci-runtime-specification-v130), https://github.com/opencontainers/runtime-spec
 
 </details>
 
@@ -375,7 +375,7 @@ An engineering team wants to compare runc (implemented in Go) and crun (implemen
 - Why not A: Go runtime initialization and GC overhead make runc heavier for sub-millisecond container lifecycles.
 - Why not C: Both runc and crun can integrate with systemd/Quadlet.
 - Why not D: crun fully supports cgroups v2 (and cgroups v1 is deprecated/removed in modern stacks).
-- Ref: [modules/06-oci-runtime-spec-and-runtimes.md](../modules/06-oci-runtime-spec-and-runtimes.md), https://github.com/containers/crun
+- Ref: [modules/06-oci-runtime-spec-and-runtimes.md](../modules/06-oci-runtime-spec-and-runtimes.md#1-formal-foundations-of-the-oci-runtime-specification-v130), https://github.com/containers/crun
 
 </details>
 
@@ -395,11 +395,11 @@ Which OCI specification defines the REST API protocol for pushing and pulling co
 - Why not A: Image spec defines the format of images on disk and in transit.
 - Why not B: Runtime spec defines local execution bundles.
 - Why not D: Artifacts are covered under image and distribution extensions (like OCI 1.1 referrers).
-- Ref: [modules/07-oci-distribution-and-registries.md](../modules/07-oci-distribution-and-registries.md), https://github.com/opencontainers/distribution-spec
+- Ref: [modules/07-oci-distribution-and-registries.md](../modules/07-oci-distribution-and-registries.md#1-formal-distribution-architecture-and-api-endpoints), https://github.com/opencontainers/distribution-spec
 
 </details>
 
-### Q-CONT-021 · D2 Storage, OverlayFS & OCI Specifications · difficulty 2 · hands-on
+### Q-CONT-021 · D2 Storage, OverlayFS & OCI Specifications · difficulty 2 · scenario
 
 You need to copy an OCI container image directly from an insecure internal registry to a tar archive without running a container daemon or pulling the image into a local Docker storage engine. Which tool should you use?
 
@@ -415,7 +415,7 @@ You need to copy an OCI container image directly from an insecure internal regis
 - Why not A: `docker pull`/`save` requires a running Docker daemon and local storage engine.
 - Why not C: Buildah is for building images, not arbitrary registry-to-archive copying.
 - Why not D: `kubectl cp` copies files into/out of running Kubernetes pods.
-- Ref: [modules/07-oci-distribution-and-registries.md](../modules/07-oci-distribution-and-registries.md), https://github.com/containers/skopeo
+- Ref: [modules/07-oci-distribution-and-registries.md](../modules/07-oci-distribution-and-registries.md#1-formal-distribution-architecture-and-api-endpoints), https://github.com/containers/skopeo
 
 </details>
 
@@ -435,7 +435,7 @@ What features were introduced in OCI Distribution Specification v1.1? (Select al
 
 - Why not B: Registries retain fine-grained access control and token authentication.
 - Why not E: OCI distribution does not convert images to VM disk formats.
-- Ref: [modules/07-oci-distribution-and-registries.md](../modules/07-oci-distribution-and-registries.md), https://github.com/opencontainers/distribution-spec
+- Ref: [modules/07-oci-distribution-and-registries.md](../modules/07-oci-distribution-and-registries.md#1-formal-distribution-architecture-and-api-endpoints), https://github.com/opencontainers/distribution-spec
 
 </details>
 
@@ -455,7 +455,7 @@ An automated security audit flags that an image layer contains sensitive databas
 - Why not A: OverlayFS is a runtime union filesystem, not build-time image layering.
 - Why not C: Runtime specs do not dictate image build-layer contents.
 - Why not D: BuildKit caching accelerates builds, but immutability of layers is a fundamental property of OCI image construction.
-- Ref: [modules/05-oci-image-spec.md](../modules/05-oci-image-spec.md), https://docs.docker.com/reference/dockerfile/
+- Ref: [modules/05-oci-image-spec.md](../modules/05-oci-image-spec.md#1-formal-foundations-content-addressable-image-storage), https://docs.docker.com/reference/dockerfile/
 
 </details>
 
@@ -473,7 +473,7 @@ What is an idmapped mount in Linux VFS?
 **B.** Idmapped mounts allow filesystem mounts to translate UIDs and GIDs dynamically between host and container contexts without rewriting ownership metadata on every file on disk.
 
 - Why not A, C, D: Idmapped mounts are a Virtual Filesystem (VFS) feature for user ID translation, not networking or cgroups.
-- Ref: [modules/04-filesystems-and-storage.md](../modules/04-filesystems-and-storage.md), https://kernelnewbies.org/Linux_5.12#Idmapped_mounts
+- Ref: [modules/04-filesystems-and-storage.md](../modules/04-filesystems-and-storage.md#1-formal-foundations-the-linux-overlayfs-architecture), https://kernelnewbies.org/Linux_5.12#Idmapped_mounts
 
 </details>
 
@@ -491,7 +491,7 @@ What is the role of an OCI Image Index (manifest list)?
 **B.** An image index (manifest list) acts as a pointer pointing to multiple platform-specific manifests (e.g., linux/amd64, linux/arm64), enabling multi-architecture distribution under a single tag.
 
 - Why not A, C, D: Image indices manage multi-arch image references, not logs, DB transactions, or port mappings.
-- Ref: [modules/05-oci-image-spec.md](../modules/05-oci-image-spec.md), https://github.com/opencontainers/image-spec
+- Ref: [modules/05-oci-image-spec.md](../modules/05-oci-image-spec.md#1-formal-foundations-content-addressable-image-storage), https://github.com/opencontainers/image-spec
 
 </details>
 
@@ -509,7 +509,7 @@ What underlying graph representation does BuildKit use to optimize, parallelize,
 **A.** BuildKit compiles Dockerfiles into a Low-Level Builder (LLB) Directed Acyclic Graph (DAG), enabling concurrent execution of independent build steps and fine-grained cache tracking.
 
 - Why not B, C, D: BuildKit relies on content-addressable DAGs for dependency resolution, not SQL DBs, queues, or binary trees.
-- Ref: [modules/08-building-images-dockerfile-and-buildkit.md](../modules/08-building-images-dockerfile-and-buildkit.md), https://github.com/moby/buildkit
+- Ref: [modules/08-building-images-dockerfile-and-buildkit.md](../modules/08-building-images-dockerfile-and-buildkit.md#1-dockerfile-instruction-semantics-exec-vs-shell-form), https://github.com/moby/buildkit
 
 </details>
 
@@ -529,7 +529,7 @@ An engineering team notices that adding a project README file change to their re
 - Why not B: Multi-stage builds isolate build artifacts, but incorrect copy ordering still invalidates stages.
 - Why not C: Environment variables invalidate cache only if their values change.
 - Why not D: Cache mounts preserve package manager caches across builds, they do not cause instruction invalidation.
-- Ref: [modules/08-building-images-dockerfile-and-buildkit.md](../modules/08-building-images-dockerfile-and-buildkit.md), https://docs.docker.com/build/building/best-practices/
+- Ref: [modules/08-building-images-dockerfile-and-buildkit.md](../modules/08-building-images-dockerfile-and-buildkit.md#1-dockerfile-instruction-semantics-exec-vs-shell-form), https://docs.docker.com/build/building/best-practices/
 
 </details>
 
@@ -548,7 +548,7 @@ Which BuildKit Dockerfile extensions enhance security and build performance duri
 **A, B, C, E.** BuildKit supports cache mounts, secret mounts, SSH agent forwarding, and heredocs natively. The `--privileged` flag is a runtime container flag, not a valid Dockerfile mount instruction.
 
 - Why not D: `--privileged` cannot be passed as a Dockerfile instruction flag.
-- Ref: [modules/08-building-images-dockerfile-and-buildkit.md](../modules/08-building-images-dockerfile-and-buildkit.md), https://docs.docker.com/reference/dockerfile/
+- Ref: [modules/08-building-images-dockerfile-and-buildkit.md](../modules/08-building-images-dockerfile-and-buildkit.md#1-dockerfile-instruction-semantics-exec-vs-shell-form), https://docs.docker.com/reference/dockerfile/
 
 </details>
 
@@ -566,11 +566,11 @@ How does setting the `SOURCE_DATE_EPOCH` environment variable during a container
 **B.** `SOURCE_DATE_EPOCH` standardizes file modification timestamps across tar archive creation, preventing non-reproducible binary hashes caused by variable build timestamps (`mtime`).
 
 - Why not A, C, D: It affects file timestamps for reproducible builds, not encryption, execution dates, or atomic clock sync.
-- Ref: [modules/08-building-images-dockerfile-and-buildkit.md](../modules/08-building-images-dockerfile-and-buildkit.md), https://reproducible-builds.org/docs/source-date-epoch/
+- Ref: [modules/08-building-images-dockerfile-and-buildkit.md](../modules/08-building-images-dockerfile-and-buildkit.md#1-dockerfile-instruction-semantics-exec-vs-shell-form), https://reproducible-builds.org/docs/source-date-epoch/
 
 </details>
 
-### Q-CONT-030 · D3 Image Construction, BuildKit & Reproducibility · difficulty 2 · hands-on
+### Q-CONT-030 · D3 Image Construction, BuildKit & Reproducibility · difficulty 2 · scenario
 
 You are building multi-architecture container images (`linux/amd64` and `linux/arm64`) on an Apple Silicon (ARM64) host. When building for `amd64`, the build runs noticeably slower and occasionally encounters emulator faults. What technology is BuildKit utilizing under the hood, and how can performance be optimized?
 
@@ -584,7 +584,7 @@ You are building multi-architecture container images (`linux/amd64` and `linux/a
 **B.** Building cross-architecture images on foreign hosts relies on QEMU user-mode emulation, which incurs performance overhead and emulation edge cases. Performance is optimized by delegating builds to native builder nodes for each architecture or utilizing native cross-compilers.
 
 - Why not A, C, D: QEMU emulation is the standard mechanism for cross-arch emulation in buildx, resolved via native builders.
-- Ref: [modules/08-building-images-dockerfile-and-buildkit.md](../modules/08-building-images-dockerfile-and-buildkit.md), https://docs.docker.com/build/building/multi-platform/
+- Ref: [modules/08-building-images-dockerfile-and-buildkit.md](../modules/08-building-images-dockerfile-and-buildkit.md#1-dockerfile-instruction-semantics-exec-vs-shell-form), https://docs.docker.com/build/building/multi-platform/
 
 </details>
 
@@ -602,7 +602,7 @@ What is the primary advantage of using multi-stage builds in Dockerfiles?
 **B.** Multi-stage builds let developers use heavy toolchain images to compile applications, then copy only the compiled binary into a minimal runtime base image (such as distroless or scratch), eliminating unnecessary build tools and reducing vulnerabilities.
 
 - Why not A, C, D: Multi-stage builds are strictly for separating build steps and minimizing production image size.
-- Ref: [modules/08-building-images-dockerfile-and-buildkit.md](../modules/08-building-images-dockerfile-and-buildkit.md), https://docs.docker.com/build/building/multi-stage/
+- Ref: [modules/08-building-images-dockerfile-and-buildkit.md](../modules/08-building-images-dockerfile-and-buildkit.md#1-dockerfile-instruction-semantics-exec-vs-shell-form), https://docs.docker.com/build/building/multi-stage/
 
 </details>
 
@@ -622,7 +622,7 @@ An engineer writes a Dockerfile instruction as `ENTRYPOINT npm start`. When the 
 - Why not B: Background execution adds job control complexity, not signal correctness.
 - Why not C: User selection does not fix shell wrapper signal interception.
 - Why not D: Cgroups control resources, not Dockerfile instruction parsing syntax.
-- Ref: [modules/08-building-images-dockerfile-and-buildkit.md](../modules/08-building-images-dockerfile-and-buildkit.md), https://docs.docker.com/reference/dockerfile/#entrypoint
+- Ref: [modules/08-building-images-dockerfile-and-buildkit.md](../modules/08-building-images-dockerfile-and-buildkit.md#1-dockerfile-instruction-semantics-exec-vs-shell-form), https://docs.docker.com/reference/dockerfile/#entrypoint
 
 </details>
 
@@ -642,7 +642,7 @@ What kernel networking abstraction connects a container's network namespace to a
 - Why not A: iptables/nftables handle packet filtering and NAT, not physical/virtual wire connection.
 - Why not C: Loopback interfaces handle local intra-namespace communication.
 - Why not D: BGP operates at inter-domain routing layers.
-- Ref: [modules/09-container-networking.md](../modules/09-container-networking.md), https://man7.org/linux/man-pages/man4/veth.4.html
+- Ref: [modules/09-container-networking.md](../modules/09-container-networking.md#1-the-linux-network-namespace-netns), https://man7.org/linux/man-pages/man4/veth.4.html
 
 </details>
 
@@ -661,7 +661,7 @@ A security engineer discovers that a container port published with `docker run -
 
 - Why not B: Host network mode binds directly to host interfaces, but the port-publishing behavior occurs via Docker's netfilter integration for bridged networks.
 - Why not C, D: OCI distribution and overlayfs have no role in host packet filtering.
-- Ref: [modules/09-container-networking.md](../modules/09-container-networking.md), https://docs.docker.com/network/packet-filtering-firewalls/
+- Ref: [modules/09-container-networking.md](../modules/09-container-networking.md#1-the-linux-network-namespace-netns), https://docs.docker.com/network/packet-filtering-firewalls/
 
 </details>
 
@@ -681,7 +681,7 @@ Which networking technologies are utilized in modern rootless container environm
 
 - Why not C: Creating host tap devices requires root privileges.
 - Why not D: `macvlan` requires direct physical interface attachment with root privileges.
-- Ref: [modules/09-container-networking.md](../modules/09-container-networking.md), https://github.com/containers/podman/blob/main/docs/tutorials/socket_activation.md
+- Ref: [modules/09-container-networking.md](../modules/09-container-networking.md#1-the-linux-network-namespace-netns), https://github.com/containers/podman/blob/main/docs/tutorials/socket_activation.md
 
 </details>
 
@@ -699,7 +699,7 @@ What is the primary function of Netavark in Podman?
 **B.** Netavark is a rust-based network stack manager used by Podman to configure container network interfaces, bridges, and firewall (nftables) rules, replacing older CNI plugins.
 
 - Why not A, C, D: Netavark is strictly for container networking, not signing, storage, or image builds.
-- Ref: [modules/09-container-networking.md](../modules/09-container-networking.md), https://github.com/containers/netavark
+- Ref: [modules/09-container-networking.md](../modules/09-container-networking.md#1-the-linux-network-namespace-netns), https://github.com/containers/netavark
 
 </details>
 
@@ -719,7 +719,7 @@ Two containers attached to a user-defined bridge network in Docker need to commu
 - Why not A: External public DNS servers do not know internal Docker container names.
 - Why not C: ARP resolves MAC addresses, not container hostname discovery.
 - Why not D: Host `/etc/hosts` is not modified for container-to-container discovery.
-- Ref: [modules/09-container-networking.md](../modules/09-container-networking.md), https://docs.docker.com/engine/network/drivers/bridge/#networking-with-standalone-containers
+- Ref: [modules/09-container-networking.md](../modules/09-container-networking.md#1-the-linux-network-namespace-netns), https://docs.docker.com/engine/network/drivers/bridge/#networking-with-standalone-containers
 
 </details>
 
@@ -739,7 +739,7 @@ What is the fundamental architectural difference between Docker and Podman regar
 - Why not B: Neither requires special kernel modules beyond standard container primitives.
 - Why not C: Both support Linux container execution.
 - Why not D: Podman operates independently of Kubernetes, though it supports generating K8s YAMLs (`podman kube generate`).
-- Ref: [modules/10-docker-vs-podman-buildah-skopeo.md](../modules/10-docker-vs-podman-buildah-skopeo.md), https://podman.io/
+- Ref: [modules/10-docker-vs-podman-buildah-skopeo.md](../modules/10-docker-vs-podman-buildah-skopeo.md#1-architectural-dichotomy-daemonful-vs-daemonless-execution), https://docs.podman.io/en/latest/markdown/podman.1.html
 
 </details>
 
@@ -758,7 +758,7 @@ Which features are unique or prominent in Podman compared to traditional Docker?
 **A, B, C, E.** Podman supports Pods, operates daemonless, integrates with systemd via Quadlet, and is designed rootless-first. Podman does not use Docker Swarm.
 
 - Why not D: Podman does not use Docker Swarm; it supports K8s-compatible manifests.
-- Ref: [modules/10-docker-vs-podman-buildah-skopeo.md](../modules/10-docker-vs-podman-buildah-skopeo.md), https://podman.io/
+- Ref: [modules/10-docker-vs-podman-buildah-skopeo.md](../modules/10-docker-vs-podman-buildah-skopeo.md#1-architectural-dichotomy-daemonful-vs-daemonless-execution), https://podman.io/docs
 
 </details>
 
@@ -776,7 +776,7 @@ An administrator wants to manage a Podman container as a native systemd service 
 **B.** Quadlet is Podman's systemd integration feature that reads declarative `.container` (and `.pod`, `.volume`) configuration files and automatically generates and manages native systemd service units at boot.
 
 - Why not A, C, D: Docker Swarm, Helm, and BuildKit do not generate native systemd units for Podman.
-- Ref: [modules/10-docker-vs-podman-buildah-skopeo.md](../modules/10-docker-vs-podman-buildah-skopeo.md), https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html
+- Ref: [modules/10-docker-vs-podman-buildah-skopeo.md](../modules/10-docker-vs-podman-buildah-skopeo.md#1-architectural-dichotomy-daemonful-vs-daemonless-execution), https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html
 
 </details>
 
@@ -795,7 +795,7 @@ In Docker Compose v5, how do you ensure that a dependent database container is f
 
 - Why not A: Restart policies govern crash recovery, not startup sequencing.
 - Why not C, D: Resource weights and network modes do not sequence application startup health.
-- Ref: [modules/11-compose-in-depth.md](../modules/11-compose-in-depth.md), https://docs.docker.com/compose/compose-file/compose-file-v3/#depends_on
+- Ref: [modules/11-compose-in-depth.md](../modules/11-compose-in-depth.md#1-evolution-and-the-modern-compose-specification), https://docs.docker.com/compose/compose-file/compose-file-v3/#depends_on
 
 </details>
 
@@ -813,7 +813,7 @@ An engineer deploys multiple distinct multi-container applications on the same s
 **A.** Compose prefixes container names with the project name (e.g., `myproject_web_1`), allowing multiple distinct stacks to run simultaneously without resource name collisions.
 
 - Why not B, C, D: Project namespacing handles container naming isolation automatically.
-- Ref: [modules/11-compose-in-depth.md](../modules/11-compose-in-depth.md), https://docs.docker.com/compose/
+- Ref: [modules/11-compose-in-depth.md](../modules/11-compose-in-depth.md#1-evolution-and-the-modern-compose-specification), https://docs.docker.com/compose/
 
 </details>
 
@@ -832,7 +832,7 @@ Which mechanisms are supported in Compose specification files for assembling and
 **A, B, C, E.** Compose supports file inclusion (`include`), environment variable interpolation, deployment profiles, and override merging. It does not perform kernel compilation.
 
 - Why not D: Kernel compilation is handled by host operating system tooling, not Compose YAML files.
-- Ref: [modules/11-compose-in-depth.md](../modules/11-compose-in-depth.md), https://compose-spec.io/
+- Ref: [modules/11-compose-in-depth.md](../modules/11-compose-in-depth.md#1-evolution-and-the-modern-compose-specification), https://github.com/compose-spec/compose-spec/blob/main/spec.md
 
 </details>
 
@@ -850,7 +850,7 @@ What security benefit does dropping all Linux capabilities (`--cap-drop=ALL`) an
 **B.** Dropping all capabilities and adding back only necessary ones restricts container privileges, preventing attackers who gain root inside the container from performing privileged kernel operations.
 
 - Why not A, C, D: Capabilities govern kernel privilege checks, not stdout logging, storage drivers, or TLS certificates.
-- Ref: [modules/12-security-and-supply-chain.md](../modules/12-security-and-supply-chain.md), https://man7.org/linux/man-pages/man7/capabilities.7.html
+- Ref: [modules/12-security-and-supply-chain.md](../modules/12-security-and-supply-chain.md#1-threat-modeling-the-container-host-boundary), https://man7.org/linux/man-pages/man7/capabilities.7.html
 
 </details>
 
@@ -870,7 +870,7 @@ A security scanner reports that a container application running as non-root user
 - Why not A: Cgroups manage resource usage (CPU/memory), not syscall restrictions.
 - Why not C: OverlayFS manages filesystem layers.
 - Why not D: User namespaces isolate UIDs, not individual system calls.
-- Ref: [modules/12-security-and-supply-chain.md](../modules/12-security-and-supply-chain.md), https://man7.org/linux/man-pages/man2/seccomp.2.html
+- Ref: [modules/12-security-and-supply-chain.md](../modules/12-security-and-supply-chain.md#1-threat-modeling-the-container-host-boundary), https://man7.org/linux/man-pages/man2/seccomp.2.html
 
 </details>
 
@@ -889,7 +889,7 @@ Which tools are standard for container supply-chain security, vulnerability scan
 **A, B, C, E.** Trivy scans vulnerabilities, Syft generates SBOMs, Cosign signs OCI images, and Grype analyzes SBOMs against CVE databases. GCC is a C compiler.
 
 - Why not D: GCC is a general compiler toolchain, not a container security supply-chain tool.
-- Ref: [modules/12-security-and-supply-chain.md](../modules/12-security-and-supply-chain.md), https://github.com/aquasecurity/trivy
+- Ref: [modules/12-security-and-supply-chain.md](../modules/12-security-and-supply-chain.md#1-threat-modeling-the-container-host-boundary), https://github.com/aquasecurity/trivy
 
 </details>
 
@@ -907,11 +907,11 @@ What is a Software Bill of Materials (SBOM)?
 **B.** An SBOM provides a comprehensive, structured inventory of all open-source and proprietary software components and dependencies bundled inside a container image or application.
 
 - Why not A, C, D: SBOMs inventory software components, not billing, kernel modules, or packet captures.
-- Ref: [modules/12-security-and-supply-chain.md](../modules/12-security-and-supply-chain.md), https://www.cisa.gov/sbom
+- Ref: [modules/12-security-and-supply-chain.md](../modules/12-security-and-supply-chain.md#1-threat-modeling-the-container-host-boundary), https://www.cisa.gov/sbom
 
 </details>
 
-### Q-CONT-048 · D6 Hardening, Capabilities & Supply-Chain Security · difficulty 2 · hands-on
+### Q-CONT-048 · D6 Hardening, Capabilities & Supply-Chain Security · difficulty 2 · scenario
 
 You are tasked with verifying that a container image pulled from a public registry has not been tampered with and was signed by your organization's CI pipeline using Cosign. Which command should you execute?
 
@@ -927,7 +927,7 @@ You are tasked with verifying that a container image pulled from a public regist
 - Why not A: Inspecting repo digests shows content hashes, not cryptographic signatures.
 - Why not C: Trivy scans vulnerabilities, it does not verify Cosign signatures.
 - Why not D: Skopeo inspects image metadata, not cryptographic signatures.
-- Ref: [modules/12-security-and-supply-chain.md](../modules/12-security-and-supply-chain.md), https://github.com/sigstore/cosign
+- Ref: [modules/12-security-and-supply-chain.md](../modules/12-security-and-supply-chain.md#1-threat-modeling-the-container-host-boundary), https://github.com/sigstore/cosign
 
 </details>
 
@@ -946,7 +946,7 @@ A container process running inside a PID namespace attempts to inspect all proce
 
 - Why not A: While `/proc` is typically mounted inside the container via mount namespaces, the underlying invisibility is enforced by PID namespace isolation.
 - Why not C, D: Cgroups manage resources and seccomp filters syscalls; process visibility is strictly PID namespaces.
-- Ref: [modules/02-linux-namespaces.md](../modules/02-linux-namespaces.md), https://man7.org/linux/man-pages/man7/pid_namespaces.7.html
+- Ref: [modules/02-linux-namespaces.md](../modules/02-linux-namespaces.md#1-formal-foundations-the-eight-linux-namespaces), https://man7.org/linux/man-pages/man7/pid_namespaces.7.html
 
 </details>
 
@@ -964,7 +964,7 @@ What is the purpose of the `unshare` command-line utility?
 **B.** `unshare` runs a program with specified namespaces detached (unshared) from the parent process context, allowing rapid creation of isolated test environments.
 
 - Why not A, C, D: `unshare` is a kernel namespace utility, not an image builder or registry tool.
-- Ref: [modules/02-linux-namespaces.md](../modules/02-linux-namespaces.md), https://man7.org/linux/man-pages/man1/unshare.1.html
+- Ref: [modules/02-linux-namespaces.md](../modules/02-linux-namespaces.md#1-formal-foundations-the-eight-linux-namespaces), https://man7.org/linux/man-pages/man1/unshare.1.html
 
 </details>
 
@@ -982,7 +982,7 @@ An engineer notices that container startup times degrade significantly when cont
 **B.** Writing to any file in a lower layer triggers an immediate copy-up of the entire file to the upper layer. For large files (like databases), this causes severe latency and storage overhead. They should be stored in volumes or bind mounts instead.
 
 - Why not A, C, D: The bottleneck is the OverlayFS copy-up mechanism on large files, solved via volumes.
-- Ref: [modules/04-filesystems-and-storage.md](../modules/04-filesystems-and-storage.md), https://docs.kernel.org/filesystems/overlayfs.html
+- Ref: [modules/04-filesystems-and-storage.md](../modules/04-filesystems-and-storage.md#1-formal-foundations-the-linux-overlayfs-architecture), https://docs.kernel.org/filesystems/overlayfs.html
 
 </details>
 
@@ -1000,7 +1000,7 @@ What is the primary role of the `.dockerignore` file during a container image bu
 **A.** `.dockerignore` prevents unnecessary or sensitive files from entering the build context sent to BuildKit, reducing context size, protecting secrets, and avoiding cache invalidations.
 
 - Why not B, C, D: `.dockerignore` filters build context files, not runtime variables, runtime specs, or security scanner exceptions.
-- Ref: [modules/08-building-images-dockerfile-and-buildkit.md](../modules/08-building-images-dockerfile-and-buildkit.md), https://docs.docker.com/reference/dockerfile/#dockerignore-file
+- Ref: [modules/08-building-images-dockerfile-and-buildkit.md](../modules/08-building-images-dockerfile-and-buildkit.md#1-dockerfile-instruction-semantics-exec-vs-shell-form), https://docs.docker.com/reference/dockerfile/#dockerignore-file
 
 </details>
 
@@ -1018,11 +1018,11 @@ A containerized application attempts to resolve an external domain name (`api.ex
 **A.** `127.0.0.11` is Docker's embedded DNS server address. The container's resolver sends DNS queries there, and the daemon resolves them either via internal service discovery or by forwarding to upstream host resolvers.
 
 - Why not B, C, D: It is Docker's embedded DNS forwarder, not a BIND server, invalid IP, or registry API.
-- Ref: [modules/09-container-networking.md](../modules/09-container-networking.md), https://docs.docker.com/engine/network/
+- Ref: [modules/09-container-networking.md](../modules/09-container-networking.md#1-the-linux-network-namespace-netns), https://docs.docker.com/engine/network/
 
 </details>
 
-### Q-CONT-054 · D5 Daemon vs Daemonless Engines & Compose v5 · difficulty 2 · hands-on
+### Q-CONT-054 · D5 Daemon vs Daemonless Engines & Compose v5 · difficulty 2 · scenario
 
 You are running Podman in rootless mode and need to inspect the logs of a container managed by a systemd Quadlet service. Which command should you execute?
 
@@ -1038,7 +1038,7 @@ You are running Podman in rootless mode and need to inspect the logs of a contai
 - Why not A: Docker commands interact with Docker daemon containers, not Podman Quadlet services.
 - Why not C: `podman system service` exposes an API socket, it does not view logs.
 - Why not D: Buildah inspects images, not running service logs.
-- Ref: [modules/10-docker-vs-podman-buildah-skopeo.md](../modules/10-docker-vs-podman-buildah-skopeo.md), https://docs.podman.io/
+- Ref: [modules/10-docker-vs-podman-buildah-skopeo.md](../modules/10-docker-vs-podman-buildah-skopeo.md#1-architectural-dichotomy-daemonful-vs-daemonless-execution), https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html
 
 </details>
 
@@ -1056,11 +1056,11 @@ A container running in production is compromised, and the attacker attempts to l
 **B.** The default Seccomp profile used by modern container engines explicitly blocks dangerous system calls such as `init_module`, `sys_mknod`, and `swapon`, preventing kernel-level attacks.
 
 - Why not A, C, D: Cgroups manage resources, OverlayFS manages filesystems, and nftables manages networking; Seccomp restricts system calls.
-- Ref: [modules/12-security-and-supply-chain.md](../modules/12-security-and-supply-chain.md), https://docs.docker.com/engine/security/seccomp/
+- Ref: [modules/12-security-and-supply-chain.md](../modules/12-security-and-supply-chain.md#1-threat-modeling-the-container-host-boundary), https://docs.docker.com/engine/security/seccomp/
 
 </details>
 
-### Q-CONT-056 · D1 Linux Kernel Primitives · difficulty 3 · hands-on
+### Q-CONT-056 · D1 Linux Kernel Primitives · difficulty 3 · scenario
 
 Write the conceptual steps required to inspect a running container's process tree and network interfaces from the host administrative shell using its container PID.
 
@@ -1074,7 +1074,7 @@ Write the conceptual steps required to inspect a running container's process tre
 **B.** `nsenter` allows an administrator to enter the namespaces of a specific target PID on the host, granting direct inspection of the container's isolated network and process tree.
 
 - Why not A, C, D: `nsenter` is the precise kernel namespace entry tool for debugging containers from the host.
-- Ref: [modules/02-linux-namespaces.md](../modules/02-linux-namespaces.md), https://man7.org/linux/man-pages/man1/nsenter.1.html
+- Ref: [modules/02-linux-namespaces.md](../modules/02-linux-namespaces.md#1-formal-foundations-the-eight-linux-namespaces), https://man7.org/linux/man-pages/man1/nsenter.1.html
 
 </details>
 
@@ -1092,7 +1092,7 @@ What is the purpose of volume mounts (`-v` or `--mount`) in container execution 
 **A.** Volumes mount host storage or managed volumes directly into the container filesystem, bypassing OverlayFS copy-up overhead and ensuring data persists even if the container is destroyed.
 
 - Why not B, C, D: Volumes are for persistent data storage, not signatures, namespaces, or image builds.
-- Ref: [modules/04-filesystems-and-storage.md](../modules/04-filesystems-and-storage.md), https://docs.docker.com/engine/storage/volumes/
+- Ref: [modules/04-filesystems-and-storage.md](../modules/04-filesystems-and-storage.md#1-formal-foundations-the-linux-overlayfs-architecture), https://docs.docker.com/engine/storage/volumes/
 
 </details>
 
@@ -1110,7 +1110,7 @@ An engineer observes that pulling a container image from an OCI registry is slow
 **A.** Zstandard (`zstd`) compression provides faster decompression speeds, and chunked blob transfers allow parallel downloading of image layers.
 
 - Why not B, C, D: Hashing ensures integrity, form affects signals, and cgroups manage CPU; transfer speed is optimized via compression and chunked transport.
-- Ref: [modules/05-oci-image-spec.md](../modules/05-oci-image-spec.md), https://github.com/opencontainers/image-spec
+- Ref: [modules/05-oci-image-spec.md](../modules/05-oci-image-spec.md#1-formal-foundations-content-addressable-image-storage), https://github.com/opencontainers/image-spec
 
 </details>
 
@@ -1128,7 +1128,7 @@ What is the function of the bridge network driver in container engines?
 **B.** A software bridge acts like a virtual network switch on the host, bridging container `veth` pairs together and utilizing NAT to allow communication with external networks.
 
 - Why not A, C, D: Bridges operate as virtual layer-2 switches with NAT, not BGP routers, IPsec encryptors, or persistent MAC allocators.
-- Ref: [modules/09-container-networking.md](../modules/09-container-networking.md), https://docs.docker.com/network/bridge/
+- Ref: [modules/09-container-networking.md](../modules/09-container-networking.md#1-the-linux-network-namespace-netns), https://docs.docker.com/network/bridge/
 
 </details>
 
@@ -1146,11 +1146,11 @@ A platform engineer needs to run container workloads on a multi-tenant Linux clu
 **B.** Podman is daemonless and designed rootless-first, allowing unprivileged users to run containers securely using user namespaces without requiring a root daemon.
 
 - Why not A, C, D: Docker daemon and Kubelet require root privileges; Podman rootless is designed specifically for unprivileged execution.
-- Ref: [modules/10-docker-vs-podman-buildah-skopeo.md](../modules/10-docker-vs-podman-buildah-skopeo.md), https://podman.io/
+- Ref: [modules/10-docker-vs-podman-buildah-skopeo.md](../modules/10-docker-vs-podman-buildah-skopeo.md#1-architectural-dichotomy-daemonful-vs-daemonless-execution), https://docs.podman.io/en/latest/markdown/podman-run.1.html
 
 </details>
 
-### Q-CONT-061 · D6 Hardening, Capabilities & Supply-Chain Security · difficulty 2 · hands-on
+### Q-CONT-061 · D6 Hardening, Capabilities & Supply-Chain Security · difficulty 2 · scenario
 
 You need to ensure that a container's root filesystem cannot be modified by any process running inside the container, even if running with elevated privileges. Which flag should you pass to the container runtime?
 
@@ -1164,7 +1164,7 @@ You need to ensure that a container's root filesystem cannot be modified by any 
 **A.** The `--read-only` flag mounts the container's root filesystem as read-only, forcing applications to use explicit tmpfs mounts or volumes for any ephemeral write operations.
 
 - Why not B, C, D: Privileged mode and adding all capabilities weaken security; host networking affects network namespaces, not rootfs write permissions.
-- Ref: [modules/12-security-and-supply-chain.md](../modules/12-security-and-supply-chain.md), https://docs.docker.com/engine/security/
+- Ref: [modules/12-security-and-supply-chain.md](../modules/12-security-and-supply-chain.md#1-threat-modeling-the-container-host-boundary), https://docs.docker.com/engine/security/
 
 </details>
 
@@ -1184,7 +1184,7 @@ What is the primary function of the `uts` namespace in Linux?
 - Why not A: PID namespace isolates process trees.
 - Why not C: Network namespace isolates network interfaces.
 - Why not D: Mount namespace isolates mount points.
-- Ref: [modules/02-linux-namespaces.md](../modules/02-linux-namespaces.md), https://man7.org/linux/man-pages/man7/namespaces.7.html
+- Ref: [modules/02-linux-namespaces.md](../modules/02-linux-namespaces.md#1-formal-foundations-the-eight-linux-namespaces), https://man7.org/linux/man-pages/man7/namespaces.7.html
 
 </details>
 
@@ -1202,7 +1202,7 @@ An engineer inspects an OCI image manifest and finds a reference to a signature 
 **B.** The OCI v1.1 Referrers API allows detached artifacts such as Cosign digital signatures, SLSA provenance attestations, and SBOMs to reference a parent image manifest directly by digest.
 
 - Why not A, C, D: Referrers link security artifacts (signatures, SBOMs, attestations), not crash dumps, DB logs, or packet captures.
-- Ref: [modules/07-oci-distribution-and-registries.md](../modules/07-oci-distribution-and-registries.md), https://github.com/opencontainers/distribution-spec
+- Ref: [modules/07-oci-distribution-and-registries.md](../modules/07-oci-distribution-and-registries.md#1-formal-distribution-architecture-and-api-endpoints), https://github.com/opencontainers/distribution-spec
 
 </details>
 
@@ -1220,7 +1220,7 @@ What is the purpose of the `HEALTHCHECK` instruction in a Dockerfile?
 **B.** The `HEALTHCHECK` instruction instructs the container engine to run a periodic probe command inside the container to report its health status to orchestrators and dependency graphs.
 
 - Why not A, C, D: Healthchecks monitor application liveness, not cgroups, signatures, or multi-arch manifests.
-- Ref: [modules/08-building-images-dockerfile-and-buildkit.md](../modules/08-building-images-dockerfile-and-buildkit.md), https://docs.docker.com/reference/dockerfile/#healthcheck
+- Ref: [modules/08-building-images-dockerfile-and-buildkit.md](../modules/08-building-images-dockerfile-and-buildkit.md#1-dockerfile-instruction-semantics-exec-vs-shell-form), https://docs.docker.com/reference/dockerfile/#healthcheck
 
 </details>
 
@@ -1238,7 +1238,7 @@ A containerized microservice running in production is discovered to have an expo
 **B.** Mounting `/var/run/docker.sock` gives container processes full root control over the host Docker daemon, and `--privileged` disables all kernel isolation barriers, leading to immediate host compromise.
 
 - Why not A, C, D: Read-only rootfs, dropping capabilities, and rootless user namespaces are hardening best practices, whereas privileged mode and socket mounts are extreme security risks.
-- Ref: [modules/12-security-and-supply-chain.md](../modules/12-security-and-supply-chain.md), https://docs.docker.com/engine/security/security/
+- Ref: [modules/12-security-and-supply-chain.md](../modules/12-security-and-supply-chain.md#1-threat-modeling-the-container-host-boundary), https://docs.docker.com/engine/security/security/
 
 </details>
 
@@ -1256,9 +1256,84 @@ A containerized microservice running in production is discovered to have an expo
   - D4 Container Networking & DNS: 7 questions (Q33–Q37, Q53, Q59)
   - D5 Daemon vs Daemonless Engines: 8 questions (Q38–Q43, Q54, Q60)
   - D6 Container Hardening & Supply Chain: 8 questions (Q44–Q48, Q55, Q61, Q65)
+- **Questions:** Q-CONT-001–Q-CONT-065 (all 65 bank questions).
 
 ### Scoring Key
 
 - **59–65 correct:** Expert Container Architect / CKS / CKAD Specialist
 - **46–58 correct:** Passing (Production Ready)
 - **< 46 correct:** Review modules 01 through 12 and re-take the mock exam.
+
+---
+
+## Complete Scoring Key (Q-CONT-001 to Q-CONT-065)
+
+This key covers every question in the bank, independent of the timed mock exam subset above.
+
+| Question ID | Domain | Type | Difficulty | Correct Answer | Target Module |
+| :-- | :-- | :-- | :-- | :-- | :-- |
+| Q-CONT-001 | D1 Linux Kernel Primitives | single | 1 | B | [Module 02](../modules/02-linux-namespaces.md) |
+| Q-CONT-002 | D1 Linux Kernel Primitives | scenario | 2 | B | [Module 02](../modules/02-linux-namespaces.md) |
+| Q-CONT-003 | D1 Linux Kernel Primitives | multi | 3 | A, B, D, E | [Module 02](../modules/02-linux-namespaces.md) |
+| Q-CONT-004 | D1 Linux Kernel Primitives | single | 2 | B | [Module 03](../modules/03-cgroups-v2.md) |
+| Q-CONT-005 | D1 Linux Kernel Primitives | scenario | 2 | A | [Module 03](../modules/03-cgroups-v2.md) |
+| Q-CONT-006 | D1 Linux Kernel Primitives | single | 1 | B | [Module 03](../modules/03-cgroups-v2.md) |
+| Q-CONT-007 | D1 Linux Kernel Primitives | scenario | 2 | B | [Module 02](../modules/02-linux-namespaces.md) |
+| Q-CONT-008 | D1 Linux Kernel Primitives | single | 1 | A | [Module 02](../modules/02-linux-namespaces.md) |
+| Q-CONT-009 | D1 Linux Kernel Primitives | ordering | 3 | A | [Module 02](../modules/02-linux-namespaces.md) |
+| Q-CONT-010 | D1 Linux Kernel Primitives | single | 2 | B | [Module 02](../modules/02-linux-namespaces.md) |
+| Q-CONT-011 | D1 Linux Kernel Primitives | multi | 2 | A, B, C, D | [Module 03](../modules/03-cgroups-v2.md) |
+| Q-CONT-012 | D1 Linux Kernel Primitives | single | 1 | B | [Module 03](../modules/03-cgroups-v2.md) |
+| Q-CONT-013 | D1 Linux Kernel Primitives | scenario | 2 | A | [Module 03](../modules/03-cgroups-v2.md) |
+| Q-CONT-014 | D2 Storage, OverlayFS & OCI Specifications | single | 1 | B | [Module 04](../modules/04-filesystems-and-storage.md) |
+| Q-CONT-015 | D2 Storage, OverlayFS & OCI Specifications | scenario | 2 | A | [Module 04](../modules/04-filesystems-and-storage.md) |
+| Q-CONT-016 | D2 Storage, OverlayFS & OCI Specifications | multi | 2 | A, B, D | [Module 05](../modules/05-oci-image-spec.md) |
+| Q-CONT-017 | D2 Storage, OverlayFS & OCI Specifications | single | 1 | B | [Module 05](../modules/05-oci-image-spec.md) |
+| Q-CONT-018 | D2 Storage, OverlayFS & OCI Specifications | single | 2 | B | [Module 06](../modules/06-oci-runtime-spec-and-runtimes.md) |
+| Q-CONT-019 | D2 Storage, OverlayFS & OCI Specifications | scenario | 2 | B | [Module 06](../modules/06-oci-runtime-spec-and-runtimes.md) |
+| Q-CONT-020 | D2 Storage, OverlayFS & OCI Specifications | single | 1 | C | [Module 07](../modules/07-oci-distribution-and-registries.md) |
+| Q-CONT-021 | D2 Storage, OverlayFS & OCI Specifications | scenario | 2 | B | [Module 07](../modules/07-oci-distribution-and-registries.md) |
+| Q-CONT-022 | D2 Storage, OverlayFS & OCI Specifications | multi | 3 | A, C, D | [Module 07](../modules/07-oci-distribution-and-registries.md) |
+| Q-CONT-023 | D2 Storage, OverlayFS & OCI Specifications | scenario | 2 | B | [Module 05](../modules/05-oci-image-spec.md) |
+| Q-CONT-024 | D2 Storage, OverlayFS & OCI Specifications | single | 1 | B | [Module 04](../modules/04-filesystems-and-storage.md) |
+| Q-CONT-025 | D2 Storage, OverlayFS & OCI Specifications | single | 2 | B | [Module 05](../modules/05-oci-image-spec.md) |
+| Q-CONT-026 | D3 Image Construction, BuildKit & Reproducibility | single | 1 | A | [Module 08](../modules/08-building-images-dockerfile-and-buildkit.md) |
+| Q-CONT-027 | D3 Image Construction, BuildKit & Reproducibility | scenario | 2 | A | [Module 08](../modules/08-building-images-dockerfile-and-buildkit.md) |
+| Q-CONT-028 | D3 Image Construction, BuildKit & Reproducibility | multi | 3 | A, B, C, E | [Module 08](../modules/08-building-images-dockerfile-and-buildkit.md) |
+| Q-CONT-029 | D3 Image Construction, BuildKit & Reproducibility | single | 2 | B | [Module 08](../modules/08-building-images-dockerfile-and-buildkit.md) |
+| Q-CONT-030 | D3 Image Construction, BuildKit & Reproducibility | scenario | 2 | B | [Module 08](../modules/08-building-images-dockerfile-and-buildkit.md) |
+| Q-CONT-031 | D3 Image Construction, BuildKit & Reproducibility | single | 1 | B | [Module 08](../modules/08-building-images-dockerfile-and-buildkit.md) |
+| Q-CONT-032 | D3 Image Construction, BuildKit & Reproducibility | scenario | 2 | A | [Module 08](../modules/08-building-images-dockerfile-and-buildkit.md) |
+| Q-CONT-033 | D4 Container Networking, DNS & Rootless Pasta | single | 1 | B | [Module 09](../modules/09-container-networking.md) |
+| Q-CONT-034 | D4 Container Networking, DNS & Rootless Pasta | scenario | 2 | A | [Module 09](../modules/09-container-networking.md) |
+| Q-CONT-035 | D4 Container Networking, DNS & Rootless Pasta | multi | 2 | A, B, E | [Module 09](../modules/09-container-networking.md) |
+| Q-CONT-036 | D4 Container Networking, DNS & Rootless Pasta | single | 1 | B | [Module 09](../modules/09-container-networking.md) |
+| Q-CONT-037 | D4 Container Networking, DNS & Rootless Pasta | scenario | 2 | B | [Module 09](../modules/09-container-networking.md) |
+| Q-CONT-038 | D5 Daemon vs Daemonless Engines & Compose v5 | single | 1 | A | [Module 10](../modules/10-docker-vs-podman-buildah-skopeo.md) |
+| Q-CONT-039 | D5 Daemon vs Daemonless Engines & Compose v5 | multi | 2 | A, B, C, E | [Module 10](../modules/10-docker-vs-podman-buildah-skopeo.md) |
+| Q-CONT-040 | D5 Daemon vs Daemonless Engines & Compose v5 | scenario | 2 | B | [Module 10](../modules/10-docker-vs-podman-buildah-skopeo.md) |
+| Q-CONT-041 | D5 Daemon vs Daemonless Engines & Compose v5 | single | 1 | B | [Module 11](../modules/11-compose-in-depth.md) |
+| Q-CONT-042 | D5 Daemon vs Daemonless Engines & Compose v5 | scenario | 2 | A | [Module 11](../modules/11-compose-in-depth.md) |
+| Q-CONT-043 | D5 Daemon vs Daemonless Engines & Compose v5 | multi | 2 | A, B, C, E | [Module 11](../modules/11-compose-in-depth.md) |
+| Q-CONT-044 | D6 Hardening, Capabilities & Supply-Chain Security | single | 1 | B | [Module 12](../modules/12-security-and-supply-chain.md) |
+| Q-CONT-045 | D6 Hardening, Capabilities & Supply-Chain Security | scenario | 2 | B | [Module 12](../modules/12-security-and-supply-chain.md) |
+| Q-CONT-046 | D6 Hardening, Capabilities & Supply-Chain Security | multi | 2 | A, B, C, E | [Module 12](../modules/12-security-and-supply-chain.md) |
+| Q-CONT-047 | D6 Hardening, Capabilities & Supply-Chain Security | single | 1 | B | [Module 12](../modules/12-security-and-supply-chain.md) |
+| Q-CONT-048 | D6 Hardening, Capabilities & Supply-Chain Security | scenario | 2 | B | [Module 12](../modules/12-security-and-supply-chain.md) |
+| Q-CONT-049 | D1 Linux Kernel Primitives | scenario | 2 | B | [Module 02](../modules/02-linux-namespaces.md) |
+| Q-CONT-050 | D1 Linux Kernel Primitives | single | 1 | B | [Module 02](../modules/02-linux-namespaces.md) |
+| Q-CONT-051 | D2 Storage, OverlayFS & OCI Specifications | scenario | 2 | B | [Module 04](../modules/04-filesystems-and-storage.md) |
+| Q-CONT-052 | D3 Image Construction, BuildKit & Reproducibility | single | 2 | A | [Module 08](../modules/08-building-images-dockerfile-and-buildkit.md) |
+| Q-CONT-053 | D4 Container Networking, DNS & Rootless Pasta | scenario | 2 | A | [Module 09](../modules/09-container-networking.md) |
+| Q-CONT-054 | D5 Daemon vs Daemonless Engines & Compose v5 | scenario | 2 | B | [Module 10](../modules/10-docker-vs-podman-buildah-skopeo.md) |
+| Q-CONT-055 | D6 Hardening, Capabilities & Supply-Chain Security | scenario | 2 | B | [Module 12](../modules/12-security-and-supply-chain.md) |
+| Q-CONT-056 | D1 Linux Kernel Primitives | scenario | 3 | B | [Module 02](../modules/02-linux-namespaces.md) |
+| Q-CONT-057 | D2 Storage, OverlayFS & OCI Specifications | single | 2 | A | [Module 04](../modules/04-filesystems-and-storage.md) |
+| Q-CONT-058 | D3 Image Construction, BuildKit & Reproducibility | scenario | 2 | A | [Module 05](../modules/05-oci-image-spec.md) |
+| Q-CONT-059 | D4 Container Networking, DNS & Rootless Pasta | single | 2 | B | [Module 09](../modules/09-container-networking.md) |
+| Q-CONT-060 | D5 Daemon vs Daemonless Engines & Compose v5 | scenario | 2 | B | [Module 10](../modules/10-docker-vs-podman-buildah-skopeo.md) |
+| Q-CONT-061 | D6 Hardening, Capabilities & Supply-Chain Security | scenario | 2 | A | [Module 12](../modules/12-security-and-supply-chain.md) |
+| Q-CONT-062 | D1 Linux Kernel Primitives | single | 1 | B | [Module 02](../modules/02-linux-namespaces.md) |
+| Q-CONT-063 | D2 Storage, OverlayFS & OCI Specifications | scenario | 2 | B | [Module 07](../modules/07-oci-distribution-and-registries.md) |
+| Q-CONT-064 | D3 Image Construction, BuildKit & Reproducibility | single | 2 | B | [Module 08](../modules/08-building-images-dockerfile-and-buildkit.md) |
+| Q-CONT-065 | D6 Hardening, Capabilities & Supply-Chain Security | scenario | 2 | B | [Module 12](../modules/12-security-and-supply-chain.md) |

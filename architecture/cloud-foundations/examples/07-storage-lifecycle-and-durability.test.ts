@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { StorageEconomics, type StorageTierSpec } from './lib/cloud-models.ts';
+import { isProtectedAgainstAccidentalOrMaliciousDelete } from './lib/07-storage-lifecycle.ts';
 
 describe('Module 07: Storage Classes & Durability Economics', () => {
   const glacierInstantRetrieval: StorageTierSpec = {
@@ -26,16 +27,6 @@ describe('Module 07: Storage Classes & Durability Economics', () => {
     // 99.999999999% durability means annual probability of losing an object is 10^-11.
     // However, without Object Lock (WORM) and versioning, an authorized or compromised API call
     // issuing s3:DeleteObject permanently destroys data despite 11 9s durability.
-    interface BucketConfig {
-      versioningEnabled: boolean;
-      objectLockEnabled: boolean;
-      replicationEnabled: boolean;
-    }
-
-    function isProtectedAgainstAccidentalOrMaliciousDelete(b: BucketConfig): boolean {
-      return b.versioningEnabled && b.objectLockEnabled;
-    }
-
     assert.strictEqual(
       isProtectedAgainstAccidentalOrMaliciousDelete({
         versioningEnabled: true,

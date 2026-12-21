@@ -2,7 +2,8 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { open, scalar, errorCode, BUNDLED } from './helpers.ts';
+import { open, scalar, errorCode, BUNDLED } from './lib/helpers.ts';
+import { evalRecursiveCte, type CteRow } from './lib/03-recursive-cte.ts';
 
 const rows = (db: ReturnType<typeof open>, sql: string, ...p: unknown[]) =>
   db
@@ -465,4 +466,15 @@ describe('strings, Unicode and aggregates (§ 8.6 and § 8.7)', () => {
     );
     assert.equal(scalar(db, 'SELECT sqrt(16)'), 4);
   });
+});
+
+test('recursive CTE fixpoint: UNION terminates cycles while UNION ALL needs a bound', () => {
+  const nextCycle = (x: string | number): CteRow[] => [(Number(x) % 3) + 1];
+  assert.deepEqual(evalRecursiveCte([1], nextCycle, false), [1, 2, 3]);
+  assert.deepEqual(evalRecursiveCte([1], nextCycle, true, 7), [1, 2, 3, 1, 2, 3, 1]);
+  const children: Record<number, number[]> = { 1: [2, 3], 2: [4], 3: [], 4: [] };
+  assert.deepEqual(
+    evalRecursiveCte([1], (x) => children[Number(x)] ?? [], false),
+    [1, 2, 3, 4],
+  );
 });

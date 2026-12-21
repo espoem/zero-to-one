@@ -35,6 +35,21 @@ Grafana 13 implements fine-grained Role-Based Access Control (RBAC). Permissions
 
 ## 4. CLRS-Style Pseudocode: Dashboard Schema JSON Validation
 
+<!-- algorithm: VALIDATE_DASHBOARD_SCHEMA lib=../examples/ts/lib/observability-model.ts#validateDashboardSchema -->
+
+```text
+VALIDATE_DASHBOARD_SCHEMA(dashboard)
+ 1  // invariant: the function returns true only after object shape, title, and panels checks all pass
+ 2  if dashboard is not a non-null object then return false
+ 3  if dashboard.title is missing or not a non-empty string then return false
+ 4  if dashboard.panels is not an array then return false
+ 5  return true
+```
+
+**Optimizations:** The top-level guard is $O(1)$ and avoids walking panels; a full schema validator instead iterates every panel in $O(p)$ time to check schema version, grid position, and datasource references, trading validation cost for rejecting malformed dashboards before Git Sync.
+
+Canonical runnable implementation: [`examples/ts/lib/observability-model.ts`](../examples/ts/lib/observability-model.ts) (`validateDashboardSchema`). The TypeScript sketch below expands the panel and schema-version checks for exposition.
+
 Below is a deterministic TypeScript implementation validating Grafana 13 dynamic dashboard schema structures prior to Git synchronization.
 
 ```typescript
@@ -124,6 +139,39 @@ export function validateDashboardSchema(dashboard: unknown): {
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: ConfigMap provisioning and Git Sync both write the same dashboard**
+
+- **Naive assumption / failure mode:** A dashboard migrated from ConfigMap provisioning to Git Sync is assumed to be owned by Git as soon as the repository file exists.
+- **Mechanism and observable signal:** The ConfigMap sidecar still discovers the labelled ConfigMap and rewrites the provisioning directory while Git Sync applies the repository copy, so the two writers alternate; the observable signal is a dashboard reverting or flapping after Git pushes and UI edits.
+- **Production practice and trade-off:** Give each dashboard folder exactly one provisioning path, remove the ConfigMap label when moving to Git Sync, and mark the Git-managed path read-only; the trade-off is a migration step that must be tracked per dashboard.
+
+**Case 2: A mislabelled application ConfigMap is consumed as a dashboard**
+
+- **Naive assumption / failure mode:** Any ConfigMap carrying the dashboard discovery label is assumed to contain valid dashboard JSON.
+- **Mechanism and observable signal:** The provisioning loader reads every labelled ConfigMap and parses its data as dashboard JSON, so a non-dashboard ConfigMap with a copied label produces a parse error and can leave the targeted dashboard missing; the observable signal is provisioning error logs naming a file the team never authored as a dashboard.
+- **Production practice and trade-off:** Scope dashboard discovery labels to the observability namespace and validate JSON with a schema check in CI before applying ConfigMaps, trading a small validation step for predictable provisioning.
+
+**Case 3: Folder RBAC hides dashboards but the shared datasource still answers queries**
+
+- **Naive assumption / failure mode:** Restricting a team to View access on one folder is assumed to keep another team's metrics unreadable.
+- **Mechanism and observable signal:** Grafana RBAC governs dashboard and folder objects, while query execution is authorized against the datasource; if teams share a datasource, a user with datasource query permission can query another team's series directly; the observable signal is successful datasource query responses for metrics absent from the user's visible dashboards.
+- **Production practice and trade-off:** Scope datasource permissions per team or use separate datasources backed by tenant-scoped query paths, accepting administrative overhead for real data isolation.
+
+## Expert and Niche Boundary Cases
+
+- **Minimal dashboard object passes the schema guard — Trigger:** a dashboard object contains only a non-empty title and a panels array whose entries have an id and type, with no schema version or grid position. **Observable signal:** `validateDashboardSchema` returns `true`, proving the helper checks only top-level shape and does not validate panel layout or schema version. **Blast radius:** malformed dashboards pass the helper gate and fail later in Grafana or Git Sync reconciliation. **Decision/containment rule:** use the full versioned Grafana dashboard JSON schema in CI for any dashboard promoted through Git Sync, keeping the helper only as a minimal presence check. Proof: [`../examples/ts/11-grafana-dashboards-as-code-and-correlations.test.ts`](../examples/ts/11-grafana-dashboards-as-code-and-correlations.test.ts) › "11 - Grafana 13 dynamic dashboards schema validation" — asserts `validateDashboardSchema` returns `true` for a dashboard with title and panels but without `schemaVersion` or `gridPos`.
+- **A dashboard without a title is rejected — Trigger:** a dashboard object has a panels array but no title or an empty title. **Observable signal:** `validateDashboardSchema` returns `false`, refusing the object before it reaches provisioning. **Blast radius:** an untitled dashboard is not addressable by link or search and would overwrite or collide in the dashboard registry. **Decision/containment rule:** require a non-empty title in authoring templates and fail CI on missing titles. Proof: [`../examples/ts/11-grafana-dashboards-as-code-and-correlations.test.ts`](../examples/ts/11-grafana-dashboards-as-code-and-correlations.test.ts) › "11 - Reject invalid dashboard schema without title" — asserts `validateDashboardSchema` returns `false` for an object containing only an empty panels array.
+- **Exemplar navigation needs runtime correlation configuration — Trigger:** an operator clicks an exemplar marker on a metric panel expecting to open the matching trace in Tempo. **Observable signal:** navigation succeeds only when the metric carries an exemplar trace ID and Grafana has a datasource correlation linking the metric datasource to Tempo; a misconfigured or name-colliding datasource opens an empty trace view. **Blast radius:** cross-signal drilldown fails silently during an incident even though each panel renders individually. **Decision/containment rule:** provision datasource UIDs and exemplar correlation links through code and test one exemplar link per environment. Proof: non-executable — exemplar click-through spans Grafana frontend, datasource correlation config, and Tempo runtime, none exercised by the hermetic example.
+
+## Continuity
+
+- **Previous module:** [Module 10: Distributed Tracing, Tempo, and Mimir](10-distributed-tracing-tempo-and-mimir.md) stores traces and scalable metrics; this module wires those signals into provisioned dashboards and cross-signal correlations.
+- **Next module:** [Module 12: Elastic Observability and Kibana 9.5](12-elastic-observability-kibana-and-edot.md) presents the competing document-centric observability platform with EDOT ingestion and ES|QL analytics.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at ordered route stop 11 of 13, completing the Grafana LGTM stack before the Elastic comparison.
+- **Cross-track ownership:** [kubernetes · Module 13 §1: Formal Foundations: The Kubernetes Observability Hierarchy](../../kubernetes/modules/13-observability-and-troubleshooting.md#1-formal-foundations-the-kubernetes-observability-hierarchy) owns Kubernetes observability primitives; this track adds Grafana dashboard provisioning, Git Sync, and exemplar correlations built on those signals.
+
 ## Interview Drill
 
 <details><summary>1. How does Grafana 13 Git Sync eliminate configuration drift in enterprise environments?</summary>
@@ -160,7 +208,11 @@ Operators check datasource UID correctness in the dashboard JSON, verify network
 
 ## 9. Proof Map
 
-| Claim in Module | Verification Test in `examples/ts/` |
-| :-- | :-- |
-| Grafana 13 dynamic dashboard schema validation | `../examples/ts/11-grafana-dashboards-as-code-and-correlations.test.ts` (`it("validates Grafana 13 dashboard schema version and panels")`) |
-| Panel grid positioning verification | `../examples/ts/11-grafana-dashboards-as-code-and-correlations.test.ts` (`it("verifies gridPos coordinates")`) |
+| Claim in Module | Verified in Test File | Test Case Description |
+| --- | --- | --- |
+| Dashboard schema validation | `../examples/ts/11-grafana-dashboards-as-code-and-correlations.test.ts` | `"11 - Grafana 13 dynamic dashboards schema validation"` — asserts a titled dashboard with panels array passes |
+| Invalid dashboard schema rejected | `../examples/ts/11-grafana-dashboards-as-code-and-correlations.test.ts` | `"11 - Reject invalid dashboard schema without title"` — asserts missing title and non-array panels are rejected |
+| Exemplar trace correlation validation | `../examples/ts/11-grafana-dashboards-as-code-and-correlations.test.ts` | `"11 - Exemplar correlation between traces and metrics"` — asserts a valid 32-hex exemplar traceId is extracted and malformed values return null |
+| Dashboard schema title/panels boundary | `../examples/ts/11-grafana-dashboards-as-code-and-correlations.test.ts` | `"11 - Dashboard schema rejects empty title and non-array panels"` — asserts empty title or missing panels fail while a valid backup-shaped dashboard passes |
+
+Grafana Git Sync backup transport and panel `gridPos` coordinates are described as production practice; the hermetic suite validates dashboard schema and exemplar trace IDs.

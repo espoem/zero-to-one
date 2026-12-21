@@ -186,6 +186,39 @@ flowchart LR
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Forced Colors strips background-image icons and leaves buttons blank**
+
+- **Naive assumption / failure mode:** SVG icons implemented as `background-image` on controls are assumed to remain visible when users enable Windows High Contrast Mode.
+- **Mechanism and observable signal:** Forced Colors removes author background images and shadows; the control renders as text or an empty rectangle unless an outline or border carries meaning, and the icon disappears in the accessibility capture.
+- **Production practice and trade-off:** Use inline SVG or `mask-image` with `currentColor` so icons inherit system colors, and keep a text label or border affordance; inline SVG increases markup and styling surface.
+
+**Case 2: field-sizing: content grows a textarea without bounds and pushes actions off-screen**
+
+- **Naive assumption / failure mode:** Enabling `field-sizing: content` on a message composer is assumed to expand safely as the user types.
+- **Mechanism and observable signal:** The textarea grows to fit every typed line with no ceiling, so the send button moves below the viewport and the page gains scroll; typing a long note makes the primary action unreachable without scrolling.
+- **Production practice and trade-off:** Pair `field-sizing: content` with `min-block-size` and `max-block-size` using `lh` units so scrolling starts inside the control at a sensible height; bounding the field keeps actions visible but adds an internal scroll region.
+
+**Case 3: Range media queries and transparency preferences need explicit fallbacks**
+
+- **Naive assumption / failure mode:** A frosted-glass overlay with `backdrop-filter` is assumed to be accessible once `prefers-reduced-transparency: reduce` is mentioned in documentation.
+- **Mechanism and observable signal:** Engines or user settings that do not match the reduced-transparency condition keep the translucent blur, and text contrast drops over busy page content; the same risk applies when range syntax is mistranslated to legacy min/max pairs.
+- **Production practice and trade-off:** Start from an opaque or high-contrast base fallback, layer enhancement behind media queries, and test both the reduced and no-preference paths; an opaque base sacrifices some visual polish for predictable contrast.
+
+## Expert and Niche Boundary Cases
+
+- **:focus-visible shows the focus ring for keyboard navigation but not mouse clicks — Trigger:** Clicking a button with a pointer and then tabbing to the next button in Chromium. **Observable signal:** The clicked button's outline is not the focus-visible blue, while the tabbed button's outline color becomes `rgb(0, 0, 255)`. **Blast radius:** Removing outlines to hide mouse rings eliminates keyboard indicators unless `:focus-visible` supplies the replacement. **Decision/containment rule:** Keep a visible `:focus-visible` outline on every interactive control and never rely on `:focus` suppression alone. Proof: [`../examples/12-responsive-and-accessibility.test.ts`](../examples/12-responsive-and-accessibility.test.ts) › `"demonstrates :focus-visible matching keyboard navigation"` — asserts mouse click does not produce the blue outline and Tab navigation does.
+- **field-sizing: content expands a textarea as typed lines are added — Trigger:** A `textarea` with `field-sizing: content` filled with five lines of text. **Observable signal:** Its bounding-box height grows relative to the empty initial height, without scripted height changes. **Blast radius:** Unbounded growth breaks sticky composers and fixed dialogs; removing the property returns to fixed UA sizing. **Decision/containment rule:** Use `field-sizing: content` with explicit min/max block sizes and test the long-input state. Proof: [`../examples/12-responsive-and-accessibility.test.ts`](../examples/12-responsive-and-accessibility.test.ts) › `"demonstrates field-sizing: content expanding textarea with typed text"` — asserts the filled textarea is taller than its initial box.
+- **Forced Colors removes box-shadow focus rings and background images — Trigger:** Emulating `forced-colors: active` on a button whose focus indicator is only `box-shadow` or whose icon is `background-image`. **Observable signal:** The focus ring and icon vanish while the outline and border remain; the user loses both affordance and state. **Blast radius:** Keyboard and low-vision users cannot locate focus or recognize icon-only controls in high-contrast mode. **Decision/containment rule:** Always use an `outline` focus indicator with a transparent border placeholder and inline or mask icons that follow system colors. Proof: non-executable — the suite does not emulate `forced-colors: active` or inspect stripped paint properties; see [§2](#2-forced-colors-mode-high-contrast-gotchas--hardening).
+
+## Continuity
+
+- **Previous module:** [Module 11: Motion: Transitions, Animations & View Transitions](11-motion-transitions-animations-and-view-transitions.md) supplies the motion layer that this module constrains for reduced-motion and high-contrast users.
+- **Next module:** [Module 13: Rendering Pipeline & Performance](13-rendering-pipeline-and-performance.md) turns the interactive states and media queries here into pipeline work that must stay off the main thread.
+- **Study path:** Stop 12 of 15 in the ordered route in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route); mastery ladder row in [Mastery Ladder](../STUDY-PATH.md#mastery-ladder).
+- **Cross-track ownership:** pending owning-module gap (see .agents/OWNERSHIP.md) — assistive-technology and forced-colors platform behavior have no separate owning module; this track owns CSS media features, focus architecture, and high-contrast hardening.
+
 ## Interview Drill
 
 <details><summary>1. Why is replacing `outline` with `box-shadow` for focus rings considered a critical accessibility defect in Windows High Contrast Mode?</summary>

@@ -4,7 +4,7 @@ Modules 05 and 06 described what SQLite guarantees: one writer at a time, reader
 
 > **Owned elsewhere.** Concurrency theory (locks, races, queues) is planned for `algorithms/dsa`. Lost updates and write skew as anomalies: [data-systems Module 05 § 2](../../../architecture/data-systems/modules/05-transactions-acid-and-isolation-levels.md#2-the-concurrency-anomaly-hierarchy-berenson-and-adya-frameworks). The Node.js event loop is covered in [languages/javascript](../../../languages/javascript/README.md).
 
-Proofs: [`examples/ts/09-application-concurrency.test.ts`](../examples/ts/09-application-concurrency.test.ts), using `worker_threads`, and [`examples/ts/write-queue.ts`](../examples/ts/write-queue.ts).
+Proofs: [`examples/ts/09-application-concurrency.test.ts`](../examples/ts/09-application-concurrency.test.ts), using `worker_threads`, and [`examples/ts/write-queue.ts`](../examples/ts/lib/write-queue.ts).
 
 ---
 
@@ -239,7 +239,7 @@ There are two ways to get many writers through one lock:
 
 ### 4.2 Group commit
 
-[`write-queue.ts`](../examples/ts/write-queue.ts) implements a queue with **group commit**: jobs enqueued in the same event-loop tick share one `BEGIN IMMEDIATE … COMMIT`, and each job runs inside its own `SAVEPOINT`:
+[`write-queue.ts`](../examples/ts/lib/write-queue.ts) implements a queue with **group commit**: jobs enqueued in the same event-loop tick share one `BEGIN IMMEDIATE … COMMIT`, and each job runs inside its own `SAVEPOINT`:
 
 ```ts
 #flush(): void {
@@ -314,7 +314,7 @@ Three correct patterns, all proven:
 2. **`BEGIN IMMEDIATE` around read-then-write**: the write lock is taken before the read, so no other writer can interleave. Eight worker threads × 200 increments with `.immediate()` end at exactly 1,600 with zero errors.
 3. **Optimistic concurrency**: a version column, `UPDATE … SET v = v + 1, … WHERE id = ? AND v = ?`, and a check that `changes = 1`. This is useful when the read happens in one request and the write in a later one.
 
-The negative test runs the same eight workers with **deferred** transactions in WAL mode. Some transactions fail with `SQLITE_BUSY` or `SQLITE_BUSY_SNAPSHOT` despite a 10-second busy timeout: they read under an old snapshot and then tried to write ([Module 06 § 4](./06-wal-mode.md#4-writing-one-writer-latest-snapshot-only)). Every _successful_ transaction is still counted exactly once (final count = 1600 − failures). SQLite never loses an update inside a transaction; it refuses instead, and the application must retry ([`retry.ts`](../examples/ts/retry.ts), [Module 05](./05-transactions-locking-and-rollback-journal.md#7-sqlite_busy-and-the-busy-handler)).
+The negative test runs the same eight workers with **deferred** transactions in WAL mode. Some transactions fail with `SQLITE_BUSY` or `SQLITE_BUSY_SNAPSHOT` despite a 10-second busy timeout: they read under an old snapshot and then tried to write ([Module 06 § 4](./06-wal-mode.md#4-writing-one-writer-latest-snapshot-only)). Every _successful_ transaction is still counted exactly once (final count = 1600 − failures). SQLite never loses an update inside a transaction; it refuses instead, and the application must retry ([`retry.ts`](../examples/ts/lib/retry.ts), [Module 05](./05-transactions-locking-and-rollback-journal.md#7-sqlite_busy-and-the-busy-handler)).
 
 ---
 
@@ -370,17 +370,22 @@ Consequently, running WAL mode over network shares results in deterministic spli
 
 ## 8. Choosing a topology
 
+<!-- algorithm: CHOOSE-TOPOLOGY lib=../examples/ts/lib/09-topology.ts#chooseTopology -->
+
 ```text
 CHOOSE-TOPOLOGY(service)
   1  if all writers live in one process
-  2      one writer connection + write queue (§ 4); WAL; reader connections per thread
-  3  else if writers are several processes on one host
-  4      WAL; busy_timeout ≥ 5 s; BEGIN IMMEDIATE everywhere; keep transactions short; retry wrapper
-  5  else if writers are on several hosts
-  6      do not share the file: route writes to one host (a primary), replicate reads (Module 11),
-  7      or use Turso/libSQL, rqlite, or a client/server DBMS (Module 11, Module 12)
-  8  in every case: no write transaction spans external I/O; heavy reads off the event loop
+  2      // invariant: a single process uses one writer connection plus a queue, never file-level contention
+  3      return WRITE_QUEUE       ▹ WAL; reader connections per thread
+  4  else if writers are several processes on one host
+  5      return MULTI_PROCESS     ▹ WAL; busy_timeout ≥ 5 s; BEGIN IMMEDIATE; short transactions; retry wrapper
+  6  else if writers are on several hosts
+  7      return SINGLE_HOST      ▹ do not share the file: route writes to one host, replicate reads (Module 11)
+  8      ▹ or use Turso/libSQL, rqlite, or a client/server DBMS (Module 11, Module 12)
+  9  in every case: no write transaction spans external I/O; heavy reads off the event loop
 ```
+
+**Optimizations:** the decision tree short-circuits on writer placement in O(1), so the containment strategy is chosen before any busy-timeout tuning; using a queue in one process removes polling and amortises fsyncs, while the trade-off is that cross-process and cross-host tiers must pay lock/consensus latency or replicate. Implemented in [`../examples/ts/lib/09-topology.ts`](../examples/ts/lib/09-topology.ts).
 
 ---
 
@@ -408,6 +413,39 @@ CHOOSE-TOPOLOGY(service)
 9. **Promises resolved before `COMMIT`**, acknowledging writes that are not yet durable.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A connection handle is sent to a worker thread**
+
+- **Naive assumption / failure mode:** An application opens one `better-sqlite3` connection on the main thread and passes it to worker threads to parallelise queries.
+- **Mechanism and observable signal:** Connections cannot be transferred across threads in Node (structured clone rejects native handles), and a shared connection in multi-thread mode must never be used concurrently by two threads; attempts fail with a clone/misuse error or corrupt state.
+- **Production practice and trade-off:** Each worker opens its own connection against the same database file and closes it on exit; this increases open handles and page caches but provides safe parallelism in WAL mode.
+
+**Case 2: Reader pool memory grows as `cache_size × connections`**
+
+- **Naive assumption / failure mode:** A service creates dozens of read-only worker connections with default settings and assumes the OS page cache bounds memory because the file is the same.
+- **Mechanism and observable signal:** Each connection has its own private page cache (`cache_size` defaults to about 2 MiB upstream and about 16 MiB in better-sqlite3), so RSS grows roughly linearly with connection count even though all connections read one file.
+- **Production practice and trade-off:** Size `PRAGMA cache_size` per connection against the pool size, or keep a small number of reusable connections; smaller caches increase reads but bound memory predictably and rely on the shared OS page cache underneath.
+
+**Case 3: An async wrapper around a synchronous driver is assumed to scale**
+
+- **Naive assumption / failure mode:** A team wraps `better-sqlite3` calls in `Promise`/`setImmediate` or a generic async wrapper and expects heavy reports to run concurrently.
+- **Mechanism and observable signal:** The wrapper still executes the query on a libuv thread pool (four threads by default, shared with file I/O and DNS) or blocks the loop; event-loop lag or queue time spikes while reports run, and DNS/file operations stall behind database work.
+- **Production practice and trade-off:** Run heavy queries in a dedicated pool of worker threads with their own connections and keep short point lookups on the main thread; dedicated workers add process/thread overhead and connection caches but isolate latency.
+
+## Expert and Niche Boundary Cases
+
+- **Savepoint isolates one failed job in a group commit — Trigger:** Three jobs are enqueued in one tick and the middle job violates a `PRIMARY KEY` constraint. **Observable signal:** The first and third promises fulfil, the middle rejects, and the table contains both `'a'` and `'b'`; the rejected job did not roll back its neighbours. **Blast radius:** Without per-job savepoints a poison job would abort the whole batch or silently drop unrelated writes. **Decision/containment rule:** Wrap every job in its own `SAVEPOINT`, roll back only the failing job, release, and resolve promises only after the outer `COMMIT`. Proof: [`../examples/ts/09-application-concurrency.test.ts`](../examples/ts/09-application-concurrency.test.ts) › `"negative: one failing job is rolled back alone and rejects only its own promise"` — asserts the statuses `['fulfilled','rejected','fulfilled']` and committed keys `['a','b']`.
+- **Deferred write transactions fail under worker contention — Trigger:** Eight worker threads each run 200 deferred read-modify-write increments with a 10-second busy timeout. **Observable signal:** Transactions fail with `SQLITE_BUSY`/`SQLITE_BUSY_SNAPSHOT` while successful ones are counted exactly once (final count = 1600 − failures). **Blast radius:** Dropped increments unless callers retry whole transactions; longer busy timeouts do not fix stale-snapshot errors. **Decision/containment rule:** Use `BEGIN IMMEDIATE` around read-modify-write transactions and treat retryable busy errors as whole-transaction retries. Proof: [`../examples/ts/09-application-concurrency.test.ts`](../examples/ts/09-application-concurrency.test.ts) › `"negative: the same workers with DEFERRED transactions hit SQLITE_BUSY_SNAPSHOT / BUSY"` — asserts failures are `SQLITE_BUSY*` and the counter equals 1600 minus failures.
+- **A slow synchronous query freezes the event loop — Trigger:** A 3-million-step recursive CTE runs on the main thread while a 5 ms timer is scheduled. **Observable signal:** The timer fires more than half the query's duration late; running the same query in a worker with its own connection keeps timer lag below half the query duration. **Blast radius:** Every request and health check hangs during report queries. **Decision/containment rule:** Move queries expected to exceed tens of milliseconds to worker threads with separate connections and monitor event-loop lag. Proof: [`../examples/ts/09-application-concurrency.test.ts`](../examples/ts/09-application-concurrency.test.ts) › `"the same query in a worker thread with its own connection leaves the event loop free"` — measures the timer lag against query duration and asserts the worker-thread run keeps lag under half.
+
+## Continuity
+
+- **Previous module:** [Module 08: Extensions, FTS5, R*Tree and Virtual Tables](08-extensions-fts5-rtree-and-virtual-tables.md)
+- **Next module:** [Module 10: Durability, Backup and Operations](10-durability-backup-and-operations.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 9, application concurrency and write queues.
+- **Cross-track ownership:** [data-systems · Module 05 §2: The Concurrency Anomaly Hierarchy: Berenson and Adya Frameworks](../../../architecture/data-systems/modules/05-transactions-acid-and-isolation-levels.md#2-the-concurrency-anomaly-hierarchy-berenson-and-adya-frameworks) owns lost-update and isolation theory; this track adds the single-writer capacity model, Node worker topology, group commit and network-filesystem limits.
 
 ## Interview Drill
 

@@ -6,6 +6,7 @@ A progressive track from the inverted index to running, scaling and tuning Elast
 
 Supporting material:
 
+- **[STUDY-PATH.md](./STUDY-PATH.md)**: ordered route, per-module mastery ladder, job-to-be-done routes, ownership boundaries and navigation hygiene.
 - **[GLOSSARY.md](./GLOSSARY.md)**: Authoritative bilingual English ↔ Czech terminology index covering core search, distributed systems, Lucene, and Elasticsearch terms.
 - **[CHEATSHEET.md](./CHEATSHEET.md)**: Fast-lookup reference covering key Elasticsearch APIs, Query DSL, ES|QL, cluster settings, and operational limits.
 - **[exams/README.md](./exams/README.md)**: Official exam coverage matrix mapping all 9.3 exam domains to modules and test suites with zero gaps.

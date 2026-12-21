@@ -258,6 +258,53 @@ def slice[A](p: Parser[A]): Parser[String] = loc =>
     case f @ Result.Failure(_, _) => f
 ```
 
+<!-- algorithm: PARSER_FLAT_MAP lib=../examples/lib/04-parsers-and-monoids.ts#flatMap -->
+
+```text
+PARSER_FLAT_MAP(p, f, loc)
+1 r1 <- p(loc)
+2 // invariant: r2 starts at loc.offset + r1.consumed; any failure after r1.consumed > 0 commits the branch
+3 if r1 is Failure
+4   return r1
+5 r2 <- f(r1.value)(ADVANCE_BY(loc, r1.consumed))
+6 if r2 is Success
+7   return Success(r2.value, r1.consumed + r2.consumed)
+8 return ADD_COMMIT(r2, r1.consumed > 0)
+```
+
+If `p` fails, `PARSER_FLAT_MAP` propagates `r1`'s commit flag untouched. If `p` succeeds, `f(r1.value)` executes at the advanced offset; on success total consumption adds `r1.consumed + r2.consumed`, and on failure `ADD_COMMIT` ORs `r1.consumed > 0` into `r2.isCommitted`, locking outer `or` choices against silent backtracking.
+
+**Optimizations:** Advancing by integer offset (`{ input, offset }`) avoids copying input substrings on every `flatMap` step, though `sliceRemaining` in leaf regex/literal matchers still allocates a tail slice unless replaced by `startsWith(s, loc.offset)` or sticky regexes (`/y` with `lastIndex`).
+
+**Complexity:** $O(T_p + T_f)$ time plus substring slice cost in leaves, $O(1)$ combinator frame overhead per step. Implementation: [`../examples/lib/04-parsers-and-monoids.ts`](../examples/lib/04-parsers-and-monoids.ts).
+
+<!-- algorithm: PARSER_MANY lib=../examples/lib/04-parsers-and-monoids.ts#many -->
+
+```text
+PARSER_MANY(p, loc)
+1 acc <- []
+2 totalConsumed <- 0
+3 while true
+4   // invariant: totalConsumed strictly increases on every appended element; uncommitted failure ends repetition cleanly
+5   res <- p(ADVANCE_BY(loc, totalConsumed))
+6   if res is Success
+7     if res.consumed = 0
+8       break
+9     append res.value to acc
+10    totalConsumed <- totalConsumed + res.consumed
+11  else if res.isCommitted
+12    return res
+13  else
+14    break
+15 return Success(acc, totalConsumed)
+```
+
+The zero-width guard on line 7 guarantees termination even if a caller passes a nullable parser `p`, while line 11 propagates committed inner failures immediately instead of silently truncating the list and returning a partial `Success`.
+
+**Optimizations:** Running `many` in a `while` loop eliminates the $O(n)$ call-stack frames of recursive `map2(p, many(p))`, preventing `StackOverflowError` on 50,000-element JSON arrays at the cost of holding an imperative local `acc` buffer hidden behind a pure function interface.
+
+**Complexity:** $O(\sum T_p)$ time across matched elements, $O(k)$ heap for `k` parsed values, $O(1)$ stack space. Implementation: [`../examples/lib/04-parsers-and-monoids.ts`](../examples/lib/04-parsers-and-monoids.ts).
+
 Notice the crucial subtlety in `string(w)`: if `w = "abracadabra"` and the input at `loc.offset` is `"abraX"`, `firstNonmatchingIndex` returns `i = 4`. Because `i != 0` (partial prefix match!), `isCommitted` is set to `true` and the error points to offset `loc.offset + 4`! That is why multi-character token overlap (`"abracadabra" or "abra"`) requires explicit `attempt(string("abracadabra")) or string("abra")`—or better yet, left-factoring (`string("abra") ** opt(string("cadabra"))`) to run in a single linear pass:
 
 ```text
@@ -394,6 +441,36 @@ Recursive-descent parser combinators exhibit four classic failure modes in produ
 
 > [!TIP]
 > **Production Scala 3 Ecosystem Note:** Typelevel's `cats-parse` formalises the distinction between nullable and non-nullable parsers directly in the type system: `Parser0[A]` may succeed consuming 0 characters, while `Parser[A]` statically guarantees $\ge 1$ character consumed. Because `many` / `rep` only accepts `Parser[A]` (non-nullable), infinite zero-consumption loops like `many(spaces)` become a **compile-time type error** rather than a runtime `OutOfMemoryError`.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Overlapping literal prefixes in `or` without left-factoring or `attempt`**
+
+- **Naive assumption / failure mode:** A config parser defines `or(literal("http://"), () => literal("https://"))` (or `or(flatMap(literal("ab"), () => literal("c")), () => literal("abd"))`) assuming `or` always tries the second alternative when the first fails.
+- **Mechanism and observable signal:** After the first parser consumes a non-empty prefix (`"ab"` or partial `"http"`), failure commits `isCommitted = true`; `or` returns that failure directly, rejecting valid `"abd"` / `"https://"` inputs with a misleading error pointing mid-token.
+- **Production practice and trade-off:** Left-factor shared prefixes (`flatMap(literal("http"), () => or(literal("://"), () => literal("s://")))`) or wrap only short speculative prefixes in `attempt`; left-factoring stays $O(n)$ with crisp error locations, whereas `attempt` keeps grammar rules readable at the risk of re-scanning on mismatch.
+
+**Case 2: `Object.fromEntries` prototype pollution / `__proto__` key drop in JSON object parsing**
+
+- **Naive assumption / failure mode:** The JSON object parser materializes key-value pairs via `Object.fromEntries(entries)` and assumes any valid RFC 8259 object round-trips identically with all string keys preserved as own enumerable properties.
+- **Mechanism and observable signal:** In JavaScript, object literal/prototype rules treat keys like `"__proto__"` cleanly in `Object.fromEntries` (which uses `CreateDataPropertyOrThrow`, avoiding prototype mutation), _yet_ downstream consumers reading `obj[key]` without `Object.hasOwn(obj, key)` match inherited keys like `"toString"` or `"constructor"` as truthy present properties, causing subtle validation bypasses or `TypeError`s.
+- **Production practice and trade-off:** Represent parsed JSON objects as `Map<string, Json>` (or null-prototype objects `Object.create(null)`) when untrusted keys are indexed directly; `Map` eliminates inherited prototype collisions cleanly at the cost of losing plain-object JSON serialization helpers (`JSON.stringify`).
+
+## Expert and Niche Boundary Cases
+
+- **Committed failure blocking fallback branch unless wrapped in `attempt` — Trigger:** Executing `or(flatMap(literal('ab'), () => literal('c')), () => literal('abd'))` against input `'abd'`. **Observable signal:** Without `attempt`, `or` returns `Failure` with `isCommitted: true` because `'ab'` consumed 2 characters before `'c'` failed; wrapping the left branch in `attempt` returns `{ tag: 'Success', value: 'abd', consumed: 3 }`. **Blast radius:** Valid alternative syntax branches become unreachable whenever two rules share a non-empty prefix. **Decision/containment rule:** Restrict `attempt` to minimal bounded prefixes (or left-factor common prefixes) so deep syntax errors inside committed blocks remain unmasked. Proof: [`../examples/typescript/04-parsers-and-monoids.test.ts`](../examples/typescript/04-parsers-and-monoids.test.ts) › `"Module 08 negative test: committed failure blocks backtracking unless wrapped in attempt"` — asserts uncommitted fallback succeeds under `attempt` and committed failure blocks `pRight` directly (bounded model spec `08-parser-commit.tla.ts` also checks `committedFailureBlocksFallback` and `attemptResetsCommit`).
+- **`regex` anchor rewriting missing `^` inside alternation or losing flags — Trigger:** Passing an unparenthesized alternation regex (such as `/foo|bar/`) or sticky/global flag to a combinator that naively prepends `^` without grouping (`(?:...)`) or stripping `'g'`. **Observable signal:** `^foo|bar` matches `'bar'` anywhere later in the input instead of at `loc.offset`, or a stateful `'g'` regex advances `lastIndex` inconsistently across calls. **Blast radius:** Silent corruption of offset accounting and non-deterministic failures across reused parser instances. **Decision/containment rule:** Wrap `re.source` in `^(?:...)` and strip `'g'` (as implemented in `regex`), or use a fresh sticky `/y` regex anchored at `loc.offset` to avoid `sliceRemaining` allocations. Proof: non-executable — the suite in `../examples/` exercises nested JSON parsing without a negative test for ungrouped alternation regexes; see [§5 TypeScript Structural Encoding](#typescript-structural-encoding).
+- **Dynamic `flatMap` closures defeating Packrat memoization keys — Trigger:** Adding a `(parserRef, offset) -> Result` Packrat cache to a monadic parser that calls `flatMap(p, a => buildSubParser(a))`. **Observable signal:** Each invocation of `a => buildSubParser(a)` allocates a fresh closure identity, causing cache hit ratio to drop near 0% while memo table memory grows as $O(n \cdot |G|)$. **Blast radius:** Linear-time Packrat guarantees collapse back toward $O(2^n)$ while consuming tens of times the input size in RAM. **Decision/containment rule:** Reserve Packrat memoization for static context-free/PEG rules (no dynamic `flatMap` closure allocation), or use committed-by-default streaming combinators (`cats-parse`, `attoparsec`). Proof: non-executable — the suite in `../examples/` does not implement a Packrat memo table; see [§6 Packrat Memoisation, Incremental Streaming, and `flatMap` Limits](#6-packrat-memoisation-incremental-streaming-and-flatmap-limits).
+
+## Continuity
+
+- **Previous module:** [Module 07: Property-Based Testing & Shrinking](07-property-based-testing-and-shrinking.md) provides the law-testing methodology used to validate parser laws (`attempt` cancellation, `product` associativity).
+- **Next module:** [Module 09: Monoids, Foldables & Parallel Reduction](09-monoids-foldables-and-parallel-reduction.md) abstracts associative combining and parallel chunked reduction beyond sequential parsers.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-four-parts-twelve-modules) places this module at Part 2, stop 8 (algebra-first parser combinators, Chomsky hierarchy, JSON parser, and commit/backtracking).
+- **Cross-track ownership:** [architecture/functional-programming · Module 11 §2: The Power vs. Composability Trade-off](11-applicative-and-traversable-functors.md#2-the-power-vs-composability-trade-off) owns the general `Applicative` vs. `Monad` static-inspectability trade-off; this module applies it to CFG vs. CSG parsing.
+- **Cross-track ownership:** [languages/scala · Module 02 §1: Scala 3 `enum` ADTs](../../../languages/scala/modules/02-adts-enums-pattern-matching-and-collections.md#1-scala-3-enum-simple-enums-adts-and-gadts) owns JVM lowering for `enum JSON` and `enum Result`; this track owns parser-combinator algebra, error stacks, and backtracking rules.
 
 ---
 

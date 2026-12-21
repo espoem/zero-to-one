@@ -169,7 +169,7 @@ flowchart TD
     end
 
     subgraph DynamicEngine ["Dynamic Child Pipeline Alternative"]
-        AnalyzerJob["Analyzer Job: Inspects git diff HEAD~1"]
+        AnalyzerJob["Analyzer Job: Diffs from CI_MERGE_REQUEST_DIFF_BASE_SHA with fallback base"]
         GenerateYAML["Generates .gitlab-ci-dynamic.yml in memory"]
         TriggerChild["Trigger: include: artifact child pipeline"]
 
@@ -224,7 +224,7 @@ test_billing_service:
 
 For monorepos with hundreds of microservices (e.g., managed via Nx, Turborepo, or Bazel), declaring static rules inside a monolithic `.gitlab-ci.yml` exceeds YAML file size limits and becomes unmaintainable.
 
-**Dynamic Child Pipelines** solve this by using an analyzer script in an early stage to inspect the Git diff, construct an optimized, minimal `.gitlab-ci-dynamic.yml` file as a build artifact, and immediately launch it as a downstream child pipeline:
+**Dynamic Child Pipelines** solve this by using an analyzer script in an early stage to inspect the Git diff, construct an optimized, minimal `.gitlab-ci-dynamic.yml` file as a build artifact, and immediately launch it as a downstream child pipeline. In merge request pipelines the analyzer diffs against `$CI_MERGE_REQUEST_DIFF_BASE_SHA`; push and other pipeline sources have no merge-request diff base, so the script must state its fallback base explicitly rather than assuming the variable exists:
 
 ```yaml
 stages:
@@ -235,7 +235,7 @@ generate_pipeline:
   stage: generate
   image: node:26-alpine
   script:
-    # Analyze git diff against main branch and generate tailored CI YAML
+    # Diff against $CI_MERGE_REQUEST_DIFF_BASE_SHA with an explicit per-source fallback base, then generate tailored CI YAML
     - node scripts/generate-dynamic-ci.mjs > dynamic-pipeline.yml
   artifacts:
     paths:
@@ -288,7 +288,7 @@ flowchart TD
 
 ### The Evolution: Docker Machine Deprecation to Fleeting Engine
 
-In early GitLab architectures, autoscaling relied on the `docker-machine` executor. Docker Machine was abandoned upstream, suffered from memory leaks, and lacked native support for modern cloud APIs.
+In early GitLab architectures, autoscaling relied on the `docker-machine` executor (deprecated in GitLab 17.5, scheduled for removal in 20.0). Docker Machine was abandoned upstream, and GitLab maintains a fork with critical fixes only; the executor lacked native support for modern cloud APIs.
 
 Modern GitLab Runner (16.x–19.x) features the **Next-Generation Fleeting Autoscaling Engine** coupled with the `docker-autoscaler` and `instance` executors:
 
@@ -391,11 +391,12 @@ Jenkins is included here only as an architectural comparison for migration and i
 
 | Version Milestone | Release Date | Major CI/CD Features, Deprecations & Breaking Architectural Transitions |
 | :-- | :-- | :-- |
-| **GitLab 15.0 – 15.7** | May 2022 – Dec 2022 | Deprecated legacy `only/except` syntax in favor of `rules:`. Introduced initial support for `id_tokens` (15.7) to begin transition away from static credentials. |
-| **GitLab 16.0 – 16.5** | May 2023 – Oct 2023 | Deprecated `CI_JOB_JWT` and `CI_JOB_JWT_V2`. Introduced experimental **CI/CD Components and the CI/CD Catalog** to replace brittle remote YAML includes. Deprecated Docker Machine executor. |
+| **GitLab 15.0 – 15.7** | May 2022 – Dec 2022 | Legacy `only/except` syntax (already deprecated since 13.0) remained supported alongside `rules:`. Introduced initial support for `id_tokens` (15.7) to begin transition away from static credentials. Deprecated legacy runner registration tokens in 15.6 (Nov 2022) in favor of runner authentication tokens. |
+| **GitLab 15.8 – 15.11** | Jan 2023 – Apr 2023 | Deprecated `CI_JOB_JWT` and `CI_JOB_JWT_V2` in 15.9 (Feb 2023; removed in 17.0). |
+| **GitLab 16.0 – 16.5** | May 2023 – Oct 2023 | Introduced experimental **CI/CD Components and the CI/CD Catalog** to replace brittle remote YAML includes. |
 | **GitLab 16.7 – 16.11** | Dec 2023 – Apr 2024 | CI/CD Catalog moved to Public Beta. Added `spec:inputs` for strict component typing and parameter validation. Introduced `rules:changes:compare_to`. |
-| **GitLab 17.0 – 17.3** | May 2024 – Aug 2024 | **BREAKING**: Hard removal of `CI_JOB_JWT` (mandated `id_tokens`). CI/CD Components reached **General Availability (GA)**. Hard removal of legacy runner registration tokens; enforced runner authentication tokens. |
-| **GitLab 17.4 – 17.11** | Sep 2024 – Apr 2025 | Next-generation **Fleeting autoscaling engine & Docker-Autoscaler reached GA**. Introduced zstandard (`zstd`) cache compression for 70% faster I/O. Added support for OCI 1.1 Referrers in Container Registry. |
+| **GitLab 17.0 – 17.3** | May 2024 – Aug 2024 | **BREAKING**: Removed `CI_JOB_JWT` and `CI_JOB_JWT_V2` (mandated `id_tokens`). CI/CD Components reached **General Availability (GA)**. Legacy runner registration tokens (deprecated in 15.6) can have the legacy registration workflow disabled from 17.0 in favor of runner authentication tokens. |
+| **GitLab 17.4 – 17.11** | Sep 2024 – Apr 2025 | Next-generation **Fleeting autoscaling engine & Docker-Autoscaler reached GA**. Deprecated `docker+machine` in 17.5 (scheduled removal in 20.0, May 2027). Introduced zstandard (`zstd`) cache compression for 70% faster I/O. Added support for OCI 1.1 Referrers in Container Registry. |
 | **GitLab 18.0 – 18.5** | May 2025 – Oct 2025 | Integrated **OpenBao Secrets Manager** (native Vault-compatible engine). Introduced Pipeline Execution Policies to enforce compliance gates globally across all subgroup projects without `.gitlab-ci.yml` overrides. |
 | **GitLab 19.0 – 19.5** | May 2026 – Oct 2026 | Native **GitLab CI Steps Engine** (language-agnostic step execution within jobs). Step runner unified container execution. Hardened supply-chain attestation generation. Current verified enterprise standard. |
 | **Ecosystem Tools** | Oct 2026 | `gitlab-ci-local` **4.77.0** (full dynamic child pipeline emulation); Sigstore `cosign` **3.1.4** (OCI 1.1 referrers default); Aqua `trivy` **0.76.1** (CycloneDX v1.6 native export). |
@@ -409,6 +410,8 @@ The algorithm below computes the critical path of a CI/CD Directed Acyclic Graph
 ![GitLab CI Algorithms Animation: Greedy LPT Test Bin-Packing, Merkle Inclusion Proof, and Critical Path DP](../assets/05-06-09-lpt-merkle-critical-path-animated.svg)
 
 _Step-by-step mechanics (M09 panel):_ (1) Seed Kahn's topological queue with `in_degree == 0` sources (`lint`, `e2e`). (2) Propagate longest `earliest_finish[v]` across `needs:` edges in $O(|V| + |E|)$ time, identifying bottleneck path `e2e (12m) -> signoff (2m)` with critical duration `T_crit = 14m` while `deploy` carries `4m` of slack.
+
+<!-- algorithm: COMPUTE-CRITICAL-PATH lib=../examples/ts/lib/gitlab-ci-model.ts#optimizeMonorepoDAG -->
 
 ```text
 COMPUTE-CRITICAL-PATH(V, E, duration_map)
@@ -428,7 +431,7 @@ COMPUTE-CRITICAL-PATH(V, E, duration_map)
 14  earliest_finish ← INITIALIZE-ARRAY(|V|, 0)
 15  critical_predecessor ← INITIALIZE-ARRAY(|V|, NIL)
 16
-17  // Loop Invariant: At the start of line 18, earliest_finish[u] contains the longest path
+17  // invariant: At the start of line 18, earliest_finish[u] contains the longest path
 18  // duration from any source node to node u for all topologically processed nodes.
 19  while not Q.IS-EMPTY() do
 20      u ← Q.DEQUEUE()
@@ -459,6 +462,10 @@ COMPUTE-CRITICAL-PATH(V, E, duration_map)
 45
 46  return (max_duration, path)
 ```
+
+**Optimizations:** A topological order plus one relaxation pass computes the longest path in O(V + E); keeping a running maximum over predecessor finish times avoids rescanning edges.
+
+Implementation: [`examples/ts/lib/gitlab-ci-model.ts`](../examples/ts/lib/gitlab-ci-model.ts)
 
 The algorithm executes in $O(|V| + |E|)$ time and $O(|V|)$ space, identifying the exact latency bottleneck in any complex DAG pipeline.
 
@@ -492,7 +499,7 @@ The algorithm executes in $O(|V| + |E|)$ time and $O(|V|)$ space, identifying th
 
 - **Root Cause**: An engineer debugging a failing build sets `CI_DEBUG_TRACE: "true"` as a Group-Level CI/CD Variable to troubleshoot multiple repositories. The setting is inherited by hundreds of child projects. During job execution, bash `set -x` prints all evaluated arguments, exposing AWS credentials, database URLs, and API tokens in public logs.
 - **Detection**: Security scanners (TruffleHog / Gitleaks) alert on thousands of credentials discovered in job log archives.
-- **Remediation**: Hard-disable `CI_DEBUG_TRACE` in production GitLab administrative settings or restrict debug trace permissions exclusively to project maintainers with masked logs enforced.
+- **Remediation**: Hard-disable `CI_DEBUG_TRACE` in production GitLab administrative settings; never enable `CI_DEBUG_TRACE` in production — permit it only in a non-production, credential-free sandbox at project level for the shortest window, per [§5 case 1](#1-the-catastrophic-ci_debug_tracetrue-hazard).
 
 ### 2. Monorepo Pipeline Explosion on Nightly Schedules
 
@@ -513,6 +520,41 @@ The algorithm executes in $O(|V| + |E|)$ time and $O(|V|)$ space, identifying th
 - **Remediation**: Set `interruptible: true` globally on all non-deployment jobs, allowing GitLab to immediately terminate obsolete executions.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Interruptible everything, and the cache never warms during active iteration**
+
+- **Naive assumption / failure mode:** Setting `interruptible: true` on all test jobs is assumed to be pure savings, yet every pipeline during a busy morning starts cold.
+- **Mechanism and observable signal:** A superseded job is cancelled before its end-of-job cache upload under the `pull-push` policy of [Section 2](#2-distributed-caching-strategies-and-object-storage-optimization), so rapid successive pushes repeatedly abort the very job that would warm the cache — observable as persistent cache misses correlated with push frequency, turning to hits once pushing stops.
+- **Production practice and trade-off:** Keep one non-interruptible cache-warming job per lockfile generation, or accept cold starts during iteration; the trade-off is a permanently occupied warm-up slot against repeated download cost.
+
+**Case 2: The monorepo generator finds every service in merge requests and none on push pipelines**
+
+- **Naive assumption / failure mode:** The dynamic generator works in merge request pipelines during development, so it is assumed correct for branch push pipelines too.
+- **Mechanism and observable signal:** The generator pattern in [Section 3](#3-monorepo-architecture-change-detection-and-dynamic-child-pipelines) diffs against `$CI_MERGE_REQUEST_DIFF_BASE_SHA`, which merge request pipelines provide and push pipelines do not, so the fallback diff selects the wrong or an empty service set — observable as child pipelines missing services only when triggered by push, from the identical commit.
+- **Production practice and trade-off:** Make the diff base explicit per pipeline source with a deliberate fallback, and assert a non-empty generated service list on protected refs; the trade-off is generator complexity against silently skipped services.
+
+**Case 3: Timing-only dependencies hide a wrong artifact path until deploy**
+
+- **Naive assumption / failure mode:** Downstream jobs use `needs` with `artifacts: false` for speed, and green tests are taken as proof the artifact contract holds.
+- **Mechanism and observable signal:** A timing-only dependency never downloads the producer's files under [Section 1](#1-pipeline-execution-models-stages-vs-needs-directed-acyclic-graph-dag), so a producer writing to the wrong output path passes every timing-based consumer and fails only when the deploy job finally needs the artifact — observable as a late deploy failure after an all-green test stage.
+- **Production practice and trade-off:** Assert artifact existence and non-emptiness inside the producer job before upload; the trade-off is a trivial check per build against late, expensive deploy failures.
+
+## Expert and Niche Boundary Cases
+
+- **Interruptible state-mutating job — Trigger:** `interruptible: true` is set on a deployment, migration, apply, or publish job. **Observable signal:** the job is cancelled mid-mutation when a newer pipeline appears. **Blast radius:** partially applied infrastructure or half-published releases requiring manual repair. **Decision/containment rule:** never mark state-mutating jobs interruptible; restrict the flag to test and build work. Proof: non-executable — cancellation of a state-mutating job mid-mutation is not modelled in the hermetic suites, which assert only wasted runner seconds for non-interruptible jobs; see [§4](#4-runner-fleet-autoscaling-spot-instances-and-cost-economics).
+- **Fallback cache masks a lockfile change — Trigger:** the lockfile changes, the primary cache key misses, and a job with `policy: pull` restores the default-branch fallback cache without ever uploading a refreshed primary cache. **Observable signal:** the build goes green against the restored stale dependency tree, the dependency graph differs from the new lockfile, and the same primary miss repeats on every subsequent run. **Blast radius:** shipped artifacts silently diverge from the declared lockfile while pipelines look healthy. **Decision/containment rule:** alert on fallback hits that follow a lockfile change, and let lockfile-change runs upload (`pull-push`) or fail until a dedicated warming job refreshes the primary key. Proof: non-executable — object-storage key resolution and fallback behaviour are external to the hermetic suites; see [§2](#2-distributed-caching-strategies-and-object-storage-optimization).
+- **Always-true `rules:exists` gate — Trigger:** a service job is gated only on `rules:exists` for its path, which exists on every commit regardless of change. **Observable signal:** the unchanged service rebuilds on docs-only and unrelated pushes, and its queue time grows with total monorepo activity rather than its own diff. **Blast radius:** wasted runner capacity and misleading duration history for change-based partitioning. **Decision/containment rule:** combine existence with `changes` (with `compare_to`) or a generator diff, so the gate fires on modification rather than presence. Proof: non-executable — `rules:` evaluation against repository state is a server behaviour not exercised by the hermetic suites; see [§3](#3-monorepo-architecture-change-detection-and-dynamic-child-pipelines).
+- **Local emulation inherits host variables CI never sets — Trigger:** a developer adds variables for `gitlab-ci-local` debugging (shell exports or local-only variable files) that are never declared in CI configuration. **Observable signal:** the job passes under local emulation with the host-supplied value, then resolves empty or default values on the isolated CI runner for the identical commit. **Blast radius:** false confidence at handoff and failures that only reproduce in real pipelines. **Decision/containment rule:** run local emulation with a clean environment and explicit variables only, keep every required variable declared in CI configuration, and treat local-only variables as defects. Proof: non-executable — local tool environment inheritance is external to the hermetic suites; see [§5 case 4](#4-local-pipeline-debugging-with-gitlab-ci-local-4770).
+
+## Continuity
+
+- **Previous module:** [Module 08: Secrets Management and Cloud OIDC](08-secrets-management-and-cloud-oidc.md) supplies the federated credentials whose exposure the debugging hazards here must avoid.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) closes the route here and points back to the mastery ladder for revision.
+- **Next step:** [Mock exam](../exams/gitlab-ci-and-supply-chain.md) — sit the full question bank, then revisit the mastery ladder row for the weakest stage.
+- **Cross-track ownership:** [containers · Module 02 §1: The Eight Linux Namespaces](../../containers/modules/02-linux-namespaces.md#1-formal-foundations-the-eight-linux-namespaces) owns namespace isolation underlying executor and privileged-escape mechanics (see [§5 case 2](#2-privileged-runner-container-escapes)); this track adds only GitLab runner fleet autoscaling, cache distribution, and pipeline cost behaviour.
+- **Cross-track ownership:** [cloud-foundations · Module 14 §1: Cloud Pricing Dimensions](../../../architecture/cloud-foundations/modules/14-cost-and-finops.md#1-cloud-pricing-dimensions-the-hidden-network-traps) owns cloud cost and FinOps modelling; this track adds only runner concurrency, spot placement, and interruptible-pipeline cost decisions.
 
 ## Interview Drill
 
@@ -551,19 +593,9 @@ While GitLab's masking engine replaces exact matches of masked variable strings 
 
 </details>
 
-<details><summary>4. How does the Next-Generation Fleeting runner autoscaling engine differ from the deprecated Docker Machine architecture?</summary>
+<details><summary>4. Where is the executor-level Fleeting versus Docker Machine comparison documented?</summary>
 
-The legacy `docker-machine` executor operated by running an abandoned, unmaintained CLI tool that provisioned dedicated compute instances via SSH. It suffered from severe memory leaks, slow spin-up times (3–5 minutes per VM), poor failure recovery, and lacked integration with modern cloud-native auto-scaling primitives.
-
-The modern **Fleeting** engine is an actively maintained, modular Go architecture. Instead of managing individual virtual machines directly, Fleeting interfaces directly with cloud provider Auto Scaling Groups (AWS ASGs, GCP Instance Groups, Azure VMSS). Key improvements include:
-
-1. **Scale-to-Zero**: Gracefully terminates instances when queues are empty, eliminating idle compute spend.
-2. **Pre-Warmed Instance Pooling**: Maintains warm pools for near-instant job startup.
-3. **Spot Instance Resilience**: Coordinates with cloud preemption notices to gracefully handle spot instance terminations.
-4. **Executor Modularity**: Powers both `docker-autoscaler` (for container workloads) and `instance` (for direct VM workloads).
-
-- Ref: GitLab Fleeting Architecture Documentation; [modules/09-pipeline-performance-monorepos-and-operations.md](../modules/09-pipeline-performance-monorepos-and-operations.md#4-runner-fleet-autoscaling-spot-instances-and-cost-economics)
-
+The executor-level comparison of `docker-autoscaler` and Fleeting against the deprecated `docker+machine` executor belongs to the runner architecture module: see [Module 04 Interview Drill Q4](../modules/04-runners-executors-and-container-builds.md#interview-drill). This module focuses on the operational cost economics of autoscaled runner fleets, fleet capacity planning, and spot-instance strategy.
 </details>
 
 <details><summary>5. What is the behavior of `rules:changes` when evaluated on a scheduled pipeline or a new Git tag push, and how do you prevent unexpected test runs?</summary>
@@ -616,14 +648,12 @@ Interrupting these jobs midway leaves infrastructure in an inconsistent, partial
 
 ---
 
-## 13. Proof Map & Executable Verifications
+## 12. Proof Map & Executable Verifications
 
-The DAG critical path algorithms, monorepo change evaluation models, and cache key generation mechanisms detailed in this module are backed by executable assertions in the test suite:
+The monorepo dependency-impact optimization, interruptibility accounting, and distributed cache economics covered in this module are verified by [`examples/ts/09-pipeline-performance-monorepos-and-operations.test.ts`](../examples/ts/09-pipeline-performance-monorepos-and-operations.test.ts):
 
-| Theoretical Concept | Test Specification / Assertion | Test File Reference |
-| :-- | :-- | :-- |
-| **DAG Critical Path Calculation** | Execution of Kahn's topological sort and critical path duration calculation | [`../examples/ts/09-pipeline-performance-monorepos-and-operations.test.ts`](../examples/ts/09-pipeline-performance-monorepos-and-operations.test.ts) |
-| **Monorepo Git Diff Path Matching** | Simulating `rules:changes` path evaluation across branch diffs and fallback behavior | [`../examples/ts/09-pipeline-performance-monorepos-and-operations.test.ts`](../examples/ts/09-pipeline-performance-monorepos-and-operations.test.ts) |
-| **Lockfile Cache Key Hashing** | Cryptographic hashing of multi-file dependencies (`package-lock.json`, `Cargo.lock`) | [`../examples/ts/09-pipeline-performance-monorepos-and-operations.test.ts`](../examples/ts/09-pipeline-performance-monorepos-and-operations.test.ts) |
-| **Interruptible Pipeline Cancellation** | Validating cancellation logic of superseded pipelines while preserving deployment states | [`../examples/ts/09-pipeline-performance-monorepos-and-operations.test.ts`](../examples/ts/09-pipeline-performance-monorepos-and-operations.test.ts) |
-| **Local Runner CLI Emulation** | Asserting syntax parsing and job execution equivalent to `gitlab-ci-local` 4.77.0 | [`../examples/ts/09-pipeline-performance-monorepos-and-operations.test.ts`](../examples/ts/09-pipeline-performance-monorepos-and-operations.test.ts) |
+- **Monorepo DAG Optimization**: Tests exercise `optimizeMonorepoDAG` to detect transitive impact across package dependencies and skip untouched subtrees, including a negative test where an isolated change in an independent leaf node does not trigger sibling subtrees.
+- **Interruptibility and Saved Runner Seconds**: Tests exercise `evaluatePipelineInterruptibility` for interruptible versus non-interruptible jobs on superseded commits, and a property test asserts saved runner seconds is non-negative and bounded by the total duration of interruptible jobs.
+- **Distributed Cache Economics**: Tests exercise `calculateCacheEfficiency` comparing network transfer against compilation speedup for high-value and poor-value caches.
+
+Not executed in this suite: `rules:changes` path matching against git diffs, lockfile cryptographic cache-key hashing, and `gitlab-ci-local` 4.77.0 execution equivalence are conceptual.

@@ -1,9 +1,9 @@
-# Senior Backend / Database Interview, SQLite Deep-Dive: Question Bank (`interview`)
+# Backend / Database Interview, SQLite Deep-Dive: Question Bank (`interview`)
 
 Original questions for the interview format described in [README.md](README.md). No SQLite certification exists, so nothing here reproduces any real exam; every fact comes from this track's modules and the official SQLite, Node.js and Turso documentation. Unless a question says otherwise, assume SQLite 3.54 in WAL mode where relevant, and the bindings pinned in the [track README](../README.md#bindings-and-bundled-sqlite-versions).
 
 - **Question types:** `single` (one answer), `multi` (select all that apply), `scenario` (a production symptom: what happened and what do you do), `ordering` (put steps in order), `hands-on` (a task with an observable result, verified by an existing test in `examples/ts/`).
-- **Difficulty:** 1 = solid mid-level, 2 = senior, 3 = harder than a typical interview (derivations, crash-point reasoning, predicting plan or lock behaviour).
+- **Difficulty:** 1 = solid mid-level, 2 = experienced, 3 = harder than a typical interview (derivations, crash-point reasoning, predicting plan or lock behaviour).
 - **Answers** are collapsed. Each lists why the distractors are wrong and references the teaching module and an official page.
 
 ## Domains
@@ -22,9 +22,9 @@ The interview format has no official weights. These are the track's own allocati
 | D8  | Extensions                         | 7 %    | 5         |
 | D9  | Application concurrency            | 10 %   | 7         |
 | D10 | Durability and operations          | 9 %    | 6         |
-| D11 | Edge and distributed SQLite        | 5 %    | 5         |
+| D11 | Edge and distributed SQLite        | 5 %    | 6         |
 | D12 | libSQL and Turso                   | 4 %    | 5         |
-|     | **Total**                          | 100 %  | **75**    |
+|     | **Total**                          | 100 %  | **76**    |
 
 The [mock interview](#mock-interview-30-questions-60-minutes) at the end selects 30 of these questions.
 
@@ -119,7 +119,7 @@ Verification: `examples/ts/01-what-sqlite-is.test.ts`, tests "the pinned binding
 
 <details><summary>Answer</summary>
 
-Convert `major.minor.patch` to `major × 1,000,000 + minor × 1,000 + patch` (the `SQLITE_VERSION_NUMBER` encoding), reject if below the floor, then loop over a denylist of `{from, to}` ranges, skipping the two backport versions. A floor alone cannot express "everything from 3.7.0 to 3.51.2 except two releases", which is why the denylist is separate. Integer comparison avoids the string bug where `'3.9.0' > '3.10.0'`.
+**A.** Reference solution: Convert `major.minor.patch` to `major × 1,000,000 + minor × 1,000 + patch` (the `SQLITE_VERSION_NUMBER` encoding), reject if below the floor, then loop over a denylist of `{from, to}` ranges, skipping the two backport versions. A floor alone cannot express "everything from 3.7.0 to 3.51.2 except two releases", which is why the denylist is separate. Integer comparison avoids the string bug where `'3.9.0' > '3.10.0'`.
 
 - Why a floor of 3.51.3 is not enough on its own: 3.52.0 was withdrawn and must be avoided too, which is a separate denylist entry.
 - Ref: [modules/01-what-sqlite-is-bindings-and-cli.md](../modules/01-what-sqlite-is-bindings-and-cli.md#32-a-startup-version-gate), https://www.sqlite.org/wal.html#walresetbug
@@ -303,13 +303,18 @@ You must change `parent.code` from an untyped column to `INTEGER` in a `STRICT` 
 9. `ALTER TABLE new_parent RENAME TO parent`
 10. Re-create the dependent indexes, triggers and views
 
+- A) 2 → 6 → 4 → 7 → 1 → 9 → 10 → 5 → 3 → 8
+- B) 2 → 6 → 4 → 7 → 9 → 1 → 10 → 5 → 3 → 8
+- C) 6 → 2 → 4 → 7 → 1 → 9 → 10 → 5 → 3 → 8
+- D) 2 → 6 → 4 → 7 → 1 → 9 → 10 → 5 → 8 → 3
+
 <details><summary>Answer</summary>
 
-**2, 6, 4, 7, 1, 9, 10, 5, 3, 8.**
+**A.** Correct order: 2, 6, 4, 7, 1, 9, 10, 5, 3, 8.
 
-- The pragma must come first and outside the transaction because `PRAGMA foreign_keys` is a silent no-op inside one; with it on, `DROP TABLE parent` would run an implicit `DELETE` and cascade into the children.
-- Create the new table and copy before dropping; rename the new table afterwards. Renaming the old table first would rewrite references in other tables to the name you are about to drop.
-- `foreign_key_check` must return no rows before `COMMIT`; foreign keys are re-enabled last.
+- Why not B: renaming the old table to `parent` before dropping it rewrites references to the name you are about to drop; create-new-then-rename is the safe sequence.
+- Why not C: `PRAGMA foreign_keys = OFF` inside an open transaction is a silent no-op, so `DROP TABLE parent` would run an implicit delete and cascade into children.
+- Why not D: foreign keys must be re-enabled after the commit, not inside the transaction.
 - Ref: [modules/03-sql-dialect-and-features.md](../modules/03-sql-dialect-and-features.md#7-alter-table-and-the-12-step-rebuild), https://www.sqlite.org/lang_altertable.html#otheralter
 
 </details>
@@ -484,7 +489,7 @@ Verification: `examples/ts/04-file-format-and-b-trees.test.ts`, test "decode a r
 
 <details><summary>Answer</summary>
 
-Find the root page in `sqlite_schema.rootpage`, read that page, check the type byte, follow the cell pointer array to the cell, then decode: payload-size varint, rowid varint, then the record header (a varint header size plus one serial type per column). The rowid alias is stored as NULL (type 0) because its value lives in the cell key; 300 needs 2 bytes (type 2); 4-byte text is 13 + 2·4 = 21; a double is 7; a 2-byte blob is 12 + 2·2 = 16; `e` is NULL (0).
+**A.** Reference solution: Find the root page in `sqlite_schema.rootpage`, read that page, check the type byte, follow the cell pointer array to the cell, then decode: payload-size varint, rowid varint, then the record header (a varint header size plus one serial type per column). The rowid alias is stored as NULL (type 0) because its value lives in the cell key; 300 needs 2 bytes (type 2); 4-byte text is 13 + 2·4 = 21; a double is 7; a 2-byte blob is 12 + 2·2 = 16; `e` is NULL (0).
 
 - Pitfall: on page 1 the B-tree header starts at byte 100, after the file header.
 - Ref: [modules/04-file-format-and-b-trees.md](../modules/04-file-format-and-b-trees.md#52-records), https://www.sqlite.org/fileformat2.html#record_format
@@ -548,11 +553,18 @@ Put the steps of a rollback-journal commit in order (default `synchronous = FULL
 7. `fsync` the journal
 8. Acquire `PENDING`, then `EXCLUSIVE`
 
+- A) 3 → 5 → 7 → 8 → 1 → 4 → 2 → 6
+- B) 3 → 5 → 8 → 1 → 4 → 7 → 2 → 6
+- C) 3 → 8 → 5 → 7 → 1 → 4 → 2 → 6
+- D) 3 → 5 → 7 → 1 → 4 → 8 → 2 → 6
+
 <details><summary>Answer</summary>
 
-**3, 5, 7, 8, 1, 4, 2, 6.** Step 2 (removing the journal) is the commit point: before it a crash rolls back from the journal, after it the database already holds the whole new state.
+**A.** Correct order: 3, 5, 7, 8, 1, 4, 2, 6. Step 2 (removing the journal) is the commit point: before it a crash rolls back from the journal, after it the database already holds the whole new state.
 
-- Common mistake: syncing the journal after writing database pages. The journal must be durable first, otherwise a crash during the database writes cannot be undone.
+- Why not B: syncing the journal after writing database pages leaves the write unrecoverable if a crash happens during those writes.
+- Why not C: taking `PENDING`/`EXCLUSIVE` before writing the journal blocks readers while still doing journal work and violates the lock order.
+- Why not D: `PENDING`/`EXCLUSIVE` must be held before writing the modified database pages, not after.
 - Ref: [modules/05-transactions-locking-and-rollback-journal.md](../modules/05-transactions-locking-and-rollback-journal.md#4-atomic-commit-with-a-rollback-journal), https://www.sqlite.org/atomiccommit.html
 
 </details>
@@ -625,7 +637,7 @@ Verification: `examples/ts/05-transactions-and-locking.test.ts`, test "a hot jou
 
 <details><summary>Answer</summary>
 
-A small cache forces a spill before commit, so the database file really is modified while the journal still holds the originals. `SIGKILL` skips every cleanup path. The next `open()` sees the hot journal, takes `EXCLUSIVE`, restores the pages and deletes the journal.
+**A.** Reference solution: A small cache forces a spill before commit, so the database file really is modified while the journal still holds the originals. `SIGKILL` skips every cleanup path. The next `open()` sees the hot journal, takes `EXCLUSIVE`, restores the pages and deletes the journal.
 
 - Caveat: this proves crash atomicity for a process crash, not durability against power loss; a killed process leaves its writes in the OS page cache.
 - Ref: [modules/05-transactions-locking-and-rollback-journal.md](../modules/05-transactions-locking-and-rollback-journal.md#5-hot-journals-and-recovery), https://www.sqlite.org/atomiccommit.html
@@ -748,10 +760,18 @@ Order the steps of a WAL commit (default `synchronous = FULL`):
 6. Run a PASSIVE checkpoint if the WAL has reached `wal_autocheckpoint` pages
 7. `fsync` the WAL
 
+- A) 2 → 5 → 3 → 1 → 7 → 4 → 6
+- B) 2 → 3 → 1 → 5 → 7 → 4 → 6
+- C) 2 → 5 → 3 → 1 → 4 → 7 → 6
+- D) 5 → 2 → 3 → 1 → 7 → 4 → 6
+
 <details><summary>Answer</summary>
 
-**2, 5, 3, 1, 7, 4, 6.** The commit becomes visible only after the frames (and, with `FULL`, the sync) are in place, and the checkpoint check happens last.
+**A.** Correct order: 2, 5, 3, 1, 7, 4, 6. The commit becomes visible only after the frames (and, with `FULL`, the sync) are in place, and the checkpoint check happens last.
 
+- Why not B: a writer must prove its snapshot is still the latest before appending frames; otherwise it could lose an update.
+- Why not C: the wal-index must be updated after the WAL frames are durable, so new snapshots see a complete commit.
+- Why not D: the WAL write lock must be taken before validating the snapshot.
 - Ref: [modules/06-wal-mode.md](../modules/06-wal-mode.md#41-the-commit-path), https://www.sqlite.org/wal.html
 
 </details>
@@ -806,7 +826,7 @@ Verification: `examples/ts/06-wal-mode.test.ts`, tests "a read transaction that 
 
 <details><summary>Answer</summary>
 
-A writer must work from the latest snapshot, otherwise a lost update would be possible. A's snapshot cannot advance while its transaction lives, so waiting is pointless and the busy handler is not used.
+**A.** Reference solution: A writer must work from the latest snapshot, otherwise a lost update would be possible. A's snapshot cannot advance while its transaction lives, so waiting is pointless and the busy handler is not used.
 
 - Fix in code: start write transactions with `BEGIN IMMEDIATE`, and on this error roll back and re-run the whole transaction.
 - Ref: [modules/06-wal-mode.md](../modules/06-wal-mode.md#4-writing-one-writer-latest-snapshot-only), https://www.sqlite.org/rescode.html#busy_snapshot
@@ -920,7 +940,7 @@ Verification: `examples/ts/07-query-planner-and-vdbe.test.ts`, test "with statis
 
 <details><summary>Answer</summary>
 
-Skip-scan iterates the distinct values of the leading column and seeks the second column inside each. The planner only considers it when statistics show few distinct leading values, so it is never used without `ANALYZE` (or `PRAGMA optimize`).
+**A.** Reference solution: Skip-scan iterates the distinct values of the leading column and seeks the second column inside each. The planner only considers it when statistics show few distinct leading values, so it is never used without `ANALYZE` (or `PRAGMA optimize`).
 
 - Pitfall: assert the stable parts of the plan (`SCAN` vs `SEARCH`, the index name) rather than exact strings, which change between versions.
 - Ref: [modules/07-query-planner-and-vdbe.md](../modules/07-query-planner-and-vdbe.md#73-skip-scan), https://www.sqlite.org/optoverview.html
@@ -957,10 +977,18 @@ Put a sensible tuning pass for one slow query in order:
 5. Run `PRAGMA optimize` (or `ANALYZE`) so the planner knows the new index
 6. For each large `SCAN`, find out why no indexable term applies
 
+- A) 2 → 6 → 4 → 5 → 1 → 3
+- B) 2 → 4 → 1 → 5 → 6 → 3
+- C) 4 → 2 → 6 → 5 → 1 → 3
+- D) 2 → 6 → 5 → 4 → 1 → 3
+
 <details><summary>Answer</summary>
 
-**2, 6, 4, 5, 1, 3.** Every index adds a B-tree write per `INSERT` and per update of its columns, and enlarges the WAL, so cost is checked at the end.
+**A.** Correct order: 2, 6, 4, 5, 1, 3. Every index adds a B-tree write per `INSERT` and per update of its columns, and enlarges the WAL, so cost is checked at the end.
 
+- Why not B: designing an index before explaining each large `SCAN` guesses at the cause; measure first.
+- Why not C: `EXPLAIN QUERY PLAN` must come first to reveal which scans and temporary sorts exist.
+- Why not D: statistics must be refreshed after the index exists, not before it is created.
 - Ref: [modules/07-query-planner-and-vdbe.md](../modules/07-query-planner-and-vdbe.md#10-a-tuning-procedure), https://www.sqlite.org/queryplanner.html
 
 </details>
@@ -1181,7 +1209,7 @@ Verification: `examples/ts/09-application-concurrency.test.ts`, tests "8 worker 
 
 <details><summary>Answer</summary>
 
-`BEGIN IMMEDIATE` takes the write lock before the first read, so the busy timeout can wait and the snapshot is current. A deferred read-then-write transaction may read under an old snapshot and then be refused, which the busy handler cannot fix. SQLite never silently loses an update inside a transaction; it refuses, and the application retries the whole transaction.
+**A.** Reference solution: `BEGIN IMMEDIATE` takes the write lock before the first read, so the busy timeout can wait and the snapshot is current. A deferred read-then-write transaction may read under an old snapshot and then be refused, which the busy handler cannot fix. SQLite never silently loses an update inside a transaction; it refuses, and the application retries the whole transaction.
 
 - Ref: [modules/09-application-concurrency.md](../modules/09-application-concurrency.md#5-lost-updates-and-how-to-avoid-them), https://www.sqlite.org/wal.html
 
@@ -1261,10 +1289,18 @@ Put a restore drill for a SQLite backup in a sensible order:
 5. Check `user_version` against the application's migration list
 6. Run `PRAGMA integrity_check`
 
+- A) 2 → 4 → 6 → 3 → 1 → 5
+- B) 2 → 4 → 1 → 6 → 3 → 5
+- C) 4 → 2 → 6 → 3 → 1 → 5
+- D) 2 → 4 → 6 → 1 → 3 → 5
+
 <details><summary>Answer</summary>
 
-**2, 4, 6, 3, 1, 5.** Work on a copy, check structure first, then referential integrity, then content and schema version. A backup that has never been restored is a hope, not a backup.
+**A.** Correct order: 2, 4, 6, 3, 1, 5. Work on a copy, check structure first, then referential integrity, then content and schema version. A backup that has never been restored is a hope, not a backup.
 
+- Why not B: content checks come after structural and referential integrity checks, which can explain missing rows.
+- Why not C: the drill must open the copy, not the live backup path.
+- Why not D: compare row counts after checking foreign keys, and check `user_version` last against the code's migration list.
 - Ref: [modules/10-durability-backup-and-operations.md](../modules/10-durability-backup-and-operations.md#32-restore-drills), https://www.sqlite.org/pragma.html#pragma_integrity_check
 
 </details>
@@ -1317,7 +1353,7 @@ Verification: `examples/ts/10-durability-backup-and-operations.test.ts`, tests "
 
 <details><summary>Answer</summary>
 
-A changeset stores, for each changed row, the operation, primary key, old and new values. An `UPDATE` whose recorded old values no longer match the target is a conflict. A custom `onConflict` can omit the change, replace the row or abort. Only tables with a declared primary key are tracked, and DDL is not recorded.
+**A.** Reference solution: A changeset stores, for each changed row, the operation, primary key, old and new values. An `UPDATE` whose recorded old values no longer match the target is a conflict. A custom `onConflict` can omit the change, replace the row or abort. Only tables with a declared primary key are tracked, and DDL is not recorded.
 
 - Note: the session extension is built into `node:sqlite` but not into better-sqlite3.
 - Ref: [modules/10-durability-backup-and-operations.md](../modules/10-durability-backup-and-operations.md#6-sessions-and-changesets), https://www.sqlite.org/sessionintro.html
@@ -1376,7 +1412,7 @@ Verification: `examples/ts/11-edge-and-distributed.test.ts`, tests "a replica bu
 
 <details><summary>Answer</summary>
 
-A snapshot of the main file plus every later WAL frame reproduces the database at any commit point. Recovery trusts frames only up to the last one with matching salts, checksum and commit marker, so partial uploads are safe by construction.
+**A.** Reference solution: A snapshot of the main file plus every later WAL frame reproduces the database at any commit point. Recovery trusts frames only up to the last one with matching salts, checksum and commit marker, so partial uploads are safe by construction.
 
 - Ref: [modules/11-edge-and-distributed-sqlite.md](../modules/11-edge-and-distributed-sqlite.md#31-the-principle-proven), https://www.sqlite.org/fileformat2.html#the_write_ahead_log
 
@@ -1401,7 +1437,30 @@ A team runs a single-region SaaS on one application server with SQLite in WAL mo
 
 </details>
 
-### Q-SQLITE-070 · Replicating to the edge · difficulty 3 · scenario
+### Q-SQLITE-070 · Litestream point-in-time restore · difficulty 2 · scenario
+
+Litestream replicates a WAL-mode database to object storage every second. At 14:03 UTC an operator accidentally runs `DELETE FROM orders` with no `WHERE` clause. What is the correct recovery path?
+
+- A) Restore the most recent snapshot plus WAL segments into a new database at a timestamp just before 14:03, verify the row count and `integrity_check`, then atomically swap the application onto the restored file (or re-point the primary after stopping writes).
+- B) Copy the live `-wal` file immediately: it contains the pre-delete frames, so opening a copy of the database with that WAL undoes the delete.
+- C) Set `PRAGMA journal_mode=DELETE` on the live database and restart the process.
+- D) Empty the object-storage bucket and recreate the database from the application's in-memory cache.
+
+<details><summary>Answer</summary>
+
+**A.** Litestream streams WAL frames to object storage and keeps snapshots plus WAL, so it can rebuild a database at a chosen point in time. Restoring into a new file preserves the original evidence and lets you verify the restored state before cutover.
+
+- Why not B: the live `-wal` already contains the committed delete transaction; replaying it reproduces the delete instead of reversing it.
+- Why not C: changing the journal mode changes how new transactions are logged; it does not undo committed SQL.
+- Why not D: deleting the backup destroys the only recovery source, and an in-memory cache is neither authoritative nor transactional.
+
+- Ref: [modules/11-edge-and-distributed-sqlite.md](../modules/11-edge-and-distributed-sqlite.md#32-what-litestream-adds), https://litestream.io/
+
+</details>
+
+---
+
+### Q-SQLITE-071 · Replicating to the edge · difficulty 3 · scenario
 
 A product catalog is written by one admin service (about 5,000 writes per day) and read by users worldwide, with a target of a few milliseconds per read from edge nodes. Stale reads of a few seconds are acceptable, and a user who edits an item must see their change. Which design fits SQLite-based tooling best?
 
@@ -1422,11 +1481,9 @@ A product catalog is written by one admin service (about 5,000 writes per day) a
 
 </details>
 
----
-
 ## D12 · libSQL and Turso
 
-### Q-SQLITE-071 · Lineage · difficulty 1 · single
+### Q-SQLITE-072 · Lineage · difficulty 1 · single
 
 What is the difference between libSQL and Turso Database?
 
@@ -1445,7 +1502,7 @@ What is the difference between libSQL and Turso Database?
 
 </details>
 
-### Q-SQLITE-072 · Version lag · difficulty 2 · scenario
+### Q-SQLITE-073 · Version lag · difficulty 2 · scenario
 
 A migration runs `ALTER TABLE account ALTER COLUMN email SET NOT NULL` on better-sqlite3 13.0.3 (SQLite 3.53.4) in CI and passes, but fails against the production database behind `@libsql/client` 0.18.0. What do you do?
 
@@ -1465,7 +1522,7 @@ A migration runs `ALTER TABLE account ALTER COLUMN email SET NOT NULL` on better
 
 </details>
 
-### Q-SQLITE-073 · Embedded replicas · difficulty 2 · scenario
+### Q-SQLITE-074 · Embedded replicas · difficulty 2 · scenario
 
 An edge worker uses a libSQL embedded replica. A user changes a setting through the API, which writes via the replica; a second client then reads the setting from a different node's replica and sees the old value for several seconds. Explain and propose handling.
 
@@ -1485,7 +1542,7 @@ An edge worker uses a libSQL embedded replica. A user changes a setting through 
 
 </details>
 
-### Q-SQLITE-074 · MVCC conflict · difficulty 3 · hands-on
+### Q-SQLITE-075 · MVCC conflict · difficulty 3 · hands-on
 
 With Turso Database 0.8.3, enable MVCC (`PRAGMA journal_mode = 'mvcc'`) and open two connections to one file. Run `BEGIN CONCURRENT` on both. First update disjoint rows, then update the same row from both. Observable result: disjoint updates both commit; on the same row the second writer's `UPDATE` fails immediately with a write-write conflict that already ended its transaction (an explicit `ROLLBACK` then fails with "no transaction is active"), and re-running the whole transaction succeeds with both increments counted.
 
@@ -1493,13 +1550,13 @@ Verification: `examples/ts/12-libsql-and-turso.test.ts`, tests "MVCC: BEGIN CONC
 
 <details><summary>Answer</summary>
 
-This is optimistic concurrency control with row-level conflict detection: transactions run without locks and a conflict is found when two write the same row. Retry the **whole** transaction, not just the failed statement. For hot rows (a global counter) repeated conflicts can make MVCC slower than SQLite's plain serialised writes.
+**A.** Reference solution: This is optimistic concurrency control with row-level conflict detection: transactions run without locks and a conflict is found when two write the same row. Retry the **whole** transaction, not just the failed statement. For hot rows (a global counter) repeated conflicts can make MVCC slower than SQLite's plain serialised writes.
 
 - Ref: [modules/12-libsql-and-turso.md](../modules/12-libsql-and-turso.md#32-mvcc-and-begin-concurrent), https://docs.turso.tech/tursodb/concurrent-writes
 
 </details>
 
-### Q-SQLITE-075 · Turso compatibility · difficulty 2 · multi
+### Q-SQLITE-076 · Turso compatibility · difficulty 2 · multi
 
 Which of these does Turso Database 0.8.x **not** offer compared with upstream SQLite? (Select all that apply.)
 
@@ -1521,9 +1578,94 @@ Which of these does Turso Database 0.8.x **not** offer compared with upstream SQ
 
 ---
 
+## Full-bank scoring key
+
+Complete answer key for all 76 questions in the bank above (the mock subset below has its own scoring notes). For `hands-on` tasks the letter `A` denotes the verified reference solution.
+
+| Question ID | Domain | Type | Difficulty | Correct Answer | Target Module |
+| --- | --- | --- | --- | --- | --- |
+| Q-SQLITE-001 | What SQLite is | single | 1 | B | Module 01 |
+| Q-SQLITE-002 | Compile-time defaults | scenario | 2 | B | Module 01 |
+| Q-SQLITE-003 | Bindings and defaults | multi | 2 | A, B, E | Module 01 |
+| Q-SQLITE-004 | Result codes | scenario | 1 | B | Module 01 |
+| Q-SQLITE-005 | Version gate | hands-on | 3 | A | Module 01 |
+| Q-SQLITE-006 | Type affinity | single | 1 | B | Module 02 |
+| Q-SQLITE-007 | Type affinity | multi | 2 | A, B, C | Module 02 |
+| Q-SQLITE-008 | rowid alias | scenario | 2 | A | Module 02 |
+| Q-SQLITE-009 | Conflict clauses | scenario | 2 | A | Module 02 |
+| Q-SQLITE-010 | Comparison semantics | single | 3 | C | Module 02 |
+| Q-SQLITE-011 | rowid selection | single | 3 | B | Module 02 |
+| Q-SQLITE-012 | Window frames | scenario | 2 | A | Module 03 |
+| Q-SQLITE-013 | RETURNING | scenario | 2 | B | Module 03 |
+| Q-SQLITE-014 | 12-step rebuild | ordering | 3 | A | Module 03 |
+| Q-SQLITE-015 | Date arithmetic | single | 1 | B | Module 03 |
+| Q-SQLITE-016 | Version drift | scenario | 2 | A | Module 03 |
+| Q-SQLITE-017 | JSON operators | single | 1 | B | Module 03 |
+| Q-SQLITE-018 | Database header | single | 1 | C | Module 04 |
+| Q-SQLITE-019 | Freelist and VACUUM | scenario | 2 | B | Module 04 |
+| Q-SQLITE-020 | Overflow pages | scenario | 2 | A | Module 04 |
+| Q-SQLITE-021 | Overflow formula | single | 3 | B | Module 04 |
+| Q-SQLITE-022 | VACUUM | multi | 2 | A, B, C | Module 04 |
+| Q-SQLITE-023 | Record format | hands-on | 3 | A | Module 04 |
+| Q-SQLITE-024 | Lock states | single | 1 | B | Module 05 |
+| Q-SQLITE-025 | Deferred upgrade deadlock | scenario | 2 | B | Module 05 |
+| Q-SQLITE-026 | Atomic commit | ordering | 2 | A | Module 05 |
+| Q-SQLITE-027 | SQLITE_BUSY on COMMIT | scenario | 1 | B | Module 05 |
+| Q-SQLITE-028 | Crash safety | single | 3 | C | Module 05 |
+| Q-SQLITE-029 | Hot journals | multi | 2 | A, C, E | Module 05 |
+| Q-SQLITE-030 | Hot journal proof | hands-on | 3 | A | Module 05 |
+| Q-SQLITE-031 | Abandoned iterator | scenario | 2 | A | Module 05 |
+| Q-SQLITE-032 | wal-index | single | 1 | B | Module 06 |
+| Q-SQLITE-033 | WAL backups | scenario | 2 | A | Module 06 |
+| Q-SQLITE-034 | Checkpoint starvation | scenario | 2 | A | Module 06 |
+| Q-SQLITE-035 | synchronous in WAL | single | 2 | B | Module 06 |
+| Q-SQLITE-036 | WAL commit path | ordering | 3 | A | Module 06 |
+| Q-SQLITE-037 | Checkpoint modes | multi | 2 | A, B | Module 06 |
+| Q-SQLITE-038 | WAL-reset bug | multi | 3 | B, C, D | Module 06 |
+| Q-SQLITE-039 | BUSY_SNAPSHOT | hands-on | 2 | A | Module 06 |
+| Q-SQLITE-040 | EXPLAIN QUERY PLAN | single | 1 | A | Module 07 |
+| Q-SQLITE-041 | Composite index prefix | multi | 3 | A, B | Module 07 |
+| Q-SQLITE-042 | LIKE optimisation | scenario | 2 | A | Module 07 |
+| Q-SQLITE-043 | Expression index | scenario | 2 | A | Module 07 |
+| Q-SQLITE-044 | sqlite_stat1 | single | 3 | A | Module 07 |
+| Q-SQLITE-045 | Skip-scan | hands-on | 3 | A | Module 07 |
+| Q-SQLITE-046 | Partial index | scenario | 2 | A | Module 07 |
+| Q-SQLITE-047 | Tuning procedure | ordering | 2 | A | Module 07 |
+| Q-SQLITE-048 | FTS5 query input | scenario | 2 | A | Module 08 |
+| Q-SQLITE-049 | BM25 | single | 1 | B | Module 08 |
+| Q-SQLITE-050 | External content | scenario | 2 | A | Module 08 |
+| Q-SQLITE-051 | Substring search | single | 1 | B | Module 08 |
+| Q-SQLITE-052 | Application-defined functions | multi | 3 | A, B, C | Module 08 |
+| Q-SQLITE-053 | Write capacity | scenario | 2 | A | Module 09 |
+| Q-SQLITE-054 | Lost updates | multi | 2 | A, B, C | Module 09 |
+| Q-SQLITE-055 | Event loop | scenario | 2 | A | Module 09 |
+| Q-SQLITE-056 | Network filesystems | scenario | 3 | A | Module 09 |
+| Q-SQLITE-057 | fork() | scenario | 2 | A | Module 09 |
+| Q-SQLITE-058 | Concurrent writers | hands-on | 3 | A | Module 09 |
+| Q-SQLITE-059 | Group commit | single | 2 | B | Module 09 |
+| Q-SQLITE-060 | Live backup | single | 1 | B | Module 10 |
+| Q-SQLITE-061 | Backup API | scenario | 3 | A | Module 10 |
+| Q-SQLITE-062 | Restore drill | ordering | 2 | A | Module 10 |
+| Q-SQLITE-063 | Migrations | scenario | 2 | A | Module 10 |
+| Q-SQLITE-064 | Durability | multi | 3 | A, B, C | Module 10 |
+| Q-SQLITE-065 | Changesets | hands-on | 2 | A | Module 10 |
+| Q-SQLITE-066 | Browser persistence | single | 2 | B | Module 11 |
+| Q-SQLITE-067 | Litestream | scenario | 2 | A | Module 11 |
+| Q-SQLITE-068 | WAL shipping | hands-on | 3 | A | Module 11 |
+| Q-SQLITE-069 | SQLite or PostgreSQL? | scenario | 2 | A | Module 11 |
+| Q-SQLITE-070 | Litestream point-in-time restore | scenario | 2 | A | Module 11 |
+| Q-SQLITE-071 | Replicating to the edge | scenario | 3 | A | Module 12 |
+| Q-SQLITE-072 | Lineage | single | 1 | B | Module 12 |
+| Q-SQLITE-073 | Version lag | scenario | 2 | A | Module 12 |
+| Q-SQLITE-074 | Embedded replicas | scenario | 2 | A | Module 12 |
+| Q-SQLITE-075 | MVCC conflict | hands-on | 3 | A | Module 12 |
+| Q-SQLITE-076 | Turso compatibility | multi | 2 | A, B, C | Module 12 |
+
+---
+
 ## Mock interview (30 questions, 60 minutes)
 
-A full-length simulation of the senior backend / database loop, drawn from the bank above. Allow **60 minutes**: about 1.5 minutes for a single or multi question, 2 minutes for a scenario or ordering question, and 3 to 4 minutes for a hands-on or design question (talk through the task and the observable result; do not run code). Answer from memory first, then open the answer blocks.
+A full-length simulation of the backend / database loop, drawn from the bank above. Allow **60 minutes**: about 1.5 minutes for a single or multi question, 2 minutes for a scenario or ordering question, and 3 to 4 minutes for a hands-on or design question (talk through the task and the observable result; do not run code). Answer from memory first, then open the answer blocks.
 
 **Composition.** The domain mix follows the weights in the table at the top (2 / 3 / 2 / 3 / 3 / 3 / 3 / 2 / 3 / 3 / 2 / 1 questions for D1 to D12). It contains 3 hands-on tasks (items 2, 10 and 16) and 2 design scenarios (item 28, "SQLite or PostgreSQL?", and item 29, "replicate this to the edge").
 
@@ -1557,8 +1699,8 @@ A full-length simulation of the senior backend / database loop, drawn from the b
 | 26  | D10    | Q-SQLITE-063 | scenario          | 2          | 2      |
 | 27  | D10    | Q-SQLITE-064 | multi             | 3          | 3      |
 | 28  | D11    | Q-SQLITE-069 | scenario (design) | 2          | 2      |
-| 29  | D11    | Q-SQLITE-070 | scenario (design) | 3          | 3      |
-| 30  | D12    | Q-SQLITE-072 | scenario          | 2          | 2      |
+| 29  | D11    | Q-SQLITE-071 | scenario (design) | 3          | 3      |
+| 30  | D12    | Q-SQLITE-073 | scenario          | 2          | 2      |
 |     |        |              | **Total**         |            | **66** |
 
 ### Scoring key

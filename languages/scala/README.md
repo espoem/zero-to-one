@@ -38,7 +38,7 @@ flowchart TD
 | 09 | [Functional Streaming: FS2 & ZIO Ecosystem](./modules/09-functional-streaming-fs2-and-zio-ecosystem.md) | FS2 chunked `Pull` & `Stream[F, O]`, `Stream.bracket` resource safety, backpressure, ZIO 2 `ZIO[R, E, A]` & `ZLayer` comparison | [`04-CatsEffectAndFs2Streams.test.scala`](./examples/04-CatsEffectAndFs2Streams.test.scala) |
 | 10 | [Production Scala: Testing, Interop & Evolution](./modules/10-production-scala-testing-interoperability-and-evolution.md) | MUnit & ScalaCheck property laws, `-Werror`/`-Yexplicit-nulls`, Java interop, Scala 2 → 3 migration ("Then vs now"), version history | [`03-CatsLawsAndValidation.test.scala`](./examples/03-CatsLawsAndValidation.test.scala) |
 
-Reference companions: [GLOSSARY.md](./GLOSSARY.md) (EN ↔ CZ), [CHEATSHEET.md](./CHEATSHEET.md), and [exams/README.md](./exams/README.md).
+Reference companions: [STUDY-PATH.md](./STUDY-PATH.md) (ordered route, mastery ladder, job routes, and ownership boundaries), [GLOSSARY.md](./GLOSSARY.md) (EN ↔ CZ), [CHEATSHEET.md](./CHEATSHEET.md), and [exams/README.md](./exams/README.md).
 
 ### Prerequisites
 
@@ -61,7 +61,7 @@ The recognized industry and academic substitutes are:
 | --- | --- | --- | --- | --- |
 | **Functional Programming in Scala Specialization** (5 courses) | EPFL / Scala Center (Coursera) | Active | Graded programming assignments & quizzes covering FP principles, parallel computing, Spark/big-data FP, and capstone | [Coursera Specialization](https://www.coursera.org/specializations/scala) |
 | **Effective Programming in Scala** | EPFL / Scala Center (Coursera) | Active | Scala 3 syntax, ADTs, type classes, collections, error handling, testing, and concurrent programming | [Coursera Course](https://www.coursera.org/learn/effective-scala) |
-| **Senior Scala & Functional Systems Interview Loop** | Industry standard | Active | Technical deep dive: Scala 3 type system, variance, `given`/`using`, metaprogramming, Cats Effect / ZIO runtime semantics, FS2 streaming, and JVM 25 concurrency | [Official Scala 3 Reference](https://docs.scala-lang.org/scala3/reference/) |
+| **Advanced Scala & Functional Systems Interview Loop** | Industry standard | Active | Technical deep dive: Scala 3 type system, variance, `given`/`using`, metaprogramming, Cats Effect / ZIO runtime semantics, FS2 streaming, and JVM 25 concurrency | [Official Scala 3 Reference](https://docs.scala-lang.org/scala3/reference/) |
 
 See [exams/README.md](./exams/README.md) for the 6-domain coverage matrix and [exams/scala-epfl-interview.md](./exams/scala-epfl-interview.md) for the 65-question preparation bank and 30-question / 90-minute timed mock exam.
 

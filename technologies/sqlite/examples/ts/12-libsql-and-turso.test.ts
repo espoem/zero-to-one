@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createClient, type Client } from '@libsql/client';
 import { connect, type Database } from '@tursodatabase/database';
-import { BUNDLED, tempDir } from './helpers.ts';
+import { BUNDLED, tempDir } from './lib/helpers.ts';
+import { mvccConflict } from './lib/12-mvcc.ts';
 
 const tmp = tempDir();
 after(() => tmp.cleanup());
@@ -191,4 +192,10 @@ describe('Turso Database (@tursodatabase/database 0.8.3, Rust rewrite)', () => {
     const again = await connect(path, opts);
     assert.deepEqual(await again.get('SELECT x FROM s'), { x: 'secret-value' });
   });
+});
+
+test('pure MVCC conflict rule: disjoint rows commit, same row conflicts across transactions', () => {
+  assert.equal(mvccConflict([{ tx: 't1', row: 'r1' }], [{ tx: 't2', row: 'r2' }]), false);
+  assert.equal(mvccConflict([{ tx: 't1', row: 'r1' }], [{ tx: 't2', row: 'r1' }]), true);
+  assert.equal(mvccConflict([{ tx: 't1', row: 'r1' }], [{ tx: 't1', row: 'r1' }]), false);
 });

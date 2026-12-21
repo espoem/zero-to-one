@@ -303,8 +303,13 @@ Two independent engineers building this repository across separate continents on
 
 The following CLRS-style pseudocode defines the multi-architecture resolution and layer validation protocol executed by container runtimes during image pull.
 
+**Implementation:** [`examples/ts/lib/containers-model.ts`](../examples/ts/lib/containers-model.ts) exports `resolvePlatformManifest`.
+
+<!-- algorithm: RESOLVE-AND-VALIDATE-OCI-IMAGE lib=../examples/ts/lib/containers-model.ts#resolvePlatformManifest -->
+
 ```text
 RESOLVE-AND-VALIDATE-OCI-IMAGE(indexBlob, targetPlatform, blobStore)
+// invariant: every accepted layer satisfies both the compressed wire digest and the uncompressed diff_id, and layer count equals diff_id count.
 1  parsedIndex = ParseJSON(indexBlob)
 2  selectedManifestDescriptor = NULL
 3
@@ -353,6 +358,10 @@ RESOLVE-AND-VALIDATE-OCI-IMAGE(indexBlob, targetPlatform, blobStore)
 46
 47 return { manifest: manifest, config: config }
 ```
+
+**Optimizations:** Platform selection happens before any layer download so a wrong-architecture request fails fast without wasting bandwidth. Wire digests are verified while streaming compressed bytes and diff IDs while streaming the decompressed tar, avoiding buffering a whole layer in memory. The trade-off is one decompression pass before unpack, which is why lazy snapshotters later add seeking indexes.
+
+**Complexity:** $O(1)$ time to select a platform manifest, then $O(C + U)$ work over compressed bytes $C$ and uncompressed bytes $U$ with $O(1)$ streaming hash memory.
 
 ### Invariants and Verification
 
@@ -422,6 +431,40 @@ RESOLVE-AND-VALIDATE-OCI-IMAGE(indexBlob, targetPlatform, blobStore)
 - **Remediation**: Maintain compatibility on legacy registries by specifying `compression=gzip` or upgrading the container registry to an OCI v1.1-compliant engine (such as Harbor 2.8+, CNCF Distribution v3.0+, or modern cloud registries).
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Recompressing a layer keeps its diff_id stable**
+
+- **Naive assumption / failure mode:** Changing a layer from gzip to zstd produces new diff_ids and forces clients to treat it as different content.
+- **Mechanism and observable signal:** Descriptor digests hash compressed bytes while `diff_ids` hash the uncompressed tar stream; recompressing changes the descriptor digest and size but leaves the diff_id identical, observable by comparing config diff_ids against manifest layer digests across compression variants.
+- **Production practice and trade-off:** Deduplicate and verify filesystem content by diff_id while pinning deployments to manifest digests, accepting that registries may store multiple compressed copies of the same diff_id.
+
+**Case 2: Platform variant mismatch in a fat index**
+
+- **Naive assumption / failure mode:** Matching only `os` and `architecture` is enough to select a compatible manifest from an image index.
+- **Mechanism and observable signal:** Platform objects carry optional fields such as `variant` and `os.version`; selecting on os and architecture alone can choose a manifest built for a different CPU variant, observable as an immediate execution fault or a corrupted startup on hosts with stricter matching.
+- **Production practice and trade-off:** Emit complete platform metadata during multi-architecture builds and have the resolver compare all declared fields, trading index size and metadata maintenance for correct selection.
+
+**Case 3: SOURCE_DATE_EPOCH alone is not a reproducible image**
+
+- **Naive assumption / failure mode:** Exporting `SOURCE_DATE_EPOCH` is sufficient to make two builds byte-for-byte identical.
+- **Mechanism and observable signal:** Reproducibility also needs deterministic tar member ordering, normalized timestamps, and stable ownership; a build that clamps mtime but packs files in inode order still yields different layer digests, observable as two builds of the same commit producing different image digests.
+- **Production practice and trade-off:** Enforce timestamp rewriting, sorted tar entries, and normalized ownership in the build pipeline and assert digest equality in CI, accepting extra build configuration for auditable reproducibility.
+
+## Expert and Niche Boundary Cases
+
+- **Missing platform fails closed — Trigger:** an image index contains only a linux/amd64 manifest and a linux/arm64 host resolves it. **Observable signal:** the resolver returns no descriptor and reports an `exec format error` naming linux/arm64 instead of silently choosing the amd64 manifest. **Blast radius:** a silent fallback would start the wrong architecture binary or produce an opaque crash loop instead of a clear pull error. **Decision/containment rule:** keep platform lookup fail-closed and publish multi-architecture indexes for every host class. Proof: [`../examples/ts/05-oci-image-spec.test.ts`](../examples/ts/05-oci-image-spec.test.ts) › `"gotcha: multi-arch missing platform in OCI index causes exec format error"` — the test asserts amd64 matches while arm64 returns no descriptor and an error mentioning exec format error and linux/arm64.
+- **Referrers keyed by subject with type filter — Trigger:** signatures and SBOM manifests are attached to one base image digest and queried by artifact type. **Observable signal:** querying the subject returns both referrers, while filtering to the Cosign artifact type returns exactly the signature descriptor with its digest. **Blast radius:** attaching artifacts to tags instead of digests lets metadata drift when a tag moves. **Decision/containment rule:** register every supply-chain artifact against an immutable subject digest and filter by artifact type at query time. Proof: [`../examples/ts/05-oci-image-spec.test.ts`](../examples/ts/05-oci-image-spec.test.ts) › `"OCI 1.1 referrers graph links Cosign signatures and Syft SBOMs to subject image"` — the test asserts two total referrers and one filtered signature descriptor matching the Cosign digest.
+- **Digest determinism over arbitrary payloads — Trigger:** the same byte payload is hashed in two separate calls or processes. **Observable signal:** both calls return an identical `sha256:` prefixed digest of 71 characters. **Blast radius:** non-deterministic hashing breaks content addressing, cache reuse, and signature verification. **Decision/containment rule:** always derive descriptors and cache keys from the canonical SHA-256 digest helper rather than ad hoc hashing. Proof: [`../examples/ts/05-oci-image-spec.test.ts`](../examples/ts/05-oci-image-spec.test.ts) › `"property-based test: SHA-256 digest is strictly deterministic for arbitrary string payloads"` — the property test asserts equal digests and the fixed prefixed length for arbitrary strings.
+
+## Continuity
+
+- **Previous module:** [Module 04: Filesystems and Storage: OverlayFS, Snapshotters, Volumes, and Idmapped Mounts](04-filesystems-and-storage.md) — builds the prerequisite layer completed before this module.
+- **Next module:** [Module 06: OCI Runtime Specification and Runtimes: Bundles, Lifecycle, runc, crun, and Sandboxes](06-oci-runtime-spec-and-runtimes.md) — continues from this module into the next layer of the stack.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — stop 5 of 12 on the ordered core route; see the mastery ladder for this module's checkpoints and shelf position.
+- **Cross-track ownership:** [gitlab-ci · Module 06 §4: Keyless Sigstore Cosign v3 Architecture & OIDC Federation](../../../technologies/gitlab-ci/modules/06-supply-chain-security-sbom-cosign-slsa.md#4-keyless-sigstore-cosign-v3-architecture--oidc-federation) owns CI signing and attestation publishing; this track adds the OCI subject and referrers data model that stores those artifacts.
+- **Cross-track ownership:** [security-identity · Module 12 §4: Package Provenance, Sigstore & SLSA Framework](../../../architecture/security-identity/modules/12-supply-chain-and-dependency-security.md#4-package-provenance-sigstore--slsa-framework) owns supply-chain provenance theory and Sigstore trust model; this track adds the image-spec representation of descriptors and v1.1 referrers.
 
 ## Interview Drill
 

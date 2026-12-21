@@ -254,6 +254,70 @@ To optimize long-term storage costs, R2 supports automated **Lifecycle Rules**:
 
 ---
 
+## 9. Executable Model: Multipart Manifest Validation and Assembly
+
+<!-- algorithm: R2_MULTIPART_COMPLETE lib=../examples/lib/edge-models.ts#R2BucketSimulator -->
+
+```text
+R2_MULTIPART_COMPLETE(uploadId, partsOrder)
+1   session = multipartSessions.get(uploadId)
+2   if session is missing then throw "Invalid upload ID"
+3   totalBuffers = empty list
+4   for idx = 0 to length(partsOrder) - 1
+5       // invariant: listed part numbers are strictly ascending and every ETag matches the uploaded part
+6       if idx > 0 and partsOrder[idx].partNumber <= partsOrder[idx - 1].partNumber
+7           throw "Parts must be listed in strictly ascending order"
+8       actualPart = session.parts.get(partsOrder[idx].partNumber)
+9       if actualPart is missing or actualPart.etag != partsOrder[idx].etag
+10          throw "Part mismatch for part <number>"
+11      append actualPart.data to totalBuffers
+12  assembled = concatenate(totalBuffers)
+13  store assembled under session.key with combined ETag
+14  delete uploadId from multipartSessions
+15  return (session.key, combinedEtag, length(assembled))
+```
+
+Validating order and ETags before concatenation guarantees that a rejected manifest leaves the object store untouched and preserves the uploaded byte order on success. Implemented in [`../examples/lib/edge-models.ts`](../examples/lib/edge-models.ts) (`R2BucketSimulator.completeMultipartUpload`) and bounded-checked in `../examples/tla/08-r2-multipart.tla.ts` (bounds: two parts, ascending and descending manifests, 4 actions). Complexity is O(p) manifest checks plus O(total bytes) assembly time and space for the assembled object.
+
+**Optimizations:** fuse validation with concatenation in one pass instead of re-reading the manifest (trade-off: a failed late check has already copied earlier part buffers in streaming implementations, so validating metadata before allocating output is preferable); aborting incomplete sessions and lifecycle rules reclaim orphaned parts (trade-off: a crashed uploader loses resumability after abort).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Presigned upload URL leaks before its expiry window ends**
+
+- **Naive assumption / failure mode:** a short-lived presigned URL is safe because only the authenticated browser receives it.
+- **Mechanism and observable signal:** URLs can leak through browser history, analytics, proxy logs, or screenshots, and anyone holding the URL can `PUT` to the signed object key until expiry; storage audit logs show an unexpected overwrite or object version from an unknown client.
+- **Production practice and trade-off:** keep expiry short, bind keys to server-generated unpredictable paths, validate content length or checksum at the storage layer, and rotate keys on suspected leaks; the trade-off is tighter upload constraints and more ticket round trips in exchange for a smaller exposure window.
+
+**Case 2: Object notifications feed a consumer that writes back into its own bucket**
+
+- **Naive assumption / failure mode:** attaching an `object-create` notification to a media bucket only invokes the thumbnail pipeline once per uploaded original.
+- **Mechanism and observable signal:** the consumer stores each generated thumbnail in the same bucket, which emits another `object-create` event, producing a self-sustaining feedback loop; the queue backlog and storage operation counts grow without new user uploads.
+- **Production practice and trade-off:** route derived outputs to a separate bucket or filter events by key prefix and action, or add an explicit marker in the event payload path; the trade-off is another bucket or filter rule versus an unbounded event loop.
+
+**Case 3: At-least-once event delivery duplicates downstream side effects**
+
+- **Naive assumption / failure mode:** every R2 notification reaches the media queue exactly once, so the consumer can send a push notification per event without deduplication.
+- **Mechanism and observable signal:** queue redelivery after an isolate eviction or retry replays the same object event, producing duplicate thumbnail jobs and duplicate push notifications even though the object bytes are identical.
+- **Production practice and trade-off:** key idempotency on the object key plus ETag or the event identifier and persist a compact deduplication record before side effects; the trade-off is extra state storage and lookup latency for exactly-once effects.
+
+## Expert and Niche Boundary Cases
+
+- **Multipart completion rejects non-ascending manifests — Trigger:** a client submits [`partNumber`] entries out of ascending order or with a mismatched ETag. **Observable signal:** the out-of-order completion throws the ascending-order error before replacing the object, while an ascending manifest completes with the combined byte sequence. **Blast radius:** an accepted misordered manifest would silently corrupt the assembled object and break downstream checksum expectations. **Decision/containment rule:** sort the manifest by part number and compare each ETag to the upload response before calling `complete()`. Proof: [`../examples/05-r2-workflows.test.ts`](../examples/05-r2-workflows.test.ts) › `"enforces strictly ascending part numbers and etag verification in R2 multipart uploads"` — asserts that a descending manifest throws `"Parts must be listed in strictly ascending order"` and that an ascending manifest completes with size 6 and bytes `[1, 2, 3, 4, 5, 6]`.
+- **Part numbers are bounded to 1–10,000 — Trigger:** a multipart uploader labels a part with 0 or 10,001. **Observable signal:** uploadPart rejects with a part-number range error before any session data is stored. **Blast radius:** a corrupt manifest or truncated object if out-of-range values were accepted into the manifest. **Decision/containment rule:** validate part numbering client-side and split very large uploads into at most 10,000 parts with each non-final part at least 5 MiB. Proof: non-executable — the seeded harness covers manifest ordering, not the 1–10,000 range guard in `uploadPart`; see [§4 Multipart Uploads and Invariants](#4-multipart-uploads-and-invariants).
+- **Zero-egress pricing changes architectural selection — Trigger:** a workload downloads multi-terabyte objects across cloud boundaries. **Observable signal:** storage bills show no egress bandwidth line item, changing total cost of ownership versus S3-style providers. **Blast radius:** architecture and vendor decisions rather than per-request behavior; no isolate invariant is involved. **Decision/containment rule:** compare storage, Class A/B operations, and retrieval patterns rather than assuming egress dominates cost. Proof: non-executable — pricing and billing economics cannot be exercised by the hermetic code suite; see [§1 Zero-Egress Economics and Architecture](#1-zero-egress-economics-and-architecture).
+
+## Continuity
+
+- **Previous module:** [Module 07: D1 SQL and Hyperdrive](07-d1-sql-and-hyperdrive.md) covers structured relational rows; R2 stores large binary objects outside database size ceilings.
+- **Next module:** [Module 09: Queues and Durable Workflows](09-queues-and-durable-workflows.md) consumes R2 event notifications and orchestrates durable multi-step background pipelines.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Module 08 is route stop 8 of 12.
+- **Cross-track ownership:** [cloud-foundations · Module 07 §1: Object Storage: Durability vs. Availability](../../../architecture/cloud-foundations/modules/07-storage-classes-and-durability.md#1-object-storage-durability-vs-availability) owns object storage durability, availability, and tiering theory; this track adds R2 zero-egress economics, capability bindings, and multipart protocol invariants.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. What is the economic and operational advantage of Cloudflare R2's zero-egress pricing model?</summary>

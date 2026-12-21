@@ -2,9 +2,9 @@
 
 > **Spec anchors (ECMA-262 17th edition):** §27.2 _Promise Objects_ (§27.2.4.1 `Promise.all`, §27.2.4.2 `allSettled`, §27.2.4.3 `any`, §27.2.4.5 `race`, §27.2.4.8 `try`, §27.2.4.9 `withResolvers`, §27.2.5.4 `then`), §27.7 _AsyncFunction Objects_ (§27.7.5.3 Await), §15.8 _Async Function Definitions_, §20.5.7 _AggregateError_. DOM Standard §3.1 _Interface AbortController_ / §3.2 _Interface AbortSignal_ (`AbortSignal.any`, `AbortSignal.timeout`). TC39 AsyncContext proposal (Stage 2).
 >
-> **Executable proof:** [`examples/07-async-in-depth.test.js`](../examples/07-async-in-depth.test.js), implementations in [`examples/07-async-utils.ts`](../examples/07-async-utils.ts)
+> **Executable proof:** [`examples/07-async-in-depth.test.js`](../examples/07-async-in-depth.test.js), implementations in [`examples/lib/07-async-utils.ts`](../examples/lib/07-async-utils.ts)
 
-[Module 06](06-agents-realms-job-queue.md) explained _when_ promise jobs run. This module is about _using_ promises correctly: combinators, how `async`/`await` desugars, cancellation, error propagation, and controlling concurrency. These are the most common senior-interview coding tasks ("implement `Promise.all`", "write a concurrency-limited pool", "add retry with backoff and cancellation").
+[Module 06](06-agents-realms-job-queue.md) explained _when_ promise jobs run. This module is about _using_ promises correctly: combinators, how `async`/`await` desugars, cancellation, error propagation, and controlling concurrency. These are the most common technical-interview coding tasks ("implement `Promise.all`", "write a concurrency-limited pool", "add retry with backoff and cancellation").
 
 ---
 
@@ -52,6 +52,26 @@ Key facts:
 - **Short-circuiting does not cancel anything.** When `Promise.all` rejects, the other operations keep running, keep consuming sockets and CPU, and their later rejections are silently absorbed (the combinator attached handlers, so they are not reported as unhandled). Cancellation must be wired separately (§4).
 
 ### Implementing `Promise.all`
+
+Implementation: [`examples/lib/07-async-utils.ts`](../examples/lib/07-async-utils.ts).
+
+<!-- algorithm: PROMISE_ALL lib=../examples/lib/07-async-utils.ts#promiseAll -->
+
+```text
+PROMISE_ALL(iterable)
+1  results ← [];  pending ← 0;  index ← 0
+2  for each item in iterable
+3      // invariant: pending equals the count of scheduled items not yet resolved
+4      i ← index;  index ← index + 1;  pending ← pending + 1
+5      Promise.resolve(item).then(
+6          value ↦ results[i] ← value; pending ← pending − 1; if pending = 0 resolve(results),
+7          reject)
+8  if pending = 0 resolve(results)
+```
+
+**Complexity:** O(_n_) scheduling time and O(_n_) result space.
+
+**Optimizations:** Storing by original index `i` avoids sorting completions afterward, and resolving immediately when `pending === 0` after the loop handles empty iterables in one pass; the trade-off is that short-circuiting on the first rejection does not cancel in-flight inputs.
 
 ```js
 function promiseAll(iterable) {
@@ -121,6 +141,28 @@ The first form is correct when each step depends on the previous one or when the
 
 ### A concurrency-limited pool
 
+Implementation: [`examples/lib/07-async-utils.ts`](../examples/lib/07-async-utils.ts).
+
+<!-- algorithm: MAP_WITH_CONCURRENCY lib=../examples/lib/07-async-utils.ts#mapWithConcurrency -->
+
+```text
+MAP_WITH_CONCURRENCY(items, limit, fn, signal)
+1  iterator ← entries(Array.from(items))
+2  failFast ← new AbortController()
+3  combined ← signal ? AbortSignal.any([signal, failFast.signal]) : failFast.signal
+4  spawn max(1, limit) async workers:
+5      for each [i, item] pulled from iterator
+6          // invariant: at most max(1, limit) calls to fn are in flight concurrently
+7          combined.throwIfAborted()
+8          results[i] ← await fn(item, i, combined)  // on throw: failFast.abort(e); rethrow
+9  await Promise.all(workers)
+10 return results
+```
+
+**Complexity:** O(_n_) scheduling overhead, O(_n_) output array, at most O(`limit`) concurrent allocations/sockets.
+
+**Optimizations:** Sharing one `entries()` iterator eliminates mutex locking and per-completion queue rescheduling, and coupling `failFast` with `AbortSignal.any` stops workers from pulling new items after the first failure; the trade-off is materializing `Array.from(items)` up front (memory O(_n_) even for lazy iterables).
+
 ```ts
 export async function mapWithConcurrency<T, R>(
   items: Iterable<T>,
@@ -171,6 +213,26 @@ Combining a caller's signal with a per-attempt timeout: `AbortSignal.any([caller
 
 ### Retry with exponential backoff and jitter
 
+Implementation: [`examples/lib/07-async-utils.ts`](../examples/lib/07-async-utils.ts).
+
+<!-- algorithm: RETRY_WITH_FULL_JITTER lib=../examples/lib/07-async-utils.ts#retry -->
+
+```text
+RETRY_WITH_FULL_JITTER(op, retries, baseMs, maxMs, signal, sleep, random, isRetryable)
+1  for attempt ← 0, 1, 2, ...
+2      // invariant: attempt ≤ retries whenever a new retry sleep is scheduled
+3      signal?.throwIfAborted()
+4      try return await op(attempt, signal)
+5      catch e
+6          if attempt ≥ retries or ¬isRetryable(e) or signal?.aborted throw e
+7          cap ← min(maxMs, baseMs * 2^attempt)
+8          await sleep(random() * cap, signal)
+```
+
+**Complexity:** At most `retries + 1` attempts, O(1) extra space, total backoff bounded by `Σ min(maxMs, baseMs * 2^k)`.
+
+**Optimizations:** Full jitter (`random() * cap`) spreads synchronized client retries uniformly across `[0, cap]`, cutting thundering-herd peaks compared to deterministic exponential backoff; the trade-off is higher tail variance on single-client transient errors (near-zero or near-cap sleeps).
+
 ```ts
 export async function retry<T>(
   op: (attempt: number, signal: AbortSignal) => Promise<T>,
@@ -204,7 +266,7 @@ Rules: retry only idempotent operations (or use idempotency keys); never retry o
 - **Debounce** (trailing): run `fn` only after `ms` without new calls (search-as-you-type).
 - **Throttle**: run at most once per `ms` (scroll handlers).
 
-Both are implemented and tested with fake time in [`examples/07-async-utils.ts`](../examples/07-async-utils.ts). In UI code, prefer `requestAnimationFrame` coalescing for anything visual ([module 06](06-agents-realms-job-queue.md)).
+Both are implemented and tested with fake time in [`examples/lib/07-async-utils.ts`](../examples/lib/07-async-utils.ts). In UI code, prefer `requestAnimationFrame` coalescing for anything visual ([module 06](06-agents-realms-job-queue.md)).
 
 ---
 
@@ -251,6 +313,33 @@ The TC39 **AsyncContext** proposal (Stage 2 as of 2026-10-28) adds `AsyncContext
 | Latency is the _sum_ of calls | sequential awaits of independent operations | start first, await later, or `Promise.all` |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `Promise.all` short-circuiting leaves orphaned requests saturating downstream services**
+
+- **Naive assumption / failure mode:** Expecting `Promise.all` to cancel sibling HTTP or DB calls as soon as the first promise rejects.
+- **Mechanism and observable signal:** Promises represent eventual values rather than cancellable work; after one rejection settles the aggregate promise, remaining operations continue holding sockets, CPU, and DB connections while their eventual rejections are silently absorbed by `all`'s internal handlers.
+- **Production practice and trade-off:** Pass a combined `AbortController` signal (as `mapWithConcurrency` in `examples/lib/07-async-utils.ts` does with `failFast`) into every subtask so the first error aborts siblings; wiring `AbortSignal` everywhere adds parameter plumbing but bounds resource waste and cascade load.
+
+**Case 2: `forEach(async ...)` returns before side effects finish**
+
+- **Naive assumption / failure mode:** Wrapping an async body in `items.forEach(async (x) => { await save(x); })` assumes the loop waits for all writes and propagates errors to the surrounding `try/catch`.
+- **Mechanism and observable signal:** `Array.prototype.forEach` discards returned promises, returning `undefined` synchronously while `save` calls run concurrently with empty result arrays right after the loop (`saved` is `[]`) and any thrown error becomes an unhandled rejection.
+- **Production practice and trade-off:** Replace with `for...of` plus `await` for sequential writes, `Promise.all(items.map(...))` for small bounded fan-out, or `mapWithConcurrency` for large sets, enforced via `no-misused-promises`; choosing the right combinator trades minimal extra code for deterministic completion and error handling.
+
+## Expert and Niche Boundary Cases
+
+- **`Promise.race([])` hangs indefinitely while `Promise.all([])` and `Promise.any([])` settle — Trigger:** Calling `Promise.race`, `Promise.all`, and `Promise.any` on an empty iterable (such as a filtered list of replicas or dynamic tasks). **Observable signal:** `Promise.all([])` fulfills with `[]`, `Promise.any([])` rejects with `AggregateError`, and `Promise.race([])` stays pending forever (memory retained if callers await it). **Blast radius:** Requests awaiting a race over an empty candidate list leak coroutines and hang until an external timeout kills them. **Decision/containment rule:** Guard empty inputs explicitly before calling `Promise.race`, or include a timeout signal/sentinel in the iterable. Proof: [`../examples/07-async-in-depth.test.js`](../examples/07-async-in-depth.test.js) › `"empty inputs: all → [], any → AggregateError, race never settles"` — verifies `all([])`, `any([])` rejection, and `race([])` staying pending.
+- **Code before the first `await` runs synchronously in the caller's turn — Trigger:** An `async` function mutates shared state before reaching its first `await`, or throws synchronously before awaiting. **Observable signal:** Side effects execute before the caller reaches the line following `fn()`, whereas any synchronous throw becomes a rejected promise rather than throwing out of the call expression. **Blast radius:** Ordering bugs when callers expect `fn()` to be deferred, or missed errors if a caller wraps `fn()` in a synchronous `try/catch` without `await`. **Decision/containment rule:** Never rely on `async` to defer initial statements; `await` the returned promise or use `Promise.try` explicitly to handle both sync and async errors uniformly. Proof: [`../examples/07-async-in-depth.test.js`](../examples/07-async-in-depth.test.js) › `"code before the first await runs synchronously in the caller"` — asserts the execution order before the caller continues.
+- **Aborting during retry backoff terminates sleep immediately — Trigger:** Caller's `AbortSignal` fires while `retry()` is waiting inside `defaultSleep` with a long backoff cap (`baseMs: 1000`). **Observable signal:** `defaultSleep` clears its timer on the `'abort'` event (`{ once: true }`), rejects with the caller's abort reason within milliseconds, and `retry` exits without issuing another attempt. **Blast radius:** Retry loops that ignore `signal` during sleep keep timers alive, delay shutdown, and fire duplicate attempts after the request was already cancelled. **Decision/containment rule:** Forward `signal` to both `op` and `sleep`, clear timers on abort, and remove `'abort'` listeners upon normal completion. Proof: [`../examples/07-async-in-depth.test.js`](../examples/07-async-in-depth.test.js) › `"an abort during backoff stops retrying"` — asserts rejection with `/caller gave up/` before the 1000 ms backoff expires.
+
+## Continuity
+
+- **Previous module:** [Module 06: Agents, realms, the job queue and the event loop](06-agents-realms-job-queue.md) specifies the microtask semantics behind promise reactions and `await` tick accounting.
+- **Next module:** [Module 08: Modules](08-modules.md) covers top-level await and asynchronous module graph evaluation.
+- **Study path:** Stop 7 in the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [technologies/nodejs · Module 04: Async control flow and errors](../../../technologies/nodejs/modules/04-async-control-flow-and-errors.md) owns Node.js `EventEmitter`, callback conversion, and process-level rejection policy; [architecture/distributed-systems · Module 12: Verification, testing and fault injection](../../../architecture/distributed-systems/modules/12-verification-testing-and-fault-injection.md) owns retry-amplification/metastable context and formal verification; this track owns ECMAScript promises, combinators, `AbortSignal`, bounded pools, and full-jitter retry utilities.
 
 ## Interview Drill
 

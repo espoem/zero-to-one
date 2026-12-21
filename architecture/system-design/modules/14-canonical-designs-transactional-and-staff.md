@@ -1,4 +1,4 @@
-# Module 14 — Canonical Designs III: Transactional, Infrastructure, and LLM Serving Systems
+# Module 14: Canonical Designs III — Transactional, Infrastructure, and LLM Serving Systems
 
 Transactional contention, financial correctness, microsecond deterministic matching, real-time collaborative state convergence, erasure-coded blob storage, and GPU-bound LLM inference represent the upper tier of modern system design. Unlike read-heavy feeds or approximate analytics, these architectures fail catastrophically if invariants slip: a double-booked stadium seat ruins customer trust, a missing idempotency check double-charges a card, a GC pause in a matching engine drops orders, and naive contiguous KV-cache allocation wastes over 60% of scarce H100/B200 GPU memory. This closing module synthesizes seven Staff/Principal canonical architectures, formalizes deep-dive facilitation and pushback handling, and catalogs how architectural defaults evolved between 2015 and 2026.
 
@@ -1762,6 +1762,38 @@ At Staff and Principal levels, drawing boxes on a whiteboard is table stakes; in
 | **ML / LLM Inference Serving** | **Static Batching** + contiguous `max_seq_len` tensor allocation | Wasted `60–80%` GPU HBM on padding/fragmentation; long prompts stalled short replies | **PagedAttention (vLLM)** + **Continuous Batching** + **Prefill-Decode Disaggregation** + **Prefix Caching** | Enabling disaggregation without high-bandwidth RDMA (NVLink/RoCE) turns KV transfer into a TCP bottleneck worse than co-location |
 | **SLO Alerting & Detection** | **Single-Threshold Static Alerts** (`CPU > 80%` or `5xx > 1%` for `5 min`) | High false-positive pager fatigue on transient blips; completely misses slow `2%` error-budget burns | **SRE Multi-Window Multi-Burn-Rate** alerts (`14.4×` over `1h/5m`, `6×` over `6h/30m`, `1×` over `3d/6h`) | Alerting on per-host averaged `p99`s masks localized brownouts and violates mathematical validity; always aggregate histogram buckets |
 | **API Pagination** | **Static Offset Pagination** (`LIMIT 20 OFFSET 1000000`) | `OFFSET` scans and discards `1M` rows (`O(N)` degradation) and drifts/duplicates items under concurrent inserts | **Keyset / Cursor Pagination** (`WHERE (ts, id) < ($1, $2) ORDER BY ts DESC, id DESC LIMIT 20`) | Passing raw unencrypted DB tuples or mutable sort columns without a unique tie-breaker (`id`) leaks schema internals and skips rows on ties |
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Unfenced hot standby duplicates executions**
+
+- **Naive assumption / failure mode:** Promoting the hot standby after a heartbeat miss is safe because the standby replays the same log, so execution reports cannot duplicate.
+- **Mechanism and observable signal:** During an asymmetric partition the old primary keeps receiving orders through a risk gateway that still routes to the old sequencer epoch, and when the partition heals it rejoins with outbound reports carrying old-epoch sequence numbers; the signal is duplicate `exec_id` values from two primaries and an epoch regression in the execution-report stream at the clearing downstream.
+- **Production practice and trade-off:** Fence by epoch at every client-visible boundary — risk gateway, sequencer, and clearing dedup by `exec_id` — and force a rejoined primary to resync from a snapshot instead of resuming publication (see [§3.5](#35-stock-exchange-deep-dives--failure-modes) hot-standby failover); the trade-off is halting matching during ambiguous partitions against the regulatory and financial cost of duplicate executions.
+
+**Case 2: Token admission ignores KV-block exhaustion**
+
+- **Naive assumption / failure mode:** Token admission in the rate limiter is the capacity limit for LLM serving, because admitted requests have already paid for their prompt and completion tokens.
+- **Mechanism and observable signal:** Prefix-aware routing concentrates one tenant's shared-system-prompt requests on a single replica whose KV-cache blocks exhaust while fleet utilization stays low, so admitted requests queue locally for blocks; the signal is per-replica queue depth and KV evictions rising while limiter admission and fleet GPU use look healthy.
+- **Production practice and trade-off:** Make admission account for estimated KV blocks as well as tokens, route with bounded-load prefix balancing instead of strict prefix hashing, and shed with an explicit retry-after when blocks — not tokens — are the binding resource (see [§6.5](#65-llm-serving-deep-dives--failure-modes) prefix-caching note and TPM/RPM item); the trade-off is lower prefix-cache hit rate and more conservative admission in exchange for TTFT that tracks the resource actually exhausted.
+
+## Expert and Niche Boundary Cases
+
+- **CRDT tombstone collection past causal stability — Trigger:** garbage collection purges tombstones before a long-offline peer has acknowledged the deletion version, and that peer later merges an insert anchored on the purged node. **Observable signal:** merge failures or resurrected deleted text confined to one document after a stale peer reconnects. **Blast radius:** the affected document's collaborators. **Decision/containment rule:** collect tombstones only below the minimum acknowledged version across replicas, and re-bootstrap stale peers from a snapshot instead of merging unbounded history. Proof: non-executable — no CRDT harness exists in `../examples/`; the tombstone rules in [§4.5](#45-collaborative-editing-deep-dives--failure-modes) define the stability condition.
+
+- **Fail-open local limiter overshoot — Trigger:** the shared limiter store is unavailable and each of `N` gateways falls back to a local bucket sized at the full tenant limit. **Observable signal:** upstream admissions during the outage scale with gateway count, with 429s and latency appearing exactly when limiter errors peak. **Blast radius:** the tenant's quota and every upstream sharing that dependency. **Decision/containment rule:** divide the local fallback budget by the live gateway count (or fail closed for strict quotas) so aggregate fallback admission never exceeds the configured limit. Proof: [`../examples/02-rate-limiters.test.ts`](../examples/02-rate-limiters.test.ts) › `"Negative test: N independent per-node limiters behind round-robin LB allow N*limit"` — asserts admitted equals `nodeCount * perNodeLimit` (40 for 4 nodes at limit 10), proving aggregate admission scales with independent limiter count; it does not simulate a shared-store outage triggering the fail-open fallback, which requires the Redis integration harness.
+
+- **Hot-prefix listing against range partitioning — Trigger:** clients list a viral lexicographic prefix, turning a metadata range scan into the bottleneck while object GETs stay healthy. **Observable signal:** LIST latency and metadata-range CPU concentrated on one prefix range. **Blast radius:** listing clients for that prefix, with write availability unaffected. **Decision/containment rule:** spread new writes by salted keys and serve listings from an asynchronously built secondary prefix index, accepting listing lag explicitly. Proof: non-executable — no object-store harness exists in `../examples/`; the metadata partitioning in [§5.5](#55-s3-object-storage-deep-dives--failure-modes) is the affected mechanism.
+
+## Continuity
+
+- **Previous module:** [Module 13: Canonical Designs II](13-canonical-designs-realtime-geo-and-streams.md) covers the streaming and realtime compositions whose ordering assumptions this module makes transactional.
+- **Next module:** [Module 15: Scaling Zero to Millions](15-scale-from-zero-to-millions.md) re-derives these designs as a capacity-evolution path from one server to millions of users.
+- **Study path:** [STUDY-PATH.md — Stop 7 practice shelf](../STUDY-PATH.md#stop-7-practice-shelf-by-archetype) places this module on the **Transactional, inventory, and infrastructure** archetype route; its mastery-ladder row is in [§2.2](../STUDY-PATH.md#22-practice-shelf-modules-19).
+- **Cross-track ownership:** [distributed-systems · Module 11 §5: Tombstone Garbage Collection and Causal Stability](../../../architecture/distributed-systems/modules/11-conflict-free-replicated-data-types-crdts.md#5-tombstone-garbage-collection-and-causal-stability) owns tombstone garbage-collection theory; this track adds tombstone stability horizons and snapshot compaction in a hosted editor (see [§4.5](#45-collaborative-editing-deep-dives--failure-modes)).
+- **Cross-track ownership:** [distributed-systems · Module 09 §5: The Sagas Pattern: Long-Running Distributed Workflows](../../../architecture/distributed-systems/modules/09-distributed-transactions-and-atomic-commit.md#5-the-sagas-pattern-long-running-distributed-workflows) owns saga correctness theory; this track adds PSP orchestration, settlement reconciliation, and ledger posting composition.
 
 ---
 

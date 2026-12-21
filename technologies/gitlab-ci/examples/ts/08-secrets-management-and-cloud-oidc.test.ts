@@ -140,3 +140,36 @@ test('property test: cloud federation always fails when claims audience differs 
     { numRuns: 30 },
   );
 });
+
+test('negative test: correct audience with a foreign project subject is rejected by subject policy', () => {
+  const foreignClaims: GitLabOidcClaims = {
+    iss: 'https://gitlab.com',
+    sub: 'project_path:other-org/other-service:ref_type:branch:ref:main',
+    aud: 'https://iam.amazonaws.com',
+    ref: 'main',
+    ref_type: 'branch',
+    ref_protected: 'true',
+    project_path: 'other-org/other-service',
+    environment: 'production',
+  };
+
+  const laxPolicy: CloudFederationPolicy = {
+    provider: 'aws',
+    expectedAudience: 'https://iam.amazonaws.com',
+    requiredSubjectPattern: /.*/,
+    requireProtectedRef: false,
+  };
+  assert.equal(validateCloudFederationOIDC(foreignClaims, laxPolicy).authorized, true);
+
+  const strictPolicy: CloudFederationPolicy = {
+    provider: 'aws',
+    expectedAudience: 'https://iam.amazonaws.com',
+    requiredSubjectPattern:
+      /^project_path:enterprise-org\/payment-service:ref_type:branch:ref:main$/,
+    requireProtectedRef: true,
+    allowedEnvironments: ['production'],
+  };
+  const strictResult = validateCloudFederationOIDC(foreignClaims, strictPolicy);
+  assert.equal(strictResult.authorized, false);
+  assert.ok(strictResult.reason?.includes('does not match required pattern'));
+});

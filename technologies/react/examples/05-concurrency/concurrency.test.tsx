@@ -28,7 +28,7 @@ import {
   lowestSetBit,
   mergeLanes,
   removeLanes,
-} from './lane-model.ts';
+} from '../lib/05-lane-model.ts';
 
 let roots: Root[] = [];
 async function mount(node: ReactNode) {

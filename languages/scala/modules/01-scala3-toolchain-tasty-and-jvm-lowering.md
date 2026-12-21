@@ -362,6 +362,53 @@ In Scala 2, `trait App` extended `DelayedInit` (removed in Scala 3). The compile
 def loadConfig(env: String): String = s"config-$env"
 ```
 
+## Compiler-Safe Iteration: `@tailrec` Loop Lowering
+
+<!-- algorithm: TAIL_RECURSIVE_FACTORIAL lib=../examples/lib/TailRecursion.scala#TailRecOps -->
+
+The runnable implementation lives in [`TailRecursion.scala`](../examples/lib/TailRecursion.scala) and is exercised by the MUnit suite in `../examples/`.
+
+```text
+TAIL_RECURSIVE_FACTORIAL(n)
+1  acc = 1
+2  k = n
+3  while k > 1
+4      // invariant: acc equals the product of integers k+1..n, so when k reaches 1 acc equals n!
+5      acc = acc * k
+6      k = k - 1
+7  return acc
+```
+
+**Complexity:** $O(n)$ multiplications; the `@tailrec` lowering uses $O(1)$ JVM stack frames, while the `BigInt` accumulator uses $O(n \log n)$ bits for large $n$.
+
+**Optimizations:** Replacing `n * loop(n - 1)` with an accumulator moves the recursive call into tail position; `@tailrec` forces `scalac` to verify that rewrite and lower it to parameter reassignment plus a JVM `goto` back to method entry, eliminating stack growth. The trade-off is an extra mutable-looking accumulator parameter plus the requirement that the method be direct, final or private self-recursion; mutual recursion still needs a trampoline.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Shaded JAR drops `.tasty` files**
+
+- **Naive assumption / failure mode:** Packaging only `**/*.class` entries into an uber-JAR is enough because the JVM executes bytecode at runtime.
+- **Mechanism and observable signal:** Scala 3 stores un-erased types, `inline` bodies, opaque boundaries, and `given` metadata in sibling `.tasty` entries linked to `.class` files by UUID; downstream `scalac` fails during dependency loading with missing-TASTy or unpickling errors while the already-compiled application still runs until it is recompiled.
+- **Production practice and trade-off:** Keep `.tasty` files in published artifacts and assert JAR contents in CI, trading a larger artifact for compile-time compatibility; rollback by republishing the unshaded artifact and removing the broken shade rule from the release pipeline.
+
+**Case 2: Scala 2.13 consumer breaks after a Scala 3.9 or 3.10 rollout**
+
+- **Naive assumption / failure mode:** Keeping `-Ytasty-reader` in a Scala 2.13 build lets it consume any Scala 3 library version published by the shared team.
+- **Mechanism and observable signal:** Scala 2.13's `-Ytasty-reader` reads Scala 3 TASTy only through Scala 3.7, and Scala 3.8+ dropped that reader compatibility; after a library upgrades to Scala 3.9 LTS or 3.10.1, 2.13 consumers fail at `scalac` dependency loading with an unsupported TASTy version error.
+- **Production practice and trade-off:** Publish a Scala 2.13 cross-build or keep the library's TASTy within the 3.3–3.7 bridge window until 2.13 consumers migrate, trading a longer cross-build matrix for consumer compatibility; rollback by republishing the pre-upgrade Scala 3 artifact.
+
+## Expert and Niche Boundary Cases
+
+- **Runtime JDK skew against `-release:25` bytecode — Trigger:** A build compiled with `-release:25` deploys into a container image still pinned to an older JDK such as JDK 21. **Observable signal:** JVM startup aborts with `UnsupportedClassVersionError` naming class file version 69 before any application log is emitted. **Blast radius:** Every deployable artifact sharing the build template fails to boot, not just the changed module. **Decision/containment rule:** Pin the runtime image, CI toolchain, and `.mise.toml` JDK to the same major version and add a container-start smoke test; rollback by redeploying the previous image whose runtime matches its target. Proof: non-executable — the Scala suites in `../examples/` do not launch containers or inspect JVM class-file versions; the claim follows from the class-file version contract in §1 and §4.
+- **Stale `inline` expansion after a library patch — Trigger:** A library changes the body of a public `inline def` in a patch release while an application rebuilds incrementally without recompiling call sites that already inlined the old body. **Observable signal:** The application keeps the old branch while freshly compiled tests show the new branch, and `javap` of the application class still contains the old inlined AST. **Blast radius:** Every downstream caller compiled before the patch runs old logic despite upgrading the dependency. **Decision/containment rule:** Treat public `inline` bodies as part of the binary contract, force clean downstream recompilation in the release pipeline, and delegate heavy logic to non-inline methods; rollback by reverting the patch version. Proof: non-executable — the suites in `../examples/` do not link a precompiled downstream artifact against two library versions.
+- **`@targetName` rename breaks erasure-disambiguated callers — Trigger:** A public overload annotated with `@targetName("fStrings")` is renamed or its annotation changes in a minor release. **Observable signal:** Scala callers recompile cleanly because the source name is unchanged, while Java or reflection callers fail with `NoSuchMethodError` naming the old target name. **Blast radius:** Only non-Scala JVM consumers and reflective frameworks break, so Scala-only tests stay green. **Decision/containment rule:** Treat `@targetName` values as public binary API, run MiMa and a Java-caller smoke test in CI, and keep old target names as forwarding overloads; rollback by restoring the annotation value. Proof: non-executable — the suites in `../examples/` contain no Java clients or reflective dispatch harness.
+
+## Continuity
+
+- **Next module:** [Module 02: ADTs, Enums, Pattern Matching, and Collections](02-adts-enums-pattern-matching-and-collections.md) applies this lowering pipeline to `enum` and GADT encodings, pattern matching, extractors, and immutable collections.
+- **Study path:** [STUDY-PATH.md › Core Route](../STUDY-PATH.md#core-route) — stop 01 of 10; start here and run the checkpoint suite before advancing.
+- **Cross-track ownership:** [functional-programming · Module 01 §4: Higher-Order Functions, Tail Recursion, and Stack Frames](../../../architecture/functional-programming/modules/01-referential-transparency-and-lambda-calculus.md#4-higher-order-functions-tail-recursion-and-stack-frames) owns tail-call, stack-frame, and lambda-calculus theory; this track adds Scala 3 compiler phases, TASTy metadata, and `@tailrec` rejection rules.
+
 ---
 
 ## Interview Drill

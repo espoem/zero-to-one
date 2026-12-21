@@ -42,7 +42,7 @@ const ids = (idx: Index, req: SearchRequest): string[] =>
   idx.search(req).hits.hits.map((h) => h._id);
 
 describe('exam reference answers, offline', () => {
-  it('Q-ECE-047, Q-ECE-109: _id 654321 in a 6-shard index routes to shard 2 in ES 9+ (shard 4 in legacy ES 7/8)', () => {
+  it('Q-ECE-047, Q-ECE-079: _id 654321 in a 6-shard index routes to shard 2 in ES 9+ (shard 4 in legacy ES 7/8)', () => {
     assert.equal(esRoutingHash('654321'), 1424940152);
     // ES 9+ modulo routing: floorMod(1424940152, 6) = 2
     assert.equal(shardId('654321', 6), 2);
@@ -145,7 +145,7 @@ describe('exam reference answers, offline', () => {
     );
   });
 
-  it('Q-ECE-103: range plus exists returns p2 p3 p5', () => {
+  it('Q-ECE-073: range plus exists returns p2 p3 p5', () => {
     const idx = productIndex();
     const res = ids(idx, {
       query: {
@@ -186,7 +186,7 @@ describe('exam reference answers, offline', () => {
     );
   });
 
-  it('Q-ECE-104: LOOKUP JOIN is a left join with one row per match; MV_EXPAND counts skills', () => {
+  it('Q-ECE-074: LOOKUP JOIN is a left join with one row per match; MV_EXPAND counts skills', () => {
     const j = run(
       'FROM employees | KEEP emp_no, languages | LOOKUP JOIN languages_lookup ON languages | SORT emp_no, language_name',
       catalog,
@@ -286,7 +286,7 @@ describe('exam reference answers, offline', () => {
     assert.equal(ds.index({ '@timestamp': 'x', message: 'x' }, 'create', '1'), '1');
   });
 
-  it('Q-ECE-065, Q-ECE-112: same_shard explains the yellow replica; a require filter explains the red primary', () => {
+  it('Q-ECE-065, Q-ECE-082: same_shard explains the yellow replica; a require filter explains the red primary', () => {
     const node: NodeInfo = { name: 'n1', diskUsedPct: 10, attrs: {}, roles: ['data'] };
     const replica = explain({ index: 'y', shard: 0, primary: false, holders: ['n1'] }, [node]);
     assert.equal(replica[0]!.decision, 'NO');

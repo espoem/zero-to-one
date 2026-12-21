@@ -249,6 +249,39 @@ The `prefers-reduced-motion` media query must always be implemented:
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Overlay omitted from the transition list snaps dialogs out of the Top Layer**
+
+- **Naive assumption / failure mode:** Transitioning only `opacity` and `display` on a closing dialog is assumed to keep the dialog visible for the whole exit fade.
+- **Mechanism and observable signal:** Without `overlay 0.3s allow-discrete`, the dialog leaves the Top Layer as soon as the open state is removed, so it disappears immediately while its backing state still animates; keyboard focus lands back on the page before the fade finishes.
+- **Production practice and trade-off:** Include `overlay` and `display` with `allow-discrete` alongside opacity or transform transitions, and pair exit styles with `@starting-style` for entry; the longer transition list adds compatibility risk on engines missing discrete transitions.
+
+**Case 2: Entry transitions need both a starting style and discrete display transition**
+
+- **Naive assumption / failure mode:** Defining `.fade-panel.visible { opacity: 1 }` with a transition is assumed to fade a panel in from `display: none` as soon as the class is added.
+- **Mechanism and observable signal:** Without `@starting-style` and `display ... allow-discrete`, the element has no rendered prior frame at opacity 0, so it appears instantly; with both, display switches to block and opacity interpolates from the starting value. Test panels that appear immediately reveal the missing pair.
+- **Production practice and trade-off:** Provide a starting-style block for every entry transition and keep a reduced-motion override; the extra ruleset must be maintained per component state and can cause a brief jump if the starting and target styles diverge.
+
+**Case 3: Duplicate view-transition-name aborts the whole document transition**
+
+- **Naive assumption / failure mode:** Reusing one `view-transition-name` for several visible product cards is assumed to let each card morph independently.
+- **Mechanism and observable signal:** Names must be unique among elements captured in the transition; a duplicate makes the browser abort the transition and update the DOM abruptly, so the expected morph never appears.
+- **Production practice and trade-off:** Assign unique names to exactly the elements participating in the morph and clear names before capturing the next state; per-element names enable rich morphs but require bookkeeping in list virtualization and shared layouts.
+
+## Expert and Niche Boundary Cases
+
+- **@starting-style plus allow-discrete enables a display:none element to enter with a transition — Trigger:** A `.fade-panel` that is `display: none` and gains `.visible` under `@starting-style` with `display 0.5s allow-discrete`. **Observable signal:** The computed display starts as none before the class and becomes block immediately when `.visible` is added, providing the transitionable rendered state. **Blast radius:** Without the starting-style and discrete transition pair, dialog and off-canvas entries snap or leave the accessibility tree at the wrong moment. **Decision/containment rule:** Model each entry as a hidden state, a starting style, and a visible target with explicit display and overlay transitions. Proof: [`../examples/11-motion-and-starting-style.test.ts`](../examples/11-motion-and-starting-style.test.ts) › `"demonstrates @starting-style defining initial entry transition states"` — asserts computed display is none before the class and block after `.visible` is added.
+- **Duplicate view-transition-name aborts the transition and updates the DOM abruptly — Trigger:** Two visible elements sharing the same `view-transition-name` when `document.startViewTransition()` runs. **Observable signal:** The browser cannot build a one-to-one old/new snapshot pair and skips the pseudo-tree animation, leaving an instant DOM swap. **Blast radius:** Listing pages, product grids, and shared hero images lose their morph when a stale name is not cleared. **Decision/containment rule:** Assign names only to the active participant and remove names from hidden or off-screen duplicates before capturing the next transition. Proof: non-executable — the suite exercises entry transitions only and does not call `startViewTransition()`; see [§3](#custom-element-morphing-with-view-transition-name).
+- **Exiting a Top Layer element without transitioning overlay removes it before the fade ends — Trigger:** Closing a modal dialog whose transition list omits `overlay ... allow-discrete`. **Observable signal:** The dialog disappears while the exit animation duration is still running, and focus returns to the trigger early. **Blast radius:** Backdrops and dialogs visibly snap, and focus restoration races the intended motion. **Decision/containment rule:** Always transition `overlay` with `allow-discrete` together with `display` on dialogs and popovers, and verify exit timing in a browser. Proof: non-executable — the suite covers only the entry direction and has no closing-dialog assertion; see [§1](#1-animating-the-unanimatable-starting-style--discrete-transitions).
+
+## Continuity
+
+- **Previous module:** [Module 10: Color, Theming & Typography](10-color-theming-and-typography.md) supplies the color and typography states that motion transitions between.
+- **Next module:** [Module 12: Responsive & Accessible CSS](12-responsive-and-accessible-css.md) adds the user-preference and forced-colors constraints every animation must respect.
+- **Study path:** Stop 11 of 15 in the ordered route in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route); mastery ladder row in [Mastery Ladder](../STUDY-PATH.md#mastery-ladder).
+- **Cross-track ownership:** [react · Module 11 §1: `<ViewTransition>`](../../../technologies/react/modules/11-animation-and-dom-platform.md#1-) owns the React wrapper component; this track owns CSS transitions, scroll-driven timelines, and the View Transitions pseudo-tree.
+
 ## Interview Drill
 
 <details><summary>1. Why did transitions on properties like `opacity` historically fail to animate when an element switched from `display: none` to `display: block`, and how does `@starting-style` resolve this?</summary>

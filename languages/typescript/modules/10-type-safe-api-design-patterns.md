@@ -511,7 +511,7 @@ The runtime semantics of `using`/`await using` (disposal order, `SuppressedError
 - `await using` accepts `AsyncDisposable | Disposable | null | undefined` and is only allowed where `await` is.
 - Declaring a resource-returning API as `(…) => Connection` with `interface Connection extends Disposable` lets callers choose `using` (scoped) or manual disposal; returning a bare object with a `close()` method gives them no compiler help.
 - `DisposableStack.adopt<T>(value: T, onDispose: (value: T) => void): T` returns the value with its type intact, so non-disposable handles (file descriptors, timers) can be scoped without wrapper classes.
-- Library setup: the types live in `lib.esnext.disposable.d.ts` (included by `lib: ["esnext"]`; not part of `es2025` in TS 7.0.2's lib list). `target` below `es2025`/`esnext` makes `tsc` lower `using` to `try`/`finally` with helpers; Node 26 runs it natively.
+- Library setup: the types live in `lib.esnext.disposable.d.ts` (included by `lib: ["esnext"]`; not part of `es2025` in TypeScript 7.1.2's lib list). `target` below `es2025`/`esnext` makes `tsc` lower `using` to `try`/`finally` with helpers; Node 26 runs it natively.
 
 **Design rule.** Make the resource type itself `Disposable` rather than returning a separate disposer: a `Disposable` value cannot be forgotten in a `using` block, while a returned `() => void` is easy to drop (lint for floating disposables where your linter supports it).
 
@@ -541,7 +541,9 @@ class Service {
 }
 ```
 
-A field decorator returns an **initializer transformer** `(initial: V) => V`; its type is checked against the field type through `ClassFieldDecoratorContext<This, V>`. Decorator metadata (`context.metadata`, `Symbol.metadata`) is typed by `lib.esnext.decorators`. Evaluation order, `addInitializer`, and the `accessor` keyword at runtime belong to `languages/javascript`.
+A field decorator returns an **initializer transformer** `(initial: V) => V`; its type is checked against the field type through `ClassFieldDecoratorContext<This, V>`. Decorator metadata (`context.metadata`, `Symbol.metadata`) is typed by `lib.esnext.decorators`.
+
+**Evaluation and application order delta.** For multiple decorators on the same class member, standard decorators follow the TC39 order: decorator expressions are evaluated top-to-bottom in source order, then the resulting decorator functions are invoked bottom-to-top so the decorator written closest to the member applies first. Full member-kind ordering (`addInitializer`, fields, accessors) and runtime helpers are owned by [javascript · Module 09 §5: Decorators (Stage 2.7, runtime semantics)](../../../languages/javascript/modules/09-metaprogramming.md#5-decorators-stage-27-runtime-semantics).
 
 Decorators are **not erasable syntax**: they compile to helper calls. Node 26's type stripping rejects them, and V8 does not yet run them natively, so decorated code needs `tsc` or a bundler transform (the example file is type-checked only).
 
@@ -552,7 +554,7 @@ Decorators are **not erasable syntax**: they compile to helper calls. Node 26's 
 | Signature | `(target, propertyKey, descriptor) => descriptor \| void` | `(value, context) => replacement \| void` |
 | Parameter decorators | Yes (used by Angular, NestJS DI) | No |
 | Type metadata | `emitDecoratorMetadata` emits `design:type`/`design:paramtypes` via `reflect-metadata` | No type metadata; `context.metadata` is a plain object you fill |
-| Status in TS 7.0.2 | **Still supported** (a fixture with both flags compiles and emits `__decorate`/`__metadata`; the 7.0 post does not mention them) | Default when the flag is off |
+| Status in TypeScript 7.1.2 | **Still supported** (a fixture with both flags compiles and emits `__decorate`/`__metadata`; the 7.0 post does not mention them) | Default when the flag is off |
 
 **Why it changed.** The legacy proposal was never standardised; the TC39 design has different semantics (decorators receive the original value and a context object, and cannot see parameter types). **Migration:** frameworks that rely on parameter decorators or `design:paramtypes` (NestJS, Angular, TypeORM, InversifyJS) still need the legacy mode; new code should use standard decorators. **Pitfall:** the two modes cannot be mixed in one project; flipping `experimentalDecorators` changes the meaning of every `@` in the program, and esbuild/Node stripping cannot emit legacy metadata at all.
 
@@ -745,6 +747,40 @@ const machine = defineStateMachine({
 ```
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A branded type can be forged by a cast at the boundary**
+
+- **Naive assumption / failure mode:** A service treats a parameter typed `UserId` as proof that the identifier was validated by the smart constructor, assuming no code path can produce the brand without calling it.
+- **Mechanism and observable signal:** Brands are phantom properties erased at runtime, so `'not-a-uuid' as UserId` compiles and every downstream function receives an unvalidated string; the failure appears later as a malformed query key or a 404 rather than at the boundary.
+- **Production practice and trade-off:** Keep the smart constructor as the only exported way to create a brand, run it at every external boundary, and treat branded parameters as internal contracts; the boundary validation costs one parse per request but prevents casts from bypassing validation.
+
+**Case 2: An assertion arrow assigned to an unannotated constant loses narrowing**
+
+- **Naive assumption / failure mode:** A team writes `const assertDefined = (v: unknown): asserts v is object => { ... }` and expects calls to narrow the argument as a `function` declaration would.
+- **Mechanism and observable signal:** Assertion signatures require every name in the call target to have an explicit type annotation; the unannotated `const` arrow triggers **TS2775**, or narrows nothing, so the variable remains `unknown` after the assertion.
+- **Production practice and trade-off:** Use a `function` declaration or annotate the constant with an explicit function type carrying `asserts`, accepting one type alias per assertion helper in exchange for reliable control-flow narrowing.
+
+**Case 3: Decorated classes fail under type-stripping runtimes**
+
+- **Naive assumption / failure mode:** A library ships decorators and assumes Node's native TypeScript execution or esbuild produces the same metadata and decorator behavior as `tsc`.
+- **Mechanism and observable signal:** Decorators compile to helper calls and are not erasable syntax; Node 26 stripping rejects them, and esbuild cannot emit legacy `emitDecoratorMetadata` reflection data, so startup fails or dependency-injection metadata is missing at runtime.
+- **Production practice and trade-off:** Keep decorators behind a `tsc` or bundler build that emits helpers and metadata, and type the decorated code in a separate build target; the build step adds configuration but makes runtime behavior consistent across services.
+
+## Expert and Niche Boundary Cases
+
+- **`using` rejects non-disposables at compile time and runtime — Trigger:** Binding an object with only a `close()` method through `using`, alongside a `null` binding that must be skipped. **Observable signal:** The non-disposable binding is a `@ts-expect-error` and throws a `TypeError` at runtime, while `using nothing = null` is accepted. **Blast radius:** APIs returning `{ close() }` instead of `Disposable` fail when callers adopt `using`, and fake resources that pass a cast can crash at block exit. **Decision/containment rule:** Make resource types implement `Disposable` (`[Symbol.dispose]`) and let `using` accept `Disposable | null | undefined`. Proof: [`../examples/10-api-design/resource-management-typing.test.ts`](../examples/10-api-design/resource-management-typing.test.ts) › `"only Disposable values (or null/undefined) may be bound with `using`"` — asserts the `@ts-expect-error` and runtime `TypeError` for the non-disposable value and that `null` is allowed.
+- **`DisposableStack` orders heterogeneous cleanups LIFO with typed handles — Trigger:** Adopting a non-disposable handle, deferring a closure, and registering a `Disposable` in one stack. **Observable signal:** `adopt` returns the original `{ fd: number }` type and, after block exit, the log records disposal in reverse registration order `['closed', 'deferred', 'close fd 3']`. **Blast radius:** Resource stacks with mixed handle types can release in the wrong order or lose the handle's static type if adopt were typed as `unknown`. **Decision/containment rule:** Register cleanups in acquisition order and rely on stack LIFO disposal; keep `adopt` generic in the handle type. Proof: [`../examples/10-api-design/resource-management-typing.test.ts`](../examples/10-api-design/resource-management-typing.test.ts) › `"DisposableStack collects heterogeneous cleanups with typed adopt/defer"` — asserts the adopted handle's `{ fd: number }` type and the exact LIFO log order.
+- **`await using` waits for asynchronous disposal before leaving the block — Trigger:** Exiting a block that binds an `AsyncDisposable` through `await using`. **Observable signal:** The async disposer pushes `'drained'` to the log, and the log equals `['drained']` immediately after the block completes. **Blast radius:** Async resources such as connection pools or flushed writers can be torn down while background work is still in flight if treated as synchronous disposables. **Decision/containment rule:** Bind async-only resources with `await using` inside an async function; use synchronous `using` only for synchronous disposers. Proof: [`../examples/10-api-design/resource-management-typing.test.ts`](../examples/10-api-design/resource-management-typing.test.ts) › `"AsyncDisposable requires `await using`"` — asserts the `await using` block completes with the async disposer logged as `['drained']`.
+
+## Continuity
+
+- **Previous module:** [Module 09: Type-Level Programming II — Conditional, Mapped & Recursive Types](09-conditional-mapped-and-recursive-types.md) supplied mapped and conditional types; this module applies them to brands, builders, decorators, and resource APIs.
+- **Next module:** [Module 11: Runtime Boundaries — Validation, Zod 4 & Standard Schema](11-runtime-boundaries-validation.md) turns the branded-type boundary into parse-don't-validate schemas at runtime.
+- **Study path:** Stop 10 of the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [javascript · Module 10 §2: using and await using](../../../languages/javascript/modules/10-resource-management-temporal.md#2-using-and-await-using) owns explicit resource management runtime semantics and disposal order; this track adds `Disposable`/`AsyncDisposable` typing and `using` call-site rules.
+- **Cross-track ownership:** [javascript · Module 09 §5: Decorators (Stage 2.7, runtime semantics)](../../../languages/javascript/modules/09-metaprogramming.md#5-decorators-stage-27-runtime-semantics) owns decorator evaluation order and runtime helpers; this track adds standard versus legacy decorator signatures and `context` typing.
 
 ## Interview Drill
 

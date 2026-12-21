@@ -1,6 +1,6 @@
-# Senior Systems Engineering Networking Technical Interview Preparation Bank
+# Staff/Principal Systems Engineering Networking Technical Interview Preparation Bank
 
-This question bank provides an exhaustive, interview-grade preparation reference for Senior Site Reliability Engineers (SRE), Network Infrastructure Engineers, and Cloud Systems Architects. Every question is grounded in production failure modes, low-level packet mechanics, RFC specifications, and operating system kernel realities.
+This question bank provides an exhaustive, interview-grade preparation reference for Staff/Principal Site Reliability Engineers (SRE), Network Infrastructure Engineers, and Cloud Systems Architects. Every question is grounded in production failure modes, low-level packet mechanics, RFC specifications, and operating system kernel realities.
 
 ---
 
@@ -35,7 +35,7 @@ In modern production systems, why is the OSI 7-layer model considered a descript
 - Why not A: OSI software suites (CLNP, FTAM) ran on early systems but lost commercial adoption to simpler IP implementations.
 - Why not C: RDMA bypasses kernel socket layers for memory transfers, but internet traffic predominantly traverses IP/TCP stacks.
 - Why not D: IEEE 802 defines link-layer standards (802.3 Ethernet, 802.11 Wi-Fi), which map directly to OSI Layer 2.
-- Ref: [modules/01-layers-and-packets.md](../modules/01-layers-and-packets.md#1-architectural-models-osi-reference-vs-tcpip-implementation), Kurose & Ross 9th ed., Section 1.5.
+- Ref: [modules/01-layers-and-packets.md](../modules/01-layers-and-packets.md#1-architectural-models-osi-reference-vs-tcpip-implementation), Kurose & Ross 9th ed., Section 1.5, https://www.rfc-editor.org/rfc/rfc1122.html.
 
 </details>
 
@@ -55,7 +55,7 @@ An engineer notices that a high-throughput video streaming service experiences s
 - Why not A: Modern packet-switched internet backbones do not use circuit-switched reservation.
 - Why not C: Asymmetric routing alters paths between forward and reverse flows, but does not cause transient buffer drops by itself.
 - Why not D: Router ASICs verify and recompute IPv4 checksums in hardware at wire rate with sub-microsecond latency.
-- Ref: [modules/01-layers-and-packets.md](../modules/01-layers-and-packets.md#packet-switching-vs-circuit-switching--statistical-multiplexing), Stevens TCP/IP Illustrated Vol. 1.
+- Ref: [modules/01-layers-and-packets.md](../modules/01-layers-and-packets.md#packet-switching-vs-circuit-switching--statistical-multiplexing), Stevens TCP/IP Illustrated Vol. 1, https://www.rfc-editor.org/rfc/rfc1122.html.
 
 </details>
 
@@ -75,7 +75,7 @@ When an application transmits an HTTP/1.1 payload across an Ethernet local area 
 - Why not A: The TCP segment must be encapsulated within the IPv4 packet, not vice versa.
 - Why not C: Ethernet framing happens at the lowest data link layer immediately before physical bit transmission.
 - Why not D: HTTP/1.1 operates over TCP, not UDP.
-- Ref: [modules/01-layers-and-packets.md](../modules/01-layers-and-packets.md#protocol-data-units-pdus-and-encapsulation), RFC 1122.
+- Ref: [modules/01-layers-and-packets.md](../modules/01-layers-and-packets.md#protocol-data-units-pdus-and-encapsulation), RFC 1122, https://www.rfc-editor.org/rfc/rfc1122.html.
 
 </details>
 
@@ -95,7 +95,7 @@ A client host on an enterprise network attempts to perform a TLS 1.3 handshake w
 - Why not A: Small HTTP API requests succeed, proving DNS resolution completed.
 - Why not C: Window scale failure would restrict throughput to 64 KB, but would not stall connection establishment.
 - Why not D: The client sends SNI in `ClientHello`, not the server.
-- Ref: [modules/01-layers-and-packets.md](../modules/01-layers-and-packets.md#protocol-data-units-pdus-and-encapsulation), RFC 1191, RFC 2923.
+- Ref: [modules/01-layers-and-packets.md](../modules/01-layers-and-packets.md#protocol-data-units-pdus-and-encapsulation), RFC 1191, RFC 2923, https://www.rfc-editor.org/rfc/rfc1191.html.
 
 </details>
 
@@ -115,7 +115,7 @@ As an IPv4 packet traverses three Layer 3 router hops from source host `10.0.1.5
 - Why not A: Without NAT, IP source and destination addresses remain immutable across router hops.
 - Why not C: Layer 2 MAC headers have local link scope and are discarded at every L3 hop.
 - Why not D: Total Length remains identical unless fragmentation occurs.
-- Ref: [modules/02-link-layer-and-switching.md](../modules/02-link-layer-and-switching.md#1-the-ethernet-ii-dix-frame-architecture), Stevens TCP/IP Illustrated Vol. 1.
+- Ref: [modules/02-link-layer-and-switching.md](../modules/02-link-layer-and-switching.md#1-the-ethernet-ii-dix-frame-architecture), Stevens TCP/IP Illustrated Vol. 1, https://www.rfc-editor.org/rfc/rfc826.html.
 
 </details>
 
@@ -140,7 +140,7 @@ Order the following protocol data unit stages from the highest OSI layer down to
 - Why not B: Layer 4 TCP encapsulation must precede Layer 3 IPv4 encapsulation.
 - Why not C: Application payload must exist before the transport layer can segment it.
 - Why not D: Ethernet header and trailer are applied at the final data link layer.
-- Ref: [modules/01-layers-and-packets.md](../modules/01-layers-and-packets.md#protocol-data-units-pdus-and-encapsulation).
+- Ref: [modules/01-layers-and-packets.md](../modules/01-layers-and-packets.md#protocol-data-units-pdus-and-encapsulation), https://www.rfc-editor.org/rfc/rfc1122.html.
 
 </details>
 
@@ -160,7 +160,7 @@ What is the standard Maximum Transmission Unit (MTU) of an Ethernet II frame, an
 - Why not A: 9000 bytes corresponds to Jumbo frames used in internal storage and datacenter networks.
 - Why not C: 1518 bytes is the maximum frame size on the wire ($1500\text{ MTU} + 14\text{ Header} + 4\text{ FCS}$).
 - Why not D: 1460 bytes is the MSS, not the link MTU.
-- Ref: [modules/01-layers-and-packets.md](../modules/01-layers-and-packets.md#protocol-data-units-pdus-and-encapsulation), RFC 894.
+- Ref: [modules/01-layers-and-packets.md](../modules/01-layers-and-packets.md#protocol-data-units-pdus-and-encapsulation), RFC 894, https://www.rfc-editor.org/rfc/rfc894.html.
 
 </details>
 
@@ -180,7 +180,7 @@ A network engineer deploys an ECMP (Equal-Cost Multi-Path) hashing configuration
 - Why not A: Layer 2 hashing causes polarization (uneven link utilization), but does not cause packet reordering within a single flow.
 - Why not C: ARP cache exhaustion drops packets entirely rather than reordering them across links.
 - Why not D: SACK helps TCP recover from loss, but does not cause packet reordering across the physical fabric.
-- Ref: [modules/01-layers-and-packets.md](../modules/01-layers-and-packets.md#packet-switching-vs-circuit-switching--statistical-multiplexing), RFC 2991.
+- Ref: [modules/01-layers-and-packets.md](../modules/01-layers-and-packets.md#packet-switching-vs-circuit-switching--statistical-multiplexing), RFC 2991, https://www.rfc-editor.org/rfc/rfc2991.html.
 
 </details>
 
@@ -200,7 +200,7 @@ Why does the physical wire layout of an Ethernet II frame require a minimum payl
 - Why not A: Alignment optimizations are managed by operating system drivers and compilers, not IEEE standards.
 - Why not C: IP headers require a minimum of 20 bytes, which easily fits within 46 bytes.
 - Why not D: MAC addresses occupy 12 bytes of the frame header, not the payload.
-- Ref: [modules/02-link-layer-and-switching.md](../modules/02-link-layer-and-switching.md#1-the-ethernet-ii-dix-frame-architecture), IEEE 802.3.
+- Ref: [modules/02-link-layer-and-switching.md](../modules/02-link-layer-and-switching.md#1-the-ethernet-ii-dix-frame-architecture), IEEE 802.3, https://www.ieee802.org/.
 
 </details>
 
@@ -219,9 +219,9 @@ Which of the following statements regarding the Bandwidth-Delay Product (BDP) an
 
 - **A is true**: BDP defines the capacity of the network pipe in flight.
 - **B is true**: Without RFC 7323 Window Scaling, the maximum unscaled receive window is $2^{16} - 1 = 65,535\text{ bytes}$. On a 10 Gbps link with 70 ms RTT ($\text{BDP} \approx 87.5\text{ MB}$), an unscaled 64 KB window limits maximum achievable throughput to $\frac{64\text{ KB}}{0.070\text{ s}} \approx 7.48\text{ Mbps}$, utilizing less than 0.1% of available bandwidth.
-- **C is false**: Unchecked router buffering causes Bufferbloat, inflating queueing latency by hundreds of milliseconds without improving throughput.
-- **D is false**: Propagation delay is governed by the speed of light in silica fiber ($s \approx 200,000\text{ km/s}$) and physical distance; bandwidth increases transmission (serialization) speed only.
-- Ref: [modules/01-layers-and-packets.md](../modules/01-layers-and-packets.md#5-the-bandwidth-delay-product-bdp), RFC 7323.
+- Why not C: Unchecked router buffering causes Bufferbloat, inflating queueing latency by hundreds of milliseconds without improving throughput and capacity stays bounded by the bottleneck link.
+- Why not D: Propagation delay is governed by the speed of light in silica fiber ($s \approx 200,000\text{ km/s}$) and physical distance; bandwidth increases transmission (serialization) speed only.
+- Ref: [modules/01-layers-and-packets.md](../modules/01-layers-and-packets.md#5-the-bandwidth-delay-product-bdp), RFC 7323, https://www.rfc-editor.org/rfc/rfc7323.html.
 
 </details>
 
@@ -241,7 +241,7 @@ During an audit of a containerized Kubernetes cluster running on bare-metal serv
 - Why not A: HTTP/3 operates over UDP, not TCP.
 - Why not C: If port 4789 were blocked, all cross-host traffic would fail, not merely large packets.
 - Why not D: `veth` interfaces support arbitrary MTUs up to 65,535 bytes.
-- Ref: [modules/14-linux-networking-ops.md](../modules/14-linux-networking-ops.md#7-cloud-virtualization--overlay-networks-vxlan-rfc-7348), RFC 7348.
+- Ref: [modules/14-linux-networking-ops.md](../modules/14-linux-networking-ops.md#7-cloud-virtualization--overlay-networks-vxlan-rfc-7348), RFC 7348, https://www.rfc-editor.org/rfc/rfc7348.html.
 
 </details>
 
@@ -261,7 +261,7 @@ Why do IP packet captures recorded at high-throughput 100 Gbps network interface
 - Why not A: Token ring is obsolete and does not explain 64 KB packets on modern interfaces.
 - Why not C: IPsec encapsulation increases packet size by 50–70 bytes, not 64,000 bytes.
 - Why not D: Setting `snaplen` to 0 (or 65,535 in legacy tcpdump) instructs the capture tool to record the entire packet, but does not alter packet size on the wire.
-- Ref: [modules/01-layers-and-packets.md](../modules/01-layers-and-packets.md#3-dissecting-the-wire-the-libpcap-binary-architecture), Linux Kernel Networking Documentation.
+- Ref: [modules/01-layers-and-packets.md](../modules/01-layers-and-packets.md#3-dissecting-the-wire-the-libpcap-binary-architecture), Linux Kernel Networking Documentation, https://www.tcpdump.org/.
 
 </details>
 
@@ -285,7 +285,7 @@ During the TCP 3-way handshake (RFC 9293), what is the primary security reason f
 - Why not B: Socket buffer space is communicated via the 16-bit Window Size field and Window Scale option.
 - Why not C: RTT is measured dynamically after the handshake using timestamps or segment acknowledgment timing.
 - Why not D: TLS 1.3 support is negotiated during the TLS `ClientHello` handshake, not the L4 TCP handshake.
-- Ref: [modules/06-tcp-internals.md](../modules/06-tcp-internals.md#2-the-11-state-tcp-finite-state-machine-fsm), RFC 6528, RFC 9293.
+- Ref: [modules/06-tcp-internals.md](../modules/06-tcp-internals.md#2-the-11-state-tcp-finite-state-machine-fsm), RFC 6528, RFC 9293, https://www.rfc-editor.org/rfc/rfc6528.html.
 
 </details>
 
@@ -305,7 +305,7 @@ An edge API gateway is subjected to a distributed SYN flood attack where hundred
 - Why not A: SACK enables efficient retransmission of non-contiguous dropped blocks, but does not prevent SYN queue exhaustion.
 - Why not C: ECN signals congestion without drops, but requires established connection state.
 - Why not D: Nagle's algorithm coalesces small outbound data writes, having no impact on handshake state.
-- Ref: [modules/06-tcp-internals.md](../modules/06-tcp-internals.md#2-the-11-state-tcp-finite-state-machine-fsm), RFC 4987.
+- Ref: [modules/06-tcp-internals.md](../modules/06-tcp-internals.md#2-the-11-state-tcp-finite-state-machine-fsm), RFC 4987, https://www.rfc-editor.org/rfc/rfc4987.html.
 
 </details>
 
@@ -325,7 +325,7 @@ What are the four fields contained in the standard, fixed 8-byte UDP header (RFC
 - Why not A: IP addresses reside in the Layer 3 IP header, not the Layer 4 UDP header.
 - Why not C: Sequence and Acknowledgment numbers are TCP header fields.
 - Why not D: Window Size and control flags belong to the TCP header.
-- Ref: [modules/05-udp-and-sockets.md](../modules/05-udp-and-sockets.md#1-the-user-datagram-protocol-udp-architecture), RFC 768.
+- Ref: [modules/05-udp-and-sockets.md](../modules/05-udp-and-sockets.md#1-the-user-datagram-protocol-udp-architecture), RFC 768, https://www.rfc-editor.org/rfc/rfc768.html.
 
 </details>
 
@@ -345,7 +345,7 @@ A real-time multiplayer gaming backend transmits player coordinate updates every
 - Why not A: Window scaling dictates buffer capacity, not in-order delivery stalls.
 - Why not C: PMTUD affects oversized packets, not packet drop recovery.
 - Why not D: Epoll is a Linux event polling mechanism, not a transport protocol property.
-- Ref: [modules/05-udp-and-sockets.md](../modules/05-udp-and-sockets.md#1-the-user-datagram-protocol-udp-architecture), RFC 9293.
+- Ref: [modules/05-udp-and-sockets.md](../modules/05-udp-and-sockets.md#1-the-user-datagram-protocol-udp-architecture), RFC 9293, https://www.rfc-editor.org/rfc/rfc9293.html.
 
 </details>
 
@@ -365,7 +365,7 @@ How does the QUIC protocol (RFC 9000) eliminate transport-layer Head-of-Line (Ho
 - Why not A: QUIC is a fully reliable transport protocol providing cryptographic integrity and retransmission.
 - Why not C: QUIC multiplexes hundreds of streams over a single UDP socket.
 - Why not D: TLS 1.3 is mandatorily integrated into QUIC headers and payload encryption.
-- Ref: [modules/11-quic-and-http-3.md](../modules/11-quic-and-http-3.md#5-independent-streams-complete-elimination-of-transport-head-of-line-blocking), RFC 9000.
+- Ref: [modules/11-quic-and-http-3.md](../modules/11-quic-and-http-3.md#5-independent-streams-complete-elimination-of-transport-head-of-line-blocking), RFC 9000, https://www.rfc-editor.org/rfc/rfc9000.html.
 
 </details>
 
@@ -385,7 +385,7 @@ How does the standard UNIX `traceroute` utility identify intermediate router hop
 - Why not A: The IP Record Route option exists in IPv4, but is restricted to 9 hops due to 40-byte option size limits.
 - Why not C: BGP Looking Glass servers are diagnostic web portals, not wire protocols used by client traceroute.
 - Why not D: ARP operates only within a local Layer 2 broadcast domain and cannot traverse routers.
-- Ref: [modules/03-ip-addressing-and-routing.md](../modules/03-ip-addressing-and-routing.md#6-icmp-mechanics--traceroute-operation), RFC 792.
+- Ref: [modules/03-ip-addressing-and-routing.md](../modules/03-ip-addressing-and-routing.md#6-icmp-mechanics--traceroute-operation), RFC 792, https://www.rfc-editor.org/rfc/rfc792.html.
 
 </details>
 
@@ -405,7 +405,7 @@ An engineer runs `traceroute` across a corporate WAN and notices that while hops
 - Why not A: If physical fiber were degraded, all downstream hops (5 through 12) would also report high packet loss.
 - Why not C: An invalid default gateway would prevent packets from reaching hop 5.
 - Why not D: Traceroute probes are tiny packets (typically under 100 bytes) unaffected by MTU limits.
-- Ref: [modules/03-ip-addressing-and-routing.md](../modules/03-ip-addressing-and-routing.md#6-icmp-mechanics--traceroute-operation), RFC 1812.
+- Ref: [modules/03-ip-addressing-and-routing.md](../modules/03-ip-addressing-and-routing.md#6-icmp-mechanics--traceroute-operation), RFC 1812, https://www.rfc-editor.org/rfc/rfc1812.html.
 
 </details>
 
@@ -425,7 +425,7 @@ What is a Gratuitous ARP (GARP) message, and what operational role does it play 
 - Why not A: Standard ARP requests specify the gateway IP as target, not the sender's own IP.
 - Why not C: ARP is an unencrypted, plaintext Layer 2 protocol.
 - Why not D: ARP is a broadcast protocol bounded by Layer 2 domains; routers do not forward ARP broadcasts.
-- Ref: [modules/02-link-layer-and-switching.md](../modules/02-link-layer-and-switching.md#5-ipv4-arp-vs-ipv6-neighbor-discovery-protocol-ndp), RFC 826.
+- Ref: [modules/02-link-layer-and-switching.md](../modules/02-link-layer-and-switching.md#5-ipv4-arp-vs-ipv6-neighbor-discovery-protocol-ndp), RFC 826, https://www.rfc-editor.org/rfc/rfc826.html.
 
 </details>
 
@@ -445,7 +445,7 @@ Why does the TLS 1.3 handshake (RFC 8446) achieve complete session establishment
 - Why not A: Static RSA key exchange is completely prohibited in TLS 1.3 due to lack of forward secrecy.
 - Why not C: TLS operates at Layers 4–7 in software, completely independent of optical hardware.
 - Why not D: TLS 1.3 encrypts all certificates over the established transport stream.
-- Ref: [modules/09-tls-1-3-and-pki-on-the-wire.md](../modules/09-tls-1-3-and-pki-on-the-wire.md#2-handshake-wire-dissection-the-1-rtt-state-machine), RFC 8446.
+- Ref: [modules/09-tls-1-3-and-pki-on-the-wire.md](../modules/09-tls-1-3-and-pki-on-the-wire.md#2-handshake-wire-dissection-the-1-rtt-state-machine), RFC 8446, https://www.rfc-editor.org/rfc/rfc8446.html.
 
 </details>
 
@@ -465,7 +465,7 @@ A mobile banking application enables TLS 1.3 0-RTT Early Data to accelerate API 
 - Why not A: 0-RTT data requires a valid resumed session ticket, but is still vulnerable to wire replay.
 - Why not C: Cipher suite selection has no bearing on replay attack vulnerability.
 - Why not D: DNSSEC validates DNS records and does not protect against TLS wire replays.
-- Ref: [modules/09-tls-1-3-and-pki-on-the-wire.md](../modules/09-tls-1-3-and-pki-on-the-wire.md#the-replay-vulnerability--mitigation-rules-rfc-8470), RFC 8470.
+- Ref: [modules/09-tls-1-3-and-pki-on-the-wire.md](../modules/09-tls-1-3-and-pki-on-the-wire.md#the-replay-vulnerability--mitigation-rules-rfc-8470), RFC 8470, https://www.rfc-editor.org/rfc/rfc8470.html.
 
 </details>
 
@@ -485,7 +485,7 @@ In IPv6, what protocol completely replaces the IPv4 Address Resolution Protocol 
 - Why not A: IGMP is an IPv4 multicast group management protocol, replaced by MLD in IPv6.
 - Why not C: DHCPv6 assigns network configuration parameters, but is not used for link-layer address resolution.
 - Why not D: BGP is an inter-autonomous system routing protocol, not a link-layer address resolution mechanism.
-- Ref: [modules/02-link-layer-and-switching.md](../modules/02-link-layer-and-switching.md#5-ipv4-arp-vs-ipv6-neighbor-discovery-protocol-ndp), RFC 4861.
+- Ref: [modules/02-link-layer-and-switching.md](../modules/02-link-layer-and-switching.md#5-ipv4-arp-vs-ipv6-neighbor-discovery-protocol-ndp), RFC 4861, https://www.rfc-editor.org/rfc/rfc4861.html.
 
 </details>
 
@@ -504,7 +504,7 @@ Which of the following headers or flags are checked or manipulated during the TC
 
 - Why not C: SYN is used exclusively during connection establishment, never during termination.
 - Why not D: ECN-Echo signals network congestion, not socket termination.
-- Ref: [modules/06-tcp-internals.md](../modules/06-tcp-internals.md#2-the-11-state-tcp-finite-state-machine-fsm), RFC 9293.
+- Ref: [modules/06-tcp-internals.md](../modules/06-tcp-internals.md#2-the-11-state-tcp-finite-state-machine-fsm), RFC 9293, https://www.rfc-editor.org/rfc/rfc9293.html.
 
 </details>
 
@@ -528,7 +528,7 @@ A cloud infrastructure engineer allocates the CIDR block `10.240.0.0/22` to a VP
 - Why not A: In standard on-premises RFC networking, 1022 are usable, but cloud platforms reserve 5.
 - Why not C: 512 corresponds to a `/23` subnet ($2^9$).
 - Why not D: 2048 corresponds to a `/21` subnet ($2^{11}$).
-- Ref: [modules/03-ip-addressing-and-routing.md](../modules/03-ip-addressing-and-routing.md#1-the-ipv4-vs-ipv6-wire-format-dissection), RFC 4632.
+- Ref: [modules/03-ip-addressing-and-routing.md](../modules/03-ip-addressing-and-routing.md#1-the-ipv4-vs-ipv6-wire-format-dissection), RFC 4632, https://www.rfc-editor.org/rfc/rfc4632.html.
 
 </details>
 
@@ -548,7 +548,7 @@ When an IP router evaluates multiple routes in its Forwarding Information Base (
 - Why not A: Administrative distance resolves conflicts between identical prefix lengths across protocols; it never overrides a longer prefix match.
 - Why not C: Route installation age has no bearing on LPM forwarding.
 - Why not D: BGP tie-breaking attributes are only evaluated within the BGP control plane before installing routes into the FIB.
-- Ref: [modules/03-ip-addressing-and-routing.md](../modules/03-ip-addressing-and-routing.md#2-cidr-mathematics--subnetting-mechanics), RFC 1812.
+- Ref: [modules/03-ip-addressing-and-routing.md](../modules/03-ip-addressing-and-routing.md#2-cidr-mathematics--subnetting-mechanics), RFC 1812, https://www.rfc-editor.org/rfc/rfc1812.html.
 
 </details>
 
@@ -568,7 +568,7 @@ An egress Managed NAT Gateway serving 10,000 private worker nodes in a Kubernete
 - Why not A: BGP route flapping causes routing instability, not conntrack port pool exhaustion.
 - Why not C: ARP cache poisoning is an internal Layer 2 attack that does not explain NAT gateway port exhaustion.
 - Why not D: Modern DNS resolvers use EDNS0 to support UDP payloads up to 4,096 bytes without truncation.
-- Ref: [modules/13-load-balancing-cdn-nat.md](../modules/13-load-balancing-cdn-nat.md#6-network-address-translation-nat--traversal-stun--turn--ice), RFC 3022.
+- Ref: [modules/13-load-balancing-cdn-nat.md](../modules/13-load-balancing-cdn-nat.md#6-network-address-translation-nat--traversal-stun--turn--ice), RFC 3022, https://www.rfc-editor.org/rfc/rfc3022.html.
 
 </details>
 
@@ -593,7 +593,7 @@ Order the four sequential phases of the DHCP lease negotiation process (DHCP DOR
 - Why not B: The client cannot request an IP address before receiving an offer.
 - Why not C: The server cannot offer an address until the client discovers it.
 - Why not D: Request is step 3, not step 1.
-- Ref: [modules/03-ip-addressing-and-routing.md](../modules/03-ip-addressing-and-routing.md#1-the-ipv4-vs-ipv6-wire-format-dissection), RFC 2131.
+- Ref: [modules/03-ip-addressing-and-routing.md](../modules/03-ip-addressing-and-routing.md#1-the-ipv4-vs-ipv6-wire-format-dissection), RFC 2131, https://www.rfc-editor.org/rfc/rfc2131.html.
 
 </details>
 
@@ -613,7 +613,7 @@ When an autonomous system border router evaluates competing BGP paths for the sa
 - Why not A: `AS_PATH` is evaluated only after `LOCAL_PREF` and local origination checks.
 - Why not C: `MED` is evaluated downstream to distinguish between multiple links from the same neighbor AS.
 - Why not D: Router ID is the final tie-breaker when all upstream metrics are identical.
-- Ref: [modules/04-internet-routing-bgp-anycast.md](../modules/04-internet-routing-bgp-anycast.md#3-path-vector-mechanics--the-bgp-decision-algorithm), RFC 4271.
+- Ref: [modules/04-internet-routing-bgp-anycast.md](../modules/04-internet-routing-bgp-anycast.md#3-path-vector-mechanics--the-bgp-decision-algorithm), RFC 4271, https://www.rfc-editor.org/rfc/rfc4271.html.
 
 </details>
 
@@ -633,7 +633,7 @@ A global content delivery network announces an IP address (`198.51.100.1`) using
 - Why not A: BGP is a routing protocol that does not synchronize Layer 4 TCP connection state across physical datacenters.
 - Why not C: Standard TCP connections cannot transparently convert to UDP mid-stream.
 - Why not D: BGP routing changes do not modify client IP addresses.
-- Ref: [modules/04-internet-routing-bgp-anycast.md](../modules/04-internet-routing-bgp-anycast.md#6-anycast-routing-architecture--tcp-dynamics), RFC 4786.
+- Ref: [modules/04-internet-routing-bgp-anycast.md](../modules/04-internet-routing-bgp-anycast.md#6-anycast-routing-architecture--tcp-dynamics), RFC 4786, https://www.rfc-editor.org/rfc/rfc4786.html.
 
 </details>
 
@@ -653,7 +653,7 @@ What security mechanism protects global BGP routing tables from prefix hijacking
 - Why not A: DNSSEC secures DNS domain-to-IP record mappings, not BGP IP prefix routing announcements.
 - Why not C: OSPF authenticates interior routing within a single enterprise network, having no role in internet BGP peering.
 - Why not D: IPsec encrypts point-to-point IP traffic, but does not validate BGP route announcements.
-- Ref: [modules/04-internet-routing-bgp-anycast.md](../modules/04-internet-routing-bgp-anycast.md#5-rpki--route-origin-validation-rov), RFC 6480, RFC 6811.
+- Ref: [modules/04-internet-routing-bgp-anycast.md](../modules/04-internet-routing-bgp-anycast.md#5-rpki--route-origin-validation-rov), RFC 6480, RFC 6811, https://www.rfc-editor.org/rfc/rfc6480.html.
 
 </details>
 
@@ -677,7 +677,7 @@ Which IPv4 address range is formally reserved by RFC 1918 for private local area
 - Why not B: `100.64.0.0/10` is reserved for Carrier-Grade NAT (RFC 6598); `169.254.0.0/16` is Link-Local (APIPA / RFC 3927).
 - Why not C: `127.0.0.0/8` is Loopback; `224.0.0.0/4` is Multicast.
 - Why not D: These blocks are reserved by RFC 5737 for documentation and test examples.
-- Ref: [modules/03-ip-addressing-and-routing.md](../modules/03-ip-addressing-and-routing.md#1-the-ipv4-vs-ipv6-wire-format-dissection), RFC 1918.
+- Ref: [modules/03-ip-addressing-and-routing.md](../modules/03-ip-addressing-and-routing.md#1-the-ipv4-vs-ipv6-wire-format-dissection), RFC 1918, https://www.rfc-editor.org/rfc/rfc1918.html.
 
 </details>
 
@@ -697,7 +697,7 @@ What is the fundamental architectural difference between Multicast delivery and 
 - Why not B: Multicast runs over UDP (cannot use TCP due to multi-receiver ACK explosion); Anycast runs over standard IP routing.
 - Why not C: Both Multicast and Anycast utilize standard public and private IP ranges.
 - Why not D: Encryption is handled at higher protocol layers, independent of Multicast or Anycast delivery topologies.
-- Ref: [modules/04-internet-routing-bgp-anycast.md](../modules/04-internet-routing-bgp-anycast.md#6-anycast-routing-architecture--tcp-dynamics), RFC 4786.
+- Ref: [modules/04-internet-routing-bgp-anycast.md](../modules/04-internet-routing-bgp-anycast.md#6-anycast-routing-architecture--tcp-dynamics), RFC 4786, https://www.rfc-editor.org/rfc/rfc4786.html.
 
 </details>
 
@@ -717,7 +717,7 @@ A distributed systems engineer configures dual-stack IPv4/IPv6 networking on a p
 - Why not A: MAC addresses have local link scope and cannot traverse internet router hops.
 - Why not C: SSH is strictly a TCP protocol and cannot operate over UDP.
 - Why not D: Firewalls filter based on underlying IP addresses in the packet header, regardless of DNS CNAME chains.
-- Ref: [modules/14-linux-networking-ops.md](../modules/14-linux-networking-ops.md#4-modern-firewalling-nftables--conntrack-mechanics), Netfilter Documentation.
+- Ref: [modules/14-linux-networking-ops.md](../modules/14-linux-networking-ops.md#4-modern-firewalling-nftables--conntrack-mechanics), Netfilter Documentation, https://wiki.nftables.org/wiki-nftables/index.php/Main_Page.
 
 </details>
 
@@ -737,7 +737,7 @@ Why does the IPv6 fixed base header (40 bytes) eliminate the Header Checksum fie
 - Why not A: Optical fiber and wireless links still experience bit flips, which are caught by Ethernet CRC and TCP checksums.
 - Why not C: IPsec was originally designed for IPv6, but is an optional extension header, not mandatory for all packets.
 - Why not D: The IPv6 fixed header is 40 bytes, which is larger than the IPv4 20-byte base header.
-- Ref: [modules/03-ip-addressing-and-routing.md](../modules/03-ip-addressing-and-routing.md#1-the-ipv4-vs-ipv6-wire-format-dissection), RFC 8200.
+- Ref: [modules/03-ip-addressing-and-routing.md](../modules/03-ip-addressing-and-routing.md#1-the-ipv4-vs-ipv6-wire-format-dissection), RFC 8200, https://www.rfc-editor.org/rfc/rfc8200.html.
 
 </details>
 
@@ -760,7 +760,7 @@ Which of the following attributes are categorized as **well-known mandatory** at
 
 - Why not C: `MED` is optional and non-transitive.
 - Why not D: `COMMUNITY` is optional and transitive.
-- Ref: [modules/04-internet-routing-bgp-anycast.md](../modules/04-internet-routing-bgp-anycast.md#2-bgp-4-protocol-architecture--state-machine), RFC 4271.
+- Ref: [modules/04-internet-routing-bgp-anycast.md](../modules/04-internet-routing-bgp-anycast.md#2-bgp-4-protocol-architecture--state-machine), RFC 4271, https://www.rfc-editor.org/rfc/rfc4271.html.
 
 </details>
 
@@ -784,7 +784,7 @@ When a client application initiates a DNS lookup for `api.example.com`, what is 
 - Why not A: Inverted order; resolution proceeds top-down from the root.
 - Why not C: The resolver cannot discover the `.com` TLD servers without consulting the root zone.
 - Why not D: `/etc/hosts` is checked by the client stub resolver on the local OS before querying the recursive resolver.
-- Ref: [modules/08-dns.md](../modules/08-dns.md#1-the-global-dns-resolution-hierarchy), RFC 1034, RFC 1035.
+- Ref: [modules/08-dns.md](../modules/08-dns.md#1-the-global-dns-resolution-hierarchy), RFC 1034, RFC 1035, https://www.rfc-editor.org/rfc/rfc1034.html.
 
 </details>
 
@@ -810,7 +810,7 @@ A microservice running in a Kubernetes pod initiates outbound HTTP calls to an e
 - Why not A: CoreDNS is behaving exactly as instructed by the client's resolver configuration.
 - Why not C: Circular CNAMEs cause resolution loops at the authoritative level, not sequential cluster search expansions.
 - Why not D: DNSSEC validation does not inject local Kubernetes search domain prefixes.
-- Ref: [modules/08-dns.md](../modules/08-dns.md#1-the-global-dns-resolution-hierarchy), Kubernetes DNS Specification.
+- Ref: [modules/08-dns.md](../modules/08-dns.md#1-the-global-dns-resolution-hierarchy), Kubernetes DNS Specification, https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/.
 
 </details>
 
@@ -830,7 +830,7 @@ What is the fundamental architectural difference between a Layer 4 Load Balancer
 - Why not A: Inverted; Layer 7 proxies terminate TLS, while Layer 4 pass-through proxies forward raw encrypted ciphertext.
 - Why not C: Layer 4 load balancers have no visibility into HTTP headers and cannot modify them.
 - Why not D: Both Layer 4 and Layer 7 balancers are server-side infrastructure components.
-- Ref: [modules/13-load-balancing-cdn-nat.md](../modules/13-load-balancing-cdn-nat.md#1-layer-4-vs-layer-7-load-balancing-architecture), Stevens TCP/IP Illustrated Vol. 1.
+- Ref: [modules/13-load-balancing-cdn-nat.md](../modules/13-load-balancing-cdn-nat.md#1-layer-4-vs-layer-7-load-balancing-architecture), Stevens TCP/IP Illustrated Vol. 1, https://www.rfc-editor.org/rfc/rfc9111.html.
 
 </details>
 
@@ -850,7 +850,7 @@ An engineer deploys an internal microservice behind an Envoy reverse proxy. When
 - Why not B: TTL controls hop limit loop prevention, carrying no client IP metadata.
 - Why not C: SACK indicates support for selective TCP acknowledgments.
 - Why not D: SNI indicates the hostname the client requested in the TLS handshake.
-- Ref: [modules/13-load-balancing-cdn-nat.md](../modules/13-load-balancing-cdn-nat.md#1-layer-4-vs-layer-7-load-balancing-architecture), HAProxy PROXY Protocol Spec.
+- Ref: [modules/13-load-balancing-cdn-nat.md](../modules/13-load-balancing-cdn-nat.md#1-layer-4-vs-layer-7-load-balancing-architecture), HAProxy PROXY Protocol Spec, https://www.haproxy.org/download/2.9/doc/proxy-protocol.txt.
 
 </details>
 
@@ -873,7 +873,7 @@ In HTTP caching (RFC 9111), what is the difference between the `Cache-Control` d
 - Why not A: Inverted; `no-store` is the strict prohibition, while `no-cache` allows storage with revalidation.
 - Why not C: Both directives apply identically across HTTP/1.1, HTTP/2, and HTTP/3.
 - Why not D: Caching directives have no relation to HTTP compression algorithms.
-- Ref: [modules/13-load-balancing-cdn-nat.md](../modules/13-load-balancing-cdn-nat.md#5-content-delivery-networks-cdns--rfc-9111-caching), RFC 9111 Section 5.2.
+- Ref: [modules/13-load-balancing-cdn-nat.md](../modules/13-load-balancing-cdn-nat.md#5-content-delivery-networks-cdns--rfc-9111-caching), RFC 9111 Section 5.2, https://www.rfc-editor.org/rfc/rfc9111.html.
 
 </details>
 
@@ -896,7 +896,7 @@ A high-traffic e-commerce platform uses an edge CDN to cache product catalog pag
 - Why not A: DNS poisoning routes traffic to rogue servers, not origin crash under flash sales.
 - Why not C: Slowloris slowly transmits HTTP headers to exhaust web server sockets.
 - Why not D: XSS is a browser code execution vulnerability, having no relation to backend cache stampedes.
-- Ref: [modules/13-load-balancing-cdn-nat.md](../modules/13-load-balancing-cdn-nat.md#5-content-delivery-networks-cdns--rfc-9111-caching), RFC 5861, RFC 9111.
+- Ref: [modules/13-load-balancing-cdn-nat.md](../modules/13-load-balancing-cdn-nat.md#5-content-delivery-networks-cdns--rfc-9111-caching), RFC 5861, RFC 9111, https://www.rfc-editor.org/rfc/rfc5861.html.
 
 </details>
 
@@ -934,7 +934,7 @@ How is a WebSocket connection established on the wire (RFC 6455)?
 - Why not A: WebSockets operate over TCP on ports 80/443, not UDP.
 - Why not C: BGP is an exterior gateway routing protocol.
 - Why not D: SSL 3.0 is an insecure obsolete encryption protocol; WebSockets use TLS 1.2 or 1.3.
-- Ref: [modules/12-realtime-and-rpc.md](../modules/12-realtime-and-rpc.md#2-websockets-on-the-wire-the-rfc-6455-upgrade--framing), RFC 6455.
+- Ref: [modules/12-realtime-and-rpc.md](../modules/12-realtime-and-rpc.md#2-websockets-on-the-wire-the-rfc-6455-upgrade--framing), RFC 6455, https://www.rfc-editor.org/rfc/rfc6455.html.
 
 </details>
 
@@ -954,7 +954,7 @@ An engineering team deploys a live stock market ticker using WebSockets behind a
 - Why not A: Browser cache has no role in active persistent WebSocket framing.
 - Why not C: TLS certificates have lifetimes of days or months, never 60 seconds.
 - Why not D: WebSockets operate over TCP; negotiation of HTTP/3 does not cause silent 60-second timeouts.
-- Ref: [modules/12-realtime-and-rpc.md](../modules/12-realtime-and-rpc.md#2-websockets-on-the-wire-the-rfc-6455-upgrade--framing), RFC 6455 Section 5.5.
+- Ref: [modules/12-realtime-and-rpc.md](../modules/12-realtime-and-rpc.md#2-websockets-on-the-wire-the-rfc-6455-upgrade--framing), RFC 6455 Section 5.5, https://www.rfc-editor.org/rfc/rfc6455.html.
 
 </details>
 
@@ -977,7 +977,7 @@ Why does gRPC achieve substantially higher serialization performance and lower w
 - Why not A: gRPC provides polyglot libraries across Go, Java, Python, Rust, and Node.js without requiring assembly.
 - Why not C: Production gRPC runs over HTTP/2 with mandatory TLS encryption.
 - Why not D: Standard gRPC uses standard POSIX socket APIs.
-- Ref: [modules/12-realtime-and-rpc.md](../modules/12-realtime-and-rpc.md#6-grpc-over-http2-architecture--wire-framing), gRPC Wire Specification.
+- Ref: [modules/12-realtime-and-rpc.md](../modules/12-realtime-and-rpc.md#6-grpc-over-http2-architecture--wire-framing), gRPC Wire Specification, https://grpc.io/docs/what-is-grpc/core-concepts/.
 
 </details>
 
@@ -997,7 +997,7 @@ An infrastructure team migrates an internal microservice architecture to gRPC. T
 - Why not A: The single-pod crash was caused by uneven traffic concentration, not an intrinsic runtime bug.
 - Why not C: L4 load balancers stream arbitrary byte streams regardless of protobuf size.
 - Why not D: If TLS validation failed, no requests would be processed at all.
-- Ref: [modules/12-realtime-and-rpc.md](../modules/12-realtime-and-rpc.md#6-grpc-over-http2-architecture--wire-framing), Envoy gRPC Architecture.
+- Ref: [modules/12-realtime-and-rpc.md](../modules/12-realtime-and-rpc.md#6-grpc-over-http2-architecture--wire-framing), Envoy gRPC Architecture, https://www.envoyproxy.io/docs/envoy/latest/.
 
 </details>
 
@@ -1017,7 +1017,7 @@ Under what conditions does a web browser trigger an HTTP `OPTIONS` preflight req
 - Why not A: CORS rules are enforced by browser security engines regardless of underlying HTTP version.
 - Why not C: Missing TLS certificates trigger browser security warning pages before CORS evaluation occurs.
 - Why not D: Payload size does not determine preflight requirements.
-- Ref: [modules/10-http-1-1-and-http-2.md](../modules/10-http-1-1-and-http-2.md#cross-origin-resource-sharing-cors-on-the-wire--preflight-handshake), W3C Fetch Specification.
+- Ref: [modules/10-http-1-1-and-http-2.md](../modules/10-http-1-1-and-http-2.md#cross-origin-resource-sharing-cors-on-the-wire--preflight-handshake), W3C Fetch Specification, https://fetch.spec.whatwg.org/.
 
 </details>
 
@@ -1044,7 +1044,7 @@ Why does the client browser reject the response and throw a CORS security error 
 - Why not A: Port 80 is plaintext HTTP; CORS applies across all ports and schemes.
 - Why not C: Credentialed requests operate identically across HTTP/1.1, HTTP/2, and HTTP/3.
 - Why not D: ETags are used for cache validation, having no role in CORS authorization.
-- Ref: [modules/10-http-1-1-and-http-2.md](../modules/10-http-1-1-and-http-2.md#cross-origin-resource-sharing-cors-on-the-wire--preflight-handshake), W3C Fetch Specification Section 3.2.
+- Ref: [modules/10-http-1-1-and-http-2.md](../modules/10-http-1-1-and-http-2.md#cross-origin-resource-sharing-cors-on-the-wire--preflight-handshake), W3C Fetch Specification Section 3.2, https://fetch.spec.whatwg.org/.
 
 </details>
 
@@ -1071,7 +1071,7 @@ In a Zero Trust Architecture utilizing Mutual TLS (mTLS) for microservice commun
 - Why not A: In Zero Trust, network locality and IP addresses are untrusted and easily spoofed.
 - Why not C: API keys sent in HTTP headers do not provide cryptographic mutual transport authentication.
 - Why not D: Reverse DNS lookups are unauthenticated, slow, and easily manipulated.
-- Ref: [modules/09-tls-1-3-and-pki-on-the-wire.md](../modules/09-tls-1-3-and-pki-on-the-wire.md#mutual-tls-mtls--zero-trust-identity-on-the-wire), NIST SP 800-207.
+- Ref: [modules/09-tls-1-3-and-pki-on-the-wire.md](../modules/09-tls-1-3-and-pki-on-the-wire.md#mutual-tls-mtls--zero-trust-identity-on-the-wire), NIST SP 800-207, https://csrc.nist.gov/pubs/sp/800/207/final.
 
 </details>
 
@@ -1091,7 +1091,7 @@ A high-traffic e-commerce cluster uses Istio service mesh with automated mTLS ce
 - Why not A: In strict mTLS mode, plaintext fallbacks are explicitly prohibited.
 - Why not C: Certificate validation occurs in user space (Envoy proxy) and does not crash the Linux kernel.
 - Why not D: Physical link state is completely decoupled from application-layer TLS certificate validity.
-- Ref: [modules/09-tls-1-3-and-pki-on-the-wire.md](../modules/09-tls-1-3-and-pki-on-the-wire.md#mutual-tls-mtls--zero-trust-identity-on-the-wire), RFC 8446.
+- Ref: [modules/09-tls-1-3-and-pki-on-the-wire.md](../modules/09-tls-1-3-and-pki-on-the-wire.md#mutual-tls-mtls--zero-trust-identity-on-the-wire), RFC 8446, https://www.rfc-editor.org/rfc/rfc8446.html.
 
 </details>
 
@@ -1116,7 +1116,7 @@ How does WireGuard's Cryptokey Routing architecture enforce network layer securi
 - Why not A: WireGuard deliberately eliminates IKEv2 and complex SA state machines.
 - Why not C: WireGuard operates over UDP port 51820, not port 80.
 - Why not D: WireGuard uses asymmetric public key cryptography, not Kerberos tickets.
-- Ref: [modules/14-linux-networking-ops.md](../modules/14-linux-networking-ops.md#6-vpns--modern-tunneling-wireguard-mechanics), Donenfeld (NDSS 2017).
+- Ref: [modules/14-linux-networking-ops.md](../modules/14-linux-networking-ops.md#6-vpns--modern-tunneling-wireguard-mechanics), Donenfeld (NDSS 2017), https://www.wireguard.com/papers/wireguard.pdf.
 
 </details>
 
@@ -1136,7 +1136,7 @@ An engineer configures a WireGuard VPN tunnel to connect an employee's laptop (`
 - Why not A: WireGuard fully supports split-tunneling via granular `AllowedIPs` configuration.
 - Why not C: If UDP port 51820 were blocked, the handshake would fail completely, whereas internet traffic works.
 - Why not D: WireGuard defaults to MTU 1420 bytes, which operates cleanly over standard 1500-byte links.
-- Ref: [modules/14-linux-networking-ops.md](../modules/14-linux-networking-ops.md#6-vpns--modern-tunneling-wireguard-mechanics), RFC 1918.
+- Ref: [modules/14-linux-networking-ops.md](../modules/14-linux-networking-ops.md#6-vpns--modern-tunneling-wireguard-mechanics), RFC 1918, https://www.rfc-editor.org/rfc/rfc1918.html.
 
 </details>
 
@@ -1159,7 +1159,7 @@ Why is an `nftables` stateful firewall capable of processing millions of packets
 - Why not A: Inverted; `nftables` is in-kernel bytecode, while WAFs typically run in user-space reverse proxies.
 - Why not C: Checksum verification is offloaded to NIC hardware, having no bearing on firewall speed.
 - Why not D: WAFs do not require hardware tokens to inspect traffic.
-- Ref: [modules/14-linux-networking-ops.md](../modules/14-linux-networking-ops.md#stateful-packet-filtering-vs-web-application-firewalls-waf), OWASP CRS Documentation.
+- Ref: [modules/14-linux-networking-ops.md](../modules/14-linux-networking-ops.md#stateful-packet-filtering-vs-web-application-firewalls-waf), OWASP CRS Documentation, https://owasp.org/www-project-modsecurity-core-rule-set/.
 
 </details>
 
@@ -1179,7 +1179,7 @@ A security engineer deploys an aggressive Web Application Firewall (WAF) rule se
 - Why not A: DNS rebinding circumvents Same-Origin Policy in browsers, not triggering 403s on form saves.
 - Why not C: Source port exhaustion triggers connection timeouts, not immediate HTTP 403 Forbidden responses.
 - Why not D: An HTTP 403 Forbidden is generated by the WAF proxy before the request reaches the database.
-- Ref: [modules/14-linux-networking-ops.md](../modules/14-linux-networking-ops.md#stateful-packet-filtering-vs-web-application-firewalls-waf), OWASP WAF Tuning Guide.
+- Ref: [modules/14-linux-networking-ops.md](../modules/14-linux-networking-ops.md#stateful-packet-filtering-vs-web-application-firewalls-waf), OWASP WAF Tuning Guide, https://owasp.org/www-project-modsecurity-core-rule-set/.
 
 </details>
 
@@ -1202,7 +1202,7 @@ In a Token Bucket rate-limiting algorithm with bucket capacity $B = 100\text{ to
 - Why not A: The burst is limited by bucket depth $B$ (100), not the refill rate $r$ (10).
 - Why not C: The burst cannot exceed the bucket capacity of 100 tokens.
 - Why not D: Miscalculates the burst and sustained rate parameters.
-- Ref: [modules/07-congestion-control.md](../modules/07-congestion-control.md#7-traffic-shaping-token-bucket-algorithms--rate-limiting), Network Queueing Theory.
+- Ref: [modules/07-congestion-control.md](../modules/07-congestion-control.md#7-traffic-shaping-token-bucket-algorithms--rate-limiting), Network Queueing Theory, https://www.rfc-editor.org/rfc/rfc2309.html.
 
 </details>
 
@@ -1222,7 +1222,7 @@ An engineering team rate-limits an unauthenticated public search API to 100 requ
 - Why not A: ARP poisoning disrupts local Layer 2 frame forwarding, not application HTTP 429 rate limits.
 - Why not C: A database deadlock returns HTTP 500 Internal Server Error, not HTTP 429 Too Many Requests.
 - Why not D: TLS validation failure produces network handshake errors, not valid HTTP 429 status codes.
-- Ref: [modules/07-congestion-control.md](../modules/07-congestion-control.md#7-traffic-shaping-token-bucket-algorithms--rate-limiting), RFC 6598.
+- Ref: [modules/07-congestion-control.md](../modules/07-congestion-control.md#7-traffic-shaping-token-bucket-algorithms--rate-limiting), RFC 6598, https://www.rfc-editor.org/rfc/rfc6598.html.
 
 </details>
 
@@ -1242,7 +1242,7 @@ In Differentiated Services (DiffServ / RFC 2474) quality of service (QoS) archit
 - Why not A: MAC addressing is a Layer 2 Ethernet function.
 - Why not C: DSCP is a plaintext classification header, having no encryption capability.
 - Why not D: Router hops are tracked by the TTL / Hop Limit field.
-- Ref: [modules/07-congestion-control.md](../modules/07-congestion-control.md#7-traffic-shaping-token-bucket-algorithms--rate-limiting), RFC 2474.
+- Ref: [modules/07-congestion-control.md](../modules/07-congestion-control.md#7-traffic-shaping-token-bucket-algorithms--rate-limiting), RFC 2474, https://www.rfc-editor.org/rfc/rfc2474.html.
 
 </details>
 
@@ -1262,7 +1262,7 @@ Why are DSCP quality-of-service markings often ineffective when packets traverse
 - Why not A: IPv6 natively supports DSCP in its 8-bit Traffic Class header.
 - Why not C: The IPv4 header checksum includes the TOS byte and is recalculated whenever DSCP is modified; TCP checksum covers an IP pseudo-header that excludes the TOS byte entirely.
 - Why not D: Ethernet switches forward IP packets regardless of DSCP markings.
-- Ref: [modules/07-congestion-control.md](../modules/07-congestion-control.md#7-traffic-shaping-token-bucket-algorithms--rate-limiting), RFC 2474.
+- Ref: [modules/07-congestion-control.md](../modules/07-congestion-control.md#7-traffic-shaping-token-bucket-algorithms--rate-limiting), RFC 2474, https://www.rfc-editor.org/rfc/rfc2474.html.
 
 </details>
 
@@ -1282,7 +1282,7 @@ In a VXLAN overlay network (RFC 7348), how many distinct isolated virtual Layer 
 - Why not A: Inverted; 802.1Q is the 12-bit protocol capped at 4,096.
 - Why not C: 256 is an 8-bit limit.
 - Why not D: Neither standard is limited to 1,024.
-- Ref: [modules/14-linux-networking-ops.md](../modules/14-linux-networking-ops.md#7-cloud-virtualization--overlay-networks-vxlan-rfc-7348), RFC 7348.
+- Ref: [modules/14-linux-networking-ops.md](../modules/14-linux-networking-ops.md#7-cloud-virtualization--overlay-networks-vxlan-rfc-7348), RFC 7348, https://www.rfc-editor.org/rfc/rfc7348.html.
 
 </details>
 
@@ -1302,13 +1302,78 @@ An infrastructure engineer configures a VXLAN overlay across multiple Linux Kube
 - Why not A: Port 4789 is the IANA-assigned standard port for VXLAN; changing ports does not alter MTU framing.
 - Why not C: Checksum offload does not cause MTU-exceeded packet drops.
 - Why not D: Switching to IPv6 would increase outer header overhead by another 20 bytes (IPv6 base header is 40B vs IPv4 20B), exacerbating the issue.
-- Ref: [modules/14-linux-networking-ops.md](../modules/14-linux-networking-ops.md#vxlan-encapsulation--the-50-byte-mtu-overhead-trap), RFC 7348 Section 5.
+- Ref: [modules/14-linux-networking-ops.md](../modules/14-linux-networking-ops.md#vxlan-encapsulation--the-50-byte-mtu-overhead-trap), RFC 7348 Section 5, https://www.rfc-editor.org/rfc/rfc7348.html.
 
 </details>
 
 ---
 
-## Mock Examination: Senior Systems Networking Technical Interview Loop
+## Complete Scoring Key
+
+| Question ID | Domain                     | Type     | Difficulty | Correct Answer |
+| :---------- | :------------------------- | :------- | :--------: | :------------: |
+| Q-INT-001   | Architecture & Models      | single   |     1      |       B        |
+| Q-INT-002   | Architecture & Models      | scenario |     2      |       B        |
+| Q-INT-003   | Architecture & Models      | single   |     2      |       B        |
+| Q-INT-004   | Architecture & Models      | scenario |     3      |       B        |
+| Q-INT-005   | Architecture & Models      | single   |     2      |       B        |
+| Q-INT-006   | Architecture & Models      | ordering |     2      |       A        |
+| Q-INT-007   | Architecture & Models      | single   |     1      |       B        |
+| Q-INT-008   | Architecture & Models      | scenario |     3      |       B        |
+| Q-INT-009   | Architecture & Models      | single   |     2      |       B        |
+| Q-INT-010   | Architecture & Models      | multi    |     2      |      A,B       |
+| Q-INT-011   | Architecture & Models      | scenario |     3      |       B        |
+| Q-INT-012   | Architecture & Models      | single   |     2      |       B        |
+| Q-INT-013   | Protocols & Transport      | single   |     2      |       A        |
+| Q-INT-014   | Protocols & Transport      | scenario |     2      |       B        |
+| Q-INT-015   | Protocols & Transport      | single   |     1      |       B        |
+| Q-INT-016   | Protocols & Transport      | scenario |     3      |       B        |
+| Q-INT-017   | Protocols & Transport      | single   |     2      |       B        |
+| Q-INT-018   | Protocols & Transport      | single   |     2      |       B        |
+| Q-INT-019   | Protocols & Transport      | scenario |     2      |       B        |
+| Q-INT-020   | Protocols & Transport      | single   |     2      |       B        |
+| Q-INT-021   | Protocols & Transport      | single   |     2      |       B        |
+| Q-INT-022   | Protocols & Transport      | scenario |     3      |       B        |
+| Q-INT-023   | Protocols & Transport      | single   |     3      |       B        |
+| Q-INT-024   | Protocols & Transport      | multi    |     2      |      A,B       |
+| Q-INT-025   | Addressing & Routing       | single   |     2      |       B        |
+| Q-INT-026   | Addressing & Routing       | single   |     2      |       B        |
+| Q-INT-027   | Addressing & Routing       | scenario |     2      |       B        |
+| Q-INT-028   | Addressing & Routing       | ordering |     1      |       A        |
+| Q-INT-029   | Addressing & Routing       | single   |     2      |       B        |
+| Q-INT-030   | Addressing & Routing       | scenario |     3      |       B        |
+| Q-INT-031   | Addressing & Routing       | single   |     2      |       B        |
+| Q-INT-032   | Addressing & Routing       | single   |     1      |       A        |
+| Q-INT-033   | Addressing & Routing       | single   |     2      |       A        |
+| Q-INT-034   | Addressing & Routing       | scenario |     3      |       B        |
+| Q-INT-035   | Addressing & Routing       | single   |     2      |       B        |
+| Q-INT-036   | Addressing & Routing       | multi    |     2      |      A,B       |
+| Q-INT-037   | Resolution & Web Protocols | single   |     2      |       B        |
+| Q-INT-038   | Resolution & Web Protocols | scenario |     3      |       B        |
+| Q-INT-039   | Resolution & Web Protocols | single   |     2      |       B        |
+| Q-INT-040   | Resolution & Web Protocols | scenario |     2      |       A        |
+| Q-INT-041   | Resolution & Web Protocols | single   |     2      |       B        |
+| Q-INT-042   | Resolution & Web Protocols | scenario |     3      |       B        |
+| Q-INT-043   | Resolution & Web Protocols | single   |     2      |       B        |
+| Q-INT-044   | Resolution & Web Protocols | scenario |     2      |       B        |
+| Q-INT-045   | Resolution & Web Protocols | single   |     2      |       B        |
+| Q-INT-046   | Resolution & Web Protocols | scenario |     3      |       B        |
+| Q-INT-047   | Resolution & Web Protocols | single   |     2      |       B        |
+| Q-INT-048   | Resolution & Web Protocols | single   |     2      |       B        |
+| Q-INT-049   | Security & Infrastructure  | single   |     2      |       B        |
+| Q-INT-050   | Security & Infrastructure  | scenario |     3      |       B        |
+| Q-INT-051   | Security & Infrastructure  | single   |     2      |       B        |
+| Q-INT-052   | Security & Infrastructure  | scenario |     3      |       B        |
+| Q-INT-053   | Security & Infrastructure  | single   |     2      |       B        |
+| Q-INT-054   | Security & Infrastructure  | scenario |     3      |       B        |
+| Q-INT-055   | Security & Infrastructure  | single   |     2      |       B        |
+| Q-INT-056   | Security & Infrastructure  | scenario |     2      |       B        |
+| Q-INT-057   | Security & Infrastructure  | single   |     2      |       B        |
+| Q-INT-058   | Security & Infrastructure  | single   |     2      |       B        |
+| Q-INT-059   | Security & Infrastructure  | single   |     3      |       B        |
+| Q-INT-060   | Security & Infrastructure  | scenario |     3      |       B        |
+
+## Mock Examination: Staff/Principal Systems Networking Technical Interview Loop
 
 - **Format**: 30 questions, timed at 90 minutes.
 - **Passing Standard**: $\ge 80\%$ (at least 24 / 30 correct).
@@ -1365,6 +1430,6 @@ An infrastructure engineer configures a VXLAN overlay across multiple Linux Kube
 | Score | Rating | Recommendation |
 | :-: | :-- | :-- |
 | **28–30 (93–100%)** | **Staff / Principal Systems Engineer** | Exceptional deep-systems intuition; ready to architect internet-scale platforms. |
-| **24–27 (80–90%)** | **Senior Systems / SRE Engineer** | Solid operational mechanics; passes senior technical interview loop. |
+| **24–27 (80–90%)** | **Staff Systems / SRE Engineer** | Solid operational mechanics; passes staff-level technical interview loop. |
 | **20–23 (67–77%)** | **Mid-Level Systems Engineer** | Good foundation; review failure modes in BGP Anycast, PMTUD, and VXLAN MTU traps. |
-| **< 20 (< 67%)** | **Apprentice / Gap Identified** | Study [modules/01-14](../modules/) thoroughly before sitting for senior technical interviews. |
+| **< 20 (< 67%)** | **Apprentice / Gap Identified** | Study [modules/01-14](../modules/) thoroughly before sitting for staff-level technical interviews. |

@@ -379,7 +379,64 @@ Migration: enable `erasableSyntaxOnly` and `verbatimModuleSyntax`, fix the repor
 
 The 5.x, 6.0, 7.0 and 7.1 rows are verified against official Microsoft TypeScript release announcements and the npm registry.
 
+## Pseudocode: Resolving an `extends` Chain
+
+<!-- algorithm: RESOLVE_TSCONFIG lib=../examples/lib/01-tsconfig-resolution.ts#resolveTsConfig -->
+
+The resolution rule from §2.4 is a recursive fold over the `extends` chain. The reference implementation is [`examples/lib/01-tsconfig-resolution.ts`](../examples/lib/01-tsconfig-resolution.ts) and is covered by [`tsconfig-resolution.test.ts`](../examples/01-toolchain/tsconfig-resolution.test.ts).
+
+```text
+RESOLVE_TSCONFIG(config, load)
+ 1  result ← { compilerOptions: {}, files: [], include: [], exclude: [] }
+ 2  for each specifier in EXTENDS_LIST(config)   // declaration order, left to right
+ 3      parent ← RESOLVE_TSCONFIG(load(specifier), load)
+        // invariant: every earlier parent is fully flattened into result before the next one is applied
+ 4      result ← APPLY_LAYER(result, parent)
+        // invariant: compilerOptions merge per key, while files/include/exclude are replaced only when the layer defines them
+ 5  return APPLY_LAYER(result, config)
+```
+
+**Invariants and correctness.** The fold invariant holds because each parent is flattened before `APPLY_LAYER` runs, so later parents and finally the leaf config overwrite earlier per-option values; `files`, `include`, and `exclude` are taken from the nearest layer that declares them, matching TypeScript's replacement rule. A `stack` set rejects cycles before the recursive call so the fold terminates.
+
+**Complexity.** $O(P \cdot K)$ time for $P$ configs and $K$ option keys, $O(P \cdot K)$ output space (memoising loaded configs reduces repeated work to $O(C)$ loads).
+
+**Optimizations:** Cache `load(specifier)` results by specifier to turn repeated diamonds from exponential into linear time, trading cache invalidation when a parent config changes on disk; store the option map as a flat object per layer and merge once instead of copying the whole map per parent, trading a mutable builder for fewer allocations.
+
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Node upgrades reject the old type-transform flag before any script runs**
+
+- **Naive assumption / failure mode:** A pipeline that relied on Node 22.7–23.5's `--experimental-transform-types` to execute enums and namespaces assumes the same launch command keeps working after the runtime is upgraded to Node 26.
+- **Mechanism and observable signal:** Node 26.12.1 accepts `--experimental-strip-types` as a no-op and `--no-strip-types`, but rejects `--experimental-transform-types` as a bad option, so the process exits during argument parsing before the entry module loads and logs no application startup line.
+- **Production practice and trade-off:** Pin the runtime in `mise.toml`, enable `erasableSyntaxOnly`, replace enums with `as const` objects plus derived unions, and run the production command in CI; the rewrite removes an entire runtime mode at the cost of touching legacy syntax.
+
+**Case 2: Single-file smoke checks silently bypass the project configuration**
+
+- **Naive assumption / failure mode:** A developer runs `tsc smoke.ts` next to a `tsconfig.json` expecting the same `strict`, `lib`, and path settings as the project build, and treats a successful run as a project-level check.
+- **Mechanism and observable signal:** Since 7.0, passing files on the command line while a `tsconfig.json` is present is refused with **TS5112** unless `--ignoreConfig` is supplied; adding `--ignoreConfig` then checks the file with _default_ options rather than the project's options, so the result differs from `tsc -p .`.
+- **Production practice and trade-off:** Keep CI on `tsc -p .` or `tsc --noEmit` and use `--ignoreConfig` only for deliberate isolated probes, accepting that an isolated file check cannot validate project-wide module resolution or path aliases.
+
+**Case 3: `importHelpers` turns lowered syntax into an undeclared runtime dependency**
+
+- **Naive assumption / failure mode:** A library enables `importHelpers: true` to shrink emitted output, assuming the compiler-injected helper imports resolve like ordinary JavaScript and forgetting to declare the runtime package.
+- **Mechanism and observable signal:** Lowering for targets below `esnext` imports helpers from `tslib` instead of inlining them; packing the package without a `tslib` dependency makes consumer imports fail with module-not-found errors at runtime even though `tsc` compiled cleanly.
+- **Production practice and trade-off:** Either leave helpers inlined per file or declare `tslib` as a runtime dependency and verify the packed artifact; this trades a small bundle-size saving for an extra dependency that must track every consumer's module resolution.
+
+## Expert and Niche Boundary Cases
+
+- **Cross-file `const enum` under `isolatedModules` — Trigger:** Importing a `const enum` declared in another file while `isolatedModules` is enabled. **Observable signal:** The compiler reports **TS2748** ("Cannot access ambient const enums when 'isolatedModules' is enabled") instead of inlining a value. **Blast radius:** Per-file transpilers (esbuild, SWC, Node stripping) and published libraries cannot resolve the member value without checking the declaring file. **Decision/containment rule:** Never export `const enum` across package boundaries; use an `as const` object plus union so every consumer reads a real runtime value. Proof: [`../examples/01-toolchain/toolchain.test.ts`](../examples/01-toolchain/toolchain.test.ts) › `"const enums from another file cannot be used under isolatedModules (TS2748)"` — runs the fixture through `tsc` and asserts the diagnostic list is exactly `['TS2748']`.
+- **Node 26 strips types but rejects non-erasable syntax at runtime — Trigger:** Executing a `.ts` file containing an `enum` directly with `node` instead of a transpiler. **Observable signal:** `process.features.typescript` is `'strip'` and the child process exits non-zero with `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`. **Blast radius:** Services that boot from source under Node 26 fail before any handler runs, while the same file may work under `tsx` or a bundler. **Decision/containment rule:** Enforce `erasableSyntaxOnly` in `tsconfig.json` and run the same start command in CI and production. Proof: [`../examples/01-toolchain/toolchain.test.ts`](../examples/01-toolchain/toolchain.test.ts) › `"Node 26 strips types but refuses non-erasable syntax at runtime"` — spawns `node` on the enum fixture and asserts a non-zero exit with that error code in stderr.
+- **`lib` and `target` drift admits newer built-ins than the runtime — Trigger:** Type-checking with a newer `lib` while targeting or running on an older JavaScript environment. **Observable signal:** `tsc` reports **TS2550** naming the required `es2023` lib for a missing built-in instead of silently accepting the call. **Blast radius:** Code type-checks in CI but throws at runtime when the deployed runtime lacks the API the lib declaration promised. **Decision/containment rule:** Pin `lib` to the minimum supported runtime and test the emitted output on that runtime; never treat `target` as a polyfill switch. Proof: [`../examples/01-toolchain/toolchain.test.ts`](../examples/01-toolchain/toolchain.test.ts) › `"lib, not target, decides which built-ins exist (TS2550)"` — compiles the lib-mismatch fixture and asserts the exact diagnostic code and the `es2023` hint.
+
+## Continuity
+
+- **Next module:** [Module 02: Essential Types & Functions](02-essential-types-and-functions.md) builds on the erasure model and compiler defaults with the primitive, function, promise, and iterator types used throughout the course.
+- **Study path:** Stop 1 and entry point of the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [nodejs · Module 03 §7: TypeScript type stripping](../../../technologies/nodejs/modules/03-modules-and-packages.md#7-typescript-type-stripping) owns Node's type-stripping loader mechanics; this track adds compiler flags, `erasableSyntaxOnly`, and TS 7 diagnostic behaviour.
+- **Cross-track ownership:** [javascript · Module 08 §6: Package `exports` and conditions at runtime](../../../languages/javascript/modules/08-modules.md#6-package-exports-and-conditions-at-runtime) owns runtime ESM resolution and export conditions; this track adds the compiler's `moduleResolution` and emit semantics.
+- **Cross-track ownership:** [javascript · Module 09 §5: Decorators (Stage 2.7, runtime semantics)](../../../languages/javascript/modules/09-metaprogramming.md#5-decorators-stage-27-runtime-semantics) owns decorator runtime order and lowering; this track adds legacy versus standard decorator typing and metadata emit flags.
 
 ## Interview Drill
 

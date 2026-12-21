@@ -177,6 +177,57 @@ _Step-by-step mechanics:_ (1) `RequestVote` enforces log completeness and requir
 
 ---
 
+<!-- algorithm: RAFT_REQUEST_VOTE lib=../examples/lib/07-raft.ts#RaftServer -->
+
+```text
+RAFT_REQUEST_VOTE(server, candidateId, candTerm, candLastIdx, candLastTerm)
+1  // invariant: for each term t, server sets votedFor to at most one candidateId (persisted via fsync before reply)
+2  if candTerm > server.currentTerm
+3      server.currentTerm <- candTerm; server.state <- FOLLOWER; server.votedFor <- null
+4  if candTerm < server.currentTerm then return false
+5  myLast <- server.log[length(server.log) - 1]
+6  upToDate <- (candLastTerm > myLast.term) or (candLastTerm = myLast.term and candLastIdx >= myLast.index)
+7  if (server.votedFor = null or server.votedFor = candidateId) and upToDate
+8      server.votedFor <- candidateId
+9      PERSIST(server.currentTerm, server.votedFor, server.log)
+10     return true
+11 return false
+```
+
+Because each server grants at most one vote per term (persisted durably before replying) and any two majorities overlap, at most one candidate can win a majority in any term (Election Safety). The `upToDate` comparison guarantees that any candidate missing a committed entry is rejected by the overlapping voter holding that entry (Leader Completeness). Time and space complexity per RPC are $O(1)$ plus durable WAL sync latency for `currentTerm` and `votedFor`.
+
+**Optimizations:** Batching disk writes with group commit amortizes `fsync` cost across concurrent `AppendEntries` and metadata updates without relaxing durability before reply. Adding a non-persisted `Pre-Vote` round avoids unnecessary term bumps and `fsync` traffic from partitioned followers, trading one extra RTT on genuine leader elections.
+
+Runnable TypeScript implementation: [`RaftServer`](../examples/lib/07-raft.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Buffered Page-Cache Writes Causing Double-Voting on Power Loss**
+
+- **Naive assumption / failure mode:** A Raft implementation persists `votedFor` and `currentTerm` with a plain `write()` syscall without `fsync()`, assuming OS kernel buffering is durable enough across process restarts.
+- **Mechanism and observable signal:** After voting for Candidate A in term `T` and replying `voteGranted = true`, the node crashes before the dirty page hits disk; upon reboot it reloads `votedFor = null` in term `T`, votes for Candidate B, and enables two leaders in term `T` (observable as conflicting log entries at the same index and term across replicas).
+- **Production practice and trade-off:** Always `fsync()` `currentTerm`, `votedFor`, and appended `log[]` entries (and the parent directory on file creation) before transmitting RPC replies; this sacrifices raw single-RPC latency (mitigated by group commit and NVMe WAL) to guarantee Election Safety across power loss.
+
+**Case 2: Single-Server Reconfiguration Without Joint Consensus Under Partition**
+
+- **Naive assumption / failure mode:** Operators swap a Raft group directly from `{N1, N2, N3}` to `{N1, N2, N4}` by pushing the new list without stepping through joint consensus $C_{\text{old,new}}$ or single-server delta checks.
+- **Mechanism and observable signal:** While `N1` switches to `C_new` and `N3` remains on `C_old`, a partition isolating `{N1, N4}` from `{N2, N3}` gives both sides independent $2/3$ majorities in their respective configurations, electing two leaders in the same term and diverging committed state.
+- **Production practice and trade-off:** Use two-phase Joint Consensus ($C_{\text{old,new}}$) or Ongaro's single-server-at-a-time rule with non-voting Learner catch-up before promoting a node to voter; this temporarily pauses commits if either configuration loses majority during transition, avoiding irrevocable split-brain.
+
+## Expert and Niche Boundary Cases
+
+- **Higher-term stale candidate rejected despite term advancement — Trigger:** A partitioned node increments `currentTerm` repeatedly to `3` with stale log `(index=2, term=1)` and sends `RequestVote` to a healthy node with `(index=5, term=2)`. **Observable signal:** Receiver updates its term and steps down if Pre-Vote is disabled, yet returns `voteGranted = false` because `candidateLastTerm (1) < myLastTerm (2)`. **Blast radius:** Without Pre-Vote, healthy leadership is needlessly disrupted (availability blip) even though Leader Completeness remains intact. **Decision/containment rule:** Enable Pre-Vote so partitioned followers never bump cluster terms unless a majority confirms leader timeout, and keep the strict `(lastLogTerm, lastLogIndex)` restriction. Proof: [`../examples/07-raft-deterministic-simulator.test.ts`](../examples/07-raft-deterministic-simulator.test.ts) › `"Voting restriction prevents stale nodes from winning elections"` — asserts a term-3 candidate with log `(index=2, term=1)` is rejected by a node holding `(index=5, term=2)`.
+- **Election Safety blocks split-vote candidate in the same term — Trigger:** Two candidates (`0` and `2`) compete for votes from `0` and `1` in term `1` after node `0` has already won node `1`'s vote and become leader. **Observable signal:** Both `0` and `1` return `false` to candidate `2`'s `RequestVote` in term `1`, keeping `leaders.length === 1`. **Blast radius:** Any omission of the `votedFor` check permits two concurrent leaders in the same term and splits the log. **Decision/containment rule:** Enforce one durable vote per term and randomize election timeouts to resolve split votes swiftly. Proof: [`../examples/07-raft-deterministic-simulator.test.ts`](../examples/07-raft-deterministic-simulator.test.ts) › `"Election Safety: At most one leader can be elected in a given term"` — asserts both `0` and `1` reject node `2` in term `1` leaving exactly 1 leader (companion bounded spec `07-raft-election-safety.tla.ts` checks 3-node Election Safety across terms `1..2`).
+- **Figure 8 prior-term majority overwrite after leader crash — Trigger:** Leader `S1` replicates an entry from earlier term `2` onto a majority `{S1, S2, S3}` in term `4`, marks it committed by replica count alone, and crashes before replicating a term-4 entry. **Observable signal:** Candidate `S5` (holding term `3` at that index) wins votes from `{S2, S3, S4}` and overwrites the allegedly committed term-2 entry. **Blast radius:** Irrevocable loss of acknowledged writes and State Machine Safety violation. **Decision/containment rule:** Commit prior-term entries exclusively indirectly by replicating and committing an entry from `currentTerm` (such as a no-op entry immediately upon election). Proof: non-executable — the local Raft unit harness tests Election Safety, Log Matching, and voting restrictions without simulating the 5-node Figure 8 crash sequence; see [§4](#4-the-critical-figure-8-commit-rule).
+
+## Continuity
+
+- **Previous module:** [Module 06: Consensus Foundations, Paxos & ZAB](06-consensus-foundations-and-paxos.md) introduces the general Paxos and ZAB equivalence foundations behind Raft.
+- **Next module:** [Module 08: Distributed Coordination & Locks](08-distributed-coordination-and-locks.md) builds lease, fencing, barrier, and fair lock-queue primitives on top of Raft/ZAB engines like etcd and ZooKeeper.
+- **Study path:** Stop 4 of 6 (Consensus & Coordination) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-impossibility-to-global-consensus).
+- **Cross-track ownership:** [system-design · Module 18 §3: Producer Flow, Replication, ISR, and KIP-101 Leader Epoch Safety](../../system-design/modules/18-distributed-message-queue.md#3-producer-flow-replication-isr-and-kip-101-leader-epoch-safety) covers Kafka broker epoch mechanics; this track owns Raft's core Election Safety, Log Matching, Figure 8, and Pre-Vote invariants.
+- **Cross-track ownership:** [system-design · Module 24 §5: Multi-Raft Sharded Event Sourcing, Push-Based Reverse Proxy CQRS, and End-to-End Lifecycle](../../system-design/modules/24-digital-wallet.md#5-multi-raft-sharded-event-sourcing-push-based-reverse-proxy-cqrs-and-end-to-end-lifecycle) applies Multi-Raft to ledgers; this track owns single-group Raft correctness and persistence rules.
+
 ## Interview Drill
 
 <details><summary>1. In Raft, why must election timeouts be randomized (e.g. between 150ms and 300ms)?</summary>

@@ -69,7 +69,30 @@ Writing `target[key]` instead of `Reflect.get(target, key, receiver)` runs inher
 
 ### Reactivity with proxies (bridge to SolidJS and Vue)
 
-A minimal tracking store:
+A minimal tracking store, implemented in [`examples/lib/09-reactivity.js`](../examples/lib/09-reactivity.js):
+
+<!-- algorithm: REACTIVE_TRACK_TRIGGER lib=../examples/lib/09-reactivity.js#createReactivity -->
+
+```text
+REACTIVE_TRACK_TRIGGER(obj)
+1  if proxies has obj return proxies.get(obj)
+2  wrap obj in Proxy with:
+3      get(target, key, receiver):
+4          // invariant: activeEffect is subscribed to (target, key) iff the effect read key while running
+5          if activeEffect ≠ null
+6              subscribers[target][key].add(activeEffect)
+7          val ← Reflect.get(target, key, receiver)
+8          return isObject(val) ? REACTIVE_TRACK_TRIGGER(val) : val
+9      set(target, key, value, receiver):
+10         ok ← Reflect.set(target, key, value, receiver)
+11         for each fn in subscribers[target][key]: fn()
+12         return ok
+13 cache proxies[obj] ← proxy; return proxy
+```
+
+**Complexity:** O(1) amortised subscription lookup per read (WeakMap → Map → Set); O(_k_) notification per write where _k_ is the subscriber count on `(target, key)`.
+
+**Optimizations:** Memoizing proxies per raw object in a `WeakMap` preserves reference identity and prevents duplicate wrapper allocations, and wrapping nested objects lazily on read avoids eager deep traversal; the trade-off is that `reactive(state.user)` differs from `state.user` if a proxy is wrapped twice, and production stores must still add microtask batching and stale-dependency cleanup.
 
 ```js
 let activeEffect = null;
@@ -235,6 +258,33 @@ The two are **incompatible**; a decorator library targets one or the other.
 | SQL injection through template strings | untagged template concatenation | tagged templates that bind parameters |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Proxying built-in objects with internal slots crashes method calls**
+
+- **Naive assumption / failure mode:** Wrapping a `Map`, `Set`, or `Date` in `new Proxy(instance, {})` assumes transparent forwarding of all operations because the handler defines no traps.
+- **Mechanism and observable signal:** Built-in methods such as `Map.prototype.get` validate the `[[MapData]]` internal slot on `this`, which the proxy exotic object lacks (§10.5); calling `proxy.get('k')` throws `TypeError: Method Map.prototype.get called on incompatible receiver`.
+- **Production practice and trade-off:** Bind forwarded functions to `target` in the `get` trap (`v.bind(target)`) or expose an explicit wrapper façade; binding preserves slot access but bypasses proxy interception on internal reads/writes made inside the method and allocates a bound function per lookup unless cached.
+
+**Case 2: Missing `receiver` forwarding silently breaks reactive getters**
+
+- **Naive assumption / failure mode:** Using `target[key]` inside a Proxy `get` trap appears equivalent to `Reflect.get(target, key, receiver)` because both return the property value.
+- **Mechanism and observable signal:** Accessing `target[key]` evaluates an inherited getter with `this === target`, so reads made inside the getter (`this._v`) never re-enter the proxy (`reads` logs only `['v']` instead of `['v', '_v']`), leaving reactive effects unsubscribed from underlying dependencies.
+- **Production practice and trade-off:** Always forward `receiver` via `Reflect.get(target, key, receiver)` and `Reflect.set(target, key, value, receiver)`; receiver forwarding adds a tiny trap-call path for nested reads but guarantees complete dependency tracking across getters.
+
+## Expert and Niche Boundary Cases
+
+- **`ownKeys` and `has` traps cannot hide non-configurable target properties — Trigger:** Wrapping an object with a non-configurable property `'fixed'` inside a Proxy whose `ownKeys` returns `[]` or whose `has` returns `false`. **Observable signal:** `Object.keys(proxy)` and `'fixed' in proxy` both throw `TypeError` during post-trap invariant checking (§10.5). **Blast radius:** Virtualizing or access-controlling frozen or sealed configuration objects with direct Proxy traps fails loudly at runtime. **Decision/containment rule:** Wrap a mutable shadow target and synchronize permitted properties instead of hiding non-configurable keys directly on the real target. Proof: [`../examples/09-metaprogramming.test.js`](../examples/09-metaprogramming.test.js) › `"NEGATIVE: ownKeys must report non-configurable keys; has cannot hide them"` — asserts both `Object.keys` and `in` throw `TypeError`.
+- **Tagged template object identity is per call site, not per text — Trigger:** Evaluating `` tag`a${i}b` `` inside a loop twice versus calling `` tag`a${0}b` `` at a separate source location. **Observable signal:** Both loop iterations pass the exact same frozen `strings` object (`seen[0] === seen[1]`), while the second source location passes a distinct object (`seen[0] !== seen[2]`) even for identical literal text. **Blast radius:** Deduplication or cache-sizing code that assumes identical template text yields identical keys misses entries across call sites, and attempting to mutate `strings` throws `TypeError`. **Decision/containment rule:** Use `strings` as a `WeakMap` cache key for per-call-site parsed ASTs (not cross-site global deduplication), and treat both `strings` and `strings.raw` as immutable. Proof: [`../examples/09-metaprogramming.test.js`](../examples/09-metaprogramming.test.js) › `"strings are frozen, have raw, and are cached per call site"` — asserts `seen[0] === seen[1]`, `seen[0] !== seen[2]`, and frozen `strings`/`raw`.
+- **TC39 decorator application runs non-field elements (static first) before fields, and class decorators last — Trigger:** Applying decorators across a static method, instance method, auto-accessor, instance field, and class declaration (verified via esbuild 0.28 transpilation). **Observable signal:** Application log emits `['method:s:static', 'method:m', 'accessor:y', 'field:x', 'class:A']`, `addInitializer` runs during construction, and `ctx.access.get` reads `#private` fields externally. **Blast radius:** Assuming field decorators run in declaration order relative to methods or mixing legacy `experimentalDecorators` expectations breaks initialization metadata and DI wiring. **Decision/containment rule:** Isolate decorator usage behind one agreed mode (legacy vs TC39 Stage 2.7) and avoid shipping decorator syntax uncompiled on Node 26. Proof: [`../examples/09-metaprogramming.test.js`](../examples/09-metaprogramming.test.js) › `"context objects, replacements, initialisers and application order"` — asserts the exact application order log and transformed values `[42, 'm!', 101, 's!']`.
+
+## Continuity
+
+- **Previous module:** [Module 08: Modules](08-modules.md) introduces module namespace exotic objects; this module generalizes exotic behavior through Proxy and Reflect.
+- **Next module:** [Module 10: Explicit resource management and Temporal](10-resource-management-temporal.md) replaces ad-hoc `FinalizationRegistry` cleanup with deterministic `using`/`DisposableStack` disposal and introduces Temporal.
+- **Study path:** Stop 9 in the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [technologies/solidjs · Module 05: Stores and projections](../../../technologies/solidjs/modules/05-stores-and-projections.md) owns Solid proxy stores and projections; [technologies/solidjs · Module 01: Reactive core](../../../technologies/solidjs/modules/01-reactive-core.md) owns push-pull signal graph scheduling; this track owns ECMAScript Proxy/Reflect, tagged templates, `WeakRef`/`FinalizationRegistry`, and Stage 2.7 decorator runtime semantics.
 
 ## Interview Drill
 

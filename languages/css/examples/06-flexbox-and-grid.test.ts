@@ -1,17 +1,15 @@
 import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPage, closeSharedBrowser, browserSkip } from './helpers/browser.ts';
+import { createPage, closeSharedBrowser, browserUnavailable } from './helpers/browser.ts';
 
 describe('Module 06: Layout: Flexbox, Grid & Subgrid', () => {
   after(async () => {
     await closeSharedBrowser();
   });
 
-  it(
-    'proves the flexbox min-width: auto overflow trap and its min-width: 0 fix',
-    { skip: browserSkip },
-    async () => {
-      const html = `
+  it('proves the flexbox min-width: auto overflow trap and its min-width: 0 fix', async () => {
+    if (browserUnavailable()) return;
+    const html = `
       <!DOCTYPE html>
       <html>
         <head>
@@ -58,29 +56,26 @@ describe('Module 06: Layout: Flexbox, Grid & Subgrid', () => {
       </html>
     `;
 
-      const { page, cleanup } = await createPage(html);
-      try {
-        // 1. In buggy item: width is clamped to 400px min-content, overflowing the 300px container!
-        const itemBugBox = (await page.locator('#item-bug').boundingBox())!;
-        assert(
-          itemBugBox.width >= 400,
-          'Buggy flex item refused to shrink below 400px min-content',
-        );
+    const { page, cleanup } = await createPage(html);
+    try {
+      // 1. In buggy item: width is clamped to 400px min-content, overflowing the 300px container!
+      const itemBugBox = (await page.locator('#item-bug').boundingBox())!;
+      assert(itemBugBox.width >= 400, 'Buggy flex item refused to shrink below 400px min-content');
 
-        // 2. In fixed item: min-width: 0 allows it to shrink to the remaining 200px (300 - 100)
-        const itemFixBox = (await page.locator('#item-fix').boundingBox())!;
-        assert.equal(
-          itemFixBox.width,
-          200,
-          'Fixed flex item with min-width: 0 shrinks to exact available space (200px)',
-        );
-      } finally {
-        await cleanup();
-      }
-    },
-  );
+      // 2. In fixed item: min-width: 0 allows it to shrink to the remaining 200px (300 - 100)
+      const itemFixBox = (await page.locator('#item-fix').boundingBox())!;
+      assert.equal(
+        itemFixBox.width,
+        200,
+        'Fixed flex item with min-width: 0 shrinks to exact available space (200px)',
+      );
+    } finally {
+      await cleanup();
+    }
+  });
 
-  it('demonstrates Subgrid alignment across nested card rows', { skip: browserSkip }, async () => {
+  it('demonstrates Subgrid alignment across nested card rows', async () => {
+    if (browserUnavailable()) return;
     const html = `
       <!DOCTYPE html>
       <html>

@@ -245,6 +245,23 @@ object Reader:
 
 Algebraically, Scala 3's context function type `R ?=> A` is isomorphic to `Reader[R, A]` (see `languages/scala` for `given`/`using` resolution rules): a computation returning `A` given an implicit `R` in lexical scope is simply a Reader arrow whose environment parameter is passed by the compiler rather than threaded manually through `.flatMap`.
 
+<!-- algorithm: KLEISLI_COMPOSE lib=../examples/lib/05-monad-applicative-traverse-laws.ts#optionMonad -->
+
+```text
+KLEISLI_COMPOSE(f, g, a)
+1 // invariant: preserves monad laws whenever flatMap and unit obey left identity, right identity, and associativity
+2 ma <- f(a)
+3 if ma is None
+4   return None
+5 return g(ma.value)
+```
+
+Passing `unit` on either side returns `f` or `g` identically (left/right identity), and nesting `KLEISLI_COMPOSE` associates regardless of parenthesisation because `flatMap` over `Option` short-circuits identically on `None` in both groupings.
+
+**Optimizations:** Short-circuiting on `None` skips calling `g` entirely when `f` yields no value; implementing `compose` as a generic combinator avoids duplicating `if (res.tag === 'None')` branches across pipeline stages at the cost of one tiny closure allocation per composed arrow.
+
+**Complexity:** $O(T_f + T_g)$ worst-case time ($O(T_f)$ when `f(a)` returns `None`), $O(1)$ stack space per composed hop (unbounded dynamic chains still need trampolining). Implementation: [`../examples/lib/05-monad-applicative-traverse-laws.ts`](../examples/lib/05-monad-applicative-traverse-laws.ts).
+
 In **TypeScript**, the same `Kleisli` composition cleanly chains validation and persistence stages over `Result<E, A>` without nested `if (!res.ok) return res` boilerplate:
 
 ```typescript
@@ -365,6 +382,36 @@ export const stateFlatMap = <S, A, B>(
 2. **Broken Associativity in Custom Retry / Logging Wrappers:** A naive `Writer`-like type that timestamps or prepends logs backwards (`log2 ++ log1`) or clamps counters inside `flatMap` breaks associativity `(m.flatMap(f)).flatMap(g) != m.flatMap(a => f(a).flatMap(g))`.
 3. **Eager Stack Overflow in `forever` or Recursive `flatMap`:** Defining `def forever[A, B](a: F[A]): F[B] = a.flatMap(_ => forever(a))` overflows the JVM call stack immediately on strict monads like `State` or naive `Id` (solved by trampolining in Module 12).
 4. **Hoping Monads Compose Automatically:** Given `Monad[F]` and `Monad[G]`, there is **no generic `Monad[[X] =>> F[G[X]]]`**! Knowing `join: F[F[A]] => F[A]` and `join: G[G[A]] => G[A]` does not tell you how to flatten `F[G[F[G[A]]]]` without a distributive law `G[F[A]] => F[G[A]]` (explored in Module 11).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `scala.util.Try` breaking `for`-comprehension refactoring via unlawful left identity**
+
+- **Naive assumption / failure mode:** A team replaces `Try(parse(x)).flatMap(validate)` with a refactored helper assuming `unit(x).flatMap(f)` always behaves identically to `f(x)`.
+- **Mechanism and observable signal:** When `f: Int => Try[Int]` throws synchronously before returning `Try`, `Success(x).flatMap(f)` catches the throw and returns `Failure(ex)` while calling `f(x)` directly throws uncaught; error-monitoring alerts suddenly report unhandled crashes after a seemingly behavior-preserving inline refactor.
+- **Production practice and trade-off:** Replace `Try` in pure algebraic pipelines with total `Either` (wrapping throwing boundaries explicitly via `catchNonFatal`) or Cats Effect `IO.delay`; explicit boundary wrapping adds a line at interop edges, but guarantees lawful substitution across all monadic refactors.
+
+**Case 2: Assuming two arbitrary monads compose into `F[G[_]]`**
+
+- **Naive assumption / failure mode:** Developers stack `IO[Option[User]]` or `Either[Err, State[S, A]]` and attempt to write a single `flatMap` across both layers using generic `Monad[F]` + `Monad[G]`.
+- **Mechanism and observable signal:** Writing `join: F[G[F[G[A]]]] => F[G[A]]` fails to typecheck because no generic distributive law `G[F[X]] => F[G[X]]` exists; teams work around the error with nested `match` boilerplate or accidental `.get()` / blocking inside `flatMap`, breaking stack safety and error propagation.
+- **Production practice and trade-off:** Use explicit monad transformers (`OptionT`, `EitherT`) for shallow 2-layer stacks, or adopt unified effect types (`ZIO[-R, +E, +A]`) / tagless-final capabilities; transformers keep types explicit at the cost of lifting boilerplate (`OptionT.liftF`) and extra heap wrapper allocation per bind.
+
+## Expert and Niche Boundary Cases
+
+- **`Set.map` violating `Functor` identity/composition intuition under non-injective functions — Trigger:** Calling `Set(1, -1).map(Math.abs)` or defining a stateful counter inside `map`. **Observable signal:** Cardinality shrinks from `2` to `1` (`Set(1)`), and stateful `map` breaks `map(fa)(id) === fa`, breaking fusion and refactoring equivalence. **Blast radius:** Silent element loss or double-counted transformations when optimizing consecutive `map` calls into one pass. **Decision/containment rule:** Restrict `Functor` instances to pure, lawful `map` implementations verified by identity and composition property tests; treat `Set` as `Foldable` rather than a general `Functor` when non-injective mappings occur. Proof: [`../examples/typescript/05-monad-applicative-traverse-laws.test.ts`](../examples/typescript/05-monad-applicative-traverse-laws.test.ts) › `"Module 10: Functor identity and composition laws hold for Option"` — verifies identity and composition hold for `Option` (note: `Set.map` non-injectivity is a prose counterexample in [§1](#1-functorf_-structure-preserving-mapping), not directly asserted by this test).
+- **Monad left/right identity and Kleisli associativity equivalence — Trigger:** Refactoring a 3-stage `Option` pipeline from `compose(compose(f, g), h)(x)` to `compose(f, compose(g, h))(x)` or extracting two `flatMap` steps into a helper. **Observable signal:** Both groupings produce bit-for-bit identical `Some`/`None` results across all randomized `fast-check` inputs (`seed: 102`). **Blast radius:** Any custom `Writer`/retry wrapper that mutates timestamps or reverses log concatenation order breaks this equivalence silently after refactoring. **Decision/containment rule:** Property-test all three laws (`left identity`, `right identity`, `associativity`) in both `flatMap` and Kleisli forms for every custom monad. Proof: [`../examples/typescript/05-monad-applicative-traverse-laws.test.ts`](../examples/typescript/05-monad-applicative-traverse-laws.test.ts) › `"Module 10: Monad laws (left identity, right identity, associativity) via flatMap and Kleisli"` — asserts all three `flatMap` laws and Kleisli associativity across `fast-check` integer and `Option` samples.
+- **Unbounded `forever(m)` overflowing strict monad stacks — Trigger:** Defining `forever(a) = a.flatMap(_ => forever(a))` for strict eager monads such as `State` or `Id`. **Observable signal:** Calling `forever(unit(1))` diverges immediately during construction or throws `StackOverflowError` / `RangeError` within ~10,000 steps. **Blast radius:** Immediate crash on long-lived polling or retry loops. **Decision/containment rule:** Only run `forever` on trampolined or lazy effect monads (`TailRec`, `Free`, Cats Effect `IO`) that reify `FlatMap` on the heap. Proof: non-executable — the suite in `../examples/` tests `NaiveIO` stack overflow for Module 12 rather than a `forever` loop over `optionMonad`; see [§6 Failure Modes and Negative Examples](#6-failure-modes-and-negative-examples).
+
+## Continuity
+
+- **Previous module:** [Module 09: Monoids, Foldables & Parallel Reduction](09-monoids-foldables-and-parallel-reduction.md) introduces the `Monoid` axioms that Kleisli composition lifts to effectful arrows.
+- **Next module:** [Module 11: Applicative & Traversable Functors](11-applicative-and-traversable-functors.md) weakens `Monad` to `Applicative` to unlock error accumulation, parallelism, and free composition.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-four-parts-twelve-modules) places this module at Part 3, stop 10 (`Functor`, `Monad` minimal sets, Kleisli, `Id`/`Reader`/`State`, and Scala 3 type lambdas).
+- **Cross-track ownership:** [languages/scala · Module 05 §2: Higher-Kinded Types and Native Type Lambdas](../../../languages/scala/modules/05-type-level-scala-opaque-match-and-lambdas.md#2-higher-kinded-types-f_-anykind-and-native-type-lambdas) owns Scala 3 `[X] =>> State[S, X]` compiler lowering vs. Scala 2 `kind-projector`; this track owns `Functor`/`Monad` laws and Kleisli theory.
+- **Cross-track ownership:** [languages/scala · Module 04 §1: `given`, `using`, Context Bounds, and Context Functions](../../../languages/scala/modules/04-contextual-abstractions-given-using-and-typeclasses.md#1-given-using-context-bounds-and-context-functions) owns Scala 3 `R ?=> A` context-function resolution; this track owns the `Reader[R, A]` monad equivalence.
 
 ---
 

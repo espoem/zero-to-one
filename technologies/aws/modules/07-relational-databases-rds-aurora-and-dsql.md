@@ -161,6 +161,28 @@ Aurora implements a voting quorum consensus model across the 6 storage nodes:
    - _Mathematical Invariant_: Because $V_w + V_r = 4 + 3 = 7 > 6$, the read quorum and write quorum are mathematically guaranteed to overlap by at least one node. The node with the highest committed LSN provides the authoritative state.
    - _Failure Tolerance_: Aurora can tolerate the loss of an entire Availability Zone plus an additional node in another AZ (3 out of 6 nodes lost) without data loss ($RPO = 0$).
 
+Verified implementation: [`07-aurora-quorum.ts`](../examples/lib/07-aurora-quorum.ts) (`AuroraStorageCluster`).
+
+<!-- algorithm: AURORA_QUORUM_COMMIT lib=../examples/lib/07-aurora-quorum.ts#AuroraStorageCluster -->
+
+```text
+AURORA_QUORUM_COMMIT(cluster, record)
+ 1  // invariant: write quorum requires at least 4 of 6 online copies before a commit succeeds
+ 2  acknowledgements ← 0
+ 3  for each node in cluster.nodes do
+ 4    if node.isOnline then
+ 5      store record in node.records[record.lsn]
+ 6      node.maxLsn ← max(node.maxLsn, record.lsn)
+ 7      acknowledgements ← acknowledgements + 1
+ 8  return success = acknowledgements >= 4 with acknowledgements and reporting nodes
+ 9  // invariant: the read quorum samples 3 online nodes and returns the record at the highest committed LSN when present
+10  responding ← first 3 online nodes in cluster order
+11  if responding has fewer than 3 nodes then return failure
+12  return matching record with reconstructedFromLsn = highest maxLsn among responders, or failure if absent
+```
+
+**Optimizations:** Only redo log records are written to storage nodes; pages are materialized on read, eliminating dirty-page flushes and double-write buffers at the cost of read-time log application; peer gossip repairs a lagging node directly from peers rather than replaying on the compute node, using O(records) transfer per missing node instead of compute retransmission. **Complexity:** O(N) time per write for N=6 copies and O(R) maintained records per node; O(1) read quorum scan per LSN (three responders).
+
 ### Background Peer Gossip Protocol
 
 Storage nodes within a Protection Group continuously gossip with each other over the AWS private datacenter network. If a transient network glitch or hardware hiccup causes node 5 to drop behind the other nodes, it detects the missing LSN gap and directly requests the missing redo log segment from its peers. The compute engine is never interrupted to re-transmit historical log records.
@@ -358,6 +380,40 @@ flowchart TD
 | **Serverless Connections** | Lambda connection storms exhaust database connection pools and crash instances. | RDS Proxy multiplexes thousands of ephemeral connections over a warm connection pool. |
 | **Cross-Region DR** | Manual cross-region snapshot copying or slow logical replication scripts. | Aurora Global Database replicating at the storage layer with $RPO < 1$s. |
 | **Multi-Region Writes** | Complex application sharding, dual-master conflicts, and eventual consistency. | Aurora DSQL providing multi-region active-active serializable SQL transactions. |
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Lagging Aurora storage node rejoins after a write quorum commit**
+
+- **Naive assumption / failure mode:** A node that missed a redo log write can serve reads immediately after returning online and return stale or missing data.
+- **Mechanism and observable signal:** A committed record was acknowledged by at least 4 of 6 nodes, and any 3-node read quorum must intersect those 4 writers, so the highest-LSN record is returned even while a lagging node has not repaired; node inspection shows the missing LSN until peer gossip repair runs.
+- **Production practice and trade-off:** Rely on the 4/6 write and 3/6 read quorums plus peer gossip repair rather than manual node rebuilds, and alert on storage node repair events; the trade-off is that write commits require waiting for four responses instead of one.
+
+**Case 2: RDS Proxy connection pinning exhausts the backend pool**
+
+- **Naive assumption / failure mode:** RDS Proxy multiplexes every client connection regardless of the SQL executed, so hundreds of Lambda workers cannot exhaust database connections.
+- **Mechanism and observable signal:** Session state such as prepared statements, temporary tables, `SET` session variables, or table locks pins a client connection to one backend connection, reducing multiplexing capacity; CloudWatch `DatabaseConnectionsCurrentlyPinned` rises and clients see queue timeouts.
+- **Production practice and trade-off:** Rewrite pinning SQL to stateless transaction-scoped patterns using CTEs or named-prepared-statement settings, monitor pinned connections, and size the proxy pool for worst-case pinning; the trade-off is application query changes.
+
+**Case 3: RDS Proxy credential cache versus out-of-band password rotation**
+
+- **Naive assumption / failure mode:** Rotating the database password manually outside Secrets Manager immediately works because RDS Proxy always reads the live credential.
+- **Mechanism and observable signal:** RDS Proxy caches backend database credentials retrieved from AWS Secrets Manager, so an out-of-band password change causes proxy authentication failures until the cached secret refreshes; database logs show failed login attempts from the proxy while the secret version has not changed.
+- **Production practice and trade-off:** Rotate credentials through Secrets Manager or the proxy rotation workflow and use IAM authentication for client connections where possible; the trade-off is coupling rotation timing to secret version propagation.
+
+## Expert and Niche Boundary Cases
+
+- **Write quorum fails below four online nodes — Trigger:** An Availability Zone outage removes two storage nodes, and a further node becomes unavailable leaving only three online. **Observable signal:** `writeRedoLog` returns `success: false` with `acks: 3` and the three failed node IDs; with four online it succeeds with `acks: 4`. **Blast radius:** Committed writes stop until at least four copies are online, preventing silent loss of durability on the surviving three. **Decision/containment rule:** Keep the six-copy Protection Group across three AZs and treat fewer than four online nodes as a write outage rather than lowering quorum. Proof: [`../examples/06-aurora-quorum.test.ts`](../examples/06-aurora-quorum.test.ts) › `"Write Quorum: Succeeds on 4/6 ACKs, fails when < 4 nodes are online"` — asserts 6 and 4 online nodes succeed while 3 online nodes fail with three failed nodes.
+- **Read quorum recovers committed state from stale peers — Trigger:** Four nodes committed LSN 201, then nodes 0..2 go offline and the three responding nodes include nodes 4 and 5 that missed the write. **Observable signal:** `readRecord(201)` succeeds from the one responding writer and returns `reconstructedFromLsn: 201` instead of failing on the stale peers. **Blast radius:** If read quorum were below three or overlapped no writer, recovery could return missing data; with 3/6 it always intersects the 4/6 write set. **Decision/containment rule:** Size read quorum so `V_w + V_r > N` and never serve authoritative state from a single unverified node. Proof: [`../examples/06-aurora-quorum.test.ts`](../examples/06-aurora-quorum.test.ts) › `"Read Quorum: 3/6 nodes reconstitute valid state from highest LSN"` — asserts three responding nodes including two stale ones still return the committed record at LSN 201.
+- **Peer gossip repair after node return — Trigger:** Node 5 is offline while LSN 301 and 302 are committed to the other nodes, then comes back online. **Observable signal:** Before repair, node 5 reports `records.has(301)` false and `maxLsn: 0`; after `peerGossipRepair`, the repair result reports recovered LSNs [301, 302] and node 5 has both records with `maxLsn` updated. **Blast radius:** A returning node with silent gaps would remain unable to answer quorum reads for missing segments until compute retransmits log records. **Decision/containment rule:** Let storage peers gossip missing segments directly and alert if repair cannot close the gap before accepting the node as a steady-state replica. Proof: [`../examples/06-aurora-quorum.test.ts`](../examples/06-aurora-quorum.test.ts) › `"Peer Gossip Repair: Recovers missing LSN segments on lagging nodes"` — asserts node 5 receives both missing LSNs and catches up its max LSN without compute retransmission.
+
+## Continuity
+
+- **Previous module:** [Module 06: Storage: S3, EBS, and EFS Internals](06-storage-s3-ebs-and-efs-internals.md) establishes block and object durability that Aurora replaces with a log-structured storage fleet.
+- **Next module:** [Module 08: NoSQL: DynamoDB and In-Memory Caching](08-nosql-dynamodb-and-in-memory-caching.md) contrasts relational quorum storage with single-table key design and caching tiers.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at Stage 3, stop 7 of 14 on the ordered route.
+- **Cross-track ownership:** [cloud-foundations · Module 08 §1: High Availability: Synchronous Standbys vs. Asynchronous Read Replicas](../../../architecture/cloud-foundations/modules/08-managed-databases.md#1-high-availability-synchronous-standbys-vs-asynchronous-read-replicas) owns managed-database HA concepts; this track adds RDS Multi-AZ instance versus cluster mechanics, Aurora 4/6 and 3/6 quorums, and DSQL active-active specifics.
+- **Cross-track ownership:** [distributed-systems · Module 05 §3: Quorum Systems and the ABD Protocol](../../../architecture/distributed-systems/modules/05-replication-protocols-and-quorums.md#3-quorum-systems-and-the-abd-protocol) owns quorum intersection theory; this track adds Aurora Protection Groups and peer gossip repair realisations.
 
 ---
 

@@ -9,8 +9,8 @@ import { describe, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
-type ExamSolutions = typeof import('./exam-solutions.ts');
-const S: ExamSolutions = await import(process.env.SOLUTIONS ?? './exam-solutions.ts');
+type ExamSolutions = typeof import('./lib/exam-solutions.ts');
+const S: ExamSolutions = await import(process.env.SOLUTIONS ?? './lib/exam-solutions.ts');
 
 function fixture(rel: string): URL {
   return new URL(`./fixtures/09-workers/${rel}`, import.meta.url);
@@ -327,7 +327,7 @@ describe('H6 · gracefulShutdown', () => {
   test('child process graceful shutdown on SIGTERM exits 0', async () => {
     const serverScript = `
       import http from 'node:http';
-      import { installGracefulShutdown } from './examples/exam-solutions.ts';
+      import { installGracefulShutdown } from './examples/lib/exam-solutions.ts';
 
       const server = http.createServer((req, res) => {
         if (req.url === '/slow') {

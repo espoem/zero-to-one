@@ -314,62 +314,37 @@ resource "aws_instance" "worker" {
 
 ## 6. CLRS-Style Resource Diff & Lifecycle Resolution Algorithm
 
+<!-- algorithm: RESOLVE_RESOURCE_LIFECYCLE lib=../examples/ts/lib/terraform-model.ts#planInstanceLifecycle -->
+
 ```text
-ALGORITHM: RESOLVE-RESOURCE-DIFF-AND-LIFECYCLE(CurrentState, DesiredConfig, LifecycleRules)
-INPUT: CurrentState from state file, DesiredConfig from HCL AST, and LifecycleRules block.
-OUTPUT: Action tuple (ActionType, RequiresReplacement, ExecutionOrder).
-
-PRECONDITIONS:
-  1. CurrentState and DesiredConfig conform to the provider's resource schema.
-  2. Schema defines attribute mutability constraints (ForceNew / RequiresReplace).
-
-1. Let ActionType = NoOp
-2. Let RequiresReplacement = FALSE
-3. Let ExecutionOrder = Standard
-
-4. IF CurrentState IS NULL AND DesiredConfig IS NOT NULL:
-5.     RETURN (Create, FALSE, Standard)
-6. IF CurrentState IS NOT NULL AND DesiredConfig IS NULL:
-7.     IF LifecycleRules.DestroyEqualsFalse OR LifecycleRules.PreventDestroy:
-8.         RAISE ProtectionError("Resource is protected from destruction by lifecycle rule")
-9.     RETURN (Delete, FALSE, Standard)
-
-10. Let AttributeDiffs = COMPUTE-DIFF(CurrentState.Attributes, DesiredConfig.Attributes)
-
-// Filter out attributes specified in ignore_changes
-11. IF LifecycleRules.IgnoreChanges IS NOT NULL:
-12.     IF LifecycleRules.IgnoreChanges == "all":
-13.         AttributeDiffs = EMPTY_SET
-14.     ELSE:
-15.         FOR EACH IgnoredAttr in LifecycleRules.IgnoreChanges:
-16.             AttributeDiffs = AttributeDiffs \ {IgnoredAttr}
-
-// Evaluate replace_triggered_by dependencies
-17. FOR EACH TriggerRef in LifecycleRules.ReplaceTriggeredBy:
-18.     LOOP INVARIANT: Up to current step, RequiresReplacement is TRUE if any inspected trigger changed.
-19.     IF HAS-CHANGED-IN-PLAN(TriggerRef):
-20.         RequiresReplacement = TRUE
-21.         BREAK
-
-// Evaluate provider schema ForceNew constraints
-22. FOR EACH (AttrKey, DiffVal) in AttributeDiffs:
-23.     IF ProviderSchema.IsForceNew(AttrKey):
-24.         RequiresReplacement = TRUE
-
-25. IF RequiresReplacement:
-26.     IF LifecycleRules.PreventDestroy:
-27.         RAISE ProtectionError("Resource replacement blocked by prevent_destroy")
-28.     IF LifecycleRules.CreateBeforeDestroy:
-29.         ExecutionOrder = CreateBeforeDestroy
-30.     ELSE:
-31.         ExecutionOrder = DestroyBeforeCreate
-32.     RETURN (Replace, TRUE, ExecutionOrder)
-
-33. IF |AttributeDiffs| > 0:
-34.     RETURN (Update, FALSE, Standard)
-
-35. RETURN (NoOp, FALSE, Standard)
+RESOLVE_RESOURCE_LIFECYCLE(CurrentState, DesiredConfig, LifecycleRules)
+1  if CurrentState is null and DesiredConfig is not null then return CREATE
+2  if CurrentState is not null and DesiredConfig is null
+3      // invariant: any configured protection check executes before a destroy action is emitted
+4      if LifecycleRules.preventDestroy is true then raise PreventDestroyError
+5      if LifecycleRules.destroy is false then return NO_OP
+6      return DESTROY
+7  AttributeDiffs = COMPUTE_DIFF(CurrentState, DesiredConfig)
+8  if LifecycleRules.ignoreChanges is "all" then AttributeDiffs = empty
+9  else remove each ignored attribute from AttributeDiffs
+10 // invariant: RequiresReplacement becomes true iff a changed ForceNew attribute or replace_triggered_by edge is observed
+11 RequiresReplacement = any attribute name in AttributeDiffs ends with "_id" or equals "force_new"
+12 if LifecycleRules.replaceTriggeredBy changes then RequiresReplacement = true
+13 if RequiresReplacement
+14     if LifecycleRules.preventDestroy is true then raise PreventDestroyError
+15     if LifecycleRules.createBeforeDestroy is true
+16         if uniqueName(CurrentState) == uniqueName(DesiredConfig) then raise NameCollisionError
+17         return REPLACE_CREATE_BEFORE_DESTROY
+18     return REPLACE_DESTROY_BEFORE_CREATE
+19 if AttributeDiffs is non-empty then return UPDATE
+20 return NO_OP
 ```
+
+**Complexity:** $O(A)$ attribute comparisons per resource instance, plus $O(1)$ lifecycle checks per diffed attribute; memory proportional to the changed attribute set.
+
+**Optimizations:** filtering `ignore_changes` before computing ForceNew diffs avoids emitting replacement plans for externally managed fields; index-bound `for_each` maps eliminate the $O(N)$ positional churn of list-indexed `count`, trading a stable address constraint on keys for zero cascade replacement.
+
+**Implementation:** [terraform-model.ts](../examples/ts/lib/terraform-model.ts) (`planInstanceLifecycle`, `ResourcePlanner.diffForEachMap`).
 
 ---
 
@@ -431,6 +406,33 @@ Because the block no longer exists in configuration, Terraform does not read the
 **Remediation**: Use Terraform 1.16+ `lifecycle { destroy = false }` or use `removed` blocks (`removed { from = aws_db_instance.db lifecycle { destroy = false } }`) to safely unmanage infrastructure without deleting it.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Provider alias misbinding sends resources to the default region**
+
+- **Naive assumption / failure mode:** Defining `provider "aws" { alias = "eu_west_1" }` automatically routes resources intended for Europe through that alias.
+- **Mechanism and observable signal:** An alias only names a secondary provider instance; resources without an explicit `provider = aws.eu_west_1` reference inherit the default provider, so the plan creates or updates resources in the default region and reviewers see unexpected region attributes or duplicate resources.
+- **Production practice and trade-off:** Set the `provider` meta-argument on every resource and module call that must use an alias and validate regions in policy; explicit wiring adds verbosity but prevents cross-region placement and data-residency errors.
+
+**Case 2: replace_triggered_by fires on a shifting computed value**
+
+- **Naive assumption / failure mode:** `replace_triggered_by` only replaces a resource when an important configuration input actually changes.
+- **Mechanism and observable signal:** Any change in a referenced resource or attribute marks `RequiresReplacement`, so referencing a value that changes every plan such as a timestamp or volatile computed output makes every apply emit a replacement action despite unchanged inputs.
+- **Production practice and trade-off:** Trigger on a deliberately updated stable `terraform_data` content hash or version string; this may require manually bumping the hash when scripts change, but it prevents replacement churn and repeated downtime.
+
+## Expert and Niche Boundary Cases
+
+- **Create-before-destroy unique-name collision — Trigger:** A replacement changes an attribute such as `region_id` while the resource keeps a globally unique immutable name and enables `create_before_destroy`. **Observable signal:** Planning throws `NameCollisionError` carrying the colliding bucket name before any replacement ordering can run. **Blast radius:** The replacement deadlocks because the old resource still owns the name needed by the new one. **Decision/containment rule:** Switch to `name_prefix` so the provider can generate a unique replacement name, or accept destroy-before-create downtime. Proof: [`../examples/ts/04-providers-resources-and-lifecycle.test.ts`](../examples/ts/04-providers-resources-and-lifecycle.test.ts) › `"negative test: create_before_destroy with globally unique name causes collision failure"` — asserts `NameCollisionError` with the shared bucket name.
+- **ignore_changes = all drift blindness — Trigger:** A resource changes both description and a security-sensitive CIDR rule while `ignore_changes` is scoped to `tags` versus set to `all`. **Observable signal:** Scoped ignore yields a no-op for tag drift only, whereas `ignore_changes = all` returns `no-op` even when `cidr` changes to `0.0.0.0/0`. **Blast radius:** Security-critical drift becomes invisible to every plan. **Decision/containment rule:** Enumerate ignored attributes explicitly and never use `ignore_changes = all` on security-boundary resources. Proof: [`../examples/ts/04-providers-resources-and-lifecycle.test.ts`](../examples/ts/04-providers-resources-and-lifecycle.test.ts) › `"lifecycle: ignore_changes suppresses attribute diffs vs ignore_changes = all drift blindness"` — asserts scoped `tags` suppression and `all` suppression of the CIDR change.
+- **Child-module provider block blocks multiplicity — Trigger:** A reusable child module contains an internal `provider` configuration block. **Observable signal:** `canUseForEachOnModule(true)` returns false, mirroring Terraform's prohibition on `count` or `for_each` for that module call. **Blast radius:** The module cannot be instantiated across multiple regions or accounts and risks destroy-time provider absence. **Decision/containment rule:** Keep provider blocks in the root module and pass aliases through `providers` and `configuration_aliases`. Proof: [`../examples/ts/04-providers-resources-and-lifecycle.test.ts`](../examples/ts/04-providers-resources-and-lifecycle.test.ts) › `"child module with internal provider configuration blocks count and for_each"` — asserts module multiplicity is disallowed when the child defines a provider block.
+
+## Continuity
+
+- **Previous module:** [Module 03: Core Workflow and CLI Mechanics: Init, Lock Files, Plan Refresh Modes, and Apply](03-core-workflow-and-cli.md)
+- **Next module:** [Module 05: Variables, Outputs, Custom Conditions, Ephemeral Values, and Write-Only Secrets](05-variables-outputs-validation-and-secrets.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Ordered route stop 04 of 12, covering provider wiring, resource multiplicity, and lifecycle controls.
+- **Cross-track ownership:** [cloud-foundations · Module 02 §3: Preventive vs. Detective Guardrails](../../../architecture/cloud-foundations/modules/02-resource-hierarchy-and-governance.md#3-preventive-vs-detective-guardrails) owns preventive and detective governance guardrails; this track adds Terraform's `prevent_destroy`, `destroy = false`, and lifecycle meta-argument mechanics.
 
 ## Interview Drill
 
@@ -497,11 +499,14 @@ In legacy Terraform, forcing the recreation of a resource when an external file 
 
 ## 11. Proof Map & Executable Verifications
 
-The resource lifecycle invariants, provider aliasing mechanics, and array shifting proofs detailed in this module are backed by executable proofs in the test suite:
+The resource lifecycle invariants, meta-argument addressing, and gotcha proofs detailed in this module are backed by executable proofs in the test suite:
 
 | Theoretical Concept | Test Assertion / Specification | Test File Reference |
 | :-- | :-- | :-- |
-| **Array Shifting Anomaly** | Destruction cascade under `count` vs stability under `for_each` | [`../examples/ts/04-providers-resources-and-lifecycle.test.ts`](../examples/ts/04-providers-resources-and-lifecycle.test.ts) |
-| **`create_before_destroy` Ordering** | Graph inversion verification and naming collision constraints | [`../examples/ts/04-providers-resources-and-lifecycle.test.ts`](../examples/ts/04-providers-resources-and-lifecycle.test.ts) |
-| **`replace_triggered_by` Lifecycle** | Verification that attribute modifications trigger replacement | [`../examples/ts/04-providers-resources-and-lifecycle.test.ts`](../examples/ts/04-providers-resources-and-lifecycle.test.ts) |
-| **Data Source Deferral Mechanics** | Verification that `depends_on` induces apply-time evaluation | [`../examples/ts/04-providers-resources-and-lifecycle.test.ts`](../examples/ts/04-providers-resources-and-lifecycle.test.ts) |
+| **Array Shifting Anomaly** | `production gotcha: count index shifting cascades destroys and updates` | [`../examples/ts/04-providers-resources-and-lifecycle.test.ts`](../examples/ts/04-providers-resources-and-lifecycle.test.ts) |
+| **Stable `for_each` Addressing** | `for_each with stable keys eliminates index shift churn` | [`../examples/ts/04-providers-resources-and-lifecycle.test.ts`](../examples/ts/04-providers-resources-and-lifecycle.test.ts) |
+| **`create_before_destroy` Ordering** | `lifecycle: create_before_destroy vs destroy_before_create` and `negative test: create_before_destroy with globally unique name causes collision failure` | [`../examples/ts/04-providers-resources-and-lifecycle.test.ts`](../examples/ts/04-providers-resources-and-lifecycle.test.ts) |
+| **`prevent_destroy` Guard** | `lifecycle: prevent_destroy blocks destroy and replacement` | [`../examples/ts/04-providers-resources-and-lifecycle.test.ts`](../examples/ts/04-providers-resources-and-lifecycle.test.ts) |
+| **`ignore_changes` Drift Blindness** | `lifecycle: ignore_changes suppresses attribute diffs vs ignore_changes = all drift blindness` | [`../examples/ts/04-providers-resources-and-lifecycle.test.ts`](../examples/ts/04-providers-resources-and-lifecycle.test.ts) |
+| **Data Source Deferral** | `data source with depends_on defers read to apply time and introduces unknown values` | [`../examples/ts/04-providers-resources-and-lifecycle.test.ts`](../examples/ts/04-providers-resources-and-lifecycle.test.ts) |
+| **Child-Module Provider Constraint** | `child module with internal provider configuration blocks count and for_each` | [`../examples/ts/04-providers-resources-and-lifecycle.test.ts`](../examples/ts/04-providers-resources-and-lifecycle.test.ts) |

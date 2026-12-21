@@ -1,10 +1,10 @@
 # System Design Interview Coverage Matrix & Grading Rubric
 
-No official vendor certification covers general distributed system design (cloud-specific architecture exams live in [`technologies/aws`](../../../technologies/aws/), [`technologies/gcp`](../../../technologies/gcp/), and [`technologies/azure`](../../../technologies/azure/)). This track prepares engineers for the **Senior / Staff / Principal System Design Interview Loop**, mapping every competency domain to syllabus modules, runnable TypeScript proofs, and the 158-question preparation bank in [`interview.md`](interview.md).
+No official vendor certification covers general distributed system design (cloud-specific architecture exams live in [`technologies/aws`](../../../technologies/aws/), [`technologies/gcp`](../../../technologies/gcp/), and [`technologies/azure`](../../../technologies/azure/)). This track prepares engineers for the **System Design Interview Loop**, mapping every competency domain to syllabus modules, runnable TypeScript proofs, and the 158-question preparation bank in [`interview.md`](interview.md).
 
 ---
 
-## 1. Senior / Staff / Principal System Design Competency Matrix
+## 1. System Design Competency Matrix
 
 | Competency Domain & Evaluation Objectives | Weight | Target Modules | Runnable Proofs / Examples | Coverage Status |
 | --- | :-: | --- | --- | :-: |
@@ -23,3 +23,17 @@ No official vendor certification covers general distributed system design (cloud
 - **Question Bank**: [`interview.md`](interview.md) — **158 original questions** (`Q-SD-001`–`Q-SD-158`) spanning all domains (scenario, single-choice, multiple-select, ordering, and quantitative trade-offs), complete distractor rationales, module references, and primary literature citations.
 - **Architect Certification Bridge Bank**: [`architect-certs-bridge.md`](architect-certs-bridge.md) — **70 original scenario questions** (`Q-CERT-001`–`Q-CERT-070`) plus a **60-question timed certification bridge mock exam** mapping distributed-design principles to **AWS SAP-C02**, **GCP PCA**, **Azure AZ-305 / AI-200**, and **CNCF/SRE** exam domains.
 - **Timed Mock Design Loops**: Two complete **60-minute Staff/Principal mock loops** in [`interview.md`](interview.md) (one high-contention transactional/global architecture + one real-time AI/streaming architecture) with phase-by-phase timing targets, red-flag anti-patterns, and explicit Staff/Principal scoring rubrics.
+
+---
+
+## 3. Certification Bridge Bank Matrix (architect-certs-bridge)
+
+All five bridge tracks draw on Modules 15–26; the Azure AZ-305 track also includes one AI-200 item at Module 25. The architect bridge bank in [`architect-certs-bridge.md`](./architect-certs-bridge.md) is organized by target certification track rather than by the competency modules above; each row lists the corresponding target modules from the curriculum.
+
+| Certification Bridge Track   | Questions | Target Modules | Coverage Status |
+| ---------------------------- | :-------: | -------------- | :-------------: |
+| **AWS SAP-C02**              |    22     | Modules 15–26  |     ✅ full     |
+| **GCP PCA**                  |    12     | Modules 15–26  |     ✅ full     |
+| **Azure AZ-305**             |    12     | Modules 15–26  |     ✅ full     |
+| **CNCF / SRE**               |    12     | Modules 15–26  |     ✅ full     |
+| **Multi-Cloud Architecture** |    12     | Modules 15–26  |     ✅ full     |

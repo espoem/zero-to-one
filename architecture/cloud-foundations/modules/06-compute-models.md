@@ -128,6 +128,56 @@ The spot interruption notification window and FaaS cold start vs. warm invocatio
 | **Preemptible / Spot VMs** | EC2 Spot Instances | Spot VMs | Azure Spot Virtual Machines | Not Applicable |
 | **ARM Silicon** | AWS Graviton (3/4) | Google Cloud Axion | Azure Cobalt | AMD / ARM Edge Nodes |
 
+## 9. Algorithm: Spot Interruption Transition
+
+<!-- algorithm: SPOT_INTERRUPTION_TRANSITION lib=../examples/lib/06-compute-models.ts#processInterruptionNotice -->
+
+```text
+SPOT_INTERRUPTION_TRANSITION(instance)
+1  if instance.interruptionNoticeReceived = true then
+2      // invariant: a noticed spot instance enters DRAINING with the full 120-second warning window and retains its identity fields
+3      return copy of instance with drainingStatus := DRAINING and timeRemainingSeconds := 120
+4  end if
+5  return instance
+```
+
+**Optimizations:** Returning a new object instead of mutating the instance record prevents shared-state races when multiple workers observe the same notice; the trade-off is a small allocation per transition. Computing total FaaS invocation latency as $(0 \text{ or } \text{initDurationMs}) + \text{executionDurationMs}$ avoids simulating runtime internals in constant time. **Complexity:** $O(1)$ time and $O(1)$ space per transition.
+
+Implementation: [`examples/lib/06-compute-models.ts`](../examples/lib/06-compute-models.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Scale-in terminating an instance mid-batch**
+
+- **Naive assumption / failure mode:** An autoscaling group's scale-in is assumed to terminate only idle instances because the CPU target has dropped.
+- **Mechanism and observable signal:** The autoscaler selects instances for termination without awareness of long-running non-idempotent jobs, so a worker processing a 45-minute batch receives termination mid-write; the signal is incomplete output files or duplicate job runs after scale-in events.
+- **Production practice and trade-off:** Set scale-in protection when a worker accepts a job and clear it only after the job commits or checkpoints; the trade-off is slower scale-in and occasional over-capacity while protected workers finish.
+
+**Case 2: Cold-start burst exhausting downstream connections after idle**
+
+- **Naive assumption / failure mode:** Serverless capacity is assumed to scale instantly without startup work because the handler is small.
+- **Mechanism and observable signal:** A traffic burst spawns many cold microVMs that each execute the INIT phase, importing SDKs and opening database connections before running handlers; the signal is a latency cliff together with downstream connection-limit errors during the burst.
+- **Production practice and trade-off:** Move connection-pool and secret-client initialization into global scope, keep dependencies lean, and use provisioned concurrency for latency-critical bursts; the trade-off is idle provisioned cost and larger warm-state memory per environment.
+
+**Case 3: Spot worker losing progress without draining on the notice**
+
+- **Naive assumption / failure mode:** A checkpointed batch job assumes the cloud provider gives enough time to finish or that lost work is cheap to repeat.
+- **Mechanism and observable signal:** The provider reclaims capacity at the deadline (two minutes on AWS Spot, typically 30 seconds on GCP and Azure preemption), and a worker that does not poll metadata or handle the notice has its current chunk terminated; the signal is repeated processing of the same work item and gaps in checkpoint progress.
+- **Production practice and trade-off:** Poll the interruption endpoint or react to the scheduled event, stop taking new work, checkpoint current state, and release or shorten the queue visibility timeout for the interrupted item; the trade-off is checkpoint write overhead and extra control-path code.
+
+## Expert and Niche Boundary Cases
+
+- **Spot notice window and draining transition — Trigger:** A spot instance receives an interruption notice while processing work. **Observable signal:** Its lifecycle state becomes `DRAINING` with exactly 120 seconds remaining rather than staying `PENDING` or terminating immediately. **Blast radius:** Ignoring the notice turns every reclamation into abrupt termination and lost in-flight work. **Decision/containment rule:** Treat the notice as a bounded drain deadline, stop accepting new jobs, and checkpoint or requeue before termination. Proof: [`../examples/06-compute-autoscaling-and-spot.test.ts`](../examples/06-compute-autoscaling-and-spot.test.ts) › `"handles 2-minute spot/preemptible interruption notice window"` — asserts the noticed instance transitions to `DRAINING` with `timeRemainingSeconds` equal to 120.
+- **Cold-start INIT latency boundary — Trigger:** The same handler is invoked once on a cold microVM and once on a warm microVM with identical execution work. **Observable signal:** Cold latency includes the 450ms initialization overhead for 475ms total, while warm latency is only the 22ms execution time. **Blast radius:** Capacity or SLO models that assume warm latency during scale-out underestimate tail latency and downstream connection pressure. **Decision/containment rule:** Separate INIT latency from EXEC latency in SLO budgets and pre-warm critical concurrency paths. Proof: [`../examples/06-compute-autoscaling-and-spot.test.ts`](../examples/06-compute-autoscaling-and-spot.test.ts) › `"demonstrates cold start vs warm execution in FaaS concurrency models"` — asserts 475ms cold total versus 22ms warm total.
+- **ARM64 native dependency availability — Trigger:** A workload moves from x86-64 to Graviton or another ARM64 instance family while one dependency relies on a native binary binding. **Observable signal:** Image build or process start fails on `linux/arm64` when no pre-built native addon or wheel exists, even though interpreted code runs unchanged. **Blast radius:** A single native dependency blocks the entire fleet migration and its projected price-performance savings. **Decision/containment rule:** Verify multi-architecture builds and native dependency availability in CI before committing a fleet migration. Proof: non-executable — binary ABI compatibility and native package publication are ecosystem facts not simulated by the deterministic suite in `../examples/`; see [Graviton and ARM Architecture Economics](#5-graviton-and-arm-architecture-economics).
+
+## Continuity
+
+- **Previous module:** [Module 05: Load Balancing, Edge and DNS](05-load-balancing-edge-and-dns.md)
+- **Next module:** [Module 07: Storage Classes and Data Durability](07-storage-classes-and-durability.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 6 of 14 on the ordered route: covers compute abstraction, autoscaling, and interruption contracts before durable storage.
+- **Cross-track ownership:** [kubernetes · Module 05 §4: Workload Autoscaling: Horizontal Pod Autoscaler (HPA)](../../../technologies/kubernetes/modules/05-configuration-resources-and-autoscaling.md#4-workload-autoscaling-horizontal-pod-autoscaler-hpa) owns pod-level autoscaling realization; this track adds the cloud compute spectrum, scale-in protection, and spot and FaaS interruption boundaries.
+
 ---
 
 ## Interview Drill

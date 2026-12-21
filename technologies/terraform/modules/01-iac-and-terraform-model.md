@@ -170,56 +170,34 @@ The following algorithm formally specifies the transitive reduction process exec
 
 _Step-by-step mechanics:_ (1) Phase 1 computes transitive closure and longest path distances (`Dist[A][C] = 2` via `B`). (2) Phase 2 prunes redundant edge `(A, C)` because an alternative path of length $\ge 2$ exists through `B`, lowering `in-degree(C)` from `2` to `1`. (3) Phase 3 runs Kahn's in-degree frontier across `-parallelism` workers so `B` and `D` execute concurrently before unlocking `C`.
 
+<!-- algorithm: TRANSITIVE_REDUCTION lib=../examples/ts/lib/terraform-model.ts#DependencyGraph -->
+
 ```text
-ALGORITHM: TRANSITIVE-REDUCTION(V, E)
-INPUT: A Directed Acyclic Graph G = (V, E) where V is the set of graph vertices and E is the set of directed dependency edges.
-OUTPUT: A transitively reduced DAG G_TR = (V, E_TR) containing the minimum edge set preserving identical reachability.
-
-PRECONDITIONS:
-  1. G is a finite graph: |V| < infinity and |E| < infinity.
-  2. G is strictly acyclic: For all v in V, there is no non-empty path v -> ... -> v.
-
-1. Let E_TR = copy(E)
-2. Let N = |V|
-3. Let Reachable be an N x N boolean matrix initialized to FALSE
-4. Let Dist be an N x N integer matrix initialized to infinity
-
-5. FOR EACH v_i in V:
-6.     Dist[i][i] = 0
-7.     Reachable[i][i] = TRUE
-
-8. FOR EACH edge (v_i, v_j) in E:
-9.     Dist[i][j] = 1
-10.    Reachable[i][j] = TRUE
-
-// Phase 1: Compute transitive closure and longest path lengths using dynamic programming
-11. FOR EACH k FROM 1 TO N:
-12.    LOOP INVARIANT: At the start of iteration k, Dist[i][j] represents the length of the longest
-                      directed path from v_i to v_j using intermediate vertices strictly from {v_1, ..., v_k-1}.
-13.    FOR EACH i FROM 1 TO N:
-14.        FOR EACH j FROM 1 TO N:
-15.            IF Reachable[i][k] AND Reachable[k][j]:
-16.                Reachable[i][j] = TRUE
-17.                IF Dist[i][k] + Dist[k][j] > Dist[i][j]:
-18.                    Dist[i][j] = Dist[i][k] + Dist[k][j]
-
-// Phase 2: Eliminate redundant edges where alternative longer paths exist
-19. FOR EACH edge (v_i, v_j) in E:
-20.    LOOP INVARIANT: For every edge (v_u, v_w) processed prior to current step, (v_u, v_w) is retained in
-                      E_TR if and only if no directed path of edge length >= 2 exists from v_u to v_w in G.
-21.    FOR EACH m FROM 1 TO N:
-22.        IF m != i AND m != j:
-23.            IF Reachable[i][m] AND Reachable[m][j]:
-24.                // A path of length >= 2 exists through intermediate vertex v_m
-25.                E_TR = E_TR \ {(v_i, v_j)}
-26.                BREAK
-
-POSTCONDITIONS:
-  1. For all v_a, v_b in V, a directed path exists from v_a to v_b in G_TR if and only if a directed path exists in G.
-  2. No edge e in E_TR can be removed without altering the reachability relation of G_TR.
-  3. |E_TR| <= |E|.
-27. RETURN (V, E_TR)
+TRANSITIVE_REDUCTION(V, E)
+1  E_TR = copy(E)
+2  Reachable = (|V| x |V|) matrix initialized to FALSE
+3  for each ordered pair (u, w) in V x V
+4      // invariant: Reachable[u][w] records whether a directed path u -> ... -> w exists using edges of E
+5      Reachable[u][w] = (u == w) OR ((u, w) in E)
+6  for each intermediate vertex k in V
+7      // invariant: Reachable[u][w] is TRUE iff a path u -> ... -> w exists whose internal vertices come from the first k vertices
+8      for each (u, w) in V x V
+9          if Reachable[u][k] AND Reachable[k][w]
+10             Reachable[u][w] = TRUE
+11 for each edge (u, w) in E
+12     // invariant: every edge already processed was kept iff no alternative path of length >= 2 connects its endpoints
+13     if NO vertex k in V minus {u, w} satisfies Reachable[u][k] AND Reachable[k][w]
+14         keep (u, w) in E_TR
+15     else
+16         remove (u, w) from E_TR
+17 return G_TR = (V, E_TR)
 ```
+
+**Complexity:** $O(|V|^3 + |V|^2|E|)$ time and $O(|V|^2)$ space in the textbook matrix formulation; the implementation runs a bounded BFS per candidate edge on Terraform-sized sparse graphs.
+
+**Optimizations:** the bounded BFS skips only the candidate direct edge instead of materialising the full transitive-closure matrix, keeping memory proportional to the adjacency map; caching reachability for high-degree hubs trades $O(|V|^2)$ memory for fewer searches, while sorting the zero-indegree frontier in Kahn's loop avoids `Array.prototype.shift()` quadratic scans.
+
+**Implementation:** [terraform-model.ts](../examples/ts/lib/terraform-model.ts) (`DependencyGraph.transitiveReduction`, `DependencyGraph.topologicalSort`).
 
 ### Concurrent Graph Walk Scheduling
 
@@ -436,6 +414,33 @@ Error: The gRPC provider process exited unexpectedly: signal: killed
 When this occurs, the gRPC IPC socket disconnects abruptly. Terraform Core cannot determine whether an in-flight API mutation succeeded on the remote cloud provider. The state file remains in its prior uncommitted state, producing immediate drift that requires manual inspection via `terraform refresh` or `terraform state` commands.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Cross-branch depends_on serializes independent branches**
+
+- **Naive assumption / failure mode:** An explicit `depends_on` between unrelated branches is harmless documentation because transitive reduction removes redundant ordering edges.
+- **Mechanism and observable signal:** Transitive reduction removes an edge only when an alternate directed path already connects the same endpoints; a cross-branch edge has no alternate path, so the target vertex's in-degree waits for the source vertex to reach a terminal state, visible as an extra edge in `terraform graph` and a single-threaded tail in apply timestamps.
+- **Production practice and trade-off:** Reserve `depends_on` for real out-of-band ordering such as IAM policy attachment before EKS creation and rely on implicit attribute references for data flow; removing a cross-branch edge speeds up the walk but can expose provider eventual-consistency failures when an undocumented external ordering was real.
+
+**Case 2: Protocol-version skew during a CLI upgrade**
+
+- **Naive assumption / failure mode:** Upgrading Terraform Core while leaving provider binaries at their old versions is safe because the plugin channel is still gRPC.
+- **Mechanism and observable signal:** Core forks each provider with the magic-cookie environment variable and reads the stdout handshake line carrying Core and App protocol versions before any schema RPC, so an incompatible provider fails `init` or `plan` with an incompatible protocol/version diagnostic while the graph has executed zero vertices.
+- **Production practice and trade-off:** Upgrade Core and providers together in a rehearsal workspace, review the regenerated `.terraform.lock.hcl`, and pin CI images by version; holding a provider back delays schema fixes and security patches but avoids a workspace-wide plan outage.
+
+## Expert and Niche Boundary Cases
+
+- **Multi-step cycle detection — Trigger:** Three resources form an explicit cycle `A -> B -> C -> A` through attribute and `depends_on` references. **Observable signal:** `CycleError` whose `cyclePath` has length 4, containing the repeated start node and every intermediate node. **Blast radius:** The entire plan walk aborts, blocking every unrelated resource in the same state. **Decision/containment rule:** Break one edge by extracting a standalone resource such as `aws_security_group_rule` rather than weakening validation. Proof: [`../examples/ts/01-iac-and-terraform-model.test.ts`](../examples/ts/01-iac-and-terraform-model.test.ts) › `"negative test: multi-step cycle A -> B -> C -> A is detected"` — asserts `CycleError` with a four-element path containing all three nodes plus the repeated start.
+- **Transitive reduction preserves reachability — Trigger:** A DAG contains a direct edge `A -> C` alongside the path `A -> B -> C`. **Observable signal:** The reduced graph drops `A -> C` while retaining `A -> B` and `B -> C`, keeping the same transitive closure. **Blast radius:** No dependency ordering is lost, and scheduler constraints are reduced rather than amplified. **Decision/containment rule:** Let the graph engine reduce redundant edges instead of hand-pruning explicit dependencies in HCL. Proof: [`../examples/ts/01-iac-and-terraform-model.test.ts`](../examples/ts/01-iac-and-terraform-model.test.ts) › `"transitive reduction eliminates redundant indirect dependency edges"` — asserts `A` keeps only dependency `B`, `B` depends on `C`, and the direct `A -> C` edge is absent.
+- **Targeted apply leaves skipped dependents — Trigger:** An operator runs `-target=aws_subnet.web` while a sibling route and a downstream instance depend on the targeted subgraph. **Observable signal:** `skippedDependents` and `driftRiskNodes` contain both `instance` and `route`, and the subgraph excludes them. **Blast radius:** Unselected downstream and sibling resources retain stale state or drift from the changed upstream. **Decision/containment rule:** Restrict `-target` to bootstrap, cycle recovery, or disaster scenarios and follow with a full un-targeted plan. Proof: [`../examples/ts/01-iac-and-terraform-model.test.ts`](../examples/ts/01-iac-and-terraform-model.test.ts) › `"targeted apply (-target) identifies skipped dependents and partial graph drift risk"` — asserts the subgraph excludes `instance` and `route` while both appear in `skippedDependents` and `driftRiskNodes`.
+
+## Continuity
+
+- **Next module:** [Module 02: HCL Semantics, Type System, Expressions, Dynamic Blocks, and Unknown Value Propagation](02-hcl-semantics-and-type-system.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Ordered route stop 01 of 12, the entry point for the full Terraform execution model and graph foundations.
+- **Cross-track ownership:** [dsa · Module 07 §4: Topological Sorting: Kahn's Algorithm vs. DFS Post-Order Reversal](../../../algorithms/dsa/modules/07-graph-foundations-and-traversals.md#4-topological-sorting-kahns-algorithm-vs-dfs-post-order-reversal) owns graph traversal and topological-order theory; this track adds Terraform's implicit/explicit dependency extraction and transitive reduction over its plan DAG.
+- **Cross-track ownership:** [distributed-systems · Module 02 §1: Remote Procedure Call (RPC) Semantics](../../../architecture/distributed-systems/modules/02-networks-rpc-and-failure-detection.md#1-remote-procedure-call-rpc-semantics) owns RPC transport and failure semantics; this track adds Terraform's out-of-process provider handshake, mTLS channel, and Protocol v6 lifecycle RPCs.
 
 ## Interview Drill
 

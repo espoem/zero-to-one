@@ -13,7 +13,7 @@ Data systems architecture is a vendor-neutral computer systems discipline. There
    - **Foundational Texts**: Kleppmann's _Designing Data-Intensive Applications_ (DDIA), Hellerstein, Stonebraker & Hamilton's _Readings in Database Systems_ (Red Book 5th ed.), and Ramakrishnan & Gehrke's _Database Management Systems_.
    - **Target Competency**: Deep operational and mathematical mechanics of data models, access methods, buffer pools, ARIES recovery, concurrency control anomaly hierarchies (Berenson / Adya), and distributed consensus.
 2. **Staff / Principal Storage & Distributed Systems Technical Interview Loop**:
-   - **Format**: Senior/Staff/Principal engineering loops across tier-1 infrastructure providers (AWS DynamoDB/Aurora, Google Cloud Spanner/Bigtable, Meta, Databricks, Snowflake, CockroachDB).
+   - **Format**: Staff/Principal engineering loops across tier-1 infrastructure providers (AWS DynamoDB/Aurora, Google Cloud Spanner/Bigtable, Meta, Databricks, Snowflake, CockroachDB).
    - **Structure**: Rigorous architectural deep-dives, anomaly counterexamples, quantitative storage sizing, concurrency analysis, and live hands-on algorithmic implementations (e.g. B+Tree splits, mini-LSM compaction, MVCC snapshot visibility, consistent hashing).
 
 ---

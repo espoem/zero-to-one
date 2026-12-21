@@ -20,7 +20,7 @@ What is Kubernetes, and what problem does it solve?
 - Why not A: a container runtime such as containerd runs containers on one host; Kubernetes orchestrates many hosts.
 - Why not C: version control stores manifests; Kubernetes acts on them.
 - Why not D: monitoring is a separate concern that Kubernetes exposes data for.
-- Ref: [modules/01-declarative-api-and-reconciliation.md](../modules/01-declarative-api-and-reconciliation.md), https://kubernetes.io/docs/concepts/overview/
+- Ref: [modules/01-declarative-api-and-reconciliation.md](../modules/01-declarative-api-and-reconciliation.md#1-formal-foundations-cybernetics-and-level-triggered-reconciliation), https://kubernetes.io/docs/concepts/overview/
 
 </details>
 
@@ -40,7 +40,7 @@ What is the difference between Docker and Kubernetes?
 - Why not B: Docker is not a CNI plugin; Cilium and Calico are CNI plugins.
 - Why not C: Kubernetes does not build images; it pulls them from a registry.
 - Why not D: they operate at different layers of the stack.
-- Ref: [modules/03-node-internals.md](../modules/03-node-internals.md), https://kubernetes.io/docs/concepts/architecture/cri/
+- Ref: [modules/03-node-internals.md](../modules/03-node-internals.md#3-the-container-runtime-interface-cri), https://kubernetes.io/docs/concepts/architecture/cri/
 
 </details>
 
@@ -60,7 +60,7 @@ How does deploying an application on a host differ from deploying it in a contai
 - Why not B: containers share the host kernel and still require an OS.
 - Why not C: startup time is not the defining difference.
 - Why not D: container rollouts are rolled back with `kubectl rollout undo`.
-- Ref: [modules/01-declarative-api-and-reconciliation.md](../modules/01-declarative-api-and-reconciliation.md), https://kubernetes.io/docs/concepts/overview/
+- Ref: [modules/01-declarative-api-and-reconciliation.md](../modules/01-declarative-api-and-reconciliation.md#12-containers-vs-host-processes), https://kubernetes.io/docs/concepts/overview/
 
 </details>
 
@@ -80,7 +80,7 @@ A team currently SSHes into running Pods to edit configuration files. What is th
 - Why not A: in-place edits diverge from the declared state and are reverted on the next apply or restart.
 - Why not C: the tool is not the issue; the pattern is.
 - Why not D: editing the Pod spec does not change the running container and is lost on recreation.
-- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md), https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md#61-deployments-and-replicasets), https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
 
 </details>
 
@@ -100,7 +100,7 @@ An organization wants to run several teams on one cluster. What mechanisms provi
 - Why not B: namespaces are logical, not kernel-level.
 - Why not C: soft multi-tenancy on a shared cluster is a standard pattern.
 - Why not D: the CNI enforces network policy, not tenant isolation.
-- Ref: [modules/14-production-architecture-and-scale.md](../modules/14-production-architecture-and-scale.md), https://kubernetes.io/docs/concepts/security/multi-tenancy/
+- Ref: [modules/14-production-architecture-and-scale.md](../modules/14-production-architecture-and-scale.md#2-multi-tenancy-architecture-soft-vs-hard-isolation), https://kubernetes.io/docs/concepts/security/multi-tenancy/
 
 </details>
 
@@ -120,7 +120,7 @@ A team's cluster is overprovisioned and expensive. What is the most effective fi
 - Why not A: limits do not reduce reservations; requests do.
 - Why not C: deleting BestEffort Pods removes workloads, not waste.
 - Why not D: ExternalName maps to an external DNS name and does not affect compute cost.
-- Ref: [modules/14-production-architecture-and-scale.md](../modules/14-production-architecture-and-scale.md), https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+- Ref: [modules/14-production-architecture-and-scale.md](../modules/14-production-architecture-and-scale.md#33-cost-optimization-and-finops), https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
 
 </details>
 
@@ -140,7 +140,7 @@ An organization runs manual releases on VMs and wants to move to Kubernetes. Wha
 - Why not A: a big-bang migration multiplies risk and gives no feedback loop.
 - Why not C: stopping releases does not build the platform or the team's skills.
 - Why not D: a VM in a Pod does not gain health checks, scaling, or self-healing.
-- Ref: [modules/01-declarative-api-and-reconciliation.md](../modules/01-declarative-api-and-reconciliation.md), https://kubernetes.io/docs/concepts/overview/
+- Ref: [modules/01-declarative-api-and-reconciliation.md](../modules/01-declarative-api-and-reconciliation.md#11-edge-triggered-vs-level-triggered-architectures), https://kubernetes.io/docs/concepts/overview/
 
 </details>
 
@@ -160,7 +160,7 @@ What does the CAP theorem imply for etcd in a Kubernetes control plane?
 - Why not A: etcd does not sacrifice consistency; it refuses writes without quorum.
 - Why not C: etcd cannot remain available for writes during a partition.
 - Why not D: all distributed stores make a CAP trade-off.
-- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md), https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/
+- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md#32-raft-consensus-and-quorum-mathematics), https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/
 
 </details>
 
@@ -180,7 +180,7 @@ When does a Kubernetes team need a service mesh, and what does it add beyond Ser
 - Why not A: a mesh does not replace the CNI; it runs alongside it.
 - Why not C: Services provide L4 load balancing and NetworkPolicy provides L3/L4 filtering, but not mTLS or L7 traffic splitting.
 - Why not D: a mesh is most valuable in multi-service clusters, not single-node ones.
-- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md), https://kubernetes.io/docs/concepts/services-networking/service/
+- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md#4-endpoints-vs-endpointslices-kep-752), https://kubernetes.io/docs/concepts/services-networking/service/
 
 </details>
 
@@ -200,7 +200,7 @@ How do you achieve a zero-downtime deployment of a web application in Kubernetes
 - Why not A: scaling to zero creates a full outage.
 - Why not C: deleting all Pods drops all capacity at once.
 - Why not D: `maxUnavailable: 100%` removes all old Pods before new ones are ready.
-- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md), https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md#63-daemonsets), https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
 
 </details>
 
@@ -220,7 +220,7 @@ What is the difference between a liveness probe and a readiness probe?
 - Why not B: the responsibilities are reversed.
 - Why not C: they have distinct effects on the container and the endpoints.
 - Why not D: Jobs use neither probe by default.
-- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md), https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#container-probes
+- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md#41-probe-taxonomy-and-responsibilities), https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#container-probes
 
 </details>
 
@@ -240,6 +240,27 @@ A security team requires that only signed, scanned images run in production. Whi
 - Why not B: blocking registry egress prevents pulls but does not verify signatures.
 - Why not C: Pod Security Standards control Pod settings, not image provenance.
 - Why not D: ResourceQuota limits resources, not image content.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tasks/administer-cluster/verify-signed-artifacts/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#6-declarative-admission-validatingadmissionpolicy-in-tree-cel), https://kubernetes.io/docs/tasks/administer-cluster/verify-signed-artifacts/
 
 </details>
+
+---
+
+## Complete Scoring Key
+
+This complete scoring key covers all 12 questions in the bank with their domain, type, difficulty, answer, and target module.
+
+| Question ID | Domain                  | Type     | Difficulty | Correct Answer | Target Module |
+| :---------- | :---------------------- | :------- | :--------- | :------------- | :------------ |
+| Q-INT-001   | Kubernetes Fundamentals | single   | 1          | B              | Module 01     |
+| Q-INT-002   | Container Orchestration | single   | 1          | A              | Module 03     |
+| Q-INT-003   | Deployment Models       | single   | 1          | A              | Module 01     |
+| Q-INT-004   | Deployment Philosophy   | scenario | 2          | B              | Module 04     |
+| Q-INT-005   | Multi-Tenancy           | scenario | 2          | A              | Module 14     |
+| Q-INT-006   | Cost Optimization       | scenario | 2          | B              | Module 14     |
+| Q-INT-007   | Organizational Change   | scenario | 3          | B              | Module 01     |
+| Q-INT-008   | Distributed Systems     | single   | 2          | B              | Module 10     |
+| Q-INT-009   | Service Mesh            | scenario | 2          | B              | Module 07     |
+| Q-INT-010   | Reliability             | scenario | 2          | B              | Module 04     |
+| Q-INT-011   | Health Probes           | single   | 1          | A              | Module 04     |
+| Q-INT-012   | Supply Chain            | scenario | 2          | A              | Module 11     |

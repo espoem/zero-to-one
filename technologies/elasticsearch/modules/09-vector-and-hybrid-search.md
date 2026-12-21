@@ -298,6 +298,22 @@ This dampening ensures score decay between adjacent ranks is smooth and bounded:
 
 A document ranked first by one retriever ($1/61 \approx 0.01639$) cannot outscore a document ranked second by both ($1/62 + 1/62 \approx 0.03226$). RRF guarantees consensus across retrievers over isolated rank spikes. Tests: the exact score $1/61 + 1/62$ for a document ranked first and second; that scaling one retriever's raw scores changes nothing; that documents beyond `rank_window_size` contribute nothing; and symmetry in the order of retrievers (property).
 
+<!-- algorithm: RRF lib=../examples/lib/vector.ts#rrf -->
+
+```text
+RRF(retrieverLists, rankConstant, rankWindowSize)
+ 1  scores ← empty map from document to number
+ 2  for each list L in retrieverLists:
+ 3      for rank r ← 1 to min(len(L), rankWindowSize):
+ 4          doc ← L[r]
+ 5          // invariant: only ranks inside rankWindowSize contribute, and a document's contribution depends on its rank alone, never on raw scores
+ 6          scores[doc] ← scores[doc] + 1 / (rankConstant + r)
+ 7  // invariant: permuting retrieverLists leaves every score unchanged, so fusion is symmetric in the retriever order
+ 8  return documents of scores ordered by score desc then document id
+```
+
+**Optimizations:** Using ranks removes the need to calibrate or normalise incomparable score scales; `rank_window_size` caps how many hits per retriever enter fusion, bounding memory and latency at the cost of dropping deeper candidates; the rank constant (default 60) flattens the gap between adjacent ranks so one retriever's top hit cannot dominate consensus. Cross-encoder re-ranking (§6.3) then runs only on the fused window. The tested implementation is `rrf` in [`../examples/lib/vector.ts`](../examples/lib/vector.ts). Time $O(\sum_r \min(|L_r|, \text{window}) + D \log D)$ for $D$ surviving documents; space $O(D)$.
+
 ![Elasticsearch T-Digest Tail Compression, RRF Hybrid Fusion, and Murmur3 Routing](../assets/07-09-10-tdigest-rrf-murmur3-animated.svg)
 
 _Animated visualization of Reciprocal Rank Fusion $1 / (k + \mathrm{rank})$ combining BM25 and kNN lists by rank consensus, alongside T-Digest tail compression (Module 07) and Murmur3 shard routing (Module 10)._
@@ -378,6 +394,34 @@ Migration pitfall: changing `index_options` from `int8_hnsw` to `bbq_hnsw` is al
 7. **Inference bottleneck at ingest.** `semantic_text` makes indexing throughput depend on the inference service; size ML nodes or the external service accordingly.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Quantised codes without oversampling and rescoring erode recall**
+
+- **Naive assumption / failure mode:** `int4_hnsw` or `bbq_hnsw` is a drop-in replacement for float HNSW because the stored codes keep the nearest neighbours in the same order.
+- **Mechanism and observable signal:** Quantisation maps each dimension to a few bits, so estimated distances mis-order near-boundary neighbours and true neighbours fall outside the top `k`; recall@10 against exact search drops sharply until `rescore_vector.oversample` retrieves extra candidates and rescores them with the full-precision vectors on disk.
+- **Production practice and trade-off:** Enable rescoring with an oversample factor (for example 3×) and benchmark recall@10 versus p99 latency after a force merge on representative queries; oversampling costs extra random reads of raw vectors, while skipping it saves latency at the price of silently missing relevant documents.
+
+**Case 2: Min-max normalised linear fusion lets one outlier collapse the lexical signal**
+
+- **Naive assumption / failure mode:** Combining BM25 and cosine scores with `linear` and equal weights works like RRF because both children are normalised into `[0, 1]` first.
+- **Mechanism and observable signal:** Min-max normalisation divides by the observed score range; one strong lexical outlier pushes every other document's normalised lexical score near zero, so the weighted sum is effectively driven by the vector branch and `_explain`/fusion diagnostics show almost no lexical differentiation.
+- **Production practice and trade-off:** Use RRF as the robust default, or switch linear fusion to L2 normalisation and tune weights on a labelled judgement set; `l2_norm` is less outlier-sensitive but still needs calibration, while RRF discards score magnitude entirely.
+
+## Expert and Niche Boundary Cases
+
+- **RRF is invariant to raw score scale — Trigger:** One retriever's scores are multiplied by a constant (for example a different BM25 boost or cosine transform) before entering an `rrf` retriever. **Observable signal:** The fused ranking and scores are byte-for-byte unchanged because only ranks are read. **Blast radius:** Teams that tune score boosts inside a child retriever expect ranking changes and see none, while switching to `linear` later suddenly makes those boosts matter again. **Decision/containment rule:** Tune retrieval recall and ordering inside each child, and treat `rrf` as a rank-consensus combiner; never use boost changes as a hidden fusion weight. Proof: [`../examples/09-vector-hybrid.test.ts`](../examples/09-vector-hybrid.test.ts) › `"RRF ignores raw score scales: multiplying one retriever's scores changes nothing"` — asserts fused results stay identical after scaling one child's scores.
+- **Candidates outside `rank_window_size` contribute nothing — Trigger:** A relevant document sits just below `rank_window_size` in one retriever's ranked list and is absent from the other. **Observable signal:** It receives no RRF contribution and disappears from the fused results even though its raw score was close to the cutoff. **Blast radius:** Deep relevant hits in one branch cannot be rescued by the other branch, so recall is bounded by the per-retriever window and the final `size`. **Decision/containment rule:** Size each child's `k` and the fusion `rank_window_size` to at least the desired candidate pool, and measure recall@`size` against a larger window before shortening it. Proof: [`../examples/09-vector-hybrid.test.ts`](../examples/09-vector-hybrid.test.ts) › `"documents outside rank_window_size contribute nothing"` — asserts a document beyond the window receives zero fused score.
+- **Post-filtering fixed `num_candidates` starves the result set — Trigger:** A filtered kNN query gathers the global top `num_candidates` and applies the filter afterwards instead of passing `filter` into the kNN clause. **Observable signal:** The query returns fewer than `k` hits (or none) when the filter is selective, because most of the gathered candidates fail the predicate. **Blast radius:** Multi-tenant or category-scoped semantic search silently returns short pages, and dashboards present missing results as "no matches". **Decision/containment rule:** Put the filter inside the kNN clause so Lucene pre-filters during graph traversal (and falls back to exact scan for tiny matching sets); never emulate filtered search by trimming unfiltered candidates. Proof: [`../examples/09-vector-hybrid.test.ts`](../examples/09-vector-hybrid.test.ts) › `"negative: post-filtering the top num_candidates returns fewer than k results"` — asserts post-filtering yields fewer than `k` hits while the pre-filter test returns exactly `k`.
+
+## Continuity
+
+- **Previous module:** [Module 08: Ingest Pipelines, Reindexing and the Data Lifecycle](08-ingest-pipelines-and-data-lifecycle.md)
+- **Next module:** [Module 10: Scaling, Sharding, Allocation and Multiple Clusters](10-scaling-sharding-and-multi-cluster.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 9 (vector, semantic and hybrid retrieval).
+- **Cross-track ownership:** [data-systems · Module 03 §4: Vector Search and Approximate Nearest Neighbors (ANN)](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#4-vector-search-and-approximate-nearest-neighbors-ann) owns ANN, HNSW and quantisation theory; this track adds Lucene's per-segment HNSW, BBQ/int8/int4 options, filtered kNN and retrievers/RRF.
+- **Cross-track ownership:** [data-systems · Module 03 §2: Inverted Indexes and Text Retrieval: TF-IDF and BM25](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#2-inverted-indexes-and-text-retrieval-tf-idf-and-bm25) owns lexical retrieval theory; this track adds ELSER sparse vectors and hybrid rank fusion.
 
 ## Interview Drill
 

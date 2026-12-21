@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import sqlite3InitModule from '@sqlite.org/sqlite-wasm';
 import Database from 'better-sqlite3';
-import { open, scalar, tempDir } from './helpers.ts';
+import { open, scalar, tempDir } from './lib/helpers.ts';
+import { shouldLeaveSqlite } from './lib/11-decision.ts';
 
 const tmp = tempDir();
 after(() => tmp.cleanup());
@@ -98,4 +99,18 @@ describe('WAL shipping: a snapshot plus later WAL content reproduces the primary
     assert.deepEqual(replica.prepare('SELECT msg FROM ev').pluck().all(), ['tx1']);
     assert.equal(replica.pragma('integrity_check', { simple: true }), 'ok');
   });
+});
+
+test('shouldLeaveSqlite escalates only on hard coordination, security or scale triggers', () => {
+  const none = {
+    writersOnSeveralHostsNeedSameData: false,
+    longWriteTransactionsAtHighConcurrency: false,
+    databaseLevelUsersAndRowSecurity: false,
+    workingSetOutgrowsOneMachine: false,
+    operationalNeedsBeyondSqliteTools: false,
+  };
+  assert.equal(shouldLeaveSqlite(none), 'NO');
+  assert.equal(shouldLeaveSqlite({ ...none, operationalNeedsBeyondSqliteTools: true }), 'PROBABLY');
+  assert.equal(shouldLeaveSqlite({ ...none, writersOnSeveralHostsNeedSameData: true }), 'YES');
+  assert.equal(shouldLeaveSqlite({ ...none, databaseLevelUsersAndRowSecurity: true }), 'YES');
 });

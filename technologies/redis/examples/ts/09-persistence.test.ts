@@ -8,8 +8,8 @@ import {
   loadOrder,
   worstCaseLossSeconds,
   expectedCowBytes,
-} from './src/persistence.ts';
-import { RespProtocolError } from './src/resp.ts';
+} from './lib/persistence.ts';
+import { RespProtocolError } from './lib/resp.ts';
 
 const GB = 2 ** 30;
 

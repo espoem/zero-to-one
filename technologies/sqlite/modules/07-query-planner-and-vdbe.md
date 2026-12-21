@@ -125,6 +125,20 @@ For an index on `(c1, c2, …, cn)`, a single seek can use:
 
 after the range, further columns cannot narrow the seek, although they can still be checked from the index without reading the table. The test shows `(customer, created)` used for `customer = ? AND created > ?`, used as a _covering_ index for `SELECT created … WHERE customer = ?`, and not used for `created > ?` alone, which is a scan. The only exception to the prefix rule is a skip-scan with statistics (§ 7.3).
 
+<!-- algorithm: COMPOSITE-ACCESS-PATH lib=../examples/ts/lib/07-plan-tuning.ts#compositeAccessPath -->
+
+```text
+COMPOSITE-ACCESS-PATH(index, equalities, range)
+  1  prefix ← ∅; i ← 1
+  2  while i ≤ |index| and index[i] ∈ equalities
+  3      // invariant: prefix is the longest leftmost equality prefix consumed so far
+  4      prefix.append(index[i]); i ← i + 1
+  5  if i ≤ |index| and range = index[i]: return (prefix, index[i])
+  6  return (prefix, none)
+```
+
+**Optimizations:** scanning the index columns once takes O(k) time for a k-column index and O(k) output space, and yielding at most one range column after the equality prefix matches SQLite's single-range seek rule; the trade-off is that range predicates after the first range are only index filters, never seek bounds. Implemented in [`../examples/ts/lib/07-plan-tuning.ts`](../examples/ts/lib/07-plan-tuning.ts) and tested against the prefix-rule cases.
+
 ### 4.3 Conditions that silently disable an index
 
 | Cause | Example | Fix | Proven |
@@ -382,6 +396,39 @@ Mechanics of key opcodes in this pipeline:
 9. **Asserting exact plan strings in tests**, which break on upgrades.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Unary `+` silently disqualifies an index "for testing"**
+
+- **Naive assumption / failure mode:** A developer writes `WHERE +customer = ?` to copy a query from a blog or to force a literal parse and expects the same plan as `WHERE customer = ?`.
+- **Mechanism and observable signal:** SQLite documents unary `+` as an index-disqualifier; `EXPLAIN QUERY PLAN` flips from `SEARCH ... USING INDEX` to `SCAN`, so a test meant to compare plans measures a full scan.
+- **Production practice and trade-off:** Use `NOT INDEXED` on the table or `INDEXED BY` when deliberately testing access paths, and review plan diffs in code review; `+` is compact but easy to mistake for a no-op.
+
+**Case 2: An affinity mismatch makes a comparison unindexable**
+
+- **Naive assumption / failure mode:** A query compares an `INTEGER` column to a JavaScript string or BLOB parameter bound by the driver, expecting the index to seek.
+- **Mechanism and observable signal:** The planner can only apply affinity conversion to the column or the literal in specific cases; when the comparison's conversion would have to be applied to the column, the index cannot serve the seek and the plan shows `SCAN`.
+- **Production practice and trade-off:** Bind parameters with the column's storage class (numbers for `INTEGER` columns) and cast literals explicitly in SQL; explicit casts cost a little clarity but make affinity deterministic for both the planner and comparisons.
+
+**Case 3: `CROSS JOIN` freezes a join order that later data growth outgrows**
+
+- **Naive assumption / failure mode:** A team writes `CROSS JOIN` to stop the planner reordering two tables after one bad plan and never revisits it as the data changes.
+- **Mechanism and observable signal:** `CROSS JOIN` forces the left table to be the outer loop regardless of statistics; `EXPLAIN QUERY PLAN` shows the fixed order, and when the left table grows or a better index appears the plan remains frozen and slow.
+- **Production practice and trade-off:** Use `CROSS JOIN` only as a deliberate, documented override with a regression test, and prefer `ANALYZE`/`PRAGMA optimize` or `likelihood()` hints so the planner can adapt; hints are transparent but add maintenance burden.
+
+## Expert and Niche Boundary Cases
+
+- **Skip-scan appears only after statistics exist — Trigger:** An index on `(status, customer)` is queried by `customer = 7` without `ANALYZE`, then analyzed. **Observable signal:** Before statistics the plan is `SCAN`; after `ANALYZE` it shows `SEARCH ... ANY(status) AND customer=?`, iterating distinct leading values. **Blast radius:** Databases that never run `ANALYZE`/`PRAGMA optimize` cannot use skip-scan and silently full-scan. **Decision/containment rule:** Run `ANALYZE` after data loads and `PRAGMA optimize` periodically; verify the plan after schema or data-shape changes. Proof: [`../examples/ts/07-query-planner-and-vdbe.test.ts`](../examples/ts/07-query-planner-and-vdbe.test.ts) › `"with statistics showing a low-cardinality first column, the planner uses a skip-scan"` — asserts `SCAN` before `ANALYZE` and the `ANY(status) AND customer=?` plan afterwards.
+- **Stale hand-written statistics steer the planner to the wrong index — Trigger:** `sqlite_stat1` is edited so `status` appears unique and `customer` unselective, `sqlite_stat4` samples are deleted, and the stats reload. **Observable signal:** The plan for `status = 'done' AND customer = 7` chooses `orders_status` (reading half the table) instead of the customer index. **Blast radius:** Queries regress by orders of magnitude after statistics are collected on an empty database or corrupted by a migration. **Decision/containment rule:** Collect statistics after loading data, refresh with `PRAGMA optimize` routinely, and use QPSG or a fixed `sqlite_stat1` when plan stability is required. Proof: [`../examples/ts/07-query-planner-and-vdbe.test.ts`](../examples/ts/07-query-planner-and-vdbe.test.ts) › `"negative: hand-written stale statistics can make the planner choose a bad index"` — asserts the plan selects `orders_status` after the doctored stats reload.
+- **Case-insensitive `LIKE` needs a NOCASE index — Trigger:** `WHERE name LIKE 'abc%'` runs against a `TEXT` column indexed with the default BINARY collation. **Observable signal:** The plan shows `SCAN p`; the same query on a `COLLATE NOCASE` index shows `SEARCH ... USING COVERING INDEX q_nocase (name>? AND name<?)`, while `GLOB 'abc*'` uses the BINARY index. **Blast radius:** Prefix search silently degrades to full scans. **Decision/containment rule:** Declare the column or index `COLLATE NOCASE` for case-insensitive `LIKE`, or use `GLOB` when case-sensitive matching is acceptable; avoid the deprecated `case_sensitive_like` pragma. Proof: [`../examples/ts/07-query-planner-and-vdbe.test.ts`](../examples/ts/07-query-planner-and-vdbe.test.ts) › `"case-insensitive LIKE needs a NOCASE index; a BINARY index only serves GLOB"` — asserts `SCAN p`, the NOCASE range search and the BINARY GLOB range search.
+
+## Continuity
+
+- **Previous module:** [Module 06: WAL Mode](06-wal-mode.md)
+- **Next module:** [Module 08: Extensions, FTS5, R*Tree and Virtual Tables](08-extensions-fts5-rtree-and-virtual-tables.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 7, query planning and bytecode.
+- **Cross-track ownership:** [data-systems · Module 03 §1: Classical Index Architecture: Clustered, Unclustered, and Composite](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#1-classical-index-architecture-clustered-unclustered-and-composite) and [postgres · Module 07: Query Planning, Cost Model and Tuning](../../postgres/modules/07-query-planning-cost-model-and-tuning.md) own index and cost-model theory; this track adds SQLite's VDBE, NGQP rules, `sqlite_stat1`/`sqlite_stat4` and `PRAGMA optimize`.
 
 ## Interview Drill
 

@@ -202,6 +202,70 @@ In privacy-preserving identity systems (e.g. digital driving licenses, verifiabl
 
 ---
 
+<!-- algorithm: COMPUTE_DPOP_ATH lib=../examples/lib/08-jwt-dpop.ts#computeDPoPAth -->
+
+## Algorithm: JOSE Verification and DPoP Proof Checking
+
+Implementation: [`examples/lib/08-jwt-dpop.ts`](../examples/lib/08-jwt-dpop.ts).
+
+```text
+COMPUTE_DPOP_ATH(accessToken)
+1  digest ← SHA-256(ascii(accessToken))
+2  return base64url-no-padding(digest)
+// invariant: ath is a deterministic digest binding the proof to one access token
+```
+
+The full SHA-256 digest is encoded for DPoP's `ath` claim, so a proof generated for one access token cannot be paired with a different token.
+
+<!-- algorithm: VERIFY_DPOP_PROOF lib=../examples/lib/08-jwt-dpop.ts#verifyDPoPProof -->
+
+```text
+VERIFY_DPOP_PROOF(proof, expected)
+1  header ← decodeProtectedHeader(proof)
+2  if header.typ ≠ "dpop+jwt" then throw ERROR("unexpected typ")
+3  if header.jwk = NIL then throw ERROR("missing jwk")
+4  key ← importJWK(header.jwk, "ES256")
+5  payload ← jwtVerify(proof, key, {typ: "dpop+jwt", algorithms: ["ES256"]})
+6  if payload.htm ≠ expected.htm then throw ERROR("htm mismatch")
+7  if payload.htu ≠ expected.htu then throw ERROR("htu mismatch")
+8  if payload.ath ≠ COMPUTE_DPOP_ATH(expected.accessToken) then throw ERROR("ath mismatch")
+9  return (header, payload)
+// invariant: verification uses the embedded jwk with a fixed algorithm allowlist
+```
+
+The verifier never trusts header-selected algorithms, requires the explicit `dpop+jwt` type, and binds method, URI, and access-token hash before accepting the proof.
+
+**Complexity:** `ath` is $O(n)$ over the access token; proof verification costs one ES256 signature verification plus $O(1)$ header/claim comparisons.
+
+**Optimizations:** Pinning `algorithms: ["ES256"]` and `typ: "dpop+jwt"` rejects `alg: none` and cross-type tokens before expensive key imports; caching verified public keys by thumbprint can avoid repeated `importJWK` calls at the cost of a key cache invalidated on rotation.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Verification library trusts the token's `alg` header**
+
+- **Naive assumption / failure mode:** Calling `jwt.verify(token, key)` without an explicit algorithm allowlist, assuming the library enforces the expected `RS256` algorithm.
+- **Mechanism and observable signal:** An attacker switches the header to `HS256` and signs with the public key text as an HMAC secret, or sets `alg: none` and strips the signature; the API returns 200 with attacker-controlled `role` claims while signature-verification logs show no algorithm rejection.
+- **Production practice and trade-off:** Hardcode allowed algorithms and token type at each verifier, ignore untrusted `jku`/`x5u` headers, and reject unknown `kid` until a rate-limited JWKS refresh; the trade-off is tighter coupling to IdP algorithm choices during migration.
+
+**Case 2: Stolen access token paired with its own captured DPoP proof**
+
+- **Naive assumption / failure mode:** Assuming a DPoP proof captured from one request can be reused verbatim against the resource server or with a different access token.
+- **Mechanism and observable signal:** Replaying the proof on another method, URI, or access token fails the `htm`, `htu`, or `ath` comparison in the verifier; without `ath` or a server nonce, a proof could be paired with a different token from the same key.
+- **Production practice and trade-off:** Bind each proof to method, exact target URI, access-token hash, a unique `jti`, and an optional server nonce; the trade-off is client clock/nonce handling and server-side replay tracking for `jti` values.
+
+## Expert and Niche Boundary Cases
+
+- **Unsigned `alg: none` token — Trigger:** An attacker edits the payload to an admin role and sets the header algorithm to `none` with an empty signature. **Observable signal:** `jwtVerify` rejects with the disallowed algorithm error. **Blast radius:** A verifier without an allowlist would grant administrator access to any attacker who can craft a compact JWS. **Decision/containment rule:** Always pass an explicit algorithm allowlist and never branch on the token's `alg` header. Proof: [`../examples/08-jwt-vulnerabilities-and-dpop.test.ts`](../examples/08-jwt-vulnerabilities-and-dpop.test.ts) › `"rejects forged tokens using alg: 'none' via strict algorithm allowlists"` — asserts the forged unsigned token is rejected.
+- **RS256/HS256 algorithm confusion — Trigger:** An attacker exports the server's RSA public key and uses it as an HMAC secret to sign an `HS256` token claiming admin. **Observable signal:** The verifier expecting `RS256` rejects the token with the disallowed algorithm error before verifying the HMAC. **Blast radius:** Public-key-as-secret confusion yields complete authorization bypass. **Decision/containment rule:** Pin the algorithm family per key type and reject symmetric algorithms for asymmetric keys. Proof: [`../examples/08-jwt-vulnerabilities-and-dpop.test.ts`](../examples/08-jwt-vulnerabilities-and-dpop.test.ts) › `"prevents RS256/HS256 Algorithm Confusion attacks"` — asserts the confusion token is rejected by the `RS256` allowlist.
+- **ID Token passed as an access token — Trigger:** A token with `typ: "JWT"` minted for a client is presented to a resource API expecting `at+jwt`. **Observable signal:** Verification rejects the generic token for an unexpected `typ`, while an explicit `at+jwt` token verifies with `sub` intact. **Blast radius:** Cross-audience token confusion can authorize API calls with front-channel ID tokens. **Decision/containment rule:** Require `typ: "at+jwt"` in addition to signature, issuer, and audience checks on resource servers. Proof: [`../examples/08-jwt-vulnerabilities-and-dpop.test.ts`](../examples/08-jwt-vulnerabilities-and-dpop.test.ts) › `"enforces explicit typing (typ: 'at+jwt') per RFC 9068 to prevent token confusion"` — asserts the generic `typ` is rejected and the explicit access token is accepted.
+
+## Continuity
+
+- **Previous module:** [Module 07: OpenID Connect (OIDC), Identity Federation & Token Exchange](07-oidc-and-federation.md) — supplies the ID Token validation context that JOSE header hardening protects.
+- **Next module:** [Module 09: Passkeys, WebAuthn Level 3 & Multi-Factor Authentication (MFA)](09-passkeys-webauthn-and-mfa.md) — moves from bearer-derived tokens to hardware-bound authentication ceremonies.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#2-mastery-ladder) — Stop 2 (Identity, Tokens & PKI); finish before the authorization-models stop.
+- **Cross-track ownership:** [cloud-foundations · Module 03 §3: Workload Identity Federation: Eliminating Static Keys](../../cloud-foundations/modules/03-identity-and-authorization-models.md#3-workload-identity-federation-eliminating-static-keys) owns cloud workload always-assertion/JWT federation realizations; this track owns JOSE parsing, JWT vulnerability classes, `typ`/algorithm binding, and DPoP/mTLS sender-constraining.
+
 ## Interview Drill
 
 <details><summary>1. Explain the step-by-step mechanics of an RS256 vs HS256 Algorithm Confusion attack against a poorly configured JWT verification routine.</summary>

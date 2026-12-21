@@ -54,6 +54,30 @@ In 1989, Dah-Ming Chiu and Raj Jain published the foundational mathematical proo
 1. **Additive Increase (Congestion Avoidance)**: In the absence of loss, probing the network by incrementing `cwnd` linearly: $$\text{cwnd}_{t + 1} = \text{cwnd}_t + \alpha \quad (\alpha = 1\text{ MSS per RTT})$$
 2. **Multiplicative Decrease (Loss Event)**: Upon detecting packet loss, halving the window multiplicatively: $$\text{cwnd}_{t + 1} = \text{cwnd}_t \times \beta \quad (\beta = 0.5 \text{ in classic Reno, } 0.7 \text{ in CUBIC})$$
 
+Implementation: [`../examples/lib/07-congestion.ts`](../examples/lib/07-congestion.ts) exports `AimdSimulator`, `CubicModel`, and `TokenBucket`.
+
+<!-- algorithm: AIMD_UPDATE lib=../examples/lib/07-congestion.ts#AimdSimulator -->
+
+```text
+AIMD_UPDATE(cwnd, ssthresh, mss, event)
+  // invariant: slow start adds one MSS per ACK; congestion avoidance adds mss^2/cwnd per ACK; loss sets cwnd = ssthresh >= 2*mss
+  1 if event = ACK then
+  2   if cwnd < ssthresh then
+  3     cwnd <- cwnd + mss
+  4   else
+  5     cwnd <- cwnd + (mss * mss) / cwnd
+  6   end if
+  7 else if event = LOSS then
+  8   ssthresh <- max(2 * mss, floor(cwnd / 2))
+  9   cwnd <- ssthresh
+  10 end if
+  11 return (cwnd, ssthresh)
+```
+
+**Complexity:** $O(1)$ arithmetic per ACK or loss event.
+
+**Optimizations:** Slow Start doubles the window per RTT by adding one MSS per ACK rather than computing a new window at RTT boundaries; Congestion Avoidance divides by the current window to approximate +1 MSS per RTT. The trade-off is that per-ACK floating-point division executes on every acknowledgment, whereas integer window counters can batch accounting per RTT.
+
 If an algorithm used Multiplicative Increase (MIMD) or Additive Decrease (AIAD), competing flows would either diverge into extreme unfairness (one flow starving all others) or oscillate violently without stabilizing.
 
 ---
@@ -123,6 +147,20 @@ W_min ├───┘
 1. **RTT Independence**: Notice that $t$ is real elapsed time (in seconds), NOT counted in RTTs. Unlike Reno (where short-RTT flows grow drastically faster and starve long-RTT flows), two competing CUBIC flows scale at the exact same rate regardless of geographic distance.
 2. **Concave Region ($t < K$)**: As `cwnd` approaches the previous saturation point $W_{\text{max}}$, growth flattens and slows down, stabilizing near line capacity with minimal packet loss.
 3. **Convex Region ($t > K$)**: Once the connection has safely operated at $W_{\text{max}}$ for a period without loss, CUBIC accelerates exponentially upward to probe for newly available bandwidth (e.g., if a competing flow disconnected).
+
+<!-- algorithm: CUBIC_WINDOW lib=../examples/lib/07-congestion.ts#CubicModel -->
+
+```text
+CUBIC_WINDOW(w_max, C, beta, t)
+  // invariant: at t = K the window equals w_max, and the curve is concave for t < K and convex for t > K
+  1 K <- cube_root((w_max * (1 - beta)) / C)
+  2 diff <- t - K
+  3 return C * (diff * diff * diff) + w_max
+```
+
+**Complexity:** $O(1)$ arithmetic per evaluation.
+
+**Optimizations:** Precomputing the inflection time $K$ from $W_{\text{max}}$ makes each window sample three multiplications and an add; elapsed time $t$ is real time, so flows with different RTTs grow at the same wall-clock rate. The trade-off is reliance on a remembered $W_{\text{max}}$ that can become stale when available bandwidth changes sharply, requiring convex probing beyond $K$ to rediscover capacity.
 
 ---
 
@@ -266,6 +304,28 @@ flowchart TD
 | **Mathematical Bound** | Maximum bytes $M$ transmitted in any time interval $T$: $M(T) = B + r \cdot T$. | Maximum rate is permanently clamped to $r$ bytes/sec ($\lim_{T \to 0} \frac{M(T)}{T} = r$). |
 | **Primary Use Case** | Cloud API gateways (Envoy, NGINX), AWS/GCP token bucket limits, and TCP traffic shaping. | Constant Bit Rate (CBR) audio/video encoding, ATM networks, and strict egress policing. |
 
+Traffic shaping pairs with **Differentiated Services (DiffServ, RFC 2474)** classification: the 6-bit **Differentiated Services Code Point (DSCP)** in the IPv4 Type of Service / IPv6 Traffic Class byte marks each packet into a forwarding class, and routers schedule queues by that codepoint. **Expedited Forwarding (EF, codepoint 46)** designates low-latency, low-jitter voice traffic for priority treatment, Assured Forwarding (AF) classes carry video or bulk traffic, and Best Effort (CS0) is the default; DSCP is plaintext classification, not encryption or hop counting.
+
+<!-- algorithm: TOKEN_BUCKET lib=../examples/lib/07-congestion.ts#TokenBucket -->
+
+```text
+TOKEN_BUCKET(state, now_ms, cost)
+  // invariant: 0 <= tokens <= capacity and cumulative admitted bytes over interval T are <= capacity + refill_rate*T
+  1 if now_ms < state.last_refill_ms then return ERROR "clock rollback"
+  2 elapsed_s <- (now_ms - state.last_refill_ms) / 1000
+  3 state.tokens <- min(capacity, state.tokens + elapsed_s * refill_rate)
+  4 state.last_refill_ms <- now_ms
+  5 if state.tokens >= cost then
+  6   state.tokens <- state.tokens - cost
+  7   return ALLOWED
+  8 end if
+  9 return REJECTED
+```
+
+**Complexity:** $O(1)$ time and $O(1)$ state per admission.
+
+**Optimizations:** Lazy refill computes accrued tokens only when a packet arrives, avoiding a timer per bucket; clamping to `capacity` bounds burstiness after idle periods while preserving the long-term average rate `refill_rate`. The trade-off is that bursts up to `capacity` pass at wire speed, so an application needing strict constant pacing must reduce capacity or add a leaky-bucket shaper behind the policer.
+
 ### Linux Traffic Control: `tc-tbf` (Token Bucket Filter)
 
 In the Linux kernel, traffic shaping is configured via the `tc` subsystem using the Token Bucket Filter (`tbf`) queueing discipline:
@@ -341,6 +401,39 @@ ESTAB  0  0  192.168.1.100:54210  203.0.113.50:443
 | **Initial Window** | Initial Window = 1 or 2 MSS ($1.5\text{ KB}$ to $3\text{ KB}$). | Initial Window = 10 MSS (RFC 6928, $\sim 14.6\text{ KB}$) standard. | Allows small web requests (HTML, TLS certificates) to complete within the initial RTT without stalling. |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Bufferbloat from Loss-Based Probing in a Deep FIFO**
+
+- **Naive assumption / failure mode:** Operators believe adding a large router or modem buffer prevents drop-induced throughput loss, so loss-based congestion control will deliver better performance.
+- **Mechanism and observable signal:** CUBIC or Reno increases `cwnd` until the FIFO is full, then drops packets and backs off; throughput stays pinned near link capacity while standing queue inflates RTT from about 20 ms to hundreds of milliseconds, and interactive DNS, voice, or SSH flows sharing the link stall even though bulk throughput looks healthy.
+- **Production practice and trade-off:** Deploy AQM such as FQ-CoDel and modern pacing congestion control at bottlenecks; early marking or dropping lowers the standing queue and protects latency, but trades a small amount of bulk-flow throughput and requires tuning queue targets for the access-link rate.
+
+**Case 2: BBR Without Pacing Overruns a Shallow Policer**
+
+- **Naive assumption / failure mode:** A team enables BBR on servers and assumes its model-based rate estimate alone will pace traffic correctly, leaving default bursty FIFO qdiscs and an upstream token-bucket policer in place.
+- **Mechanism and observable signal:** BBR's startup and probe cycles dump bursts at the estimated bottleneck rate; without FQ pacing those bursts overflow a shallow policer, causing drops that BBR does not treat as congestion signals, so retransmissions and tail latency rise while `ss -ti` shows a high `pacing_rate` that is not actually realized on the wire.
+- **Production practice and trade-off:** Pair BBR with fair queueing and kernel pacing, verify shaping matches the path, and watch policer drops during startup; pacing adds timer and CPU overhead and can under-utilize a path if the bandwidth estimate is stale, so monitoring delivery rate against send rate is essential.
+
+**Case 3: ECN Black Hole from a Middlebox That Drops Congestion-Experienced Packets**
+
+- **Naive assumption / failure mode:** Enabling ECN end-to-end is assumed to be strictly better because routers can mark instead of drop, so negotiation success is treated as proof that the path honors ECN.
+- **Mechanism and observable signal:** An older firewall or tunnel device drops or clears packets marked `CE=11`, or strips the TCP `ECE/CWR` feedback; connections negotiate ECN (`ECT`) but retransmit after marks vanish or stall until timeout, producing loss spikes correlated with AQM marking while non-ECN flows are unaffected.
+- **Production practice and trade-off:** Roll out ECN with path monitoring and automatic fallback per route, or disable ECN where middleboxes mishandle the bits; fallback restores connectivity but gives up AQM's drop-free signaling benefit and requires observability to distinguish ECN black holes from ordinary loss.
+
+## Expert and Niche Boundary Cases
+
+- **Slow Start doubles per RTT and Congestion Avoidance adds about one MSS per RTT — Trigger:** A flow starts at `cwnd=1`, `ssthresh=4`, `mss=1` and receives acknowledgments across the threshold. **Observable signal:** After one ACK `cwnd` is 2, after two more it reaches 4, and after four ACKs in Congestion Avoidance it grows by about 1 MSS within the test's 0.15 tolerance. **Blast radius:** A flow that keeps doubling past `ssthresh` overshoots capacity and causes drop bursts, while one that never enters additive growth under-utilizes the link. **Decision/containment rule:** Add one MSS per ACK below `ssthresh` and `mss^2/cwnd` per ACK at or above it, switching regimes exactly at the threshold. Proof: [`../examples/07-congestion-control-sim.test.ts`](../examples/07-congestion-control-sim.test.ts) › `"simulates Slow Start exponential doubling and Congestion Avoidance linear increase"` — asserts the 1->2->4 trajectory and that four Congestion Avoidance ACKs increase `cwnd` by 1.0 within `0.15`.
+- **CUBIC reaches `W_max` exactly at `t = K` and probes convexly beyond — Trigger:** A CUBIC flow with `wMax=100`, `C=0.4`, and `beta=0.7` is evaluated at `t=0`, `t=K`, and `t=K+2`. **Observable signal:** The window at `t=0` is near `beta*wMax` (about 70), equals `wMax` at `t=K` within floating tolerance, and exceeds `wMax` after `K`. **Blast radius:** Mis-computing `K` or the cubic sign flips the curve, either failing to recover after a loss or collapsing instead of probing new capacity. **Decision/containment rule:** Compute `K = cbrt(wMax*(1-beta)/C)` from the remembered maximum and evaluate `C*(t-K)^3 + wMax` with elapsed real time `t`. Proof: [`../examples/07-congestion-control-sim.test.ts`](../examples/07-congestion-control-sim.test.ts) › `"proves CUBIC (RFC 9438) reaches wMax at t = K and expands convexly beyond"` — asserts `w(0)` is within 1.0 of 70, `w(K)` equals 100 within `1e-9`, and `w(K+2) > 100`.
+- **Token bucket admits a bounded burst then refills at the configured rate — Trigger:** A bucket with capacity 3 and refill rate 2 tokens/second receives four immediate arrivals, then traffic resumes after 1 second and after an additional 0.5 second. **Observable signal:** Only three immediate arrivals are allowed, exactly two are admitted at `t=1000 ms`, one at `t=1500 ms`, and long idle time never exceeds the capacity cap. **Blast radius:** Without the capacity clamp, idle time accumulates arbitrary credits and permits bursts larger than the configured shaper; without continuous refill, steady-state throughput is suppressed. **Decision/containment rule:** Refill lazily from elapsed monotonic time, clamp to `capacity`, and reject when tokens are below the packet cost. Proof: [`../examples/07-congestion-control-sim.test.ts`](../examples/07-congestion-control-sim.test.ts) › `"enforces bounded token-bucket burst and refill arithmetic"` — asserts the fourth immediate admission is `false`, two admissions succeed at 1000 ms, and one succeeds at 1500 ms.
+
+## Continuity
+
+- **Previous module:** [Module 06: TCP Internals, State Machine & Connection Dynamics](06-tcp-internals.md) establishes sequence numbers, flow-control windows, and loss detection that congestion control regulates.
+- **Next module:** [Module 08: The Domain Name System (DNS), Wire Architecture & Modern Transports](08-dns.md) turns from transport capacity to the naming hierarchy and DNS wire/transport behavior.
+- **Study path:** Stop 3 of 6 (Transport Semantics, TCP & Congestion) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-packet-foundations-to-linux-operations).
+- **Cross-track ownership:** [architecture/system-design · Module 08 §2.1: Token Bucket](../../system-design/modules/08-rate-limiting-load-shedding-and-resilience.md#21-token-bucket) owns application and gateway rate-limiting algorithm composition and distributed limiter architecture; this track owns transport congestion control, AQM/ECN/L4S, and Linux traffic-shaping mechanics.
 
 ## Interview Drill
 

@@ -284,6 +284,33 @@ Interop details (`import cjs from './x.cjs'` gives `module.exports` as `default`
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Failed top-level module evaluation poisons the module cache permanently**
+
+- **Naive assumption / failure mode:** Retrying `await import('./bad.js')` after a transient startup failure (such as a failed config fetch or database handshake) assumes Node re-executes the module body on the second import.
+- **Mechanism and observable signal:** Per ECMA-262 §16.2.1.6.1.3, a cyclic module that throws during evaluation transitions permanently to `evaluated` with `[[EvaluationError]]`; the second `import()` rethrows the exact same error object (`errs[0] === errs[1]`) while the module body run counter stays `1`.
+- **Production practice and trade-off:** Keep recoverable I/O out of module top level and export an explicit async `init()` function that callers can retry cleanly; moving initialization behind a function delays errors until call time but eliminates permanently bricked module graphs.
+
+**Case 2: Circular ESM imports create order-dependent TDZ crashes**
+
+- **Naive assumption / failure mode:** Reordering import statements in an entry file (`main.js`) is assumed to be behavior-preserving refactoring.
+- **Mechanism and observable signal:** In a cycle between `a.js` and `b.js`, depth-first post-order evaluation runs the leaf of the DFS path first while the ancestor's `const` bindings are still in TDZ; importing `a.js` before `b.js` throws `ReferenceError: Cannot access 'a' before initialization`, whereas reversing the two import lines makes the error disappear.
+- **Production practice and trade-off:** Break cycles by extracting shared code into a third module, enforce `import/no-cycle` in CI, and access cyclic bindings only inside functions invoked after module evaluation completes; refactoring cycles costs a small module split upfront but removes fragile import-order coupling.
+
+## Expert and Niche Boundary Cases
+
+- **`Object.isFrozen(ns)` is `false` on a module namespace exotic object — Trigger:** Inspecting `import * as ns` with `Object.isExtensible(ns)`, `Object.isFrozen(ns)`, and attempting to mutate an export property. **Observable signal:** `Object.getPrototypeOf(ns)` is `null`, `Object.isExtensible(ns)` is `false`, `ns[Symbol.toStringTag]` is `'Module'`, keys are in UTF-16 code-unit order, assignments throw `TypeError`, yet `Object.isFrozen(ns)` returns `false` because live bindings report `writable: true`. **Blast radius:** Deep-freeze checks or clone utilities assuming namespace objects are frozen misclassify them and fail if they try to mutate or freeze exports. **Decision/containment rule:** Treat module namespace objects as immutable read-only views by contract and never pass them to `Object.freeze` or recursive mutators. Proof: [`../examples/08-modules.test.js`](../examples/08-modules.test.js) › `"imports are live; export default <expr> is a snapshot; namespaces are exotic"` — asserts `proto === null`, `tag === 'Module'`, `extensible === false`, `frozen === false`, `assignError === 'TypeError'`, and sorted keys.
+- **Legacy `assert { type: 'json' }` syntax fails at parse time in Node 26 — Trigger:** Loading a module with `import d from './d.json' assert { type: 'json' }`, or omitting the import attribute altogether. **Observable signal:** `assert` fails with `SyntaxError`, and omitting `with { type: 'json' }` throws `ERR_IMPORT_ATTRIBUTE_MISSING`. **Blast radius:** Old configs, generated code, or un-updated dependencies importing JSON fail immediately at load time on Node 22+/26. **Decision/containment rule:** Migrate all import assertions to `with { type: 'json' }`, and parse JSON payloads containing >2⁵³ integers with a reviver instead of JSON modules (which use plain `JSON.parse` semantics). Proof: [`../examples/08-modules.test.js`](../examples/08-modules.test.js) › `"NEGATIVE: legacy import assertions (assert { type }) are rejected"` — asserts `SyntaxError` in stderr.
+- **`import defer` is gated behind `--js-defer-import-eval` on Node 26 — Trigger:** Using Stage 3 `import defer * as ns from './heavy.js'` without the V8 flag on Node 26.12.1. **Observable signal:** Fails at parse with `SyntaxError` without the flag; with `--js-defer-import-eval`, `main body` logs before `heavy evaluated` on first property access. **Blast radius:** Shipping unbundled `import defer` crashes standard Node 26 processes that lack the experimental flag. **Decision/containment rule:** Keep `import defer` out of unflagged production bundles until it reaches Stage 4 and ships unflagged; use dynamic `import()` for lazy loading today. Proof: [`../examples/08-modules.test.js`](../examples/08-modules.test.js) › `"NEGATIVE: import defer is a SyntaxError without the flag on Node 26"` — asserts `SyntaxError` when running the defer fixture without flags.
+
+## Continuity
+
+- **Previous module:** [Module 07: Async programming in depth](07-async-in-depth.md) defines promise semantics that underpin top-level await and `import()`.
+- **Next module:** [Module 09: Metaprogramming](09-metaprogramming.md) examines Proxy exotic objects, Reflect, tagged templates, weak references, and decorators.
+- **Study path:** Stop 8 in the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [technologies/nodejs · Module 03: Modules and packages](../../../technologies/nodejs/modules/03-modules-and-packages.md) owns the CommonJS loader, `require(esm)`, and `module.registerHooks`; [languages/typescript · Module 06: Modules, declarations and tsconfig](../../../languages/typescript/modules/06-modules-declarations-and-tsconfig.md) owns `moduleResolution` typing and `verbatimModuleSyntax`; this track owns ECMA-262 Module Records, live bindings, cycles, TLA, and runtime `exports` conditions.
+
 ## Interview Drill
 
 <details><summary>1. What are the phases of loading an ES module graph, and what can fail in each?</summary>

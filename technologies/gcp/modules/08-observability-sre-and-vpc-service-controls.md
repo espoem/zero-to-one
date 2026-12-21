@@ -70,6 +70,25 @@ In modern SRE practice, alerting on static thresholds (such as CPU > 80%) genera
 - A burn rate of 14.4 consumes 2% of the monthly error budget in 1 hour. Triggering a page on a 14.4x burn rate alerts engineers only when an outage poses an immediate threat to the customer-facing SLO.
 - **Monitoring Query Language (MQL) and PromQL**: Cloud Monitoring natively executes PromQL queries against Google Cloud Managed Service for Prometheus and MQL queries across Google system metrics. This enables mathematical transformations such as calculating 99th percentile latencies over sliding alignment periods: `fetch k8s_container | metric 'kubernetes.io/container/cpu/core_usage_time' | align rate(1m) | every 1m | group_by [resource.cluster_name], aggregate(sum(val()))`.
 
+### Burn-Rate Alert Evaluation Procedure
+
+The SLO burn-rate and multi-window alert math is implemented as `evaluateMultiWindowBurnRate` in [`../examples/lib/08-sre-models.ts`](../examples/lib/08-sre-models.ts) and verified by the suite in `../examples/08-sre-burn-rate.test.ts`.
+
+<!-- algorithm: SRE_EVALUATE_BURN_RATE_ALERT lib=../examples/lib/08-sre-models.ts#evaluateMultiWindowBurnRate -->
+
+```text
+SRE_EVALUATE_BURN_RATE_ALERT(windows, slo, burnRateThreshold)
+ 1  errorBudgetFraction <- 1 - slo.target
+ 2  shortBurnRate <- INF if errorBudgetFraction <= 0 else windows.shortErrorRatio / errorBudgetFraction
+ 3  longBurnRate <- INF if errorBudgetFraction <= 0 else windows.longErrorRatio / errorBudgetFraction   // invariant: burn rate >= 1 consumes the whole error budget over the compliance window; 14.4x over 1 hour consumes 2% of a 30-day budget
+ 4  shouldPage <- (shortBurnRate >= burnRateThreshold) AND (longBurnRate >= burnRateThreshold)          // invariant: both windows must breach the threshold, so a transient short-window spike alone never pages
+ 5  return (errorBudgetFraction, shortBurnRate, longBurnRate, shouldPage)
+```
+
+**Complexity:** $O(1)$ time and $O(1)$ space per evaluation regardless of compliance window length.
+
+**Optimizations:** Dividing both error ratios by the same budget once avoids repeated subtraction and makes the comparison threshold dimensionless; requiring both a short and a long window filters self-healing spikes at the cost of delaying genuine slow-burn pages until the long window confirms the breach, which is why faster thresholds pair a larger long-window multiplier with a short confirmation window.
+
 ### 1.3 Cloud Trace & Cloud Profiler
 
 Distributed microservice architectures require deep transaction tracing and runtime CPU/memory profiling:
@@ -284,6 +303,41 @@ flowchart LR
 | **Secret Manager** | Production crash during automated secret rotation | Application caches stale database passwords in memory across rotation events, resulting in authentication failures. | Implement application-level dynamic secret refresh, or configure rotation pipelines to support multi-credential transition windows. |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: External Key Manager justification policy rejects automated maintenance**
+
+- **Naive assumption / failure mode:** once Cloud EKM wraps a CMEK key and the key remains enabled, Google Cloud workloads keep decrypting because only explicit key disable or destruction can block access.
+- **Mechanism and observable signal:** Key Access Justifications sends a justification code with every key-use request to the external HSM, and an enterprise policy that permits only customer-initiated codes rejects automated maintenance or disaster-recovery requests; the signal is decryption failures on healthy resources while the Cloud KMS key state still shows enabled, with the external HSM audit log showing the denied justification.
+- **Production practice and trade-off:** allowlist the maintenance and recovery justification codes explicitly and test failover paths before production; broader justification allowlists reduce operational outages at the cost of weaker sovereign control.
+
+**Case 2: At-least-once Secret Manager rotation notifications run duplicate rotations**
+
+- **Naive assumption / failure mode:** the Pub/Sub message announcing a secret rotation event fires exactly once, so the Cloud Run rotation handler can safely generate and commit a new database password without tracking state.
+- **Mechanism and observable signal:** rotation notifications ride Pub/Sub at-least-once semantics, so a duplicate delivery invokes the handler twice; both invocations connect to the database and create new secret versions, producing password thrash or breaking the credential window, observable as duplicate versions within seconds and failed connections from the application.
+- **Production practice and trade-off:** make rotation idempotent by checking the current secret version or a rotation marker, and maintain a dual-credential transition window in the database; this adds state and version bookkeeping but keeps retries from breaking authentication.
+
+**Case 3: Over-broad Security Command Center mute rule hides new findings**
+
+- **Naive assumption / failure mode:** muting a noisy finding category in one development project suppresses only the existing false positives.
+- **Mechanism and observable signal:** SCC mute rules match a finding filter and silence matching findings in `ACTIVE`/`INACTIVE` lifecycle, so a broad filter on a category mutes future genuinely new findings of the same type; the signal is new affected resources with no correlated finding while the rule is active.
+- **Production practice and trade-off:** narrow mute rules to a specific resource, project, or exact finding ID and review them periodically; narrow filters create more administration and sometimes more noise, but preserve detection for new assets.
+
+## Expert and Niche Boundary Cases
+
+- **A 14.4x burn rate consumes 2% of a 30-day error budget in one hour — Trigger:** a 99.9% SLO service observes a 1.44% error ratio over one hour; **Observable signal:** `computeBurnRate(0.0144, 0.999)` returns 14.4 and `budgetConsumedFraction(14.4, 1, 30)` returns 0.02; **Blast radius:** the error budget is exhausted sixteen times faster than the baseline rate if sustained for the rest of the month; **Decision/containment rule:** page on the 14.4x fast-burn condition and preserve budget for slow-burn incidents; Proof: [`../examples/08-sre-burn-rate.test.ts`](../examples/08-sre-burn-rate.test.ts) › `"A 14.4x burn rate over one hour consumes 2% of a 30-day error budget"` — asserts the burn rate is 14.4 and the consumed budget fraction is 0.02.
+- **Multi-window gating suppresses transient short-window spikes — Trigger:** the short window shows 1.44% errors while the long window remains at 0.13% on a 99.9% SLO; **Observable signal:** the evaluator returns `shouldPage = false` even though the short burn rate exceeds 14.4, and only both windows breaching threshold returns true; **Blast radius:** alert noise during brief spikes is avoided while a sustained outage still pages once the long window confirms; **Decision/containment rule:** tune short and long thresholds as a pair and require both windows before paging; Proof: [`../examples/08-sre-burn-rate.test.ts`](../examples/08-sre-burn-rate.test.ts) › `"Transient short-window spike without long-window confirmation does not page"` — asserts the short burn rate exceeds 14.4 while the long burn rate stays below 14.4 and `shouldPage` is false.
+- **Required log bucket retention cannot be shortened or excluded — Trigger:** an operator configures a log exclusion filter or attempts to modify retention on the `_Required` log bucket holding Admin Activity, System Event, or Access Transparency logs; **Observable signal:** the `_Required` bucket retains those logs for 400 days at zero cost and rejects modification or exclusion, while exclusion filters only affect the `_Default` routing path they are attached to; **Blast radius:** compliance and forensic audit coverage for all administrative actions across the organization; **Decision/containment rule:** design exclusions on sinks feeding expensive destinations rather than expecting them to remove required audit coverage; Proof: non-executable — the suite models burn-rate arithmetic, not Cloud Logging router or bucket configuration; see [§1.1 Cloud Logging Architecture: Log Router and Sinks](#11-cloud-logging-architecture-log-router-and-sinks).
+
+## Continuity
+
+- **Previous module:** [Module 07: Pub/Sub, Eventarc, and BigQuery Architecture](07-pubsub-eventarc-and-bigquery-architecture.md) supplies Pub/Sub, Eventarc, and BigQuery workloads whose SLOs and audit streams are observed here.
+- **Next module:** [Module 09: PCA Architecture Case Studies and Disaster Recovery](09-pca-architecture-case-studies-and-disaster-recovery.md) combines observability, security perimeters, and data protection into enterprise architectures and quantified DR tiers.
+- **Study path:** [STUDY-PATH.md § Ordered Route](../STUDY-PATH.md#ordered-route) — stop 8 of 10; follows messaging and data and precedes architecture case studies, DR, and FinOps.
+- **Cross-track ownership:** [cloud-foundations · Module 13 §2: Service Level Objectives (SLOs) and Error Budgets](../../../architecture/cloud-foundations/modules/13-observability-and-operations.md#2-service-level-objectives-slos-and-error-budgets) owns SLI/SLO/error-budget mathematics; this track adds Cloud Monitoring burn-rate alerting, log router sinks, exclusions, and Log Analytics.
+- **Cross-track ownership:** [cloud-foundations · Module 12 §2: Audit Trails: Management Events vs. Data Events](../../../architecture/cloud-foundations/modules/12-security-posture-and-compliance.md#2-audit-trails-management-events-vs-data-events) owns audit-trail concepts; this track adds GCP Admin Activity, System Event, and Data Access log defaults, `_Required` retention, and Eventarc hooks.
+- **Cross-track ownership:** [cloud-foundations · Module 12 §3: Cloud Security Posture Management (CSPM) and Data Perimeters](../../../architecture/cloud-foundations/modules/12-security-posture-and-compliance.md#3-cloud-security-posture-management-cspm-and-data-perimeters) owns CSPM and data-perimeter theory; this track adds VPC Service Controls perimeters, bridges, ingress/egress rules, dry-run violations, Binary Authorization, and CMEK/KAJ.
 
 ## 7. Interview Drill: SRE & Security Engineering Scenarios
 

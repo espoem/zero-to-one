@@ -1,4 +1,4 @@
-# Module 17 — Google Maps: Tile Rendering, Hierarchical Routing, and Adaptive Navigation
+# Module 17: Google Maps — Tile Rendering, Hierarchical Routing, and Adaptive Navigation
 
 A planetary-scale navigation platform serving 1 billion daily active users composes three coupled subsystems that scale along independent axes: a static-heavy **tile rendering pipeline** painting the Earth across 22 zoom levels, a write-heavy **location telemetry pipeline** ingesting millions of mobile GPS probes per second, and a latency-sensitive **navigation and adaptive rerouting engine** computing continental shortest paths and live traffic ETAs in milliseconds. Grounded in Alex Xu & Sahn Lam's _System Design Interview_ Vol. 2 Chapter 3, Web Mercator EPSG:3857 tile math, Geisberger et al. (_Contraction Hierarchies_, WEA 2008), Delling et al. (_Customizable Route Planning_, SEA 2011), DeepMind/Google Maps (_ETA Prediction with Graph Neural Networks in Google Maps_, CIKM 2021), Newson & Krumm (_Hidden Markov Map Matching Through Noise and Sparseness_, ACM SIGSPATIAL 2009), and modern Mapbox Vector Tiles (MVT) / Protomaps PMTiles delivery, this module builds the architecture end to end and backs each quantitative claim with deterministic TypeScript proofs.
 
@@ -380,6 +380,41 @@ All five quantitative and correctness claims in this module are proved determini
 | **Euclidean Overpass Trap vs. Single-Step HMM Proxy** | `snapGpsPoint` (`naive-euclidean` vs `hmm-heading-continuity`) | Negative test proving naive Euclidean snapping jumps an Eastbound `I-80` vehicle onto a perpendicular `4 m`-away overpass, while the single-step emission + heading/continuity proxy stays locked on `highway-i80-e` (full $O(T \cdot S^2)$ Viterbi runs over $T$ sequential fixes). |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Tile and routing-graph version skew**
+
+- **Naive assumption / failure mode:** A PMTiles release ships new vector tiles and glyphs while some clients still render cached tiles from the previous release, but the routing graph has already adopted a renamed one-way restriction on a new bridge, so the map paints the bridge as open while CRP routes around an invisible closure or emits an illegal turn onto it.
+- **Mechanism and observable signal:** Tile CDN hit ratio and routing `p99` stay healthy because each subsystem is internally consistent, while the cross-subsystem mismatch surfaces only as rising turn-restriction violation telemetry and ETA mean absolute error concentrated in sessions whose tile-cache age exceeds the current routing-graph version (see §5.1).
+- **Production practice and trade-off:** Bind every navigation session to one signed manifest hash covering tile archive key, style/glyph version, and routing-graph version, and fail closed to a re-download prompt on mismatch; the trade-off is a small forced refresh cost on release boundaries instead of silent wrong-turn guidance.
+
+**Case 2: Post-gap GPS reacquisition poisons segment speeds**
+
+- **Naive assumption / failure mode:** A vehicle spends 90 seconds in a tunnel or urban canyon where GPS fixes stop, then reacquires with multipath error, and the first post-gap fixes are trusted as ordinary probes that temporarily poison the segment speed estimate for every following driver.
+- **Mechanism and observable signal:** The HMM candidate set widens after the gap, but a naive pipeline accepts a low-confidence match on a parallel frontage road and publishes its implied speed into live traffic aggregation, visible as a spike in map-match ambiguity and a segment-speed discontinuity that decays over the next aggregation window (see §4.1).
+- **Production practice and trade-off:** Tag each probe with fix age and horizontal uncertainty from on-device fusion, suppress traffic contribution while uncertainty exceeds a threshold, and require hysteresis before rerouting a driver whose match re-locked within the last minute; the trade-off is slower incident detection on genuinely slow segments in exchange for not manufacturing phantom congestion.
+
+**Case 3: Device clock skew mis-buckets traffic windows**
+
+- **Naive assumption / failure mode:** Batched telemetry is bucketed by device-supplied timestamps, so a handset whose clock has drifted by several minutes stamps a rush-hour jam into a quieter earlier five-minute window and the incident never appears where dispatchers look for it.
+- **Mechanism and observable signal:** Kafka partitioning by user preserves per-user order but not wall-clock truth, so the aggregate shows a phantom speed dip in the wrong window while server ingest time minus device event time forms a wide-tailed skew histogram for affected app versions (see §4.1).
+- **Production practice and trade-off:** Bucket traffic windows by server ingest timestamp plus a per-device monotonic sequence number, alert on clock-skew percentiles per app version, and quarantine probes skewed beyond the aggregation window; the trade-off is discarding some legitimately delayed offline batches that arrive with honest old timestamps.
+
+## Expert and Niche Boundary Cases
+
+- **Antimeridian super-tile wrap — Trigger:** A route crosses the antimeridian near Fiji, Alaska, or eastern Russia where tile `x` wraps modulo $2^z$ and a naive super-tile chain treats the wrapped tile as a continent away. **Observable signal:** `findImpactedUsers` returns no impacted navigators for a closure on the wrapped segment despite active sessions there. **Blast radius:** Reroute pushes silently skip every navigator whose chain uses the wrapped tile. **Decision/containment rule:** Normalize tile coordinates on the torus before chain intersection and add an antimeridian canary route to the release gate. Proof: non-executable — `examples/` proves the quadtree parent invariant but models no modular tile-x wrap at the antimeridian.
+- **Mercator pole clamp and high-latitude heuristic — Trigger:** Web Mercator latitude approaches the $\pm85.0511^\circ$ clamp where the projection diverges and a degree-space heuristic is reused as if it were meters at $60^\circ$ latitude and beyond. **Observable signal:** A* expands a pathological frontier and `p99` routing latency climbs only for high-latitude origin-destination pairs. **Blast radius:** Northern capitals and polar research routes degrade while equatorial routes stay healthy. **Decision/containment rule:** Clamp latitude to the Mercator limit, compute the heuristic in meters with the $\cos(\phi)$ longitude correction, and refuse degree-space heuristics above $60^\circ$. Proof: non-executable — `examples/` models temperate-latitude routing graphs; no Mercator pole-clamp or high-latitude heuristic harness exists.
+- **CRP partition-boundary rebuild fan-out — Trigger:** A single one-way closure touches a CRP partition boundary so one physical change forces overlay recomputation in two adjacent partitions and their ancestors. **Observable signal:** Overlay build queue depth and lock-wait time spike together immediately after the incident report, even though the closure itself is one edge. **Blast radius:** Freshness of live speeds stalls fleet-wide while rebuilds serialize behind the boundary. **Decision/containment rule:** Rate-limit overlay rebuilds, serve the last good overlay stale-while-rebuild, and alert when rebuild fan-out per incident exceeds the partition count. Proof: non-executable — requires the production partition graph and overlay scheduler, which the examples model only at single-graph scale.
+- **Deep-zoom MVT payload blowup — Trigger:** Dense downtown tiles at zoom 18 and deeper carry thousands of POI labels and direction arrows in one MVT payload, exceeding comfortable per-tile byte budgets on metered mobile links. **Observable signal:** Tile payload `p95` bytes and client frame drops rise together in metro cores while suburban tiles stay small. **Blast radius:** Rendering jank and data cost concentrate exactly where navigation demand is highest. **Decision/containment rule:** Apply zoom-dependent generalization and label collision dropping at tile-build time, with a per-tile byte budget enforced in CI. Proof: non-executable — `examples/` proves zoom-pyramid tile counts but models no per-tile MVT byte payload at zoom 18 and deeper.
+
+## Continuity
+
+- **Previous module:** [Module 16: Distributed KV Store](16-distributed-key-value-store.md) for partitioned reads and routing-tile storage.
+- **Next module:** [Module 18: Distributed Message Queue](18-distributed-message-queue.md) for the commit-log ingestion behind telemetry and traffic aggregation.
+- **Study path:** [STUDY-PATH.md — Stop 7 practice shelf](../STUDY-PATH.md#stop-7-practice-shelf-by-archetype) places this module on the **Realtime, geospatial, and streaming** archetype route; its mastery-ladder row is in [§2.2](../STUDY-PATH.md#22-practice-shelf-modules-19).
+- **Cross-track ownership:** [dsa · Module 08 §1: Single-Source Shortest Paths](../../../algorithms/dsa/modules/08-shortest-paths-mst-and-disjoint-sets.md#1-single-source-shortest-paths-dijkstras-algorithm) owns Dijkstra correctness; this module adds continental-scale CH and CRP customization and live rerouting on top of it.
+- **Cross-track ownership:** [networking · Module 13 §5: Content Delivery Networks and RFC 9111 Caching](../../../architecture/networking/modules/13-load-balancing-cdn-nat.md#5-content-delivery-networks-cdns--rfc-9111-caching) owns HTTP cache semantics; this module adds versioned MVT and PMTiles delivery with immutable release prefixes.
 
 ## Interview Drill
 

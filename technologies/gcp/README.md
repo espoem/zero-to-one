@@ -4,6 +4,8 @@ A comprehensive, mathematically and mechanically rigorous engineering curriculum
 
 Verified against Google Cloud SDK (gcloud) 570.0.0, Terraform Google provider 6.72.0, `@google-cloud/pubsub 6.3.2`, and `@google-cloud/storage 8.4.0` on 2026-11-08.
 
+Follow [STUDY-PATH.md](STUDY-PATH.md) for the ordered route, per-module mastery ladder, job-to-be-done routes, and ownership boundaries.
+
 ---
 
 ## Curriculum Overview & Syllabus

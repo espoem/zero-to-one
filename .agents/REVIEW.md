@@ -14,9 +14,15 @@ Severity: **P0** = wrong now (a false claim, a failing test, a removed API taugh
 - [ ] `tools/mermaid-check` passes for the track: every Mermaid diagram parses with Mermaid 11 and 12.
 - [ ] Every link is relative and resolves, including `#anchors`: `tools/link-check` reports 0 broken.
 - [ ] `tools/table-check` passes: no unescaped pipes in table cells, consistent column counts.
+- [ ] `node tools/proof-check/check.mjs <track>` reports 0 issues: Study Cases, Expert and Niche Boundary Cases, and Continuity follow the canonical template, every cited test title exists and is active, and every anchor resolves.
+- [ ] `node tools/tla-check/run.mjs <track>/examples/tla` (or `examples/ts/tla/`) reports 0 issues: every positive spec has a `// Bounds:` header, no `tla-ts calls no`, `tla-ts checks M of N`, or narrowing line appears, every positive spec reaches at least two distinct states, and every seeded-bug negative spec fails with its expected exit code. The track's `test:tla` runs inside `test`.
+- [ ] `node tools/pseudocode-check/check.mjs <track>` reports 0 issues: every `<!-- algorithm: ... -->` marker resolves its library export, starts its ` ```text ` pseudocode with `NAME(...)` in ALL CAPS, states a `// invariant:`, and has an `**Optimizations:**` paragraph; every module in `algorithms/*` has at least one marker.
+- [ ] Implementations, data structures, and protocol logic are not declared inside `*.test.ts` files; test files and TLA-ts specs import the same `examples/lib/` (or `examples/ts/lib/`) module, and specs never import tests or another track.
+- [ ] `.agents/reviews/<track>.md` records the TLA-ts triage: every implementation is either covered by a spec or carries `tla: not applicable — <reason>`.
 - [ ] There are no `file:///`, absolute user paths, secrets or real tokens.
 - [ ] Commit metadata is clean: author and committer are the operator's identity, and no commit message carries `Co-Authored-By`, `Claude-Session`, or any other agent/tool trailer (AGENTS.md § Multi-Agent Workflow rule 7).
-- [ ] The track has every required item: `README.md`, `GLOSSARY.md`, `CHEATSHEET.md`, `modules/`, `examples/`, `exams/`.
+- [ ] The track has every required item: `README.md`, `GLOSSARY.md`, `CHEATSHEET.md`, `modules/`, `examples/`, `exams/`, `STUDY-PATH.md` (with `languages/javascript` carrying its separate `JUST-JAVASCRIPT-BRIDGE.md`).
+- [ ] The track's `.agents/reviews/<track>.md` records what each agent produced and the TLA-ts / pseudocode triage; no path leaks, secrets, or agent trailers exist in tracked files or commits.
 
 ## B. Version currency
 
@@ -29,7 +35,9 @@ Severity: **P0** = wrong now (a false claim, a failing test, a removed API taugh
 
 - [ ] Every topic in the brief's module list and syllabus sources is covered, or listed as out of scope with a reason.
 - [ ] Formal definitions are anchored in primary specs/RFCs/papers, with mechanics and internals and not just usage.
-- [ ] It reads as one progressive narrative, with no Beginner/Senior labels.
+- [ ] It reads as one progressive narrative, with no Beginner/Senior labels or audience-tier partitions.
+- [ ] Every module has `## Study Cases: Common Failure Modes vs. Production Practice` (canonical `**Case N: <title>**` plus three single-source-line lead-in bullets, no bare test-file links), `## Expert and Niche Boundary Cases` (at most four canonical single-source-line bullets, each with Trigger, Observable signal, Blast radius, Decision/containment rule, and Proof naming an exact executable test title or explicit `non-executable — <reason>`), and `## Continuity`; none repeats existing sections or duplicates a Study Case, and no proof cites a whole test file that does not assert the claimed boundary.
+- [ ] The track `STUDY-PATH.md` maps the ordered route, every module's mastery ladder (fundamental, advanced, expert/niche, study-case anchor), job routes, ownership boundaries, and navigation hygiene; previous/next module links are complete and bidirectional.
 - [ ] Every gotcha/failure mode in the brief appears in a module **and** has a negative test or counterexample.
 - [ ] Every module ends with an Interview Drill (5–10 questions, answers in `<details>`).
 
@@ -49,7 +57,8 @@ Severity: **P0** = wrong now (a false claim, a failing test, a removed API taugh
 - [ ] Concepts owned by another track (`.agents/OWNERSHIP.md`) are cross-linked, not re-explained. Only the track's delta is present.
 - [ ] Newly introduced cross-cutting concepts are registered in `OWNERSHIP.md`.
 - [ ] Glossary terms shared with the root `GLOSSARY.md` reuse its English definition and Czech term verbatim. Czech terms are established, not invented.
-- [ ] Code languages follow AGENTS.md § Code Example Languages: pseudocode + TypeScript primary, and secondary languages only with a stated reason.
+- [ ] Code languages follow AGENTS.md § Code Example Languages: CLRS-style ` ```text ` pseudocode with ALL-CAPS `NAME(...)` signature, stated invariants and `**Optimizations:**`, the `<!-- algorithm: ... -->` marker, TypeScript primary implementation in `examples/lib/`, and secondary languages only with a stated reason.
+- [ ] Bounded model checking follows AGENTS.md § Topic Depth item 9: TLA-ts specs import the real implementation, state their finite bounds and unmodeled behavior honestly, mirror module invariants, include seeded-bug negative specs, and never claim a bounded pass as a proof for all inputs. Alternative-language verification tools are tied to primary sources and verified versions.
 
 ## F. Pedagogy (P2–P3)
 

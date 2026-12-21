@@ -216,16 +216,27 @@ Section 3 said `shift()` is $O(n)$. That is the cost _the specification prescrib
 
 **The safe pattern: head index with compaction.** Keep `items` and an integer `head`; dequeue reads `items[head++]`. Reclaim the dead prefix when it has grown to at least half the array:
 
+<!-- algorithm: HEAD_INDEX_DEQUEUE lib=../examples/lib/02b-queues-and-min-stack.ts#HeadIndexQueue -->
+
 ```text
-DEQUEUE(Q)
-1  if Q.head == Q.items.length  return NIL
-2  x = Q.items[Q.head];  Q.items[Q.head] = NIL      // drop the reference so the GC can collect x
-3  Q.head = Q.head + 1
-4  if Q.head >= 32 and 2 * Q.head >= Q.items.length
-5      Q.items = Q.items[Q.head :]                  // copy the live suffix
-6      Q.head = 0
-7  return x
+HEAD_INDEX_DEQUEUE(Q)
+1  if Q.head == Q.items.length
+2      return NIL
+3  x = Q.items[Q.head]
+4  Q.items[Q.head] = NIL
+5  Q.head = Q.head + 1
+6  // invariant: 0 <= Q.head <= Q.items.length and live queue is Q.items[Q.head :]
+7  if Q.head >= 32 and 2 * Q.head >= Q.items.length
+8      Q.items = Q.items[Q.head :]
+9      Q.head = 0
+10 return x
 ```
+
+**Complexity:** $O(1)$ amortized time per dequeue ($O(n)$ worst case on compaction), $O(n)$ space.
+
+**Optimizations:** Clearing `Q.items[Q.head] = NIL` releases object references for garbage collection immediately, and deferring compaction until `Q.head >= 32` and `2 * Q.head >= length` keeps total copies at most one per dequeue at the trade-off of retaining up to $2\times$ memory slack before compaction and occasional $O(\text{live})$ compaction pauses.
+
+**Implementation:** [`02b-queues-and-min-stack.ts`](../examples/lib/02b-queues-and-min-stack.ts) (`HeadIndexQueue`).
 
 _Invariant:_ $0 \le \text{head} \le |\text{items}|$ and the live queue is `items[head:]`. _Amortized cost:_ when compaction runs, the live suffix has length $\le \text{head}$ (because $2\,\text{head} \ge |\text{items}|$), so it copies at most as many elements as were dequeued since the previous compaction. Charge one unit to each dequeue and total copying is at most the number of dequeues; every dequeue is $O(1)$ amortized. The property test asserts `moved <= dequeues` over random operation sequences and compares every result with a naive model.
 
@@ -273,15 +284,26 @@ _Animated comparison of power-of-two circular ring-buffer wrap-around `(head + i
 
 ### 9.1 In-place reversal
 
+<!-- algorithm: REVERSE_LIST lib=../examples/lib/02b-linear-structures-deep.ts#reverseList -->
+
 ```text
-REVERSE(head)
-1  prev = NIL;  curr = head
-2  while curr != NIL
-3      next = curr.next
-4      curr.next = prev
-5      prev = curr;  curr = next
-6  return prev
+REVERSE_LIST(head)
+1  prev = NIL
+2  curr = head
+3  while curr != NIL
+4      // invariant: prev heads the reversed prefix v_{j-1} -> ... -> v_0 -> NIL; curr heads untouched suffix v_j -> ...
+5      next = curr.next
+6      curr.next = prev
+7      prev = curr
+8      curr = next
+9  return prev
 ```
+
+**Complexity:** $\Theta(n)$ time and $O(1)$ auxiliary space.
+
+**Optimizations:** Rewiring `curr.next` in place avoids the $O(n)$ stack frame cost of recursive reversal and eliminates node reallocation, trading away persistence (old references to the head observe only the last node after mutation).
+
+**Implementation:** [`02b-linear-structures-deep.ts`](../examples/lib/02b-linear-structures-deep.ts) (`reverseList`).
 
 _Invariant:_ at the top of the iteration that processes the $j$-th node (0-based), `prev` is the head of the already reversed list $v_{j-1} \to \cdots \to v_0 \to \text{NIL}$ and `curr` is the untouched suffix $v_j \to \cdots$. Initially $j = 0$ and `prev` is NIL. Each iteration moves one node; on exit `curr` is NIL, so the reversed prefix is the whole list. The test checks this invariant structurally at **every** iteration for lists up to 60 nodes.
 
@@ -319,13 +341,24 @@ Section 5 listed formulas; this section proves the ones that interviews and bitm
 
 **SWAR popcount** (population count in $O(\log w)$ word operations, no loop): sum bits in pairs, then nibbles, then bytes, then gather the byte sums with one multiply.
 
+<!-- algorithm: POPCOUNT32 lib=../examples/lib/02b-linear-structures-deep.ts#popcountSwar -->
+
 ```text
 POPCOUNT32(x)
-1  x = x - ((x >> 1) & 0x55555555)               // each 2-bit field holds its own count (0..2)
-2  x = (x & 0x33333333) + ((x >> 2) & 0x33333333) // each 4-bit field holds a count (0..4)
-3  x = (x + (x >> 4)) & 0x0F0F0F0F               // each byte holds a count (0..8)
-4  return (x * 0x01010101) >> 24                  // top byte = sum of the four byte counts
+1  x = x - ((x >> 1) & 0x55555555)
+2  // invariant: each 2-bit field holds its own set-bit count (0..2)
+3  x = (x & 0x33333333) + ((x >> 2) & 0x33333333)
+4  // invariant: each 4-bit field holds its own set-bit count (0..4)
+5  x = (x + (x >> 4)) & 0x0F0F0F0F
+6  // invariant: each 8-bit byte holds its own set-bit count (0..8)
+7  return (x * 0x01010101) >>> 24
 ```
+
+**Complexity:** $O(1)$ time for fixed 32-bit words ($O(\log w)$ operations for $w$-bit words) and $O(1)$ space.
+
+**Optimizations:** Branchless parallel field summation eliminates data-dependent loop branches (unlike Kernighan's loop, which iterates $k = \mathrm{popcount}(x)$ times), trading readability and 32-bit width specificity (`Math.imul` + `>>> 24` in JS) for constant-time throughput across arbitrary bit densities.
+
+**Implementation:** [`02b-linear-structures-deep.ts`](../examples/lib/02b-linear-structures-deep.ts) (`popcountSwar`).
 
 _Invariant after step $s$:_ every field of width $2^s$ holds the popcount of the corresponding input bits. Step 1 works because for a 2-bit field $ab$ the value $2a + b - a = a + b$. In JavaScript write the multiply as `Math.imul` to get C's 32-bit wrap (a plain `*` happens to stay exact here, since $0x0F0F0F0F \cdot 0x01010101 < 2^{53}$, but the habit breaks as soon as a constant is larger), and shift with `>>> 24` so the result is read as unsigned. The property test compares it with the naive loop on 500 random uint32 values.
 
@@ -375,6 +408,36 @@ Section 2 described how an ordinary array can drift through V8's elements-kind l
 **Then vs now.** Early JavaScript algorithm code used plain arrays for everything and `new Array(n)`; the modern advice is `new Int32Array(n)` for numeric tables and `Array.from({ length: n }, ...)` for object tables. The `shift()` guidance changed from "always O(n)" (specification) to "usually fast for small arrays through an engine hack, but never portable". Pin the reasoning to the specification in interviews and to the profile in production.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Retaining strong references inside dead queue prefixes causing silent memory leaks**
+
+- **Naive assumption / failure mode:** Implementing a head-index queue that increments `head++` on dequeue without nulling vacated slots or compacting the prefix.
+- **Mechanism and observable signal:** Even when logical queue depth stays near zero, every dequeued payload remains strongly reachable from the backing array, causing monotonically rising heap usage, lengthening major GC pauses, and eventual OOM kills under steady throughput.
+- **Production practice and trade-off:** Overwrite vacated slots (`items[head] = undefined`) immediately and compact when the dead prefix reaches at least half the backing store (or use a ring buffer that nulls popped slots), trading one extra store per dequeue and occasional suffix copies for bounded live memory.
+
+**Case 2: Degrading V8 hot loops from `PACKED_SMI_ELEMENTS` into `HOLEY_ELEMENTS` during initialization**
+
+- **Naive assumption / failure mode:** Pre-allocating a numeric buffer with `new Array(n)` and populating slots conditionally or leaving sparse gaps via `delete arr[i]`.
+- **Mechanism and observable signal:** `new Array(n)` immediately marks the backing store `HOLEY_SMI_ELEMENTS` with sentinel holes; later reads on empty slots must consult the prototype chain and any mixed object write widens the transition irreversibly to `HOLEY_ELEMENTS`, showing up as polymorphic IC misses and slower indexed scans in CPU profiles.
+- **Production practice and trade-off:** Use `Int32Array`/`Float64Array` for fixed-width numeric tables or `new Array(n).fill(0)` for dynamic Smi arrays, trading fixed length (for typed arrays) or eager $O(n)$ zero-fill cost for predictable packed layout.
+
+## Expert and Niche Boundary Cases
+
+- **Ring-buffer resize ignores `head` offset on wrapped buffers — Trigger:** Growing a circular deque by copying `newBuffer[i] = oldBuffer[i]` instead of indexing `(head + i) & (cap - 1)` when `head !== 0` after interleaved `pushFront`/`popFront` and `pushBack` calls. **Observable signal:** Logical element order silently scrambles immediately after capacity doubles, so `peekFront()` and `popFront()` return stale or shifted entries. **Blast radius:** Silent queue reordering or duplicate/dropped task delivery across any FIFO/deque workload. **Decision/containment rule:** Always unwrap starting from `head` and reset `head = 0, tail = count` during resize, verifying wrapped sequences against a linear reference model. Proof: [`../examples/02-linear-structures-and-deque.test.ts`](../examples/02-linear-structures-and-deque.test.ts) › `"property test: CircularDeque behaves identically to a naive array-based queue model"` — compares randomized `pushFront`/`pushBack`/`popFront`/`popBack` sequences (including wrapped resizes) against an array model.
+- **JavaScript 32-bit shift masking and signed bit-31 flip — Trigger:** Writing `1 << k` with `k >= 32` (for example dynamic bitmask widths) or treating `1 << 31` as a positive power of two without `>>> 0`. **Observable signal:** `1 << 32 === 1`, `5 >> 32 === 5`, `1 << 31 === -2147483648`, and `(2 ** 32) | 0 === 0` silently truncate or flip sign without throwing. **Blast radius:** Bitset collisions, negative array/hash indices, and broken membership masks when problem sizes cross 31 or 32 bits. **Decision/containment rule:** Enforce `k < 31` for signed masks, coerce unsigned masks with `>>> 0`, or switch to `BigInt` with `BigInt.asUintN` above 32 bits. Proof: [`../examples/02b-linear-structures-deep.test.ts`](../examples/02b-linear-structures-deep.test.ts) › `"failure modes: shift counts wrap mod 32, 1 << 31 is negative, Math.clz32 counts leading zeros of the uint32"` — asserts mod-32 shift wrap, negative `1 << 31`, `ToInt32` truncation, and `BigInt.asUintN(64, -1n)`.
+- **Floyd meeting node mistaken for cycle entry — Trigger:** Returning the Phase 1 collision node directly as the start of a cycle when tail length $\mu > 0$ and $\lambda \nmid \mu$. **Observable signal:** On a $\rho$-shaped list with $\mu = 3, \lambda = 5$, the pointers meet at step $k = 5$ (two steps inside the cycle), not at node 3. **Blast radius:** Incorrect cycle-start reporting breaks duplicate-number detection and loop-unlinking routines. **Decision/containment rule:** Always run Phase 2 by resetting one pointer to `head` and advancing both by 1 step until they coincide at distance $\mu$. Proof: [`../examples/02b-linear-structures-deep.test.ts`](../examples/02b-linear-structures-deep.test.ts) › `"Floyd returns null on acyclic lists, and the meeting node is not the cycle entry in general (negative test)"` — asserts `r.meetNode !== nodes[3]` while `r.mu === 3` for `(mu=3, lambda=5)`.
+- **Additive vector growth (`cap + k`) quadratic blowup — Trigger:** Replacing geometric growth (`1.5×` or `2×`) with a fixed chunk increment such as `cap + 16` to minimize slack memory. **Observable signal:** Doubling $n$ from `10_000` to `20_000` multiplies total element copies by more than `3.5×` (approaching `4×`, the $\Theta(n^2)$ signature). **Blast radius:** Latency and GC allocation work grow quadratically with collection size under normal append workloads. **Decision/containment rule:** Require geometric growth factor $g > 1$ (V8 uses `1.5× + 16`), or use linked fixed-size slabs when pointer indirection is preferable to copying. Proof: [`../examples/02b-linear-structures-deep.test.ts`](../examples/02b-linear-structures-deep.test.ts) › `"negative test: additive growth (cap + 16) is quadratic"` — asserts copy ratio exceeds `3.5` when doubling `n` from `10_000` to `20_000`.
+
+## Continuity
+
+- **Previous module:** [Module 01: Models of Computation, Asymptotics & Recurrences](01-models-of-computation-and-asymptotics.md) established the Word-RAM model, amortized potential functions, and overflow-safe indexing.
+- **Next module:** [Module 03: Hashing, Hash Tables & Collision Resolution](03-hashing-and-hash-tables.md) builds array-backed associative dictionaries, open-addressing probes, and rolling hashes on contiguous memory.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places Module 02 at stop 2 of the ordered curriculum route (physical layout and linear primitives).
+- **Bounded model checks:** `examples/tla/02-circular-deque.tla.ts`, `02-min-stack.tla.ts`, `02-sentinel-linked-list.tla.ts`, and `02-two-stack-queue.tla.ts` bound-check each linear structure within 4 operations (each paired with a seeded-bug mutant spec under `examples/tla/negative/`).
+- **Cross-track ownership:** [javascript · Module 12 §4: Elements kinds (arrays)](../../../languages/javascript/modules/12-engine-internals-v8.md#4-elements-kinds-arrays) owns V8's internal elements-kind lattice and IC transitions; this track adds algorithmic consequences (`shift()`, pre-allocation, growth factors).
+- **Cross-track ownership:** [javascript · Module 11 §2: Typed arrays and DataView](../../../languages/javascript/modules/11-binary-data-memory-model.md#2-typed-arrays-and-dataview) owns `ArrayBuffer`/`TypedArray` specification semantics; this track uses them as fixed-width algorithm buffers.
 
 ## Interview Drill
 

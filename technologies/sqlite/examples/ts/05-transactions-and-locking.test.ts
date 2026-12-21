@@ -7,7 +7,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createRequire } from 'node:module';
-import { open, scalar, errorCode, tempDir, type Db } from './helpers.ts';
+import { open, scalar, errorCode, tempDir, type Db } from './lib/helpers.ts';
+import { RollbackLockManager } from './lib/05-lock-protocol.ts';
+import { recoverWalIndex } from './lib/06-wal-model.ts';
 
 const tmp = tempDir();
 after(() => tmp.cleanup());
@@ -313,7 +315,7 @@ describe('transactions inside one connection', () => {
 });
 
 describe('locks held by statements, ATTACH, and a retry wrapper', async () => {
-  const { writeTx } = await import('./retry.ts');
+  const { writeTx } = await import('./lib/retry.ts');
 
   test('an unfinished iterator keeps its read transaction (and SHARED lock) open', () => {
     const {
@@ -393,4 +395,38 @@ describe('locks held by statements, ATTACH, and a retry wrapper', async () => {
     assert.equal(calls, 1);
     assert.equal(a!.inTransaction, false);
   });
+});
+
+test('pure lock-state model: PENDING refuses new SHARED and deferred upgrades report BUSY', () => {
+  const readThenWrite = new RollbackLockManager(['a', 'b']);
+  assert.equal(readThenWrite.acquireShared('a'), 'OK');
+  assert.equal(readThenWrite.acquireShared('b'), 'OK');
+  assert.equal(readThenWrite.acquireReserved('a'), 'OK');
+  assert.equal(readThenWrite.acquireReserved('b'), 'BUSY');
+  assert.equal(readThenWrite.deadlockReturned, true);
+  assert.equal(readThenWrite.singleWriter(), true);
+
+  const writer = new RollbackLockManager(['a', 'b', 'c']);
+  writer.acquireShared('a');
+  writer.acquireReserved('b');
+  assert.equal(writer.acquireExclusive('b'), 'WAIT');
+  assert.equal(writer.stateOf('b'), 'PENDING');
+  assert.equal(writer.acquireShared('c'), 'BUSY');
+  writer.release('a');
+  assert.equal(writer.acquireExclusive('b'), 'OK');
+  assert.equal(writer.stateOf('b'), 'EXCLUSIVE');
+  assert.equal(writer.singleWriter(), true);
+});
+
+test('pure WAL recovery: torn frames stop the scan and uncommitted frames never advance mxFrame', () => {
+  assert.deepEqual(
+    recoverWalIndex([
+      { valid: true, commitSize: 0, pgno: 1 },
+      { valid: true, commitSize: 2, pgno: 1 },
+      { valid: true, commitSize: 0, pgno: 2 },
+      { valid: false, commitSize: 0, pgno: 2 },
+      { valid: true, commitSize: 2, pgno: 2 },
+    ]),
+    { mxFrame: 2, indexedThrough: 3 },
+  );
 });

@@ -362,6 +362,32 @@ val fixed: Option[Int] =
 | Null safety | `Null <: AnyRef` everywhere | `-Yexplicit-nulls` (`Null <: Matchable`) + flexible types `(T)?` | Eliminates unexpected `NullPointerException` on Scala references |
 | Eta-expansion & wildcards | Mandatory `foo _` suffix; `List[_]`; `private[this]` modifier | Automatic `val f = foo`; `List[?]`; smart object-private variance + `@uncheckedVariance` | Eliminates `_` overloading and simplifies functional composition |
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `-Yexplicit-nulls` does not validate a Java return value**
+
+- **Naive assumption / failure mode:** Once `-Yexplicit-nulls` is enabled, every reference reaching Scala code is non-null after the compiler accepts the call.
+- **Mechanism and observable signal:** Java methods return flexible types `(T)?` that act as `T | Null` when checked but adapt to `T` for Java interop, so an unannotated Java API such as `Map.get` can still return `null` and trigger `NullPointerException` inside Scala even though nullable Scala declarations were eliminated.
+- **Production practice and trade-off:** Wrap Java returns with `Option(...)` at the interop boundary, enable `-Werror` for inferred public flexible types, and keep domain signatures free of `| Null`; the trade-off is small adapter boilerplate at one checked boundary instead of null checks scattered through pure code.
+
+**Case 2: `strictEquality` breaks cross-module comparisons after a dependency upgrade**
+
+- **Naive assumption / failure mode:** Enabling `-language:strictEquality` only affects `==` written inside the newly upgraded module.
+- **Mechanism and observable signal:** `==`, `!=`, and literal patterns compile only when a `CanEqual[L, R]` witness is available, so a library that omits or removes `derives CanEqual` for its domain IDs makes downstream comparisons fail compilation with `Values of types ... cannot be compared` even though runtime behavior never changed.
+- **Production practice and trade-off:** Derive `CanEqual` on intentionally comparable value types and run cross-module compile tests before enabling strict equality repository-wide, trading explicit evidence declarations for compile-time safety; rollback by reverting the flag for the affected module while keeping derived instances.
+
+## Expert and Niche Boundary Cases
+
+- **`@uncheckedVariance` on covariant mutable storage — Trigger:** A library author silences a variance error with `@uncheckedVariance` on a `var` or mutator so a covariant container can accept writes. **Observable signal:** Code compiles and widens `Box[Dog]` to `Box[Animal]`; after storing a `Cat`, reading the element throws `ClassCastException` at an unrelated consumer. **Blast radius:** Any subtype-widening path through the container can inject an incompatible value into a structure typed for a narrower element. **Decision/containment rule:** Remove the annotation and use invariant storage, a lower-bounded method `replaceWith[B >: A]`, or an internal private array with copy-on-write; rollback by reverting to the invariant API version. Proof: non-executable — the suite in `../examples/` checks negative variance rejection but has no `@uncheckedVariance` runtime escape test.
+- **Equal-but-distinct keys in a path-dependent store — Trigger:** A `TypedStore` backed by `Map[Key, Any]` receives two stable key instances from the same class that compare equal while declaring different value semantics through overridden `equals`. **Observable signal:** `get(k2)` returns the value inserted under `k1` and casts it to `k2.Value`, producing a `ClassCastException` or silently reading the wrong representation. **Blast radius:** Only stores that mix path-dependent keys with custom equality are affected, making the failure hard to spot in single-key tests. **Decision/containment rule:** Make path-dependent keys reference-distinct or tag stored values with a runtime witness, and forbid overriding `equals` on key types without a matching witness; rollback by rebuilding the map with canonical key instances. Proof: non-executable — the suite in `../examples/` checks opaque ID validation and variance, not heterogeneous `TypedStore` key collisions.
+
+## Continuity
+
+- **Previous module:** [Module 02: ADTs, Enums, Pattern Matching, and Collections](02-adts-enums-pattern-matching-and-collections.md) supplies the `enum`/ADT and variance prerequisites that this module formalizes in the DOT lattice.
+- **Next module:** [Module 04: Contextual Abstractions: `given`, `using`, Extensions, and Type Classes](04-contextual-abstractions-given-using-and-typeclasses.md) builds type-class resolution on the subtyping and evidence (`<:<`, `=:=`, `CanEqual`) machinery defined here.
+- **Study path:** [STUDY-PATH.md › Core Route](../STUDY-PATH.md#core-route) — stop 03 of 10; prerequisite: Module 02.
+- **Cross-track ownership:** [functional-programming · Module 01 §5: Parametric Polymorphism, Free Theorems, and Type-Driven Implementation](../../../architecture/functional-programming/modules/01-referential-transparency-and-lambda-calculus.md#5-parametric-polymorphism-free-theorems-and-type-driven-implementation) owns parametricity and free-theorem theory; this track adds `Matchable`, `CanEqual`, and the DOT type-projection soundness fix.
+
 ---
 
 ## Interview Drill

@@ -113,7 +113,7 @@ Mechanical verification, version currency verification against live package regi
    - Tracked files scan for absolute paths (`/Users/`, `/home/`): **0 found**.
    - Tracked files scan for AWS access keys (`AKIA...`): Only documented standard AWS mock key `AKIAIOSFODNN7EXAMPLE` in `examples/02-s3-presigned-sigv4.test.ts`.
    - Tracked files scan for personal email addresses: **0 leaks found** (only documentation placeholder domains `user@corp.internal`, `aws-root-account-401@corp.internal`, and `alice@example.com`).
-   - Git commit history: Clean (author and committer metadata is `Martin Šmíd <martin.smid94@gmail.com>`; 0 agent or session trailers).
+   - Git commit history: Clean (author and committer metadata is the operator git identity; 0 agent or session trailers).
 
 ### Verifier Findings
 
@@ -148,3 +148,10 @@ All P1, P2, and P3 findings raised by Challenger and Verifier have been fully re
 - `cd tools/mermaid-check && node check.mjs ../../technologies/aws`: **104 diagram(s), 0 failing**
 - `bun run tools/check-questions.ts "technologies/aws/exams/*.md"`: **65 questions audited, 0 schema issues**
 - Leak scan: **CLEAN** (0 local paths, 0 secrets, 0 credentials).
+
+## Mastery revitalization lane (OpenCode delegated lane) · 2026-12-20
+
+- Completed mastery layers in all 14 modules (42 Study Cases, 42 Expert bullets), added `STUDY-PATH.md`, 15 pseudocode markers linked to `examples/lib/`, 8 positive + 8 negative TLA-ts specs with faithful mutants, corrected exam Q-SAA-005 answer/scoring key. Track gates and scoped root checks passed (42 tests + `test:tla` 0 issues).
+- Modeled stateful specs: `02-iam-policy-evaluation`, `06-s3-conditional-writes`, `07-aurora-quorum`, `08-dynamodb-single-table`, `09-sqs-visibility-dlq`, `10-kms-key-policy`, `10-s3-bucket-key-cache`, `13-shuffle-sharding`.
+- TLA-ts triage: `aws-models.ts` presigned URL/SigV4 helpers, EventBridge pattern predicate, EMF transforms, alarm evaluators, KMS crypto/envelope methods (modeled authorization/cache via 10-* specs), `11-s3-operational-surface.ts` helpers — tla: not applicable — pure stateless transforms/predicates or node:crypto-dependent helpers.
+- Adjacent fix: `aws-models.ts` lazy-loads `node:crypto` so pure models load in TLA-ts; extracted pure model modules under `examples/lib/`.

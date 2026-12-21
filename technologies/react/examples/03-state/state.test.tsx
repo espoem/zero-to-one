@@ -20,7 +20,7 @@ import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { fiberOf } from '../_shared/internals.ts';
-import { fetchMachine, type FetchState } from './fetch-machine.ts';
+import { fetchMachine, type FetchState } from '../lib/03-fetch-machine.ts';
 
 let roots: Root[] = [];
 function mount(node: ReactNode) {

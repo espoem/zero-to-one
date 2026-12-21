@@ -6,6 +6,8 @@ import {
   classifyQoS,
   simulateCfsThrottling,
   determineEvictionOrder,
+  evaluatePlegRelist,
+  dispatchPodSyncEvents,
   type PodSpec,
 } from './lib/kubernetes-model.ts';
 
@@ -103,4 +105,28 @@ test('negative test: under PSI node memory pressure, BestEffort pods are evicted
   assert.equal(evictionOrder[0], 'background-crawler');
   assert.equal(evictionOrder[1], 'api-service');
   assert.equal(evictionOrder[2], 'db-replica');
+});
+
+test('PLEG relist emits only lifecycle transitions and flags an unhealthy node after three minutes', () => {
+  const first = evaluatePlegRelist({}, [{ id: 'ctr-1', podId: 'pod-a', state: 'Running' }], 1000);
+  assert.deepEqual(first.events, [
+    { type: 'ContainerStarted', podId: 'pod-a', containerId: 'ctr-1' },
+  ]);
+  assert.equal(first.plegUnhealthy, false);
+  assert.equal(first.nodeCondition, 'Healthy');
+
+  const second = evaluatePlegRelist(
+    first.cachedContainers,
+    [{ id: 'ctr-1', podId: 'pod-a', state: 'Exited' }],
+    180_001,
+  );
+  assert.deepEqual(second.events, [
+    { type: 'ContainerDied', podId: 'pod-a', containerId: 'ctr-1' },
+  ]);
+  assert.equal(second.plegUnhealthy, true);
+  assert.equal(second.nodeCondition, 'PLEGUnhealthy');
+
+  const queue = dispatchPodSyncEvents(second.events, ['pod-a', 'pod-b'], true, ['pod-c']);
+  assert.deepEqual(queue.workQueue, ['pod-a', 'pod-b', 'pod-c']);
+  assert.equal(queue.evictionChecked, true);
 });

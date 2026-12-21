@@ -122,6 +122,40 @@ The Undo pass scans backward through the WAL, reversing the mutations of all act
   - The CLR records the undo action and stores an `undo_next_lsn` pointer copying the `prev_lsn` of the undone record.
   - **The Invariant of CLRs**: **CLRs are NEVER undone**. If the server crashes _during_ recovery, the subsequent recovery cycle will read the CLR, follow `undo_next_lsn`, and bypass already-undone actions. This mathematically guarantees that recovery will never enter an infinite loop of crashing and re-undoing.
 
+<!-- algorithm: ARIES_RECOVER lib=../examples/lib/06-aries-wal-recovery.ts#ARIESRecoveryEngine -->
+
+```text
+ARIES_RECOVER(log, diskPages, checkpointLsn)
+1  startLsn <- checkpointLsn if present else 1
+2  active <- {}; dpt <- {}; lastLsn <- {}
+3  for i <- startLsn to length(log)          // Pass 1: Analysis
+4      // invariant: active holds uncommitted txns and dpt[p] holds earliest dirtying LSN
+5      rec <- log[i]; lastLsn[rec.txnId] <- rec.lsn
+6      if rec.type = BEGIN then add rec.txnId to active
+7      else if rec.type = COMMIT then remove rec.txnId from active
+8      else if rec.type = UPDATE and rec.pageId not in dpt then dpt[rec.pageId] <- rec.lsn
+9  minRecLsn <- min(values(dpt)) (or log[1].lsn)
+10 for i <- minRecLsn to length(log)         // Pass 2: Redo (Repeating History)
+11     rec <- log[i]
+12     if rec.type in {UPDATE, CLR} and diskPages[rec.pageId].pageLsn < rec.lsn
+13         apply rec.afterVal to diskPages[rec.pageId]; set pageLsn <- rec.lsn
+14 candidates <- max-heap of {lastLsn[t] | t in active}
+15 while candidates not empty                // Pass 3: Undo
+16     lsn <- pop max(candidates); rec <- log[lsn]
+17     if rec.type = UPDATE
+18         clr <- append CLR(txn=rec.txnId, pageId=rec.pageId, after=rec.beforeVal, undoNext=rec.prevLsn)
+19         set diskPages[rec.pageId] <- (rec.beforeVal, clr.lsn)
+20         if rec.prevLsn > 0 then push rec.prevLsn into candidates
+21     else if rec.type = CLR and rec.undoNextLsn > 0
+22         push rec.undoNextLsn into candidates
+23     else if rec.prevLsn > 0
+24         push rec.prevLsn into candidates
+```
+
+**Complexity:** $O(L + U \log T)$ time and $O(T + D)$ auxiliary space for $L$ log records scanned since `checkpointLsn`/`minRecLsn`, $U$ undone records, $T$ active loser transactions, and $D$ dirty pages. Repeating history with `pageLsn < rec.lsn` makes Redo strictly idempotent, while `CLR.undoNextLsn` ensures nested recovery crashes strictly decrease remaining undo LSNs without re-undoing prior compensations.
+
+**Optimizations:** Production engines persist fuzzy checkpoints containing pre-built DPT and transaction tables to bound `minRecLsn`, maintain log-record backward chains in a binary max-heap rather than re-sorting arrays, and skip Redo on pages absent from the DPT whose `recLsn` exceeds the record LSN, trading checkpoint bookkeeping for sub-second restart times. See [`../examples/lib/06-aries-wal-recovery.ts`](../examples/lib/06-aries-wal-recovery.ts).
+
 ```mermaid
 graph LR
     subgraph ARIES Undo and CLR Chain
@@ -239,6 +273,36 @@ Operating systems and storage hardware write data in physical sectors (typically
 - **Symptom**: Database crashes after an unexpected power outage and fails to restart, reporting `FATAL: invalid page header in block 4128 of relation base/16384/2659`.
 - **Root Cause**: An administrator disabled `full_page_writes` in configuration to reduce WAL generation volume. When power was lost, the drive suffered a torn page write. Because no Full Page Image exists in the WAL, crash recovery cannot reconstruct the page.
 - **Mitigation**: Never disable `full_page_writes` in production unless operating on battery-backed RAID controllers with guaranteed atomic sector write hardware.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Acknowledging commits before `fsync()` completes**
+
+- **Naive assumption / failure mode:** Returning commit success immediately after `write()` copies WAL records into the OS page cache (`synchronous_commit = off` globally) assumes OS crashes are rare enough not to matter for transactional state.
+- **Mechanism and observable signal:** On sudden host power loss or kernel panic, the kernel discards un-flushed page-cache blocks; downstream callers hold durable IDs/receipts for rows that vanished from the post-recovery database, showing gaps between external event logs and primary tables.
+- **Production practice and trade-off:** Force `fsync()` (or `fdatasync()`) on the WAL before acknowledging durability-critical commits and reserve relaxed commit sync strictly for regenerable telemetry or session logs, trading single-digit millisecond commit latency for zero acknowledged-write loss.
+
+**Case 2: Over-aggressive group-commit delay inflating p99 latency at low traffic**
+
+- **Naive assumption / failure mode:** Raising the group-commit batching delay (`commit_delay`) aggressively to maximize peak-load fsync coalescing assumes idle periods behave identically to saturated bursts.
+- **Mechanism and observable signal:** Single-writer requests sit sleeping for the full batch window waiting for followers that never arrive; commit latency plateaus at the delay timer even though disk IOPS utilization sits near zero.
+- **Production practice and trade-off:** Use adaptive leader-driven flushing (flush immediately while no flush is active; batch only followers that arrive during an in-flight `fsync()`), trading tiny extra wake-up logic for both low single-writer latency and high burst throughput.
+
+## Expert and Niche Boundary Cases
+
+- **Steal-policy loser update rolled back while committed page persists — Trigger:** Crash occurs after committed `T1` updates page `10` (`0 -> 100`) and uncommitted loser `T2` flushes dirty page `20` (`0 -> 999`) to disk under Steal policy. **Observable signal:** Analysis lists only `[2]` as loser, Undo appends a `CLR` with `afterVal = 0`, reverts page `20` to `0`, and leaves committed page `10` at `100`. **Blast radius:** Missing Undo leaves phantom uncommitted writes permanently baked into data files after crash recovery. **Decision/containment rule:** Record physiological `beforeVal` and `prevLsn` in WAL before dirtying any page, and run Undo strictly over loser chains after Redo finishes. Proof: [`../examples/06-aries-wal-recovery.test.ts`](../examples/06-aries-wal-recovery.test.ts) › `"correctly executes Analysis, Redo, and Undo with CLR logging"` — asserts `loserTxns` is `[2]`, page `20` reverts to `0`, page `10` stays `100`, and the appended record is a `CLR` with `afterVal === 0`.
+- **Nested crash-during-recovery stays idempotent via `CLR.undoNextLsn` — Trigger:** Recovery writes a `CLR` reverting page `10` from `50` to `0` (`undoNextLsn = l1.lsn`), crashes again, and restarts recovery from the beginning of the log. **Observable signal:** Second recovery skips re-undoing the `CLR`, jumps directly to `undoNextLsn`, and leaves page `10` at `0`. **Blast radius:** Without CLR skip semantics, repeated crashes during recovery ping-pong values and loop indefinitely. **Decision/containment rule:** Never undo a `CLR`; always advance undo walkers using `undoNextLsn` and ensure CLRs are durable before flushing compensated pages. Proof: [`../examples/06-aries-wal-recovery.test.ts`](../examples/06-aries-wal-recovery.test.ts) › `"guarantees crash-during-recovery idempotency via Compensation Log Records (CLRs)"` — asserts running `aries.recover()` after a pre-existing `CLR` leaves page `10` at `0` without undoing the `CLR`.
+- **Physical torn writes corrupting physiological redo preconditions — Trigger:** Power fails mid-write while persisting an 8KB/16KB database page across smaller 512B/4KB hardware sectors. **Observable signal:** Checksum validation fails (`invalid page header`) during Redo because slot headers and tuple bytes mix pre-write and post-write halves. **Blast radius:** Recovery halts unable to apply physiological delta logs, requiring point-in-time backup restore. **Decision/containment rule:** Keep Full Page Images (`full_page_writes = on`) or an InnoDB-style doublewrite buffer enabled on all storage without proven atomic-page hardware guarantees. Proof: non-executable — the recovery model in `../examples/` stores discrete JS page objects rather than multi-sector binary blocks; see [Torn Page Protection](#torn-page-protection).
+
+## Continuity
+
+- **Previous module:** [Module 05: Transactions, Formal ACID, and the Concurrency Anomaly Spectrum](05-transactions-acid-and-isolation-levels.md)
+- **Next module:** [Module 07: Replication Topologies, Quorum Mechanics, and Distributed Consensus](07-replication-mechanics-and-consensus.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 6 of 12 on the ordered route; establishes WAL invariants and 3-pass ARIES crash recovery.
+- **Cross-track ownership:** [postgres · Module 12 §2: Write-Ahead Log (WAL) Architecture & Torn Page Protection](../../../technologies/postgres/modules/12-durability-backup-and-pitr.md#2-write-ahead-log-wal-architecture--torn-page-protection) owns PostgreSQL's WAL/FPI and PITR tooling; this track owns general Steal/No-Force and ARIES recovery theory.
+- **Cross-track ownership:** [sqlite · Module 06 §6: Checkpoints](../../../technologies/sqlite/modules/06-wal-mode.md#6-checkpoints) owns SQLite's WAL checkpoint modes; this track owns sharp versus fuzzy checkpoint trade-offs and group commit.
 
 ---
 

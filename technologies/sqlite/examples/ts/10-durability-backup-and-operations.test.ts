@@ -4,8 +4,10 @@ import assert from 'node:assert/strict';
 import { openSync, writeSync, closeSync, readFileSync } from 'node:fs';
 import { DatabaseSync, backup as nodeBackup } from 'node:sqlite';
 import Database from 'better-sqlite3';
-import { open, scalar, errorCode, tempDir } from './helpers.ts';
-import { migrate, type Migration } from './migrate.ts';
+import { open, scalar, errorCode, tempDir } from './lib/helpers.ts';
+import { migrate, type Migration } from './lib/migrate.ts';
+import { simulateOnlineBackup } from './lib/10-online-backup.ts';
+import { MigrationState } from './lib/10-migration-state.ts';
 
 const tmp = tempDir();
 after(() => tmp.cleanup());
@@ -226,4 +228,38 @@ test('negative: deleting -wal of a live database loses committed transactions', 
     errorCode(() => open(restored).prepare('SELECT * FROM important').all()),
     'SQLITE_ERROR',
   );
+});
+
+test('online backup model restarts at page 1 when another connection writes between steps', () => {
+  assert.deepEqual(simulateOnlineBackup(10, 5, new Set()), {
+    rounds: 2,
+    restarts: 0,
+    completed: true,
+  });
+  assert.deepEqual(simulateOnlineBackup(10, 5, new Set([2])), {
+    rounds: 3,
+    restarts: 1,
+    completed: true,
+  });
+  assert.deepEqual(simulateOnlineBackup(10, 5, new Set([2, 3]), 3), {
+    rounds: 3,
+    restarts: 2,
+    completed: false,
+  });
+});
+
+test('pure migration state: only one writer holds the lock and failed migrations never bump the version', () => {
+  const state = new MigrationState(2);
+  assert.equal(state.beginImmediate('p1'), true);
+  assert.equal(state.beginImmediate('p2'), false);
+  state.runMigration('p1', false);
+  assert.equal(state.userVersion, 0);
+  assert.equal(state.failedAttempts, 1);
+  assert.equal(state.versionMatchesSchema(), true);
+  state.beginImmediate('p2');
+  state.runMigration('p2', true);
+  state.beginImmediate('p1');
+  state.runMigration('p1', true);
+  assert.equal(state.userVersion, 2);
+  assert.equal(state.versionMatchesSchema(), true);
 });

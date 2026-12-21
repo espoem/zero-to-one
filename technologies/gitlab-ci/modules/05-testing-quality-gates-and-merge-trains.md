@@ -2,7 +2,7 @@
 
 > **Primary sources:** GitLab CI/CD Test Reports and Quality Gates Documentation (GitLab 19.x); JUnit XML Schema Standards (Apache Ant & OASIS); Cobertura and LCOV Coverage Specifications; E. G. Coffman et al., _Computer and Job-Shop Scheduling Theory_ (Wiley, 1976 - Multiprocessor Scheduling & LPT Rule).
 >
-> **Executable proof:** [`examples/ts/05-testing-quality-gates-and-merge-trains.test.ts`](../examples/ts/05-testing-quality-gates-and-merge-trains.test.ts) asserts greedy LPT test suite partitioning, JUnit XML ingestion schema parsers, statistical flakiness scoring algorithms, and merge train queue rebasing mechanics.
+> **Executable proof:** [`examples/ts/05-testing-quality-gates-and-merge-trains.test.ts`](../examples/ts/05-testing-quality-gates-and-merge-trains.test.ts) asserts parallel matrix expansion, flaky-test quarantine decisions, merge train cascade simulation, and contract gate behavior.
 >
 > **Cross-links:** For automated unit test runner mechanics, assertion frameworks, and test-driven development practices in JavaScript and TypeScript, see [JavaScript & TypeScript Architecture](../../../languages/javascript/README.md).
 
@@ -227,15 +227,22 @@ Unit and integration suites verify one service in isolation or with deployed dep
 
 The CI invariant is a **two-sided compatibility gate**: a provider build passes only when every consumer expectation that is marked required verifies against it, and a consumer deploy is gated on a broker `can-i-deploy` check for the target environment. A contract is "contract by example", not a full OpenAPI schema: only the fields/behaviors actually exercised by consumers are guaranteed, which lets unrelated provider capabilities evolve without false failures. Failure modes to design against: stale contracts never re-verified after provider changes, over-broad contracts that assert every field instead of consumer-relevant fields, and broker drift where `can-i-deploy` is advisory rather than blocking.
 
+<!-- algorithm: CONTRACT-GATE lib=../examples/ts/lib/contract-gate.ts#contractGate -->
+
 ```text
-PROCEDURE CONTRACT-GATE(providerBuild, consumerContracts, broker)
-  for contract in consumerContracts:
-    result ← VERIFY-PROVIDER(providerBuild, contract)
-    if not result.ok:
-      return BLOCK("provider breaks consumer " + contract.consumer)
-  RECORD-VERIFICATION(broker, providerBuild, consumerContracts)
-  return ALLOW-MERGE
+CONTRACT-GATE(providerBuild, consumerContracts, broker)
+1   // invariant: every consumer contract checked before RECORD-VERIFICATION is verified; otherwise the gate returns BLOCK.
+2     for contract in consumerContracts:
+3       result ← VERIFY-PROVIDER(providerBuild, contract)
+4       if not result.ok:
+5         return BLOCK("provider breaks consumer " + contract.consumer)
+6     RECORD-VERIFICATION(broker, providerBuild, consumerContracts)
+7     return ALLOW-MERGE
 ```
+
+**Optimizations:** Short-circuiting on the first failed contract is O(C) verification calls and avoids recording a failing provider; the trade-off is that only the first blocker is reported unless the loop collects all failures.
+
+Implementation: [`examples/ts/lib/contract-gate.ts`](../examples/ts/lib/contract-gate.ts).
 
 The runnable test in [`examples/ts/05-testing-quality-gates-and-merge-trains.test.ts`](../examples/ts/05-testing-quality-gates-and-merge-trains.test.ts) checks that a single broken expectation blocks the provider gate while a verified contract set permits merge and deploy gating.
 
@@ -321,6 +328,8 @@ GREEDY-TEST-PARTITIONING(TestFilesWithDurations, NodeCount)
 
 ### 6.2 Flakiness Entropy Evaluator
 
+<!-- algorithm: EVALUATE-FLAKY-TEST-SCORE lib=../examples/ts/lib/gitlab-ci-model.ts#evaluateFlakyTestQuarantine -->
+
 ```text
 EVALUATE-FLAKY-TEST-SCORE(TestExecutionRuns, VarianceThreshold)
 1   // TestExecutionRuns is a list of booleans representing outcomes: TRUE = PASS, FALSE = FAIL
@@ -331,7 +340,7 @@ EVALUATE-FLAKY-TEST-SCORE(TestExecutionRuns, VarianceThreshold)
 6       return { IS_FLAKY: FALSE, SCORE: 0.0, FAILURE_RATE: 0.0 }
 7
 8   failCount = 0
-9   // Loop invariant: failCount equals the exact number of failed runs in the processed prefix.
+9   // invariant: failCount equals the exact number of failed runs in the processed prefix.
 10  for each outcome in TestExecutionRuns
 11      if outcome == FALSE
 12          failCount = failCount + 1
@@ -349,6 +358,10 @@ EVALUATE-FLAKY-TEST-SCORE(TestExecutionRuns, VarianceThreshold)
 24      RECOMMENDED_ACTION: isFlaky ? "QUARANTINE_TEST" : "MAINTAIN_IN_SUITE"
 25  }
 ```
+
+**Optimizations:** One linear pass over runs accumulates failures and intervals (O(R)); sorting only when a median is needed keeps routine screening cheap.
+
+Implementation: [`examples/ts/lib/gitlab-ci-model.ts`](../examples/ts/lib/gitlab-ci-model.ts)
 
 ---
 
@@ -406,6 +419,41 @@ EVALUATE-FLAKY-TEST-SCORE(TestExecutionRuns, VarianceThreshold)
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Parallel tests rebalance perfectly until a test-rename refactor**
+
+- **Naive assumption / failure mode:** After renaming test files and suites, `parallel: 8` is expected to stay balanced because the same tests still exist.
+- **Mechanism and observable signal:** Greedy LPT partitioning in [Section 2.2](#22-test-partitioning-strategies-modulo-vs-greedy-lpt) and [Section 6.1](#61-greedy-lpt-longest-processing-time-test-partitioning-engine) weights tests by historical durations keyed to the JUnit test identity from [Section 3.1](#31-junit-xml-schema-format-and-ingestion), so renamed tests arrive with no history and default weights let several heavy tests cluster on one worker — observable as a single straggler worker appearing immediately after the rename.
+- **Production practice and trade-off:** Key duration history by a stable test identifier independent of file path, and treat the first run after a rename as a measurement run; the trade-off is one unbalanced calibration run against persistent straggler makespan.
+
+**Case 2: A contract failure in car 2 was authored by car 1's provider change**
+
+- **Naive assumption / failure mode:** A consumer contract verification job fails in train car 2, so its author assumes their consumer expectations are wrong.
+- **Mechanism and observable signal:** Under [Section 5](#5-merge-trains-concurrency-and-merge-request-approval-policies) car 2 tests the speculative merged ref including car 1's provider change; the general train-car attribution mechanism is [Module 02 Case 3](02-gitlab-ci-execution-model-and-dag.md#study-cases-common-failure-modes-vs-production-practice), and here contract verification in that pipeline checks consumer expectations against the merged provider, so car 1's API change breaks car 2's contract job — observable as a contract failure naming a provider endpoint the car-2 merge request never modified.
+- **Production practice and trade-off:** Run provider-side contract verification on the provider merge request before it enters the merge train so breaking provider changes fail on their own pipeline; the trade-off is one extra pipeline stage on provider changes against consumer breakage discovered only inside another request's train car.
+
+**Case 3: The merge request widget undercounts tests from parallel workers**
+
+- **Naive assumption / failure mode:** Each parallel worker writes JUnit XML under its own subdirectory, and the widget total is assumed to equal the sum across workers.
+- **Mechanism and observable signal:** Report ingestion in [Section 3.1](#31-junit-xml-schema-format-and-ingestion) collects only the declared report paths, so worker shard paths outside the declared pattern are never ingested — observable as widget totals below the console test sum, with failures in the missing shard invisible in the merge request.
+- **Production practice and trade-off:** Publish one aggregated report path or an explicit pattern covering every shard, and audit widget totals against runner totals; the trade-off is an aggregation step against silently incomplete review signal.
+
+## Expert and Niche Boundary Cases
+
+- **Coverage sources diverge between badge and diff — Trigger:** a scalar `coverage:` regex matches an early percentage in stdout while the Cobertura artifact comes from the full run. **Observable signal:** the project coverage badge and the merge-request diff annotation disagree for the same pipeline. **Blast radius:** a gate passes on the flattering number while changed lines ship untested. **Decision/containment rule:** gate on the Cobertura artifact and keep the regex for badge display only. Proof: non-executable — merge-request report ingestion and annotation are server-side behaviours; see [§3.2](#32-coverage-tracking-and-mr-diff-visualizations).
+- **Failure reports lost to the default artifact upload window — Trigger:** a test job defines `artifacts:reports:junit` without `when: always` and the suite fails. **Observable signal:** the job is red with failures in the console but the merge request widget shows no test results, because the report artifact was never uploaded for the failed job. **Blast radius:** reviewers triage from raw console logs and the failing test identity is lost. **Decision/containment rule:** set `artifacts:when: always` on report-producing test jobs and treat a missing widget after a red job as a reporting defect. Proof: non-executable — artifact upload timing and widget ingestion are server-side behaviours not exercised by the hermetic suites; see [§3.1](#31-junit-xml-schema-format-and-ingestion).
+- **Passes solo, fails under intra-job parallelism — Trigger:** a test assumes a fixed port, temp path, or shared database schema while the runner executes the suite concurrently inside one job. **Observable signal:** the failure moves with worker assignment and vanishes under a serial (`--runInBand`) rerun although code is unchanged, so flakiness scoring climbs for a deterministic resource collision. **Blast radius:** quarantine mislabels an isolation bug as a flake, and the same collision can corrupt production-like concurrent runs. **Decision/containment rule:** give each worker a unique port, temp directory, and schema (for example suffixed by worker id), and confirm with a serial rerun before quarantining. Proof: non-executable — test-runner scheduling inside a job is not modelled in the hermetic suites; see [§4.2](#42-statistical-flakiness-scoring-algorithm).
+- **Matrix multiplication saturates the fleet — Trigger:** several `parallel:matrix` axes multiply into far more jobs than the runner fleet can absorb. **Observable signal:** hundreds of matrix jobs sit `pending` from one pipeline creation. **Blast radius:** interactive pipelines queue behind the matrix explosion. **Decision/containment rule:** cap total matrix size and slice axes by changed paths instead of expanding every combination. Proof: non-executable — fleet saturation and pending-queue depth are runner-fleet behaviour not modelled by the hermetic harness; [`../examples/ts/05-testing-quality-gates-and-merge-trains.test.ts`](../examples/ts/05-testing-quality-gates-and-merge-trains.test.ts) › `"parallel: matrix expands multi-dimensional axes into full Cartesian product of job configurations"` models Cartesian expansion only ($3 \times 2 = 6$ configurations in the fixture).
+
+## Continuity
+
+- **Previous module:** [Module 04: Runners, Executors, and Container Builds](04-runners-executors-and-container-builds.md) provides the runner capacity that parallel test execution consumes.
+- **Next module:** [Module 06: Supply-Chain Security, SBOM, Cosign, and SLSA](06-supply-chain-security-sbom-cosign-slsa.md) extends the quality gate from correctness to signed, attributable artifacts.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md) places quality gates after runners and before supply-chain security in the route.
+- **Cross-track ownership:** [JavaScript Curriculum (track-level — pending owning-module gap in the registry)](../../../languages/javascript/README.md) owns testing theory in the registry without a single module; this track adds only GitLab parallel partitioning, report ingestion, quarantine, and merge train mechanics.
+- **Cross-track ownership:** [distributed-systems · Module 10 §3: Delivery Semantics and Exactly-Once Processing](../../../architecture/distributed-systems/modules/10-messaging-logs-and-delivery-semantics.md#3-delivery-semantics-and-exactly-once-processing) owns delivery semantics theory including retry effects; this track adds only failure-class-scoped `retry:` classes in GitLab jobs, not retry theory itself.
+
 ## Interview Drill
 
 <details><summary>1. How does Greedy Longest Processing Time (LPT) partitioning solve the "straggler problem" in parallel CI test jobs?</summary>
@@ -456,11 +504,13 @@ The most frequent failure modes include:
 
 ---
 
-## 11. Proof Map and Verification
+## 10. Proof Map and Verification
 
-The algorithms, scheduling heuristics, and quality gate behaviors covered in this module are proven by executable test suites in [`examples/ts/05-testing-quality-gates-and-merge-trains.test.ts`](../examples/ts/05-testing-quality-gates-and-merge-trains.test.ts):
+The matrix expansion, flaky-test quarantine, merge train cascade, and contract gate behavior covered in this module are verified by [`examples/ts/05-testing-quality-gates-and-merge-trains.test.ts`](../examples/ts/05-testing-quality-gates-and-merge-trains.test.ts):
 
-- **Greedy LPT Scheduling Verification**: Tests execute `GREEDY-TEST-PARTITIONING` against non-uniform test duration datasets, proving that LPT achieves load balance with minimal makespan variance across worker partitions.
-- **JUnit Report Parsing & Schema Ingestion**: Tests assert parsing of compliant and malformed JUnit XML files, validating stack trace extraction, ANSI escape stripping, and failure count aggregation.
-- **Flakiness Variance Scoring**: Tests execute `EVALUATE-FLAKY-TEST-SCORE` across deterministic and non-deterministic test result vectors, verifying threshold boundaries and quarantine recommendations.
-- **Merge Train Speculative Queuing Simulation**: Tests model multi-car train progression, asserting that intermediate car ejection triggers automatic baseline re-calculation and child pipeline re-dispatch.
+- **Parallel Matrix Expansion**: Tests exercise `expandParallelMatrix` on multi-dimensional axes and assert full Cartesian product size; a property test confirms size equals the product of dimension lengths.
+- **Flaky Test Quarantine**: Tests exercise `evaluateFlakyTestQuarantine` on high-flip-rate and healthy test result records, asserting quarantine decisions.
+- **Merge Train Cascade**: Tests exercise `simulateMergeTrainCascade` to drop failing train car #2 and rebase downstream cars; a negative test asserts an invalid failure index throws.
+- **Contract Gate**: Tests verify a provider merge is allowed when consumer expectations pass and blocked by failing consumer expectations.
+
+Not executed in this suite: greedy LPT test partitioning (`GREEDY-TEST-PARTITIONING`) and JUnit XML ingestion with ANSI escape stripping are conceptual algorithms.

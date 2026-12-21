@@ -357,6 +357,33 @@ Annex B describes what browsers must support for compatibility: `Object.prototyp
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Early-error blast radius in concatenated classic scripts**
+
+- **Naive assumption / failure mode:** A team assumes unrelated `<script>` blocks fail independently so a duplicate lexical declaration (`let a; let a;`) in one trailing snippet only aborts that snippet while earlier instrumentation runs.
+- **Mechanism and observable signal:** Per ECMA-262 §16 static semantics, early errors abort the entire `Script` or `Module` before step 1 executes, so a `SyntaxError` fires during parse and no preceding assignment or telemetry beacon executes (no runtime side effect appears in logs or `globalThis`).
+- **Production practice and trade-off:** Parse and lint each script under its exact goal (`Script` vs `Module`) in CI and split third-party snippets into separate module files or bundles; separate files isolate parse failures at the cost of extra module-graph entries and dependency coordination.
+
+**Case 2: `eval` completion-value drift across ES5-to-ES2015 migrations**
+
+- **Naive assumption / failure mode:** A repl, expression evaluator, or legacy plugin runner assumes `eval('1; if (true) {}')` preserves the prior statement's completion value (`1`), treating `if` blocks with empty branches as transparent pass-throughs.
+- **Mechanism and observable signal:** ES2015 `UpdateEmpty` completion-record rules (§6.2.4, §14.7) force empty `if` branches to complete with `undefined` instead of `empty`, so `eval` returns `undefined` while `do { 2 } while (false)` still yields `2` and `3; var unused;` keeps `3`; observable as silent `undefined` results in custom REPL or template evaluators.
+- **Production practice and trade-off:** Explicitly emit a final expression or `return` value in generated code rather than relying on implicit statement completion values; explicit value expressions remove edition sensitivity at the cost of slightly more verbose codegen.
+
+## Expert and Niche Boundary Cases
+
+- **`eval` completion-value `UpdateEmpty` rules — Trigger:** Evaluating a sequence ending in an empty `if (true) {}` versus `var` declaration through `eval`. **Observable signal:** `eval('1; if (true) {}')` returns `undefined` whereas `eval('3; var unused;')` returns `3` and `eval('do { 2 } while (false)')` returns `2`. **Blast radius:** Custom REPLs, sandboxed expression evaluators, and macro runners relying on ES5 implicit completion values silently receive `undefined`. **Decision/containment rule:** Always generate an explicit trailing expression or return value instead of reading implicit statement completion values. Proof: [`../examples/01-reading-the-spec.test.js`](../examples/01-reading-the-spec.test.js) › `"statement completion values are observable through eval (UpdateEmpty)"` — asserts `undefined`, `2`, and `3` via indirect `eval`.
+- **Left-to-right operand evaluation with mutating getters/arguments — Trigger:** Side-effecting expressions in `a()[b()] = c()` or `pair(x++, x)`. **Observable signal:** Call log records `['a', 'b', 'c']` and argument list receives `[0, 1]` deterministically across all conformant engines. **Blast radius:** Porting C/C++ idioms that assume unspecified evaluation order works in JS, but refactoring expression order changes observable side effects silently. **Decision/containment rule:** Extract side-effecting sub-expressions into named temporaries whenever order matters to readers or maintainers. Proof: [`../examples/01-reading-the-spec.test.js`](../examples/01-reading-the-spec.test.js) › `"a()[b()] = c() evaluates a, b, c in order"` — verifies the exact `['a', 'b', 'c']` evaluation log and assigned property value.
+- **Flagged Stage 2.7 decorator syntax rejection on V8 14.6 — Trigger:** Running `@d m() {}` under Node 26.12.1 even with `--js-decorators` enabled. **Observable signal:** Process exits non-zero with `SyntaxError` during parse before any module body runs. **Blast radius:** Shipping uncompiled decorator syntax breaks startup across Node 26 even under the V8 flag. **Decision/containment rule:** Gate experimental TC39 syntax behind build-time transpilation and runtime feature tests rather than V8 flags, and verify support matrices on every Node upgrade. Proof: [`../examples/01-reading-the-spec.test.js`](../examples/01-reading-the-spec.test.js) › `"NEGATIVE: decorator syntax (Stage 2.7) is a SyntaxError even with --js-decorators"` — asserts non-zero exit and `SyntaxError` on stderr.
+
+## Continuity
+
+- **Next module:** [Module 02: Types, values and coercion](02-types-values-coercion.md) applies this notation to ECMA-262 §6.1 types and §7.1–§7.2 abstract operations.
+- **Study path:** Stop 1 in the core sequence and starting point for reading spec notation in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [technologies/nodejs · Module 01: Runtime architecture](../../../technologies/nodejs/modules/01-runtime-architecture.md) owns Node.js host architecture and embedding details; this track owns ECMA-262 spec notation, host-hook boundaries, and TC39 stage semantics.
+- **Cross-track ownership:** [technologies/nodejs · Module 12 §9.1: Property-based tests](../../../technologies/nodejs/modules/12-testing.md#91-property-based-tests) owns `node:test` runner mechanics; this track owns language-level test theory and executable spec proofs.
+
 ## Interview Drill
 
 <details><summary>1. What is the difference between ES2026 and "the spec at tc39.es"?</summary>
