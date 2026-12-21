@@ -16,6 +16,7 @@ export interface DeploymentRecord {
   environment: 'production' | 'staging' | string;
   status: 'success' | 'failure';
   failureResolvedAt?: number; // Unix epoch ms when incident was mitigated
+  unplannedRework?: boolean; // deployment triggered to remediate a production incident
 }
 
 export interface MetricResult {
@@ -30,6 +31,12 @@ export interface DORAMetrics {
   leadTimeForChanges: MetricResult;
   changeFailureRate: MetricResult;
   failedDeploymentRecoveryTime: MetricResult;
+  deploymentReworkRate: {
+    value: number;
+    unit: string;
+    reworkCount: number;
+    description: string;
+  };
   overallTier: DORARating;
 }
 
@@ -106,6 +113,11 @@ export function calculateDORAMetrics(
     fdrtRating = 'Medium'; // < 1 week
   }
 
+  // 5. Deployment Rework Rate: approved/unplanned remediation deployments / total prod deployments
+  const reworkDeploys = recentDeploys.filter((d) => d.unplannedRework === true);
+  const reworkRatePercent =
+    recentDeploys.length > 0 ? (reworkDeploys.length / recentDeploys.length) * 100 : 0;
+
   // Overall Tier calculation (Conservative: minimum or plurality)
   const scores: Record<DORARating, number> = { Elite: 4, High: 3, Medium: 2, Low: 1 };
   const avgScore =
@@ -143,6 +155,12 @@ export function calculateDORAMetrics(
       unit: 'hours',
       rating: fdrtRating,
       description: `${medianRecoveryHours.toFixed(1)} hours median recovery time`,
+    },
+    deploymentReworkRate: {
+      value: reworkRatePercent,
+      unit: 'percent',
+      reworkCount: reworkDeploys.length,
+      description: `${reworkRatePercent.toFixed(1)}% deployment rework rate (${reworkDeploys.length} unplanned remediation deployments)`,
     },
     overallTier,
   };

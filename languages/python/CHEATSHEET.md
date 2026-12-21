@@ -241,3 +241,20 @@ def test_list_reversal_involution(xs: list[int]) -> None:
 | **String Building in Loops** | `s = ""; for x in items: s += x` | `s = "".join(items)` ($O(N)$ single-pass allocation) |
 | **Attribute Lookup in Loops** | `for x in data: math.sqrt(x)` | `sqrt = math.sqrt; for x in data: sqrt(x)` (`LOAD_FAST`) |
 | **Instance Memory Footprint** | Standard class with dynamic `__dict__` | `__slots__ = ("a", "b")` (eliminates `__dict__`, $>60\%$ memory cut) |
+
+---
+
+## 9. FastAPI & ASGI Service Cheatsheet
+
+| Concern | Contract / Rule | Verification |
+| :-- | :-- | :-- |
+| Request path | Uvicorn/ASGI server -> middleware onion -> first matching route -> dependency DAG + validation -> handler (`async def` loop or `def` threadpool) -> `response_model` projection (unless direct `Response`) -> background/stream work -> `yield` teardown -> response | `test_15` routing/middleware/lifespan/background tests |
+| Input validation | Pydantic v2 fields with `Field` constraints and `@field_validator`; invalid input returns `422` before the handler runs; `yield` dependencies opened before validation still close on `422` | single-fault invalid-payload counter = 0; 422 lifecycle test |
+| Egress filtering | Declare `response_model=OutModel`; serialised keys are a subset of declared fields; returning a `Response` object directly bypasses projection; assert OpenAPI schema excludes secrets | `test_15` response-model and bypass negative tests |
+| Routing order | Declare literal routes before parameterised routes; a matched parameter with invalid type returns `422` and does not fall through | reversed-order test |
+| Dependencies | Use `Annotated[T, Depends(...)]`; release resources in `finally`; order is handler -> background/stream -> teardown; same dependency object per request unless `use_cache=False`; clear `dependency_overrides` in `finally` | lifecycle, background-ordering, and override tests |
+| Sync vs async | `async def` for awaited I/O only; blocking code in `def` (threadpool) or `asyncio.to_thread(...)`; default worker threadpool is bounded | loop/thread boundary test |
+| Lifespan | `@asynccontextmanager` + `FastAPI(lifespan=...)`; use `with TestClient(app) as client:` in tests | startup/shutdown event test |
+| Uploads/streams/WebSockets | `UploadFile` requires `python-multipart` (pinned `0.0.37`); stream uploads in chunks with size/type limits; set timeouts, auth, origin checks, and backpressure for long-lived connections | TestClient upload, streaming, and WebSocket tests |
+| Background work | `BackgroundTasks` is best-effort only, runs before `yield` teardown in the same process; use a durable queue/outbox for must-deliver effects | background-ordering test |
+| Version notes | Pydantic v2: `model_config`, `field_validator`, `model_dump`; prefer `lifespan` over `on_event`; `CORSMiddleware` wildcard+credentials reflects arbitrary origins on Starlette `1.11.2`; tests pin FastAPI `0.168.3`, Starlette `1.11.2`, Pydantic `2.14.4`, httpx2 `2.18.1`, python-multipart `0.0.37`, Uvicorn `0.58.0` | `uv.lock` and README |

@@ -42,6 +42,36 @@ _(Numeric proof comparing naive RTN vs. AWQ salient-channel scaling quantization
 | **FP8 (E4M3)** | `~70 GB` (fits `1x 80GB` tightly; `2x` w/ KV) | Native Hopper/Blackwell FP8 Tensor Cores (`2x` FLOPs + `2x` bandwidth) | Near-zero perplexity delta (`< 0.1` PPL) |
 | **INT4 (AWQ/GPTQ `g=128`)** | `~39–42 GB` (fits single `80GB` GPU w/ `~35 GB` KV!) | Weight-only dequantize to FP16 on the fly (`W4A16`); cuts HBM reads `~3.5x` | Slight perplexity rise (`~0.1–0.3` PPL); huge single-GPU latency win at small $B$ |
 
+### 1.5 Compression Siblings: Pruning and Distillation
+
+Quantization is one of three common model-compression siblings; pruning removes weights and distillation transfers a teacher's function into a smaller student. They compose, but each has a different invariant.
+
+**Magnitude pruning.** Given weight matrix $W$ and target keep fraction $p \in (0,1]$, rank entries by descending absolute magnitude $|w_{ij}|$, with ascending index as the tie-break, keep the top $k = \lceil p\,d \rceil$ entries ($d$ parameters), and produce a binary rank mask $m_{ij} = \mathbb{1}[\text{rank}_{ij} \le k]$ so the mask has exactly $k$ non-zeros even when weights tie, and sparse weights $\tilde{W} = W \odot m$. The sparsity is $1 - \|\tilde{W}\|_0 / d$. Unstructured pruning removes individual weights, while structured pruning removes whole channels, heads, or filters and therefore yields dense speedups on ordinary hardware; unstructured sparsity only translates into latency when the runtime uses sparse kernels or specialized accelerators. The canonical three-step recipe from Han et al. (NIPS 2015, [`arXiv:1506.02626`](https://arxiv.org/abs/1506.02626)) is train, prune the smallest-magnitude connections, then retrain the surviving weights; the paper reported `9x` parameter reduction on AlexNet (`61M -> 6.7M`) and `13x` on VGG-16 (`138M -> 10.3M`) without accuracy loss on ImageNet. Pruning by magnitude is a heuristic, not a guarantee: a small weight can matter under a high-curvature input direction, so accuracy must be re-measured after each prune-and-retrain round.
+
+**Knowledge distillation.** A teacher with logits $z^{T}$ (an ensemble or larger model) supervises a student with logits $z^{S}$. Define the soft temperature-scaled probabilities $p_i^{(T,\tau)} = \frac{\exp(z_i^{T}/\tau)}{\sum_j \exp(z_j^{T}/\tau)}$ and $p_i^{(S,\tau)} = \frac{\exp(z_i^{S}/\tau)}{\sum_j \exp(z_j^{S}/\tau)}$, and the hard student distribution at temperature 1, $p_i^{(S,1)} = \frac{\exp(z_i^{S})}{\sum_j \exp(z_j^{S})}$. Hinton, Vinyals and Dean (2015, [`arXiv:1503.02531`](https://arxiv.org/abs/1503.02531)) train the student with a convex combination of the hard-label cross-entropy (evaluated at $\tau=1$) and the soft-target cross-entropy, scaled by $\tau^2$:
+
+$$\mathcal{L}_{\text{KD}} = \alpha\,\mathrm{CE}(y, p^{(S,1)}) + (1-\alpha)\,\tau^2\,\mathrm{CE}(p^{(T,\tau)}, p^{(S,\tau)})$$
+
+The $\tau^2$ factor compensates for the $1/\tau^2$ shrinkage of gradients through the softmax when $\tau > 1$; higher temperatures expose the teacher's similarity structure across incorrect classes (the "dark knowledge") instead of only the argmax label. Note that the soft cross-entropy differs from the Kullback–Leibler divergence $\mathrm{KL}(p^{(T,\tau)} \Vert p^{(S,\tau)})$ by the teacher entropy $H(p^{(T,\tau)})$, which is constant with respect to the student logits; the two losses have identical gradients, the KL term is zero for an identical student while the cross-entropy term at identity equals $\tau^2 H(p^{(T,\tau)})$. Distillation changes the loss, not the architecture; it can compress an ensemble into one deployable model.
+
+### 1.6 Interpretability Siblings: SHAP, LIME, and Grad-CAM
+
+Explainability methods answer different questions and must not be promoted beyond their scope: attribution explains the model's input-output relation locally, not the causal effect of changing a real-world feature.
+
+| Method | Scope | Core mechanism | Guarantee / limitation | Primary source |
+| :-- | :-- | :-- | :-- | :-- |
+| **SHAP** | Local additive feature attribution; can aggregate to global importance | Shapley value over feature subsets with characteristic function $v(S)$ | Satisfies local accuracy, missingness, and consistency under its additive class; exact enumeration is exponential in the number of features in general, so KernelSHAP approximates it, while TreeSHAP computes exact values for tree ensembles in polynomial time under its defined value function | Lundberg & Lee, NIPS 2017, [`arXiv:1705.07874`](https://arxiv.org/abs/1705.07874) |
+| **LIME** | Local explanation of any classifier | Fit a sparse interpretable surrogate on perturbed samples weighted by proximity to the query point | Model-agnostic and fast, but the explanation is faithful only to the local surrogate sample; can be unstable under resampling | Ribeiro, Singh & Guestrin, KDD 2016, [`arXiv:1602.04938`](https://arxiv.org/abs/1602.04938) |
+| **Grad-CAM** | Class-discriminative coarse spatial map for CNN-like models | Gradient-weighted sum of convolutional feature maps passed through ReLU | Requires access to gradients and spatial feature maps; coarse localization, not a pixel-level or causal attribution | Selvaraju et al., ICCV 2017 / IJCV 2019, [`arXiv:1610.02391`](https://arxiv.org/abs/1610.02391) |
+
+For SHAP, the Shapley value of feature $i$ is
+
+$$\phi_i = \sum_{S \subseteq F \setminus \{i\}} \frac{|S|!(|F|-|S|-1)!}{|F|!}\bigl[v(S \cup \{i\}) - v(S)\bigr], \qquad f(x) = \phi_0 + \sum_{i=1}^{|F|} \phi_i,$$
+
+where $v(S)$ is the model's expected output when the features in $S$ are fixed to the query values $x_S$ and the remaining features $F \setminus S$ are marginalised over a stated background distribution (usually the training set); $\phi_0 = v(\varnothing)$ is the baseline prediction and $v(F) = f(x)$. **Missingness** (Lundberg & Lee's absent-feature property) says a feature absent from the simplified input — its simplified-input component is zero, so it is marginalised out under the stated $v(S)$ definition rather than observed — receives $\phi_i = 0$; the separate **dummy** (null-player) property says a feature with zero marginal contribution to every subset, $v(S \cup \{i\}) = v(S)$, has $\phi_i = 0$. **Consistency** says increasing a feature's marginal contribution cannot decrease its attribution. The display identity $f(x) = \phi_0 + \sum_i \phi_i$ is the **local accuracy** property; it does not say that $\phi_i$ is a causal effect. **LIME** samples perturbed inputs near $x$, weights them by a proximity kernel, and fits an interpretable linear model; because the surrogate is local, two nearby points can receive different explanations and the explanation must be checked for stability before use in high-stakes decisions. **Grad-CAM** computes channel weights $\alpha_k^c = \frac{1}{uv}\sum_{i,j} \frac{\partial y^c}{\partial A^k_{ij}}$ for feature map $A^k \in \mathbb{R}^{u \times v}$ and returns $L^c = \mathrm{ReLU}\bigl(\sum_k \alpha_k^c A^k\bigr)$, highlighting the spatial regions that most influenced class $c$ in the final convolutional layer.
+
+The executable proofs for magnitude pruning, temperature-scaled distillation, Shapley local accuracy, and Grad-CAM weighting live in [`examples/ts/02-nn-and-quantization.test.ts`](../examples/ts/02-nn-and-quantization.test.ts).
+
 ---
 
 ## 2. Monitoring ML in Production & Statistical Drift
@@ -147,5 +177,21 @@ This is **pure concept drift** ($P(Y\mid X)$ changed while $P(X)$ stayed stable)
 <details><summary>Answer</summary>
 
 Shadow deployment duplicates live production requests asynchronously to the new model without affecting user responses, measuring latency, feature-pipeline parity, and score distribution drift with zero user impact. Canary deployment routes a small live slice (e.g., `5%`) of real decisions to the new model. Always run shadow first on high-stakes models or major pipeline refactors to catch feature-skew bugs before exposing live users.
+
+</details>
+
+### 6. When should you choose magnitude pruning versus knowledge distillation, and what must you re-measure after pruning?
+
+<details><summary>Answer</summary>
+
+Choose magnitude pruning when the goal is to remove redundant weights from an existing trained model and the deployment runtime can exploit sparsity or you can accept a structured-pruning retraining cycle; the recipe is train, prune the smallest-magnitude connections, and retrain the surviving weights. Choose distillation when you want a smaller or denser student model to inherit the function of a larger teacher or ensemble, using temperature-scaled soft targets. After pruning, re-measure accuracy on held-out and slice data because small weights are not guaranteed to be unimportant, and measure real latency because unstructured sparsity only speeds up hardware with sparse kernels.
+
+</details>
+
+### 7. Why are SHAP and LIME not interchangeable, and what does the SHAP local-accuracy identity actually guarantee?
+
+<details><summary>Answer</summary>
+
+SHAP assigns Shapley values from a cooperative-game characteristic function $v(S)$ and, under its additive feature-attribution class, satisfies local accuracy, missingness, and consistency; exact enumeration is exponential in the feature count in general, KernelSHAP approximates it, and TreeSHAP computes exact values for tree ensembles in polynomial time under its defined value function. LIME fits a sparse surrogate only in a local neighborhood of the query point, which is fast and model-agnostic but depends on the perturbation sample and can be unstable. The SHAP identity $f(x)=\phi_0+\sum_i\phi_i$ guarantees that the attributions sum to the model's prediction relative to baseline; it does not prove that a feature is causally responsible for changing the real-world outcome.
 
 </details>

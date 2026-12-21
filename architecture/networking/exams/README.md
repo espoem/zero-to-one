@@ -16,7 +16,7 @@ This document provides a comprehensive mapping of the **CompTIA Network+ (N10-00
 | **Format** | Maximum 90 questions: Multiple choice (single and multiple response), drag-and-drop, and Performance-Based Questions (PBQs). |
 | **Duration** | 90 minutes |
 | **Passing Score** | 720 / 900 (scaled score) |
-| **Preparation Bank** | [`exams/n10-009.md`](./n10-009.md) (75 original questions + 90-question full mock exam with scoring key) |
+| **Preparation Bank** | [`exams/n10-009.md`](./n10-009.md) (76 original questions + 90-question full mock exam with scoring key) |
 
 ---
 
@@ -54,7 +54,7 @@ The CompTIA Network+ N10-009 certification partitions network engineering into f
 
 ### Domain 3.0: Network Operations (19%)
 
-- **3.1 Modern Web Protocols**: HTTP/1.1 chunked framing, HTTP/2 binary framing & multiplexing, HPACK, HTTP/3 over QUIC $\implies$ [Module 10](../modules/10-http-1-1-and-http-2.md), [Module 11](../modules/11-quic-and-http-3.md) & [`10-http-framing-and-hpack.test.ts`](../examples/10-http-framing-and-hpack.test.ts), [`11-quic-varint-and-packets.test.ts`](../examples/11-quic-varint-and-packets.test.ts).
+- **3.1 Modern Web Protocols**: HTTP/1.1 chunked framing, HTTP/2 binary framing & multiplexing, HPACK, HTTP/3 over QUIC, HTTP method safety/idempotence, status-code semantics, and URI/URL/URN taxonomy (`Q-N10-009-076`) $\implies$ [Module 10](../modules/10-http-1-1-and-http-2.md), [Module 11](../modules/11-quic-and-http-3.md) & [`10-http-framing-and-hpack.test.ts`](../examples/10-http-framing-and-hpack.test.ts), [`11-quic-varint-and-packets.test.ts`](../examples/11-quic-varint-and-packets.test.ts).
 - **3.2 Real-Time & Streaming Architectures**: WebSockets (RFC 6455), SSE (`text/event-stream`), gRPC over HTTP/2, WebTransport $\implies$ [Module 12](../modules/12-realtime-and-rpc.md) & [`12-websocket-framing.test.ts`](../examples/12-websocket-framing.test.ts).
 - **3.3 Anycast Edge Delivery & CDNs**: Anycast BGP steering, cache keys, RFC 9111 HTTP caching (`stale-while-revalidate`, `Vary`) $\implies$ [Module 04](../modules/04-internet-routing-bgp-anycast.md), [Module 13](../modules/13-load-balancing-cdn-nat.md).
 - **3.4 Traffic Shaping & QoS**: DiffServ (DSCP), CoS (802.1p), token bucket rate limiting, Linux `tc netem` $\implies$ [Module 07](../modules/07-congestion-control.md), [Module 14](../modules/14-linux-networking-ops.md).

@@ -221,6 +221,24 @@ When a test's flakiness score exceeds an organizational threshold (e.g., $\sigma
 2. **Non-Blocking Execution (`allow_failure: true`)**: Quarantined tests execute in a separate pipeline job marked with `allow_failure: true`. They continue to run so telemetry is gathered, but their failure does not block the pipeline or derail the Merge Train.
 3. **Automated Defect Ticketing**: A platform bot automatically files a defect ticket assigned to the code owners, enforcing a service-level agreement (SLA) to resolve the underlying concurrency race or network mock within 7 days.
 
+### 4.4 Consumer-Driven Contract Testing as a CI Gate
+
+Unit and integration suites verify one service in isolation or with deployed dependencies; **consumer-driven contract testing** verifies the integration boundary without running both services together. The consumer generates a contract from its tests (Pact-style request/response or message examples), the provider replays those expectations against its real implementation in CI, and a broker records verified versions so a merge gate can answer "can this consumer version deploy against the currently deployed provider versions?" (Pact documentation, "What is contract testing?").
+
+The CI invariant is a **two-sided compatibility gate**: a provider build passes only when every consumer expectation that is marked required verifies against it, and a consumer deploy is gated on a broker `can-i-deploy` check for the target environment. A contract is "contract by example", not a full OpenAPI schema: only the fields/behaviors actually exercised by consumers are guaranteed, which lets unrelated provider capabilities evolve without false failures. Failure modes to design against: stale contracts never re-verified after provider changes, over-broad contracts that assert every field instead of consumer-relevant fields, and broker drift where `can-i-deploy` is advisory rather than blocking.
+
+```text
+PROCEDURE CONTRACT-GATE(providerBuild, consumerContracts, broker)
+  for contract in consumerContracts:
+    result ← VERIFY-PROVIDER(providerBuild, contract)
+    if not result.ok:
+      return BLOCK("provider breaks consumer " + contract.consumer)
+  RECORD-VERIFICATION(broker, providerBuild, consumerContracts)
+  return ALLOW-MERGE
+```
+
+The runnable test in [`examples/ts/05-testing-quality-gates-and-merge-trains.test.ts`](../examples/ts/05-testing-quality-gates-and-merge-trains.test.ts) checks that a single broken expectation blocks the provider gate while a verified contract set permits merge and deploy gating.
+
 ---
 
 ## 5. Merge Trains Concurrency and Merge Request Approval Policies

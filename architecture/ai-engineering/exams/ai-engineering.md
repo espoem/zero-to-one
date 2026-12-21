@@ -1428,6 +1428,102 @@ An enterprise AI feature processes `10M` classification and summarization reques
 
 ---
 
+## Supplementary Delta Questions (`Q-AIE-071`–`Q-AIE-075`)
+
+### Q-AIE-071 · Advanced RAG Patterns · difficulty 2 · single
+
+In Corrective RAG (CRAG), which action belongs to the **Ambiguous** grade band?
+
+- A) Immediately generate from all retrieved documents without refinement.
+- B) Decompose candidate documents into knowledge strips, discard low-confidence strips, recompose survivors, and generate only if refined evidence remains; otherwise fall back.
+- C) Discard retrieval and always abstain with zero fallback attempts.
+- D) Increase temperature until the generator finds the fact in its weights.
+
+<details><summary>Answer</summary>
+
+**B.** CRAG grades retrieval as Correct, Ambiguous, or Incorrect. The ambiguous band invokes strip-level knowledge refinement before deciding whether generation can proceed; incorrect retrieval is discarded and rewritten toward a fallback source within a bounded budget.
+
+- Why not A: Unrefined ambiguous evidence is exactly what strip refinement is meant to filter.
+- Why not C: Incorrect retrieval has a corrected fallback path; abstention is the bounded-budget terminal outcome.
+- Why not D: Sampling temperature does not repair missing retrieval evidence.
+- Ref: [modules/03-advanced-rag-patterns.md](../modules/03-advanced-rag-patterns.md#52-corrective-rag-crag-retrieval-quality-gate), https://arxiv.org/abs/2401.15884
+
+</details>
+
+### Q-AIE-072 · Agent Harness & Orchestration · difficulty 2 · scenario
+
+A code-repair agent uses an evaluator–optimizer loop: draft, run tests, rewrite on failure. A reviewer proposes replacing the test suite with a same-model prompt that asks the generator to “critique and improve your answer” until it approves itself, with no iteration cap. What is the main risk?
+
+<details><summary>Answer</summary>
+
+A same-model critic shares the generator's blind spot and tends to self-approve fluent wrong answers; removing the deterministic test suite and iteration cap also removes the independent signal and hard budget, allowing oscillation or runaway cost. Keep an independent check (tests/rubric/other model family), an explicit pass threshold, a hard `maxIter`, and a no-progress guard; on exhaustion escalate or abstain.
+
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md#411-evaluatoroptimizer-mechanics-and-failure-modes)
+
+</details>
+
+### Q-AIE-073 · Agent Harness & Orchestration · difficulty 3 · scenario
+
+An agent conversation ends with an assistant `tool_use` that has not yet received its `tool_result` while an earlier complete pair is being compacted. Which compaction policy is safe?
+
+- A) Slice the last `N` messages, dropping anything older than the window.
+- B) Drop the trailing pending `tool_use` too, because incomplete pairs are invalid.
+- C) Drop complete pairs atomically while preserving the single trailing in-flight `tool_use` until its result arrives; reject duplicate/out-of-order ids and never leave orphaned results.
+- D) Replace every `tool_result` with a text message and keep all `tool_use` blocks.
+
+<details><summary>Answer</summary>
+
+**C.** The invariant is a valid complete-pair sequence plus one trailing pending `tool_use` that must survive compaction so its future result matches. Complete pairs are removed or summarised atomically; raw slices can orphan results, and dropping the pending call guarantees an orphan when its result arrives.
+
+- Why not A: raw message-count slicing creates orphans (e.g., a last-1 cut keeps `tool_result(b)` without `tool_use(b)`).
+- Why not B: the pending tail is legitimate in-flight work, not garbage; deleting it makes the upcoming result an orphan.
+- Why not D: keeping a `tool_use` without its matching result is a provider-schema violation.
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md#tool-pair-compaction-invariant), https://platform.openai.com/docs/guides/function-calling
+
+</details>
+
+### Q-AIE-074 · Agent Metrics, Evals & Benchmarking · difficulty 2 · single
+
+A team evaluates a before/after model upgrade on the same golden cases (paired design) with an observed discordant-pair rate of 8% and a 2-point pass-rate delta. Which sizing statement is most accurate?
+
+- A) The independent two-sample formula (~7,680 total for 80% power) is always exact for paired suites and should be used unchanged.
+- B) The paired discordant-pair calculation needs roughly 1,568 pairs at 80% power; the independent-arm formula is a conservative bound when cases are unpaired, and stochastic decoding/judging adds variance beyond the binomial term.
+- C) A 200-case suite is sufficient because pass rates are rounded to two decimals.
+- D) Statistical power is irrelevant once the judge is an LLM.
+
+<details><summary>Answer</summary>
+
+**B.** Paired before/after outcomes are driven by discordant pairs, approximated by the McNemar/paired-proportion sizing; with 8% discordance and a 2-point delta at 80% power, the calculation is about 1,568 pairs. Independent-arm sizing (about 7,678 total for 80% power at p=0.90/0.88) is conservative for unpaired samples. Stochastic generation and judges add non-binomial variance, reducing effective sample size.
+
+- Why not A: paired observations are correlated, so the independent formula overstates required n and ignores the discordant-pair design.
+- Why not C: a 200-case suite has roughly ±4.2 pp half-width at p=0.90 — far too wide for a 2-point delta.
+- Why not D: an LLM judge is itself a noisy measurement instrument that must be calibrated and replicated across seeds.
+- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md#42-eval-detection-sensitivity-confidence-intervals-and-statistical-power)
+
+</details>
+
+### Q-AIE-075 · LLMOps: Serving, Observability & CI/CD · difficulty 2 · single
+
+An LLM gateway routes 70% of requests to a cheap model at 0.1× the frontier unit cost and escalates the remaining 30% after trying the cheap model (hard requests pay cheap + frontier). Ignoring classifier/retry cost and assuming matched token mix, what is the expected unit cost relative to always using the frontier model?
+
+- A) 0.37× (63% reduction)
+- B) 0.40× (60% reduction)
+- C) 0.30× (70% reduction)
+- D) 1.00× (no change)
+
+<details><summary>Answer</summary>
+
+**B.** With cheap attempt $c_c = 0.1$ and frontier $c_f = 1$, easy requests pay $0.1$ and hard requests pay $0.1 + 1 = 1.1$: $0.7(0.1) + 0.3(1.1) = 0.07 + 0.33 = 0.40$, a 60% reduction. The 0.37× answer assumes every routed request pays only one model call and omits the escalated call's double payment.
+
+- Why not A: $0.7(0.1) + 0.3(1) = 0.37$ ignores the cheap-model attempt paid by the 30% escalated slice.
+- Why not C: 0.30 double-counts the routing share as a cost.
+- Why not D: the routed easy slice costs 0.1×; the escalation does not erase its savings.
+- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md#2-deploying-llm-applications-gateways--degradation-ladders)
+
+</details>
+
+---
+
 ## Timed Mock Exam (40 Questions · 60 Minutes)
 
 Simulate a timed certification and Senior AI Engineer written assessment by answering the **40 selected questions** below in **60 minutes** without inspecting `<details>` answers until finished.

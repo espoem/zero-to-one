@@ -177,6 +177,25 @@ Interface quality is usually lost in the gap between a design decision and its i
 | **Responsive Data Table Patterns** | Deciding per table how to collapse on narrow screens: horizontal scroll with sticky first column, prioritized columns, stacked cards or detail drawer. Squeezing all columns is never the answer. |
 | **Right-Aligned Numeric Columns** | Right-aligning numbers (with tabular figures) so digits line up by place value, while text stays left-aligned. Misaligned numbers make comparison impossible. |
 
+### 8.1 Chart Selection by Analytical Intent
+
+Choose a chart by the **question the reader is answering**, then check the encoding's precision and honesty. The FT Visual Vocabulary groups chart families by intent — deviation, correlation, ranking, distribution, change over time, part-to-whole, magnitude, spatial, and flow — and Cleveland & McGill's graphical-perception ranking establishes that position along a common scale and length are read more accurately than angle, area, or color intensity. That ranking, not folklore cutoffs, is the invariant: use position/length for precise comparisons, reserve angle/area for approximate part-to-whole messages, and pair color with labels or shape.
+
+| Analytical intent | Preferred chart classes | Avoid when / trade-off |
+| :-- | :-- | :-- |
+| Magnitude / compare categories | Bar/column (ordered by value), dot plot, lollipop | Truncated baseline; too many tiny categories without grouping or a table |
+| Change over time | Line, column, area (use with care), slope for two-point change | Irregular time spacing without markers; dual-axis charts that invite spurious correlation |
+| Part-to-whole | Stacked/proportional bar, treemap for hierarchy, pie/donut only for rough share | Many small slices or precise comparison needed — prefer bars; stacked components are hard to compare |
+| Distribution | Histogram, box plot, violin, dot strip, cumulative curve | Box plots alone hide multi-modality; histogram bin width changes the apparent shape |
+| Relationship | Scatter plot, connected scatter, bubble for a third variable | Assuming correlation implies causation; overplotting without transparency/small multiples |
+| Ranking | Ordered bar, slope, dot strip, lollipop | Unsorted bars or decorative 3D; ranked tables when exact values are the point |
+| Spatial | Choropleth for rates/ratios, proportional symbols for counts, flow map | Choropleth of raw totals or basemap choices that distort area; small-area suppression issues |
+| Flow | Sankey, waterfall, chord, network | Sankey with unreadable crossing ribbons; waterfall where arithmetic signs are ambiguous |
+
+There is **no universal numeric cutoff** such as "at most five pie slices" or "at most fifteen bars"; those are presentation heuristics whose thresholds depend on labels, audience, and medium — state them as heuristics and do not present unsupported fixed numbers as rules. Use direct labels, consistent zero baselines for bars/length encodings, small multiples on shared scales, and the colorblind-safe and responsive-table rules in §8 above.
+
+- Primary references: [Financial Times Visual Vocabulary](https://github.com/Financial-Times/chart-doctor/tree/main/visual-vocabulary) and Cleveland & McGill, "Graphical Perception: Theory, Experimentation, and Application to the Development of Graphical Methods" (_JASA_, 1984).
+
 ---
 
 ## 9. Accessibility and Resilience
@@ -236,4 +255,9 @@ They are user-preference signals that should map to token sets or token modes: r
 <details><summary>8. What is the failure mode of virtualizing a focusable list, and how do you mitigate it?</summary>
 
 Windowed rendering removes off-screen DOM, so focus on a row can be destroyed when it scrolls out, find-in-page cannot reach unrendered content, and screen readers may see a truncated list. Mitigations: keep the focused item rendered beyond the window, use `aria-setsize` and `aria-posinset` for virtual sets, provide a non-virtualized fallback for print and assistive contexts where feasible, and manage scroll anchoring explicitly.
+</details>
+
+<details><summary>9. How do you select a chart from the reader's question rather than from a list of chart names?</summary>
+
+Start from the analytical intent — magnitude comparison, trend, part-to-whole, distribution, relationship, ranking, spatial, or flow — then pick an encoding whose precision fits the task. Position on a common scale and length (bar/dot/line) support precise comparison better than angle/area/color intensity (pie, treemap, choropleth intensity), so reserve the latter for approximate patterns and add direct labels. Keep zero baselines for bar lengths, use rates rather than totals on maps, and treat numeric cutoffs ("five slices", "15 bars") as heuristics rather than universal rules (Financial Times Visual Vocabulary; Cleveland & McGill graphical-perception ranking).
 </details>

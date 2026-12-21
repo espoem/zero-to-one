@@ -33,6 +33,19 @@ Typical core journeys for a social feed product: (1) authenticated user publishe
 
 The out-of-scope list is not a throwaway; it is a load-bearing artifact. It tells the reviewer which traffic you are not sizing, which data you are not storing, and which consistency guarantees you are not providing. A design that omits it invites scope creep during deep dives.
 
+#### MoSCoW Prioritisation Tiers and Reversal Triggers
+
+MoSCoW (Must have, Should have, Could have, Won't have this time) is a requirements-negotiation vocabulary from the DSDM Agile Project Framework whose purpose is to make the release boundary explicit and ensure that a fixed timebox can deliver every Must; in particular, **Won't have this time** is an explicit exclusion from the timebox, not a fourth priority rank. In an architecture contract, each tier maps to a different engineering obligation:
+
+| Tier | Contract meaning | Architecture obligation | Reversal trigger (record in the ADR) |
+| :-- | :-- | :-- | :-- |
+| **Must** | Non-negotiable for this release; without it the product is not viable | Maps to a measurable functional requirement and an SLO; cannot be traded away inside the timebox | A measured SLO or compliance constraint changes, or a dependency proves the requirement infeasible; requires explicit stakeholder sign-off |
+| **Should** | Important and expected, but the release can ship without it if a Must is at risk | Has a designed extension point and a degraded path; tracked with an owner and target milestone | Capacity or deadline pressure moves it to the next release; write the deferral as a non-goal |
+| **Could** | Desirable if slack remains; low-cost differentiator | Isolated behind a feature flag or optional module so it cannot destabilise Must paths | Only pulled in after every Must and Should is verified; never silently displaces a Must |
+| **Won't** | Explicitly out of scope for this release | Appears verbatim in the out-of-scope list and is excluded from traffic, storage, and consistency sizing | New evidence (regulation, customer commitment, load shift) reopens the requirement as a new decision |
+
+Two rules keep the table honest: every **Must** must trace to a measurable TRD target or acceptance test (for example, "p99 feed latency < 200 ms"), and every **Won't** must be written as a positive non-goal rather than omitted. If a Should or Could is implemented without an ADR or SLO, the tier table has become decoration.
+
 ### 1.2 Non-Functional Requirements (NFRs)
 
 Non-functional requirements are where senior and staff engineers earn their grades. They must be expressed as numbers, not adjectives. "Fast" is not a requirement; "p99 read latency under 200 ms for the feed endpoint at peak QPS" is. The full NFR set covers latency distributions, availability, durability, consistency, read:write ratio, cost envelope, and compliance/data residency.
@@ -588,4 +601,12 @@ Ask whether any number in the estimate could change a decision: a threshold cros
 <details><summary>Model Answer</summary>
 
 First, the primary datastore and its synchronous replicas must reside in EU regions, which constrains multi-region active-active to EU pairs and rules out a US-primary with EU replica for strong consistency. Second, CDN and cache tiers must either be EU-only or must not cache personal data, which changes the cache hit rate and the latency budget for non-EU users. Third, backups, logs, and analytics pipelines must be EU-resident, which affects cost (fewer regions to leverage spot pricing) and disaster recovery (RPO/RTO must be achievable within EU). These interact: residency plus a low latency target for global users may force an edge tier that stores no personal data, with the personal data served from EU origin at higher latency, which must be reflected in the latency NFR or in the product UX.
+</details>
+
+**Q9. A stakeholder wants every feature in the PRD. How do you use MoSCoW to protect the release without turning the tiers into a priority wish list?**
+
+<details><summary>Model Answer</summary>
+
+MoSCoW makes the timebox contract explicit: every **Must** traces to a measurable functional requirement and an SLO/acceptance test and cannot be dropped inside the release; **Should** items have an owner, a target milestone, and a designed degraded path; **Could** items are isolated behind a feature flag and are only pulled in after all Musts and Shoulds are verified; **Won't** items appear verbatim as non-goals in the out-of-scope list and are excluded from traffic, storage, and consistency sizing. Record reversal triggers in the ADR so a tier can move only with explicit evidence (SLO change, compliance constraint, capacity shift), never silently.
+
 </details>

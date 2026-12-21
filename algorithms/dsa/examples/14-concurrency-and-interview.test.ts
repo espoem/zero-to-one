@@ -131,3 +131,310 @@ test('Module 14: Parallel Algorithms, Concurrency & Interview Patterns', async (
     );
   });
 });
+
+class Mutex {
+  private owner: string | null = null;
+
+  tryAcquire(thread: string): boolean {
+    if (this.owner === null) {
+      this.owner = thread;
+      return true;
+    }
+    return false;
+  }
+
+  release(thread: string): void {
+    if (this.owner !== thread) {
+      throw new Error(`thread ${thread} does not own the mutex`);
+    }
+    this.owner = null;
+  }
+
+  get heldBy(): string | null {
+    return this.owner;
+  }
+}
+
+class CountingSemaphore {
+  private available: number;
+  private readonly maxPermits: number;
+
+  /**
+   * Bounded counting semaphore. `initialPermits = 0, maxPermits = 1` models a
+   * binary signalling semaphore where a pre-wait signal is retained as a credit;
+   * `new CountingSemaphore(N)` models a pool of N permits. Releasing past the
+   * bound throws instead of silently over-posting. Blocking waits, FIFO
+   * fairness, and recursive locks are prose-level claims not modelled here.
+   */
+  constructor(initialPermits: number, maxPermits: number = initialPermits) {
+    if (!Number.isInteger(initialPermits) || initialPermits < 0) {
+      throw new RangeError('initialPermits must be a non-negative integer');
+    }
+    if (!Number.isInteger(maxPermits) || maxPermits < initialPermits) {
+      throw new RangeError('maxPermits must be an integer >= initialPermits');
+    }
+    this.available = initialPermits;
+    this.maxPermits = maxPermits;
+  }
+
+  tryAcquire(): boolean {
+    if (this.available === 0) return false;
+    this.available -= 1;
+    return true;
+  }
+
+  release(): void {
+    if (this.available >= this.maxPermits) {
+      throw new Error('semaphore over-release');
+    }
+    this.available += 1;
+  }
+
+  get permits(): number {
+    return this.available;
+  }
+}
+
+function hasWaitCycle(edges: ReadonlyArray<readonly [string, string]>): boolean {
+  const adjacency = new Map<string, string[]>();
+  for (const [from, to] of edges) {
+    const next = adjacency.get(from) ?? [];
+    next.push(to);
+    adjacency.set(from, next);
+  }
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  const visit = (node: string): boolean => {
+    if (visiting.has(node)) return true;
+    if (visited.has(node)) return false;
+    visiting.add(node);
+    for (const next of adjacency.get(node) ?? []) {
+      if (visit(next)) return true;
+    }
+    visiting.delete(node);
+    visited.add(node);
+    return false;
+  };
+  for (const node of adjacency.keys()) {
+    if (visit(node)) return true;
+  }
+  return false;
+}
+
+test('Module 14: lost-update race and mutual exclusion with ownership', () => {
+  // Naive interleaving: both threads read 5 before either writes.
+  let naive = 5;
+  const t1Read = naive;
+  const t2Read = naive;
+  naive = t1Read + 1;
+  naive = t2Read + 1;
+  assert.equal(naive, 6, 'lost update loses one increment');
+
+  // Mutex serialises the read-modify-write critical section and rejects foreign release.
+  const mutex = new Mutex();
+  let guarded = 5;
+  assert.equal(mutex.tryAcquire('T1'), true);
+  assert.equal(mutex.tryAcquire('T2'), false, 'second entrant must be refused by tryAcquire');
+  const read = guarded;
+  guarded = read + 1;
+  mutex.release('T1');
+  assert.equal(guarded, 6);
+  assert.equal(mutex.tryAcquire('T2'), true);
+  guarded = guarded + 1;
+  mutex.release('T2');
+  assert.equal(guarded, 7);
+  assert.throws(() => mutex.release('T2'), /does not own/);
+  assert.equal(mutex.heldBy, null);
+});
+
+test('Module 14: counting semaphore conserves permits and enforces pool bound', () => {
+  const semaphore = new CountingSemaphore(2);
+  assert.equal(semaphore.tryAcquire(), true);
+  assert.equal(semaphore.tryAcquire(), true);
+  assert.equal(semaphore.permits, 0);
+  assert.equal(semaphore.tryAcquire(), false, 'third holder must be rejected');
+  semaphore.release();
+  assert.equal(semaphore.permits, 1);
+  assert.equal(semaphore.tryAcquire(), true);
+  assert.equal(semaphore.permits, 0);
+  semaphore.release();
+  semaphore.release();
+  assert.throws(() => semaphore.release(), /over-release/);
+
+  // Property: for any trace of paired acquire/release operations on the real class,
+  // permits + active = N and 0 <= permits <= N.
+  fc.assert(
+    fc.property(fc.array(fc.boolean(), { minLength: 0, maxLength: 60 }), (operations) => {
+      const permits = 2;
+      const semaphore = new CountingSemaphore(permits);
+      let active = 0;
+      for (const requestAcquire of operations) {
+        if (requestAcquire) {
+          if (semaphore.tryAcquire()) active += 1;
+        } else if (active > 0) {
+          active -= 1;
+          semaphore.release();
+        }
+        assert.ok(semaphore.permits >= 0 && semaphore.permits <= permits);
+        assert.equal(semaphore.permits + active, permits);
+      }
+    }),
+    { numRuns: 100 },
+  );
+
+  // Binary signalling semaphore initialised to 0 retains a pre-wait signal as credit.
+  const signal = new CountingSemaphore(0, 1);
+  assert.equal(signal.tryAcquire(), false, 'no credit before the first signal');
+  signal.release();
+  assert.equal(signal.permits, 1, 'pre-wait signal is retained');
+  assert.equal(signal.tryAcquire(), true);
+  assert.equal(signal.permits, 0);
+  signal.release();
+  assert.equal(signal.permits, 1);
+  assert.throws(() => signal.release(), /over-release/, 'a second unmatched signal over-posts');
+  assert.equal(signal.permits, 1, 'the rejected signal did not change the bound');
+  assert.throws(() => new CountingSemaphore(2, 1), RangeError);
+  assert.throws(() => new CountingSemaphore(-1), RangeError);
+});
+
+/**
+ * Decide whether some interleaving of two threads' declared lock requests can
+ * deadlock on non-recursive mutexes. Requesting a lock the thread already holds
+ * blocks that thread forever (self-deadlock). The search explores every
+ * reachable state and reports deadlock when an unfinished state has no enabled
+ * step.
+ */
+function lockOrderCanDeadlock(requests: readonly [readonly number[], readonly number[]]): boolean {
+  type ThreadState = { next: number; done: boolean; stuck: boolean };
+  type State = { threads: [ThreadState, ThreadState]; held: Map<number, number> };
+  const seen = new Set<string>();
+  const stack: State[] = [
+    {
+      threads: [
+        { next: 0, done: false, stuck: false },
+        { next: 0, done: false, stuck: false },
+      ],
+      held: new Map(),
+    },
+  ];
+  const encode = (state: State): string => {
+    const threads = state.threads
+      .map((thread) => `${thread.next}${thread.done ? 'D' : ''}${thread.stuck ? 'S' : ''}`)
+      .join('/');
+    const held = [...state.held.entries()]
+      .sort(([left], [right]) => left - right)
+      .map(([lock, owner]) => `${lock}:${owner}`)
+      .join(',');
+    return `${threads}|${held}`;
+  };
+  const clone = (state: State): State => ({
+    threads: [{ ...state.threads[0] }, { ...state.threads[1] }],
+    held: new Map(state.held),
+  });
+
+  while (stack.length > 0) {
+    const state = stack.pop();
+    if (state === undefined) continue;
+    const stateKey = encode(state);
+    if (seen.has(stateKey)) continue;
+    seen.add(stateKey);
+
+    let hasEnabledStep = false;
+    for (const threadIndex of [0, 1] as const) {
+      const thread = state.threads[threadIndex];
+      if (thread.done || thread.stuck) continue;
+      const threadRequests = requests[threadIndex];
+      if (thread.next === threadRequests.length) {
+        hasEnabledStep = true;
+        const next = clone(state);
+        next.threads[threadIndex].done = true;
+        for (const [lock, owner] of next.held) {
+          if (owner === threadIndex) next.held.delete(lock);
+        }
+        stack.push(next);
+        continue;
+      }
+      const lock = threadRequests[thread.next];
+      if (lock === undefined) continue;
+      const holder = state.held.get(lock);
+      if (holder === undefined) {
+        hasEnabledStep = true;
+        const next = clone(state);
+        next.held.set(lock, threadIndex);
+        next.threads[threadIndex].next += 1;
+        stack.push(next);
+      } else if (holder === threadIndex) {
+        hasEnabledStep = true;
+        const next = clone(state);
+        next.threads[threadIndex].stuck = true;
+        stack.push(next);
+      }
+    }
+    const allDone = state.threads[0].done && state.threads[1].done;
+    if (!hasEnabledStep && !allDone) return true;
+  }
+  return false;
+}
+
+test('Module 14: wait-for graph detects Coffman circular wait and lock ordering prevents it', () => {
+  assert.equal(
+    hasWaitCycle([
+      ['T1', 'T2'],
+      ['T2', 'T1'],
+    ]),
+    true,
+  );
+  assert.equal(
+    hasWaitCycle([
+      ['T1', 'T2'],
+      ['T2', 'T3'],
+    ]),
+    false,
+  );
+  assert.equal(
+    hasWaitCycle([
+      ['T1', 'T2'],
+      ['T2', 'T3'],
+      ['T3', 'T1'],
+    ]),
+    true,
+  );
+
+  // Opposite acquisition orders can deadlock; a global ascending order cannot.
+  assert.equal(
+    lockOrderCanDeadlock([
+      [1, 2],
+      [2, 1],
+    ]),
+    true,
+  );
+  assert.equal(
+    lockOrderCanDeadlock([
+      [1, 2],
+      [1, 2],
+    ]),
+    false,
+  );
+  // A deadlocking schedule exists even though the other thread starts with a free lock.
+  assert.equal(
+    lockOrderCanDeadlock([
+      [1, 2],
+      [3, 2, 1],
+    ]),
+    true,
+  );
+  // Re-acquiring a held non-recursive lock self-deadlocks.
+  assert.equal(lockOrderCanDeadlock([[1, 1], []]), true);
+
+  const ascending = (locks: readonly number[]): number[] => [...locks].sort((a, b) => a - b);
+  fc.assert(
+    fc.property(
+      fc.uniqueArray(fc.integer({ min: 0, max: 8 }), { maxLength: 4 }),
+      fc.uniqueArray(fc.integer({ min: 0, max: 8 }), { maxLength: 4 }),
+      (a, b) => {
+        assert.equal(lockOrderCanDeadlock([ascending(a), ascending(b)]), false);
+      },
+    ),
+    { numRuns: 100 },
+  );
+});

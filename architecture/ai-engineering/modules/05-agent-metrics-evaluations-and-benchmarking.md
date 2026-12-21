@@ -90,6 +90,20 @@ $$\kappa = \frac{p_o - p_e}{1 - p_e}$$
 
 where $p_o$ is observed agreement and $p_e$ is expected agreement by chance. Require $\kappa \ge 0.75$ (Fleiss's "excellent" agreement, 1981; exceeding Landis & Koch's 1977 `0.61` "substantial" threshold) before gating deployments on an automated judge.
 
+### 4.2 Eval Detection Sensitivity: Confidence Intervals and Statistical Power
+
+A golden suite that cannot detect the regression it is meant to gate is security theatre. Treat the observed pass rate $p$ on $n$ independent cases as a binomial estimate with normal-approximation half-width $w = z_{1-\alpha/2}\sqrt{p(1-p)/n}$. At $p = 0.90$ and $n = 200$, $w \approx 4.16$ percentage points, so a real 2-point quality drop is indistinguishable from sampling noise; at $n = 3{,}600$, $w \approx 0.98$ percentage points for a single proportion, which is why small smoke suites need confidence intervals in their reports and critical release gates need larger golden sets.
+
+**Independent samples vs paired golden-suite upgrades.** The formula below is explicitly for **two independent equal-size samples** of cases from each version. Before/after runs on the _same_ golden cases are paired observations, so power is driven by the **discordant-pair rate** $\psi = p_{10} + p_{01}$ (cases that change pass/fail status), not by two independent binomial proportions:
+
+$$n_{\text{pairs}} \approx \left\lceil \frac{\left(z_{1-\alpha/2}\sqrt{\psi} + z_{1-\beta}\sqrt{\psi - \delta^2}\right)^2}{\delta^2} \right\rceil$$
+
+The independent two-proportion normal approximation is a conservative design bound when cases are not paired; for independent arms:
+
+$$n_{\text{per arm}} = \left\lceil \frac{(z_{1-\alpha/2} + z_{1-\beta})^2 \left[p_1(1-p_1) + p_2(1-p_2)\right]}{\delta^2} \right\rceil$$
+
+For $p_1 = 0.90$, $p_2 = 0.88$, $\delta = 0.02$, and $\alpha = 0.05$, the independent-arm 95% confidence-interval boundary is roughly $1{,}879$ cases per arm ($\approx 3{,}758$ total, about 50% power); 80% power at the same effect size requires about $3{,}839$ cases per arm ($\approx 7{,}678$ total). By contrast, a paired golden-suite upgrade with an observed discordant rate $\psi = 0.08$ needs about $1{,}568$ pairs at 80% power — often far smaller because the same cases are replayed. The frequently quoted "about 3,600 cases" figure is neither a paired power calculation nor a general guarantee. **Stochastic caveat:** these binomial formulas assume independent Bernoulli case outcomes; stochastic decoding, changing judges, and repeated runs add variance beyond the binomial term, so the effective sample size is lower than the raw case count. Estimate $\psi$ from a pilot, use Wilson/normal intervals for reported deltas, compute sample size from the minimum effect the business cares about, and do not reuse an underpowered 200-case suite as proof that a model upgrade is safe. The independent-arm and paired formulas and their boundary assertions are executable in [`examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts).
+
 ---
 
 ## 5. Benchmarking Models: Contamination & Pareto Frontiers
@@ -147,5 +161,15 @@ Combining agent compute latency (`2–15 s`) with human approval queue wait time
 <details><summary>Answer</summary>
 
 Calibrate the judge against human domain experts on a stratified golden sample (`100–300` examples), control for position (A/B swap), verbosity, and self-enhancement (cross-family judge) biases, and verify chance-corrected agreement via Cohen's $\kappa \ge 0.75$ (Fleiss's "excellent" threshold) before enabling automated CI gates.
+
+</details>
+
+### Question 6: A team compares before and after pass rates on the same 200-case golden suite. Why is the two-independent-samples formula the wrong default, and what replaces it?
+
+<details><summary>Answer</summary>
+
+Because both versions run on the same cases, the outcomes are paired; power depends on the discordant pairs (cases that flip pass/fail), approximated by the McNemar/paired-proportion sample size from the discordant rate $\psi$. The independent two-proportion formula is a conservative bound if cases are unpaired, and it overestimates required $n$ when outcomes are strongly correlated. It also ignores extra variance from stochastic decoding or an LLM judge, which lowers effective sample size; pilot the discordant rate and report intervals with multi-seed variation.
+
+- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](05-agent-metrics-evaluations-and-benchmarking.md#42-eval-detection-sensitivity-confidence-intervals-and-statistical-power), https://arxiv.org/abs/2211.09110
 
 </details>

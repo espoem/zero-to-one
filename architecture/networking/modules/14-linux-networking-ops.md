@@ -275,7 +275,7 @@ ip netns exec worker-ns ping -c 2 10.100.1.1
 
 ## 6. VPNs & Modern Tunneling: WireGuard Mechanics
 
-Virtual Private Networks (VPNs) create secure, encrypted overlay links across untrusted public IP networks. In historical infrastructure, VPNs relied on IPsec (IKEv1/IKEv2) or OpenVPN (Layer 2 TAP / Layer 3 TUN over user-space OpenSSL). Built directly into the Linux kernel (v5.6+), **WireGuard** (RFC 8439 / Noise Protocol Framework) replaces legacy multi-hundred-thousand-line IPsec codebases with a minimal, high-performance ~4,000-line kernel implementation.
+Virtual Private Networks (VPNs) create secure, encrypted overlay links across untrusted public IP networks. In historical infrastructure, VPNs relied on IPsec (IKEv1/IKEv2) or OpenVPN (Layer 2 TAP / Layer 3 TUN over user-space OpenSSL). Built directly into the Linux kernel (v5.6+), **WireGuard** (Noise_IKpsk2 handshake and ChaCha20-Poly1305 per RFC 8439; Donenfeld, NDSS 2017) replaces legacy multi-hundred-thousand-line IPsec codebases with a minimal, high-performance ~4,000-line kernel implementation.
 
 ### Cryptokey Routing & The Noise Protocol
 
@@ -321,6 +321,19 @@ wg show
 #   latest handshake: 42 seconds ago
 #   transfer: 1.42 MiB received, 4.18 MiB sent
 ```
+
+### Proxy vs VPN Observer-Visibility Model
+
+A forward proxy and a VPN both change the client IP seen by the origin, but they do **not** make traffic anonymous and their encryption shorthand is easy to get wrong. For HTTPS, HTTP `CONNECT` establishes an opaque byte tunnel ([RFC 9110 §9.3.6](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.6)): between client and proxy the payload is still TLS to the origin, so a plain forward proxy sees the CONNECT target and possibly TLS SNI (unless Encrypted Client Hello is used), not HTTP headers or body. A site-to-site/client VPN (WireGuard, IPsec/IKEv2) encrypts the **outer** transport from the device to the VPN gateway; an on-path observer sees only tunnel endpoint metadata and ciphertext size/timing, while the VPN exit/provider sees destination IP/port/SNI and payload headers unless application-layer TLS terminates at the origin. Local network observers and DNS resolution path (including DNS leaks outside the tunnel) are separate leak surfaces.
+
+| Observer | Forward proxy (plain HTTP) | Forward proxy (HTTPS via `CONNECT`) | WireGuard / IPsec VPN |
+| :-- | :-- | :-- | :-- |
+| On-path network observer | Request line, headers, body, proxy destination | Cleartext HTTP `CONNECT host:port` request to the proxy, then TLS ciphertext to/from the origin | Outer tunnel IPs/UDP metadata and encrypted packet sizes; no inner headers/body |
+| Destination origin | Proxy IP; URL/headers/body readable | Proxy IP (or origin sees proxy egress); TLS-protected HTTP content | VPN exit IP; TLS-protected HTTP content (if end-to-end HTTPS) |
+| Proxy / VPN provider | Reads full HTTP request/response and logs URL/headers/body | Sees CONNECT host/port and SNI, not tunneled HTTP headers/body | Sees destination IP/SNI and unencrypted payloads; cannot read end-to-end TLS body but sees metadata |
+| Local network | Can observe client↔proxy traffic and DNS if outside tunnel | Client↔proxy TLS metadata; DNS may leak | Can observe client↔VPN gateway UDP/500/4500; DNS leaks outside tunnel |
+
+**Visibility-set invariant:** for a given path, the observer's knowledge set is closed under what traverses it in cleartext or is terminated by that party; moving from plain HTTP proxy to `CONNECT` removes URL/headers/body from the proxy, while moving to a VPN removes inner traffic from the local network but moves destination metadata knowledge to the VPN provider. "Basic proxy = no encryption" is therefore wrong for HTTPS, and "VPN = anonymous" is wrong because the provider still observes connection metadata and any unencrypted payload. See [RFC 9110 §9.3.6](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.6), [RFC 4301](https://www.rfc-editor.org/rfc/rfc4301.html), [RFC 7296](https://www.rfc-editor.org/rfc/rfc7296.html), and Donenfeld's WireGuard paper (NDSS 2017, `https://www.wireguard.com/papers/wireguard.pdf`).
 
 > [!WARNING]
 > **Production Pitfall: Overlapping RFC 1918 Subnets in Split Tunnels** A pervasive VPN operational failure occurs when configuring remote client split-tunneling where the enterprise office subnet (`192.168.1.0/24`) collides with the remote employee's home local area network (`192.168.1.0/24`). Because the local route table prioritizes the local subnet interface metric, packets destined for office corporate servers route to the employee's local home router instead, triggering connection timeouts and split-tunnel routing ambiguity. Production enterprise VPNs mandate non-conflicting carrier-grade or dedicated RFC 1918 blocks (e.g., `10.240.0.0/16` or `172.16.0.0/12`).

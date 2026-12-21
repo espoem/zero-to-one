@@ -30,6 +30,50 @@ flowchart TD
 2. **Tree Height ($h$)**: A binary tree of height $h$ has at most $2^h$ leaves: $$2^h \ge L \ge n! \implies h \ge \log_2(n!)$$
 3. **Stirling's Approximation**: $\ln(n!) = n \ln n - n + O(\log n)$: $$h \ge \log_2(n!) = \sum_{k=1}^n \log_2 k \ge \sum_{k=n/2}^n \log_2 \frac{n}{2} = \frac{n}{2} \log_2 \frac{n}{2} = \frac{n}{2} (\log_2 n - 1) = \Omega(n \log n)$$ Thus, **no comparison-based sorting algorithm can achieve a worst-case time faster than $\Omega(n \log n)$**.
 
+### 1.1 Elementary Sorts: Bubble and Selection Invariants (CLRS §2)
+
+Elementary $\Theta(n^2)$ sorts are the baseline against which adaptive and divide-and-conquer sorts are measured. They also expose two different kinds of loop invariant: an **exchange invariant** for bubble sort and an **extreme-element prefix invariant** for selection sort.
+
+```text
+BUBBLE-SORT(A, n)
+  for i = 1 to n - 1
+    swapped = false
+    for j = 1 to n - i
+      if A[j] > A[j + 1]
+        exchange A[j] with A[j + 1]
+        swapped = true
+    if not swapped
+      break
+  return A
+```
+
+**Bubble sort invariant:** immediately before the inner loop for pass $i$, the suffix $A[n-i+2 \ldots n]$ contains the $i-1$ largest elements in sorted order, and every element in $A[1 \ldots n-i+1]$ is $\le$ the first element of that suffix. After the inner loop, the maximum of the remaining prefix has moved to $A[n-i+1]$, extending the sorted suffix by one. Adjacent exchanges only swap strictly out-of-order pairs, so equal keys preserve their relative order (**stable**). If a full pass performs zero swaps, the prefix is already sorted and early exit yields $\Theta(n)$ best-case comparisons; worst-case comparisons are $\Theta(n^2)$ and swaps equal the number of inversions.
+
+```text
+SELECTION-SORT(A, n)
+  for i = 1 to n - 1
+    min = i
+    for j = i + 1 to n
+      if A[j] < A[min]
+        min = j
+    if min != i:
+      exchange A[i] with A[min]   // at most n-1 effective exchanges
+  return A
+```
+
+**Selection sort invariant:** at the start of iteration $i$, the prefix $A[1 \ldots i-1]$ is sorted and contains the $i-1$ smallest elements of the original input in final position. The inner loop finds the minimum of $A[i \ldots n]$; exchanging it into $A[i]$ extends the sorted prefix by one and never changes the sorted prefix. Selection sort performs exactly $\frac{n(n-1)}{2}$ comparisons regardless of input order and at most $n-1$ exchanges, so it is attractive when writes are costly, but it is **not stable** in the standard in-place form: swapping the minimum across intervening equal keys changes their relative order.
+
+Counterexample for stability: keys `A = [(2, a), (2, b), (1, c)]`. Iteration 1 finds `(1, c)` at index 3 and swaps it with index 1, producing `[(1, c), (2, b), (2, a)]`; the two equal keys `2` now appear in reverse order. Contrast insertion sort (Module 01), which is stable, adaptive ($\Theta(n)$ on sorted input), and shifts instead of swapping; timsort (Module 04 §3) and introsort's small-partition fallback (Module 04 §2) exploit this local adaptive behaviour.
+
+| Algorithm | Best comparisons | Average/worst comparisons | Swaps / moves | Stable in-place form | When taught |
+| :-- | :-- | :-- | :-- | :-: | :-- |
+| Bubble sort | $\Theta(n)$ with early exit | $\Theta(n^2)$ | Equal to inversion count | Yes | This section |
+| Selection sort | $\Theta(n^2)$ | $\Theta(n^2)$ | $\le n-1$ effective exchanges (0 on sorted input) | No | This section |
+| Insertion sort | $\Theta(n)$ | $\Theta(n^2)$ | Number of shifts (equal to inversion count) | Yes | Module 01 |
+| Quicksort (3-way, randomized) | $\Theta(n \log n)$ | $\Theta(n \log n)$ expected; $\Theta(n^2)$ worst case with positive probability | $O(n \log n)$ expected; $O(n^2)$ worst | No (in-place form is unstable) | Module 04 §2 |
+
+Executable proofs in [`examples/04-sorting-and-selection.test.ts`](../examples/04-sorting-and-selection.test.ts) check sortedness against the native comparator, exact comparison and swap counts for bubble and selection sort over sorted/reversed inputs of sizes `2`, `5`, and `17`, deterministic edge cases (`[]`, one element, all-equal, duplicates), bubble swaps equal to the inversion count, selection swap bounds and exact sorted/reversed counts, the selection-sort stability counterexample, and property-based stability for bubble sort.
+
 ---
 
 ## 2. Quicksort Partitioning: Lomuto vs Hoare vs 3-Way
@@ -207,4 +251,12 @@ If groups of 3 are used, the recurrence becomes: $$T(n) = T(n/3) + T(2n/3) + O(n
 <details><summary>5. How does Counting Sort achieve O(n + k) time, and why cannot it be used for arbitrary floating-point numbers?</summary>
 
 Counting Sort avoids comparisons by counting the occurrences of each discrete integer key in an auxiliary array of size $k$ (where $k = \text{max} - \text{min} + 1$). It computes prefix sums of the counts to determine each element's exact final index in the output array in $O(n + k)$ time. It cannot be used for arbitrary floating-point numbers because floats cannot be mapped directly to discrete, dense array indices; the range of possible floating-point values is continuous and astronomical, requiring an array of infinite or prohibitive size.
+</details>
+
+<details><summary>6. Why is in-place selection sort unstable, and why can it still be preferable when writes are expensive?</summary>
+
+Selection sort swaps the minimum of the unsorted suffix into the prefix boundary, so an equal key can jump across another equal key and reverse their relative order — for `[(2,a),(2,b),(1,c)]` it produces `[(1,c),(2,b),(2,a)]`. It still performs exactly $n(n-1)/2$ comparisons regardless of input order and at most $n-1$ effective exchanges (zero when already sorted), which is attractive when each write is costly (for example flash memory or an external structure), but its instability means you must carry payload identity or use a stable sort when equal-key order matters.
+
+- Ref: [modules/04-sorting-selection-and-search-invariants.md](04-sorting-selection-and-search-invariants.md#11-elementary-sorts-bubble-and-selection-invariants-clrs-2), CLRS §2
+
 </details>

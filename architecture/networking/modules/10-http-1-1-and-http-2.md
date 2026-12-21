@@ -19,6 +19,24 @@ graph TD
 
 Regardless of whether an endpoint communicates over plaintext HTTP/1.1, binary HTTP/2, or UDP-encapsulated HTTP/3, the higher-level application contract—headers, cookies, status codes, and idempotency guarantees—remains semantically identical.
 
+### HTTP Method Semantics, Status Classes & URI Taxonomy (RFC 9110 / RFC 3986)
+
+RFC 9110 defines **safe** (does not modify application state) and **idempotent** (replaying the request has the same intended effect as sending it once) as separate properties. Every safe method is also idempotent (RFC 9110 §9.2.2), but not every idempotent method is safe. Retry safety depends on idempotence, not on safety, and a retried request is only safe to repeat automatically when the method is idempotent or the client supplies an idempotency contract. Idempotence constrains the **intended effect**, not the response status: a repeated `DELETE` may return `204` then `404`, and a repeated `PUT` may return `200` then `409`/`412` under conditional headers, while the intended effect is unchanged. PATCH is neither safe nor idempotent by specification; it becomes conditionally idempotent only when the patch document itself is idempotent (RFC 5789).
+
+| Method | Safe | Idempotent | Typical semantics |
+| :-- | :-: | :-: | :-- |
+| `GET`, `HEAD`, `OPTIONS` | Yes | Yes | Read or metadata retrieval; must not mutate application state |
+| `TRACE` | Yes | Yes | Diagnostic loopback of the request; usually disabled on production servers |
+| `PUT` | No | Yes | Replace a known resource state; repeated identical requests converge |
+| `DELETE` | No | Yes | Remove a resource; repeated deletes converge to absent, status may differ |
+| `POST` | No | No | Create or process; repeated requests may create duplicates unless an idempotency key is enforced |
+| `PATCH` | No | No by spec | Partial update; idempotent only if the patch semantics are idempotent and the contract says so |
+| `CONNECT` | No | No | Establish a tunnel through an intermediary (for example TLS via `CONNECT host:443`); retrying establishes a new tunnel |
+
+Status codes are grouped by class: `1xx` informational, `2xx` success (e.g., `200 OK`, `201 Created`, `204 No Content`), `3xx` redirection (`301`/`302` may rewrite `POST` to `GET` historically, while `307`/`308` must preserve method and body; `304 Not Modified` is cache validation), `4xx` client errors (`400 Bad Request`, `401 Unauthorized` requires authentication/challenge, `403 Forbidden` is authenticated-but-denied, `404 Not Found`, `409 Conflict`, `422 Unprocessable Content` semantic validation failure, `429 Too Many Requests` with `Retry-After`), and `5xx` server errors (`500`, `502`, `503`). Application error envelopes and retry contracts are composed in [`system-design` Module 04](../../system-design/modules/04-api-design-data-modeling-and-id-generation.md).
+
+For identifiers, RFC 3986 defines a **URI** as the generic syntax for identifying a resource; a **URL** also provides a means of locating the resource, and a **URN** names the resource without asserting location. These are informal functional/scheme classifications, not formal mutually exclusive subtypes: every URL is a URI, not every URI is a URL, and the categories can overlap depending on use. Examples: `https://example.com/docs#intro` is a URL (and URI), `urn:isbn:0451450523` is a URN, and a scheme's role can be argued from how it is used. An API endpoint is the pair `(HTTP method, URI template)` rather than a bare path string.
+
 ### Cross-Origin Resource Sharing (CORS) on the Wire & Preflight Handshake
 
 A critical application-layer boundary enforced by modern web browsers is the **Same-Origin Policy (SOP)**: client-side JavaScript executing in origin A (`https://app.example.com:443`) is strictly prohibited from reading HTTP responses from origin B (`https://api.example.com:443`) unless origin B explicitly permits it via **Cross-Origin Resource Sharing (CORS)** headers.
@@ -390,5 +408,13 @@ TCP Receiver Buffer: BLOCKS ALL STREAMS! (Streams 4 and 5 must wait for retransm
 - The kernel will not release _any_ data to user space until the lost segment is retransmitted and acknowledged, stalling all multiplexed HTTP/2 streams simultaneously.
 - On lossy networks, this transport-level stall degrades total page load time significantly below that of 6 independent HTTP/1.1 connections, motivating the design of HTTP/3 over QUIC.
 - Ref: RFC 9000 Section 1; Grigorik, "High Performance Browser Networking", Chapter 12.
+
+</details>
+
+<details><summary>6. Which HTTP methods are safe and idempotent, how does PATCH's idempotence depend on its patch document, and when should a client choose 307/308 over 302/301?</summary>
+
+**Method properties constrain retries, not identical status codes.** `GET`, `HEAD`, `OPTIONS`, and `TRACE` are safe and therefore idempotent; `PUT` and `DELETE` are idempotent but not safe; `POST` and `CONNECT` are neither safe nor idempotent; `PATCH` is neither by specification and is idempotent only when the contract makes the patch document idempotent (RFC 5789). `PUT`/`DELETE` may return different status codes on replay while keeping the same intended effect, so automatic retries are gated on idempotence or an explicit idempotency key. Use `307`/`308` when the redirected request must preserve method and body (for example a `POST` after a temporary redirect); `301`/`302` historically allowed clients to rewrite `POST` to `GET`.
+
+- Ref: RFC 9110 §§9.1–9.3; RFC 5789; [modules/10-http-1-1-and-http-2.md](10-http-1-1-and-http-2.md#http-method-semantics-status-classes--uri-taxonomy-rfc-9110--rfc-3986)
 
 </details>

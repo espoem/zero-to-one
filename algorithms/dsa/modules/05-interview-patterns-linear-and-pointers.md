@@ -166,6 +166,34 @@ _Animation: Kadane's recurrence `currentSum = max(nums[i], currentSum + nums[i])
 
 ---
 
+## 6. Sweep Line: Event-Order Active-Set Invariant
+
+A **sweep line** turns an interval/geometry problem into a sorted sequence of events. It fits beside prefix sums and difference arrays because all three scan a sorted coordinate order while maintaining an aggregate incrementally.
+
+For half-open intervals $[l, r)$ in one dimension, create two events per interval: `(l, +1, id)` and `(r, -1, id)`. Sort events by coordinate, and at equal coordinates process **closing events before opening events** so intervals that merely touch (`[0, 1)` and `[1, 2)`) do not overlap. For closed intervals, process opens before closes at ties instead.
+
+**Invariant:** immediately after processing every event at coordinate $x$ through the point just before the next coordinate $x'$, the active set equals exactly $\{I : l \le x' < r\}$ (for half-open intervals) — the same set a brute-force scan of all intervals covering $x'$ would report. At each event the counter changes by $+1$ or $-1$; the maximum counter value observed is the maximum overlap depth.
+
+```text
+PROCEDURE MAX-OVERLAP(intervals)
+  events ← []
+  for each interval [l, r) in intervals:
+    APPEND(events, (l, +1))
+    APPEND(events, (r, -1))
+  SORT events by (coordinate ascending, delta ascending)   # closes before opens at a tie
+  active ← 0
+  peak ← 0
+  // Loop invariant: active equals the number of intervals covering the last processed coordinate
+  for (coordinate, delta) in events:
+    active ← active + delta
+    peak ← MAX(peak, active)
+  return peak
+```
+
+**Complexity:** sorting dominates at $O(n \log n)$ time and $O(n)$ space; the scan is $O(n)$ after sorting. If the problem asks for the actual covering set or the intervals spanning a query point, replace the scalar counter with a balanced tree or hash set whose membership is updated at each event; the same active-set invariant proves correctness. Sweep line generalizes to rectangle area/union, line-segment intersection, and closest-pair problems, where the active set is ordered by a second coordinate and pruned by a local neighborhood bound. The property test in [`examples/05b-sweep-line-lca-and-tree-dp.test.ts`](../examples/05b-sweep-line-lca-and-tree-dp.test.ts) compares the sweep result with a brute-force cover set at every event coordinate.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. In the "Subarray Sum Equals K" problem, why must a hash map be initialized with { 0: 1 }?</summary>
@@ -204,5 +232,13 @@ A difference array records the derivative (rate of change) of the array rather t
 
 - Adding $+v$ at index $L$ means all subsequent elements in the accumulated prefix sum will increase by $+v$.
 - Subtracting $-v$ at index $R + 1$ cancels the $+v$ for all elements past index $R$. Because each interval update only modifies two boundary indices ($L$ and $R+1$), each update takes $O(1)$ time regardless of interval span.
+
+</details>
+
+<details><summary>6. What invariant does a sweep line maintain, and why does event tie order matter when intervals touch?</summary>
+
+After processing all events at a coordinate, the active set must equal exactly the set of intervals covering the open region up to the next coordinate (or the query point), matching a brute-force check. For half-open intervals `[l, r)`, process closing (`-1`) events before opening (`+1`) events at the same coordinate so `[0, 1)` and `[1, 2)` do not count as overlapping; for closed intervals, process opens before closes. Sorting costs $O(n \log n)$ and the scan is $O(n)$; a tree-based active set gives $O(\log n)$ update per event.
+
+- Ref: [modules/05-interview-patterns-linear-and-pointers.md](05-interview-patterns-linear-and-pointers.md#6-sweep-line-event-order-active-set-invariant), CLRS §8.1 (sorting lower bound) and computational geometry sweep-line standard
 
 </details>

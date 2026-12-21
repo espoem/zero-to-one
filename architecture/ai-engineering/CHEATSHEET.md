@@ -1,6 +1,6 @@
 # AI Engineering Cheatsheet
 
-High-density reference for LLM sampling and contracts, the 16 RAG pipeline patterns, bounded agent harnesses, the 8 operational agent metrics, MCP 2026-07-28, OTel GenAI telemetry, and the 8-layer AI security stack.
+High-density reference for LLM sampling and contracts, the 17 RAG pipeline patterns, bounded agent harnesses, the 8 operational agent metrics, MCP 2026-07-28, OTel GenAI telemetry, and the 8-layer AI security stack.
 
 ## 1. LLM Sampling, Context & Structured Output Rules
 
@@ -12,7 +12,7 @@ High-density reference for LLM sampling and contracts, the 16 RAG pipeline patte
 | **Context Engineering** | `Query → Assemble & Budget → LLM → Response` | Order prompt prefixes strictly **static → volatile** (system rules → tool defs → shared docs → memory → user input) to maximize GPU prefix-cache hits (`50%–90%` cost cut). |
 | **Structured Outputs** | JSON Schema → CFG → Pushdown Automaton → Token Mask | Guarantees **syntax only** on completed, non-refusal outputs; always inspect `finish_reason` (`stop` vs `length` vs `refusal`) and validate numeric bounds + invariants in code. |
 
-## 2. End-to-End RAG Pipeline & 16 Core Patterns
+## 2. End-to-End RAG Pipeline & 17 Core Patterns
 
 Pipeline stages: `Ingest → Chunk → Embed → Store → Retrieve → Generate → Evaluate`
 
@@ -34,6 +34,7 @@ Pipeline stages: `Ingest → Chunk → Embed → Store → Retrieve → Generate
 | 14 | **Context Compression** | Extractive pruning / token compression (`Lost in the Middle` mitigation) | Place highest-relevance evidence at start and end of context window. |
 | 15 | **Query Rewriting & Decomp.** | MultiQuery expansion, step-back prompting, least-to-most sub-questions | Resolves coreferences (`"it"`) and multi-hop queries before retrieval. |
 | 16 | **HyDE & Agentic RAG** | HyDE embeds synthetic doc $z$; Agentic loops `retrieve → reflect → refine` | HyDE bridges vocabulary mismatch; Agentic RAG adds latency, requiring strict loop caps. |
+| 17 | **Corrective RAG (CRAG)** | Three-way grade with upper/lower thresholds: `Correct` → knowledge-strip refinement; `Ambiguous` → refined internal + external source; `Incorrect` → discard and retrieve external; production adaptation abstains after budget | Zero generation calls when evidence fails; grader calls count in budget; every retry changes query or source to ensure progress. |
 
 ## 3. Agent Harness, Loop & 8 Operational Metrics
 

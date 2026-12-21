@@ -49,6 +49,37 @@ flowchart TD
 
 Every edge is traversed at most three times: once to find the predecessor and create the thread, once to traverse into the left subtree, and once to find the predecessor and delete the thread. Overall time is $\Theta(n)$ with $O(1)$ memory.
 
+### Lowest Common Ancestor (LCA): Parent Climbing, Binary Lifting, and Euler-Tour RMQ
+
+The **lowest common ancestor** of nodes $u$ and $v$ in a rooted tree is the deepest node that is an ancestor of both. Three standard realizations trade preprocessing for query time:
+
+1. **Parent climbing:** raise the deeper node until depths match, then climb both parents together. Correct by the depth invariant, but $O(h)$ per query (worst-case $O(n)$ on a skewed tree).
+2. **Binary lifting:** preprocess `up[k][v]` = the $2^k$-th ancestor of $v$ in $O(n \log n)$ time/space. To query, lift $u$ and $v$ to equal depth, then for $k$ descending from $\lfloor\log_2 n\rfloor$ to $0$, move both up when `up[k][u] != up[k][v]`; their parent is the LCA. **Invariant:** after the lifting loop, the parents of $u$ and $v$ are the same node and neither $u$ nor $v$ is above the LCA; each bit of the depth difference is consumed once, giving $O(\log n)$ per query.
+3. **Euler tour + RMQ:** record the Euler walk of node visits with depth; the LCA is the minimum-depth node between the first occurrences of $u$ and $v$. Sparse-table RMQ answers in $O(1)$ after $O(n \log n)$ preprocessing (or $O(n)$ with ±1 RMQ), useful when queries are online and numerous.
+
+```text
+PROCEDURE BINARY-LIFTING-PREPROCESS(root)
+  depth[root] ← 0
+  up[0][root] ← root
+  DFS from root: for each child c of v:
+    depth[c] ← depth[v] + 1
+    up[0][c] ← v
+  for k in 1..floor(log2 n):
+    for v in 1..n:
+      up[k][v] ← up[k-1][ up[k-1][v] ]
+
+PROCEDURE LCA(u, v)
+  if depth[u] < depth[v]: SWAP(u, v)
+  lift u by depth[u] - depth[v] bits
+  if u == v: return u
+  for k from floor(log2 n) down to 0:
+    if up[k][u] != up[k][v]:
+      u ← up[k][u]; v ← up[k][v]
+  return up[0][u]
+```
+
+The executable tests in [`examples/05b-sweep-line-lca-and-tree-dp.test.ts`](../examples/05b-sweep-line-lca-and-tree-dp.test.ts) compare binary lifting against parent climbing on random trees and assert the ancestor invariant for every query.
+
 ---
 
 ## 2. Self-Balancing Binary Search Trees: AVL vs Red-Black
@@ -250,5 +281,13 @@ In Morris Traversal, when visiting node $X$:
 1. If $X$ has a left child, find $X$'s in-order predecessor $P$ (the rightmost node in $X$'s left subtree).
 2. If $P.right === null$, create a temporary back-pointer (thread) $P.right = X$, and move to $X.left$.
 3. If $P.right === X$, the left subtree has already been fully visited! The algorithm clears $P.right = null$ (restoring the tree to its original state), visits $X$, and moves to $X.right$. This thread mechanism acts as a temporary return stack encoded directly within unused leaf pointers.
+
+</details>
+
+<details><summary>6. Why does binary lifting answer LCA queries in O(log n), and what is the invariant after the descending jump loop?</summary>
+
+Preprocessing fills `up[k][v]` (the $2^k$-th ancestor) in $O(n \log n)$, and a query consumes each bit of the depth difference once then checks descending powers of two. After the descending loop, `u` and `v` are distinct children of the LCA, so `up[0][u] == up[0][v]` is the answer; lifting deeper first preserves the invariant that neither pointer jumps above the LCA. Parent climbing is $O(h)$ per query, while Euler-tour + RMQ trades $O(n \log n)$ (or $O(n)$) preprocessing for $O(1)$ queries.
+
+- Ref: [modules/06-trees-heaps-and-priority-queues.md](06-trees-heaps-and-priority-queues.md#lowest-common-ancestor-lca-parent-climbing-binary-lifting-and-euler-tour-rmq), CLRS §21 / competitive-programming binary lifting references
 
 </details>

@@ -2,9 +2,9 @@
 
 First-stage hybrid retrieval optimizes **recall** over millions of chunks in `< 20 ms`, but bi-encoders compress an entire passage into a single vector and treat queries literally. Production accuracy stalls unless retrieval addresses three structural limits: (1) single-vector compression loses fine token-level interactions (**Reranking** & **Small-to-Big**), (2) queries are underspecified or multi-hop (**Query Rewriting**, **Decomposition**, **HyDE**, **Agentic RAG**), and (3) dumping noisy top-20 chunks degrades synthesis (**Lost-in-the-Middle** & **Context Compression**, or global synthesis via **GraphRAG**).
 
-### Numbered Index of the 16 Core & Advanced RAG Patterns
+### Numbered Index of the 17 Core & Advanced RAG Patterns
 
-Combined across [Module 02](02-rag-pipeline-and-vector-retrieval.md) and this module (matching [`CHEATSHEET.md`](../CHEATSHEET.md#2-end-to-end-rag-pipeline--16-core-patterns)):
+Combined across [Module 02](02-rag-pipeline-and-vector-retrieval.md) and this module (matching [`CHEATSHEET.md`](../CHEATSHEET.md#2-end-to-end-rag-pipeline--17-core-patterns)):
 
 1. **Fixed / Recursive Chunking** (Module 02 §3)
 2. **Structure-Aware Chunking** (Module 02 §3)
@@ -22,6 +22,7 @@ Combined across [Module 02](02-rag-pipeline-and-vector-retrieval.md) and this mo
 14. **Lost-in-the-Middle Context Compression** (§4 below)
 15. **Query Rewriting & Decomposition** (§5 below)
 16. **HyDE & Agentic RAG** (§5 below)
+17. **Corrective RAG (CRAG)** (§5.2 below)
 
 ---
 
@@ -104,6 +105,62 @@ Vector retrieval cannot compute exact aggregations (`SUM`, `GROUP BY`, `COUNT DI
 3. **Least-Privilege Execution**: Run against a read-only replica role with Row-Level Security (`RLS`) bound to the caller's `tenant_id` and a strict `statement_timeout` (`3–5 s`).
 4. **Execution-Feedback Repair**: On SQL syntax or column errors, feed the sanitized database error message back to the model for at most `1–2` bounded repair attempts before abstaining. See [`examples/04-finetuning-a2a-routing-and-sql.test.ts`](../examples/04-finetuning-a2a-routing-and-sql.test.ts) for a deterministic Text-to-SQL read-only gate proof.
 
+### 5.2 Corrective RAG (CRAG): Retrieval-Quality Gate
+
+**Corrective RAG** (Yan et al., `arXiv:2401.15884`) separates evidence acquisition from answer generation with a retrieval evaluator that assigns each retrieved document a confidence score and maps it into three bands using upper and lower thresholds:
+
+| Grade band | Grader signal | Action | Generation? |
+| :-- | :-- | :-- | :-: |
+| **Correct** | $\max_{d \in D} g(q,d) \ge \tau_{\text{high}}$ | **Knowledge-strip refinement**: decompose the high-confidence documents into knowledge strips, discard low-confidence strips, recompose the survivors, then generate from refined evidence and cite it | Yes, once |
+| **Ambiguous** | $\tau_{\text{low}} \le \max_{d \in D} g(q,d) < \tau_{\text{high}}$ | Refine internal evidence at strip level and augment it with an external/fallback source (for example web search); deduplicate and grade the combined evidence, then generate from accepted combined evidence | Yes, once |
+| **Incorrect** | $\max_{d \in D} g(q,d) < \tau_{\text{low}}$ (or the refined/combined set is empty) | Discard the internal retrieval, rewrite the query, and retrieve a fallback/external source within a bounded budget | No |
+
+The three-way Correct/Ambiguous/Incorrect evaluation and the strip-refinement step are the paper's core moves; the threshold mapping is the paper's confidence-band mechanism, while abstaining with `INSUFFICIENT_EVIDENCE` after the retry budget is this track's production adaptation. Every grader call (document-level and strip-level) counts against the request's cost/latency budget. Successive retries must change the query or escalate the source so the candidate set can actually change; re-running the same query against the same index is a non-progress loop.
+
+```mermaid
+flowchart TD
+  R["Retrieve candidates D"] --> Grade{"Evaluate g(q,d) into three bands"}
+  Grade -->|"Correct: max >= tau_high"| RefC["Strip refinement: decompose, filter strips below threshold, recompose"]
+  RefC --> RefCOK{"Refined evidence non-empty?"}
+  RefCOK -->|"Yes"| Gen["Generate only from accepted/refined evidence + cite"]
+  RefCOK -->|"No"| Budget{"Retry budget left and next query/source differs?"}
+  Grade -->|"Ambiguous: tau_low <= max < tau_high"| RefA["Refine internal strips + retrieve external/fallback source"]
+  RefA --> RefAOK{"Combined evidence non-empty?"}
+  RefAOK -->|"Yes"| Gen
+  RefAOK -->|"No"| Budget
+  Grade -->|"Incorrect: max < tau_low"| Budget
+  Budget -->|"Yes"| Retr["Rewrite query + retrieve next fallback source"] --> Grade
+  Budget -->|"No"| Abs["Abstain: INSUFFICIENT_EVIDENCE (zero generation calls)"]
+```
+
+```text
+PROCEDURE CRAG(q, primary, fallback_sources, grade, tau_high, tau_low, max_retries)
+  candidates ← primary
+  for attempt in 0..max_retries:
+    correct ← {d in candidates : grade(q, d) >= tau_high}
+    ambiguous ← {d in candidates : tau_low <= grade(q, d) < tau_high}
+    if correct is non-empty:
+      refined ← REFINE_STRIPS(q, correct, grade, tau_high)
+      if refined is non-empty:
+        return GENERATE(q, refined, cite=true)
+    if ambiguous is non-empty:
+      refined_internal ← REFINE_STRIPS(q, ambiguous, grade, tau_low)
+      external ← RETRIEVE_SOURCE(fallback_sources[min(attempt, max_retries)], q)
+      combined ← DEDUP(refined_internal ∪ {d in external : grade(q, d) >= tau_low})
+      if combined is non-empty:
+        return GENERATE(q, combined, cite=true)
+    if attempt == max_retries:
+      break
+    q_next ← REWRITE(q, reason="insufficient evidence", attempt)
+    next_source ← fallback_sources[min(attempt + 1, max_retries)]
+    if q_next == q and next_source == fallback_sources[min(attempt, max_retries)]:
+      break                         # no-progress guard: candidates cannot change
+    q ← q_next
+    candidates ← RETRIEVE_SOURCE(next_source, q)
+  return ABSTAIN("INSUFFICIENT_EVIDENCE")   # zero generation calls
+```
+
+The gate is cheap to test with fixed grader scores and fake retriever sequences: high-confidence primary evidence is strip-refined and generated once; an ambiguous band combines refined internal evidence with an external source; an incorrect primary falls back after a query rewrite; present-but-missing fallback evidence abstains with zero actual generation calls; `grade == tau_high` is accepted; and a multi-retry sequence changes the query on each hop. [`examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts) executes these branches plus the contract that citations are a subset of accepted evidence and abstention makes zero generation calls. CRAG belongs to the same family as **Agentic RAG** but is narrower: the evaluator decides whether evidence is good enough and may correct the retrieval path; it does not grant unrestricted tool autonomy.
 ---
 
 ## 6. Case Study: Diagnosing Silent RAG Failure Modes in a Technical Docs Copilot
@@ -155,5 +212,15 @@ Empirical studies (`arXiv:2307.03172`) show LLMs attend most strongly to the beg
 <details><summary>Answer</summary>
 
 HyDE bridges vocabulary gaps on conceptual natural-language queries by embedding a synthetic answer, but on proprietary APIs, exact error codes, or recent internal releases missing from pretraining weights, the synthetic document fabricates non-existent identifiers and steers dense retrieval toward false-positive neighbors. In those domains, lexical BM25 + RRF without HyDE outperforms.
+
+</details>
+
+### Question 6: In Corrective RAG, what happens in the Ambiguous grade band and why is a binary threshold gate an incomplete description?
+
+<details><summary>Answer</summary>
+
+The paper's evaluator labels retrieval as **Correct**, **Ambiguous**, or **Incorrect**. Correct evidence is decomposed into knowledge strips, low-confidence strips are filtered out, and the survivors are recomposed before generation; Ambiguous evidence combines refined internal evidence with external search; Incorrect evidence is discarded and the query is rewritten toward an external/fallback source. A single-pass binary `grade >= tau` gate collapses the bands and loses strip refinement and ambiguous augmentation. Upper/lower thresholds map the evaluator confidence to the three bands; retries must change the query or source, and abstention after the budget is a production adaptation, not a free pass to loop forever.
+
+- Ref: [modules/03-advanced-rag-patterns.md](03-advanced-rag-patterns.md#52-corrective-rag-crag-retrieval-quality-gate), https://arxiv.org/abs/2401.15884
 
 </details>

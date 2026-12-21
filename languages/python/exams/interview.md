@@ -4,7 +4,7 @@ Comprehensive preparation question bank covering the **Python Institute PCAP™ 
 
 ---
 
-## Question Bank (75 Questions)
+## Question Bank (80 Questions)
 
 ### Q-PYTHON-001 · Execution Model & Tooling · difficulty 1 · single
 
@@ -1560,6 +1560,103 @@ What is the primary operational advantage of pre-compiling bytecode via `UV_COMP
 </details>
 
 ---
+
+### Q-PYTHON-076 · FastAPI & ASGI · difficulty 1 · single
+
+A FastAPI route declares `response_model=UserOut`, which omits `password`. Which handler return value still leaks `password` to the client?
+
+- A) A dict containing `id`, `name`, `age`, and `password`
+- B) A Pydantic model instance containing extra `password`
+- C) A `JSONResponse({"id": 1, "password": "secret"})` returned directly
+- D) A list of dicts each containing `password`
+
+<details><summary>Answer</summary>
+
+**C.** Returning a `Response` instance directly bypasses `response_model` validation and projection, so FastAPI sends the constructed JSON as-is. Data values (A, B, D) pass through the declared model and lose undeclared fields.
+
+- Why not A/B/D: FastAPI validates and serialises data return values through `response_model`, filtering fields not declared by `UserOut`.
+- Ref: [modules/15-fastapi-and-pydantic-services.md](../modules/15-fastapi-and-pydantic-services.md#21-invariant-i1-egress-filter-totality), https://fastapi.tiangolo.com/tutorial/response-model/
+
+</details>
+
+### Q-PYTHON-077 · FastAPI & ASGI · difficulty 2 · scenario
+
+A route declares a `yield` dependency that opens a database session, takes a Pydantic request body, and schedules a `BackgroundTasks` job that uses the session. A client posts a body that fails validation. On the pinned FastAPI/Starlette stack, what happens?
+
+- A) Neither the dependency nor the handler runs; the background task is scheduled after the 422 response.
+- B) The dependency opens and closes for the 422 request; the handler is skipped and no background task runs; on a valid request the order is handler, background task, teardown.
+- C) The handler runs with partially validated data, then the background task runs, then the dependency closes.
+- D) Teardown always runs before `BackgroundTasks`, so the session is closed before the job starts.
+
+<details><summary>Answer</summary>
+
+**B.** Dependency resolution and validation occur together; a `yield` dependency opened during resolution still receives its `finally` teardown when validation returns `422`, while the handler never executes. For valid requests the pinned order is handler -> `BackgroundTasks` (or stream exhaustion) -> `yield` teardown, so the session is still open inside a best-effort background task.
+
+- Why not A: `yield` dependencies open during dependency resolution even when validation fails, and no background task is scheduled because the handler never runs.
+- Why not C: invalid input returns `422` before handler execution.
+- Why not D: teardown runs after background tasks and streaming exhaustion, not before them.
+- Ref: [modules/15-fastapi-and-pydantic-services.md](../modules/15-fastapi-and-pydantic-services.md#41-invariant-i3-dependency-lifecycle-bracket), https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-with-yield/
+
+</details>
+
+### Q-PYTHON-078 · FastAPI & ASGI · difficulty 1 · single
+
+Why can `GET /items/special` return `422` when both `/items/special` and `/items/{item_id}` are registered on the same FastAPI app?
+
+- A) FastAPI sorts routes alphabetically, so `/items/{item_id}` always wins.
+- B) Starlette checks routes in declaration order; if `/items/{item_id}` is declared first, `"special"` matches it and fails `int` validation without falling through.
+- C) Pydantic rejects all static path segments that overlap a parameter name.
+- D) The `422` comes from CORS preflight validation.
+
+<details><summary>Answer</summary>
+
+**B.** Route matching is first-match in declaration order. Once `/items/{item_id}` matches the path shape, a failed integer conversion returns `422` and never tries later routes. Declare literal routes such as `/items/special` before parameterised ones.
+
+- Why not A: routes are not alphabetically sorted.
+- Why not C: overlapping static and parameterised routes are valid; order determines the winner.
+- Why not D: CORS preflight is an `OPTIONS` exchange and does not convert path parameters.
+- Ref: [modules/15-fastapi-and-pydantic-services.md](../modules/15-fastapi-and-pydantic-services.md#3-routing-precedence-and-status-codes), https://fastapi.tiangolo.com/tutorial/path-params/
+
+</details>
+
+### Q-PYTHON-079 · FastAPI & ASGI · difficulty 2 · multi
+
+Which statements about FastAPI execution boundaries and CORS on the pinned Starlette `1.11.2` stack are TRUE? (Select TWO)
+
+- A) An `async def` handler with a blocking database call can stall every concurrent request on that worker's event loop.
+- B) A plain `def` handler runs in a bounded worker threadpool and is appropriate for synchronous drivers.
+- C) `allow_origins=["*"]` with `allow_credentials=True` makes Starlette emit `*` and causes browsers to reject credentialed requests.
+- D) Defining an `UploadFile` route requires no optional form parser dependency.
+
+<details><summary>Answer</summary>
+
+**A and B.** The event loop is single-threaded; blocking inside `async def` starves all tasks on that worker, while plain `def` handlers are dispatched to the AnyIO threadpool. On Starlette `1.11.2`, wildcard origins with credentials reflect the request `Origin` and set `Access-Control-Allow-Credentials: true`, which browsers accept from any origin (so C is false), and `UploadFile` routes require `python-multipart` installed (D is false).
+
+- Why not C: Starlette reflects the origin rather than emitting `*` when credentials are allowed; the resulting configuration permits credentialed any-origin reads.
+- Why not D: `python-multipart` is required at route-definition time for form/upload parsing.
+- Ref: [modules/15-fastapi-and-pydantic-services.md](../modules/15-fastapi-and-pydantic-services.md#5-sync-and-async-execution-boundaries), https://www.starlette.io/middleware/#corsmiddleware
+
+</details>
+
+### Q-PYTHON-080 · FastAPI & ASGI · difficulty 2 · scenario
+
+A security review finds a FastAPI service configured with `CORSMiddleware(allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])` and a route returning `JSONResponse({"id": 1, "password": "secret"})` under `response_model=UserOut`. What are the two defects and the minimal fixes?
+
+- A) The browser blocks the wildcard response; remove `allow_credentials`. The route should return an ORM object instead.
+- B) Starlette reflects any request `Origin` with credentials allowed, so any site can make credentialed reads; replace the wildcard with an explicit allowlist and test the headers. The direct `JSONResponse` bypasses `response_model`; return a data model-compatible value or project fields explicitly before constructing the response.
+- C) Both defects disappear if the route is changed to `async def`.
+- D) FastAPI automatically strips extra fields from every `Response` object and the CORS issue only affects WebSockets.
+
+<details><summary>Answer</summary>
+
+**B.** Two independent boundaries fail: CORS wildcard plus credentials on Starlette `1.11.2` reflects the attacker origin with `Access-Control-Allow-Credentials: true`, and returning a `Response` directly bypasses `response_model` so undeclared fields such as `password` are emitted. Use an explicit origin allowlist with a header assertion test, and never return an unprojected hand-built response on a projected route.
+
+- Why not A: the browser does not reject the reflected credentialed response on this pinned version, and returning an ORM object does not fix CORS.
+- Why not C: `async def` changes execution scheduling, not CORS or `response_model` projection.
+- Why not D: FastAPI trusts direct `Response` objects and sends them unchanged; CORS applies to HTTP requests, not only WebSockets.
+- Ref: [modules/15-fastapi-and-pydantic-services.md](../modules/15-fastapi-and-pydantic-services.md#61-middleware-onion-and-cors), https://fastapi.tiangolo.com/tutorial/cors/
+
+</details>
 
 ## Timed Mock Examination: Senior / Staff Python Engineer Loop
 

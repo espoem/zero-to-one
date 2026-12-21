@@ -386,7 +386,56 @@ File-sync architectures replace fixed offsets with **Content-Defined Chunking (C
 
 ---
 
-## 7. Interview Drill
+## 7. Recommendation Feed Funnel: Retrieve → Pre-Rank → Rank → Re-Rank
+
+A recommendation feed is a latency-bounded ranking funnel rather than a single model call. The catalogue is too large to score exhaustively per request, so the serving path reduces candidate cardinality in stages while preserving recall for the final top-20 list:
+
+```mermaid
+flowchart LR
+  Cat["Catalogue<br/>10M items"] --> Ret["Retrieve (60 ms)<br/>10M → 1K"]
+  Ret --> Pre["Pre-rank (30 ms)<br/>1K → 200"]
+  Pre --> Rank["Rank (50 ms)<br/>200 → 50"]
+  Rank --> ReRank["Re-rank (30 ms)<br/>50 → 20"]
+  ReRank --> Serve["Serve (top 20 + 20 ms network)<br/>within 200 ms budget"]
+  Serve -.->|"async feature + impression log"| Log["Training Log<br/>avoids training-serving skew"]
+```
+
+For `100M` daily users with `20` feed loads per user per day, average request rate is `100M × 20 / 86,400 ≈ 23,148 QPS`. Pre-rank scores the `1,000` retrieved candidates per load (`~23.15M` cheap evaluations/s on average), while the heavier multi-task ranker scores the `200` survivors (`~4.63M` ranker scores/s on average) before peak-factor buffering. The latency budget decomposes additively, `T_total = T_retrieve + T_pre-rank + T_rank + T_re-rank + T_network`: the numbers `60 + 30 + 50 + 30 + 20 = 190 ms < 200 ms` are **per-stage budget caps (worst-case allocations)** that must be enforced with deadlines/timeouts, not a measured `p95`. The end-to-end `p95` still has to be measured under real queueing, tail correlation, and parallel stage overlap; a sum of stage caps bounds worst-case latency only if each stage enforces its cap. Candidate counts must be monotone non-increasing across stages; shrinking a stage can only reduce downstream work. The sizing model assumes each stage receives its full input cardinality; a post-filter candidate shortage (for example `reRank < 20`) must be handled explicitly by backfill or exploration slots rather than silently dropping the response (`funnelUnderfill` in the proof reports the shortfall).
+
+| Stage | Candidate Cardinality | Main Mechanism | Failure Mode to Design Against |
+| :-- | :-: | :-- | :-- |
+| Retrieve | `10M → 1K` | Two-tower embeddings + ANN, trending/fallback sources | Cold start; filter starvation when ACL or locale filters are applied post-ANN |
+| Pre-rank | `1K → 200` | Cheap features, popularity prior, rule filters | Popularity and position bias crowding out fresh content |
+| Rank | `200 → 50` | Multi-task ranker (click, watch time, skip) | Offline AUC improving while online engagement falls |
+| Re-rank | `50 → 20` | Diversity, business constraints, exploration slots | Filter bubble; delayed feedback poisoning labels |
+| Serve | `20` | Feature logging, position-bias correction, cache | Training-serving skew if served features are not logged with the prediction |
+
+The funnel is a composition layer over [`algorithms/dsa`](../../../algorithms/dsa/README.md) ANN search, [`ai-engineering` Module 02](../../ai-engineering/modules/02-rag-pipeline-and-vector-retrieval.md) retrieval sizing, [`algorithms/ml-foundations`](../../../algorithms/ml-foundations/README.md) ranking and evaluation metrics, and [`algorithms/ml-foundations` Module 01 §2](../../../algorithms/ml-foundations/modules/01-python-for-ai-and-data-engineering.md#2-feature-engineering-pipelines--data-leakage-prevention) for dataset leakage prevention and point-in-time join mechanics; keep model details in those owners and keep the stage boundaries, QPS math, latency budget, feature logging, and cold-start/exploration policy here. The deterministic sizing and stage-budget accounting proof is [`examples/25-circuit-breaker-and-recommendation-funnel.test.ts`](../examples/25-circuit-breaker-and-recommendation-funnel.test.ts); it validates monotone/over-budget specs, reports candidate shortfall, and treats the `190 ms` sum as a budget allocation whose end-to-end `p95` must be measured.
+
+### 7.1 Feature Parity and Temporal Leakage in the Training–Serving Loop
+
+The funnel diagram's feedback arrow is a contract, not a data dump. Two invariants decide whether offline evaluation predicts online behaviour. **Training–serving feature parity** requires that for the same entity and event time $t$, the feature vector computed by the training pipeline equals the vector logged at serving time: $f_{\text{train}}(x, t) = f_{\text{serve}}(x, t)$. In practice this means one feature definition shared by both paths or a feature store with point-in-time joins; duplicate offline and online SQL is a reliable way to ship a model whose online AUC is below its offline AUC.
+
+**Temporal leakage** is any use of information that was not observable at prediction time. Three common forms are (a) a feature computed from events after the request timestamp, (b) a random train/test split that mixes future and past rows, and (c) a label or aggregate that is backfilled after the fact into a training snapshot. The point-in-time join rule is: a training row for request time $t$ may read only events with event time $\le t$ and availability time (when the value was created or ingested into the serving store) $\le t$. If availability is enforced by a declared ingestion-lag bound instead of an availability timestamp, the bound must be stated and proven to cover the lag; event time alone does not exclude backfilled aggregates. Evaluation must split by time rather than by random row. A minimal point-in-time snapshot and time split can be tested without a model:
+
+```text
+FEATURIZE(events, key, cutoff):
+  eligible := [e in events where e.key = key
+                 and e.event_time <= cutoff
+                 and e.created_time <= cutoff]   # future and backfilled events are invisible
+  return sum(e.weight for e in eligible)
+
+TEMPORAL_SPLIT(events, threshold):
+  train := [e in events where e.event_time < threshold]
+  test  := [e in events where e.event_time >= threshold]
+  require max(train.event_time) < min(test.event_time)
+```
+
+Feedback is also delayed and selective: a click label arrives after the impression, and only items placed in the visible top-20 receive clicks. Log served features and impressions with request timestamps, maintain an exploration slot for cold or uncertain items, and train on the logged policy rather than treating missing observations as negative labels. The proof suite checks that future events and events backfilled after the cutoff cannot change a point-in-time feature snapshot and that a temporal split maintains strict ordering in [`examples/25-circuit-breaker-and-recommendation-funnel.test.ts`](../examples/25-circuit-breaker-and-recommendation-funnel.test.ts).
+
+---
+
+## 8. Interview Drill
 
 ### Question 1: How do you decide when to replace PostgreSQL full-text search with Elasticsearch/OpenSearch, and which three knobs do you tune first when tail latency spikes?
 
@@ -463,5 +512,21 @@ With fixed-size chunking (splitting at strict 4 MB byte offsets), inserting even
 A heuristic watermark like `max(event_time) - 30s` advances past the closed 1-minute tumbling window long before the offline mobile device reconnects 20 minutes later. If the pipeline enforces zero allowed lateness, those delayed clicks are silently dropped, undercounting billable impressions.
 
 To reconcile accuracy against low-latency dashboards: (1) emit an immediate speculative Top-$K$ snapshot when the 30s watermark passes; (2) configure an **allowed lateness** window (e.g., 1 hour) in Flink so events arriving within $[W_{\text{end}}, W_{\text{end}} + 1\text{ hr}]$ update the retained window state and emit **idempotent downstream delta/retraction updates**; and (3) route events arriving past 1 hour to a **dead-letter side output** reconciled asynchronously into the immutable warehouse ledger (or handled via Kappa replay) so financial billing never drops late events while real-time dashboards stay sub-minute fresh.
+
+</details>
+
+### Question 9: Size a recommendation feed for 100M daily users and justify where the latency and scoring work goes.
+
+<details><summary>Model Answer</summary>
+
+At `20` loads per user per day, average request rate is `100M × 20 / 86,400 ≈ 23,148 QPS`. The funnel reduces candidates monotonically: retrieve `10M → 1K` by ANN/two-tower candidates (`~60 ms` cap), pre-rank `1K → 200` with cheap features (`~30 ms` cap, about `23.15M` evaluations/s at average load), rank `200 → 50` with the multi-task model (`~50 ms` cap, about `4.63M` scores/s), and re-rank `50 → 20` for diversity/business policy (`~30 ms` cap), plus `~20 ms` network — a `190 ms` sum of per-stage caps inside a `200 ms` ceiling. Those caps are a budget allocation to enforce with deadlines, not a proven end-to-end `p95`; measure the `p95` under production traffic and peak-factor buffering. Cold-start risk must be handled with exploration slots and popularity/position-bias controls; log served features and impressions asynchronously so training-serving skew is measurable, and do not let popularity or position bias collapse fresh-content recall.
+
+</details>
+
+### Question 10: Your offline recommender evaluation reports excellent AUC, but the online funnel underperforms. How do you test for training–serving skew and temporal leakage?
+
+<details><summary>Model Answer</summary>
+
+First compare feature vectors for the same request and event timestamp between the offline training pipeline and the features actually logged at serving time; they must be equal (feature parity), which usually requires one shared feature definition or a feature store with point-in-time joins rather than duplicated SQL. Second, audit the training snapshot for temporal leakage: a row for request time $t$ may only read events with both `event_time <= t` and availability/creation time `created_time <= t` (or a declared and proven ingestion-lag bound); any future event, post-hoc label backfill whose creation time is after the cutoff, or random train/test split that mixes future and past rows invalidates the offline estimate. Evaluate with a time-based split and verify offline-online agreement on logged features and served impressions. Finally, log impressions and served features asynchronously, account for delayed and selective feedback (clicks arrive late and only for shown items), keep exploration slots for cold items, and correct position bias instead of treating missing observations as negatives. The future-event, backfill-exclusion, and time-split invariants are proved in `examples/25-circuit-breaker-and-recommendation-funnel.test.ts`.
 
 </details>

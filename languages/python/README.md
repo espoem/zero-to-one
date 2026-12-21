@@ -2,13 +2,13 @@
 
 A rigorous, production-grade engineering curriculum covering modern Python 3.15, from compiler internals and bytecode execution mechanics to PEP 695 static typing, structured concurrency, and PEP 703 free-threaded architecture. Theoretical concepts are grounded in primary PEP specifications and CPython runtime architecture, accompanied by deterministic, executable test suites and property-based test suites using Pytest and Hypothesis.
 
-> Verified against Python 3.15.2, uv 0.13.6 on 2026-10-30
+> Verified against Python 3.15.2, uv 0.13.6, FastAPI 0.168.3, Starlette 1.11.2, Pydantic 2.14.4, and httpx2 2.18.1 on 2026-12-20
 
 ---
 
 ## 1. Syllabus & Curriculum Structure
 
-The curriculum is organized as a progressive technical narrative spanning 14 in-depth modules:
+The curriculum is organized as a progressive technical narrative spanning 15 in-depth modules:
 
 ```mermaid
 flowchart TD
@@ -35,7 +35,8 @@ flowchart TD
         M12["12. Performance Profiling & Optimization"]
         M13["13. Production Python & Security Defenses"]
         M14["14. Then vs Now, Evolution & Capstone"]
-        M08 --> M09 --> M10 --> M11 --> M12 --> M13 --> M14
+        M15["15. FastAPI, Pydantic & ASGI Service Architecture"]
+        M08 --> M09 --> M10 --> M11 --> M12 --> M13 --> M14 --> M15
     end
 ```
 
@@ -55,6 +56,7 @@ flowchart TD
 12. [Module 12: Performance Profiling & Optimization](modules/12-performance-profiling-and-optimization.md): Profiling taxonomy (deterministic tracing vs statistical sampling), `cProfile` & `pstats` metrics (`tottime` vs `cumtime`), micro-optimizations (local variable caching, string `join`, `__slots__`), SIMD vectorization & Rust native extensions (PyO3).
 13. [Module 13: Production Python & Security](modules/13-production-python-and-security.md): Structured JSON logging, PEP 686 UTF-8 default mode, Unix signal orchestration (`SIGTERM` graceful draining), minimal multi-stage Docker builds with `uv`, security vulnerability mitigations: `pickle` RCE, `subprocess` command injection, path traversal.
 14. [Module 14: Then vs Now, Version History & Capstone](modules/14-then-vs-now-version-history-and-capstone.md): Evolution from Python 2.7 $\to$ 3.8 $\to$ 3.11 $\to$ 3.15, Version history matrix, Capstone Project: High-Performance Distributed Asynchronous Task Orchestrator with backpressure, structured worker pools, context propagation, and graceful shutdown.
+15. [Module 15: FastAPI, Pydantic & ASGI Service Architecture](modules/15-fastapi-and-pydantic-services.md): ASGI request path, Pydantic v2 validation and egress projection (`response_model`, including the direct-`Response` bypass), declaration-order routing, `Depends` lifecycle and `yield` cleanup including `422` and background-task ordering, sync vs async execution boundaries, middleware/CORS/security wiring (Starlette `1.11.2` credentialed wildcard reflection), uploads with `python-multipart`, WebSockets, best-effort `BackgroundTasks` limits, OpenAPI contract testing, and FastAPI 0.165–0.168 / Pydantic v1 $\to$ v2 migration notes.
 
 ---
 
@@ -79,7 +81,7 @@ This curriculum provides comprehensive coverage for the primary industry certifi
 - GUI frameworks (Tkinter, PyQt) and client-side web development.
 
 - **Coverage Matrix**: Complete mapping of exam objectives and weightings across modules and tests in [`exams/README.md`](exams/README.md).
-- **Question Bank & Mock Exam**: 75 detailed questions and a 90-minute Staff-level timed mock exam in [`exams/interview.md`](exams/interview.md).
+- **Question Bank & Mock Exam**: 80 detailed questions and a 90-minute Staff-level timed mock exam in [`exams/interview.md`](exams/interview.md).
 
 ---
 
@@ -90,7 +92,7 @@ All tooling dependencies are resolved and pinned locally via `mise` (`.mise.toml
 ### Running the Test Suite
 
 ```bash
-# Execute all 82 hermetic unit and property tests
+# Execute all 101 hermetic unit and property tests
 mise exec -- uv run pytest
 
 # Run static type checking with strict mypy configuration
@@ -112,3 +114,4 @@ Lint and format checks: `uv run ruff check .` and `uv run ruff format --check .`
 - **Test Runner**: `pytest` 9.2.0 with `hypothesis` 6.170.14
 - **Linter & Formatter**: `ruff` 0.17.3
 - **Type Checker**: `mypy` 2.4.1 (Strict Mode)
+- **Web Framework Proof Stack (Module 15)**: FastAPI 0.168.3, Starlette 1.11.2, Pydantic 2.14.4, httpx2 2.18.1

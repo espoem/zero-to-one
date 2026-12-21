@@ -518,6 +518,8 @@ sequenceDiagram
 
 ### 4.5 Admission Control and Adaptive Concurrency Limits
 
+> **Primitive cross-link:** The language-neutral mutex, counting-semaphore permit invariant, and Coffman deadlock conditions behind bounded concurrency and worker-pool admission are owned by [`algorithms/dsa` Module 14 §2.4](../../../algorithms/dsa/modules/14-parallel-algorithms-concurrency-and-interview-execution.md#4-mutual-exclusion-semaphores-and-shared-state-races).
+
 Rate limiting and concurrency limiting are complementary: a rate limiter bounds arrivals per key, while a concurrency limit bounds how many requests may be inflight against a dependency at once. Little's Law connects them: with latency $W$, the maximum sustainable throughput at concurrency $L$ is $\lambda_{\max} = L / W$. A dependency that suddenly slows from $50\text{ ms}$ to $500\text{ ms}$ cannot sustain the same concurrency, so either throughput falls or the queue grows; an adaptive concurrency limit detects the slowdown and reduces $L$ before the queue explodes.
 
 #### Google SRE Client-Side Adaptive Throttling
@@ -619,6 +621,21 @@ The practical rules:
 - Check the remaining deadline before every retry; never retry a request whose deadline has passed.
 - Set the deadline from the user's latency budget, not from the sum of per-hop timeouts, which would multiply tail latency across the chain.
 
+### 5.3 Circuit Breaker State Machine and Probe Invariant
+
+A circuit breaker is a three-state machine with explicit admission rules, not a boolean flag. In **CLOSED**, calls flow normally and **consecutive** failures are counted (this machine does not implement a rolling failure-rate window; state that if you need one); when the threshold trips, the breaker enters **OPEN** and records the trip time. In **OPEN**, calls fail fast with zero downstream invocations until the cooldown elapses. The transition to **HALF-OPEN** is lazy: it happens on the next `admit(now)` at or after `openedAt + cooldown` using a monotonic clock, so reading `state` before any call still reports `OPEN`. **HALF-OPEN** admits at most `maxHalfOpenProbes` concurrent probe permits. `admit(now)` returns an opaque permit token (or `null`); `complete(permit, now, success)` settles only a token that is outstanding for that generation, is idempotent for duplicate/unknown permits, and ignores stale-generation probes for state transitions while still releasing their slot. A failed or expired probe returns the breaker to **OPEN**, starts a new generation, and restarts the cooldown; `successThreshold` successful probes in the current generation close it and reset failure counters. Every probe has a **deadline** (`probeTimeoutMs`), so a hung caller cannot leak a probe slot forever; config is validated at construction (`failureThreshold >= 1`, `successThreshold >= 1`, `maxHalfOpenProbes >= 1`, `cooldownMs >= 0`, `probeTimeoutMs > 0`). This generic async per-dependency machine belongs here; the synchronous multi-provider LLM router with timeout classification is owned by [`Module 25 §4.3`](25-reliable-ai-systems.md#43-multi-provider-bulkhead-circuit-breakers-and-degradation-ladders) and `examples/lib/`.
+
+```mermaid
+flowchart LR
+  Start["Start"] --> Closed["CLOSED<br/>admit(now) returns permit; count consecutive failures"]
+  Closed -->|"failure threshold reached"| Open["OPEN<br/>reject all calls until cooldown"]
+  Open -->|"cooldown elapsed on next admit(now)"| HalfOpen["HALF-OPEN<br/>new generation; at most maxHalfOpenProbes active probe permits across generations"]
+  HalfOpen -->|"current probe fails or times out / reopen + restart cooldown"| Open
+  HalfOpen -->|"successThreshold current probes pass / reset failures"| Closed
+```
+
+The executable state machine is [`examples/25-circuit-breaker-and-recommendation-funnel.test.ts`](../examples/25-circuit-breaker-and-recommendation-funnel.test.ts). Its proof obligations are: (1) while `state = OPEN` and `now < openedAt + cooldown`, `admit(now) = null` for every call; (2) concurrent active probes never exceed `maxHalfOpenProbes`, including stale probes from a previous generation; (3) a current-generation probe failure (or timeout) transitions to `OPEN` and restarts the cooldown; (4) `successThreshold` successful current-generation probes restore `CLOSED` and reset failure counters; (5) duplicate/unknown/stale completions cannot close or trip the breaker; (6) a hung probe expires at `probeTimeoutMs` and re-opens the breaker; (7) invalid config throws `RangeError`. Keep one breaker per dependency and per tenant/isolation domain; a global breaker turns one slow dependency into a system-wide outage.
+
 ---
 
 ## 6. Then vs Now
@@ -676,6 +693,7 @@ Between 2021 and 2026, distributed systems experienced a profound shift from bes
 | M/M/1 and M/M/c latency knee, Little's Law, FIFO versus LIFO goodput under overload | `../examples/05-queueing-and-tail-latency.test.ts` |
 | Fan-out tail amplification ($1 - 0.99^n$) and hedged-request extra load | `../examples/05-queueing-and-tail-latency.test.ts` |
 | Retry amplification and metastable overload versus retry budget plus circuit breaker | `../examples/05-queueing-and-tail-latency.test.ts` |
+| Circuit-breaker state machine: zero calls while OPEN before cooldown, bounded HALF-OPEN probes, probe failure re-open and success reset | `../examples/25-circuit-breaker-and-recommendation-funnel.test.ts` |
 | Redis atomic Lua limiter (`EVALSHA`) and distributed integration behavior | `../examples/08-redis-integration.test.ts` |
 
 ---
@@ -691,6 +709,7 @@ Between 2021 and 2026, distributed systems experienced a profound shift from bes
 - [ ] Classify requests into priority tiers and define what is shed at each load level.
 - [ ] Control fan-out tail latency with hedges or ties, and suppress them when a dependency is degraded.
 - [ ] Enforce a retry budget and full jitter, and propagate end-to-end deadlines.
+- [ ] Configure one circuit breaker per dependency/isolation domain with bounded `maxHalfOpenProbes`, explicit cooldown, and probe-failure re-open semantics.
 - [ ] Alert on rejection rate, limiter unavailability, queue depth, and DLQ age, not on individual `429`s.
 
 ---

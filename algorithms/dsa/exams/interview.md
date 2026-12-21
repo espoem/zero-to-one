@@ -1661,6 +1661,50 @@ Tic-tac-toe, X to move, board `XX. / OO. / ...`. A depth-1 minimax with an evalu
 
 ---
 
+## Supplementary Delta Questions
+
+### Q-DSA-081 · Sorting, Selection & Search Invariants · difficulty 2 · single
+
+An in-place selection sort runs on `[(2,a),(2,b),(1,c)]` and moves the minimum into the prefix boundary. Which claim is correct?
+
+- A) The result is stable and performs at most `n-1` comparisons.
+- B) The result reverses the two equal `2` keys (unstable), performs exactly `n(n-1)/2` comparisons, and at most `n-1` effective exchanges.
+- C) Selection sort is adaptive: it performs `n-1` comparisons on already-sorted input.
+- D) Bubble sort is unstable because it swaps adjacent out-of-order pairs.
+
+<details><summary>Answer</summary>
+
+**B.** Selection sort finds the minimum of the unsorted suffix and swaps it into the prefix boundary; swapping `(1,c)` across `(2,b)` produces `[(1,c),(2,b),(2,a)]`, reversing equal keys. It always compares exactly `n(n-1)/2` pairs regardless of order and makes at most `n-1` effective exchanges (zero when sorted), which can suit write-costly media. Bubble sort is stable because it only swaps adjacent strict inversions and is adaptive via early exit.
+
+- Why not A: selection sort's inner loop always compares every suffix pair; instability is shown by the counterexample.
+- Why not C: selection sort is not adaptive; bubble/insertion sort are adaptive.
+- Why not D: adjacent equal-key pairs are never swapped by bubble sort, so equal-key order is preserved.
+- Ref: [modules/04-sorting-selection-and-search-invariants.md](../modules/04-sorting-selection-and-search-invariants.md#11-elementary-sorts-bubble-and-selection-invariants-clrs-2), CLRS §2
+
+</details>
+
+### Q-DSA-082 · Interview Patterns, Trees & DP · difficulty 2 · single
+
+Which pairing of invariant and complexity is correct for a half-open interval sweep line, binary-lifting LCA, and tree DP for maximum-weight independent set?
+
+- A) Sweep line maintains a sorted suffix and runs $O(n)$; binary lifting answers LCA in $O(1)$ with no preprocessing; tree DP is $O(n^2)$.
+- B) Sweep line maintains that the active set equals all intervals covering the current coordinate (`O(n log n)` sort); binary lifting jumps powers of two for $O(n \log n)$ preprocessing and $O(\log n)$ query; postorder tree DP with `take[u]`/`skip[u]` is $O(n)$.
+- C) Sweep line processes openings before closings for half-open intervals so touching intervals overlap; binary lifting requires a balanced BST; tree DP is $O(\log n)$.
+- D) All three require $O(n^2)$ worst-case time and no invariants beyond sortedness.
+
+<details><summary>Answer</summary>
+
+**B.** Sweep line sorts `(coordinate, delta)` events (closing before opening for half-open intervals) and maintains the active set equal to intervals covering the current coordinate; sorting dominates at $O(n \log n)$ and the scan is $O(n)$. Binary lifting preprocesses `up[k][v]` in $O(n \log n)$ and answers LCA in $O(\log n)$ by consuming depth bits and descending jumps. Tree DP evaluates each node from its children in postorder with `take`/`skip` states, $O(n)$ total.
+
+- Why not A: sweep line is not a sorted-suffix invariant, binary lifting requires $O(n \log n)$ preprocessing for $O(\log n)$ queries, and tree DP is linear.
+- Why not C: for half-open intervals closing events must be processed before opening events at ties; binary lifting uses a jump table, not a BST.
+- Why not D: these are linearithmic/linear algorithms with explicit invariants.
+- Ref: [modules/05-interview-patterns-linear-and-pointers.md](../modules/05-interview-patterns-linear-and-pointers.md#6-sweep-line-event-order-active-set-invariant), [modules/06-trees-heaps-and-priority-queues.md](../modules/06-trees-heaps-and-priority-queues.md#lowest-common-ancestor-lca-parent-climbing-binary-lifting-and-euler-tour-rmq), [modules/10-dynamic-programming-foundations-to-advanced.md](../modules/10-dynamic-programming-foundations-to-advanced.md#2-tree-dp-subtree-dp-and-rerooting)
+
+</details>
+
+---
+
 ## Part 2: Timed Mock Examination (90 Minutes)
 
 This mock examination simulates a comprehensive **Staff-Level DSA Technical Interview Loop** (4 problems, 90 minutes).

@@ -81,6 +81,18 @@ Modern inference engines (vLLM RadixAttention, SGLang, hosted prompt-caching API
 4. Session-scoped retrieved RAG evidence and memory.
 5. Per-turn user query and volatile runtime metadata (`current_date`, `request_id`).
 
+**Dated vendor terms for hosted prompt caching.** Prefix-cache pricing and TTLs are commercial terms, not model invariants; every number below was verified against the Claude API prompt-caching documentation on `2026-12-20` and must be re-checked before quoting in production:
+
+| Term | Documented behaviour (verified 2026-12-20) |
+| :-- | :-- |
+| **TTL** | Default `5 min`, refreshed at no extra cost each time the cached prefix is used; optional `1 h` TTL at higher write cost. TTL starts at the beginning of the request that writes or reads the entry, not at the end of the response. |
+| **Write multiplier** | `5 min` cache writes cost `1.25x` the base input token price; `1 h` cache writes cost `2x` the base input price. |
+| **Read/refresh multiplier** | Standard models charge `0.1x` base input for cache hits and refreshes; the current pricing table lists per-model exceptions (for example `0.05x` for some newer Opus/Sonnet models, and `0.025x` for Fable 5.1, Fable 5.2, Mythos 5.1, and Mythos 5.2, while Fable 5 and Mythos 5 cache hits are `0.1x`), so read the model row rather than assuming one multiplier. |
+| **Breakpoints** | Up to `4` cache breakpoints total (`cache_control`); explicit breakpoints and a top-level automatic `cache_control` share the same four-slot budget, so combining four explicit breakpoints with automatic caching is rejected. Changing content at a breakpoint invalidates that segment and everything after it; earlier segments remain reusable. |
+| **Usage accounting** | `total_input_tokens = cache_read_input_tokens + cache_creation_input_tokens + input_tokens`; `input_tokens` counts only content after the last cache breakpoint. |
+
+Because these terms change with vendors and models, the durable engineering rule is the prefix invariant (static-to-volatile ordering) and the measurement habit (`cache_read_input_tokens / total_input_tokens`), not memorised discounts.
+
 ### 3.3 Multilingual BPE Fertility, Self-Consistency & Effective Context Benchmarks
 
 - **Multilingual Token Fertility**: Because BPE vocabularies allocate more merges to high-frequency English corpora, morphologically rich or non-Latin scripts (`Czech`, `Hindi`, `Thai`, `Arabic`) exhibit `1.5×–4×` higher **fertility** (tokens per word), directly inflating input/output latency, cost, and context consumption. Always budget token limits per target locale rather than assuming English character ratios.
@@ -109,6 +121,8 @@ Grammar-constrained decoding engines (**XGrammar**, **Outlines**, **llguidance**
 | **Syntax & Key Closure** | Inference engine `CFG`/`FSM` token mask (`strict: true`) | Prose preambles, markdown fences, missing keys, invalid enum strings | Truncation (`finish_reason: "length"`), safety `"refusal"`, dynamic per-request schemas busting grammar compile cache (`10–100 ms` first-hit cost) |
 | **Type Coercion & Cross-Field Rules** | Host runtime validator (**Zod**, **Pydantic**, TypeScript guards) | Negative amounts, `refund > orderTotal`, invalid regex/email formats, stale cached shapes | Semantic hallucinations (`citationId` pointing to a real-looking but unretrieved doc) |
 | **Domain & Grounding Invariants** | **Validator Sandwich** Bottom Bun ([`system-design` M25](../../system-design/modules/25-reliable-ai-systems.md#23-bottom-bun-mandatory-output-guardrails-on-every-egress-path)) | Ungrounded citations, PII/secret leakage, RBAC/ACL violations | Upstream retrieval gaps (addressed via RAG evaluation in Module 05) |
+
+**Python realisation — Pydantic validation with a bounded retry.** In Python services, `pydantic.BaseModel` is the runtime validator: decode the model's text with `Plan.model_validate_json(raw)` and retry only on `ValidationError`, with a hard attempt cap and a fail-closed error on the final failure that chains the last validation error for diagnostics. The schema enforces field bounds (`min_length`, `ge`/`le`) before the plan reaches a tool; the retry loop must never be unbounded. A pinned `pydantic 2.14.4` test in [`examples/python/test_mcp_python_realisations.py`](../examples/python/test_mcp_python_realisations.py) verifies that a malformed first response is rejected, a valid second response succeeds, and a persistent failure raises after the configured attempt count with the last `ValidationError` as its cause.
 
 ---
 

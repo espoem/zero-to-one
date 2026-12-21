@@ -34,6 +34,7 @@ The curriculum is structured into 9 rigorous modules:
 - General Kubernetes cluster administration and custom resource development (covered in [Kubernetes Curriculum](../kubernetes/README.md)).
 - Advanced service mesh traffic management and eBPF kernel packet manipulation (covered in [Networking Architecture](../../architecture/networking/README.md)).
 - General programming language syntax and data structure design (covered in individual language tracks).
+- Jenkins administration and a standalone Jenkins tutorial: Jenkins appears only as an architectural comparison and migration context in Module 09 §6 and Module 01 §7.1; Jenkins primary-documentation facts are verified there, but this track stays GitLab-scoped.
 
 ## Certifications & Exams
 

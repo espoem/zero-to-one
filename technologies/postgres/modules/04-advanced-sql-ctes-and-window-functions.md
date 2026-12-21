@@ -218,6 +218,74 @@ SELECT
 FROM sensor_telemetry;
 ```
 
+### 6.1 SQL Gaps and Islands: Row-Number Difference Grouping
+
+A **gap-and-islands** query finds maximal runs of consecutive values (dates, IDs, sequence numbers). The standard window trick assigns every row a row number in the same order as the sequence; subtract that row number from a numeric/date value to get a **group key that stays constant across a consecutive run and changes at every gap**:
+
+```sql
+WITH distinct_days AS (
+    SELECT DISTINCT activity_date
+    FROM daily_activity
+),
+grouped AS (
+    SELECT activity_date,
+           activity_date - ROW_NUMBER() OVER (ORDER BY activity_date)::int AS island_key
+    FROM distinct_days
+)
+SELECT MIN(activity_date) AS island_start,
+       MAX(activity_date) AS island_end,
+       COUNT(*) AS consecutive_days
+FROM grouped
+GROUP BY island_key
+ORDER BY island_start;
+```
+
+**Invariant:** within an island, both `activity_date` and `ROW_NUMBER()` increase by exactly one per row, so their difference `island_key` is constant; at a gap, the date jumps by more than one while the row number jumps by one, so the key changes. Deduplicate dates first (a duplicate date would increment the row number without advancing the date and create a false gap). An equivalent `LAG` formulation flags each start with `activity_date - LAG(activity_date) > 1` and takes a running `SUM` of the flag; both are $O(n \log n)$ from the sort unless an index supplies order. For integer IDs the same `value - ROW_NUMBER()` trick works because both operands are integers; for dates cast the row number to `int` so PostgreSQL uses date-minus-integer arithmetic.
+
+### 6.2 Product Analytics: Parameterised DAU/WAU/MAU, Cohorts, and Churn
+
+Define the **activity predicate** once as a parameter (for example `event = 'session_start'`), along with the event timestamp timezone and the window definition; changing the metric must change the predicate, not quietly change the timezone or include bots. DAU is the count of distinct active users per UTC day:
+
+```sql
+SELECT date_trunc('day', occurred_at AT TIME ZONE 'UTC') AS day,
+       COUNT(DISTINCT user_id) AS dau
+FROM events
+WHERE event = 'session_start'
+GROUP BY day
+ORDER BY day;
+```
+
+For WAU/MAU, define whether the window is **calendar-aligned** or **rolling**: rolling 7-day active users at each day $d$ count distinct users with an event in $[d-6, d]$; express it with `generate_series` over days and a range join (or a window frame over a daily user-day table), and state the choice in the metric definition. Cohort retention assigns each user to the month of their first qualifying activity, then computes for each period index $k \ge 0$:
+
+$$\text{Retention}(C, k) = \frac{|\{u \in C : \text{active in period } k\}|}{|C|}, \qquad \text{Churn}(C, k) = 1 - \text{Retention}(C, k)$$
+
+```sql
+WITH first_seen AS (
+    SELECT user_id,
+           date_trunc('month', MIN(occurred_at) AT TIME ZONE 'UTC') AS cohort_month
+    FROM events
+    WHERE event = 'session_start'
+    GROUP BY user_id
+),
+activity AS (
+    SELECT DISTINCT user_id,
+           date_trunc('month', occurred_at AT TIME ZONE 'UTC') AS active_month
+    FROM events
+    WHERE event = 'session_start'
+)
+SELECT f.cohort_month,
+       ((EXTRACT(YEAR FROM a.active_month) - EXTRACT(YEAR FROM f.cohort_month)) * 12
+        + (EXTRACT(MONTH FROM a.active_month) - EXTRACT(MONTH FROM f.cohort_month)))::int AS period_index,
+       COUNT(DISTINCT a.user_id) AS active_users,
+       COUNT(DISTINCT a.user_id)::numeric / COUNT(DISTINCT f.user_id) AS retention
+FROM first_seen f
+JOIN activity a USING (user_id)
+GROUP BY f.cohort_month, period_index
+ORDER BY f.cohort_month, period_index;
+```
+
+**Parameterisation rule:** the same skeleton defines **user activity churn** or **subscription churn** only after fixing the activity predicate, cancellation event source, observation window, and timezone; those are different metrics and must not share a label. Cohort period 0 is by construction the cohort size (100% retention). Do not compare cohorts of different sizes without reporting the denominator, and remember that calendar-month arithmetic via `EXTRACT` is not the same as `age()` or a 30-day window.
+
 ---
 
 ## 7. Multi-Dimensional Aggregation: `GROUPING SETS`, `ROLLUP` & `CUBE`
@@ -277,6 +345,21 @@ GROUP BY account_id;
 | **Window Pushdown** | Full partition evaluated before filtering | RunCondition optimization in executor | Enhanced incremental sorting for window aggregates |
 | **Null Navigation** | Required custom aggregates / PL/pgSQL | Required custom subqueries | PG19 native **`IGNORE NULLS`** clause |
 
+### 8.1 PostgreSQL vs MySQL Dialect Notes for Analytics Queries
+
+MySQL syntax does not run verbatim in PostgreSQL. Verify function names, date arithmetic, and interval syntax against the pinned PostgreSQL 18 documentation before running:
+
+| Task | PostgreSQL 18 (verified syntax) | MySQL contrast (do not copy into PostgreSQL) |
+| :-- | :-- | :-- |
+| Month/day bucket | `date_trunc('month', ts AT TIME ZONE 'UTC')` | `DATE_FORMAT(ts, '%Y-%m-01')` |
+| Date difference in days | `date_b - date_a` (integer for `date`), or `EXTRACT(EPOCH FROM (ts_b - ts_a))/86400` | `DATEDIFF(date_b, date_a)` (no PostgreSQL `DATEDIFF`) |
+| Series generation | `generate_series(start_ts, end_ts, interval '1 day')` | Recursive CTE / calendar table |
+| Conditional aggregate | `COUNT(*) FILTER (WHERE status = 'paid')` | `SUM(status = 'paid')` or `CASE` |
+| Top-1 per group | `DISTINCT ON (group_key) ... ORDER BY group_key, metric DESC` or `ROW_NUMBER()` | `ROW_NUMBER()` / MySQL 8 window functions |
+| Timestamp arithmetic | `ts + interval '7 days'`, `ts1 - ts2` gives `interval` | `DATE_ADD(ts, INTERVAL 7 DAY)`, `TIMESTAMPDIFF` |
+
+Both engines support standard window functions (`ROW_NUMBER`, `RANK`, `LAG`, `LEAD`, `SUM OVER`), but function names and implicit casts differ. Test SQL in the pinned engine (`examples/04-advanced-sql-ctes-and-window-functions.ts` runs on PGlite/PostgreSQL 18 semantics) rather than assuming cross-dialect syntax.
+
 ---
 
 ## Interview Drill
@@ -307,4 +390,12 @@ In cyclic graphs (e.g., $A \rightarrow B \rightarrow A$), recursion continues in
 <details><summary>5. What is the operational advantage of `FILTER (WHERE ...)` over `CASE WHEN` inside aggregate functions?</summary>
 
 The `FILTER (WHERE condition)` clause is SQL-standard and directly instructs the aggregation node to discard non-matching tuples before feeding them into the accumulator. With `CASE WHEN condition THEN val ELSE NULL END`, the expression must still be evaluated for every tuple and passed to the aggregate function, which checks for `NULL`. The `FILTER` syntax is more concise, less error-prone with count functions (`COUNT(val)` vs `COUNT(*)`), and optimizes execution speed in the executor.
+</details>
+
+<details><summary>6. Why does `activity_date - ROW_NUMBER() OVER (ORDER BY activity_date)` identify consecutive-date islands, and what breaks it?</summary>
+
+Within a consecutive run, both the date and the row number increase by one per row, so their difference is constant; at a gap, the date jumps by more than one while the row number jumps by one, changing the key. It breaks if duplicate dates are not removed first (the row number advances without the date) or if a non-consecutive numeric domain is used without normalizing; use `DISTINCT` dates and validate that the key changes exactly at gaps. A `LAG` + running-sum boundary formulation is equivalent.
+
+- Ref: [modules/04-advanced-sql-ctes-and-window-functions.md](04-advanced-sql-ctes-and-window-functions.md#61-sql-gaps-and-islands-row-number-difference-grouping), PostgreSQL 18 docs: https://www.postgresql.org/docs/18/functions-window.html
+
 </details>

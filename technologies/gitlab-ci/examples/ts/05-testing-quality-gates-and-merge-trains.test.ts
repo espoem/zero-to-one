@@ -136,3 +136,27 @@ test('negative test: invalid failure index in merge train throws an error', () =
 
   assert.throws(() => simulateMergeTrainCascade(train, 5), /Invalid failure index/);
 });
+
+function contractGate(contracts: ReadonlyArray<{ consumer: string; verified: boolean }>): {
+  allowed: boolean;
+  blockedBy: string[];
+} {
+  const blockedBy = contracts.filter((c) => !c.verified).map((c) => c.consumer);
+  return { allowed: blockedBy.length === 0, blockedBy };
+}
+
+test('contract gate: provider merge is blocked when any consumer expectation fails verification', () => {
+  const passing = contractGate([
+    { consumer: 'web-checkout', verified: true },
+    { consumer: 'mobile-app', verified: true },
+  ]);
+  assert.equal(passing.allowed, true);
+  assert.deepEqual(passing.blockedBy, []);
+
+  const failing = contractGate([
+    { consumer: 'web-checkout', verified: true },
+    { consumer: 'mobile-app', verified: false },
+  ]);
+  assert.equal(failing.allowed, false);
+  assert.deepEqual(failing.blockedBy, ['mobile-app']);
+});

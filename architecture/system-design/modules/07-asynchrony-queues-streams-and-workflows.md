@@ -187,6 +187,8 @@ As $\lambda \to \mu$, $\rho \to 1$ and $W_q \to \infty$, while throughput stays 
 
 ### 5.2 Bounding Queues and Propagating Backpressure
 
+> **Primitive cross-link:** The language-neutral mutex, counting-semaphore permit invariant, and Coffman deadlock conditions behind bounded concurrency and worker-pool admission are owned by [`algorithms/dsa` Module 14 §2.4](../../../algorithms/dsa/modules/14-parallel-algorithms-concurrency-and-interview-execution.md#4-mutual-exclusion-semaphores-and-shared-state-races).
+
 The defense is to bound the queue and make the bound visible. A bounded queue with maximum depth $Q_{max}$ admits new work only while $L_q < Q_{max}$; when full, it rejects immediately with `429` or `503` and a `Retry-After` hint. This converts an unbounded latency blow-up into a bounded, explicit rejection that the caller can handle.
 
 Backpressure must then propagate outward: the edge load balancer or API gateway sheds excess load, the caller retries with jittered backoff (Module 08), and the producer slows down. Reactive Streams, gRPC flow control, TCP windowing, and Kubernetes pod scaling are all mechanisms for propagating a downstream bound back to the producer. The design goal is **static stability**: the system should reject work it cannot serve rather than accept work it cannot finish.

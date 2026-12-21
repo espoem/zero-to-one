@@ -70,6 +70,20 @@ Every reliable AI architecture must budget **cost per request**, **effective gat
 | **3. Tiered Router (`80%` Mid-Tier + `20%` Frontier) + `70%` Prefix Cache** | `1.0x` | `35%` | Blended `$0.0021 / miss` | `156M tokens/day` | **`$138 / day`** (`89.8%` savings) |
 | **4. Runaway Unbounded Agent Bug (`S = 20` loop on `2%` of traffic)** | `20x` on `2%` | `0%` | Growing context (`325k` in/run) | `650M+ tokens/day` | **`$2,100+ / day`** (unbounded blast!) |
 
+| Typical Escalation Order (heuristic at fixed model/token budget) | Mechanism | Controlling Section / Proof |
+| :-- | :-- | :-- |
+| 1. Answer cache | Exact or guarded cache hit returns with zero model calls | [§4.2](#42-exact-caching-provider-prefix-caching-and-the-semantic-cache-false-hit--poisoning-trap) cache accept predicate |
+| 2. Small model / prompt cache | One short call, or one call with a reused stable prefix | [`ai-engineering` M01 §3](../../ai-engineering/modules/01-llm-fundamentals-prompt-and-context-engineering.md), [`M06 §2.1`](../../ai-engineering/modules/06-llmops-serving-observability-and-cicd.md) |
+| 3. Single big call | One frontier call with a large prompt | §1.3 cost equation |
+| 4. RAG lookup | Retrieve first, then one grounded call | [`ai-engineering` M02](../../ai-engineering/modules/02-rag-pipeline-and-vector-retrieval.md)/[`M03`](../../ai-engineering/modules/03-advanced-rag-patterns.md) |
+| 5. Tool call | Model call, tool effect, second model call | [`ai-engineering` M04 §2](../../ai-engineering/modules/04-agent-harness-and-orchestration-engineering.md) |
+| 6. Structured-output retry | Conditional: validation failure triggers another model call | [`ai-engineering` M01 §4.2](../../ai-engineering/modules/01-llm-fundamentals-prompt-and-context-engineering.md) |
+| 7. Reflection | Draft plus independent critique/fix call (bounded rounds) | [`ai-engineering` M04 §4.1](../../ai-engineering/modules/04-agent-harness-and-orchestration-engineering.md) evaluator-optimizer |
+| 8. Agent loop | Plan, act, observe, repeat under step/token/USD caps | [§4.4](#44-bounded-agent-loops-tool-boundary-authorization-and-owasp-llm-top-102025-mapping) bounded loops; §1.3 quadratic input growth |
+| 9. Multi-agent debate | Every participant pays for reasoning and merge overhead | [`ai-engineering` M04 §4.1](../../ai-engineering/modules/04-agent-harness-and-orchestration-engineering.md), [`M09`](../../ai-engineering/modules/09-ai-engineering-vocabulary.md) |
+
+This ordering is a **heuristic, not an invariant**: it assumes a fixed model and token budget and that each added mechanism always executes. Conditional rungs have expected cost `base + p_trigger * retry_cost`, so a low-failure structured-output retry can be cheaper than an always-executed tool call; RAG can be cheaper than prompt-stuffing when retrieval replaces a large prompt; a capped one-step agent loop can cost the same as one tool call; and a fixed-N small-model debate can cost less than a long 20-step frontier loop. Numeric multipliers such as `×1` through `×100` are illustrative only and depend on model, token count, cache hit rate, and retries. Start at the cheapest rung that passes the task's quality gate and add autonomy or additional agents only when the measured quality gain exceeds the cost and latency increase.
+
 ### 1.4 Primary Literature & Specification Matrix
 
 | Source / Specification | Year | Core Mechanism | Why It Matters Here |
