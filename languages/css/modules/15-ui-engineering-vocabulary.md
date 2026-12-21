@@ -215,6 +215,39 @@ There is **no universal numeric cutoff** such as "at most five pie slices" or "a
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Fluid clamp() without a rem term ignores browser zoom**
+
+- **Naive assumption / failure mode:** A heading sized with `clamp(1.5rem, 4vw, 3rem)` is assumed to scale accessibly because its endpoints use rem.
+- **Mechanism and observable signal:** Between the bounds the middle `4vw` term depends only on viewport width, so increasing browser text zoom or user font size leaves mid-range text unchanged; a 200% text zoom check shows the heading not growing and possibly crowding following content.
+- **Production practice and trade-off:** Include a font-relative component in the middle term such as `clamp(1rem, 0.9rem + 0.5vw, 1.25rem)` and test at 200% zoom; adding rem keeps zoom responsive but slightly narrows the fluid range.
+
+**Case 2: Hairline borders rendered at fractional device pixel ratios thicken or blur**
+
+- **Naive assumption / failure mode:** A `1px` border is assumed to be one crisp physical pixel on every display.
+- **Mechanism and observable signal:** At a 3x device pixel ratio a CSS pixel maps to three physical pixels, and fractional borders can be snapped across pixel boundaries; hairlines look thick on high-DPI screens and blurry at fractional DPR, breaking the visual weight of dense tables.
+- **Production practice and trade-off:** Use `0.5px` or DPR-aware media-query adjustments for true hairlines where supported and verify at common DPRs; thinner borders can disappear or render inconsistently in older engines.
+
+**Case 3: Loading-button resize shifts layout and invites double submission**
+
+- **Naive assumption / failure mode:** Replacing a button label with a spinner during submission is assumed to be harmless because the control remains visible.
+- **Mechanism and observable signal:** The spinner is narrower than the label, so the button shrinks, neighboring controls shift, and the "clicked" state moves the hit target; users click again before the request settles. Locking geometry and guarding the handler with `aria-disabled` and a status announcement prevents both the shift and duplicate submits.
+- **Production practice and trade-off:** Fix width and height while loading and keep the control focusable with an explicit guard instead of the `disabled` attribute; geometry locking needs a designed minimum width per button size.
+
+## Expert and Niche Boundary Cases
+
+- **The module table term set and glossary must stay in two-way sync — Trigger:** Adding a new UI term to a module table without a glossary row, or adding a glossary row that the module never teaches. **Observable signal:** The vocabulary invariant reports the missing term as a non-empty diff instead of letting the two documents drift silently. **Blast radius:** Designers and engineers querying different documents receive conflicting definitions and miss concepts during reviews. **Decision/containment rule:** Update both files in the same change and run the vocabulary suite before merging. Proof: [`../examples/15-ui-vocabulary-invariants.test.ts`](../examples/15-ui-vocabulary-invariants.test.ts) › `"indexes every term the module teaches"` — asserts every `| **term** |` row in the module is present in the glossary.
+- **Glossary rows must be well-formed and unique — Trigger:** Adding a duplicated term or a row missing Czech equivalent, definition, or source column. **Observable signal:** The invariant reports duplicate normalized terms or a malformed row with its line number. **Blast radius:** Broken table rows corrupt glossary parsing and make the bilingual index unreliable for learners. **Decision/containment rule:** Keep every row four columns with a unique term and a citation, and fix reported lines before continuing. Proof: [`../examples/15-ui-vocabulary-invariants.test.ts`](../examples/15-ui-vocabulary-invariants.test.ts) › `"keeps every glossary row a well-formed 4-column table row"`, `"keeps glossary terms unique"` — asserts no row has an empty term, Czech field, definition, or source and no normalized term appears twice.
+- **The module interview drill stays bounded with visible answers — Trigger:** Appending more than ten drill questions or removing `<details>` answer blocks from the module. **Observable signal:** The invariant fails when the count of answer disclosures leaves the 5 to 10 range or the drill heading is missing. **Blast radius:** Unbounded drill banks lose parity with the track standard and hide answers from self-test flows. **Decision/containment rule:** Keep five to ten drill entries with collapsible answers and update them in the same change as the module prose. Proof: [`../examples/15-ui-vocabulary-invariants.test.ts`](../examples/15-ui-vocabulary-invariants.test.ts) › `"ends the module with a bounded Interview Drill with answers"` — asserts the drill heading exists and between 5 and 10 `<details>` answers are present.
+
+## Continuity
+
+- **Previous module:** [Module 14: CSS Architecture & Design Tokens](14-css-architecture-and-design-tokens.md) supplies the token, layer, and component architecture that this vocabulary names and constrains.
+- **Study path:** Stop 15 of 15 in the ordered route in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route); mastery ladder row in [Mastery Ladder](../STUDY-PATH.md#mastery-ladder).
+- **Cross-track ownership:** [system-design · Module 30 §6: Usability Evaluation, Metrics, Accessibility and Ethical UX](../../../architecture/system-design/modules/30-design-vocabulary-ii-product-interface-ux.md#6-usability-evaluation-metrics-accessibility-and-ethical-ux) owns product and UX vocabulary primitives; this track owns the UI-engineering term lexicon and its implementation consequences in CSS.
+- **Cross-track ownership:** [security-identity · Module 15 §3: Web, Browser and API Controls](../../../architecture/security-identity/modules/15-security-vocabulary-primitives.md#3-web-browser-and-api-controls) owns browser security controls and DOM XSS vocabulary; this track owns styling, accessibility, and interface-engineering terms only.
+
 ## 10. Interview Drill
 
 <details><summary>1. Why is `outline: none` without a replacement an accessibility defect, even if the design "looks cleaner"?</summary>

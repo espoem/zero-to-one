@@ -12,3 +12,17 @@ All P0, P1, P2, and P3 findings for `technologies/argocd` have been fully resolv
 8. **Verification Gate**: All local test suites, linter, formatter, wrap, table, link, and mermaid checks pass cleanly (`exit 0`).
 
 Updated `.agents/reviews/argocd.md` verdict to **Approved**.
+
+## Mastery revitalization lane (OpenCode delegated lane) · 2026-12-20
+
+- Completed mastery layers in all 11 modules (33 Study Cases, 33 Expert bullets), added `STUDY-PATH.md`, 11 pseudocode markers linked to `examples/ts/lib/argocd-model.ts`, 3 positive + 3 negative TLA-ts specs with faithful mutants, expanded the bank to 125 questions (Q-ARGO-001–125), added full 60-question CGOA and CAPA mocks, anchored all 125 exam `Ref:` lines with official URLs, and a complete scoring key. Track gates and scoped root checks passed.
+- TLA-ts triage:
+  - `examples/ts/tla/05-drift-reconciliation.tla.ts`, `07-appproject-boundary.tla.ts`, `09-rollout-progress.tla.ts`: modeled invariants with seeded-bug negative specs.
+  - `evaluateOpenGitOpsPrinciples`: tla: not applicable — pure four-boolean scoring helper with no finite state machine.
+  - `generateRepoServerCacheKey`: tla: not applicable — pure deterministic string composition.
+  - `resolveMultiSourceValues`: tla: not applicable — stateless token replacement over a string.
+  - `sortSyncWaveItems`: tla: not applicable — pure deterministic tuple sort with no transition system.
+  - `evaluateMatrixGenerator`: tla: not applicable — stateless Cartesian product.
+  - `validateEnvironmentPromotion`: tla: not applicable — stateless ordered-ladder predicate.
+  - `calculateControllerShard`: tla: not applicable — pure bounded hash/modulo function.
+  - `evaluateDAGTopologicalSort`: tla: not applicable — stateless acyclic DFS traversal, exhaustively unit-tested; no mutable protocol state.

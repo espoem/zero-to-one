@@ -1,6 +1,6 @@
 # 12 · Performance, Testing, Upgrades & Production Operations
 
-> **Track:** `technologies/react` · **React:** 19.3.1 · **Proofs:** [`examples/12-perf-testing/perf-testing.test.tsx`](../examples/12-perf-testing/perf-testing.test.tsx), [`examples/12-perf-testing/virtual-window.ts`](../examples/12-perf-testing/virtual-window.ts)
+> **Track:** `technologies/react` · **React:** 19.3.1 · **Proofs:** [`examples/12-perf-testing/perf-testing.test.tsx`](../examples/12-perf-testing/perf-testing.test.tsx), [`examples/12-perf-testing/virtual-window.ts`](../examples/lib/12-virtual-window.ts)
 >
 > **Cross-links.** Core Web Vitals measurement and the browser rendering pipeline: [languages/css](../../../languages/css/README.md); testing theory (pyramid, property-based, mutation testing) is proposed for [languages/javascript](../../../languages/javascript/README.md); bundling and chunking in depth belong to the build tool. Supply-chain security (SBOM, signing, Renovate policies): [technologies/gitlab-ci](../../gitlab-ci/README.md). Monitoring, RUM and alerting: [technologies/observability](../../observability/README.md).
 
@@ -39,12 +39,20 @@ This module turns the mechanics of Modules 01–11 into operational practice: ho
 4. **Make big updates non-blocking**: `startTransition`/`useDeferredValue` (Module 05).
 5. **Virtualise long lists.** Render only rows that intersect the viewport:
 
+<!-- algorithm: VISIBLE-RANGE lib=../examples/lib/12-virtual-window.ts#visibleRange -->
+
 ```text
 VISIBLE-RANGE(scrollTop, viewport, h, n, k)
-  first ← ⌊scrollTop / h⌋
-  last  ← ⌈(scrollTop + viewport) / h⌉
-  return [max(0, first − k), min(n, last + k))
+1   // invariant: every row intersecting [scrollTop, scrollTop + viewport) lies in [start, end), and 0 ≤ start ≤ end ≤ n
+2   first ← ⌊scrollTop / h⌋
+3   last ← ⌈(scrollTop + viewport) / h⌉
+4   start ← min(n, max(0, first − k))
+5   end ← min(n, last + k)
+6   end ← max(start, end)
+7   return [start, end)
 ```
+
+**Optimizations:** the range is computed by O(1) arithmetic with no scan over the n rows, and clamping to `[0, n]` handles scroll positions before the first row and past the end; overscan k mounts extra rows to smooth fast scrolling, trading O(k) extra commit work for fewer blank frames. **Complexity.** O(1) time and O(1) space per call; O(viewport / h + 2k) rows are rendered.
 
 Invariant: every row intersecting `[scrollTop, scrollTop + viewport)` lies in the range, and the range has $O(\text{viewport}/h + 2k)$ rows regardless of $n$. Tests: the worked example (10,000 rows → 26 rendered), a fast-check property for coverage and bounds, and a rendered windowed list mounting 12 of 10,000 rows. Libraries (TanStack Virtual, react-window) add variable heights, measurement and scroll anchoring. CSS `content-visibility: auto` is a cheaper alternative when DOM size, not React work, is the problem.
 
@@ -169,7 +177,7 @@ The 2025–2026 RSC advisories (Module 07 §7) changed the operational stance fo
 1. **Know your exposure.** Any app with React Server Components (Next.js App Router, React Router RSC, Waku, Parcel RSC, `@vitejs/plugin-rsc`) runs the Flight reply decoder — whether or not you wrote Server Functions.
 2. **Keep the lockstep.** `react`, `react-dom` and `react-server-dom-*` on the same exact version; frameworks that vendor React (Next.js) are upgraded as a unit.
 3. **Automate.** Renovate/Dependabot for React packages and the framework, with security updates auto-merged when CI is green.
-4. **Gate in CI.** A test that fails when the installed `react-server-dom-*` is below the patched floor of its line (this track's Module 07 gate: 19.0.8 / 19.1.9 / 19.2.8 / any 19.3).
+4. **Gate in CI.** A test that fails when the installed `react-server-dom-*` is below the patched floor of its line (this track's Module 07 gate: 19.0.9 / 19.1.10 / 19.2.9 / 19.3.1+).
 5. **Subscribe** to the React blog security posts and GitHub advisories for `facebook/react` → `react/react`.
 6. **Defence in depth** for Server Functions: authN/authZ/validation (Module 07 §6.1), request body size limits, rate limits, timeouts.
 7. **Client-side:** CSP + Trusted Types (19.3, Module 11 §5); never `dangerouslySetInnerHTML` unsanitised input; React's `javascript:` URL blocking is a backstop, not a policy (Module 01).
@@ -229,6 +237,40 @@ Dates of the 19.x releases are from the npm registry; earlier ones from the Reac
 | Removed APIs and ignored `propTypes`/`defaultProps`; string refs throw | "upgrading 18 → 19: removed APIs" (5 tests) |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A dashboard alerts on Profiler `baseDuration` for an already memoised tree**
+
+- **Naive assumption / failure mode:** A performance dashboard treats `baseDuration` from `onRender` as the time the last commit spent rendering and pages the team whenever it exceeds a budget.
+- **Mechanism and observable signal:** `actualDuration` is the time spent rendering the commit (lower when memoisation skips children), while `baseDuration` estimates a full re-render without memoisation; a compiled or memoised subtree shows a low `actualDuration` but a high `baseDuration` on every commit, producing false regression alerts.
+- **Production practice and trade-off:** Alert on `actualDuration` and commit counts per interaction from a profiling build, and use `baseDuration` only as a comparative estimate of memoisation value; the trade-off is that profiling builds add overhead and cannot serve as production builds.
+
+**Case 2: Forgetting to restore the act environment flag poisons later tests**
+
+- **Naive assumption / failure mode:** A test sets `IS_REACT_ACT_ENVIRONMENT = false` to observe production root callbacks outside `act`, then relies on test order or an afterEach hook that only unmounts roots.
+- **Mechanism and observable signal:** Later tests in the same worker file stop receiving expected `act` warnings or see uncaught errors delivered differently because the global flag is still false; observable signals are missing warning assertions on one run and order-dependent passes when a single file is run in isolation.
+- **Production practice and trade-off:** Toggle the global flag inside `try/finally` and restore it in an `afterEach`, keeping only the smallest test outside `act`; the trade-off is extra harness code against nondeterministic suite behaviour.
+
+**Case 3: Patch automation upgrades `react` but leaves `react-server-dom-webpack` behind**
+
+- **Naive assumption / failure mode:** A dependency bot bumps `react` and `react-dom` to a security patch but does not update the server renderer package because it is a separate dependency.
+- **Mechanism and observable signal:** `react` and `react-dom` must be the exact same version and the server DOM package is pinned in lockstep in this track; a mismatch triggers an incompatible versions error at load or runtime. The observable signal is a failing startup/import test immediately after the bot's PR merges.
+- **Production practice and trade-off:** Group `react`, `react-dom`, `react-server-dom-*` and framework pins in one update PR and gate CI on equality plus the per-line advisory floor; the trade-off is less granular automated merging against avoiding a partial upgrade window.
+
+## Expert and Niche Boundary Cases
+
+- **Calling `lazy()` inside a component creates a new component type on every render — Trigger:** a page component defines `const Widget = lazy(async () => …)` in its render body and re-renders with a changed prop. **Observable signal:** the loader runs twice (two loads) and the child remounts, showing a new `widget 2` element after the old one is replaced. **Blast radius:** repeated network loads, Suspense fallback flicker, lost child state, and remount of the whole lazy subtree on every parent render. **Decision/containment rule:** declare `lazy` at module scope and preload on user intent; treat a `lazy` call inside render as a defect caught by `static-components`/review. Proof: [`../examples/12-perf-testing/perf-testing.test.tsx`](../examples/12-perf-testing/perf-testing.test.tsx) › `"NEGATIVE: lazy() inside a component creates a new type each render (remount + reload)"` — asserts the loader runs twice across two renders when `lazy` is called during render.
+- **`react-dom/test-utils` still exports only a deprecated `act` re-export — Trigger:** a test imports `act` from `react-dom/test-utils` and awaits it. **Observable signal:** the call logs a console error matching `ReactDOMTestUtils.act` is deprecated in favor of `React.act`. **Blast radius:** legacy test helpers disappear in React 19, and a future removal of the re-export will break every remaining import at module load. **Decision/containment rule:** import `act` from `react` and migrate RTL/`findBy*` usage to the current API rather than relying on the deprecated re-export. Proof: [`../examples/12-perf-testing/perf-testing.test.tsx`](../examples/12-perf-testing/perf-testing.test.tsx) › `"react-dom/test-utils act is deprecated in favour of React.act"` — asserts the deprecation message when calling the test-utils `act`.
+- **The visible window never drops an intersecting row and stays inside `[0, count]` — Trigger:** generate arbitrary `count`, `scrollTop`, `viewport`, `rowHeight`, and `overscan` values within the property ranges, including scroll positions past the end. **Observable signal:** for every generated input `0 <= start <= end <= count`, and whenever a first visible row exists it lies inside `[start, end)` with the last visible row covered. **Blast radius:** an off-by-one clamp can mount out-of-range rows or drop the last intersecting row at the bottom edge, causing blank flashes or invalid keys. **Decision/containment rule:** clamp both ends to `[0, count]` and enforce `end >= start`; add the same property test when adapting the range formula to variable-height rows. Proof: [`../examples/12-perf-testing/perf-testing.test.tsx`](../examples/12-perf-testing/perf-testing.test.tsx) › `"property: the window always covers the viewport and stays within bounds"` — asserts bounds and viewport coverage across generated inputs.
+
+## Continuity
+
+- **Previous module:** [Module 11: Animation & DOM Platform Integration](11-animation-and-dom-platform.md) supplies the DOM platform behaviors whose measurement and upgrade risks this module manages in production.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 12 of 12, the closing operations, testing and version-history module for the track.
+- **Cross-track ownership:** [languages/css · Module 13 §1: The Rendering Pipeline (Chromium RenderingNG)](../../../languages/css/modules/13-rendering-pipeline-and-performance.md#1-the-rendering-pipeline-chromium-renderingng) owns style, layout, paint and compositing internals; this track adds React Profiler, Performance Tracks and virtualisation as React-side levers over that pipeline.
+- **Cross-track ownership:** [architecture/security-identity · Module 12 §1: Supply Chain Threat Vectors & Attack Topologies](../../../architecture/security-identity/modules/12-supply-chain-and-dependency-security.md#1-supply-chain-threat-vectors--attack-topologies) owns supply-chain threat modelling, lockfiles and SLSA; this track adds RSC patch-floor CI gates and lockstep React package upgrades.
+- **Cross-track ownership:** [architecture/distributed-systems · Module 12 §4: Formal Methods: TLA+ and PlusCal](../../../architecture/distributed-systems/modules/12-verification-testing-and-fault-injection.md#4-formal-methods-tla-and-pluscal) owns bounded model checking and invariant-audit theory; this track adds bounded TLA-ts models for keyed reconciliation, the fetch reducer, update-queue rebasing and lane selection.
 
 ## Interview Drill
 

@@ -12,7 +12,8 @@
   },
   "scripts": {
     "typecheck": "tsc -p . && tsc -p examples/12-typing-ui-frameworks/react && tsc -p examples/12-typing-ui-frameworks/solid && tsc -p examples/14-strict-fp-es2024-vs-es6/tsconfig.es2024.json && tsc -p examples/14-strict-fp-es2024-vs-es6/tsconfig.es6.json",
-    "test": "node --test \"examples/**/*.test.ts\"",
+    "test": "node --test \"examples/**/*.test.ts\" && npm run test:tla",
+    "test:tla": "node ../../tools/tla-check/run.mjs examples/tla",
     "test:module": "node --test",
     "lint": "oxlint -c ../../.oxlintrc.json .",
     "fmt": "oxfmt -c ../../.oxfmtrc.json .",

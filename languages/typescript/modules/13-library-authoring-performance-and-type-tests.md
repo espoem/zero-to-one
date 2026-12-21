@@ -384,6 +384,40 @@ Rows up to 5.8 come from model knowledge of the release history at month granula
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Assignment narrowing makes a type test pass on the wrong type**
+
+- **Naive assumption / failure mode:** A library author tests `map` by declaring `const r: Result<number, 'E1'> = ok(2)` and asserts the result is `Result<string, 'E1'>`, assuming `r` keeps its annotated union type at every use.
+- **Mechanism and observable signal:** Flow narrowing at an assignment narrows a union-typed variable to the member the initializer fits, so `r` is `Ok<number>` at the later call; `E` has no inference source and `map(r, String)` becomes `Result<string, unknown>`, which the type test either encodes incorrectly or hides.
+- **Production practice and trade-off:** Use type-only `declare const` inputs inside uncalled functions for assertions that need a full union, and keep one executable test for the runtime path; the split makes clear which assertions run and which are type-only, at the cost of a little boilerplate per public generic.
+
+**Case 2: `typesVersions` is ignored once `exports` exists**
+
+- **Naive assumption / failure mode:** A package adds a modern `exports` map for bundlers and keeps a `typesVersions` fallback for consumers on older compilers, assuming both resolution mechanisms are consulted together.
+- **Mechanism and observable signal:** `typesVersions` is only consulted when `exports` is absent or for older resolution modes; with `exports` present, legacy consumers follow the export conditions and either miss declarations or hit an unresolved specifier, observed as consumer-side errors unless tested under `nodenext`.
+- **Production practice and trade-off:** Document and test a minimum TypeScript version, or keep the conditional export branches compatible with that minimum, rather than relying on `typesVersions`; this simplifies the manifest but makes the supported compiler floor an explicit compatibility commitment.
+
+**Case 3: TS 7 trace output is split across parallel checkers**
+
+- **Naive assumption / failure mode:** A performance investigation runs `tsc --generateTrace` in the default multi-checker mode and assumes a single `types.json` map explains every hot type, or reuses a trace analyzer written for one dump file.
+- **Mechanism and observable signal:** With four checkers, TS 7 writes one `types_N.json` per checker plus `trace.json`; tools that read only the first type dump miss IDs owned by other checkers, so trace events point at unresolved type IDs and the identified hotspot is incomplete.
+- **Production practice and trade-off:** Re-run the trace with `--singleThreaded` when reading type dumps by hand, or teach the analysis tool about per-checker files; the serial run is slower but produces one coherent type table, while automated tools can stay parallel if they merge all per-checker maps.
+
+## Expert and Niche Boundary Cases
+
+- **Inferred export types that need private dependency names fail declaration emit — Trigger:** Exporting `const value = make()` where `make` returns a type from a nested `node_modules` dependency that consumers cannot name. **Observable signal:** `tsc` reports **TS2883** for the unannotated export, while a sibling export annotated with `{ s: string }` compiles cleanly. **Blast radius:** Published `.d.ts` files reference types consumers cannot resolve, breaking downstream type-checking even though the JavaScript is valid. **Decision/containment rule:** Annotate every exported value whose inferred type crosses package boundaries with a publicly nameable type. Proof: [`../examples/13-library-authoring/library-authoring.test.ts`](../examples/13-library-authoring/library-authoring.test.ts) › `"declaration emit: an inferred type that can't be named portably is TS2883 in tsc 7"` — compiles the nested-`node_modules` scratch project and asserts the exact diagnostic list `['TS2883']` for the unannotated file only.
+- **Non-tail recursion fails at 48 elements while tail recursion reaches 1000 — Trigger:** Building a tuple of length `N` with a non-tail recursive conditional and again with an accumulator tail-recursive form. **Observable signal:** The depth fixture produces exactly two **TS2589** errors at the `Fail48` and `Fail1000` lines under TS 7.0.2. **Blast radius:** Deep mapped or tuple helpers that wrap the recursive call hit instantiation-depth errors far sooner than the tail-recursion loop limit. **Decision/containment rule:** Make the recursive reference the entire conditional branch and add base cases for non-literal inputs, or cap recursion with a depth counter. Proof: [`../examples/13-library-authoring/library-authoring.test.ts`](../examples/13-library-authoring/library-authoring.test.ts) › `"recursion limits in 7.0.2: non-tail recursion fails at 48 elements, tail recursion at 1000"` — compiles the depth fixture and asserts two TS2589 lines at the specific fixture lines for `Fail48` and `Fail1000`.
+- **An `@ts-expect-error` that no longer fires is itself an error — Trigger:** Fixing the type error on a line that still carries a `@ts-expect-error` directive. **Observable signal:** The compiler emits exactly **TS2578** ("Unused '@ts-expect-error' directive") instead of silently accepting the line. **Blast radius:** Negative type tests rot silently with `@ts-ignore` but stay honest with `@ts-expect-error`; the reverse is that legitimate fixes now require removing the directive. **Decision/containment rule:** Always write negative type tests with `@ts-expect-error` and a comment naming the expected diagnostic. Proof: [`../examples/13-library-authoring/library-authoring.test.ts`](../examples/13-library-authoring/library-authoring.test.ts) › `"a @ts-expect-error that no longer fires is itself an error (TS2578)"` — compiles the unused-expect-error fixture and asserts the exact diagnostic list `['TS2578']`.
+
+## Continuity
+
+- **Previous module:** [Module 12: Typing UI Frameworks — React & Solid (Typing Only)](12-typing-ui-frameworks.md) covered framework-facing types; this module packages public types as declarations, verifies them with type tests, and manages their performance.
+- **Next module:** [Module 14: Strict Functional Programming Library Design: ES2024 vs ES6](14-strict-fp-library-es2024-vs-es6.md) applies the authoring rules to a full dual-profile TypeScript library with ADTs, transducers, lenses, and explicit finite-state machines.
+- **Study path:** Stop 13 of the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [javascript · Module 08 §6: Package `exports` and conditions at runtime](../../../languages/javascript/modules/08-modules.md#6-package-exports-and-conditions-at-runtime) owns runtime `exports` condition resolution; this track adds the publisher-side manifest rules, `types` condition placement, and attw/publint verification.
+- **Cross-track ownership:** [javascript · Module 07 §1: A promise is a state machine plus a reaction list](../../../languages/javascript/modules/07-async-in-depth.md#1-a-promise-is-a-state-machine-plus-a-reaction-list) owns async runtime semantics; this track adds the `Awaited` type and async function return-type checks used in public API type tests.
+
 ## Interview Drill
 
 <details><summary>1. What does <code>isolatedDeclarations</code> buy you, and what does it cost?</summary>

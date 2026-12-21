@@ -325,50 +325,58 @@ A **DaemonSet** ensures that all (or some subset of) nodes run a single copy of 
 
 ## 7. Formal Algorithm: Deployment Rolling Update Reconciliation
 
+<!-- algorithm: RECONCILE_DEPLOYMENT_ROLLING_UPDATE lib=../examples/ts/lib/kubernetes-model.ts#reconcileDeploymentRollingUpdate -->
+
 ```text
-Algorithm: ReconcileDeploymentRollingUpdate
+RECONCILE_DEPLOYMENT_ROLLING_UPDATE(Deployment D, ListOfReplicaSets AllRS)
 Input: Deployment D, ListOfReplicaSets AllRS
 
-Invariant 1: Total live pods across all RS never exceeds D.Spec.Replicas + D.Spec.Strategy.RollingUpdate.MaxSurge.
-Invariant 2: Total ready pods across all RS never drops below D.Spec.Replicas - D.Spec.Strategy.RollingUpdate.MaxUnavailable.
-Invariant 3: Rolling updates complete only when TargetRS.Replicas == D.Spec.Replicas and TargetRS.ReadyReplicas == D.Spec.Replicas.
+// invariant: Total live pods across all RS never exceeds D.Spec.Replicas + D.Spec.Strategy.RollingUpdate.MaxSurge.
+// invariant: Total ready pods across all RS never drops below D.Spec.Replicas - D.Spec.Strategy.RollingUpdate.MaxUnavailable.
+// invariant: Rolling updates complete only when TargetRS.Replicas == D.Spec.Replicas and TargetRS.ReadyReplicas == D.Spec.Replicas.
 
-1.  Function Reconcile(D, AllRS):
-2.      targetRS := FindOrCreateReplicaSetForTemplate(D, D.Spec.Template)
-3.      oldRSList := FilterNonTargetReplicaSets(AllRS, targetRS)
-4.
-5.      desired := D.Spec.Replicas
-6.      maxSurge := CalculateSurge(D.Spec.Strategy.RollingUpdate.MaxSurge, desired)
-7.      maxUnavailable := CalculateUnavailable(D.Spec.Strategy.RollingUpdate.MaxUnavailable, desired)
-8.
-9.      currentTotal := SumPodCount(AllRS)
-10.     currentReady := SumReadyPodCount(AllRS)
-11.
-12.     // Step 1: Scale Up Target ReplicaSet within Surge Boundaries
-13.     maxAllowedPods := desired + maxSurge
-14.     if currentTotal < maxAllowedPods and targetRS.Spec.Replicas < desired then
-15.         scaleUp := Min(maxAllowedPods - currentTotal, desired - targetRS.Spec.Replicas)
-16.         targetRS.Spec.Replicas += scaleUp
-17.         return Client.UpdateReplicaSet(targetRS)
-18.     end if
-19.
-20.     // Step 2: Scale Down Old ReplicaSets within Availability Boundaries
-21.     minRequiredAvailable := desired - maxUnavailable
-22.     if currentReady > minRequiredAvailable then
-23.         availableScaleDown := currentReady - minRequiredAvailable
-24.         for each oldRS in SortOldestFirst(oldRSList) do
-25.             if oldRS.Spec.Replicas > 0 then
-26.                 scaleDown := Min(availableScaleDown, oldRS.Spec.Replicas)
-27.                 oldRS.Spec.Replicas -= scaleDown
-28.                 availableScaleDown -= scaleDown
-29.                 Client.UpdateReplicaSet(oldRS)
-30.                 if availableScaleDown == 0 then break end if
-31.             end if
-32.         end for
-33.     end if
-34.     return nil
-35. End Function
+ 1  Function Reconcile(D, AllRS):
+ 2  targetRS := FindOrCreateReplicaSetForTemplate(D, D.Spec.Template)
+ 3  oldRSList := FilterNonTargetReplicaSets(AllRS, targetRS)
+ 4
+ 5  desired := D.Spec.Replicas
+ 6  maxSurge := CalculateSurge(D.Spec.Strategy.RollingUpdate.MaxSurge, desired)
+ 7  maxUnavailable := CalculateUnavailable(D.Spec.Strategy.RollingUpdate.MaxUnavailable, desired)
+ 8
+ 9  currentTotal := SumPodCount(AllRS)
+10  currentReady := SumReadyPodCount(AllRS)
+11
+12  // Step 1: Scale Up Target ReplicaSet within Surge Boundaries
+13  maxAllowedPods := desired + maxSurge
+14  if currentTotal < maxAllowedPods and targetRS.Spec.Replicas < desired then
+15  scaleUp := Min(maxAllowedPods - currentTotal, desired - targetRS.Spec.Replicas)
+16  targetRS.Spec.Replicas += scaleUp
+17  return Client.UpdateReplicaSet(targetRS)
+18  end if
+19
+20  // Step 2: Scale Down Old ReplicaSets within Availability Boundaries
+21  minRequiredAvailable := desired - maxUnavailable
+22  if currentReady > minRequiredAvailable then
+23  availableScaleDown := currentReady - minRequiredAvailable
+24  for each oldRS in SortOldestFirst(oldRSList) do
+25  if oldRS.Spec.Replicas > 0 then
+26  scaleDown := Min(availableScaleDown, oldRS.Spec.Replicas)
+27  oldRS.Spec.Replicas -= scaleDown
+28  availableScaleDown -= scaleDown
+29  Client.UpdateReplicaSet(oldRS)
+30  if availableScaleDown == 0 then break end if
+31  end if
+32  end for
+33  end if
+34  return nil
+35  End Function
 ```
+
+**Optimizations:** Computing surge and unavailable bounds once per pass reduces the rolling update to an $O(1)$ budget check before any ReplicaSet mutation, and scaling the target ReplicaSet before shrinking old ones preserves availability. Batching a single ReplicaSet update per reconcile avoids conflicting writes on the same object. The trade-off is a slower convergence rate than mutating every ReplicaSet at once, which protects the availability invariants during pod churn.
+
+**Complexity:** determining which ReplicaSets are old or target costs $O(r)$ over $r$ ReplicaSets; each reconcile surfaces at most one scale mutation per ReplicaSet batch.
+
+**Runnable implementation:** [`examples/ts/lib/kubernetes-model.ts`](../examples/ts/lib/kubernetes-model.ts) exports `reconcileDeploymentRollingUpdate` (built on `calculateRolloutBounds`), which this pseudocode mirrors and which is exercised by the track test suite.
 
 ### 7.1 Immutable Infrastructure: Replace, Do Not Patch
 
@@ -436,6 +444,40 @@ The Deployment controller is the mechanism that makes this safe: a rolling updat
 - **Remediation**: Always specify `concurrencyPolicy: Forbid` or `concurrencyPolicy: Replace` on batch CronJobs, and set a hard `activeDeadlineSeconds` (e.g., `activeDeadlineSeconds: 1800`) to terminate hung executions automatically.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Native sidecar startup gate blocks init and shutdown is reversed**
+
+- **Naive assumption / failure mode:** An engineer treats a sidecar as an ordinary extra container in `spec.containers`, assuming the kubelet will always start it before the app and stop it after the app exits.
+- **Mechanism and observable signal:** A native sidecar is declared in `spec.initContainers` with `restartPolicy: Always`; its startup probe must pass before later init containers or the app start, and teardown stops main containers first before terminating the sidecar. Misdeclaring it leaves the sidecar racing the app or keeps a Job pod alive after the main container exits.
+- **Production practice and trade-off:** Use native sidecars for proxies and log shippers that the app depends on during startup and drain; the ordered gating adds startup latency because the sidecar must become ready before migration or app start.
+
+**Case 2: Startup probe budget restarts slow containers before liveness runs**
+
+- **Naive assumption / failure mode:** A team relies on the liveness probe alone to wait for a slow-starting JVM, assuming liveness failures will be tolerated until the process is healthy.
+- **Mechanism and observable signal:** Without a `startupProbe`, liveness checks begin immediately and `failureThreshold` failures restart the container; with a startup probe, liveness and readiness are gated until startup passes, and exceeding the startup failure threshold restarts the container.
+- **Production practice and trade-off:** Budget startup probes around measured worst-case initialization with a clear failure threshold; a long startup budget protects slow boots but delays detection of genuinely stuck processes.
+
+**Case 3: Percentage rollout bounds round in opposite directions**
+
+- **Naive assumption / failure mode:** An operator expects `maxSurge: 25%` and `maxUnavailable: 25%` on 8 replicas to allow exactly 2 extra pods and exactly 2 unavailable pods, then also assumes the same percentages round identically on odd replica counts.
+- **Mechanism and observable signal:** Surge counts round up with `ceil` while unavailable counts round down with `floor`, so 8 replicas gives 2 and 2, and an odd replica count can leave a tighter availability floor than expected; the live pod count must stay between `replicas - maxUnavailable` and `replicas + maxSurge`.
+- **Production practice and trade-off:** Prefer explicit integers for small deployments and verify bounds during canary rollouts; percentage defaults scale conveniently but their asymmetric rounding can reduce headroom or surge unexpectedly.
+
+## Expert and Niche Boundary Cases
+
+- **Startup probe gates liveness and readiness — Trigger:** A container has a startup probe and liveness failures occur before startup succeeds. **Observable signal:** Liveness failures do not restart the container and readiness stays false until the startup probe passes; afterward readiness success marks the pod ready. **Blast radius:** Missing the gate causes restart loops for slow-starting processes during every boot or scale event. **Decision/containment rule:** Configure startup probes for slow initializers and keep liveness focused on internal deadlock detection after startup. Proof: [`../examples/ts/04-pods-and-workloads.test.ts`](../examples/ts/04-pods-and-workloads.test.ts) › `"probe state machine: startup probe gates liveness and readiness until success"` — asserts no liveness restart before startup passes and readiness transitions only after the gate opens.
+- **Rollout bounds preserve surge and availability limits — Trigger:** A Deployment rollout applies percentage or integer `maxSurge` and `maxUnavailable`. **Observable signal:** Computed `maxAllowedPods` and `minAvailablePods` bound the total active and ready pods on every reconcile pass. **Blast radius:** Ignoring either bound causes capacity loss during rollouts or quota exhaustion from extra surge pods. **Decision/containment rule:** Validate the computed bounds against namespace quota and set `maxUnavailable: 0` only with enough surge headroom. Proof: [`../examples/ts/04-pods-and-workloads.test.ts`](../examples/ts/04-pods-and-workloads.test.ts) › `"deployment rollout bounds respect maxSurge and maxUnavailable constraints"` — asserts 8 replicas with 25%/25% yields 10 max allowed and 6 min available, and integer bounds yield 5/4.
+- **Native sidecar teardown inversion keeps Jobs from hanging — Trigger:** A Job pod runs a main container plus a native sidecar declared in `initContainers` with `restartPolicy: Always`. **Observable signal:** When the main container exits successfully, the kubelet terminates the sidecar in reverse order and the Pod reaches `Succeeded`; an ordinary sidecar in `spec.containers` keeps running and the Job never completes. **Blast radius:** Batch and CI Jobs appear stuck forever and hold quota and node resources. **Decision/containment rule:** Declare long-lived helpers as native sidecars with startup probes and avoid extra always-running containers in Job templates. Proof: non-executable — the track model covers probes and rollout bounds but does not simulate native sidecar ordering or Job completion; see [§3.2](#32-formal-execution-rules).
+
+## Continuity
+
+- **Previous module:** [Module 03: Node Internals](03-node-internals.md) explains the kubelet loops and runtime sandbox that execute pod containers.
+- **Next module:** [Module 05: Configuration, Resource Management, and Autoscaling](05-configuration-resources-and-autoscaling.md) supplies the configuration, resource requests, and scaling policies that shape these workloads.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 4 of 14 in the core route and the CKAD/CKA workloads routes.
+- **Cross-track ownership:** [containers · Module 06 §6: Containerd Shim v2 Architecture and Kubernetes CRI Integration](../../containers/modules/06-oci-runtime-spec-and-runtimes.md#6-containerd-shim-v2-architecture-and-kubernetes-cri-integration) owns OCI runtime lifecycle and containerd shim/CRI integration; this track adds kubelet pod sandbox orchestration, native sidecars, and graceful termination.
+- **Cross-track ownership:** [nodejs · Module 08 §6: Graceful shutdown](../../nodejs/modules/08-building-services.md#6-graceful-shutdown) owns application-level SIGTERM draining and connection shutdown; this track adds the Kubernetes preStop hook, EndpointSlice propagation race, and terminationGracePeriodSeconds budget.
 
 ## Interview Drill
 

@@ -212,6 +212,39 @@ flowchart TD
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: isolation: isolate contains a component's z-index but also traps its tooltip**
+
+- **Naive assumption / failure mode:** Adding `isolation: isolate` to every card root is assumed to limit z-index conflicts without affecting overlays rendered inside the card.
+- **Mechanism and observable signal:** The isolated card becomes a stacking context, so a tooltip positioned inside it with any internal z-index cannot paint above a sibling card's stacking context; hit-testing at the tooltip location returns the sibling overlay instead of the tooltip.
+- **Production practice and trade-off:** Use `isolation: isolate` for component boundaries that contain decorative layers, and render tooltips or menus in the Top Layer with popover or dialog where they must outrank siblings; Top Layer rendering adds light-dismiss and focus-management considerations.
+
+**Case 2: Anchored popover without a fitting @position-try fallback clamps off-screen**
+
+- **Naive assumption / failure mode:** Declaring one `position-area: bottom span-right` with no fallback is assumed to keep an anchor-positioned menu visible near the bottom edge.
+- **Mechanism and observable signal:** When the preferred position collides with the viewport, the browser tries declared `position-try-fallbacks`; with none that fit, the menu remains clipped or placed off-screen, and the user cannot reach its last items.
+- **Production practice and trade-off:** Declare a fallback chain such as `@position-try --flip-to-top` and verify at the viewport edges; each fallback needs a layout and focus-order check, and too many fallbacks can make placement jumpy.
+
+**Case 3: Light-dismiss auto popovers close on outside interaction, manual ones do not**
+
+- **Naive assumption / failure mode:** A popover menu with `popover="auto"` is assumed to stay open while the user clicks a control inside a parent panel or presses Escape once.
+- **Mechanism and observable signal:** Auto popovers participate in light dismiss and the popover stack, so an outside click or Escape dismisses them; if a trigger is outside the popover and the click also toggles state, the menu closes unexpectedly.
+- **Production practice and trade-off:** Use `popover="auto"` for transient menus that should light-dismiss and `popover="manual"` for persistent panels that need explicit close controls; manual popovers require wiring Escape and focus handling yourself.
+
+## Expert and Niche Boundary Cases
+
+- **A transformed ancestor becomes the containing block for position: fixed descendants — Trigger:** A `position: fixed` modal with `top: 0; left: 0` nested inside a `.card` with `transform: scale(1)` at offsets 100px. **Observable signal:** The modal's bounding box starts at x=100 and y=100 relative to the page, not at the viewport origin, and it scrolls with the card. **Blast radius:** Full-screen overlays and sticky headers placed inside animated or transformed containers become trapped and clipped, breaking modal behavior across the app. **Decision/containment rule:** Render modal surfaces at the document root or in the Top Layer, and audit ancestors for `transform`, `filter`, `perspective`, `will-change`, or containment properties that create containing blocks. Proof: [`../examples/07-stacking-and-top-layer.test.ts`](../examples/07-stacking-and-top-layer.test.ts) › `"proves the transformed ancestor trap on position: fixed"` — asserts the fixed modal's box coordinates are x=100 and y=100 due to the transformed card.
+- **Top Layer popovers outrank arbitrarily high document z-index values — Trigger:** A `popover="auto"` element opened over a `position: fixed; z-index: 999999` full-viewport blocker. **Observable signal:** `showPopover()` makes the element match `:popover-open` and hit-testing at point (60, 60) finds the popover rather than the blocker. **Blast radius:** Any component that implements menus as ordinary positioned divs loses to unrelated high z-index layers, and raising z-index further escalates the conflict. **Decision/containment rule:** Use native popover or modal dialog in the Top Layer for overlays, and rely on `::backdrop` rather than hand-built full-screen blockers. Proof: [`../examples/07-stacking-and-top-layer.test.ts`](../examples/07-stacking-and-top-layer.test.ts) › `"demonstrates that native Popovers render in the Top Layer above high z-indexes"` — asserts the popover is `:popover-open` and is the element returned by `elementFromPoint` above the blocker.
+- **Anchor fallback lists resolve viewport collisions only through declared @position-try rules — Trigger:** An anchored dropdown near the bottom viewport edge whose preferred `position-area` overflows and whose fallback list is empty or does not fit. **Observable signal:** The dropdown remains clipped or off-screen because no fallback position satisfies the collision constraints. **Blast radius:** Menus opened near edges hide actions and make keyboard focus disappear off-screen. **Decision/containment rule:** Declare a small ordered set of fallback positions and test open states at all four viewport edges. Proof: non-executable — the suite has no anchor-positioning or `@position-try` coverage; see [§4](#4-css-anchor-positioning-declarative-tethering).
+
+## Continuity
+
+- **Previous module:** [Module 06: Layout: Flexbox, Grid, Subgrid & Grid-Lanes](06-layout-flexbox-grid-subgrid-and-lanes.md) produces the laid-out boxes that positioning offsets and layers here.
+- **Next module:** [Module 08: Containment & Container Queries](08-containment-and-container-queries.md) constrains layout and paint scope for components whose overlays and geometry were established here.
+- **Study path:** Stop 07 of 15 in the ordered route in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route); mastery ladder row in [Mastery Ladder](../STUDY-PATH.md#mastery-ladder).
+- **Cross-track ownership:** [react · Module 11 §3: Portals](../../../technologies/react/modules/11-animation-and-dom-platform.md#3-portals) owns framework portal DOM placement; this track owns containing-block mechanics, stacking contexts, and the HTML Top Layer.
+
 ## Interview Drill
 
 <details><summary>1. Why does setting `transform: scale(1)` on a parent element prevent child elements with `position: fixed` from adhering to the browser viewport?</summary>

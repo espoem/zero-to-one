@@ -146,30 +146,29 @@ import {
 
 ### Provider Schema-Driven Attribute Reconstruction Algorithm
 
-```
-Algorithm: SynthesizeConfigurationFromImport
-Input: ImportTarget TargetAddress, RemoteResourceID RemoteID, ProviderSchema Schema
-Output: HCLResourceBlock GeneratedHCL
+<!-- algorithm: SYNTHESIZE_IMPORT_CONFIG lib=../examples/ts/lib/terraform-model.ts#StateRefactorEngine -->
 
-1. RemoteData = ProviderRPC.ReadResource(Schema.ResourceType, RemoteID)
-2. if RemoteData is NULL or RemoteData.NotFound then:
-3.     raise DiagnosticError("Resource " + RemoteID + " does not exist in remote provider")
-4. end if
-5. Initialize AttributeMap ConfigAttributes = {}
-6. for each attribute (AttrName, AttrSchema) in Schema.Attributes do:
-7.     if AttrSchema.Computed and not AttrSchema.Optional then:
-8.         // Skip read-only computed system attributes (e.g., arn, id, creation_date)
-9.         continue
-10.    end if
-11.    Value = RemoteData.Get(AttrName)
-12.    if Value is not NULL and Value != AttrSchema.DefaultValue then:
-13.        // Invariant: Only configurable attributes differing from defaults are materialized
-14.        ConfigAttributes[AttrName] = FormatHCLValue(Value, AttrSchema.Type)
-15.    end if
-16. end for
-17. GeneratedHCL = BuildResourceBlock(Schema.ResourceType, TargetAddress.Name, ConfigAttributes)
-18. return GeneratedHCL
+```text
+SYNTHESIZE_IMPORT_CONFIG(ImportTarget, RemoteID, ProviderSchema)
+1  remoteData = ProviderRPC.readResource(ImportTarget.type, RemoteID)
+2  if remoteData is null or notFound then raise DiagnosticError("resource does not exist")
+3  config = empty map
+4  for each (attrName, attrSchema) in ProviderSchema.attributes
+5      // invariant: config stores only configurable remote attributes that differ from schema defaults
+6      if attrSchema.computed and not attrSchema.optional then continue
+7      value = remoteData.get(attrName)
+8      if value is not null and value != attrSchema.default then config[attrName] = formatHclValue(value, attrSchema.type)
+9  if ImportTarget.address already exists in state.resources then raise DuplicateImportError
+10 state = StateRefactorEngine.applyImport(state, [{to: ImportTarget.address, id: RemoteID, attributes: config}])
+11 // invariant: state serial increases by exactly one and duplicate target addresses are rejected before write
+12 return (buildResourceBlock(ImportTarget, config), state)
 ```
+
+**Complexity:** $O(A)$ attribute reads and formatting for a resource schema with $A$ attributes, plus $O(R)$ duplicate-address lookup in a state with $R$ resources.
+
+**Optimizations:** filtering computed-only and default-valued attributes before HCL synthesis avoids noisy or mutually exclusive generated arguments; batching imports into small reviewed plans reduces partial-adoption risk, while `-minimal-refresh` prunes API reads to changed subgraphs during large drift audits.
+
+**Implementation:** [terraform-model.ts](../examples/ts/lib/terraform-model.ts) (`StateRefactorEngine.applyImport`, `StateRefactorEngine.applyRemovedBlocks`, `executeRefresh`).
 
 ---
 
@@ -382,6 +381,33 @@ The `-detailed-exitcode` flag provides deterministic exit statuses:
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Batch import apply aborts midway through adoption**
+
+- **Naive assumption / failure mode:** A plan containing several `import` blocks is an atomic adoption transaction that either imports every resource or none.
+- **Mechanism and observable signal:** Imports execute as graph operations during apply, so a provider error on a later import aborts the run after earlier resources were already admitted to state; the next state inspection shows a mixed set of adopted and still-unmanaged resources.
+- **Production practice and trade-off:** Adopt resources in small reviewed batches, commit the generated HCL for each batch, and verify state addresses after each apply; smaller batches mean more pipeline cycles but make partial failures easy to identify and resume.
+
+**Case 2: Discovery query sweeps in resources owned by another team**
+
+- **Naive assumption / failure mode:** Every resource returned by `terraform query` for a type in the account should be adopted into this configuration.
+- **Mechanism and observable signal:** `terraform query` lists live provider objects matching its type and filter without knowing ownership boundaries, so importing a shared-account bucket or subnet managed elsewhere creates a conflicting plan that proposes updates or destroys for an address this repository never owned.
+- **Production practice and trade-off:** Scope discovery with ownership tags and JMESPath filters, confirm ownership with the owning team, and import only approved resources; ownership tags and coordination add process overhead but prevent dual-management destruction.
+
+## Expert and Niche Boundary Cases
+
+- **Declarative import ingestion and duplicate rejection — Trigger:** An `import` block targets an existing S3 bucket not yet in state, then a second import targets the same address. **Observable signal:** The first import creates the state resource with the supplied remote ID and increments serial to 2; the duplicate throws `already exists in state`. **Blast radius:** State cannot bind one address to two conflicting remote identities. **Decision/containment rule:** Generate and review the matching resource block before apply, and never retry a duplicate address without inspecting state. Proof: [`../examples/ts/09-import-refactoring-and-drift.test.ts`](../examples/ts/09-import-refactoring-and-drift.test.ts) › `"declarative import blocks ingest unmanaged infrastructure into state"` — asserts the imported resource attributes and serial, plus the duplicate-address rejection.
+- **Removed block with destroy = false — Trigger:** A `removed` block names an active RDS cluster with `lifecycle { destroy = false }`. **Observable signal:** The resource disappears from `state.resources`, appears in `droppedFromState`, `destroyedInInfra` stays empty, and serial increments. **Blast radius:** Infrastructure stays running in the cloud while management responsibility leaves Terraform. **Decision/containment rule:** Default `removed` blocks to `destroy = false` unless a signed decommission explicitly requires cloud teardown. Proof: [`../examples/ts/09-import-refactoring-and-drift.test.ts`](../examples/ts/09-import-refactoring-and-drift.test.ts) › `"Terraform 1.16+ removed block with destroy = false drops from state without destroying infrastructure"` — asserts the state drop, empty destroyed list, and serial increment.
+- **Out-of-band drift reconciliation — Trigger:** A security group gains an extra ingress rule directly in the cloud while configuration still lists only the approved CIDR. **Observable signal:** The drift comparison reports `driftDetected: true` and schedules revocation of the extra `0.0.0.0/0` rule. **Blast radius:** Unreviewed network exposure persists until a refresh-based plan runs. **Decision/containment rule:** Run scheduled `-refresh-only` drift audits with human review before any auto-apply. Proof: [`../examples/ts/09-import-refactoring-and-drift.test.ts`](../examples/ts/09-import-refactoring-and-drift.test.ts) › `"out-of-band drift detection and planned reconciliation"` — asserts the injected rule is detected and planned for revocation.
+
+## Continuity
+
+- **Previous module:** [Module 08: Testing and Policy-as-Code: terraform test, Mock Providers, OPA/Rego, CEL, Kyverno, and Terraform Policy](08-testing-and-policy-as-code.md)
+- **Next module:** [Module 10: Collaborative IaC Operations: HCP Terraform, Atlantis, GitLab State, and Saved-Plan Pipelines](10-hcp-terraform-and-ci-workflows.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Ordered route stop 09 of 12, the adoption, decommissioning, and drift-reconciliation lifecycle.
+- **Cross-track ownership:** [cloud-foundations · Module 02 §3: Preventive vs. Detective Guardrails](../../../architecture/cloud-foundations/modules/02-resource-hierarchy-and-governance.md#3-preventive-vs-detective-guardrails) owns preventive and detective cloud guardrails; this track adds Terraform drift detection and declarative import/removed adoption lifecycle mechanics.
+
 ## Interview Drill
 
 <details><summary>1. Explain the mathematical relationship between Desired Configuration ($C$), Stored State ($S$), and Remote Reality ($R$), and define how drift ($\Delta_{\text{drift}}$) is formally detected.</summary>
@@ -476,7 +502,7 @@ The `-detailed-exitcode` flag provides deterministic exit statuses:
 Every theoretical assertion and design pattern in this module is verified deterministically in the local test suite:
 
 - **Hermetic Test File**: [`../examples/ts/09-import-refactoring-and-drift.test.ts`](../examples/ts/09-import-refactoring-and-drift.test.ts)
-  - `testReconciliationModel()`: Simulates the tripartite state reconciliation calculus ($\Omega_{\text{refresh}}, \Omega_{\text{plan}}, \Omega_{\text{apply}}$), verifying drift identification and resolution.
-  - `testDeclarativeImportSynthesis()`: Proves the schema-driven configuration synthesis algorithm, ensuring computed-only attributes are pruned and valid HCL blocks are generated.
-  - `testRemovedBlockLifecycle()`: Validates state pruning behavior when `destroy = false` is specified versus live resource destruction planning.
-  - `testMinimalRefreshSubgraph()`: Verifies execution graph pruning during `-minimal-refresh`, demonstrating that untouched leaf nodes bypass provider refresh RPCs.
+  - `declarative import blocks ingest unmanaged infrastructure into state`: Verifies state ingestion and duplicate-address rejection.
+  - `production gotcha: deleting prevent_destroy block from config destroys resource`: Proves block deletion bypasses the lifecycle guard.
+  - `Terraform 1.16+ removed block with destroy = false drops from state without destroying infrastructure`: Verifies state pruning without cloud destruction.
+  - `out-of-band drift detection and planned reconciliation`: Verifies detection and planned revocation of an injected ingress rule.

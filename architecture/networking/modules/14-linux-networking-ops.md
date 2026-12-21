@@ -216,6 +216,8 @@ flowchart LR
 
 In production defense-in-depth architectures, Cloud Security Groups and `nftables` lock down exposed Layer 4 ports (admitting only TCP port 443), while an edge WAF terminates TLS and inspects HTTP payloads before routing traffic to internal microservice clusters.
 
+WAF inspection is pattern-based, so **false positives** are expected: generic SQL injection signatures (for example `SELECT ... WHERE`) can match benign technical documentation, markdown uploads, or CMS code samples and return `403 Forbidden`. Tune rule sensitivity or scope rules to exclude specific input parameters (such as `article_body`), and validate structured bodies with application schemas rather than relying on broad regex scans.
+
 ---
 
 ## 5. Network Isolation: Namespaces (`netns`) & Virtual Ethernet (`veth`)
@@ -438,6 +440,26 @@ graph TD
     Phase4 -->|"TTFB ~ 1.4s (High)"| FixApp["ROOT CAUSE: Application / Database Server Lag<br/>Network is completely clean; backend processing is slow!"]
 ```
 
+Implementation: [`../examples/lib/14-http-timing.ts`](../examples/lib/14-http-timing.ts) exports `measureHttpRequest` and `HttpTimingBreakdown`.
+
+<!-- algorithm: CURL_TIMING_PHASES lib=../examples/lib/14-http-timing.ts#measureHttpRequest -->
+
+```text
+CURL_TIMING_PHASES(request)
+  // invariant: each phase boundary is sampled in monotonic order t0 <= t_dns <= t_connect <= t_first_byte <= t_total, so every derived duration is non-negative
+  1 t0 <- monotonic_clock()
+  2 issue HTTP request; register lookup, connect, and first-response-data callbacks
+  3 on lookup complete: t_dns <- monotonic_clock()
+  4 on socket connect: t_connect <- monotonic_clock()
+  5 on first response data: t_first_byte <- monotonic_clock()
+  6 on response end: t_total <- monotonic_clock()
+  7 return (dns_lookup_ms = t_dns - t0, tcp_connect_ms = t_connect - t_dns, ttfb_ms = t_first_byte - t_connect, total_ms = t_total - t0, status_code)
+```
+
+**Complexity:** $O(1)$ per phase timestamp and $O(1)$ space for the breakdown record; total wall time is dominated by network and server latency.
+
+**Optimizations:** Using a monotonic clock and event callbacks isolates DNS, TCP, and TTFB without running `tcpdump` or instrumenting the server; subtracting successive timestamps turns raw event times into additive phase durations. The trade-off is that loopback or reused keep-alive connections collapse DNS/connect phases to near zero and that phase attribution can blur when TLS and request write overlap with server think time.
+
 ### The `curl -w` Precision Timing Breakdown
 
 A single command exposes the exact millisecond timing of each protocol layer:
@@ -465,6 +487,8 @@ Output Interpretation:
 
 - **Conclusion**: The network transport (DNS, TCP, TLS) took a combined total of **$72\text{ ms}$**. The remaining **$1,378\text{ ms}$** was spent by the server application executing database queries. The network is completely exonerated in under 5 seconds!
 
+Operationally, the diagnostic runbook is an instance of the **CompTIA 7-step troubleshooting methodology**: (1) identify the problem, (2) establish a theory of probable cause, (3) test the theory to determine the cause, (4) establish a plan of action and identify potential effects, (5) implement the solution or escalate as necessary, (6) verify full system functionality and implement preventive measures, and (7) document findings, actions, and outcomes.
+
 ---
 
 ## 10. Then vs. Now: Linux Networking Ops Evolution
@@ -491,6 +515,39 @@ Output Interpretation:
 | **HTTP/3 & QUIC** (RFC 9000 / RFC 9114) | 2021–2026 | Transport shifted from TCP to UDP; native stream-level multiplexing without TCP Head-of-Line blocking; integrated TLS 1.3 encryption; 64-bit Connection IDs enabling seamless WiFi-to-cellular connection migration. | UDP traffic rate-limiting or blocking by conservative enterprise middleboxes; increased user-space CPU utilization for high-throughput packet processing relative to in-kernel TCP offload. |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Full-Snaplen Capture on a Busy Link Worsens the Incident**
+
+- **Naive assumption / failure mode:** An engineer runs an unfiltered `-s0` capture on a saturated interface to diagnose intermittent loss, assuming capture only observes traffic.
+- **Mechanism and observable signal:** Copying every packet to user space and writing it to disk competes for CPU, memory bandwidth, and storage throughput; capture drops occur when the kernel ring fills, timestamps become incomplete, and the application latency under investigation degrades further while the capture file grows rapidly.
+- **Production practice and trade-off:** Use a narrow BPF filter, bounded snapshot length, capped rotation (`-C`/`-W` and `-c`), and capture on a dedicated mirror or zero-copy tap when traffic is high; filtering and truncation reduce perturbation and disk use but can omit payload bytes needed to prove a hypothesis, so start with header-level capture and widen only for targeted flows.
+
+**Case 2: Incremental `nftables` Edits Cause a Transient Policy Window**
+
+- **Naive assumption / failure mode:** An automation script adds individual `nft` rules and later flushes or deletes old rules one command at a time, assuming each command is atomic enough that packets never observe an inconsistent ruleset.
+- **Mechanism and observable signal:** Between separate `nft` invocations, packets can match the partially updated chain—ordinary traffic may be dropped before an `accept` rule lands or old broad rules remain active during cleanup—so monitoring shows a short burst of drops or policy bypasses aligned with each deploy.
+- **Production practice and trade-off:** Build the complete ruleset in a file and apply it in one `nft -f` transaction (using a table with `flush table` at the top of the same transaction), and validate in a network namespace first; atomic batches add commit planning and make rollback a matter of reapplying the prior file, while ad-hoc one-rule edits are simpler to script but expose intermediate states.
+
+**Case 3: Overlapping Tenant Subnets Collide in a Shared Conntrack Table**
+
+- **Naive assumption / failure mode:** A host runs multiple tenant VRFs or containers using the same private subnet (`10.0.0.0/24`) and assumes VRF routing isolation also isolates connection tracking for NAT and stateful firewalling.
+- **Mechanism and observable signal:** Routing tables select the correct interfaces, but flows from different tenants with the same 5-tuple share the host conntrack table; state entries collide or NAT translations cross-apply, so one tenant's return traffic is delivered to another tenant or dropped as invalid.
+- **Production practice and trade-off:** Assign distinct conntrack zones per VRF/tenant or place tenants in separate network namespaces, and verify return-path state under overlap; zones isolate state with small configuration overhead, while separate namespaces add stronger isolation at the cost of managing per-namespace rules and routing.
+
+## Expert and Niche Boundary Cases
+
+- **Loopback HTTP timing isolates server processing in TTFB — Trigger:** A local HTTP server holds its response for about 25 ms before writing headers, and a client measures DNS lookup, TCP connect, TTFB, and total duration. **Observable signal:** The measured total and TTFB both exceed 20 ms while the request completes with status 200, demonstrating that the TTFB phase reflects the synthetic server hold time. **Blast radius:** If phase timestamps are captured on the wrong events or from a non-monotonic clock, a slow backend is misdiagnosed as a network or TLS fault and effort is spent on the wrong layer. **Decision/containment rule:** Sample monotonic timestamps on request start, socket lookup/connect, first response data, and response end, and subtract adjacent boundaries to attribute latency to each phase. Proof: [`../examples/14-curl-timing-breakdown.test.ts`](../examples/14-curl-timing-breakdown.test.ts) › `"measures and isolates DNS, TCP connect, and TTFB phases accurately"` — starts a loopback server with a 25 ms delay, calls `measureHttpRequest`, asserts status 200, `totalMs >= 20`, and `ttfbMs >= 20`.
+- **VXLAN adds 50 bytes before the underlay MTU check — Trigger:** A guest sends a 1500-byte Ethernet frame across a VXLAN overlay whose physical underlay enforces a 1500-byte MTU. **Observable signal:** Outer Ethernet (14) + outer IPv4 (20) + outer UDP (8) + VXLAN (8) add 50 bytes, producing a 1550-byte outer frame; with DF set it is dropped on the underlay and large transfers/PMTUD-dependent handshakes hang while small packets pass. **Blast radius:** Every overlay host using default guest MTU on a non-jumbo underlay suffers silent TCP segment black holes for large payloads. **Decision/containment rule:** Raise underlay MTU to at least 1600 bytes or clamp guest/CNI MTU to the underlay MTU minus 50 bytes. Proof: non-executable — the suite in `../examples/` measures loopback HTTP timing phases and does not construct VXLAN encapsulation or underlay MTU drops; see [§7](#7-cloud-virtualization--overlay-networks-vxlan-rfc-7348).
+- **WireGuard cryptokey routing drops packets outside `AllowedIPs` — Trigger:** A peer authenticated by its public key sends an inner IPv4 packet whose source address is not contained in that peer's configured `AllowedIPs`. **Observable signal:** The interface decrypts the packet but rejects it after cryptokey routing lookup because the source does not map back to the sending peer, and WireGuard emits no ICMP or RST response. **Blast radius:** Misconfigured or overlapping `AllowedIPs` either blackholes legitimate return traffic silently or lets a peer spoof addresses if validation is relaxed. **Decision/containment rule:** Bind each peer key to an exact, non-overlapping prefix set for both egress selection and ingress source validation, and debug with `wg show` handshake counters rather than expecting ICMP errors. Proof: non-executable — the suite in `../examples/` has no WireGuard interface or cryptokey-routing fixture; see [§6](#6-vpns--modern-tunneling-wireguard-mechanics).
+
+## Continuity
+
+- **Previous module:** [Module 13: Edge Architecture: L4/L7 Load Balancing, CDNs & NAT Mechanics](13-load-balancing-cdn-nat.md) defines the LB/CDN/NAT architecture operated and diagnosed with the Linux tools in this module.
+- **Study path:** Stop 6 of 6 (Linux Operations & Diagnostics) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-packet-foundations-to-linux-operations).
+- **Cross-track ownership:** [technologies/containers · Module 09 §1: The Linux Network Namespace (`netns`)](../../../technologies/containers/modules/09-container-networking.md#1-the-linux-network-namespace-netns) owns container `netns`/veth/bridge/netfilter realization and embedded DNS; this track owns `iproute2`, `ss`, `tcpdump` BPF, `nftables`/`conntrack`, `tc`, VPN/overlay mechanics, and the layered diagnostic runbook.
+- **Cross-track ownership:** [technologies/containers · Module 02 §6.1: Network Namespace (`CLONE_NEWNET`)](../../../technologies/containers/modules/02-linux-namespaces.md#61-network-namespace-clone_newnet) owns namespace lifecycle system calls and namespace isolation semantics; this track owns the packet-level networking tools and failure modes observed inside and across those namespaces.
 
 ## Interview Drill
 

@@ -21,7 +21,7 @@ Module by module (each module has a matching example directory with negative tes
 - **M11 runtime boundaries (rewritten):** parse-don't-validate, Zod 4 input/output (Zod 3→4 Then vs now), Standard Schema.
 - **M12 typing UI frameworks (new):** JSX checking algorithm, React 19 typing (refs Then vs now), Solid 2.0 rc.19 typing (1.x→2.0 Then vs now); solidjs review corrections applied (`dynamic()` primary, `on:` is a compile error).
 - **M13 library authoring/perf/type tests/migration (new):** declaration emit, `isolatedDeclarations` (Then vs now), `exports`, masquerading, publint/attw tests, type tests, measured recursion limits, traces, JSDoc in 7.0, migration playbooks, version history table.
-- **Exams:** `exams/README.md` (certificates.dev Junior/Mid/Senior, exam delta, matrix), 70-question bank, 2 hands-on challenges with tests in `examples/exams/`, full mock exam with scoring key.
+- **Exams:** `exams/README.md` (certificates.dev Junior/Mid/Senior, exam delta, matrix), 120-question bank, 3 hands-on challenges with tests in `examples/exams/`, full mock exam with scoring key.
 - **GLOSSARY** (TS-typing/toolchain terms; Solid runtime terms removed), **CHEATSHEET** (rewritten), **README** (syllabus, run instructions, Certifications & Exams, verified-versions line).
 
 ## Remaining work (ordered)
@@ -255,3 +255,9 @@ Receiving tracks should cross-link back to **TS M12** (`languages/typescript/mod
   5. Full `isolatedDeclarations: true` + `exactOptionalPropertyTypes: true` + `erasableSyntaxOnly: true` enforcement across both `tsconfig.es2024.json` and `tsconfig.es6.json` (`lib: ["ES2015"]`, `types: []`), plus `DebounceMode` + `[Symbol.dispose]` vs ES6 `usingResource`.
 - **UI Stack Verified**: `solid-js@2.0.3`, `@solidjs/web@2.0.3`, `@solidjs/vite-plugin@3.0.1`, `@tanstack/table-core@9.3.1` (with `memoDrivenReactivity` avoiding `REACTIVE_WRITE_IN_OWNED_SCOPE`), `@solid-primitives/storage@5.0.0`, `@solid-primitives/media@4.0.0`, `@solid-primitives/clipboard@2.0.0`, Vite `8.3.8`, Vitest `5.1.1`.
 - **Verification**: All `languages/typescript` typecheck profiles (5 `tsc` projects), `node --test` suites, SolidJS Vitest + Vite production build, root `npm run check`, and leak scan passed cleanly.
+
+## Mastery revitalization lane (OpenCode delegated lane) · 2026-12-20
+
+- Completed mastery layers in all 14 modules (42 Study Cases, 42 Expert bullets), added `STUDY-PATH.md`, 9 pseudocode markers linked to `examples/lib/`, 2 positive + 4 negative TLA-ts specs with faithful mutants, anchored exam Refs/URLs and added a complete 120-question scoring key. Track gates and scoped root checks passed (178 tests + `test:tla` 0 issues).
+- Modeled stateful specs: `14-debounce-fsm`, `14-throttle-fsm` (2 invariants each with seeded-bug negatives).
+- TLA-ts triage: `01-tsconfig-resolution.ts`, `06-exports-resolution.ts`, `06-project-graph.ts`, `11-standard-schema.ts`, `14-strict-fp-es2024-vs-es6/lib/{es2024,es6}/*.ts`, `examples/01..13` fixture/script/type-level helpers, `examples/exams/*.ts` — tla: not applicable — pure deterministic folds, stateless validators/combinators, or compiler fixtures; debounce/throttle transition logic is modeled in the two specs.

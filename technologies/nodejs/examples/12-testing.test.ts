@@ -235,7 +235,7 @@ describe('lifecycle hooks and test context', () => {
 });
 
 describe('dependency injection instead of mocking (12-di.ts)', async () => {
-  const { refreshToken } = await import('./12-di.ts');
+  const { refreshToken } = await import('./lib/12-di.ts');
 
   test('refreshes an expiring token with a fake clock and a fake fetch', async () => {
     const deps = {

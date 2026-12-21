@@ -9,6 +9,7 @@ import time
 from contextvars import ContextVar
 
 import pytest
+from lib.queue_state import BoundedQueue, QueueEmptyError, QueueFullError, QueueShutDownError
 
 # Request-scoped context variable
 request_context: ContextVar[str] = ContextVar("request_context", default="default")
@@ -119,3 +120,34 @@ async def test_asyncio_queue_backpressure_and_shutdown() -> None:
         # Putting into a shut down queue raises asyncio.QueueShutDown
         with pytest.raises(asyncio.QueueShutDown):
             queue.put_nowait(99)
+
+
+def test_bounded_queue_model_backpressure_and_shutdown_semantics() -> None:
+    """Pure queue model matches asyncio backpressure, graceful drain, and immediate shutdown."""
+    q = BoundedQueue(maxsize=2)
+    q.put_nowait(1)
+    q.put_nowait(2)
+    assert q.full() is True
+    with pytest.raises(QueueFullError):
+        q.put_nowait(3)
+    assert q.get_nowait() == 1
+    assert q.full() is False
+
+    q.shutdown()
+    assert q.is_shutdown() is True
+    assert q.get_nowait() == 2
+    with pytest.raises(QueueShutDownError):
+        q.get_nowait()
+    with pytest.raises(QueueShutDownError):
+        q.put_nowait(3)
+
+    immediate = BoundedQueue(maxsize=2)
+    immediate.put_nowait(1)
+    immediate.shutdown(immediate=True)
+    assert immediate.qsize() == 0
+    with pytest.raises(QueueShutDownError):
+        immediate.get_nowait()
+
+    empty = BoundedQueue(maxsize=1)
+    with pytest.raises(QueueEmptyError):
+        empty.get_nowait()

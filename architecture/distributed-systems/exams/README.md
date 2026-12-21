@@ -9,7 +9,7 @@ This directory contains the certification, university examination, and industry 
 | Curricula / Examination | Authority / Institution | Verified Baseline | Exam / Guide Reference |
 | --- | --- | --- | --- |
 | **MIT 6.5840 (formerly 6.824)** | MIT EECS / CSAIL (Morris, Kaashoek) | Spring 2024 / Current | [MIT 6.5840 Distributed Systems](https://pdos.csail.mit.edu/6.824/) |
-| **Cambridge CST Part II Distributed Systems** | University of Cambridge Computer Laboratory (Kleppmann) | 2023–2024 / Current | [Cambridge CST Part II Distributed Systems](https://www.cl.cam.ac.uk/teaching/current/DistSys/) |
+| **Cambridge CST Part II Distributed Systems** | University of Cambridge Computer Laboratory (Kleppmann) | 2014–2015 archive | [Cambridge CST Part II Distributed Systems](https://www.cl.cam.ac.uk/teaching/1415/ConcDisSys/) |
 | **Principal/Staff Distributed Systems Loop** | Industry Standard (Google Cloud, AWS, Confluent, Cloudflare, Meta) | 2026 Baseline | Comprehensive Distributed Architecture, Protocol Correctness, Formal Verification & Failure Modes |
 
 ---
@@ -39,10 +39,10 @@ This directory contains the certification, university examination, and industry 
 
 The question bank lives in [`interview.md`](./interview.md):
 
-- **Total Questions**: 75 comprehensive questions covering academic theory, protocol mechanics, edge cases, and architectural trade-offs.
+- **Total Questions**: 76 comprehensive questions covering academic theory, protocol mechanics, edge cases, and architectural trade-offs.
 - **Difficulty Distribution**:
-  - Difficulty 1 (Core Foundations / Conceptual Mechanics): 25 questions.
-  - Difficulty 2 (Protocol Invariants / Operational Edge Cases): 35 questions.
-  - Difficulty 3 (Staff-Level Architecture / Mathematical Proofs / Failure Bounds): 15 questions.
+  - Difficulty 1 (Core Foundations / Conceptual Mechanics): 11 questions.
+  - Difficulty 2 (Protocol Invariants / Operational Edge Cases): 47 questions.
+  - Difficulty 3 (Staff-Level Architecture / Mathematical Proofs / Failure Bounds): 18 questions.
 - **Timed Mock Examination**:
   - 1 full 90-minute mock examination simulating a Staff-level Distributed Systems interview loop (4 progressive scenario-based architectural and correctness problems) with complete rubrics, invariant proofs, and scoring key.

@@ -114,6 +114,10 @@ The SIEM calculates the physical geographical distance between two consecutive a
 
 Under RFC 9700 Refresh Token Rotation, any presentation of an already-used refresh token indicates stolen credentials. The authorization server immediately fires a critical security incident alert and invalidates the entire token family.
 
+### 3. Lateral Movement Signals
+
+**Lateral movement** is the pivot from an initially compromised low-value asset (such as an unauthenticated internal printer) to higher-value internal hosts. SIEM detections correlate new internal authentication hops, service-account use from unusual hosts, and SMB/RDP/SSH fan-out from one endpoint to many internal destinations.
+
 ---
 
 ## 4. Vulnerability Triage: CVSS v4.0, EPSS & SSVC
@@ -231,9 +235,89 @@ When a host is suspected of compromise, a defender needs a **repeatable triage s
 
 ---
 
+<!-- algorithm: REDACT_AUDIT_LOG lib=../examples/lib/13-secops.ts#redactAuditLog -->
+
+## Algorithm: Audit Redaction, Impossible Travel, and Linux Triage
+
+Implementation: [`examples/lib/13-secops.ts`](../examples/lib/13-secops.ts) and [`examples/lib/16-defender-linux-triage.ts`](../examples/lib/16-defender-linux-triage.ts).
+
+```text
+REDACT_AUDIT_LOG(value)
+1  if value is not an object then return value
+2  if value is an array then return map(REDACT_AUDIT_LOG, value)
+3  sanitized ← empty object
+4  for each (key, child) in entries(value) do
+5      normalized ← lowercase(key) with "-" and "_" removed
+6      // invariant: every sensitive key becomes "[REDACTED]" before any child is traversed
+7      if normalized in SENSITIVE_KEYS then sanitized[key] ← "[REDACTED]"
+8      else sanitized[key] ← REDACT_AUDIT_LOG(child)
+9  return sanitized
+```
+
+The recursive walk visits every nested object and array, replacing values under sensitive key spellings before serialization so credentials never reach the log sink.
+
+<!-- algorithm: DETECT_IMPOSSIBLE_TRAVEL lib=../examples/lib/13-secops.ts#checkImpossibleTravel -->
+
+```text
+DETECT_IMPOSSIBLE_TRAVEL(login1, login2)
+1  distance ← haversine(login1, login2)
+2  hours ← abs(login2.timestamp − login1.timestamp) / 3,600,000
+3  if hours = 0 then return (distance > 10 km, infinity)
+4  velocity ← distance / hours
+5  // invariant: velocity is the physical lower bound implied by the two events
+6  return (velocity > 900 km/h, round(velocity))
+```
+
+The great-circle distance bounds the minimum path length between the two login locations, so a computed speed above commercial aircraft limits signals either account takeover or an unmodeled proxy path.
+
+<!-- algorithm: EXTRACT_FAILED_LOGINS lib=../examples/lib/16-defender-linux-triage.ts#extractFailedLogins -->
+
+```text
+EXTRACT_FAILED_LOGINS(lines)
+1  failures ← empty
+2  for each line in lines do
+3      match ← regex "Failed password for (optional invalid user) user from ip"
+4      // invariant: only failed-password records contribute to the result
+5      if match ≠ NIL then failures.add({user: match.user, sourceIp: match.ip})
+6  return failures
+```
+
+Filtering the auth log before grouping avoids mistaking accepted logins or banner lines for failed attempts; each emitted record carries the exact user and source IP for correlation.
+
+**Complexity:** Redaction is $O(N)$ over the total JSON nodes with $O(N)$ output space; impossible travel is $O(1)$ arithmetic; log extraction is $O(L)$ over log lines.
+
+**Optimizations:** Normalizing keys once before lookup makes redaction $O(1)$ per object key and catches `apiKey`, `api-key`, and `api_key` spellings; filtering failed-password lines with one anchored regex avoids parsing every log line into structured events, trading a narrow pattern match for throughput.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Audit redaction misses a nested secret key outside the denylist**
+
+- **Naive assumption / failure mode:** Assuming a key-name denylist covers every credential because the known password and authorization headers are redacted.
+- **Mechanism and observable signal:** A new client library logs a nested `refresh_token` under an unexpected key like `x-session-grant`; the redactor leaves it intact, and a log search finds a live credential in SIEM storage.
+- **Production practice and trade-off:** Prefer schema-based or allowlist serialization at the logging boundary and run secret scanners over log pipelines continuously; the trade-off is losing ad-hoc field pass-through and paying for scanning versus leaking credentials into long-lived log stores.
+
+**Case 2: Impossible-travel alert triggered by corporate VPN egress**
+
+- **Naive assumption / failure mode:** Treating every pair of geographically distant logins within minutes as account takeover and automatically locking the account.
+- **Mechanism and observable signal:** A traveler's mobile session and laptop session exit through different corporate VPN regions, producing a velocity above the threshold; the alert fires with both events carrying expected device and ASN metadata while the legitimate user is locked out.
+- **Production practice and trade-off:** Combine velocity with device, ASN, and step-up WebAuthn verification rather than immediate hard lock, and allowlist known egress proxies; the trade-off is more signals and tuning work versus fewer false lockouts and a slightly larger response window.
+
+## Expert and Niche Boundary Cases
+
+- **Credential fields nested under headers and request bodies — Trigger:** An audit event contains `headers.authorization`, `request.password`, and `request.apiKey` alongside safe fields. **Observable signal:** Every sensitive field becomes `[REDACTED]` while `action`, `user`, and `userAgent` remain intact. **Blast radius:** Any unredacted credential enters the immutable log store and is exposed to log readers. **Decision/containment rule:** Recursively redact sensitive key names at the source and test with nested fixtures. Proof: [`../examples/13-secops-audit-and-anomaly.test.ts`](../examples/13-secops-audit-and-anomaly.test.ts) › `"automatically redacts passwords, tokens, and authorization headers from audit logs"` — asserts sensitive nested values are redacted and safe fields preserved.
+- **High-velocity login pair versus realistic travel — Trigger:** Consecutive logins occur in London and Tokyo 15 minutes apart, versus London and Paris two hours apart. **Observable signal:** The distant pair is flagged with velocity above 35,000 km/h, while the Paris pair is not flagged and stays below 300 km/h. **Blast radius:** A missed anomaly permits account takeover; an over-broad detector blocks legitimate travel. **Decision/containment rule:** Alert on velocity above physical aircraft limits and require correlated step-up verification before terminating sessions. Proof: [`../examples/13-secops-audit-and-anomaly.test.ts`](../examples/13-secops-audit-and-anomaly.test.ts) › `"detects Impossible Travel velocity anomalies across consecutive logins"` — asserts the London-Tokyo pair is an anomaly above 35,000 km/h and London-Paris is not.
+- **CVSS/EPSS triage boundaries — Trigger:** A weaponized CVE has EPSS 0.35 and CVSS 8.8, a theoretical high-severity CVE has EPSS 0.001 and CVSS 9.8, and a low pair has CVSS 4.2 and EPSS 0.002. **Observable signal:** Triage returns `Act`, `Attend`, and `Track` respectively. **Blast radius:** Treating severity alone as exploitation probability either burns response capacity or delays an active exploit. **Decision/containment rule:** Combine empirical exploitation probability with impact and route outcomes to the SSVC-style playbooks. Proof: [`../examples/13-secops-audit-and-anomaly.test.ts`](../examples/13-secops-audit-and-anomaly.test.ts) › `"prioritizes remediation via combined CVSS and EPSS scoring"` — asserts `Act`, `Attend`, and `Track` for the three combinations.
+
+## Continuity
+
+- **Previous module:** [Module 12: Software Supply Chain & Dependency Security (OWASP A03:2025)](12-supply-chain-and-dependency-security.md) — its build and dependency signals feed the audit and detection pipeline here.
+- **Next module:** [Module 14: Expert Security Architecture & Capstone System Design](14-expert-topics.md) — closes the route with post-quantum migration, formal protocol verification, workload identity federation, Zero Trust, and a capstone composition.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#2-mastery-ladder) — Stop 4 (Supply Chain & Operations); complete the detection and response loop before the capstone stop.
+- **Cross-track ownership:** [observability · Module 09 §2: Structured Metadata in Loki 3.x](../../../technologies/observability/modules/09-logs-at-scale-grafana-loki-and-logql.md#2-structured-metadata-in-loki-3x) owns log aggregation, label-indexed storage, and query tooling; this track owns security audit event schema, credential redaction, anomaly detection rules, vulnerability triage, and incident-response practice.
+
 ## Interview Drill
 
-<details><summary>1. A junior developer includes `logger.info("User Login Request: ", req.body)` in the authentication controller. What critical security compliance violation does this create, and how must it be resolved?</summary>
+<details><summary>1. A developer includes `logger.info("User Login Request: ", req.body)` in the authentication controller. What critical security compliance violation does this create, and how must it be resolved?</summary>
 
 This creates a severe **Sensitive Data in Logs Violation (OWASP A09:2025)** and violates GDPR, HIPAA, and PCI-DSS compliance. `req.body` contains the user's plaintext password in cleartext. Once logged, the user's master password is permanently stored in application log files, transmitted across third-party log aggregation pipelines (Datadog, Splunk), and exposed to every developer and support engineer with log access. _Resolution_:
 

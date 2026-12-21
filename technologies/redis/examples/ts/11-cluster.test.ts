@@ -13,7 +13,7 @@ import {
   electionDelayMs,
   resolveSlotOwner,
   SLOTS,
-} from './src/cluster.ts';
+} from './lib/cluster.ts';
 
 test('CRC16/XMODEM check value from the spec: "123456789" -> 0x31C3', () => {
   assert.equal(crc16(Buffer.from('123456789')), 0x31c3);

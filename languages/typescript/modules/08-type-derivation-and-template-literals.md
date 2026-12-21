@@ -857,6 +857,39 @@ type TestStrictState = Expect<
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `string & {}` autocomplete relies on an undocumented reduction detail**
+
+- **Naive assumption / failure mode:** A design-system prop type uses `'primary' | 'secondary' | (string & {})` and treats the literal suggestions as a stable language guarantee for library consumers.
+- **Mechanism and observable signal:** The suggestions survive only because subtype reduction does not absorb `string & {}` into `string` during union construction; if a future compiler changes that reduction rule, the type collapses to `string`, editor completions disappear, and type tests comparing against `string` begin to fail.
+- **Production practice and trade-off:** Keep the trick behind a documented alias with type tests pinning the literal completion behavior, or use a generic constraint plus a closed union where possible; the alias adds indirection but localises a compiler-upgrade break to one exported type.
+
+**Case 2: Template literal cross-products explode the union at compile time**
+
+- **Naive assumption / failure mode:** A team builds a template literal type interpolating three large union literals and assumes type-level string construction is free because it emits no JavaScript.
+- **Mechanism and observable signal:** The compiler expands every combination into union members; past the complexity limit it reports **TS2590** ("Expression produces a union type that is too complex to represent"), observed as a failed build with no runtime code change.
+- **Production practice and trade-off:** Keep interpolated unions small or model the combination through runtime keys and generic constraints, accepting less exhaustive autocomplete in exchange for predictable compile times.
+
+**Case 3: `Exclude<Status, string>` silently removes every literal member**
+
+- **Naive assumption / failure mode:** A helper intends to subtract one string category from a union of string literals and writes `Exclude<Status, string>`, assuming only the named category is removed.
+- **Mechanism and observable signal:** `Exclude` keeps members not assignable to the second argument; every string literal is assignable to `string`, so the result is `never`, and downstream code either fails to compile or uses casts that hide the empty type.
+- **Production practice and trade-off:** Filter against the precise literal union (or a pattern type like `` `admin_${string}` ``) and add a type test asserting the remaining members; the narrower filter needs maintenance when categories change but avoids accidental `never` collapses.
+
+## Expert and Niche Boundary Cases
+
+- **`keyof` of a union is the common keys, and a conflicting intersection becomes `never` — Trigger:** Computing `keyof (A | B)` for two object types and `keyof (A & B)` when a shared literal property conflicts. **Observable signal:** The union yields only `'shared'`, the intersection type itself is `never`, and `keyof never` becomes the widest key set `string | number | symbol`, while `keyof { [k: string]: unknown }` is `string | number`. **Blast radius:** Generic helpers built on `keyof` or intersections silently widen or collapse when consumers pass unions or conflicting types. **Decision/containment rule:** Use distributive helpers for unions and `interface extends` for object composition so conflicts fail at the declaration rather than turning into `never`. Proof: [`../examples/08-type-derivation/derivation.test.ts`](../examples/08-type-derivation/derivation.test.ts) › `"keyof of an index signature and of a union"` — asserts the index-signature key types, the union's common key, `A & B` as `never`, and `keyof never` as `string | number | symbol`.
+- **`Omit` is not distributive over a union — Trigger:** Applying `Omit<EventUnion, 'x'>` where union members share only a discriminant. **Observable signal:** The result collapses to a single `{ type: 'a' | 'b' }` instead of preserving variants, while a distributive conditional helper produces `{ type: 'a' } | { type: 'b'; y: 2 }`. **Blast radius:** Handlers and DTO projections built with `Omit` lose variant-specific fields and exhaustiveness checks fail to see the remaining shapes. **Decision/containment rule:** Use a distributive `Omit` helper over unions (`T extends unknown ? Omit<T, K> : never`) and keep plain `Omit` for single object shapes. Proof: [`../examples/08-type-derivation/derivation.test.ts`](../examples/08-type-derivation/derivation.test.ts) › `"Extract/Exclude filter unions; Omit is not distributive over unions"` — asserts `Extract`, the collapsed plain `Omit`, and the preserved variants from the distributive helper.
+- **`string & {}` keeps literal members without collapsing to `string` — Trigger:** Comparing a union written as `'primary' | 'secondary' | string` with one using `string & {}`. **Observable signal:** The plain union is identical to `string`, while the intersection form is not identical to `string` and still accepts a custom `'custom'` literal. **Blast radius:** Component prop types and CSS token names either lose editor suggestions or reject extension strings depending on which form is chosen. **Decision/containment rule:** Use the intersection form when open string values must retain completion hints, and pin the behavior with a type-level test because it depends on current union reduction. Proof: [`../examples/08-type-derivation/derivation.test.ts`](../examples/08-type-derivation/derivation.test.ts) › `"`string & {}` keeps literal autocompletion while accepting any string"` — asserts the plain union equals `string`, the intersection form does not, and `'custom'` extends it.
+
+## Continuity
+
+- **Previous module:** [Module 07: Generics & Inference](07-generics-and-inference.md) introduced type parameters and inference sites; this module uses them to derive new types from values and string patterns.
+- **Next module:** [Module 09: Type-Level Programming II — Conditional, Mapped & Recursive Types](09-conditional-mapped-and-recursive-types.md) adds conditional branching, `infer`, mapped types, and recursion on top of the derivation operators here.
+- **Study path:** Stop 8 of the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [javascript · Module 02 §4: String: sequences of UTF-16 code units](../../../languages/javascript/modules/02-types-values-coercion.md#4-string-sequences-of-utf-16-code-units) owns runtime string representation and UTF-16 indexing; this track adds template literal types, string intrinsics, and the TS 7 code-point inference boundary.
+
 ## Interview Drill
 
 <details><summary>1. What does <code>keyof (A | B)</code> return, and why?</summary>

@@ -225,6 +225,82 @@ WHERE c.relam = 403 -- B-tree access method OID
 
 ---
 
+## B-Link Search and B-Tree Skip Scan Procedures
+
+<!-- algorithm: BLINK_SEARCH lib=../examples/lib/06-btree-skip-scan.ts#bLinkSearch -->
+
+```text
+BLINK_SEARCH(leaves, startLeafId, target)
+1   1. current ← startLeafId; hops ← 0
+2   2. while current ≠ null and hops ≤ length(leaves)
+3   3.     // invariant: target is strictly reachable via right-links from current whenever
+4   4.     //            a concurrent split moved keys ≥ current.highKey to the right sibling
+5   5.     leaf ← leaves[current]
+6   6.     if leaf.highKey ≠ null and target ≥ leaf.highKey and leaf.rightLink ≠ null
+7   7.         current ← leaf.rightLink; hops ← hops + 1; continue
+8   8.     binary-search target inside leaf.keys
+9   9.     return (found, leaf.id, hops)
+10   10. return (false, startLeafId, hops)
+```
+
+The invariant holds because Lehman-Yao splits publish `rightLink` and set `highKey` on the left sibling before releasing the latch, guaranteeing keys moved right remain reachable without climbing back to parent pages. Complexity is $O(\log B + h)$ where $B$ is keys per leaf and $h$ is concurrent right-link hops ($O(1)$ extra space in-place; the lookup map helper uses $O(L)$). Implemented in [`../examples/lib/06-btree-skip-scan.ts`](../examples/lib/06-btree-skip-scan.ts).
+
+**Optimizations:** Splitting latches drop parent locks immediately after allocating the sibling (trade-off: readers must compare against `highKey` and occasionally chase a right-link under heavy split rates), and B-tree deduplication compresses repeated keys into posting lists (trade-off: small CPU cost on posting-list splits).
+
+<!-- algorithm: BTREE_SKIP_SCAN lib=../examples/lib/06-btree-skip-scan.ts#btreeSkipScan -->
+
+```text
+BTREE_SKIP_SCAN(index, minSuffix, maxSuffix)
+1   1. pos ← 0; rowIds ← []; prefixHops ← 0
+2   2. while pos < length(index)
+3   3.     // invariant: all entries strictly before index[pos] have been completely searched
+4   4.     //            for suffix ∈ [minSuffix, maxSuffix], and each prefix slice is visited once
+5   5.     p ← index[pos].prefix; prefixHops ← prefixHops + 1
+6   6.     sliceEnd ← upperBound(index, pos, length(index), prefix = p)
+7   7.     lo ← lowerBound(index, pos, sliceEnd, suffix ≥ minSuffix)
+8   8.     for i ← lo to sliceEnd − 1 while index[i].suffix ≤ maxSuffix
+9   9.         append index[i].rowId to rowIds
+10   10.    pos ← sliceEnd
+11   11. return (rowIds, prefixHops)
+```
+
+The invariant holds because `index` is lexicographically ordered by `(prefix ASC, suffix ASC)`, so each prefix occupies a contiguous slice `[pos, sliceEnd)` and binary search inside it skips out-of-range suffixes cleanly. Time complexity is $O(K \log N + |R|)$ where $K$ is the number of distinct leading prefixes and $|R|$ is matched rows, with $O(1)$ auxiliary working state beyond the output list. Implemented in [`../examples/lib/06-btree-skip-scan.ts`](../examples/lib/06-btree-skip-scan.ts).
+
+**Optimizations:** Skip scan eliminates redundant single-column indexes when the leading column has low cardinality (trade-off: when $K$ approaches $N$, hopping degrades past a sequential scan, so the PostgreSQL 18 planner switches back based on `n_distinct`).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: High-cardinality leading column defeating PostgreSQL 18 B-Tree Skip Scan**
+
+- **Naive assumption / failure mode:** A team relies on a single `(user_id, created_at)` index to answer global date-range queries after upgrading to PostgreSQL 18, assuming skip scan replaces a dedicated `(created_at)` index.
+- **Mechanism and observable signal:** Skip scan performs one B-tree descent per distinct prefix; when `user_id` has millions of distinct values, skip overhead exceeds reading the table linearly, so `EXPLAIN (ANALYZE, BUFFERS)` either chooses a `Seq Scan` or shows huge `Index Searches` counts and elevated `shared read` buffers.
+- **Production practice and trade-off:** Reserve skip scan for genuinely low-cardinality leading columns (such as status enums, booleans, or small tenant lists) and create an explicit index starting with `created_at` when queries span millions of distinct prefixes; adding the extra index trades write amplification and disk space for fast time-window scans.
+
+**Case 2: BRIN correlation decay after bulk backfills or non-append updates**
+
+- **Naive assumption / failure mode:** Engineers deploy a BRIN index on `updated_at` (or on an append-only table that later undergoes large random `UPDATE`s) and expect the tiny index footprint to sustain fast pruning permanently.
+- **Mechanism and observable signal:** Random updates place new timestamps across old 128-page ranges, widening each block summary to `[min_old, max_now]`; `pg_stats.correlation` drops toward `0` and `EXPLAIN (ANALYZE)` shows `Rows Removed by Index Recheck` climbing toward the entire table size.
+- **Production practice and trade-off:** Restrict BRIN to physically immutable/append-only columns (like `created_at` on partitioned event logs) or periodically compact/cluster rows when correlation breaks; B-tree indexes trade larger RAM/disk usage for guaranteed pruning regardless of physical heap order.
+
+## Expert and Niche Boundary Cases
+
+- **B-link right-link chase on concurrent split boundary — Trigger:** A concurrent page split moves target key `35` or boundary key `50` to a right sibling after a reader descended using stale parent pointers. **Observable signal:** Without checking `target >= highKey`, the reader reports a false miss on the left leaf; following `rightLink` reaches the split sibling cleanly with `rightLinkHops >= 1`. **Blast radius:** Phantom missing rows under concurrent writes if a custom B-tree omits high-key/right-link invariants. **Decision/containment rule:** Preserve the Lehman-Yao high-key and right-link publication order and validate production B-trees periodically with `amcheck` (`bt_index_check`). Proof: [`../examples/06-indexing.test.ts`](../examples/06-indexing.test.ts) › `"bLinkSearch follows rightLink when target meets or exceeds split page highKey"` — asserts `bLinkSearch` traverses 1 hop for `35` and 2 hops to find `50` on leaf 3.
+- **Skip scan prefix hopping without a leading-column filter — Trigger:** A range query filters only on the composite suffix column (`suffix ∈ [4, 8]`) across multiple leading prefixes (`done`, `pending`, `running`). **Observable signal:** The scan visits each distinct prefix exactly once (`prefixHops = 3`) and produces identical row IDs to a full brute-force scan. **Blast radius:** Costly if distinct prefix count $K$ grows unbounded; beneficial when $K$ is small. **Decision/containment rule:** Monitor `n_distinct` on leading columns before dropping secondary single-column indexes. Proof: [`../examples/06-indexing.test.ts`](../examples/06-indexing.test.ts) › `"btreeSkipScan matches brute-force filter across every distinct prefix without leading predicate"` — asserts `rowIds` matches the full-filter oracle with `prefixHops === 3`.
+- **Expression index rejects non-`IMMUTABLE` functions — Trigger:** DDL attempts to create an expression index wrapping a `STABLE` or `VOLATILE` function (such as one calling `clock_timestamp()`). **Observable signal:** PostgreSQL rejects the DDL with `ERROR: functions in index expression must be marked IMMUTABLE`. **Blast radius:** Blocks unsafe indexes at creation time, though falsely labeling a volatile function as `IMMUTABLE` corrupts lookup results silently. **Decision/containment rule:** Audit custom `IMMUTABLE` functions during code review to confirm zero catalog/table reads or session-GUC dependencies. Proof: [`../examples/06-indexing.test.ts`](../examples/06-indexing.test.ts) › `"expression index creation rejects non-IMMUTABLE STABLE or VOLATILE functions"` — asserts `CREATE INDEX` rejects with `/functions in index expression must be marked IMMUTABLE/i`.
+- **Partial index silently bypassed when predicate fails implication — Trigger:** A query filters `WHERE user_id = 3` against a table whose partial index requires `WHERE is_read = false`. **Observable signal:** `EXPLAIN` omits `idx_notif_unread` even with `enable_seqscan = off`, whereas adding `AND is_read = false` selects the partial index. **Blast radius:** Unexpected sequential scans when callers omit the partial-index predicate literal. **Decision/containment rule:** Match query-builder predicates verbatim to partial index `WHERE` clauses and verify plans in CI tests. Proof: [`../examples/06-indexing.test.ts`](../examples/06-indexing.test.ts) › `"partial index is skipped when query predicate does not imply the index WHERE clause"` — asserts `idx_notif_unread` is absent without `is_read = false` and present when included.
+
+## Continuity
+
+- **Previous module:** [Module 05: Semi-Structured Data, JSONB & Full-Text Search](05-json-jsonb-and-full-text-search.md)
+- **Next module:** [Module 07: Query Optimization, Cost Model, EXPLAIN & Tuning](07-query-planning-cost-model-and-tuning.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — Ordered route stop 6 (Lehman-Yao B-link, PG18 skip scans, BRIN/GiST/SP-GiST, partial/covering, `amcheck`).
+- **Cross-track ownership:** [data-systems · Module 02 §2: In-Place Update Engines: B-Trees, B+Trees, and B-Link Trees](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#2-in-place-update-engines-b-trees-btrees-and-b-link-trees) owns abstract B-tree/B-link structure theory; this track adds PostgreSQL's `nbtree`, PG18 skip scans, BRIN, `INCLUDE`, `CREATE INDEX CONCURRENTLY`, and `amcheck`.
+- **Cross-track ownership:** [data-systems · Module 03 §1: Classical Index Architecture: Clustered, Unclustered, and Composite](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#1-classical-index-architecture-clustered-unclustered-and-composite) owns general composite-index ordering theory; this track adds PostgreSQL's visibility-map coupling for Index-Only Scans.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Explain the Lehman-Yao B-link tree algorithm and why it improves concurrency over standard B-trees.</summary>

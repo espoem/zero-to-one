@@ -2,7 +2,7 @@
 
 > **Spec anchors:** ECMA-262 17th edition §9.3 _Realms_, §9.4 _Execution Contexts_, §9.5 _Jobs and Host Operations to Enqueue Jobs_ (§9.5.5 HostEnqueuePromiseJob), §9.6 _Agents_, §9.7 _Agent Clusters_, §9.8 _Forward Progress_, §27.2.1 _Promise Abstract Operations_ (§27.2.1.3 CreateResolvingFunctions, §27.2.1.9 HostPromiseRejectionTracker), §27.2.2.1 NewPromiseReactionJob, §27.2.2.2 NewPromiseResolveThenableJob, §27.2.5.4.1 PerformPromiseThen, §27.7.5.3 Await, §20.5.2.1 `Error.isError`. **HTML Living Standard** §8.1.7 _Event loops_ (§8.1.7.1 definitions, §8.1.7.2 queuing tasks, §8.1.7.3 processing model), §8.1.6.4 HostPromiseRejectionTracker, §8.1.6.6.4 HostEnqueuePromiseJob, §8.1.4.7 unhandled promise rejections.
 >
-> **Executable proof:** [`examples/06-agents-realms-job-queue.test.js`](../examples/06-agents-realms-job-queue.test.js), with an executable model of the HTML processing model in [`examples/06-event-loop-model.js`](../examples/06-event-loop-model.js)
+> **Executable proof:** [`examples/06-agents-realms-job-queue.test.js`](../examples/06-agents-realms-job-queue.test.js), with an executable model of the HTML processing model in [`examples/lib/06-event-loop-model.js`](../examples/lib/06-event-loop-model.js)
 
 ECMA-262 defines _what_ a job is and _that_ promise jobs must run in FIFO order after the current code finishes. It does **not** define timers, I/O, rendering, or when "after" is. The host does. This module separates the two layers precisely, because nearly every "predict the output" interview question and every UI-jank or starvation bug lives on the boundary between them.
 
@@ -159,26 +159,31 @@ The HTML Standard (§8.1.7) defines the browser host's event loop. This track ow
 
 ### Processing model (§8.1.7.3), verified against the HTML Standard source on 2026-10-30
 
-The event loop runs two things: a sequential loop that processes tasks, and, for window event loops, an **in-parallel** process that waits for rendering opportunities and queues rendering tasks.
+The event loop runs two things: a sequential loop that processes tasks, and, for window event loops, an **in-parallel** process that waits for rendering opportunities and queues rendering tasks. [`examples/lib/06-event-loop-model.js`](../examples/lib/06-event-loop-model.js) models this loop deterministically:
 
-```
-EVENT-LOOP()                                         ▷ "continually run through the following steps"
+<!-- algorithm: EVENT_LOOP lib=../examples/lib/06-event-loop-model.js#EventLoopModel -->
+
+```text
+EVENT_LOOP()                                         // "continually run through the following steps"
 1  oldestTask ← null
-2  if some task queue has a runnable task
-3      taskQueue ← one such queue, chosen in an implementation-defined manner
-4      taskStartTime ← now; oldestTask ← first runnable task of taskQueue (removed)
-5      record task start time (Long Animation Frames)
-6      currently running task ← oldestTask; run oldestTask's steps; currently running task ← null
-7      PERFORM-MICROTASK-CHECKPOINT()
-8  taskEndTime ← now
-9  if oldestTask ≠ null: report long tasks (> 50 ms) for the affected top-level browsing contexts,
-10     record task end time
-11 if window event loop with no runnable task: start an idle period for each same-loop window,
-12     deadline = min(last idle start + 50 ms, earliest active timer,
-13                    next render deadline if rAF callbacks or rendering updates are pending)
-14 if worker event loop: optionally run the worker's animation frame callbacks and render
-15     (OffscreenCanvas in dedicated workers); destroy the loop if closing and no tasks remain
+2  // invariant: when a task is selected, the microtask queue is empty and performingCheckpoint = false
+3  if some task queue has a runnable task
+4      taskQueue ← one such queue, chosen in an implementation-defined manner
+5      taskStartTime ← now; oldestTask ← first runnable task of taskQueue (removed)
+6      record task start time (Long Animation Frames)
+7      currently running task ← oldestTask; run oldestTask's steps; currently running task ← null
+8      PERFORM-MICROTASK-CHECKPOINT()
+9  taskEndTime ← now
+10 if oldestTask ≠ null: report long tasks (> 50 ms) for the affected top-level browsing contexts,
+11     record task end time
+12 if window event loop with no runnable task: start an idle period for each same-loop window,
+13     deadline = min(last idle start + 50 ms, earliest active timer,
+14                    next render deadline if rAF callbacks or rendering updates are pending)
+15 if worker event loop: optionally run the worker's animation frame callbacks and render
+16     (OffscreenCanvas in dedicated workers); destroy the loop if closing and no tasks remain
+```
 
+```text
 IN PARALLEL, for a window event loop:
 1  wait until some navigable might have a rendering opportunity
 2  last render opportunity time ← now
@@ -186,15 +191,18 @@ IN PARALLEL, for a window event loop:
        queue a global task on the RENDERING TASK SOURCE to UPDATE-THE-RENDERING
 
 PERFORM-MICROTASK-CHECKPOINT()
-1  if performing-a-microtask-checkpoint flag is true, return        ▷ re-entrancy guard
+1  if performing-a-microtask-checkpoint flag is true, return        // re-entrancy guard
 2  set the flag
 3  while the microtask queue is not empty
-4      dequeue the oldest microtask and run it                       ▷ new microtasks join this drain
-5  for each environment settings object of this loop: notify about rejected promises
-6  cleanup IndexedDB transactions
-7  ClearKeptObjects()                                                 ▷ WeakRef targets become collectable
-8  unset the flag; record timing info for the microtask checkpoint
+4      // invariant: newly enqueued microtasks join this same drain before the next task
+5      dequeue the oldest microtask and run it
+6  for each environment settings object of this loop: notify about rejected promises
+7  cleanup IndexedDB transactions
+8  ClearKeptObjects()                                                 // WeakRef targets become collectable
+9  unset the flag; record timing info for the microtask checkpoint
 ```
+
+**Optimizations:** Prioritising input and rendering task sources ahead of timers keeps frames responsive under background timer load, and coalescing unnecessary rendering updates skips style/layout/paint when nothing changed and no `requestAnimationFrame` callback is pending; the trade-off is that cross-source task ordering is non-deterministic, and unbounded microtask chains still starve all tasks. A bounded TLA-ts spec checks both the empty-microtask-queue-at-task-start and re-entrancy-flag-reset invariants (with two seeded-bug mutants).
 
 **Loop invariant.** When step 2 selects the next task, the microtask queue is empty. Every task (including the rendering task) is followed by a complete drain of the microtask queue, and a microtask that enqueues another microtask extends the _current_ drain. Consequently, microtasks can starve tasks and rendering forever; tasks cannot starve microtasks.
 
@@ -325,7 +333,7 @@ Node also drains the microtask queue after each callback from libuv, and has `pr
 
 ## 6. Executable model of the processing model
 
-[`examples/06-event-loop-model.js`](../examples/06-event-loop-model.js) implements a deterministic simulator of the window event loop. It is a teaching model, so it simplifies on purpose:
+[`examples/lib/06-event-loop-model.js`](../examples/lib/06-event-loop-model.js) implements a deterministic simulator of the window event loop. It is a teaching model, so it simplifies on purpose:
 
 | Modelled faithfully | Simplified |
 | --- | --- |
@@ -359,6 +367,33 @@ Tests replay the classic puzzles against it **and against Node** where the behav
 | "ResizeObserver loop completed with undelivered notifications" in error logs | a resize callback changed layout at a shallower depth, so observations were skipped | avoid resizing the observed element from its own observer; defer with rAF |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Recursive microtasks freeze rendering while a task loop stays responsive**
+
+- **Naive assumption / failure mode:** Splitting CPU work into recursive `queueMicrotask` or resolved-promise steps appears to yield control back to the browser between chunks.
+- **Mechanism and observable signal:** In HTML §8.1.7.3, `PERFORM-MICROTASK-CHECKPOINT` drains newly queued microtasks inside the current drain before the event loop selects the next task, so a self-re-enqueuing microtask starves timers and rendering tasks indefinitely (the model throws `microtask starvation` and UI frames stop painting).
+- **Production practice and trade-off:** Yield across task boundaries using `scheduler.yield()`, `MessageChannel`, or `setTimeout(0)` when breaking up long jobs; task yielding adds scheduling overhead (and ≥ 4 ms clamping after 5 nested `setTimeout` levels) but restores input and frame responsiveness.
+
+**Case 2: Handling `p` silently leaves the derived promise `p.then(f)` unhandled**
+
+- **Naive assumption / failure mode:** Attaching `p.catch(() => {})` on a promise returned from an API call is assumed to neutralize all rejections for branches built off `p`.
+- **Mechanism and observable signal:** `p.then(() => 'never')` allocates a separate derived promise whose `[[PromiseIsHandled]]` slot starts `false` (§27.2.5.4.1); when `p` rejects, the derived promise rejects with no handler and Node exits with code 1 under `--unhandled-rejections=throw`.
+- **Production practice and trade-off:** Attach `.catch` to every terminal branch of a promise chain (or `await` it in a `try/catch`) and enforce `no-floating-promises` in CI; chaining explicit terminal handlers adds minor boilerplate at the cost of preventing process crashes under load.
+
+## Expert and Niche Boundary Cases
+
+- **`resolve(thenable)` invokes a `then` getter synchronously — Trigger:** Passing an object `{ get then() { throw new Error('from getter'); } }` to `resolve(...)` inside a `new Promise` executor. **Observable signal:** The getter runs synchronously before the line after `resolve(...)`, yet the thrown error rejects the promise instead of throwing out of `resolve()`. **Blast radius:** Resolving a promise with arbitrary user/DTO objects that happen to define a `then` property triggers unexpected getters synchronously and converts thrown bugs into promise rejections. **Decision/containment rule:** Wrap arbitrary data payloads (`{ value: obj }`) before resolving generic promises, and avoid exposing `then` methods on non-thenable objects. Proof: [`../examples/06-agents-realms-job-queue.test.js`](../examples/06-agents-realms-job-queue.test.js) › `"resolve reads `then` synchronously; a throwing getter rejects instead of throwing"` — asserts `log` is `['getter', 'after resolve']` and the promise rejects with `/from getter/`.
+- **`await` skips `Promise.prototype.then` while `resolve(promise)` calls it — Trigger:** Monkey-patching `Promise.prototype.then` and comparing `await Promise.resolve(1)` against `await new Promise((r) => r(Promise.resolve(2)))`. **Observable signal:** `await` invokes the patched `then` `0` times (calling `PerformPromiseThen` directly since ES2019), whereas `resolve(promise)` invokes it `1` time via `NewPromiseResolveThenableJob`. **Blast radius:** Observability shims or polyfills hooking `Promise.prototype.then` miss native `await` continuations, and `return promise` inside `new Promise` adds two extra microtask ticks. **Decision/containment rule:** Never instrument `async`/`await` by patching `Promise.prototype.then`; rely on runtime async hooks (`AsyncLocalStorage` in Node) or explicit wrappers. Proof: [`../examples/06-agents-realms-job-queue.test.js`](../examples/06-agents-realms-job-queue.test.js) › `"await calls PerformPromiseThen directly; resolve(promise) calls the public then"` — asserts `[viaAwait, viaResolve]` equals `[0, 1]`.
+- **Cross-realm `Symbol.toStringTag` spoofing defeats `Object.prototype.toString` — Trigger:** Passing `{ [Symbol.toStringTag]: 'Error' }` across a realm boundary where `instanceof Error` is unreliable. **Observable signal:** `Object.prototype.toString.call(fake)` returns `'[object Error]'` while `Error.isError(fake)` (ES2026) checks the `[[ErrorData]]` internal slot and returns `false`. **Blast radius:** Error loggers or retry classifiers relying on `toString` tags misclassify plain objects as errors across `vm` contexts or iframes. **Decision/containment rule:** Use internal-slot brand checks (`Error.isError`, `Array.isArray`) for cross-realm type discrimination. Proof: [`../examples/06-agents-realms-job-queue.test.js`](../examples/06-agents-realms-job-queue.test.js) › `"NEGATIVE: Symbol.toStringTag can spoof Object.prototype.toString"` — verifies the spoofing behavior contrasted against `Error.isError`.
+
+## Continuity
+
+- **Previous module:** [Module 05: Iterators, generators and async iteration](05-iterators-generators.md) relies on the job queue semantics defined here to order async generator requests.
+- **Next module:** [Module 07: Async programming in depth](07-async-in-depth.md) builds combinators, cancellation, bounded concurrency, and retry policies on top of this promise and job-queue machinery.
+- **Study path:** Stop 6 in the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [technologies/nodejs · Module 02: Event loop](../../../technologies/nodejs/modules/02-event-loop.md) owns libuv phases, `process.nextTick`, and threadpool starvation; [languages/css · Module 13: Rendering pipeline and performance](../../../languages/css/modules/13-rendering-pipeline-and-performance.md) owns style, layout, paint, and compositing internals; this track owns ECMA-262 agents/realms/jobs and the HTML §8.1.7 event-loop processing model.
 
 ## Interview Drill
 

@@ -2,7 +2,7 @@
 
 ## Certification status
 
-**No official SolidJS certification exists** (checked 2026-10-28: the SolidJS project, docs.solidjs.com and v2.solidjs.com publish none, and the OpenJS Foundation / Linux Foundation catalogues list no Solid exam). Following AGENTS.md § Certification and Exam Coverage (priority 3), this track prepares for the recognised substitute: the **senior frontend interview loop** as applied to a Solid role.
+**No official SolidJS certification exists** (checked 2026-10-28: the SolidJS project, docs.solidjs.com and v2.solidjs.com publish none, and the OpenJS Foundation / Linux Foundation catalogues list no Solid exam). Following AGENTS.md § Certification and Exam Coverage (priority 3), this track prepares for the recognised substitute: the **experienced frontend interview loop** as applied to a Solid role.
 
 | Format element | What it usually contains | How this track prepares |
 | --- | --- | --- |

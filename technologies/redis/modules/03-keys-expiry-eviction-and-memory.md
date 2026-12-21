@@ -5,7 +5,7 @@ Redis keeps everything in RAM, so the questions "when does this key go away?" an
 > [!NOTE]
 > LRU and LFU _as data structures_ (O(1) exact implementations) are owned by [dsa M13](../../../algorithms/dsa/modules/13-probabilistic-data-structures-and-randomized-algorithms.md#4-cache-eviction-topologies-o1-lru-and-lfu-caches), and eviction policy theory (W-TinyLFU, hit-ratio math) by [data-systems M09](../../../architecture/data-systems/modules/09-caching-theory-and-consistency.md#5-cache-eviction-policies-lru-lfu-and-window-tinylfu). This module covers Redis's sampled approximations and their knobs.
 
-**Executable proofs:** [`examples/ts/03-keys-expiry-eviction.test.ts`](../examples/ts/03-keys-expiry-eviction.test.ts) with the models in [`src/keyspace.ts`](../examples/ts/src/keyspace.ts), and [`examples/ts/integration/03-expiry-eviction.test.ts`](../examples/ts/integration/03-expiry-eviction.test.ts).
+**Executable proofs:** [`examples/ts/03-keys-expiry-eviction.test.ts`](../examples/ts/03-keys-expiry-eviction.test.ts) with the models in [`lib/keyspace.ts`](../examples/ts/lib/keyspace.ts), and [`examples/ts/integration/03-expiry-eviction.test.ts`](../examples/ts/integration/03-expiry-eviction.test.ts).
 
 ---
 
@@ -86,7 +86,7 @@ The numbers above are the `effort = 1` baseline. `activeExpireCycle` rescales th
 | Slow-cycle CPU share of each `hz` tick | $25 + 2e$ percent | 25       | 33       | 43        |
 | Fast-cycle duration                    | $1000 + 250e$ µs  | 1 000    | 2 000    | 3 250     |
 
-With `hz 10` the slow cycle may therefore use $25\,\% \cdot 100\,\text{ms} = 25$ ms of every 100 ms tick at the default effort, and 43 ms at effort 10: the price of reclaiming memory faster is added latency for every client queued behind the cycle. A **fast** cycle (run from `beforeSleep`) starts only if the previous cycle ended because it ran out of time, or if the running estimate of the stale percentage (`stat_expired_stale_perc`) is already above the acceptable value; it never runs twice within twice its own duration. Up to `CRON_DBS_PER_CALL = 16` databases are visited per call, resuming where the last call stopped. The formulas are implemented as `activeExpireParams` and `slowCycleBudgetMicros` in [`src/keyspace.ts`](../examples/ts/src/keyspace.ts) and pinned by the tests `active-expire-effort rescales every constant` and `slow cycle budget …`.
+With `hz 10` the slow cycle may therefore use $25\,\% \cdot 100\,\text{ms} = 25$ ms of every 100 ms tick at the default effort, and 43 ms at effort 10: the price of reclaiming memory faster is added latency for every client queued behind the cycle. A **fast** cycle (run from `beforeSleep`) starts only if the previous cycle ended because it ran out of time, or if the running estimate of the stale percentage (`stat_expired_stale_perc`) is already above the acceptable value; it never runs twice within twice its own duration. Up to `CRON_DBS_PER_CALL = 16` databases are visited per call, resuming where the last call stopped. The formulas are implemented as `activeExpireParams` and `slowCycleBudgetMicros` in [`lib/keyspace.ts`](../examples/ts/lib/keyspace.ts) and pinned by the tests `active-expire-effort rescales every constant` and `slow cycle budget …`.
 
 #### Hash fields expire on a different, deterministic path
 
@@ -347,6 +347,102 @@ Migration advice: when moving a cache from LRU to LFU on a live server, switch w
 | LRM policies exist | `eviction candidates …` | `LRM eviction policies exist on Redis 8.6+` (**integration-only, 8.6+, not run while authoring**) |
 | `SCAN` never misses a stable key; may duplicate | property test, `SCAN may return duplicates …` | `SCAN returns every key …` |
 | `UNLINK` is O(1) on the main thread | — | `UNLINK returns immediately …` |
+
+---
+
+## Key Algorithms in Code
+
+### Active expiry sampling cycle
+
+<!-- algorithm: ACTIVE_EXPIRE_CYCLE lib=../examples/ts/lib/keyspace.ts#activeExpireCycle -->
+
+```text
+ACTIVE_EXPIRE_CYCLE(keys, now, rng, effort, maxLoops)
+1   perLoop ← 20 + (20 / 4) · (effort − 1); acceptable ← 10 − (effort − 1)
+2   live ← copy(keys); loops ← 0; expired ← 0
+3   while live is not empty and loops < maxLoops do
+4       // invariant: every removed key had expiresAt ≤ now, and every key with expiresAt > now stays in live
+5       loops ← loops + 1; sampled ← 0; expiredNow ← 0
+6       for i ← 1 to perLoop while live is not empty do
+7           idx ← random index in live using rng; sampled ← sampled + 1
+8           if live[idx].expiresAt ≤ now then replace live[idx] with live[last]; pop last; expiredNow ← expiredNow + 1
+9       expired ← expired + expiredNow
+10      if sampled = 0 or 100 · expiredNow / sampled ≤ acceptable then break
+11  return (remaining = live, loops, expired)
+```
+
+The invariant holds because deletion is guarded solely by `expiresAt ≤ now` and all other keys remain in `live`; loops stop once a sample is acceptably fresh or the CPU budget cap is reached. Expected work is $O(\text{perLoop} \cdot \text{loops})$ with $O(N)$ copy space and probabilistic bounds on stale keys, not an exact scan. Implemented in [`../examples/ts/lib/keyspace.ts`](../examples/ts/lib/keyspace.ts).
+
+**Optimizations:** swap-pop deletes a sampled expired key in $O(1)$ (trade-off: it changes array order, which is harmless for sampling); raising `active-expire-effort` samples more keys per loop and lowers the acceptable stale fraction (trade-off: more CPU time per cycle); stopping after a fresh sample avoids spending the full budget when little is expired (trade-off: expired keys can linger in memory).
+
+### Reverse-binary SCAN cursor
+
+<!-- algorithm: SCAN_CURSOR lib=../examples/ts/lib/keyspace.ts#nextCursor -->
+
+```text
+SCAN_CURSOR(cursor, mask)
+1   v ← cursor OR (NOT mask) restricted to word width
+2   v ← REVERSE_BITS(v, wordWidth)
+3   v ← (v + 1) mod 2^wordWidth
+4   // invariant: reverse-binary increment visits every bucket index in [0, mask] exactly once per full pass,
+5   //            and a key present throughout a pass is returned at least once despite table resizes
+6   return REVERSE_BITS(v, wordWidth)
+```
+
+The invariant holds because the reversed increment corresponds to incrementing the high bits of the bucket index, so splitting a table by doubling keeps each visited small bucket contiguous in the large table and never skips a bucket that can contain an unvisited stable key. Each step is $O(w)$ bit operations for word width $w$ (effectively $O(1)$). Implemented in [`../examples/ts/lib/keyspace.ts`](../examples/ts/lib/keyspace.ts).
+
+**Optimizations:** the reverse-binary cursor tolerates rehashing and table resize without restarting iteration (trade-off: callers may see duplicates after a shrink and must deduplicate); `COUNT` batches bucket visits to reduce round trips (trade-off: hint only, small/empty batches still return a non-zero cursor).
+
+### Approximated LRU victim selection
+
+<!-- algorithm: APPROX_LRU_PICK lib=../examples/ts/lib/keyspace.ts#ApproxLru -->
+
+```text
+APPROX_LRU_PICK(lastAccess, now, samples, pool)
+1   for i ← 1 to samples do
+2       key ← random key from lastAccess; idle ← now − lastAccess[key]
+3       // invariant: pool holds at most 16 distinct candidate keys sorted by increasing idle time
+4       if key is not already in pool then insert (key, idle)
+5   sort pool by idle ascending; while |pool| > 16 do remove first entry
+6   while pool is not empty do
+7       cand ← remove entry with largest idle
+8       if cand.key still exists in lastAccess then return cand.key
+9   return none
+```
+
+The invariant holds because entries are deduplicated on insertion, kept at a fixed pool cap, and stale keys removed from the dictionary are skipped when popped. Work is $O(\text{samples})$ sampling plus sorting a constant-size pool, with $O(16)$ extra memory independent of $N$. Implemented in [`../examples/ts/lib/keyspace.ts`](../examples/ts/lib/keyspace.ts).
+
+**Optimizations:** sampling avoids maintaining a full doubly linked LRU list on every access (trade-off: approximated rather than exact LRU), and retaining a 16-entry pool across eviction calls improves victim quality (trade-off: stale entries must be filtered); more `maxmemory-samples` improves accuracy at extra CPU cost.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A full `SCAN` iteration duplicates keys after a table resize**
+
+- **Naive assumption / failure mode:** A cleanup job treats `SCAN` as a snapshot iterator and assumes every key appears exactly once, so processing a key twice is treated as impossible.
+- **Mechanism and observable signal:** When a table shrinks during iteration, the reverse-binary cursor cannot avoid revisiting buckets that collapsed, so the same key may be returned more than once; the signal is duplicate work items or double-decremented counters in a keyspace sweeper that logs each returned key.
+- **Production practice and trade-off:** Make the per-key action idempotent or deduplicate keys in the job, and keep `COUNT` bounded; the trade-off is extra client-side memory or idempotent handlers against missing keys that are never returned during resizing.
+
+**Case 2: Raising `maxmemory-samples` to improve LRU quality increases eviction latency**
+
+- **Naive assumption / failure mode:** Turning `maxmemory-samples` from the default 5 to 10 is expected to be a free accuracy improvement for an eviction-heavy cache.
+- **Mechanism and observable signal:** Each eviction call samples more keys and merges them into the pool before choosing a victim; under tight memory every write triggers eviction, so extra sampling shows up as higher command latency and `evicted_keys` churn while the cache is already thrashing.
+- **Production practice and trade-off:** Tune samples only with latency measurements and reduce write pressure or add memory when eviction is continuous; the trade-off is closer-to-true LRU victim choice against CPU time spent in the eviction path.
+
+## Expert and Niche Boundary Cases
+
+- **Volatile eviction policies without TTL keys behave like `noeviction` — Trigger:** The policy is `volatile-lru`/`volatile-lfu`/`volatile-random`/`volatile-ttl` while all keys are persistent (no TTLs). **Observable signal:** `evictionCandidates` returns an empty list and `writeOutcome` reports `OOM`, so writes fail even though memory pressure exists. **Blast radius:** A cache template with a volatile policy plus non-expiring keys stops accepting writes under load. **Decision/containment rule:** Use `allkeys-*` for pure caches or enforce TTLs in the wrapper; verify the policy/role pair in configuration lint. Proof: [`../examples/ts/03-keys-expiry-eviction.test.ts`](../examples/ts/03-keys-expiry-eviction.test.ts) › `"negative: volatile-* with no TTL keys behaves like noeviction: writes fail with OOM"` — asserts an empty candidate set produces `OOM` for volatile policies when no key has a TTL.
+- **SCAN may return duplicates after a shrink — Trigger:** A table resizes during a `SCAN` iteration and buckets that were already visited merge back into one bucket. **Observable signal:** The cursor visits some keys more than once while still returning stable keys, so callers must deduplicate duplicates. **Blast radius:** Non-idempotent cleanup or migration jobs replay duplicate operations. **Decision/containment rule:** Always deduplicate `SCAN` results or make handlers idempotent; never use `KEYS` as a "simpler" fix on large keyspaces. Proof: [`../examples/ts/03-keys-expiry-eviction.test.ts`](../examples/ts/03-keys-expiry-eviction.test.ts) › `"SCAN may return duplicates after a shrink: callers must de-duplicate"` — asserts duplicate keys can be returned across a shrinking resize while stable keys remain covered.
+- **Higher active-expire effort trades CPU for lower staleness — Trigger:** `active-expire-effort` is raised from 1 to 10 on a keyspace with many expired keys. **Observable signal:** Each loop samples more keys and uses a tighter acceptable stale percentage, yielding no more stale keys remaining than the low-effort run. **Blast radius:** On a CPU-saturated instance the larger per-cycle budget competes with command execution even though memory reclamation improves. **Decision/containment rule:** Raise effort only when memory from expired keys is the bottleneck and monitor command latency; the bounded spec `../examples/ts/tla/03-keyspace-expiry.tla.ts` checks the lazy-expiry part only. Proof: [`../examples/ts/03-keys-expiry-eviction.test.ts`](../examples/ts/03-keys-expiry-eviction.test.ts) › `"higher active-expire-effort samples more keys per loop and tolerates less staleness"` — asserts the predicted stale fraction under high effort is no greater than under low effort with the same key distribution.
+
+## Continuity
+
+- **Previous module:** [Module 02: Core Data Types, Internal Encodings and Complexity](02-core-data-types-encodings-and-complexity.md)
+- **Next module:** [Module 04: Caching Patterns](04-caching-patterns.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 3 (TTL semantics, active/lazy expiry, eviction policies, memory accounting, SCAN and lazy free).
+- **Cross-track ownership:** [data-systems · Module 09 §5: Cache Eviction Policies: LRU, LFU, and Window TinyLFU](../../../architecture/data-systems/modules/09-caching-theory-and-consistency.md#5-cache-eviction-policies-lru-lfu-and-window-tinylfu) owns eviction theory; this track adds Redis's approximated LRU/LFU sampling and `maxmemory` policy realisation.
+- **Cross-track ownership:** [algorithms/dsa · Module 13 §4: Cache Eviction Topologies: O(1) LRU and LFU Caches](../../../algorithms/dsa/modules/13-probabilistic-data-structures-and-randomized-algorithms.md#4-cache-eviction-topologies-o1-lru-and-lfu-caches) owns O(1) cache eviction data structures; this track adds Redis's probabilistic counter and eviction pool trade-offs.
 
 ---
 

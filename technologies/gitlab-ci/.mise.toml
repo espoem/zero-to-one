@@ -1,5 +1,9 @@
 # Toolchain for technologies/gitlab-ci. Run everything through mise:
 #   mise install && mise exec -- npm install && mise exec -- npm test
 [tools]
-node = "26"
+node = "26.13.0"
+"aqua:firecow/gitlab-ci-local" = "4.77.0"
+cosign = "3.1.4"
+syft = "1.24.0"
+trivy = "0.76.1"
 "npm:typescript" = "7.0.2"

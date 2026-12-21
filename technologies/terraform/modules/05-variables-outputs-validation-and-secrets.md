@@ -260,52 +260,37 @@ When `terraform apply` runs:
 
 ## 6. CLRS-Style Custom Condition Evaluation Algorithm
 
+<!-- algorithm: EVALUATE_CUSTOM_CONDITIONS lib=../examples/ts/lib/terraform-model.ts#evaluateVariable -->
+
 ```text
-ALGORITHM: EVALUATE-CUSTOM-CONDITIONS(Scope, Preconditions, Postconditions, CheckBlocks)
-INPUT: Execution Scope containing bound identifiers, Preconditions list, Postconditions list, and CheckBlocks list.
-OUTPUT: Diagnostic collection Diagnostics containing errors and warnings.
-
-PRECONDITIONS:
-  1. Scope contains all necessary symbol bindings for currently planned vertices.
-  2. All assertions conform to boolean expression schemas.
-
-1. Let Diagnostics = EMPTY_LIST
-
-// Phase 1: Evaluate Preconditions before resource mutation
-2. FOR EACH Pre in Preconditions:
-3.     LOOP INVARIANT: All preconditions processed prior to current step evaluated to TRUE,
-                      or an error diagnostic was appended to Diagnostics.
-4.     Let CondVal = EVALUATE-HCL-EXPRESSION(Pre.Condition, Scope)
-5.     IF CondVal.IsUnknown:
-6.         // Preconditions depending on unknown values cannot be validated; defer or error
-7.         Diagnostics.Append(Error("Precondition depends on computed unknown values", Pre.SourceRange))
-8.     ELSE IF CondVal.Payload != TRUE:
-9.         Let ErrorMsg = EVALUATE-HCL-EXPRESSION(Pre.ErrorMessage, Scope).Payload
-10.        Diagnostics.Append(FatalError(ErrorMsg, Pre.SourceRange))
-
-// Phase 2: Evaluate Postconditions after resource mutation via 'self'
-11. FOR EACH Post in Postconditions:
-12.    LOOP INVARIANT: All postconditions processed prior to current step evaluated to TRUE,
-                      or an error diagnostic was appended to Diagnostics.
-13.    Let ExtendedScope = Scope.Extend({"self": Scope.Lookup("current_resource_instance")})
-14.    Let CondVal = EVALUATE-HCL-EXPRESSION(Post.Condition, ExtendedScope)
-15.    IF CondVal.Payload != TRUE:
-16.        Let ErrorMsg = EVALUATE-HCL-EXPRESSION(Post.ErrorMessage, ExtendedScope).Payload
-17.        Diagnostics.Append(FatalError(ErrorMsg, Post.SourceRange))
-
-// Phase 3: Evaluate Check Blocks (Out-of-band monitoring)
-18. FOR EACH Chk in CheckBlocks:
-19.    FOR EACH Assertion in Chk.Assertions:
-20.        Let CondVal = EVALUATE-HCL-EXPRESSION(Assertion.Condition, Scope)
-21.        IF CondVal.Payload != TRUE:
-22.            Let WarnMsg = EVALUATE-HCL-EXPRESSION(Assertion.ErrorMessage, Scope).Payload
-23.            Diagnostics.Append(Warning(WarnMsg, Assertion.SourceRange))
-
-POSTCONDITIONS:
-  1. If Diagnostics contains any FatalError, execution aborts and downstream vertices are canceled.
-  2. Warnings in Diagnostics are printed to standard output without halting execution.
-24. RETURN Diagnostics
+EVALUATE_CUSTOM_CONDITIONS(Scope, Preconditions, Postconditions, CheckBlocks)
+1  Diagnostics = []
+2  apply declared variable defaults, type coercions, and custom validations
+3  // invariant: every failing variable validation appends a fatal diagnostic before graph execution
+4  for each validation v in Scope.variables
+5      if v.condition is false then append FatalError(v.errorMessage)
+6  for each Pre in Preconditions
+7      // invariant: all preceding preconditions passed or already contributed a fatal diagnostic
+8      c = EVALUATE_HCL_EXPRESSION(Pre.condition, Scope)
+9      if c is unknown then append FatalError("precondition depends on unknown values")
+10     else if c is not true then append FatalError(Pre.errorMessage)
+11 for each Post in Postconditions
+12     // invariant: all preceding postconditions passed or already contributed a fatal diagnostic
+13     c = EVALUATE_HCL_EXPRESSION(Post.condition, Scope.extend(self = current_resource))
+14     if c is not true then append FatalError(Post.errorMessage)
+15 for each Chk in CheckBlocks
+16     for each Assertion in Chk.assertions
+17         // invariant: check failures append warnings only and never abort the graph walk
+18         c = EVALUATE_HCL_EXPRESSION(Assertion.condition, Scope)
+19         if c is not true then append Warning(Assertion.errorMessage)
+20 return Diagnostics
 ```
+
+**Complexity:** $O(V + P + C)$ evaluated boolean expressions, each linear in expression AST size; validation and condition memory is bounded by the emitted diagnostics.
+
+**Optimizations:** evaluating validations before constructing the resource graph fails fast without provider calls; separating non-blocking `check` blocks from fatal `precondition`/`postcondition` gates lets monitoring run on every plan without blocking delivery, while ephemeral/write-only filtering strips secret fields before serialization to avoid plaintext state persistence.
+
+**Implementation:** [terraform-model.ts](../examples/ts/lib/terraform-model.ts) (`evaluateVariable`, `renderPlanOutput`, `filterStateAttributes`).
 
 ---
 
@@ -365,6 +350,33 @@ During planning, `aws_eip.lb.public_ip` evaluates to `cty.UnknownVal`. Terraform
 **Remediation**: Move post-provisioning attribute checks into a `postcondition` on the resource generating the attribute (`aws_eip.lb`), or use static CIDR checks in the input variable.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Lexicographic auto tfvars override intended environment values**
+
+- **Naive assumption / failure mode:** Values in `terraform.tfvars` win because that file is the repository's conventional environment file.
+- **Mechanism and observable signal:** Precedence loads defaults, `TF_VAR_` variables, `terraform.tfvars`, then `*.auto.tfvars` in lexicographic order, so a committed `zz-override.auto.tfvars` silently overrides `terraform.tfvars`; the plan shows a different instance size or CIDR than the reviewed file contains.
+- **Production practice and trade-off:** Do not commit auto-loaded tfvars for shared environments; pass an explicit `-var-file` from the CI job and inspect the plan; explicit flags add pipeline verbosity but make the effective variable source visible and reviewable.
+
+**Case 2: nullable = false accepts an empty string**
+
+- **Naive assumption / failure mode:** Marking a secret variable `nullable = false` is enough to guarantee the caller supplies a usable credential.
+- **Mechanism and observable signal:** `nullable = false` rejects only explicit `null`, while `""` is a valid string that passes the type check and reaches the resource unless a validation rule rejects it, observable as a provider authentication failure or an empty value in the plan.
+- **Production practice and trade-off:** Combine `nullable = false` with a validation condition such as `length(trimspace(var.db_password)) > 0`; extra validation rules add maintenance, but they stop empty credentials before provider calls.
+
+## Expert and Niche Boundary Cases
+
+- **Variable validation diagnostics — Trigger:** An input variable declares a custom validation rule and receives a value outside the allowed set. **Observable signal:** `evaluateVariable` returns the valid value for `prod` and throws `ValidationError` containing the custom error message for `sandbox`. **Blast radius:** Invalid configuration aborts before graph execution. **Decision/containment rule:** Put input contracts in `validation` blocks with explicit error messages. Proof: [`../examples/ts/05-variables-outputs-validation-and-secrets.test.ts`](../examples/ts/05-variables-outputs-validation-and-secrets.test.ts) › `"variable custom validation rules and error formatting"` — asserts the valid value passes and the invalid value throws `ValidationError` with the custom message.
+- **Sensitive value persists in state — Trigger:** A database password is marked `sensitive = true` and rendered through plan output and state serialization. **Observable signal:** CLI rendering returns `(sensitive value)`, while the filtered state attributes still contain the plaintext password. **Blast radius:** Any principal with state read access can recover the secret despite redacted console output. **Decision/containment rule:** Protect remote state with least privilege and client-side encryption, or use ephemeral and write-only inputs for secrets. Proof: [`../examples/ts/05-variables-outputs-validation-and-secrets.test.ts`](../examples/ts/05-variables-outputs-validation-and-secrets.test.ts) › `"production gotcha: sensitive = true redacts console output but writes plaintext to state"` — asserts CLI redaction and plaintext persistence of the secret in state attributes.
+- **Ephemeral and write-only omission — Trigger:** A resource schema marks one attribute ephemeral and another write-only or `_wo` suffixed. **Observable signal:** Both attributes are absent from the resulting state map and appear in `omittedAttributes`, leaving only non-sensitive fields such as `id` and `endpoint`. **Blast radius:** Secrets cannot leak through state backups when these mechanisms are used end to end. **Decision/containment rule:** Pass secrets only through ephemeral values into write-only arguments and never into ordinary stateful attributes. Proof: [`../examples/ts/05-variables-outputs-validation-and-secrets.test.ts`](../examples/ts/05-variables-outputs-validation-and-secrets.test.ts) › `"ephemeral values and write-only arguments are omitted from state entirely"` — asserts both secret fields are omitted while non-ephemeral data survives.
+
+## Continuity
+
+- **Previous module:** [Module 04: Providers, Resources, Data Sources, Meta-Arguments, and Lifecycle Invariants](04-providers-resources-and-lifecycle.md)
+- **Next module:** [Module 06: State Internals, Lineage, Remote Backends, S3 Lockfiles, and State Surgery](06-state-internals-and-backends.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Ordered route stop 05 of 12, covering input contracts, assertions, and secret persistence boundaries.
+- **Cross-track ownership:** [security-identity · Module 03 §5: Enterprise Secrets Management Architecture](../../../architecture/security-identity/modules/03-passwords-and-secrets-at-rest.md#5-enterprise-secrets-management-architecture) owns secrets lifecycle and static-versus-dynamic credential architectures; this track adds Terraform variable precedence, sensitive state exposure, and ephemeral/write-only omission.
 
 ## Interview Drill
 
@@ -437,11 +449,11 @@ Rather than storing static cloud credentials in Terraform variables or configura
 
 ## 11. Proof Map & Executable Verifications
 
-The variable precedence order, custom validation conditions, and ephemeral secret mechanics detailed in this module are backed by executable proofs in the test suite:
+The validation, secret redaction, and ephemeral omission mechanics detailed in this module are backed by executable proofs in the test suite:
 
 | Theoretical Concept | Test Assertion / Specification | Test File Reference |
 | :-- | :-- | :-- |
-| **Variable Precedence Hierarchy** | Evaluation of override order across CLI, tfvars, and env vars | [`../examples/ts/05-variables-outputs-validation-and-secrets.test.ts`](../examples/ts/05-variables-outputs-validation-and-secrets.test.ts) |
-| **Custom Condition Invariants** | Precondition, postcondition, and check block evaluation | [`../examples/ts/05-variables-outputs-validation-and-secrets.test.ts`](../examples/ts/05-variables-outputs-validation-and-secrets.test.ts) |
-| **Ephemeral & Write-Only Mechanics** | Zero-persistence verification across state serialization | [`../examples/ts/05-variables-outputs-validation-and-secrets.test.ts`](../examples/ts/05-variables-outputs-validation-and-secrets.test.ts) |
-| **Sensitive Redaction Verification** | Masking in CLI plans alongside state file plaintext exposure | [`../examples/ts/05-variables-outputs-validation-and-secrets.test.ts`](../examples/ts/05-variables-outputs-validation-and-secrets.test.ts) |
+| **Variable Validation Diagnostics** | `variable custom validation rules and error formatting` | [`../examples/ts/05-variables-outputs-validation-and-secrets.test.ts`](../examples/ts/05-variables-outputs-validation-and-secrets.test.ts) |
+| **Preconditions, Postconditions, Checks** | `preconditions, postconditions, and non-blocking check blocks` | [`../examples/ts/05-variables-outputs-validation-and-secrets.test.ts`](../examples/ts/05-variables-outputs-validation-and-secrets.test.ts) |
+| **Sensitive Redaction vs State Plaintext** | `production gotcha: sensitive = true redacts console output but writes plaintext to state` | [`../examples/ts/05-variables-outputs-validation-and-secrets.test.ts`](../examples/ts/05-variables-outputs-validation-and-secrets.test.ts) |
+| **Ephemeral & Write-Only Omission** | `ephemeral values and write-only arguments are omitted from state entirely` | [`../examples/ts/05-variables-outputs-validation-and-secrets.test.ts`](../examples/ts/05-variables-outputs-validation-and-secrets.test.ts) |

@@ -127,6 +127,29 @@ graph TD
 | **Rename field (Avro)** | **NO** (without alias) | **NO** | Breaks unless declared with schema `aliases: ["old_name"]`. |
 | **Change field number/tag** | **NO** | **NO** | **Catastrophic Failure!** Data fields map to completely wrong types. |
 
+<!-- algorithm: BINARY_SCHEMA_DECODE lib=../examples/lib/10-schema-evolution.ts#BinarySchemaSerializer -->
+
+```text
+BINARY_SCHEMA_DECODE(bytes, readerSchema)
+1  parsed <- empty map; offset <- 0
+2  while offset < length(bytes)
+3      // invariant: offset always aligns on a 4-byte [tag, type, len] header boundary
+4      tag <- bytes[offset]; typeCode <- bytes[offset + 1]; len <- uint16(bytes, offset + 2)
+5      offset <- offset + 4
+6      parsed[tag] <- decodeValue(typeCode, bytes[offset .. offset + len - 1])
+7      offset <- offset + len
+8  result <- empty record
+9  for each field in readerSchema.fields
+10     if field.tag in parsed then result[field.name] <- parsed[field.tag]
+11     else if field.defaultValue != NIL then result[field.name] <- field.defaultValue
+12     else if field.required then error "missing required field"
+13 return result
+```
+
+**Complexity:** $O(B + F)$ time and $O(F)$ map space for $B$ wire bytes and $F$ reader schema fields. Tag-based framing lets older readers skip unrecognized future tags without knowing their schema definitions (forward compatibility), while default fallback handles absent optional tags from older writers (backward compatibility).
+
+**Optimizations:** Production Protobuf/FlatBuffers runtimes replace fixed 4-byte headers with LEB128 varint tags (1 byte for tags 1–15), generate field-offset switch decoders without hash maps, and reserve tag numbers permanently to prevent wire-type collisions across versions, trading build-time codegen for near-zero deserialization allocation. See [`../examples/lib/10-schema-evolution.ts`](../examples/lib/10-schema-evolution.ts).
+
 ---
 
 ## 4. Enterprise Event Streaming and the Schema Registry
@@ -189,6 +212,36 @@ sequenceDiagram
 - **Symptom**: Kafka producers and consumers crash simultaneously, throwing fatal serialization errors when the Schema Registry instance undergoes maintenance.
 - **Root Cause**: Client applications were configured without local schema caching, querying the Schema Registry synchronously for every batch.
 - **Mitigation**: Configure long in-memory schema caches in client SDKs and deploy multi-node Schema Registry clusters with persistent backing storage.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Renaming an Avro field without declaring aliases**
+
+- **Naive assumption / failure mode:** Renaming `user_id` to `account_id` in an Apache Avro schema assumes field compatibility behaves like Protocol Buffers because both are binary formats.
+- **Mechanism and observable signal:** Avro encodes zero numeric tags on the wire and resolves fields strictly by name (or `aliases`); consumers reading older writer schemas fail resolution or fall back to defaults silently instead of copying the old value.
+- **Production practice and trade-off:** Declare `aliases: ["user_id"]` on renamed Avro fields (or use expand-and-contract double-field rollout) and gate CI with Schema Registry compatibility checks, trading temporary schema verbosity for zero breaking deploys.
+
+**Case 2: Intermediate older-schema proxy stripping unknown future tags**
+
+- **Naive assumption / failure mode:** Deploying a service mesh adapter or transformation microservice compiled with schema `V1` that parses and re-serializes Protobuf messages assumes forward compatibility preserves fields added by `V2` producers automatically.
+- **Mechanism and observable signal:** If the decoder drops unrecognized field tags rather than preserving an `unknown_fields` byte buffer, downstream `V2` consumers silently receive zeroed/default values for newly added attributes even though producers populated them.
+- **Production practice and trade-off:** Keep passthrough relays schema-agnostic at the raw byte level or verify the serializer preserves `unknown_fields` during round-trip decode/encode tests, trading strict payload sanitization for lossless rolling upgrades.
+
+## Expert and Niche Boundary Cases
+
+- **Backward compatibility fills defaults for absent tags in historical payloads — Trigger:** Decoding a `V1` binary payload (`userId`, `username`) using a `V2` reader schema that adds optional `email` with `defaultValue: 'unknown@example.com'`. **Observable signal:** Deserialization succeeds and populates `email` with `'unknown@example.com'` while preserving `userId = 101` and `username = 'alice'`. **Blast radius:** Omitting a default on an added field fails replay jobs scanning historical logs or compacted topics. **Decision/containment rule:** Require explicit defaults or optionality for every newly added field under `BACKWARD`/`FULL` compatibility rules. Proof: [`../examples/10-schema-evolution.test.ts`](../examples/10-schema-evolution.test.ts) › `"demonstrates Backward Compatibility: new reader schema reads old serialized data"` — asserts decoding `V1` bytes with `V2` returns `userId: 101`, `username: 'alice'`, and default `email: 'unknown@example.com'`.
+- **Forward compatibility skips unrecognized tags from newer writers — Trigger:** Decoding a `V2` payload carrying tag `3` (`bio`) using a `V1` reader schema knowing only tags `1` and `2`. **Observable signal:** Header length framing advances past tag `3` cleanly without throwing, returning `userId: 202`, `username: 'bob'`, and `bio: undefined`. **Blast radius:** Non-self-delimiting wire formats (without length prefixes or wire types) cannot skip unknown fields and crash older consumers during canary rollouts. **Decision/containment rule:** Always self-delimit field frames with length/wire-type metadata and test older-reader decoders against newer-writer fixtures before deployment. Proof: [`../examples/10-schema-evolution.test.ts`](../examples/10-schema-evolution.test.ts) › `"demonstrates Forward Compatibility: old reader schema reads new serialized data"` — asserts `V1` decoding of `V2` bytes succeeds with `userId: 202`, `username: 'bob'`, and `bio === undefined`.
+- **Adding a required field without default breaks historical deserialization — Trigger:** Decoding `V1` bytes under a `V2` schema declaring tag `4` (`securityToken`) with `required: true` and no `defaultValue`. **Observable signal:** Decoder throws `Deserialization failed: missing required field securityToken (tag 4)`. **Blast radius:** Instant consumer crash-loops and poison-pill queue blockades across every older message retained in Kafka or storage. **Decision/containment rule:** Enforce `BACKWARD` or `FULL` compatibility checks inside CI and Schema Registry gates before publishing schema changes. Proof: [`../examples/10-schema-evolution.test.ts`](../examples/10-schema-evolution.test.ts) › `"negative test: adding a required field with no default breaks backward compatibility"` — asserts decoding `V1` bytes against `breakingSchemaV2` throws `/Deserialization failed: missing required field securityToken/`.
+
+## Continuity
+
+- **Previous module:** [Module 09: Caching Topologies, Consistency Invalidation, and Stampede Mitigation](09-caching-theory-and-consistency.md)
+- **Next module:** [Module 11: Stream Processing, Event Logs, and Stream-Table Duality](11-stream-processing-and-event-logs.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 10 of 12 on the ordered route; connects wire-level encoding and schema compatibility to event streams.
+- **Cross-track ownership:** [sqlite · Module 04 §5: The record format and varints](../../../technologies/sqlite/modules/04-file-format-and-b-trees.md#5-the-record-format-and-varints) owns SQLite's on-disk varint record encoding; this track owns general wire encodings (Protobuf/Avro) and schema compatibility rules.
+- **Cross-track ownership:** [system-design · Module 11 §7.2: Expand-and-Contract Schema Migration Sequence](../../../architecture/system-design/modules/11-reliability-slos-observability-and-dr.md#72-expand-and-contract-schema-migration-sequence) owns multi-phase relational DDL rollout sequencing.
 
 ---
 

@@ -362,11 +362,44 @@ The AWS root user possesses complete, unrestrained administrative access to all 
 | **Cross-Account Provisioning** | Custom Python scripts running nested STS assume-role loops to apply baseline templates. | AWS CloudFormation StackSets with service-managed auto-deployment tied to OU membership. | Guarantees atomic, audited, and automated configuration baselining the instant a new member account is created. |
 | **Cost Attribution** | Ad-hoc manual tagging with retrospective cost reallocation spreadsheets. | Declarative Tag Policies enforcing strict schema prior to resource provisioning. | Guarantees 100% tagged infrastructure for automated billing ingestion via CUR 2.0 and Athena. |
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Workloads hosted in the management account**
+
+- **Naive assumption / failure mode:** Any member account can be governed by SCPs, so the management account can safely host shared operational workloads under the same guardrails.
+- **Mechanism and observable signal:** SCPs are explicitly exempted for identities in the management account, so an explicit Deny attached to the organization root or an OU still yields successful API calls in that account; CloudTrail management events in the management account show workload provisioning and SCP simulation reports no restriction.
+- **Production practice and trade-off:** Reserve the management account for billing, organization hierarchy, and policy attachment, and move tooling to dedicated core accounts with delegated administration; the trade-off is additional accounts and cross-account role wiring to maintain.
+
+**Case 2: Relying on SCPs alone for a data perimeter**
+
+- **Naive assumption / failure mode:** An SCP with an `aws:PrincipalOrgID` condition is enough to stop external accounts from reading corporate S3 objects.
+- **Mechanism and observable signal:** SCPs filter only principals inside member accounts and never evaluate requests made by external principals through a resource-based policy, so a permissive bucket policy still grants access; CloudTrail data events show an external principal ARN while the member-account SCP remains attached.
+- **Production practice and trade-off:** Combine RCPs, resource policies with `aws:PrincipalOrgID` conditions, and SCPs as a three-way data perimeter invariant, then test with an external-account canary; the trade-off is policy rollout coordination and the risk of blocking legitimate partner access.
+
+**Case 3: Case-sensitive tag values fragmenting cost attribution**
+
+- **Naive assumption / failure mode:** Tagging guidance in a wiki is sufficient because billing reports will group tags case-insensitively and backfill historical spend.
+- **Mechanism and observable signal:** Organizations Tag Policies enforce case-sensitive key names and allowed values, while cost allocation tagging is forward-looking and only starts appending activated tag columns after billing activation; CUR 2.0 and Athena queries reveal separate `CostCenter` and `costcenter` groups and untagged spend that cannot be reallocated retroactively.
+- **Production practice and trade-off:** Standardize tag schemas with Tag Policies in audit mode first, then switch to enforcement and activate the approved cost allocation tags; the trade-off is that strict enforcement blocks provisioning requests with non-compliant tags until consumers update their templates.
+
+## Expert and Niche Boundary Cases
+
+- **Management-account SCP exemption — Trigger:** An organization relies on an SCP denying KMS deletion or CloudTrail changes as its primary control in every account. **Observable signal:** The deny evaluates as AccessDenied in member accounts but the same call succeeds in the management account; CloudTrail records the action under the management account root or administrative identity. **Blast radius:** Organization-wide guardrails fail completely for the billing and account-creation authority if that account is compromised. **Decision/containment rule:** Treat SCPs as member-account filters only, restrict management-account access to break-glass hardware MFA, and delegate logging and security administration to separate accounts. Proof: non-executable — SCP exemption is enforced by the AWS Organizations control plane and requires a live multi-account organization to observe.
+- **Proactive guardrail bypass outside CloudFormation — Trigger:** A team creates or mutates a non-compliant resource with the AWS CLI or SDK instead of deploying through a CloudFormation template. **Observable signal:** CloudFormation Guard hooks do not run for the direct API call, and the violation appears only later as an AWS Config non-compliant resource or Security Hub finding. **Blast radius:** Unapproved public buckets, open security groups, or unencrypted databases exist until detective evaluation catches them. **Decision/containment rule:** Layer preventive SCP/RCP guardrails for non-negotiable controls with detective Config rules and automated remediation, and treat proactive hooks as a shift-left check rather than the only boundary. Proof: non-executable — proactive guardrail evaluation depends on CloudFormation deployment hooks unavailable in the hermetic suite.
+- **Tag Policy enforcement gap for existing resources — Trigger:** An organization switches a Tag Policy from audit to enforcement after resources are already running with missing or misspelled tags. **Observable signal:** New provisioning calls fail with tag-policy errors, while Config and CUR continue to show non-compliant existing resources because enforcement does not rewrite historical tags. **Blast radius:** Cost reports and policy-based access remain wrong for existing workloads even though new launches are clean. **Decision/containment rule:** Pair enforcement with a bounded remediation pass that retags existing resources and monitors exceptions before relying on tag-based chargeback or ABAC. Proof: non-executable — tag enforcement and billing tag activation are AWS Organizations and Billing control-plane behaviours, not exercised by the local simulations.
+
+## Continuity
+
+- **Next module:** [Module 02: IAM in Depth and Policy Evaluation](02-iam-in-depth-and-policy-evaluation.md) builds on organization guardrails with identity, resource, boundary, session, and OIDC trust evaluation.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at Stage 1, stop 1 of 14 on the ordered route.
+- **Cross-track ownership:** [cloud-foundations · Module 02 §3: Preventive vs. Detective Guardrails](../../../architecture/cloud-foundations/modules/02-resource-hierarchy-and-governance.md#3-preventive-vs-detective-guardrails) owns the provider-neutral guardrail taxonomy; this track adds Organizations hierarchy depth, SCP/RCP evaluation semantics, delegated administration, and Control Tower landing-zone specifics.
+- **Cross-track ownership:** [cloud-foundations · Module 01 §2: Service Models and the Shared Responsibility Line](../../../architecture/cloud-foundations/modules/01-cloud-model-and-shared-responsibility.md#2-service-models-and-the-shared-responsibility-line) owns the account boundary and shared-responsibility model; this track adds AWS Organizations, management-account exemption, root hardening, and RAM sharing mechanics.
+
 ---
 
 ## Interview Drill
 
-<details><summary>1. A senior engineer in a member account has full `AdministratorAccess` and tries to delete a KMS customer managed key, but receives an `AccessDenied` error. What is the most probable cause?</summary>
+<details><summary>1. An engineer with administrator access in a member account has full `AdministratorAccess` and tries to delete a KMS customer managed key, but receives an `AccessDenied` error. What is the most probable cause?</summary>
 
 The most probable cause is an explicit `Deny` in an applicable Service Control Policy (SCP) attached to the member account or one of its parent Organizational Units (OUs). In AWS IAM evaluation logic, an explicit Deny in an SCP overrides any local identity-based grant, including the AWS-managed `AdministratorAccess` policy. Alternatively, a newly enforced Resource Control Policy (RCP) or an IAM permission boundary attached to the engineer's assumed role could be restricting `kms:ScheduleKeyDeletion`.
 

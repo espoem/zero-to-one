@@ -111,6 +111,30 @@ Where:
 
 $$\text{IDF}(q_i) = \ln \left( \frac{N - n(q_i) + 0.5}{n(q_i) + 0.5} + 1 \right)$$
 
+<!-- algorithm: BM25_SCORE lib=../examples/lib/12-vector-ann-hnsw.ts#InvertedIndexBM25 -->
+
+```text
+BM25_SCORE(postings, docLengths, totalLength, queryTokens, k1, b)
+1  N <- size(docLengths)
+2  if N = 0 then return empty list
+3  avgdl <- totalLength / N
+4  scores <- empty map
+5  for each term in queryTokens
+6      // invariant: scores[d] accumulates BM25 contributions of all processed query terms
+7      list <- postings[term]
+8      if list = NIL then continue
+9      df <- size(list)
+10     idf <- ln(((N - df + 0.5) / (df + 0.5)) + 1)
+11     for each (docId, tf) in list
+12         denom <- tf + k1 * (1 - b + b * (docLengths[docId] / avgdl))
+13         scores[docId] <- scores.getOrDefault(docId, 0) + idf * (tf * (k1 + 1)) / denom
+14 return sort scores descending by score
+```
+
+**Complexity:** $O(\sum_{q \in Q} \text{df}(q) + M \log M)$ time where $\text{df}(q)$ is each query term's postings list length and $M$ is matched document count, with $O(M)$ accumulator space. Accumulating scores per term avoids scanning non-matching documents, while hyperbolic saturation bounds repeated term inflation at $k_1 + 1$.
+
+**Optimizations:** Production search engines store delta-gap compressed postings with block-max upper bounds (Block-Max WAND) to skip blocks that cannot enter the top-$k$ heap, trading extra per-block metadata and skip pointers for large latency savings on common stop-word queries. See [`../examples/lib/12-vector-ann-hnsw.ts`](../examples/lib/12-vector-ann-hnsw.ts).
+
 ---
 
 ## 3. Multidimensional and Spatial Indexing: R-Trees and BKD-Trees
@@ -226,6 +250,34 @@ graph TD
   - $ef\_construction$: Size of the dynamic candidate list during graph construction (typically $64–200$).
   - $ef\_search$: Size of the candidate list during query execution. Higher values linearly increase search latency while asymptotically improving recall.
 
+<!-- algorithm: HNSW_GREEDY_SEARCH lib=../examples/lib/12-vector-ann-hnsw.ts#ToyHNSW -->
+
+```text
+HNSW_GREEDY_SEARCH(graph, query, k)
+1  if length(graph.nodes) = 0 then return empty list
+2  current <- graph.nodes[0]
+3  currentDist <- DIST(query, current.vector)
+4  visited <- {current.id}; candidates <- [(current.id, currentDist)]
+5  changed <- TRUE
+6  while changed
+7      // invariant: currentDist equals min distance along visited greedy path so far
+8      changed <- FALSE
+9      for each neighborId in current.neighbors
+10         if neighborId not in visited
+11             visited.add(neighborId)
+12             d <- DIST(query, graph.node(neighborId).vector)
+13             append (neighborId, d) to candidates
+14             if d < currentDist
+15                 current <- graph.node(neighborId)
+16                 currentDist <- d
+17                 changed <- TRUE
+18 return first k entries of candidates sorted ascending by dist
+```
+
+**Complexity:** Empirically $O(\text{deg} \cdot \text{hops} \cdot d)$ distance evaluations for single-layer greedy routing (improving to $O(\log N \cdot M \cdot d)$ across full multi-layer HNSW with `ef_search` beam search), using $O(V)$ visited-set space for $V$ visited vertices. Maintaining `visited` prevents cycles across undirected proximity edges, while sorting collected candidates returns the closest discovered subset.
+
+**Optimizations:** Full HNSW adds exponentially decaying express highway layers plus dynamic `ef_search` priority queues and quantized vectors (SQ8/PQ/BBQ) to escape local minima and fit graphs in DRAM, trading higher build time (`ef_construction`), memory for graph edges, and small recall loss for sub-millisecond search at million-vector scale. See [`../examples/lib/12-vector-ann-hnsw.ts`](../examples/lib/12-vector-ann-hnsw.ts).
+
 ### 3. Vector Quantization Techniques (Compression)
 
 Uncompressed high-dimensional vectors require massive memory: $1,000,000$ OpenAI embeddings ($1536 \times 4$ bytes) consume $6.14\text{ GB}$ of RAM _excluding_ HNSW graph edge overhead.
@@ -270,6 +322,36 @@ _Step-by-step mechanics:_ (1) Composite B-Tree Skip Scan jumps across distinct l
 - **Symptom**: Ingestion throughput plummets by $80\%$ as more indexes are added to a table.
 - **Root Cause**: Every row insert requires writing to the heap and updating every individual secondary B-tree index. Because secondary indexes have distinct key orders, each write causes random page updates across completely disjoint disk blocks in the buffer pool.
 - **Mitigation**: Audit and prune redundant indexes; utilize covering indexes to satisfy multiple queries; apply Heap-Only Tuples (HOT) optimizations.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Leading-column mismatch disabling composite B-tree range seeks**
+
+- **Naive assumption / failure mode:** Creating `INDEX (tenant_id, created_at)` is assumed to accelerate both tenant-scoped timelines and global dashboards filtering solely on `WHERE created_at >= ...`.
+- **Mechanism and observable signal:** Because rows are sorted first by `tenant_id`, timestamps repeat independently inside every tenant subtree; `EXPLAIN` falls back to a sequential scan or expensive high-cardinality skip scan, driving buffer reads up sharply as tenant count grows.
+- **Production practice and trade-off:** Match index leading order to equality filters before range predicates and add a separate `(created_at)` index only when global time-range queries justify the extra write amplification on every insert.
+
+**Case 2: Unnormalized embeddings skewing dot-product ANN rankings**
+
+- **Naive assumption / failure mode:** Switching an HNSW index distance metric from Cosine to Inner Product (Dot Product) to speed up SIMD execution assumes ranking order is always identical.
+- **Mechanism and observable signal:** Inner product equals cosine similarity only when every vector satisfies `||u|| = 1`; unnormalized high-magnitude outlier documents dominate nearest-neighbor candidates, producing abrupt drops in offline relevance (`nDCG`/`MRR`) despite fast query latencies.
+- **Production practice and trade-off:** L2-normalize vectors strictly at both ingestion and query time (or stay on Cosine distance), trading minor normalization CPU cost against ranking corruption from heterogeneous embedding norms.
+
+## Expert and Niche Boundary Cases
+
+- **Greedy proximity-graph search returns approximate rather than exact top-K — Trigger:** Searching a proximity graph from a single entry point without full dataset exhaustion or high `ef_search`. **Observable signal:** Recall overlap against exact brute-force top-5 is high (at least 3/5 in the deterministic 100-vector harness) yet not guaranteed to equal 5/5 due to local minima. **Blast radius:** Missed top-relevant items in RAG or deduplication pipelines that assume exact nearest-neighbor semantics. **Decision/containment rule:** Benchmark recall@k against an exact brute-force oracle on representative production vectors and tune `M`/`ef_search` (or fall back to exact scan on tiny filtered sets). Proof: [`../examples/12-vector-ann-hnsw.test.ts`](../examples/12-vector-ann-hnsw.test.ts) › `"evaluates Vector Approximate Nearest Neighbor search against brute-force ground truth"` — asserts at least 3/5 overlap between greedy graph ANN search and exact Euclidean top-5 on 100 16-D vectors.
+- **BM25 excludes zero-term matches and weights shared terms above unrelated documents — Trigger:** Scoring a corpus where two documents share both query terms and one document shares none. **Observable signal:** Only matching postings lists are accumulated, placing docs `1` and `3` in the top two and omitting doc `2` completely from the ranked result list. **Blast radius:** Lexical-only search returns zero hits on semantic paraphrases or synonym queries with no shared tokens. **Decision/containment rule:** Pair BM25 with vector retrieval via Reciprocal Rank Fusion (RRF) when vocabulary mismatch matters, keeping exact lexical scoring for identifiers and error codes. Proof: [`../examples/12-vector-ann-hnsw.test.ts`](../examples/12-vector-ann-hnsw.test.ts) › `"correctly ranks documents using Okapi BM25 relevance scoring"` — asserts matching documents 1 and 3 rank top-2 and non-matching document 2 is absent.
+- **Uncompressed float32 dense vectors saturate DRAM before disk I/O — Trigger:** Loading millions of 1536-dimensional `float32` embeddings into an in-memory HNSW graph without quantization. **Observable signal:** RSS jumps beyond raw vector footprint (~6.14 GB per 1M 1536-D vectors before graph adjacency pointers) and triggers page thrashing or OOM kills during index builds. **Blast radius:** Full search-node outages and prolonged segment recovery times. **Decision/containment rule:** Apply SQ8 (4×), PQ (16–32×), or binary/BBQ quantization with exact-vector rescoring from NVMe before scaling RAM vertically. Proof: non-executable — the `../examples/` harness indexes 100 synthetic 16-D vectors without quantization or RSS profiling; see [Vector Quantization Techniques](#3-vector-quantization-techniques-compression).
+
+## Continuity
+
+- **Previous module:** [Module 02: Storage Engines: Slotted Pages, B-Trees, and LSM-Trees](02-storage-engines-b-trees-and-lsm.md)
+- **Next module:** [Module 04: Buffer Management, Memory Hierarchies, and Operating System I/O](04-buffer-management-and-operating-system-io.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 3 of 12 on the ordered route; builds lexical, spatial, and vector indexes atop storage engine primitives.
+- **Cross-track ownership:** [elasticsearch · Module 01 §3: BM25 Exactly as Lucene Computes It](../../../technologies/elasticsearch/modules/01-search-fundamentals-and-ir-theory.md#3-bm25-exactly-as-lucene-computes-it) owns Lucene's BM25 realisation; this track owns general inverted-index and BM25 theory.
+- **Cross-track ownership:** [elasticsearch · Module 09 §3: HNSW in Lucene and Quantisation](../../../technologies/elasticsearch/modules/09-vector-and-hybrid-search.md#3-hnsw-in-lucene-and-quantisation) owns Lucene's HNSW and BBQ realisation; this track owns ANN indexing theory and quantization trade-offs.
 
 ---
 

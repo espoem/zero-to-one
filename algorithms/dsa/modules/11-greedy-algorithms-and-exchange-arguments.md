@@ -75,6 +75,27 @@ Given a set of $n$ activities with start times $s_i$ and finish times $f_i$, sel
 - Since $f(g_1) \le f(o_1) \le s(o_2)$, $g_1$ does not conflict with $o_2$. Thus $O'$ is non-overlapping and has size $m$.
 - Continuing inductively for all steps $i = 2, \dots, k$, we replace $o_i$ with $g_i$. Hence $|G| = |O|$, proving greedy optimality in $O(n \log n)$ time.
 
+<!-- algorithm: MAX_NON_OVERLAPPING_INTERVALS lib=../examples/lib/11-greedy-algorithms.ts#maxNonOverlappingIntervals -->
+
+```text
+MAX_NON_OVERLAPPING_INTERVALS(intervals)
+1  if length(intervals) == 0  return []
+2  sorted = sort intervals ascending by end time
+3  selected = [sorted[0]]; lastEnd = sorted[0].end
+4  for i = 1 to length(sorted) - 1
+5      // invariant: selected is a feasible prefix of an optimal schedule with minimum possible finish time lastEnd
+6      if sorted[i].start >= lastEnd
+7          APPEND(selected, sorted[i])
+8          lastEnd = sorted[i].end
+9  return selected
+```
+
+**Complexity:** $O(n \log n)$ time (sorting dominates) and $O(n)$ space for the sorted copy and output.
+
+**Optimizations:** Copying before sorting preserves caller immutability; sorting strictly by `end` (breaking ties arbitrarily) works for half-open or closed non-strict intervals (`start >= lastEnd`), and when input intervals arrive pre-sorted by finish time the scan drops to $\Theta(n)$ time and $O(1)$ extra space excluding output.
+
+**Implementation:** [`11-greedy-algorithms.ts`](../examples/lib/11-greedy-algorithms.ts) (`maxNonOverlappingIntervals`).
+
 ```typescript
 export interface Interval {
   start: number;
@@ -162,6 +183,29 @@ Given circular arrays `gas` and `cost`, find the unique starting station to comp
   - If `tank < 0`: station `start` through `i` cannot be the start of a valid circuit (any prefix would run dry). Reset `start = i + 1` and `tank = 0`.
 - If total gas $\ge$ total cost, `start` is guaranteed to be valid!
 
+<!-- algorithm: CAN_COMPLETE_CIRCUIT lib=../examples/lib/11-greedy-algorithms.ts#canCompleteCircuit -->
+
+```text
+CAN_COMPLETE_CIRCUIT(gas, cost, n)
+1  total = 0; tank = 0; start = 0
+2  for i = 0 to n - 1
+3      // invariant: no station in [0, start) can reach i without a negative tank; tank is the net fuel from start through i-1
+4      diff = gas[i] - cost[i]
+5      total = total + diff
+6      tank = tank + diff
+7      if tank < 0
+8          start = i + 1
+9          tank = 0
+10 if total < 0  return -1
+11 return start
+```
+
+**Complexity:** $\Theta(n)$ time and $O(1)$ auxiliary space.
+
+**Optimizations:** Tracking `total` and `tank` in one pass eliminates the $O(n^2)$ brute-force simulation from every starting index and avoids cloning circular arrays; the trade-off is that it returns only the unique guaranteed starting index (not all valid starts if multiple ties exist when `total >= 0`).
+
+**Implementation:** [`11-greedy-algorithms.ts`](../examples/lib/11-greedy-algorithms.ts) (`canCompleteCircuit`).
+
 ---
 
 ## 6. Theoretical Boundary: Matroids and When Greedy Provably Works
@@ -203,6 +247,33 @@ Greedy algorithms fail whenever a locally optimal choice locks the system out of
 _Jump Game tracks `maxReach` in $O(1)$ space, Gas Station resets `start = i + 1` whenever `tank < 0`, Matroid axioms formalize when greedy is guaranteed optimal via Rado-Edmonds, and Coin Change (`[4, 3, 1]`, target `6`) illustrates a non-matroid failure where greedy uses 3 coins instead of DP's optimal 2._
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Sorting calendar meetings by start time or duration instead of earliest finish**
+
+- **Naive assumption / failure mode:** Choosing the earliest-starting or shortest job first in an interval scheduler expecting maximum throughput of non-overlapping tasks.
+- **Mechanism and observable signal:** One long early task blocks several short non-overlapping tasks, or a short task straddling the seam between two adjacent jobs cuts schedule cardinality in half; no error is raised, yet utilization metrics trail the earliest-finish schedule.
+- **Production practice and trade-off:** Sort strictly by earliest finish time for unweighted interval maximization (proven via the exchange argument), and switch to weighted interval scheduling DP ($O(n \log n)$ with binary search on predecessor jobs) the moment jobs carry unequal values or priorities.
+
+**Case 2: Shipping greedy coin change or discount selection on non-canonical denominations**
+
+- **Naive assumption / failure mode:** Reusing the greedy largest-denomination-first heuristic from standard US currency when a loyalty/voucher system or region introduces arbitrary denominations such as `[4, 3, 1]`.
+- **Mechanism and observable signal:** Picking the largest voucher leaves suboptimal remainders (`4 + 1 + 1 = 3` coupons instead of `3 + 3 = 2` for target `6`), and on denomination sets lacking `1` (for example `[4, 3]` for target `6`) greedy declares the target impossible even though a valid combination exists.
+- **Production practice and trade-off:** Run dynamic programming whenever the denomination system lacks a matroid or canonical greedy-choice proof, trading $O(k \cdot \text{target})$ DP time/space for guaranteed optimality and completeness.
+
+## Expert and Niche Boundary Cases
+
+- **Arbitrary coin-change greedy counterexample vs DP optimum — Trigger:** Running greedy coin selection on non-canonical denominations `coins = [1, 3, 4]` with `target = 6`. **Observable signal:** Greedy returns `3` coins (`4 + 1 + 1`) while bottom-up DP returns `2` coins (`3 + 3`), producing `greedyResult !== dpResult`. **Blast radius:** Suboptimal payouts, excess API/transaction fees, or false unsolvability reports when no unit coin exists. **Decision/containment rule:** Treat greedy as invalid unless the denomination system is formally proven canonical; fall back to DP for arbitrary sets. Proof: [`../examples/11-greedy-algorithms.test.ts`](../examples/11-greedy-algorithms.test.ts) › `"Module 11: Greedy Algorithms and Exchange Arguments"` — asserts `coinChangeGreedy([1, 3, 4], 6) === 3`, `coinChangeDP([1, 3, 4], 6) === 2`, and `greedyResult !== dpResult`.
+- **Fractional vs 0/1 knapsack value-density boundary — Trigger:** Assuming sorting by `value / weight` ratio stays optimal when items become indivisible (0/1) rather than divisible (fractional). **Observable signal:** Fractional knapsack maximizes smoothly and monotonically with capacity, whereas indivisible items leave slack capacity unfilled so a lower-ratio pair can beat the highest-ratio item. **Blast radius:** Suboptimal packing and bin-allocation revenue loss whenever item splitting is disallowed. **Decision/containment rule:** Allow ratio-greedy only when items are continuously divisible; use 0/1 DP or branch-and-bound for indivisible items. Proof: [`../examples/11-greedy-algorithms.test.ts`](../examples/11-greedy-algorithms.test.ts) › `"Module 11: Greedy Algorithms and Exchange Arguments"` — verifies fractional knapsack yields `240` on capacity `50` and stays monotonic across 100 random capacity pairs.
+- **Zero-frequency or single-symbol degenerate Huffman tree — Trigger:** Constructing a Huffman prefix tree from an alphabet containing only one unique symbol (zero internal merge steps). **Observable signal:** Standard edge labeling assigns an empty 0-bit codeword unless special-cased, leaving encoded stream length `0` and making decoding ambiguous without an explicit symbol count. **Blast radius:** Corrupt compressed archives or infinite loops inside bit-reader decoders. **Decision/containment rule:** Assign a 1-bit codeword (`"0"`) and store original symbol count in the header whenever `|alphabet| === 1`, rejecting empty input explicitly. Proof: non-executable — Huffman tree construction is taught analytically via CLRS Lemmas 16.2–16.3 and is not implemented in the executable suite; see [§4](#4-classic-greedy-archetype-ii-huffman-coding).
+
+## Continuity
+
+- **Previous module:** [Module 10: Dynamic Programming: Foundations to Advanced Dimensions](10-dynamic-programming-foundations-to-advanced.md) solves general overlapping subproblems when irrevocable greedy choices fail.
+- **Next module:** [Module 12: String Algorithms and Pattern Matching](12-string-algorithms-and-pattern-matching.md) applies amortized linear scans, automata, and suffix indexing to text processing.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places Module 11 at stop 11 of the ordered curriculum route (greedy proofs, exchange arguments, and matroid boundaries).
+- **Cross-track ownership:** [dsa · Module 08 §4: Minimum Spanning Trees: Cut & Cycle Properties](08-shortest-paths-mst-and-disjoint-sets.md#4-minimum-spanning-trees-cut--cycle-properties) applies graphic-matroid greedy selection to MSTs; this module owns the general exchange-argument schema, matroid axioms, and greedy failure boundaries.
 
 ## Interview Drill
 

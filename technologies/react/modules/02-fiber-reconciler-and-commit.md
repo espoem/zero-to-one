@@ -1,6 +1,6 @@
 # 02 · The Fiber Reconciler & the Commit Phase
 
-> **Track:** `technologies/react` · **React:** 19.3.1 · **Proofs:** [`examples/02-fiber/fiber.test.tsx`](../examples/02-fiber/fiber.test.tsx), [`examples/02-fiber/keyed-diff.ts`](../examples/02-fiber/keyed-diff.ts)
+> **Track:** `technologies/react` · **React:** 19.3.1 · **Proofs:** [`examples/02-fiber/fiber.test.tsx`](../examples/02-fiber/fiber.test.tsx), [`examples/02-fiber/keyed-diff.ts`](../examples/lib/02-keyed-diff.ts)
 >
 > **Prerequisites:** Module 01 (elements, identity). **Source of truth:** `packages/react-reconciler/src` in [github.com/react/react](https://github.com/react/react) — `ReactFiber.js`, `ReactFiberWorkLoop.js`, `ReactFiberBeginWork.js`, `ReactFiberCompleteWork.js`, `ReactChildFiber.js`, `ReactFiberCommitWork.js`.
 
@@ -221,28 +221,44 @@ Both are tested: "changing the element type at a position destroys state" and "s
 
 ### 4.3 Arrays: the two-pass algorithm
 
-`reconcileChildrenArray` cannot walk backwards (fibers have no back-sibling pointer), so it uses a forward-only algorithm with one heuristic for moves. The keyed version (key-only model in [`keyed-diff.ts`](../examples/02-fiber/keyed-diff.ts)):
+`reconcileChildrenArray` cannot walk backwards (fibers have no back-sibling pointer), so it uses a forward-only algorithm with one heuristic for moves. The keyed version (key-only model in [`02-keyed-diff.ts`](../examples/lib/02-keyed-diff.ts), exported as `reconcileKeyed`):
+
+<!-- algorithm: RECONCILE-KEYED lib=../examples/lib/02-keyed-diff.ts#reconcileKeyed -->
 
 ```text
 RECONCILE-KEYED(old[0..m), new[0..n))
-  lastPlacedIndex ← 0; i ← 0
-  ▷ Pass 1 — common prefix. Invariant: old[0..i) = new[0..i), all reused in place.
-  while i < m and i < n and old[i].key = new[i].key do
-    REUSE(old[i]); lastPlacedIndex ← i; i ← i + 1
-  if i = n then DELETE old[i..m); return                     ▷ only removals at the end
-  if i = m then INSERT new[i..n); return                     ▷ only appends
-  ▷ Pass 2 — index the rest of the old list by key
-  map ← { old[k].key ↦ k : i ≤ k < m }
-  for j ← i to n − 1 do
-    ▷ Invariant: old indices of children reused-in-place so far are strictly increasing,
-    ▷            and lastPlacedIndex is the greatest of them.
-    if new[j].key ∈ map then
-      oldIndex ← map[new[j].key]; remove it from map
-      if oldIndex < lastPlacedIndex then MARK-MOVE(new[j])  ▷ would be out of order
-      else lastPlacedIndex ← oldIndex                         ▷ stays in place
-    else MARK-INSERT(new[j])
-  DELETE every fiber left in map
+1   ops ← EMPTY-LIST(); stayed ← EMPTY-LIST()
+2   lastPlacedIndex ← 0; i ← 0
+3   // invariant: old[0..i) = new[0..i) and every key in it is reused in place
+4   while i < m and i < n and old[i].key = new[i].key do
+5       APPEND(stayed, new[i].key)
+6       lastPlacedIndex ← i
+7       i ← i + 1
+8   if i = n then
+9       for k ← i to m − 1 do APPEND(ops, DELETE(old[k].key))
+10      return (ops, stayed)
+11  if i = m then
+12      for k ← i to n − 1 do APPEND(ops, INSERT(new[k].key, k))
+13      return (ops, stayed)
+14  map ← EMPTY-MAP()
+15  for k ← i to m − 1 do map[old[k].key] ← k
+16  // invariant: at the top of every iteration, the old indices of the keys appended to stayed are strictly increasing and lastPlacedIndex is the greatest of them
+17  for j ← i to n − 1 do
+18      key ← new[j].key
+19      if key ∉ map then
+20          APPEND(ops, INSERT(key, j))
+21      else
+22          oldIndex ← map[key]; REMOVE(map, key)
+23          if oldIndex < lastPlacedIndex then
+24              APPEND(ops, MOVE(key, j))
+25          else
+26              lastPlacedIndex ← oldIndex
+27              APPEND(stayed, key)
+28  for each key remaining in map do APPEND(ops, DELETE(key))
+29  return (ops, stayed)
 ```
+
+**Optimizations:** the lockstep common-prefix pass reuses an unchanged prefix without building the map (linear scan, O(m + n) worst-case time, no extra space for the prefix); indexing the remaining old children in a hash map turns each key lookup into O(1) expected time at O(m) space; the greedy `lastPlacedIndex` rule avoids computing a longest increasing subsequence ($O((m+n)\log n)$) at the cost of non-minimal moves. **Complexity.** O(m + n) time and O(m) extra space.
 
 The real [`placeChild`](https://github.com/react/react/blob/v19.3.1/packages/react-reconciler/src/ReactChildFiber.js#L511) lives in [`createChildReconciler`](https://github.com/react/react/blob/v19.3.1/packages/react-reconciler/src/ReactChildFiber.js#L431), which is instantiated twice: `reconcileChildFibers` (tracks side effects, for updates) and `mountChildFibers` (no placement flags, for first mounts — the parent appends the whole subtree at once):
 
@@ -283,6 +299,23 @@ _Animated trace of `reconcileChildrenArray` transforming old keyed fibers into t
 | --------------------------- | -------------------------------------- | ------- |
 | `[a b c d e] → [e a b c d]` | 4 (`a`, `b`, `c`, `d` are re-appended) | 1       |
 | `[e a b c d] → [a b c d e]` | 1 (`e`)                                | 1       |
+
+<!-- algorithm: LIS-LENGTH lib=../examples/lib/02-keyed-diff.ts#lisLength -->
+
+```text
+LIS-LENGTH(indices[0..n))
+1   tails ← EMPTY-ARRAY()
+2   for each x in indices do
+3       // invariant: tails[k] is the smallest tail of an increasing subsequence of length k + 1 seen so far, and tails is strictly increasing
+4       lo ← 0; hi ← length(tails)
+5       while lo < hi do
+6           mid ← ⌊(lo + hi) / 2⌋
+7           if tails[mid] < x then lo ← mid + 1 else hi ← mid
+8       if lo = length(tails) then APPEND(tails, x) else tails[lo] ← x
+9   return length(tails)
+```
+
+**Optimizations:** binary search over `tails` turns each element into O(log n) work instead of the O(n) scan of the textbook quadratic dynamic program, giving O(n log n) time at O(n) worst-case space; storing only the minimal tails returns the length the move lower bound needs and skips parent-pointer reconstruction of the subsequence itself. **Complexity.** O(n log n) time and O(n) space.
 
 The test "moving the LAST item to the front costs n−1 moves…" counts real `insertBefore`/`appendChild` calls in jsdom and gets exactly these numbers; "property: model's moves + inserts equal the real number of DOM placements" checks the model against the real reconciler on 150 random list pairs; "property: React's heuristic never beats the LIS lower bound" confirms it is ≥ the minimum. (Vue 3 and Inferno run an LIS step to get the minimum; React has not adopted it because moves are rarely the bottleneck compared with rendering the components themselves.)
 
@@ -417,6 +450,39 @@ The test "commit is atomic: a layout effect sees every sibling's DOM already upd
 Run: `npm test -- examples/02-fiber`.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Strict Mode effect probing skips rows that are only moved in a keyed list**
+
+- **Naive assumption / failure mode:** After reordering `[a, b]` into `[b, a, c]`, the developer assumes Strict Mode re-runs effects for every touched row, so a missing subscription cleanup will be caught for all of them.
+- **Mechanism and observable signal:** `placeChild` marks a reused child whose old index is smaller than `lastPlacedIndex` with `Placement` only, while an inserted child gets `Placement | PlacementDEV`; Strict Mode re-runs effects only for the inserted `c`, so logs show `mount c`, `unmount c`, `mount c` and nothing for moved `a` or `b`.
+- **Production practice and trade-off:** Never rely on Strict Mode's probe distribution; make every effect idempotent with cleanup so any mount, remount, or `<Activity>` toggle is safe, accepting the small development-only cost of double invocations.
+
+**Case 2: A polymorphic primitive swaps its host tag and destroys its own state**
+
+- **Naive assumption / failure mode:** A design-system primitive renders `<button>` while idle and `<a>` when it has an `href`, and assumes the DOM element and uncontrolled child state survive the prop change because the component type is the same.
+- **Mechanism and observable signal:** Identity is position plus element type plus key; changing the host type at the same position makes React delete the old fiber and mount a new one, so the observable signal is a replaced DOM node, focus lost, and the uncontrolled input or scroll state reset.
+- **Production practice and trade-off:** Keep the host type stable and switch behavior through props, or move the state above the polymorphic boundary and key it deliberately; the trade-off is semantic HTML versus identity stability.
+
+**Case 3: A cached fiber or alternate pointer goes stale after the next commit**
+
+- **Naive assumption / failure mode:** Internal tooling, a debugging hook, or a teaching assertion stores `fiberRoot.current` (or a child fiber) and reads it after a later render, expecting it to describe the live UI.
+- **Mechanism and observable signal:** Double buffering alternates between two trees and a commit swaps `root.current = finishedWork`, so the pointer saved before a commit now belongs to the old tree; observable signals are stale `memoizedProps`, `child`, or `flags` values while the DOM shows the newer output.
+- **Production practice and trade-off:** Never cache private fiber references across commits; read DOM state through refs or public APIs and pin any internal inspection helper to an exact react-dom version, because internals change between releases.
+
+## Expert and Niche Boundary Cases
+
+- **Commit applies the whole mutation phase before any sibling's layout effect runs — Trigger:** a component earlier in the tree reads a later sibling's DOM text inside `useLayoutEffect` while its parent rerenders that sibling's value. **Observable signal:** the earlier sibling's layout effect observes the later sibling's updated text (`two`) during the second commit, with no intermediate `one`-to-`two` partial pass visible to layout code. **Blast radius:** layout effects can safely measure any node in the committed tree, but effects that assume tree order determines mutation timing or that an earlier sibling still sees old DOM will compute against the finished tree. **Decision/containment rule:** treat every layout effect as running against one fully mutated tree, batch reads there instead of in mutation-order assumptions, and keep synchronous work short because layout blocks paint. Proof: [`../examples/02-fiber/fiber.test.tsx`](../examples/02-fiber/fiber.test.tsx) › `"commit is atomic: a layout effect sees every sibling's DOM already updated"` — asserts the earlier sibling's layout effect reads the later sibling's new value after rerender.
+- **A keyed Fragment is one identity without a host element — Trigger:** a list renders `<Fragment key={n}>` rows each containing a `<dt>` and `<dd>`. **Observable signal:** the rendered HTML has the `<dt>`/`<dd>` children directly under `<dl>` with no wrapper node, and the fiber owning `<dt>` has `tag === Fragment` and `key === "1"`. **Blast radius:** replacing a keyed Fragment with an unkeyed wrapper changes the identity path and can remount siblings, while assuming a host node exists breaks measurement and layout selectors. **Decision/containment rule:** key Fragments wherever rows can reorder, and do not expect a Fragment to own a DOM node. Proof: [`../examples/02-fiber/fiber.test.tsx`](../examples/02-fiber/fiber.test.tsx) › `"Fragments do not create host nodes and a keyed Fragment is a single identity"` — asserts no host wrapper is emitted and the child fiber's parent is a Fragment carrying the row key.
+- **Conditional branches at the same position keep the same component state — Trigger:** `Toggle` renders `<Counter label="on" />` and `<Counter label="off" />` from opposite ternary branches at the same position, with no keys. **Observable signal:** clicking to increment once and then switching `on` to false renders `off:1`, preserving the counter state across the branch change. **Blast radius:** mutually exclusive modes unintentionally share state (form drafts, selections) and leak data between views. **Decision/containment rule:** add distinct keys when branching views must reset, and keep one branch shape when state should persist. Proof: [`../examples/02-fiber/fiber.test.tsx`](../examples/02-fiber/fiber.test.tsx) › `"conditional rendering in different branches is still the same position"` — asserts state survives the branch swap because type and position match.
+
+## Continuity
+
+- **Previous module:** [Module 01: Elements, JSX & the Render Model](01-elements-jsx-and-render-model.md) defines positional identity and the element record that fibers reconcile.
+- **Next module:** [Module 03: State, Hooks & Closures](03-state-hooks-and-closures.md) opens the hook list attached to each fiber's `memoizedState` and shows how updates are queued.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 02 of 12, after elements and before hooks and effects.
+- **Cross-track ownership:** [architecture/distributed-systems · Module 12 §4: Formal Methods: TLA+ and PlusCal](../../../architecture/distributed-systems/modules/12-verification-testing-and-fault-injection.md#4-formal-methods-tla-and-pluscal) owns formal specification and bounded model checking theory; this track adds the bounded TLA-ts keyed-diff model (`examples/tla/02-keyed-diff.tla.ts`).
 
 ## Interview Drill
 

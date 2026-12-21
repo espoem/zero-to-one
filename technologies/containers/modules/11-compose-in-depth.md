@@ -342,8 +342,13 @@ flowchart TD
 
 Compose uses Kahn's algorithm or depth-first search to ensure that service dependencies do not contain cycles and to establish the startup sequence.
 
+**Implementation:** [`examples/ts/lib/containers-model.ts`](../examples/ts/lib/containers-model.ts) exports `ComposeDagResolver`.
+
+<!-- algorithm: COMPUTE-COMPOSE-STARTUP-ORDER lib=../examples/ts/lib/containers-model.ts#ComposeDagResolver -->
+
 ```text
 COMPUTE-COMPOSE-STARTUP-ORDER(ServicesMap S)
+// invariant: a service enters StartupQueue only after every dependency has been emitted, and a non-empty queue order covers all services iff the graph is acyclic.
 1  Graph = BUILD-DEPENDENCY-GRAPH(S)
 2  InDegree = INITIALIZE-IN-DEGREE-MAP(S)
 3  StartupQueue = ALLOCATE-QUEUE()
@@ -372,10 +377,19 @@ COMPUTE-COMPOSE-STARTUP-ORDER(ServicesMap S)
 26 return SortedOrder
 ```
 
+**Optimizations:** Kahn's algorithm uses an in-degree map and queue, avoiding recursion-depth limits on deep dependency chains and detecting cycles without a separate DFS pass. Only declared services are hashed, and the queue order is deterministic for stable test output. The trade-off is that healthcheck readiness still runs outside this graph, so ordering alone is not a readiness barrier.
+
+**Complexity:** $O(V + E)$ time and space for $V$ services and $E$ `depends_on` edges; the queue holds at most $V$ names.
+
 ### Recursive Dictionary and Array Merge Algorithm
+
+**Implementation:** [`examples/ts/lib/containers-model.ts`](../examples/ts/lib/containers-model.ts) exports `deepMergeComposeSpecs`.
+
+<!-- algorithm: DEEP-MERGE-COMPOSE-SPECS lib=../examples/ts/lib/containers-model.ts#deepMergeComposeSpecs -->
 
 ```text
 DEEP-MERGE-COMPOSE-SPECS(BaseConfig B, OverrideConfig O)
+// invariant: the returned map contains every base key not overridden and every override key with override precedence.
 1  Merged = CLONE(B)
 2
 3  for each key, value in O
@@ -394,6 +408,10 @@ DEEP-MERGE-COMPOSE-SPECS(BaseConfig B, OverrideConfig O)
 16         Merged[key] = value // Scalar overwrite
 17 return Merged
 ```
+
+**Optimizations:** Recursive merging clones only containers touched by the override, and type dispatch per key keeps map merges, list appends, unique-target deduplication, and scalar replacement explicit. Deduplicating `ports` and `volumes` avoids duplicate bindings while replacing `command`/`entrypoint` prevents accidental argument mixing. The trade-off is that users must learn which list keys append and which replace, and deep recursion grows with nesting depth.
+
+**Complexity:** $O(N_b + N_o)$ time and space proportional to the number of keys and list entries in both documents.
 
 ---
 
@@ -415,7 +433,7 @@ DEEP-MERGE-COMPOSE-SPECS(BaseConfig B, OverrideConfig O)
 > **Cloud-Native Certification Realities**:
 >
 > - **CKAD / CKA**: Does not test Docker Compose directly; the Linux Foundation curricula mandate native Kubernetes primitives (Deployments, StatefulSets, Pods, ConfigMaps).
-> - **Senior SRE / Infrastructure Interview Loops**: Heavily test Compose architecture! Senior candidates are expected to demonstrate how to simulate multi-stage database migrations, write deterministic healthchecks, handle environment variable precedence bugs, design ephemeral staging stacks in CI pipelines, and articulate the precise tipping point where an organization must migrate from Compose to Kubernetes.
+> - **SRE / Infrastructure Interview Loops**: Heavily test Compose architecture! Candidates are expected to demonstrate how to simulate multi-stage database migrations, write deterministic healthchecks, handle environment variable precedence bugs, design ephemeral staging stacks in CI pipelines, and articulate the precise tipping point where an organization must migrate from Compose to Kubernetes.
 
 ---
 
@@ -449,6 +467,41 @@ web:
 **Symptom**: Running two test suites concurrently in CI fails with `Bind for 0.0.0.0:8080 failed: port is already allocated`. **Root Cause**: Both stacks publish fixed host port `8080:8080`. While Compose namespaces container and network names via the project name, the host's network port space is a single shared host resource. **Mitigation**: Avoid fixed host port mappings in ephemeral CI environments. Use dynamic ephemeral port allocation (`ports: ["0:80"]`) and inspect the assigned port using `docker compose port web 80`.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Defaults baked into interpolation leak secrets**
+
+- **Naive assumption / failure mode:** Using a default value in variable interpolation keeps credentials out of the compose file because it is only a fallback.
+- **Mechanism and observable signal:** The default expression lives verbatim in `compose.yaml`, and a rendered config command prints the resolved value; a committed fallback password appears in source control and rendered output, observable in `docker compose config` output even when no secret is set in the shell.
+- **Production practice and trade-off:** Use required interpolation that fails when unset and load secrets from untracked env files or secret mechanisms, accepting a hard startup failure instead of a leaked default.
+
+**Case 2: Watch sync does not apply dependency changes**
+
+- **Naive assumption / failure mode:** With Compose Watch enabled, editing any project file updates the running container correctly without rebuilds.
+- **Mechanism and observable signal:** A `sync` watch rule copies changed files into the container, while dependency manifests need a `rebuild` rule or container replacement; adding a package and saving only under a synced path updates the file but leaves installed modules stale, observable as a missing-module error inside the still-running container.
+- **Production practice and trade-off:** Separate sync rules for source from rebuild rules for manifests and lockfiles, accepting occasional rebuild latency to keep the container filesystem consistent.
+
+**Case 3: Frequent probes need start_interval**
+
+- **Naive assumption / failure mode:** During a slow startup, healthchecks run on the normal interval, so readiness is always detected within one short interval.
+- **Mechanism and observable signal:** The `start_period` grace window only ignores failures while the probe still waits for the configured interval; `start_interval` enables high-frequency polling during that window, observable as a long delay before healthy unless the faster interval is configured.
+- **Production practice and trade-off:** Set an explicit start period with a faster start interval for slow init services and keep the steady-state interval relaxed, trading extra probe load during startup for faster dependency release.
+
+## Expert and Niche Boundary Cases
+
+- **Topological order respects every dependency edge — Trigger:** a Compose graph places web behind a gateway that is behind two databases. **Observable signal:** both databases appear before the gateway and the gateway before the web frontend in the returned startup order. **Blast radius:** an order that violates dependency edges starts dependents before their backends and causes connection failures. **Decision/containment rule:** compute startup order from the dependency graph rather than file order and keep health conditions on stateful edges. Proof: [`../examples/ts/11-compose-in-depth.test.ts`](../examples/ts/11-compose-in-depth.test.ts) › `"compose dependency DAG computes correct topological startup ordering"` — the test asserts database and cache indices precede the gateway which precedes the frontend.
+- **Cycles are flagged rather than half-ordered — Trigger:** services form a dependency cycle across three nodes. **Observable signal:** resolution returns hasCycle true instead of an apparently valid partial order. **Blast radius:** a silently truncated order hides a configuration cycle until containers fail to start in the wrong sequence. **Decision/containment rule:** reject cyclic Compose files during validation and show the cycle edges to the author. Proof: [`../examples/ts/11-compose-in-depth.test.ts`](../examples/ts/11-compose-in-depth.test.ts) › `"compose dependency DAG detects and flags circular dependencies"` — the test asserts a three-service cycle sets hasCycle true.
+- **Deep merge replaces command arrays and merges maps — Trigger:** an override file adds environment keys and replaces a command list. **Observable signal:** environment maps merge with override precedence, command arrays are wholly replaced, and duplicate port entries are removed. **Blast radius:** concatenating command arguments or dropping base environment keys silently changes runtime behavior in override profiles. **Decision/containment rule:** document merge semantics per key type and test overrides directly rather than assuming concatenation. Proof: [`../examples/ts/11-compose-in-depth.test.ts`](../examples/ts/11-compose-in-depth.test.ts) › `"deep merge preserves base environment keys while replacing command arrays"` — the test asserts the merged environment map, replaced command array, and deduplicated ports.
+
+## Continuity
+
+- **Previous module:** [Module 10: Docker versus Podman, Buildah, and Skopeo: Daemonless Architecture, Pods, and Quadlet](10-docker-vs-podman-buildah-skopeo.md) — builds the prerequisite layer completed before this module.
+- **Next module:** [Module 12: Container Security and Supply Chain: Capabilities, Seccomp, Rootless, Image Hardening, and Version History](12-security-and-supply-chain.md) — continues from this module into the next layer of the stack.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — stop 11 of 12 on the ordered core route; see the mastery ladder for this module's checkpoints and shelf position.
+- **Cross-track ownership:** [kubernetes · Module 04 §4: Health Probes: Startup, Liveness, and Readiness](../../../technologies/kubernetes/modules/04-pods-and-workloads.md#4-health-probes-startup-liveness-and-readiness) owns probe design and readiness semantics for orchestrated workloads; this track adds Compose healthcheck gating and dependency conditions.
+- **Cross-track ownership:** [kubernetes · Module 04 §5: Graceful Termination & Zero-Downtime Draining](../../../technologies/kubernetes/modules/04-pods-and-workloads.md#5-graceful-termination--zero-downtime-draining) owns termination lifecycle and drain coordination; this track adds the Compose dependency graph boundary and single-node transition criteria.
+- **Cross-track ownership:** [gitlab-ci · Module 04 §5: Building Container Images in CI: Security Boundaries & Paradigms](../../../technologies/gitlab-ci/modules/04-runners-executors-and-container-builds.md#5-building-container-images-in-ci-security-boundaries--paradigms) owns CI stack execution and image-building isolation; this track adds the Compose dependency, profile, and shared stack conventions.
 
 ## Interview Drill
 

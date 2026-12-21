@@ -1,95 +1,12 @@
-import test from 'node:test';
+import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
+import { GCounter, ORSet } from './lib/11-crdts.ts';
 
-/**
- * Grow-Only Counter (G-Counter).
- */
-export class GCounter {
-  readonly nodeId: string;
-  readonly counts = new Map<string, number>();
+export { GCounter, ORSet };
 
-  constructor(nodeId: string) {
-    this.nodeId = nodeId;
-  }
-
-  inc(val = 1): void {
-    const cur = this.counts.get(this.nodeId) ?? 0;
-    this.counts.set(this.nodeId, cur + val);
-  }
-
-  value(): number {
-    let sum = 0;
-    for (const v of this.counts.values()) sum += v;
-    return sum;
-  }
-
-  static merge(a: GCounter, b: GCounter): GCounter {
-    const res = new GCounter('merged');
-    const allKeys = new Set([...a.counts.keys(), ...b.counts.keys()]);
-    for (const k of allKeys) {
-      const vA = a.counts.get(k) ?? 0;
-      const vB = b.counts.get(k) ?? 0;
-      res.counts.set(k, Math.max(vA, vB));
-    }
-    return res;
-  }
-}
-
-/**
- * Observed-Remove Set (OR-Set) with Add-Wins semantics.
- */
-export class ORSet<T> {
-  // Map element -> Set of unique tags
-  readonly addSet = new Map<T, Set<string>>();
-  readonly tombstoneSet = new Set<string>();
-
-  add(elem: T, tag: string): void {
-    let tags = this.addSet.get(elem);
-    if (!tags) {
-      tags = new Set();
-      this.addSet.set(elem, tags);
-    }
-    tags.add(tag);
-  }
-
-  remove(elem: T): void {
-    const tags = this.addSet.get(elem);
-    if (tags) {
-      for (const tag of tags) {
-        this.tombstoneSet.add(tag);
-      }
-    }
-  }
-
-  has(elem: T): boolean {
-    const tags = this.addSet.get(elem);
-    if (!tags) return false;
-    for (const tag of tags) {
-      if (!this.tombstoneSet.has(tag)) return true;
-    }
-    return false;
-  }
-
-  merge(other: ORSet<T>): void {
-    // Union addSets
-    for (const [elem, tags] of other.addSet.entries()) {
-      let myTags = this.addSet.get(elem);
-      if (!myTags) {
-        myTags = new Set();
-        this.addSet.set(elem, myTags);
-      }
-      for (const t of tags) myTags.add(t);
-    }
-    // Union tombstones
-    for (const t of other.tombstoneSet) {
-      this.tombstoneSet.add(t);
-    }
-  }
-}
-
-test('Module 11: CRDT Convergence & Strong Eventual Consistency', async (t) => {
-  await t.test('G-Counter merges deterministically regardless of message delivery order', () => {
+describe('Module 11: CRDT Convergence & Strong Eventual Consistency', () => {
+  test('G-Counter merges deterministically regardless of message delivery order', () => {
     const n1 = new GCounter('node1');
     const n2 = new GCounter('node2');
 
@@ -109,7 +26,7 @@ test('Module 11: CRDT Convergence & Strong Eventual Consistency', async (t) => {
     assert.equal(mIdempotent.value(), 8);
   });
 
-  await t.test('OR-Set guarantees Add-Wins semantics during concurrent add/remove', () => {
+  test('OR-Set guarantees Add-Wins semantics during concurrent add/remove', () => {
     const s1 = new ORSet<string>();
     const s2 = new ORSet<string>();
 
@@ -133,7 +50,7 @@ test('Module 11: CRDT Convergence & Strong Eventual Consistency', async (t) => {
     assert.equal(s2.has('apple'), true);
   });
 
-  await t.test('Property test: G-Counter merge is commutative and associative', () => {
+  test('Property test: G-Counter merge is commutative and associative', () => {
     fc.assert(
       fc.property(
         fc.integer({ min: 0, max: 100 }),

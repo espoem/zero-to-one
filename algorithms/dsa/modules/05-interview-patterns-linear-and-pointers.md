@@ -125,6 +125,25 @@ _Animation: A monotonic decreasing stack pops smaller tops to resolve Next Great
 
 Find the contiguous subarray with the largest sum in $O(n)$ time and $O(1)$ space:
 
+<!-- algorithm: MAX_SUBARRAY lib=../examples/lib/05-interview-patterns-linear.ts#maxSubArray -->
+
+```text
+MAX_SUBARRAY(A, n)
+1  curSum = A[0]
+2  maxSum = A[0]
+3  for i = 1 to n - 1
+4      // invariant: curSum is the max subarray sum ending at i-1; maxSum is the best over A[0 : i-1]
+5      curSum = max(A[i], curSum + A[i])
+6      maxSum = max(maxSum, curSum)
+7  return maxSum
+```
+
+**Complexity:** $\Theta(n)$ time and $O(1)$ auxiliary space.
+
+**Optimizations:** Rolling `curSum` compresses the 1D DP array from $O(n)$ space to two scalar registers, trading away start/end index tracking unless you additionally record candidate start indices on reset (`curSum == A[i]`).
+
+**Implementation:** [`05-interview-patterns-linear.ts`](../examples/lib/05-interview-patterns-linear.ts) (`maxSubArray`).
+
 ```typescript
 function maxSubArray(nums: number[]): number {
   let currentSum = nums[0]!;
@@ -174,25 +193,60 @@ For half-open intervals $[l, r)$ in one dimension, create two events per interva
 
 **Invariant:** immediately after processing every event at coordinate $x$ through the point just before the next coordinate $x'$, the active set equals exactly $\{I : l \le x' < r\}$ (for half-open intervals) — the same set a brute-force scan of all intervals covering $x'$ would report. At each event the counter changes by $+1$ or $-1$; the maximum counter value observed is the maximum overlap depth.
 
+<!-- algorithm: MAX_OVERLAP lib=../examples/lib/05b-sweep-line-lca-and-tree-dp.ts#swipeMaxOverlap -->
+
 ```text
-PROCEDURE MAX-OVERLAP(intervals)
-  events ← []
-  for each interval [l, r) in intervals:
-    APPEND(events, (l, +1))
-    APPEND(events, (r, -1))
-  SORT events by (coordinate ascending, delta ascending)   # closes before opens at a tie
-  active ← 0
-  peak ← 0
-  // Loop invariant: active equals the number of intervals covering the last processed coordinate
-  for (coordinate, delta) in events:
-    active ← active + delta
-    peak ← MAX(peak, active)
-  return peak
+MAX_OVERLAP(intervals)
+1  events = []
+2  for each half-open interval [l, r) in intervals
+3      APPEND(events, (l, +1))
+4      APPEND(events, (r, -1))
+5  SORT events by (coordinate ascending, delta ascending)
+6  active = 0
+7  peak = 0
+8  for each (coordinate, delta) in events
+9      active = active + delta
+10     // invariant: active equals the running sum of deltas over all events processed so far (the net coverage count after this event)
+11     peak = max(peak, active)
+12 return peak
 ```
+
+**Complexity:** $O(n \log n)$ time (sorting dominates) and $O(n)$ auxiliary space.
+
+**Optimizations:** Sorting closing deltas (`-1`) before opening deltas (`+1`) avoids double-counting touching half-open intervals without post-filtering; replacing the scalar `active` counter with a balanced BST or hash set answers point-membership queries at $O(\log n)$ or $O(1)$ per event with higher constant memory.
+
+**Implementation:** [`05b-sweep-line-lca-and-tree-dp.ts`](../examples/lib/05b-sweep-line-lca-and-tree-dp.ts) (`swipeMaxOverlap`).
 
 **Complexity:** sorting dominates at $O(n \log n)$ time and $O(n)$ space; the scan is $O(n)$ after sorting. If the problem asks for the actual covering set or the intervals spanning a query point, replace the scalar counter with a balanced tree or hash set whose membership is updated at each event; the same active-set invariant proves correctness. Sweep line generalizes to rectangle area/union, line-segment intersection, and closest-pair problems, where the active set is ordered by a second coordinate and pruned by a local neighborhood bound. The property test in [`examples/05b-sweep-line-lca-and-tree-dp.test.ts`](../examples/05b-sweep-line-lca-and-tree-dp.test.ts) compares the sweep result with a brute-force cover set at every event coordinate.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Sliding window rate or budget tracker silently miscounting negative adjustments**
+
+- **Naive assumption / failure mode:** Using a two-pointer `[L, R)` sliding window to locate subarrays matching a target net balance when input deltas include refunds, credits, or negative temperatures.
+- **Mechanism and observable signal:** Adding a negative element shrinks the window sum while advancing `L` over a negative element raises it, breaking window monotonicity; the shrink loop exits early or overshoots valid ranges, producing systematically undercounted matches compared to a prefix-sum oracle.
+- **Production practice and trade-off:** Switch to prefix-sum frequency hashing (`Map<prefixSum, count>` initialized with `{ 0: 1 }`), trading $O(n)$ extra hash-map space for exact $O(n)$ handling of arbitrary signed values and negative targets.
+
+**Case 2: Sweep-line hotel/slot overbooking caused by processing opens before closes on half-open boundaries**
+
+- **Naive assumption / failure mode:** Sorting booking events `[checkIn, checkOut)` by timestamp alone (or ordering `+1` before `-1` on ties) when computing peak occupancy.
+- **Mechanism and observable signal:** Adjacent non-overlapping intervals such as `[0, 2)` and `[2, 4)` momentarily increment `active` to `2` at `x = 2` before decrementing back to `1`, inflating peak occupancy counts by phantom single-point overlaps and triggering spurious capacity rejections.
+- **Production practice and trade-off:** Sort `(coord, delta)` with closing `-1` before opening `+1` for half-open `[l, r)` intervals (and explicitly flip tie ordering for closed `[l, r]` intervals), adding one integer comparison key to the sort with zero extra memory.
+
+## Expert and Niche Boundary Cases
+
+- **Touching half-open intervals at shared sweep-line coordinates — Trigger:** Two intervals `[0, 2)` and `[2, 4)` sharing boundary `x = 2` alongside `[1, 3)` during overlap depth and active-set evaluation. **Observable signal:** At `x = 2`, the active set must be `['b', 'c']` (excluding `'a'`) and peak overlap must equal `2`, never `3`. **Blast radius:** Phantom double-booking alerts, inflated capacity provisioning, or off-by-one billing overlaps. **Decision/containment rule:** Order closing events (`-1`) strictly before opening events (`+1`) at tied coordinates for half-open intervals and verify active sets against brute-force point probes at `x + 0.5`. Proof: [`../examples/05b-sweep-line-lca-and-tree-dp.test.ts`](../examples/05b-sweep-line-lca-and-tree-dp.test.ts) › `"sweep-line peak and active sets match brute force including touching half-open intervals"` — asserts `swipeMaxOverlap === 2`, `activeSetAt(intervals, 2)` is `['b', 'c']`, and randomized active sets match brute force.
+- **Subarray-sum prefix map missing empty-prefix seed or negative targets — Trigger:** Omitting `{ 0: 1 }` from the prefix-sum map or using a sliding window when arrays contain negative elements and negative target sums (for example `[1, -1, -2, 2], k = -2`). **Observable signal:** Subarrays starting at index `0` or cancelling back to `0` are dropped, yielding fewer matches than the brute-force count (`6` for `[1, -1, 1, 1, 1, -1], k = 2`, and `2` for `[1, -1, -2, 2], k = -2`). **Blast radius:** Incorrect rolling-sum detections in anomaly, ledger, or telemetry windowing. **Decision/containment rule:** Seed the prefix map with `0 -> 1` before processing index `0` and query `prefix - k` before incrementing `prefix`. Proof: [`../examples/05-interview-patterns-linear.test.ts`](../examples/05-interview-patterns-linear.test.ts) › `"Subarray Sum Equals K correctly counts subarrays in arrays with negative numbers"` — asserts exact counts `6` and `2` on signed arrays including a negative target.
+- **Cyclic-sort infinite loop on duplicate or out-of-range keys — Trigger:** Running `cyclicSort` without guarding `nums[i] !== nums[correctIdx]` and `1 <= nums[i] <= n` when duplicates or negative numbers appear. **Observable signal:** Two equal values swap endlessly (`i` never advances), hanging the thread at 100% CPU, or out-of-range writes expand the array into holey slots. **Blast radius:** Denial of service via non-termination and corrupted array layout. **Decision/containment rule:** Gate swaps strictly on `nums[i] > 0 && nums[i] <= nums.length && nums[i] !== nums[correctIdx]` so every swap permanently fixes one slot; test permutations only after range validation. Proof: non-executable — the test suite asserts valid permutation sorting (`[3, 5, 2, 1, 4]`), not adversarial duplicate/out-of-range inputs; see [§5](#cyclic-sort-in-place-permutation).
+
+## Continuity
+
+- **Previous module:** [Module 04: Sorting, Selection & Search Invariants](04-sorting-selection-and-search-invariants.md) provides the sorted-order and monotone-predicate foundations behind opposite pointers and sweep-line sorting.
+- **Next module:** [Module 06: Trees, Heaps & Priority Queues](06-trees-heaps-and-priority-queues.md) replaces linear scans with logarithmic balanced trees, heaps, Fenwick/Segment trees, and tries.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places Module 05 at stop 5 of the ordered curriculum route (linear interview patterns and sweep lines).
+- **Cross-track ownership:** [system-design · Module 08 §2.4: Sliding Window Log](../../../architecture/system-design/modules/08-rate-limiting-load-shedding-and-resilience.md#24-sliding-window-log) owns production rate-limiting window composition; this track owns general sliding-window, prefix-sum, monotonic-structure, and sweep-line invariants.
 
 ## Interview Drill
 

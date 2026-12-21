@@ -48,6 +48,28 @@ graph TD
 - **Mechanics**: Writes go directly to the persistent backing store and **bypass the cache entirely** (no-write-allocate). The cache is populated only on a subsequent read miss (paired with Cache-Aside or Read-Through). If an updated key already exists in the cache, the write path must delete (`DEL`) the stale entry rather than writing the new value.
 - **Trade-off**: Prevents **cache pollution** when write-heavy workloads produce data that is rarely re-read (audit logs, bulk ingestion, archival payloads), preserving RAM for hot read working sets. The cost is a **guaranteed read miss** on the first read after a write, increasing tail latency for write-then-read-immediately flows.
 
+<!-- algorithm: WRITE_AROUND_ACCESS lib=../examples/lib/13-caching-and-deadlocks.ts#BoundedPolicyCache -->
+
+```text
+WRITE_AROUND_ACCESS(cache, db, op, key, val)
+1  if op = WRITE
+2      db[key] <- val
+3      delete key from cache    // no-write-allocate + invalidate stale entry
+4      return val
+5  if key in cache
+6      move key to MRU tail; return cache[key]
+7  loaded <- db[key]
+8  if loaded != NIL
+9      insert (key, loaded) at MRU tail
+10     // invariant: size(cache) <= capacity after eviction
+11     if size(cache) > capacity then evict LRU head
+12 return loaded
+```
+
+**Complexity:** $O(1)$ average time per read or write using a hash-ordered map (`Map` insertion order) and $O(C)$ space for cache capacity $C$. Bypassing cache allocation on write keeps cold-write streams from displacing hot working-set entries while deleting any pre-existing resident copy prevents stale reads after updates.
+
+**Optimizations:** Hybrid policies combine write-around for bulk/append streams with write-through or CDC invalidation for hot lookup keys, and add tiny admission filters (W-TinyLFU) on read misses to resist one-hit-wonder read scans, trading extra frequency-sketch metadata for higher effective hit ratio. See [`../examples/lib/13-caching-and-deadlocks.ts`](../examples/lib/13-caching-and-deadlocks.ts).
+
 ### 5. Refresh-Ahead (Proactive Background Refresh)
 
 - **Mechanics**: When a read hits a warm key whose remaining TTL falls below a refresh threshold (or satisfies a probabilistic early-expiration test such as XFetch), the cache returns the current value immediately and asynchronously refreshes the key from the database before expiration.
@@ -148,10 +170,26 @@ sequenceDiagram
 
 1. **Mutex Locking (Distributed Lock)**: When a cache miss occurs, the worker acquires a short-lived distributed mutex (e.g. via `SET NX PX` with a unique owner token). The single lock winner executes the database query and repopulates the cache; all other threads wait briefly with jittered backoff and retry against the newly populated cache.
 2. **Request Coalescing (Single-Flight)**: Deduplicates concurrent identical in-flight misses within a process (`inflight: Map<Key, Promise<Value>>`, as in Go `singleflight`). The first miss issues the database query while $N - 1$ concurrent callers await the same promise ($N$ concurrent misses $\to 1$ database load). Single-flight requires zero lock TTLs per process, though across $P$ independent application replicas up to $P$ database loads can still occur unless combined with distributed locking or XFetch. Always evict the key from the `inflight` map in `finally` so transient loader errors propagate cleanly without poisoning subsequent callers, and distinguish definitive "not found" results from transient errors.
-3. **Explicit TTL Expiry and Jitter**: Every cache entry needs a Time-To-Live (`TTL`) as the hard upper bound on staleness when invalidations are delayed or lost. Assigning identical fixed TTLs during bulk warm-ups causes a synchronized **Cache Avalanche** when thousands of keys expire in the same second; adding random **TTL Jitter** ($\text{TTL} = \text{base} + \text{rand}(0, \text{jitter})$) spreads expirations smoothly over time. Note that TTL expiry alone does not stop a **Cache Breakdown** on a single hot key—pair TTLs with Request Coalescing or XFetch.
-4. **Probabilistic Early Expiration: The XFetch Algorithm**:
-   - Formulated by Vattani, Chierichetti, and Lowenstein in 2015 (_"Optimal Probabilistic Cache Stampede Prevention"_, VLDB).
-   - Rather than waiting for a key to strictly expire at time $T$, workers evaluating read operations perform a probabilistic check to determine whether to **recompute and refresh the value early before it expires**.
+
+<!-- algorithm: SINGLE_FLIGHT_GET lib=../examples/lib/13-caching-and-deadlocks.ts#SingleFlightCache -->
+
+```text
+SINGLE_FLIGHT_GET(store, inflight, key, loader)
+1  if key in store then return store[key]
+2  if key not in inflight
+3      // invariant: at most one active loader promise exists per key inside the process
+4      pending <- async { val <- loader(key); store[key] <- val; return val }
+5                       .finally(() -> delete inflight[key])
+6      inflight[key] <- pending
+7  return await inflight[key]
+```
+
+**Complexity:** $O(1)$ map lookup per caller, reducing backend calls from $N$ concurrent identical misses to $1$ inside one process (and $O(K)$ memory for $K$ distinct in-flight keys). Removing `inflight[key]` in `finally` guarantees failed loads propagate to current waiters without permanently poisoning future retries.
+
+**Optimizations:** Pair in-process single-flight with consistent-hash shard routing (to maximize coalescing across replicas), negative caching for absent keys, or XFetch probabilistic refresh so hot-key expirations rarely pile up even across multi-instance fleets, trading extra routing hops or soft-staleness windows for lower peak database QPS. See [`../examples/lib/13-caching-and-deadlocks.ts`](../examples/lib/13-caching-and-deadlocks.ts). 3. **Explicit TTL Expiry and Jitter**: Every cache entry needs a Time-To-Live (`TTL`) as the hard upper bound on staleness when invalidations are delayed or lost. Assigning identical fixed TTLs during bulk warm-ups causes a synchronized **Cache Avalanche** when thousands of keys expire in the same second; adding random **TTL Jitter** ($\text{TTL} = \text{base} + \text{rand}(0, \text{jitter})$) spreads expirations smoothly over time. Note that TTL expiry alone does not stop a **Cache Breakdown** on a single hot key—pair TTLs with Request Coalescing or XFetch. 4. **Probabilistic Early Expiration: The XFetch Algorithm**:
+
+- Formulated by Vattani, Chierichetti, and Lowenstein in 2015 (_"Optimal Probabilistic Cache Stampede Prevention"_, VLDB).
+- Rather than waiting for a key to strictly expire at time $T$, workers evaluating read operations perform a probabilistic check to determine whether to **recompute and refresh the value early before it expires**.
 
 ### The XFetch Mathematical Formulation
 
@@ -177,6 +215,22 @@ graph LR
 ```
 
 Because $\ln(\text{rand}())$ is negative, as $\text{TTL}_{\text{remaining}} \to 0$ (as the key approaches its expiration deadline), the probability of the condition evaluating to true increases exponentially. **Typically one (or a small number of) readers** will trigger recomputation just before the key expires, repopulating the cache with a fresh TTL with **zero mutex locking** and negligible stampede risk!
+
+<!-- algorithm: XFETCH_SHOULD_RECOMPUTE lib=../examples/lib/09-cache-xfetch.ts#XFetchCache -->
+
+```text
+XFETCH_SHOULD_RECOMPUTE(entry, beta, now, rand)
+1  ttlRemaining <- entry.expiryTime - now
+2  // invariant: hard-expired entries always recompute regardless of random sample
+3  if ttlRemaining <= 0 then return TRUE
+4  safeRand <- max(rand, 0.0001)     // clamp away from 0 so ln(safeRand) stays finite
+5  earlyWindow <- -beta * entry.delta * ln(safeRand)
+6  return earlyWindow > ttlRemaining
+```
+
+**Complexity:** $O(1)$ time and $O(1)$ extra state per cached entry (storing recomputation duration `delta` alongside `expiryTime`). Clamping `rand` avoids `ln(0) = -Infinity`, while scaling the exponential tail by `beta * delta` aligns refresh lead time directly with backend recomputation cost.
+
+**Optimizations:** Execute the winning early refresh asynchronously (serving the still-valid cached value to the triggering reader) and tune `beta` upward only for ultra-heavy keys whose recompute latency approaches TTL duration, trading occasional redundant early refreshes for zero lock coordination and smooth backend load. See [`../examples/lib/09-cache-xfetch.ts`](../examples/lib/09-cache-xfetch.ts).
 
 ---
 
@@ -266,6 +320,37 @@ _Step-by-step mechanics:_ (1) Far from expiration, XFetch rarely recomputes and 
 - **Symptom**: Redis instances reject write operations with `OOM command not allowed when used memory > 'maxmemory'`.
 - **Root Cause**: `maxmemory` was configured without setting an eviction policy (defaulting to `noeviction`). When RAM filled, Redis refused all writes instead of evicting cold data.
 - **Mitigation**: Configure `maxmemory-policy allkeys-lru` or `volatile-lru` depending on whether persistent keys are stored in the same instance.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Failed single-flight promise poisoning subsequent cache lookups**
+
+- **Naive assumption / failure mode:** A custom request-coalescing map stores `inflight.set(key, promise)` and clears the entry only on fulfillment inside `.then(...)`, assuming errors are rare enough to ignore.
+- **Mechanism and observable signal:** After a single transient DB timeout rejects `promise`, every future caller for that key hits the cached rejected promise indefinitely, yielding 100% error rates on a healthy database with `dbLoads` frozen flat.
+- **Production practice and trade-off:** Always delete the `inflight` key inside `.finally(...)` (so rejections fan out only to the concurrent batch and the next request retries cleanly) and consider short negative TTLs only for deterministic `404` misses, trading slight retry volume on flapping backends for self-healing recovery.
+
+**Case 2: Bulk write-through ingestion evicting hot read working sets**
+
+- **Naive assumption / failure mode:** Enabling `write-through` universally across a bounded LRU cache assumes keeping cache and DB synchronously populated always improves hit ratio.
+- **Mechanism and observable signal:** A nightly batch import streaming cold, never-re-read keys pushes hot working-set entries out of the cache; immediately afterward, read miss ratio jumps and database CPU saturates even though total read QPS never increased.
+- **Production practice and trade-off:** Route cold bulk writes through Write-Around (bypassing allocation while deleting stale copies) or segregate bulk namespaces, trading a single cold-read miss if an item is later queried for stable hot-set hit ratios.
+
+## Expert and Niche Boundary Cases
+
+- **Naive hard-TTL expiry causes 100% concurrent miss amplification — Trigger:** 100 concurrent async callers read the same hot key `1 ms` past its fixed expiration while the backing load yields across an I/O boundary. **Observable signal:** All 100 callers miss simultaneously before write-back lands, jumping `dbQueries` from `1` to `101` in a single burst. **Blast radius:** Sudden thundering-herd CPU/connection saturation crashing backing relational stores. **Decision/containment rule:** Combine TTL jitter with in-process single-flight, distributed leases, or XFetch early refresh for hot keys. Proof: [`../examples/09-cache-xfetch.test.ts`](../examples/09-cache-xfetch.test.ts) › `"demonstrates how naive TTL triggers a catastrophic cache stampede"` — asserts 100 concurrent post-expiry reads execute 100 backend hits (`dbQueries === 101` including initial fill).
+- **XFetch flips from quiescent to refresh as remaining TTL drops below lookahead — Trigger:** Evaluating `shouldRecompute` on a cached item (`ttl = 5000 ms`, `delta = 100 ms`, `beta = 1.0`, `rand = 0.5`) at `4000 ms` remaining versus `50 ms` remaining. **Observable signal:** Early window `-1.0 * 100 * ln(0.5) ≈ 69.3 ms` returns `false` at `4000 ms` remaining and `true` at `50 ms` remaining. **Blast radius:** Setting `beta` too high wastes backend CPU on premature refreshes; setting `delta` inaccurately (or omitting it) fails to refresh before hard expiry. **Decision/containment rule:** Measure actual recompute latency `delta` on every refresh and keep `beta` around `1.0` unless burst rate is low relative to `delta`. Proof: [`../examples/09-cache-xfetch.test.ts`](../examples/09-cache-xfetch.test.ts) › `"demonstrates XFetch probabilistic early expiration preventing stampede"` — asserts `shouldRecompute` returns `false` at `t = 11000` (`4000 ms` remaining) and `true` at `t = 14950` (`50 ms` remaining) with `rand = 0.5`.
+- **Write-Around preserves hot working set and invalidates stale entries — Trigger:** Streaming 50 cold writes into a capacity-4 cache holding 4 warmed hot keys under `write-through` versus `write-around`, then updating a cached key (`item:99`). **Observable signal:** `write-through` suffers `4` hot-key misses after the cold stream whereas `write-around` records `0` misses and `4` hits, then misses once when reading freshly written or updated `item:99`. **Blast radius:** Skipping stale-entry deletion during `write-around` updates serves permanently stale values until TTL expiry. **Decision/containment rule:** Always pair `write-around` with `DEL` invalidation on updates to existing keys (or CDC invalidation when dual-write crashes cannot be tolerated). Proof: [`../examples/13-caching-and-deadlocks.test.ts`](../examples/13-caching-and-deadlocks.test.ts) › `"Write-Around avoids cold-write cache pollution while incurring first-read misses"` — asserts `wt.cacheMisses === 4`, `wa.cacheMisses === 0`, first-read miss on cold write, and invalidation freshness on update to `item:99`.
+- **Single-Flight coalesces same-key misses without cross-key blocking or error poisoning — Trigger:** Firing 50 concurrent misses for `product:42`, concurrent misses for distinct keys `k1`/`k2`, and 10 concurrent callers against a failing `flaky:1` load followed by a retry. **Observable signal:** `product:42` triggers `1` load shared by all 50 waiters, `k1`/`k2` load independently (`dbLoads === 3`), all 10 flaky callers reject cleanly (`dbLoads === 4`), and the subsequent retry succeeds (`dbLoads === 5`). **Blast radius:** Coalescing across unrelated keys adds head-of-line latency; failing to clear `inflight` in `finally` locks keys in permanent error state. **Decision/containment rule:** Key the `inflight` map strictly per normalized cache key and always remove entries inside `finally`. Proof: [`../examples/13-caching-and-deadlocks.test.ts`](../examples/13-caching-and-deadlocks.test.ts) › `"Request Coalescing (Single-Flight) collapses N concurrent misses into 1 DB load and clears on error"` — asserts `dbLoads` progression `1 -> 3 -> 4 -> 5`, all-rejected fanout on transient failure, and clean recovery on retry.
+
+## Continuity
+
+- **Previous module:** [Module 08: Partitioning, Sharding, and Distributed Request Routing](08-partitioning-sharding-and-routing.md)
+- **Next module:** [Module 10: Data Encoding, Binary Serialization, and Schema Evolution](10-encoding-serialization-and-schema-evolution.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 9 of 12 on the ordered route; covers cache topologies, invalidation races, XFetch, single-flight, and W-TinyLFU.
+- **Cross-track ownership:** [redis · Module 04 §4: Consistency with the database: the dual-write problem in Redis terms](../../../technologies/redis/modules/04-caching-patterns.md#4-consistency-with-the-database-the-dual-write-problem-in-redis-terms) owns Redis-specific invalidation and client-side tracking; this track owns general caching theory and stampede algorithms.
+- **Cross-track ownership:** [system-design · Module 05 §3: Three Major Caching Production Failure Modes and Proofs](../../../architecture/system-design/modules/05-caching-strategies-and-invalidation.md#3-three-major-caching-production-failure-modes-and-proofs) owns production Memcache/distributed fleet compositions (leases, Gutter, warmup hold-off).
 
 ---
 

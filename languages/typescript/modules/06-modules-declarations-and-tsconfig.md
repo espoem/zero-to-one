@@ -365,6 +365,101 @@ TS 7 builds independent projects in parallel (`--builders <n>`, experimental), a
 
 ---
 
+## Pseudocode: `exports` Condition Matching and Project Build Order
+
+<!-- algorithm: MATCH_EXPORTS_CONDITION lib=../examples/lib/06-exports-resolution.ts#matchExportsCondition -->
+
+The condition walk in §3.3 checks keys in source order and stops at the first active branch. The reference implementation is [`examples/lib/06-exports-resolution.ts`](../examples/lib/06-exports-resolution.ts), exercised by [`exports-resolution.test.ts`](../examples/06-modules-tsconfig/exports-resolution.test.ts).
+
+```text
+MATCH_EXPORTS_CONDITION(target, active)
+ 1  if target is a string then return target
+ 2  if target is an array then
+ 3      for each entry in target in order do
+            // invariant: entries before the current one produced no match under the active condition set
+ 4          found ← MATCH_EXPORTS_CONDITION(entry, active)
+ 5          if found ≠ undefined then return found
+ 6      return undefined
+ 7  for each (condition, branch) in object entries of target in insertion order do
+        // invariant: every earlier key was either inactive or led to no matching path
+ 8      if condition ∈ active then
+ 9          found ← MATCH_EXPORTS_CONDITION(branch, active)
+10          if found ≠ undefined then return found
+11  return undefined
+```
+
+**Invariants and correctness.** Because the loop visits keys in insertion order and recurses before advancing, the first reachable path in key order is returned; nested condition objects inherit the same active set, and an inactive key is skipped without inspecting its branch. Narrowing a bare specifier is therefore a depth-first search of the `exports` condition tree, with arrays acting as ordered fallbacks.
+
+**Complexity.** $O(N)$ time and $O(D)$ stack space for $N$ condition nodes and nesting depth $D$; membership in the active set is $O(1)$ with a hash set.
+
+**Optimizations:** Precompute the active condition set once per importer mode instead of rebuilding it for every specifier, trading a tiny set allocation for $O(1)$ checks; memoise per-package export lookup results keyed by `(package, subpath, condition-set)`, trading cache memory for repeated resolution in a large program.
+
+<!-- algorithm: ORDER_PROJECT_REFERENCES lib=../examples/lib/06-project-graph.ts#orderProjectReferences -->
+
+`tsc -b` first builds the dependency graph from `references`, then visits projects in topological order (§7). The reference implementation is [`examples/lib/06-project-graph.ts`](../examples/lib/06-project-graph.ts); the same test file proves dependencies precede dependents and cycles throw.
+
+```text
+ORDER_PROJECT_REFERENCES(graph)
+ 1  state ← empty map from project to {unseen, visiting, done}
+ 2  order ← empty list
+ 3  for each project in keys(graph) in input order do
+ 4      VISIT(project, state, order)
+ 5  return order
+
+VISIT(project, state, order)
+ 1  if state[project] = done then return
+ 2  if state[project] = visiting then throw Error("Circular project reference")
+ 3  state[project] ← visiting
+ 4  for each dependency in graph[project] do
+        // invariant: each recursive VISIT finishes its whole dependency subtree before this loop continues
+ 5      VISIT(dependency, state, order)
+ 6  state[project] ← done
+ 7  order.append(project)   // post-order: dependencies are appended before project
+```
+
+**Invariants and correctness.** The `visiting` mark detects back edges on the current DFS stack; the `done` mark ensures each project is appended once. By induction on the DFS tree, every dependency is appended before the project that references it, so the returned order satisfies the project-reference prerequisite.
+
+**Complexity.** $O(V + E)$ time and space for $V$ projects and $E$ reference edges.
+
+**Optimizations:** Use an explicit stack to avoid deep recursion on very large monorepos, trading code complexity for bounded call-stack space; iterate only projects reachable from the roots passed on the command line, trading a partial graph for less work when building a single app.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A helper script collides with DOM globals because it is not a module**
+
+- **Naive assumption / failure mode:** A new utility file declares `const name = 'billing'` and is treated as self-contained because it has no imports yet, assuming its declarations stay local to the file.
+- **Mechanism and observable signal:** Without an import/export the file is a script under `moduleDetection: "auto"`, so its top-level declarations merge with every other script and with `lib.dom.d.ts`; the checker reports **TS2451** (cannot redeclare block-scoped variable) at both the helper and the DOM library.
+- **Production practice and trade-off:** Set `moduleDetection: "force"` in the project config or add an explicit `export {}` to helper files, accepting one line of ceremony per file in exchange for module-scoped declarations.
+
+**Case 2: Parallel project builds fail only when a reference edge is missing**
+
+- **Naive assumption / failure mode:** A monorepo enables `--builders 8` and assumes every cross-package import is resolved from source the same way the editor sees it, without declaring the dependency in `references`.
+- **Mechanism and observable signal:** `tsc -b` builds a dependency graph only from `references` and checks downstream projects against the emitted `.d.ts` outputs; an undeclared edge lets the scheduler start the consumer before its dependency is emitted, producing order-dependent **TS2307** errors that vanish on a second run.
+- **Production practice and trade-off:** Declare every workspace dependency in `references` (each referenced project needs `composite: true`) and run clean builds in CI; explicit edges add config maintenance but make parallel scheduling deterministic and reusable through `.tsbuildinfo`.
+
+**Case 3: One `exports` map serves different declarations to ESM and CJS consumers**
+
+- **Naive assumption / failure mode:** A package author moves from `moduleResolution: node` to `nodenext` and assumes a single `"types"` entry describes the package for both `.mts` and `.cts` importers.
+- **Mechanism and observable signal:** Under `nodenext`, an ESM importer activates `import` plus `types`, while a CJS importer activates `require`; a nested `types: { import, require }` branch selects different declaration files and even different runtime flavors, while a subpath missing from `exports` fails with **TS2307** despite the file existing on disk.
+- **Production practice and trade-off:** Put `types` first inside each condition branch and emit one declaration file per format (or ship ESM-only and declare that constraint); per-format declarations add build steps but stop consumers from type-checking against the wrong module shape.
+
+## Expert and Niche Boundary Cases
+
+- **`nodenext` enforces extensions, type-only imports, and JSON attributes together — Trigger:** Type-checking a Node ESM fixture whose imports omit the `.js` extension, omit `type` on an interface import, and load JSON without an import attribute. **Observable signal:** The compiler returns exactly **TS1484**, **TS1543**, and **TS2835** for the three defects. **Blast radius:** Code that type-checks under legacy resolution crashes under Node's ESM loader or silently keeps a type-only import at runtime. **Decision/containment rule:** Use `module: "nodenext"` for Node-executed packages and fix every diagnostic individually: emitted `.js` extensions, `import type`, and `with { type: "json" }`. Proof: [`../examples/06-modules-tsconfig/modules-tsconfig.test.ts`](../examples/06-modules-tsconfig/modules-tsconfig.test.ts) › `"nodenext: extensions, type-only imports and JSON import attributes are enforced"` — compiles the fixture and asserts the sorted diagnostic set is exactly `['TS1484', 'TS1543', 'TS2835']`.
+- **`exports` conditions pick different declarations per importer and block deep imports — Trigger:** A package self-reference importing `zto-self` from `.mts` and `.cts` files plus an unexported `zto-self/src/internal.js` path. **Observable signal:** The import/require branches resolve their respective declaration flavors and the deep subpath is the only error (**TS2307**), with the specifier printed in compiler output. **Blast radius:** Deep imports into dependency internals stop compiling the moment the dependency adds `exports`, and a wrong condition order silently hands consumers the wrong module flavor. **Decision/containment rule:** Import only public subpaths and verify the condition map with `--traceResolution` plus package checks. Proof: [`../examples/06-modules-tsconfig/modules-tsconfig.test.ts`](../examples/06-modules-tsconfig/modules-tsconfig.test.ts) › `"exports: import vs require conditions pick different declarations; unexported subpaths fail"` — asserts the single diagnostic is `TS2307` and names the encapsulated subpath.
+- **A script-style file triggers TS2451 against `lib.dom` globals — Trigger:** Compiling a file that declares a top-level `const` without imports or exports while `lib.dom` declares the same name. **Observable signal:** The check reports **TS2451**, and passing `--moduleDetection force` makes the same project exit 0. **Blast radius:** Any small helper or fixture added without an export can fail or shadow globals across the whole program. **Decision/containment rule:** Prefer `"moduleDetection": "force"` in application configs, or explicitly export an empty object from helper files. Proof: [`../examples/06-modules-tsconfig/modules-tsconfig.test.ts`](../examples/06-modules-tsconfig/modules-tsconfig.test.ts) › `"moduleDetection: a script's top-level const collides with lib.dom globals (TS2451)"` — asserts TS2451 before forcing module detection and exit status 0 after.
+
+## Continuity
+
+- **Previous module:** [Module 05: Classes, Mutability & TypeScript-Only Syntax](05-classes-mutability-and-ts-only-syntax.md) closed the per-file story with classes and erasable syntax; this module covers how files link and how declarations merge across them.
+- **Next module:** [Module 07: Generics & Inference](07-generics-and-inference.md) builds on module-local declarations and exported signatures to explain inference and variance across generic APIs.
+- **Study path:** Stop 6 of the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [javascript · Module 08 §1: Module Records and the three phases](../../../languages/javascript/modules/08-modules.md#1-module-records-and-the-three-phases) owns ESM linking and evaluation at runtime; this track adds the checker's module graph, `verbatimModuleSyntax`, and declaration files.
+- **Cross-track ownership:** [javascript · Module 08 §6: Package `exports` and conditions at runtime](../../../languages/javascript/modules/08-modules.md#6-package-exports-and-conditions-at-runtime) owns runtime `exports` condition resolution; this track adds `moduleResolution` matching and `types` condition ordering.
+- **Cross-track ownership:** [nodejs · Module 03 §7: TypeScript type stripping](../../../technologies/nodejs/modules/03-modules-and-packages.md#7-typescript-type-stripping) owns the Node loader's handling of `.ts` files; this track adds `nodenext` import rules and declaration resolution.
+
 ## Interview Drill
 
 <details><summary>1. <code>nodenext</code> or <code>bundler</code>? How do you decide?</summary>

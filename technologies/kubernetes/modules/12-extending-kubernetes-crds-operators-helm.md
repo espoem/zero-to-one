@@ -354,77 +354,85 @@ The `secretGenerator` automatically appends a cryptographic hash of the file con
 
 ## 7. Mathematical Model: Operator Level-Triggered Reconciliation Loop
 
+<!-- algorithm: OPERATOR_RECONCILE_LOOP lib=../examples/ts/lib/kubernetes-model.ts#ControllerReconciler -->
+
 ```text
-Algorithm: Operator_Reconcile_Loop(WorkQueue queue, InformerCache cache, APIClient client)
+OPERATOR_RECONCILE_LOOP(WorkQueue queue, InformerCache cache, APIClient client)
 Input: Rate-limiting WorkQueue containing resource keys (namespace/name)
 Output: Continuous convergence of Observed State toward Desired State
 
-Invariant 1: Every popped key must be marked Done in the workqueue upon completion.
-Invariant 2: Failing reconciliations must be re-queued with exponential backoff.
-Invariant 3: Reconcile must be strictly idempotent: f(x) = f(f(x)).
+// invariant: Every popped key must be marked Done in the workqueue upon completion.
+// invariant: Failing reconciliations must be re-queued with exponential backoff.
+// invariant: Reconcile must be strictly idempotent: f(x) = f(f(x)).
 
-1:  while true do
-2:      key, shutdown ← queue.Get()
-3:      if shutdown then
-4:          break
-5:      end if
-6:
-7:      // Ensure key is cleared from workqueue processing set
-8:      defer queue.Done(key)
-9:
-10:     namespace, name ← SplitKey(key)
-11:     desiredObj ← cache.Get(namespace, name)
-12:
-13:     if desiredObj = NULL then
-14:         // Object was deleted; garbage collection or finalizers already completed
-15:         queue.Forget(key)
-16:         continue
-17:     end if
-18:
-19:     // Handle Deletion Lifecycle via Finalizers
-20:     if desiredObj.metadata.deletionTimestamp ≠ NULL then
-21:         if ContainsFinalizer(desiredObj, "custom.org/cleanup") then
-22:             err ← ExecuteExternalCleanup(desiredObj)
-23:             if err ≠ NULL then
-24:                 queue.AddRateLimited(key)
-25:                 continue
-26:             end if
-27:             RemoveFinalizer(desiredObj, "custom.org/cleanup")
-28:             client.Update(desiredObj)
-29:         end if
-30:         queue.Forget(key)
-31:         continue
-32:     end if
-33:
-34:     // Ensure Finalizer exists
-35:     if not ContainsFinalizer(desiredObj, "custom.org/cleanup") then
-36:         AddFinalizer(desiredObj, "custom.org/cleanup")
-37:         client.Update(desiredObj)
-38:     end if
-39:
-40:     // Observe Real World State
-41:     observedWorld ← ObserveExternalState(desiredObj)
-42:
-43:     // Actuate Differences Idempotently
-44:     diff ← ComputeDelta(desiredObj.spec, observedWorld)
-45:     if diff ≠ ∅ then
-46:         err ← ActuateChanges(diff)
-47:         if err ≠ NULL then
-48:             queue.AddRateLimited(key)
-49:             continue
-50:         end if
-51:     end if
-52:
-53:     // Update Status Subresource
-54:     newStatus ← BuildObservedStatus(observedWorld)
-55:     if desiredObj.status ≠ newStatus then
-56:         desiredObj.status ← newStatus
-57:         client.Status().Update(desiredObj)
-58:     end if
-59:
-60:     queue.Forget(key)
-61: end while
+ 1  while true do
+ 2  key, shutdown ← queue.Get()
+ 3  if shutdown then
+ 4  break
+ 5  end if
+ 6
+ 7  // Ensure key is cleared from workqueue processing set
+ 8  defer queue.Done(key)
+ 9
+10  namespace, name ← SplitKey(key)
+11  desiredObj ← cache.Get(namespace, name)
+12
+13  if desiredObj = NULL then
+14  // Object was deleted; garbage collection or finalizers already completed
+15  queue.Forget(key)
+16  continue
+17  end if
+18
+19  // Handle Deletion Lifecycle via Finalizers
+20  if desiredObj.metadata.deletionTimestamp ≠ NULL then
+21  if ContainsFinalizer(desiredObj, "custom.org/cleanup") then
+22  err ← ExecuteExternalCleanup(desiredObj)
+23  if err ≠ NULL then
+24  queue.AddRateLimited(key)
+25  continue
+26  end if
+27  RemoveFinalizer(desiredObj, "custom.org/cleanup")
+28  client.Update(desiredObj)
+29  end if
+30  queue.Forget(key)
+31  continue
+32  end if
+33
+34  // Ensure Finalizer exists
+35  if not ContainsFinalizer(desiredObj, "custom.org/cleanup") then
+36  AddFinalizer(desiredObj, "custom.org/cleanup")
+37  client.Update(desiredObj)
+38  end if
+39
+40  // Observe Real World State
+41  observedWorld ← ObserveExternalState(desiredObj)
+42
+43  // Actuate Differences Idempotently
+44  diff ← ComputeDelta(desiredObj.spec, observedWorld)
+45  if diff ≠ ∅ then
+46  err ← ActuateChanges(diff)
+47  if err ≠ NULL then
+48  queue.AddRateLimited(key)
+49  continue
+50  end if
+51  end if
+52
+53  // Update Status Subresource
+54  newStatus ← BuildObservedStatus(observedWorld)
+55  if desiredObj.status ≠ newStatus then
+56  desiredObj.status ← newStatus
+57  client.Status().Update(desiredObj)
+58  end if
+59
+60  queue.Forget(key)
+61  end while
 ```
+
+**Optimizations:** Deferring `queue.Done(key)` and forgetting the key only after success gives exponential backoff on transient failures without losing the work item. Comparing computed status with the observed status before writing prevents the status-update feedback loop. The trade-off is that reconciliation must re-read the cached object each pass, and external cleanup in the deletion branch can block key completion if it hangs.
+
+**Complexity:** each pass costs $O(1)$ cache lookups plus the cost of external actuation and API writes; backoff bounds retry rate rather than per-pass work.
+
+**Runnable implementation:** [`examples/ts/lib/kubernetes-model.ts`](../examples/ts/lib/kubernetes-model.ts) exports `ControllerReconciler`, which this pseudocode mirrors and which is exercised by the track test suite.
 
 ---
 
@@ -549,6 +557,34 @@ spec:
 ```
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: CRD conversion webhook outage breaks multi-version access**
+
+- **Naive assumption / failure mode:** A team stores objects under a new CRD version and assumes reads through an older served version continue to work as long as conversion is configured.
+- **Mechanism and observable signal:** With `strategy: Webhook`, kube-apiserver calls the conversion webhook in memory on read and write; if the webhook is unreachable or its certificate is invalid, requests for converted versions fail even though the stored object exists in etcd.
+- **Production practice and trade-off:** Serve additive-compatible schemas with `strategy: None` where possible, and when webhooks are required run them highly available with certificate rotation and failure alerts; webhook conversion enables breaking schema changes but adds a network dependency to every multi-version access path.
+
+**Case 2: Finalizer removed before external resource teardown completes**
+
+- **Naive assumption / failure mode:** An operator's deletion path deletes the Kubernetes custom resource first and then relies on its own cleanup loop to delete the cloud database afterward.
+- **Mechanism and observable signal:** Without a finalizer present before external provisioning begins, the CR disappears from etcd and the controller never receives a deletion event, leaving the cloud resource orphaned with no Kubernetes owner to trigger teardown.
+- **Production practice and trade-off:** Add the finalizer before creating external resources and remove it only after cleanup succeeds, accepting that a crashed controller can leave objects Terminating until the finalizer is repaired; this ordering prevents resource leaks at the cost of needing a recovery runbook.
+
+## Expert and Niche Boundary Cases
+
+- **Deletion timestamp with a finalizer triggers external teardown before clearing — Trigger:** A custom resource with a cleanup finalizer receives a delete. **Observable signal:** The reconcile path calls the external delete handler, clears the finalizer, and returns no requeue, allowing the API server to purge the object. **Blast radius:** Skipping the handler or clearing the finalizer first leaks cloud resources; failing to clear it leaves the object and its namespace stuck Terminating. **Decision/containment rule:** Idempotently run external cleanup on `deletionTimestamp` and remove only the controller's own finalizer after success. Proof: [`../examples/ts/12-extending-kubernetes-crds-operators-helm.test.ts`](../examples/ts/12-extending-kubernetes-crds-operators-helm.test.ts) › `"controller reconcile loop removes finalizer after external resource teardown"` — asserts the external cleanup callback runs and the finalizer list is cleared.
+- **Reconcile remains side-effect idempotent across repeated invocations — Trigger:** The controller worker processes the same resource key multiple times without intervening spec changes. **Observable signal:** Each reconcile returns a stable no-requeue result while the call counter records the repeated invocations. **Blast radius:** Non-idempotent writes create status churn, new external resources, or feedback loops that saturate the API server. **Decision/containment rule:** Compute desired state from the cache, compare before updating status, and use generation predicates to ignore status-only events. Proof: [`../examples/ts/12-extending-kubernetes-crds-operators-helm.test.ts`](../examples/ts/12-extending-kubernetes-crds-operators-helm.test.ts) › `"controller reconcile is idempotent across multiple invocations"` — asserts both calls return `requeue: false` and the reconciler records two carries.
+- **Conversion webhook availability gates multi-version CRD reads — Trigger:** A client requests a served non-storage CRD version while the conversion webhook is unavailable. **Observable signal:** The read or write fails with a conversion error instead of returning the stored version, even though the object remains in etcd. **Blast radius:** Controllers pinned to a different served version cannot reconcile until the webhook recovers. **Decision/containment rule:** Keep converted versions additive where possible, run conversion webhooks with high availability and PDBs, and alert on conversion latency and errors. Proof: non-executable — the track model implements finalizer reconciliation but not multi-version CRD conversion webhooks; see [§2.2](#22-multi-version-lifecycle-and-conversion-webhooks).
+
+## Continuity
+
+- **Previous module:** [Module 11: Cluster and Runtime Security (CKS)](11-security-hardening-and-cks.md) defines the admission and RBAC boundaries that these extensions must respect.
+- **Next module:** [Module 13: Cluster Observability and Troubleshooting](13-observability-and-troubleshooting.md) covers how to observe and debug operators, workloads, and API migrations in production.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 12 of 14 in the core route and the CKAD design/extensibility and platform-engineering routes.
+- **Cross-track ownership:** [terraform · Module 08 §4: Common Expression Language (CEL): Non-Turing-Complete Linear Evaluation](../../terraform/modules/08-testing-and-policy-as-code.md#4-common-expression-language-cel-non-turing-complete-linear-evaluation) owns CEL expression evaluation semantics; this track adds CRD x-kubernetes-validations and admission CEL rule authoring.
+- **Cross-track ownership:** [argocd · Module 04 §2: Deep Dive into Sync Mechanics and Features](../../argocd/modules/04-sync-mechanics-waves-and-hooks.md#2-deep-dive-into-sync-mechanics-and-features) owns GitOps sync/prune/apply mechanics; this track adds Helm 4 and Kustomize manifest packaging and CRD operator lifecycle.
 
 ## Interview Drill
 

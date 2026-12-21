@@ -34,6 +34,32 @@ flowchart TD
 4. **Allocation & Cache Registration**: The loader's `create_module(spec)` allocates a new `types.ModuleType` object. **CPython inserts this partially initialized module into `sys.modules` BEFORE executing its code!**
 5. **Execution**: The loader's `exec_module(module)` executes the module's compiled bytecode within the newly allocated module's `__dict__` namespace.
 
+<!-- algorithm: IMPORT_MODULE lib=../examples/lib/import_machinery.py#import_module -->
+
+```text
+IMPORT_MODULE(name, sys_modules)
+1  if name ∈ sys_modules
+2      return sys_modules[name]
+3  spec ← FIND_SPEC(name)
+4  if spec = NONE
+5      raise ModuleNotFoundError(name)
+6  module ← ModuleObject(name)
+7  sys_modules[name] ← module
+8  try
+9      // invariant: the module is visible in sys_modules before execution, so circular imports observe a partially initialized module
+10     spec.loader.exec_module(module)
+11 except BaseException
+12     // invariant: a failed execution leaves no cached entry behind for retry
+13     remove name from sys_modules
+14     raise
+15 module.initialized ← true
+16 return module
+```
+
+**Complexity:** $O(F + C)$ per uncached import for $F$ meta-path finders and module compilation cost $C$; cached imports are one hash-table probe, $O(1)$.
+
+**Optimizations:** Memoizing in `sys.modules` collapses repeated imports to an $O(1)$ lookup, registering before execution breaks circular recursion, and deferring heavy imports via `LazyLoader` shifts compile/execute cost to first attribute access; the trade-off is that failures inside `exec_module` must roll back `sys.modules` and retry side effects unless module initialization is idempotent. The pure model lives in [examples/lib/import_machinery.py](../examples/lib/import_machinery.py).
+
 ---
 
 ## 2. Circular Imports: Anatomy, Diagnosis & Resolutions
@@ -69,7 +95,7 @@ When you execute `python module_a.py`:
 4. Python checks `sys.modules['module_a']`. It is found! So Python skips re-executing `module_a` and attempts to fetch `func_a` from `module_a.__dict__`.
 5. **CRASH!** `module_a` paused at Line 1; it has not yet executed `def func_a():`! Python raises: `ImportError: cannot import name 'func_a' from partially initialized module 'module_a' (most likely due to a circular import)`.
 
-### 2.2 Senior Architectural Resolutions
+### 2.2 Production Architectural Resolutions
 
 1. **Import the Module, Not the Identifier**: If `module_b` imports `import module_a` and calls `module_a.func_a()` inside `helper_b()`, the attribute lookup is deferred until `helper_b()` is actually invoked at runtime, by which point `module_a` has finished initializing.
 2. **Defer to Function Scope**: Move the import inside the function body that requires it:
@@ -147,6 +173,41 @@ In production deployments, relying on loose version ranges (e.g. `pydantic>=2.0`
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A function-local import hides a circular dependency until first use**
+
+- **Naive assumption / failure mode:** Moving a circular import inside the function that needs it is treated as a complete fix because the module now imports successfully at startup.
+- **Mechanism and observable signal:** The import is deferred to call time, when the other module may still be partially initialized or its attribute may still be absent; the observable signal is an `ImportError` naming a partially initialized module only on the request path that first triggers the function instead of at process startup.
+- **Production practice and trade-off:** Break the cycle with a module-level `import module` plus deferred attribute access, a `TYPE_CHECKING` guard for typing-only imports, or a shared seam module; the trade-off is a small refactoring of module boundaries rather than a one-line deferral.
+
+**Case 2: Lazy imports move failures to the first attribute access**
+
+- **Naive assumption / failure mode:** Declaring `lazy import` for a heavy dependency is assumed to make startup both faster and safer because the module is still named in source.
+- **Mechanism and observable signal:** The loader defers finding and executing the module until a proxy attribute is accessed, so a missing optional dependency or a module-level exception surfaces during the first real request rather than during process boot; the observable signal is a late `ModuleNotFoundError` or side-effect crash on a subset of routes.
+- **Production practice and trade-off:** Keep a startup check or health probe that touches each lazily imported module used by enabled features, and fail readiness when dependencies are missing; the trade-off is a small startup cost for a subset of heavy imports in exchange for catching packaging errors before traffic arrives.
+
+**Case 3: `importlib.reload` leaves old class identities live**
+
+- **Naive assumption / failure mode:** Reloading a plugin module is expected to replace all live references and behavior cleanly in a long-running process.
+- **Mechanism and observable signal:** `reload` re-executes the module in its existing dictionary, but objects created before the reload keep references to the old class objects while submodules are not reloaded automatically; `isinstance(old_instance, NewClass)` is then `False`, and registries or singletons may point at stale definitions; the observable signal is type checks or dispatch failing only after a reload.
+- **Production practice and trade-off:** Restart worker processes for code changes outside local development, or design plugins around explicit reloadable state and versioned interfaces; the trade-off is operational simplicity versus hot-reload convenience.
+
+## Expert and Niche Boundary Cases
+
+- **Failed module execution removes the cache entry and retries side effects — Trigger:** `exec_module` raises after registering a plugin, metric, or signal handler, and a later import retries the same module. **Observable signal:** The failed module is removed from `sys.modules`, so a second import re-executes top-level code and duplicates side effects. **Blast radius:** Import-time registration is not idempotent, so retries create duplicate handlers or leaked resources. **Decision/containment rule:** Keep module initialization idempotent or register side effects only after all failure-prone statements have completed. Proof: non-executable — the pytest suite asserts a failed model exec leaves no cache entry (`test_import_machinery_model_caches_modules_and_isolates_cycles`) but has no second-import retry test counting duplicated side effects; see [§1.1](#11-the-critical-steps).
+- **Namespace packages have no `__file__` — Trigger:** Code in a PEP 420 namespace package calls `Path(__file__)` or expects `__file__` to point at a directory `__init__.py`. **Observable signal:** `__file__` is `None` and `__path__` is a dynamic `_NamespacePath`, so path-based resource discovery fails or resolves incorrectly. **Blast radius:** Plugin or resource loaders that assume every package is a regular package. **Decision/containment rule:** Resolve package resources through `importlib.resources` and treat `__path__` as an iterable of locations, never a single file path. Proof: non-executable — the pytest suite has no PEP 420 namespace-package test asserting `__file__` is `None` and `__path__` is a `_NamespacePath`; see [§4.1](#41-mechanics-of-namespace-packages).
+- **Running a package module as a script breaks relative imports — Trigger:** Executing `python package/module.py` directly when the module uses `from . import sibling`. **Observable signal:** Python raises `ImportError: attempted relative import with no known parent package` because `__package__` is empty or `None` for the script entry. **Blast radius:** CLI entry points documented as direct file paths fail while package installation tests pass through console scripts. **Decision/containment rule:** Invoke package modules with `python -m package.module` or package console-script entry points, and keep relative imports inside package modules. Proof: non-executable — the pytest suite has no test executing a package module as a script to observe the relative-import `ImportError`; see [§1](#1-the-anatomy-of-an-import).
+
+## Continuity
+
+- **Previous module:** [Module 06: Type System, Generics & Modern Annotations](06-type-system-and-annotations.md) covered static annotations and deferred type resolution; this module covers runtime module loading and distribution.
+- **Next module:** [Module 08: CPython Internals, Bytecode & Garbage Collection](08-cpython-internals-and-bytecode.md) opens up the bytecode objects and memory management behind imported modules.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — this is stop 07 of 15 on the ordered route, covering import machinery, circular imports, lazy imports, namespace packages, wheels, and locks.
+- **Cross-track ownership:** [languages/javascript · Module 08 §1: Module Records and the three phases](../../../languages/javascript/modules/08-modules.md#1-module-records-and-the-three-phases) owns generic module load/link/evaluate semantics and ESM binding theory; this track adds CPython `sys.meta_path` finders, `sys.modules` rollback, PEP 420/810 behaviour, and `uv` wheel/lock packaging.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Describe the exact sequence of steps CPython takes during an import statement.</summary>
@@ -176,7 +237,7 @@ To prevent infinite recursion during circular imports. If module $A$ imports mod
 <details><summary>4. What are the key architectural advantages of Wheels over Source Distributions (sdists)?</summary>
 
 1. **Security**: Installing a Wheel requires only unpacking a ZIP archive; it never executes arbitrary Python code (`setup.py`). Installing an sdist requires executing the build backend.
-2. **Speed**: Wheels are pre-built; they bypass compilation, code generation, and C extension compilation, making installation 10–100x faster.
+2. **Speed**: Wheels are pre-built; they bypass compilation, code generation, and C extension compilation, so installation skips build work and is often faster for binary packages. The actual speedup depends on package build cost, wheel availability, and cache state, and is not benchmarked in this track `(unverified)`.
 3. **Reproducibility**: Platform wheels are compiled and linked against verified toolchains and ABIs (e.g. `manylinux`), eliminating build failures caused by missing local C compilers or header files.
 
 </details>

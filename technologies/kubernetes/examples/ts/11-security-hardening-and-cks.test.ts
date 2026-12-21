@@ -1,7 +1,15 @@
 // Module 11: Cluster Security Hardening (CKS): RBAC, PSA, and CEL Admission
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateRbac, evaluatePodSecurity, type RbacRule } from './lib/kubernetes-model.ts';
+import {
+  evaluateRbac,
+  evaluatePodSecurity,
+  evaluateAdmissionPolicy,
+  evaluateCelExpression,
+  type RbacRule,
+  type AdmissionRequest,
+  type ValidatingAdmissionPolicy,
+} from './lib/kubernetes-model.ts';
 
 test('RBAC evaluator enforces least privilege and handles wildcards', () => {
   const readOnlyRules: RbacRule[] = [
@@ -101,4 +109,96 @@ test('negative test: Pod Security Admission restricted level requires runAsNonRo
   const hardenedResult = evaluatePodSecurity(hardenedPod, 'restricted');
   assert.equal(hardenedResult.allowed, true);
   assert.equal(hardenedResult.violations.length, 0);
+});
+
+test('ValidatingAdmissionPolicy CEL evaluates container ports and capabilities with first-denial short circuit', () => {
+  const request = (object: Record<string, unknown>): AdmissionRequest => ({
+    operation: 'CREATE',
+    resource: { group: '', version: 'v1', resource: 'pods' },
+    namespace: 'production',
+    object,
+  });
+
+  const portPolicy: ValidatingAdmissionPolicy = {
+    spec: {
+      failurePolicy: 'Fail',
+      matchConstraints: {
+        resourceRules: [
+          {
+            apiGroups: [''],
+            apiVersions: ['v1'],
+            operations: ['CREATE', 'UPDATE'],
+            resources: ['pods'],
+          },
+        ],
+      },
+      validations: [
+        {
+          expression:
+            'object.spec.containers.all(c, !has(c.ports) || c.ports.all(p, p.containerPort >= 1024))',
+          message: 'Security Violation: Binding container ports below 1024 is prohibited.',
+        },
+      ],
+    },
+  };
+
+  const privilegedPort = evaluateAdmissionPolicy(
+    request({
+      spec: { containers: [{ name: 'web', ports: [{ containerPort: 80 }] }] },
+    }),
+    portPolicy,
+  );
+  assert.equal(privilegedPort.decision, 'Deny');
+  assert.equal(privilegedPort.failedValidationIndex, 0);
+  assert.ok(privilegedPort.message?.includes('ports below 1024'));
+
+  const highPort = evaluateAdmissionPolicy(
+    request({
+      spec: { containers: [{ name: 'web', ports: [{ containerPort: 8080 }] }] },
+    }),
+    portPolicy,
+  );
+  assert.equal(highPort.decision, 'Admit');
+
+  const capabilityPolicy: ValidatingAdmissionPolicy = {
+    spec: {
+      failurePolicy: 'Fail',
+      matchConstraints: { resourceRules: [{ resources: ['pods'] }] },
+      validations: [
+        {
+          expression:
+            "object.spec.containers.all(c, has(c.securityContext.capabilities.drop) && c.securityContext.capabilities.drop.exists(d, d == 'ALL'))",
+          message: 'capabilities.drop must contain ALL',
+        },
+      ],
+    },
+  };
+  const missingDrop = evaluateAdmissionPolicy(
+    request({ spec: { containers: [{ name: 'worker', securityContext: {} }] } }),
+    capabilityPolicy,
+  );
+  assert.equal(missingDrop.decision, 'Deny');
+  const droppedAll = evaluateAdmissionPolicy(
+    request({
+      spec: {
+        containers: [{ name: 'worker', securityContext: { capabilities: { drop: ['ALL'] } } }],
+      },
+    }),
+    capabilityPolicy,
+  );
+  assert.equal(droppedAll.decision, 'Admit');
+
+  const twoFailures: ValidatingAdmissionPolicy = {
+    spec: {
+      validations: [
+        { expression: 'false', message: 'first failure' },
+        { expression: 'false', message: 'second failure' },
+      ],
+    },
+  };
+  const firstDenial = evaluateAdmissionPolicy(request({ spec: { containers: [] } }), twoFailures);
+  assert.equal(firstDenial.decision, 'Deny');
+  assert.equal(firstDenial.failedValidationIndex, 0);
+  assert.equal(firstDenial.message, 'first failure');
+  assert.equal(evaluateCelExpression("drops.exists(c, c == 'ALL')", { drops: ['ALL'] }), true);
 });

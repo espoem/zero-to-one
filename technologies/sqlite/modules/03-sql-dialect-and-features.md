@@ -30,8 +30,11 @@ And it adds things the standard lacks: `INSERT OR REPLACE` and the other conflic
 
 A recursive CTE `WITH RECURSIVE r AS (initial UNION [ALL] recursive)` is evaluated as a **fixpoint iteration** over a queue, as defined in [lang_with § 3](https://www.sqlite.org/lang_with.html#recursive_common_table_expressions):
 
+<!-- algorithm: EVAL-RECURSIVE-CTE lib=../examples/ts/lib/03-recursive-cte.ts#evalRecursiveCte -->
+
 ```text
 EVAL-RECURSIVE-CTE(initial, recursive, union_all)
+  // invariant: every row in R has been fed to `recursive` once, and UNION only enqueues unseen rows
   1  Q ← rows(initial)                        ▹ the queue
   2  R ← ∅                                     ▹ the result
   3  while Q ≠ ∅                               ▹ invariant: every row in R has been fed to `recursive` once
@@ -42,6 +45,8 @@ EVAL-RECURSIVE-CTE(initial, recursive, union_all)
   8      if LIMIT reached: break
   9  return R
 ```
+
+**Optimizations:** maintaining a deduplication set for `UNION` costs O(|R|) space but gives O(1) duplicate checks, turning cycle termination from exponential blow-up into one visit per distinct row; `UNION ALL` skips the set to save hashing space at the cost of needing a `LIMIT` or depth predicate. The queue is FIFO by default (breadth-first); an `ORDER BY` inside the recursive CTE makes extraction a priority-queue pop at O(log |Q|). Implemented in [`../examples/ts/lib/03-recursive-cte.ts`](../examples/ts/lib/03-recursive-cte.ts). Complexity: O((|R| + |E|) log |Q|) time in the worst case with ordering, O(|R| + |Q|) space.
 
 Two properties follow:
 
@@ -349,6 +354,39 @@ Reading the libSQL row of the README against this table explains most "works loc
 8. **Relying on bare-column semantics** in portable SQL; it works only with a single `min`/`max`.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `->` returns JSON text where a SQL scalar was expected**
+
+- **Naive assumption / failure mode:** Code writes `WHERE doc -> '$.kind' = 'click'` assuming the operator extracts a plain SQL string.
+- **Mechanism and observable signal:** `->` returns JSON text, so a string value carries its quotes (`'"click"'`) and never equals `'click'`; `->>` returns the SQL value `'click'`. Tests or traces show zero rows or comparisons that fail only on JSON strings.
+- **Production practice and trade-off:** Use `->>` for scalar predicates and `->` when embedding JSON fragments; expression indexes must repeat the exact operator/path, and storing JSONB speeds repeated extraction at the cost of an internal, non-portable binary representation.
+
+**Case 2: Display-name concatenation drops rows through `||` NULL propagation**
+
+- **Naive assumption / failure mode:** A report builds `first || ' ' || last` and assumes a missing middle or last name just produces a shorter string.
+- **Mechanism and observable signal:** `||` returns `NULL` if any operand is `NULL`, so a user with a NULL `last` disappears or renders blank in the report; `concat_ws(' ', first, last)` returns `'Ada'`.
+- **Production practice and trade-off:** Use `concat_ws` or `coalesce` around each operand, and keep validation rules for genuinely required fields; `concat_ws` silently skips NULLs, so it can hide missing-data bugs unless a separate completeness check exists.
+
+**Case 3: `UPDATE ... FROM` with multiple matching source rows**
+
+- **Naive assumption / failure mode:** A bulk stock adjustment joins a target row to several delta rows in `UPDATE ... FROM`, assuming SQL applies every delta or sums them automatically.
+- **Mechanism and observable signal:** If a target row matches several `FROM` rows, SQLite uses an arbitrary one of them, so the resulting quantity varies with join order and plan; the symptom is non-deterministic inventory totals after re-running the same statement.
+- **Production practice and trade-off:** Aggregate the source side in a subquery or CTE keyed by the join column before updating; the extra aggregation step costs a pass but makes the update deterministic and auditable.
+
+## Expert and Niche Boundary Cases
+
+- **Default RANGE frame double-counts tied sort keys — Trigger:** `sum(amount) OVER (ORDER BY day)` runs on data where day 2 appears twice. **Observable signal:** Both day-2 rows show 35, the sum including both peers, while `ROWS BETWEEN 1 PRECEDING AND CURRENT ROW` yields 30 and 25 for the same rows. **Blast radius:** Running balances and financial rollups jump at every tie. **Decision/containment rule:** Use an explicit `ROWS` frame or add a unique tiebreaker to `ORDER BY` whenever peer rows exist. Proof: [`../examples/ts/03-sql-dialect-and-features.test.ts`](../examples/ts/03-sql-dialect-and-features.test.ts) › `"ROWS, RANGE and GROUPS frames differ on ties"` — asserts the three frame results `[10,30,25,35,45]`, `[10,35,35,55,45]` and `[10,35,35,55,45]`.
+- **Multiple ON CONFLICT clauses resolve in declared order — Trigger:** An upsert lists `ON CONFLICT(id) DO NOTHING` before `ON CONFLICT(email) DO UPDATE`, and the inserted row collides on both keys. **Observable signal:** Only row id 1 survives with `hits = 1`; the id-2 insert is discarded by the first clause and the second clause updates the existing email row instead of inserting id 2. **Blast radius:** Idempotent ingestion silently maps or drops rows depending on clause order. **Decision/containment rule:** Order conflict clauses from most specific to most general, keep at most one targetless fallback last, and test dual-conflict inputs explicitly. Proof: [`../examples/ts/03-sql-dialect-and-features.test.ts`](../examples/ts/03-sql-dialect-and-features.test.ts) › `"multiple ON CONFLICT clauses are tried in order (3.35+)"` — asserts the result row `[1, 1]` after a two-key conflict.
+- **`INSERT OR REPLACE` wipes unmentioned columns — Trigger:** A row with custom `note = 'custom'` is replaced by `INSERT OR REPLACE (k, n) VALUES ('a', 2)` that omits `note`. **Observable signal:** `note` reverts to its default `'kept'` because the old row was deleted and a new one inserted. **Blast radius:** Lost columns, changed rowids and foreign-key cascades on every "upsert". **Decision/containment rule:** Use `INSERT ... ON CONFLICT DO UPDATE` for in-place updates; reserve `OR REPLACE` for deliberate delete-plus-insert semantics. Proof: [`../examples/ts/03-sql-dialect-and-features.test.ts`](../examples/ts/03-sql-dialect-and-features.test.ts) › `"negative: INSERT OR REPLACE resets columns it does not mention"` — asserts `note` becomes `'kept'` after the replace.
+
+## Continuity
+
+- **Previous module:** [Module 02: Type System and Schema](02-type-system-and-schema.md)
+- **Next module:** [Module 04: The File Format and B-Trees](04-file-format-and-b-trees.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 3, SQL dialect and version-gated features.
+- **Cross-track ownership:** [postgres · Module 04 §5: Window Frames in Depth: `ROWS`, `RANGE` & `GROUPS`](../../postgres/modules/04-advanced-sql-ctes-and-window-functions.md#5-window-frames-in-depth-rows-range--groups) owns general window-frame theory; this track adds SQLite's frame behaviour, CTE fixpoint semantics and dialect version table.
 
 ## Interview Drill
 

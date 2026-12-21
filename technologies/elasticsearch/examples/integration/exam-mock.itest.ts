@@ -1,7 +1,7 @@
 /**
  * Verification for the twelve hands-on tasks of the mock exam in exams/elastic-certified-engineer.md:
- * Q-ECE-101 to Q-ECE-112. Each test asserts the numbered checks of its task.
- * Q-ECE-111 needs the secured lab (compose.secure.yml, ES_PASSWORD); Q-ECE-112 the single-node lab.
+ * Q-ECE-071 to Q-ECE-082. Each test asserts the numbered checks of its task.
+ * Q-ECE-081 needs the secured lab (compose.secure.yml, ES_PASSWORD); Q-ECE-082 the single-node lab.
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -60,7 +60,7 @@ after(async () => {
 });
 
 describe('Mock exam: hands-on tasks', () => {
-  it('Q-ECE-101: library mapping with nested authors', async (t) => {
+  it('Q-ECE-071: library mapping with nested authors', async (t) => {
     if (skip) return t.skip(skip);
     await wipe(r!, { indices: ['library'] });
     await r!.call('PUT', '/library', {
@@ -123,7 +123,7 @@ describe('Mock exam: hands-on tasks', () => {
     );
   });
 
-  it('Q-ECE-102: dynamic templates by name suffix and by path', async (t) => {
+  it('Q-ECE-072: dynamic templates by name suffix and by path', async (t) => {
     if (skip) return t.skip(skip);
     await wipe(r!, {
       indices: ['app-metrics-2026.11'],
@@ -181,7 +181,7 @@ describe('Mock exam: hands-on tasks', () => {
     assert.ok(p.note.fields.keyword);
   });
 
-  it('Q-ECE-103: multi_match ranking, range plus exists, phrase with slop', async (t) => {
+  it('Q-ECE-073: multi_match ranking, range plus exists, phrase with slop', async (t) => {
     if (skip) return t.skip(skip);
     await loadProducts(r!);
     const rank = await r!.call('GET', '/products/_search', {
@@ -212,7 +212,7 @@ describe('Mock exam: hands-on tasks', () => {
     assert.deepEqual(hitIds(phrase), ['p5']);
   });
 
-  it('Q-ECE-104: ES|QL LOOKUP JOIN on a lookup index and MV_EXPAND', async (t) => {
+  it('Q-ECE-074: ES|QL LOOKUP JOIN on a lookup index and MV_EXPAND', async (t) => {
     if (skip) return t.skip(skip);
     await loadEmployees(r!);
     await wipe(r!, { indices: ['languages_lookup'] });
@@ -275,7 +275,7 @@ describe('Mock exam: hands-on tasks', () => {
     ]);
   });
 
-  it('Q-ECE-105: terms with avg sub-aggregation and cardinality, no hits', async (t) => {
+  it('Q-ECE-075: terms with avg sub-aggregation and cardinality, no hits', async (t) => {
     if (skip) return t.skip(skip);
     await loadProducts(r!);
     const res = await r!.call('GET', '/products/_search', {
@@ -298,7 +298,7 @@ describe('Mock exam: hands-on tasks', () => {
     assert.deepEqual(res.hits.hits, []);
   });
 
-  it('Q-ECE-106: filter and sum per host plus a sum_bucket pipeline', async (t) => {
+  it('Q-ECE-076: filter and sum per host plus a sum_bucket pipeline', async (t) => {
     if (skip) return t.skip(skip);
     await loadLogsWeb(r!);
     const res = await r!.call('GET', '/logs-web-*/_search', {
@@ -324,7 +324,7 @@ describe('Mock exam: hands-on tasks', () => {
     assert.equal(res.aggregations.total_bytes.value, 2000);
   });
 
-  it('Q-ECE-107: ingest pipeline with a Painless script, simulated and used by _reindex', async (t) => {
+  it('Q-ECE-077: ingest pipeline with a Painless script, simulated and used by _reindex', async (t) => {
     if (skip) return t.skip(skip);
     await loadProducts(r!);
     await wipe(r!, { indices: ['products-v3'], pipelines: ['to-v3'] });
@@ -359,7 +359,7 @@ describe('Mock exam: hands-on tasks', () => {
     assert.ok(Object.values(byId).every((s: J) => s.schema === 'v3'));
   });
 
-  it('Q-ECE-108: update_by_query with params, then delete_by_query', async (t) => {
+  it('Q-ECE-078: update_by_query with params, then delete_by_query', async (t) => {
     if (skip) return t.skip(skip);
     await loadProducts(r!);
     await loadProducts(r!, 'products-copy');
@@ -387,7 +387,7 @@ describe('Mock exam: hands-on tasks', () => {
     assert.equal((await r!.call('GET', '/products-copy/_count')).count, 5);
   });
 
-  it('Q-ECE-109: bulk load with routing, refresh disabled, then production settings', async (t) => {
+  it('Q-ECE-079: bulk load with routing, refresh disabled, then production settings', async (t) => {
     if (skip) return t.skip(skip);
     await wipe(r!, { indices: ['events'] });
     await r!.call('PUT', '/events', {
@@ -426,7 +426,7 @@ describe('Mock exam: hands-on tasks', () => {
     assert.equal(after.number_of_replicas, '1');
   });
 
-  it('Q-ECE-110: ILM policy, data stream template, manual rollover and lifecycle state', async (t) => {
+  it('Q-ECE-080: ILM policy, data stream template, manual rollover and lifecycle state', async (t) => {
     if (skip) return t.skip(skip);
     await wipe(r!, {
       streams: ['logs-shop-prod'],
@@ -504,7 +504,7 @@ describe('Mock exam: hands-on tasks', () => {
     }
   });
 
-  it('Q-ECE-111: an API key limited to create_doc on logs-app-*', async (t) => {
+  it('Q-ECE-081: an API key limited to create_doc on logs-app-*', async (t) => {
     if (secureSkip) return t.skip(secureSkip);
     await wipe(sr!, { streams: ['logs-app-default'], templates: ['logs-app'] });
     await sr!.call('PUT', '/_index_template/logs-app', {
@@ -551,7 +551,7 @@ describe('Mock exam: hands-on tasks', () => {
     }
   });
 
-  it('Q-ECE-112: an unsatisfiable allocation filter leaves the primary unassigned', async (t) => {
+  it('Q-ECE-082: an unsatisfiable allocation filter leaves the primary unassigned', async (t) => {
     if (skip) return t.skip(skip);
     if (ES_NODES !== 1) return t.skip('needs the single-node lab (ES_NODES=1)');
     await wipe(r!, { indices: ['stuck'] });

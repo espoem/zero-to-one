@@ -84,34 +84,27 @@ This explains two classic facts:
 
 ### 2.3 A model you can execute
 
-[`examples/02-mini-loop.ts`](../examples/02-mini-loop.ts) is a deterministic model of the loop with a virtual clock: timers, a poll queue of completed I/O, a check queue, close callbacks, a tick queue and a microtask queue. The test file replays the guaranteed orderings of this module through the model and compares them with real Node. CLRS-style pseudocode with its invariants:
+[`examples/lib/02-mini-loop.ts`](../examples/lib/02-mini-loop.ts) is a deterministic model of the loop with a virtual clock: timers, a poll queue of completed I/O, a check queue, close callbacks, a tick queue and a microtask queue. The test file replays the guaranteed orderings of this module through the model and compares them with real Node. CLRS-style pseudocode with its invariants:
 
-```
+<!-- algorithm: MINI-LOOP-RUN lib=../examples/lib/02-mini-loop.ts#MiniLoop -->
+
+```text
 MINI-LOOP-RUN(L)
-  RUN-TIMERS(L)                                   ▷ libuv ≥ 1.45: once before the loop
-  while ALIVE(L)                                  ▷ timers ∪ io ∪ check ∪ close ≠ ∅
-     ▷ Invariant I1: when a phase starts, tickQ = ∅ and microQ = ∅
-     ▷ Invariant I2: every callback c is followed by DRAIN(L) before the next callback runs
-     ▷ Invariant I3: callbacks added to the check queue during CHECK run in the next iteration
-     for each cb in POP-ALL(L.io): RUN(L, cb)     ▷ poll
-     batch ← L.check; L.check ← []                 ▷ snapshot: I3
-     for each cb in batch: RUN(L, cb)
-     for each cb in POP-ALL(L.close): RUN(L, cb)
-     if L.check = ∅ and L.io = ∅: L.now ← max(L.now, NEXT-TIMER-DUE(L))   ▷ "block" in poll
-     RUN-TIMERS(L)
-
-RUN(L, cb)
-  cb()
-  DRAIN(L)
-
-DRAIN(L)                                          ▷ processTicksAndRejections
-  repeat
-     while L.tickQ ≠ ∅: (dequeue L.tickQ)()
-     while L.microQ ≠ ∅: (dequeue L.microQ)()
-  until L.tickQ = ∅                               ▷ postcondition: I1 holds again
+1   RUN-TIMERS(L)                                   ▷ libuv ≥ 1.45: once before the loop
+2   while ALIVE(L)                                  ▷ timers ∪ io ∪ check ∪ close ≠ ∅
+3      for each cb in POP-ALL(L.io): RUN(L, cb)     ▷ poll
+4      batch ← L.check; L.check ← []                 ▷ snapshot: immediate added during CHECK waits
+5      for each cb in batch: RUN(L, cb)              ▷ check
+6      for each cb in POP-ALL(L.close): RUN(L, cb)   ▷ close callbacks
+7      if L.check = ∅ and L.io = ∅: L.now ← max(L.now, NEXT-TIMER-DUE(L))   ▷ "block" in poll
+8      RUN-TIMERS(L)                                 ▷ timers
+9      // invariant: after each RUN(L, cb), DRAIN has emptied tickQ and microQ; I1 holds when the next phase starts
+10  // invariant: every callback added during CHECK runs in the next iteration, never the current batch
 ```
 
-`DRAIN` terminates only if callbacks stop enqueueing ticks and microtasks; that is the formal content of "recursive `nextTick` starves I/O": `ALIVE(L)`'s other queues are never examined while `DRAIN` loops.
+The loop uses one sorted timer list per distinct duration and a single armed libuv timer, so each iteration touches only expired timers (O(1) per callback plus the expired batch, O(Q) memory for queued callbacks); the executable model scans its timer array linearly, trading asymptotic efficiency for readability. **Optimizations:** the model keeps one virtual clock and splices only expired timers instead of re-sorting all timers (time saved per tick, at the cost of a linear scan over the pending timer list); Node's real timer batching collapses 100 000 sockets with one duration into a single list lookup (space per timer unchanged, constant factor vastly lower).
+
+`DRAIN(L)` terminates only if callbacks stop enqueueing ticks and microtasks; that is the formal content of "recursive `nextTick` starves I/O": `ALIVE(L)`'s other queues are never examined while `DRAIN` loops.
 
 ---
 
@@ -363,6 +356,33 @@ A good service-level alert is **p99 event-loop delay above ~100 ms for several m
 | Timeouts fire "late", connection timeouts trigger spuriously | the loop is blocked; timers are lower bounds | measure loop delay; remove blocking |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Abort deadline cannot preempt a blocked loop**
+
+- **Naive assumption / failure mode:** A handler wraps a CPU-heavy parse and downstream fetch in `AbortSignal.timeout(deadline)` expecting the request to be abandoned exactly at the deadline.
+- **Mechanism and observable signal:** The abort is driven by a timer callback on the same thread, so a synchronous 500 ms block delays the timer phase by at least that block; the abort fires late, downstream work already started may continue past the budget, and response latency exceeds the configured deadline by roughly the block duration.
+- **Production practice and trade-off:** Bound input sizes and move long CPU work to a worker pool, and treat the signal as cooperative cancellation checked at event-loop boundaries; this trades offloading/queueing complexity and worker memory for a deadline that actually stops work on time.
+
+**Case 2: Unref'd retry timer lets the process exit before retrying**
+
+- **Naive assumption / failure mode:** A request schedules a background retry with `setTimeout(retry, delay).unref()` so that it "will not hold the process open".
+- **Mechanism and observable signal:** Only referenced handles and requests keep libuv alive; after the active request finishes, the unreferenced timer is the sole pending work, the loop drains and the process exits 0 before the timer fires, leaving a missing retry log and an unfinished job.
+- **Production practice and trade-off:** Keep retry timers referenced when the work must complete, or persist jobs to a queue owned by a supervisor; the trade-off is that referenced timers delay ordinary shutdown, so pair them with the bounded shutdown deadline and explicit cancellation from module 08.
+
+## Expert and Niche Boundary Cases
+
+- **One blocking operation delays every connection timeout — Trigger:** A route performs a synchronous block while other sockets have keep-alive, headers or request timers armed. **Observable signal:** A zero-delay timer scheduled before a 60 ms busy loop fires at least 60 ms late because timers cannot run while JavaScript executes; all other sockets' timers share that late timers phase. **Blast radius:** Every in-flight connection on the process, including slow-client defences and idle keep-alive expiry, shifts by the blocking duration. **Decision/containment rule:** Budget synchronous work per request, offload CPU-heavy paths to workers, and account for blocking slack when sizing server timeouts. Proof: [`../examples/02-event-loop.test.ts`](../examples/02-event-loop.test.ts) › `"a timer cannot fire while JavaScript is running: lateness >= blocking time"` — asserts the timer's fire time is at least 60 ms after scheduling under a 60 ms busy loop.
+- **Recursive `setImmediate` stays cooperative but keeps the loop hot — Trigger:** A queue consumer reschedules itself with `setImmediate` indefinitely while I/O stays serviced. **Observable signal:** A pending `fs.stat` callback runs during the recursion because each iteration passes through poll, unlike `nextTick` or microtask recursion, yet the loop never becomes idle so event-loop utilisation stays near saturation. **Blast radius:** Background flushes, timers and health probes see a busy thread even though I/O is not starved, leading to needless CPU quota burn or scale-out. **Decision/containment rule:** Use `setImmediate` only as a bounded cooperative yield between batches; when sustained work fills the thread, batch by time or move work to a worker rather than looping forever. Proof: [`../examples/02-event-loop.test.ts`](../examples/02-event-loop.test.ts) › `"recursive setImmediate does NOT starve I/O: poll runs every iteration"` — asserts the pending `fs.stat` callback completes while recursive immediates continue.
+- **Timer handles coerce to ids but carry ref state — Trigger:** Code serialises a live timer or assumes an unref'd timer still keeps a worker alive until it fires. **Observable signal:** `Timeout#hasRef()` starts true and flips false after `unref()`, while `+timer` produces a numeric id accepted by `clearTimeout`; the handle object itself is what holds ref state, not the numeric id. **Blast radius:** Stored numeric ids can cancel the wrong timer after id reuse, and unreferenced timers silently never fire when nothing else keeps the loop alive. **Decision/containment rule:** Keep timer handles in-process behind an owned map, persist only ids paired with ownership metadata, and never `unref()` a timer whose completion is required. Proof: [`../examples/02-event-loop.test.ts`](../examples/02-event-loop.test.ts) › `"a timer handle exposes ref state and a numeric id"` — asserts `hasRef()` toggles with `unref()` and unary `+` yields a numeric id accepted by `clearTimeout`.
+
+## Continuity
+
+- **Previous module:** [Module 01: Runtime Architecture: V8, libuv, Bindings and the Process Lifecycle](01-runtime-architecture.md) — the process that creates the loop and drains it before exit.
+- **Next module:** [Module 03: Modules and Packages: the CommonJS Loader, `require(esm)`, Package Exports, Hooks and Type Stripping](03-modules-and-packages.md) — how code is resolved and evaluated before the loop runs it.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 2 (event-loop phases, queues, starvation and thread-pool scheduling).
+- **Cross-track ownership:** [languages/javascript · Module 06 §3: Jobs in ECMA-262](../../../languages/javascript/modules/06-agents-realms-job-queue.md#3-jobs-in-ecma-262) owns promise job and microtask semantics; this track adds libuv phases, the `process.nextTick` queue, CJS/ESM timing differences and the shared thread pool.
 
 ## Interview Drill
 

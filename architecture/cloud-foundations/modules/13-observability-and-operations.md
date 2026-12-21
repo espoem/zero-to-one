@@ -107,6 +107,63 @@ The SLO error budget consumption calculations and compounding log retention cost
 | **SLO Management** | CloudWatch Application Signals | Cloud Monitoring SLOs | Azure Monitor Workbooks | Zero Trust Telemetry |
 | **Automated Runbooks** | AWS Systems Manager Automation | Cloud Run Jobs / Workflows | Azure Automation Runbooks | Cloudflare Workflows |
 
+## 8. Algorithm: SLO Error Budget and Log Retention Cost
+
+<!-- algorithm: SLO_ERROR_BUDGET lib=../examples/lib/13-observability-slo.ts#allowedErrors -->
+
+```text
+SLO_ERROR_BUDGET(totalRequests, targetAvailability)
+1  errorRatio := 1 - targetAvailability
+2  // invariant: errorRatio is the complement of the target, so allowed errors are exactly the fraction of requests permitted to fail within the SLO window
+3  allowed := round(totalRequests * errorRatio)
+4  return allowed
+
+LOG_RETENTION_STORAGE_COST(dailyIngestGb, monthlyRatePerGb, months, retentionMonths)
+1  activeMonths := min(months, retentionMonths)
+2  // invariant: activeMonths never exceeds retentionMonths, so stored volume is bounded by the retention window rather than growing with account age
+3  storedGbMonths := dailyIngestGb * 30 * activeMonths
+4  return storedGbMonths * monthlyRatePerGb
+```
+
+**Optimizations:** Closed-form arithmetic computes error budgets and retention cost in $O(1)$, and clamping stored months with `min` makes the finite-retention bound explicit instead of simulating each ingestion day; the trade-off is that tiered archive rates, compression, and sampling are not modeled. **Complexity:** $O(1)$ time and $O(1)$ space.
+
+Implementation: [`examples/lib/13-observability-slo.ts`](../examples/lib/13-observability-slo.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Error budget exhausted while feature releases continue**
+
+- **Naive assumption / failure mode:** An exhausted error budget is treated as a dashboard color rather than an operational contract, so feature deployments keep shipping during a reliability burn.
+- **Mechanism and observable signal:** Every new release adds reliability risk while the budget that justified risk-taking is already spent; the signal is burn-rate alerts firing alongside rising repository deployment events and continued customer-visible errors.
+- **Production practice and trade-off:** Enforce a documented error-budget policy that pauses non-essential feature releases when the budget is exhausted and redirects capacity to stability work; the trade-off is temporary product-velocity loss in exchange for recovering reliability before an outage escalates.
+
+**Case 2: Sampling all log levels drops the errors during an incident**
+
+- **Naive assumption / failure mode:** Sending all logs through a uniform 1% sampler is assumed to control cost while still preserving visibility.
+- **Mechanism and observable signal:** Rare error records are dropped at the same 99% rate as high-volume debug records, so incident responders see gaps exactly when failures occur; the signal is error-count metrics rising while matching error log entries are absent.
+- **Production practice and trade-off:** Route by level and volume so error and warning logs are retained while verbose debug logs are sampled or archived to cheap cold storage; the trade-off is more routing rules and deliberate decisions about what forensic data remains hot.
+
+**Case 3: Short-window-only burn alert flapping on transient spikes**
+
+- **Naive assumption / failure mode:** Alerting on a single short-window error rate threshold is assumed to detect incidents promptly without noise.
+- **Mechanism and observable signal:** A brief 30-second spike burns only a small fraction of the monthly budget yet triggers a page, while a slow sustained burn below the threshold can exhaust the budget without paging; the signal is alert fatigue from frequent self-resolving pages alongside undetected slow budget decline.
+- **Production practice and trade-off:** Combine a short window that confirms the failure is active with a long window that confirms meaningful budget impact before paging, handling slower burn rates with tickets; the trade-off is slightly delayed detection of fast incidents in exchange for far fewer false pages and coverage of slow burns.
+
+## Expert and Niche Boundary Cases
+
+- **SLO error budget arithmetic — Trigger:** A 30-day service handles 10,000,000 valid requests with a 99.9% availability target and observes 3,500 failed requests. **Observable signal:** The allowed error budget is 10,000 requests, 6,500 remain, and 35% of the budget is consumed. **Blast radius:** Miscomputed budgets either freeze releases unnecessarily or allow unreliability to exceed commitments without warning. **Decision/containment rule:** Compute allowed errors, remaining budget, and consumption from a single SLI definition shared by dashboards and release policy. Proof: [`../examples/13-observability-slo-and-log-retention.test.ts`](../examples/13-observability-slo-and-log-retention.test.ts) › `"calculates SLO error budget consumption and burn rate"` — asserts 10,000 allowed errors, 6,500 remaining, and 35% consumed.
+- **Finite retention cost bound — Trigger:** A log group ingests 50 GB per day at $0.03/GB-month and is evaluated at month 24 with infinite default retention versus monthly capped retention. **Observable signal:** Infinite retention costs $1,080 per month at month 24 while one-month retention costs $45, more than a 20x difference. **Blast radius:** Leaving defaults unbounded lets debug log storage compound indefinitely and dominate the observability bill. **Decision/containment rule:** Set explicit retention on every log group in infrastructure-as-code and export only long-lived data to architected cold storage. Proof: [`../examples/13-observability-slo-and-log-retention.test.ts`](../examples/13-observability-slo-and-log-retention.test.ts) › `"proves setting finite log retention saves compounding storage costs vs infinite defaults"` — asserts $1,080 versus $45 at month 24 and a greater-than-20x reduction.
+- **Multi-window burn-rate agreement — Trigger:** A burn-rate alert evaluates paired short and long windows before paging on-call. **Observable signal:** Alerts fire only when both windows exceed the threshold, eliminating pages for a brief spike while still catching sustained burn. **Blast radius:** Relying on a single short window pages on transient blips and misses slow continuous burns that consume the budget over days. **Decision/containment rule:** Define fast and slow burn-rate alerts with paired short and long windows and separate paging from ticket severities. Proof: non-executable — multi-window time-series alert evaluation is not simulated by the deterministic suite in `../examples/`; see [Multi-Window Multi-Burn-Rate Alerting](#3-multi-window-multi-burn-rate-alerting).
+
+## Continuity
+
+- **Previous module:** [Module 12: Security Posture and Compliance](12-security-posture-and-compliance.md)
+- **Next module:** [Module 14: Cost and FinOps](14-cost-and-finops.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 13 of 14 on the ordered route: covers telemetry, SLOs, and log retention economics before the FinOps capstone.
+- **Cross-track ownership:** [system-design · Module 11 §1: SLIs, SLOs, SLAs, and Error Budgets](../../../architecture/system-design/modules/11-reliability-slos-observability-and-dr.md#1-slis-slos-slas-and-error-budgets) owns SLO math and error-budget governance; this track adds multi-cloud telemetry aggregation and log retention cost control.
+- **Cross-track ownership:** [observability · Module 08 §1: Formal Foundations of SLOs and Error Budgets](../../../technologies/observability/modules/08-slos-error-budgets-and-burn-rates.md#1-formal-foundations-of-slos-and-error-budgets) owns observability-toolchain SLO realization and burn-rate evaluation; this track adds cloud telemetry cost and retention framing.
+- **Cross-track ownership:** [observability · Module 13 §1: Cardinality Governance and Cost Control](../../../technologies/observability/modules/13-production-observability-cost-and-meta-monitoring.md#1-cardinality-governance-and-cost-control) owns telemetry cardinality and cost governance; this track adds log retention defaults and quota monitoring.
+
 ---
 
 ## Interview Drill

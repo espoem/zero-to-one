@@ -17,7 +17,7 @@ import {
 } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { WorkTag, fiberOf, fiberRootOf, type Fiber } from '../_shared/internals.ts';
-import { lisLength, reconcileKeyed } from './keyed-diff.ts';
+import { lisLength, reconcileKeyed } from '../lib/02-keyed-diff.ts';
 
 let roots: Root[] = [];
 function mount(node: ReactNode) {
@@ -212,7 +212,7 @@ describe('keys in lists', () => {
   });
 });
 
-describe('the two-pass keyed diff (model in keyed-diff.ts) vs the real reconciler', () => {
+describe('the two-pass keyed diff (model in lib/02-keyed-diff.ts) vs the real reconciler', () => {
   function KeyList({ keys }: { keys: string[] }) {
     return (
       <ul>

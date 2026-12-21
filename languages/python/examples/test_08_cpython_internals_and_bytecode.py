@@ -10,6 +10,8 @@ import sys
 import tracemalloc
 from typing import Any
 
+from lib.cyclic_gc import GCNode, trial_deletion_garbage
+
 
 def test_reference_counting_deterministic_tracking() -> None:
     """Proves that reference counting increments on binding and decrements on unbinding."""
@@ -28,9 +30,9 @@ def test_reference_counting_deterministic_tracking() -> None:
 
 
 def test_cyclic_reference_garbage_collection() -> None:
-    """Proves that reference cycles are not collected by reference counting alone
+    """Proves acyclic objects are freed immediately by reference counting with GC disabled
 
-    but are collected deterministically by the cyclic garbage collector.
+    while reference cycles are collected deterministically by the cyclic garbage collector.
     """
 
     class Node:
@@ -41,6 +43,17 @@ def test_cyclic_reference_garbage_collection() -> None:
     # Disable automatic GC to isolate reference counting behavior
     gc.disable()
     try:
+        freed: list[str] = []
+
+        class AcyclicProbe:
+            def __del__(self) -> None:
+                freed.append("freed")
+
+        # Acyclic garbage is still released immediately by reference counting
+        probe = AcyclicProbe()
+        del probe
+        assert freed == ["freed"]
+
         # Create an isolated cycle: NodeA -> NodeB -> NodeA
         node_a = Node("A")
         node_b = Node("B")
@@ -109,3 +122,14 @@ def test_tracemalloc_memory_allocation_profiling() -> None:
         assert allocated_diff > 500_000
     finally:
         tracemalloc.stop()
+
+
+def test_trial_deletion_gc_separates_unreachable_cycles_from_rooted_objects() -> None:
+    """Trial deletion decrements internal edges, rescues rooted nodes, and reports garbage."""
+    nodes = {
+        1: GCNode(refcount=1, children=(2,)),  # unreachable cycle 1 <-> 2
+        2: GCNode(refcount=1, children=(1,)),
+        3: GCNode(refcount=2, children=(4,)),  # external root + edge from 4
+        4: GCNode(refcount=1, children=(3,)),  # edge from 3
+    }
+    assert trial_deletion_garbage(nodes) == [1, 2]

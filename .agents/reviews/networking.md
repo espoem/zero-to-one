@@ -76,3 +76,9 @@ Integrated research across curriculum modules, glossary, cheatsheet, and exams:
 - `exams/interview.md`: 60 original questions across 5 domains with model answers and distractor analyses, plus 30-question mock examination.
 - Automated verification: `scripts/validate-concepts.ts` verifying all 30 concepts and questions deterministically.
 - All 33 track tests passing hermetically; repository gate `npm run check` passing with 0 errors across 1,104 files.
+
+## Mastery revitalization lane (OpenCode delegated lane) · 2026-12-20
+
+- Completed mastery layers in all 14 modules (42 Study Cases, 42 Expert bullets), added `STUDY-PATH.md`, 33 pseudocode markers linked to `examples/lib/`, 10 positive + 10 negative TLA-ts specs with faithful mutants, anchored all 136 exam `Ref:` lines with official URLs and complete non-mock scoring keys. Track gates and scoped root checks passed (40 tests, `test:tla` 0 issues).
+- Modeled stateful specs: `02-arp-cache`, `03-routing-trie`, `05-connected-udp`, `06-tcp-fsm`, `07-aimd`, `07b-token-bucket`, `10-hpack-dynamic-table`, `13-smooth-wrr`, `13b-round-robin`, `13c-least-connections`.
+- TLA-ts triage: `lib/01-pcap-parser.ts`, `lib/02-arp-vlan.ts` (`parseVlanTag`, `parseArpPacket`), `lib/03-cidr-routing.ts` (`parseCidr`, IP conversion helpers), `lib/04-bgp-rpki.ts`, `lib/07-congestion.ts` (`CubicModel`), `lib/08-dns-wire.ts`, `lib/09-tls-wire.ts`, `lib/10-http-framing.ts` (`parseChunkedBody`, HTTP/2 frame header helpers), `lib/11-quic-varint.ts`, `lib/12-websocket-frame.ts`, `lib/13-maglev.ts`, `lib/14-http-timing.ts`, `lib/15-balancing-core.ts` (`LeastResponseTimeP2CBalancer`), `lib/15-load-balancing.ts` (`IpHashBalancer`, `ConsistentHashRing`) — tla: not applicable — stateless codecs/parsers, one-shot deterministic constructors, crypto-dependent helpers, or PRNG/clock harnesses; stateful algorithms listed as modeled are covered by the specs.

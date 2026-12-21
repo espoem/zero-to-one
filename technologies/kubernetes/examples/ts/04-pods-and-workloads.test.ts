@@ -5,6 +5,7 @@ import {
   PodProbeStateMachine,
   simulateTerminationRace,
   calculateRolloutBounds,
+  reconcileDeploymentRollingUpdate,
 } from './lib/kubernetes-model.ts';
 
 test('probe state machine: startup probe gates liveness and readiness until success', () => {
@@ -84,4 +85,43 @@ test('deployment rollout bounds respect maxSurge and maxUnavailable constraints'
   const strict = calculateRolloutBounds(4, 1, 0);
   assert.equal(strict.maxAllowedPods, 5);
   assert.equal(strict.minAvailablePods, 4);
+});
+
+test('deployment rolling update reconciliation scales target up then old ReplicaSets down within surge and availability bounds', () => {
+  const deployment = {
+    name: 'web',
+    replicas: 4,
+    templateHash: 'new-hash',
+    strategy: { maxSurge: 1, maxUnavailable: 1 },
+  };
+  const initial = [
+    {
+      name: 'web-old',
+      templateHash: 'old-hash',
+      creationTimestamp: '2026-01-01T00:00:00.000Z',
+      replicas: 4,
+      readyReplicas: 4,
+    },
+    {
+      name: 'web-middle',
+      templateHash: 'middle-hash',
+      creationTimestamp: '2026-01-02T00:00:00.000Z',
+      replicas: 0,
+      readyReplicas: 0,
+    },
+  ];
+  const scaleUp = reconcileDeploymentRollingUpdate(deployment, initial);
+  assert.equal(scaleUp.mutations.length, 1);
+  assert.equal(scaleUp.mutations[0]?.reason, 'scale-up-target');
+  assert.equal(scaleUp.mutations[0]?.nextReplicas, 1);
+  const afterUp = scaleUp.replicaSets;
+  const readyAfterUp = afterUp.map((rs) =>
+    rs.name === 'web-new-hash' ? { ...rs, readyReplicas: 1 } : rs,
+  );
+  const scaleDown = reconcileDeploymentRollingUpdate(deployment, readyAfterUp);
+  assert.equal(scaleDown.mutations.length, 1);
+  assert.equal(scaleDown.mutations[0]?.name, 'web-old');
+  assert.equal(scaleDown.mutations[0]?.reason, 'scale-down-old');
+  assert.equal(scaleDown.mutations[0]?.nextReplicas, 2);
+  assert.equal(scaleDown.complete, false);
 });

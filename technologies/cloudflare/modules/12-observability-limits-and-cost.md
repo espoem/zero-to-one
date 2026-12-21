@@ -218,6 +218,41 @@ async function recordExecutionTelemetry(env: Env, data: Record<string, unknown>)
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: On-call debugging depends on sampled `wrangler tail` output**
+
+- **Naive assumption / failure mode:** attaching `wrangler tail` during an incident captures the complete request history needed for postmortem and audit.
+- **Mechanism and observable signal:** `wrangler tail` streams live logs over a temporary WebSocket and is sampled and ephemeral, so the terminal shows gaps exactly during high-volume bursts and disconnects lose the stream; the audit review later finds missing requests with no durable log record.
+- **Production practice and trade-off:** use `wrangler tail` for interactive debugging only and keep Tail Workers or Logpush shipping structured events with correlation IDs for durable analysis; the trade-off is log storage and pipeline cost in exchange for complete incident evidence.
+
+**Case 2: Pages-to-Workers domain cutover stalls because DNS is still external**
+
+- **Naive assumption / failure mode:** copying the `assets` configuration is enough to move a Pages custom domain to a Worker custom domain.
+- **Mechanism and observable signal:** legacy Pages accepted an external DNS CNAME, while Workers custom domains require the apex zone to be hosted on Cloudflare authoritative nameservers; after cutover the hostname stays pending or misrouted and HTTPS requests fail while the Worker is healthy on its workers.dev URL.
+- **Production practice and trade-off:** delegate the zone to Cloudflare nameservers and validate the custom domain before switching traffic, keeping a rollback DNS plan; the trade-off is a DNS authority migration and TTL waiting period in exchange for a clean cutover.
+
+**Case 3: Compressed bundle budget is exceeded before the uncompressed source looks large**
+
+- **Naive assumption / failure mode:** a Worker bundle well under the 64 MB uncompressed limit is assumed to deploy successfully.
+- **Mechanism and observable signal:** the paid plan also enforces a 10 MB gzipped upload limit, and embedded data, source maps, or large dependencies can push the compressed artifact over budget even when the source repository is small; deployment is rejected at `wrangler deploy` time while local tests pass.
+- **Production practice and trade-off:** budget both uncompressed and gzipped bundle size in CI, trim dependencies, and split large static assets into R2 or static assets; the trade-off is extra build tooling and asset offload work in exchange for predictable deployments.
+
+## Expert and Niche Boundary Cases
+
+- **Subrequest quotas are platform-enforced per invocation — Trigger:** a Worker issues more than 50 subrequests on the free tier or more than 1,000 on paid (up to 10,000 on enterprise). **Observable signal:** the runtime raises a subrequest-quota exception rather than returning partial results, and the request terminates. **Blast radius:** batch loops that query or fetch once per record fail after the first quota slice, potentially after partial side effects. **Decision/containment rule:** batch database statements with `db.batch()` and bound per-request fan-out well below plan quotas. Proof: non-executable — the hermetic suite limits memory and CPU counters only and has no subrequest accounting; see [§2 Platform Resource Quotas and Limits](#2-platform-resource-quotas-and-limits).
+- **Script size limits are deploy-time gates — Trigger:** a dependency upgrade pushes the compressed bundle past 10 MB or the uncompressed bundle past 64 MB. **Observable signal:** `wrangler deploy` rejects the upload before any isolate runs, while the runtime suite still passes locally. **Blast radius:** every tenant route on that script cannot be deployed until the artifact shrinks. **Decision/containment rule:** add bundle-size checks to CI for both raw and gzipped output and keep heavy assets out of the script. Proof: non-executable — the test harness runs local examples and does not invoke `wrangler deploy` or measure bundle size; see [§2 Platform Resource Quotas and Limits](#2-platform-resource-quotas-and-limits).
+- **Telemetry completeness differs between tail, Logpush, and Analytics Engine — Trigger:** an incident review compares live `wrangler tail` output with historical Logpush records and Analytics Engine data points. **Observable signal:** sampled or disconnected tail streams miss events that Logpush retains, while Analytics Engine holds only projected blobs and doubles rather than full request bodies. **Blast radius:** compliance and forensic conclusions drawn from incomplete telemetry. **Decision/containment rule:** choose the telemetry tier by retention and completeness needs and document sampling gaps before relying on it for audits. Proof: non-executable — the hermetic suite does not run Cloudflare Logpush, `wrangler tail`, or Analytics Engine ingestion; see [§1 Observability: Workers Logs, Logpush, and Distributed Tracing](#1-observability-workers-logs-logpush-and-distributed-tracing).
+
+## Continuity
+
+- **Previous module:** [Module 11: Security and Zero Trust](11-security-and-zero-trust.md) establishes access and origin controls whose failures must be observable through this module's telemetry pipelines.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Module 12 is route stop 12 of 12 and the final module in the ordered route.
+- **Cross-track ownership:** [observability · Module 02: W3C Trace Context and Baggage Propagation](../../../technologies/observability/modules/02-opentelemetry-model-and-propagation.md#w3c-trace-context-and-baggage-propagation) owns W3C Trace Context, OpenTelemetry spans, and propagation mechanics; this track adds Workers `traceparent` forwarding, Logpush, and Tail Worker sinks.
+- **Cross-track ownership:** [cloud-foundations · Module 14 §1: Cloud Pricing Dimensions: The Hidden Network Traps](../../../architecture/cloud-foundations/modules/14-cost-and-finops.md#1-cloud-pricing-dimensions-the-hidden-network-traps) owns cloud pricing dimensions and FinOps unit economics; this track adds Workers CPU-ms billing, Durable Objects duration and storage units, and R2 zero-egress economics.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Differentiate between CPU time and wall-clock time in Cloudflare Workers pricing and limits.</summary>

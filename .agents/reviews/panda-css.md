@@ -105,3 +105,10 @@
 - **C1 resolved**: Updated M07 line 111 and interview drill 8 to clarify that variant class name order in the attribute string follows `defaultVariants` key order merged with props, with cascade precedence governed by CSS layers.
 - **C2 verified**: Documented silent helper failure behavior in M10.
 - **State transition**: Track `panda-css` has passed authoring, challenger review, verifier review, and final gate checks. Ready for merge.
+
+## Mastery revitalization lane (OpenCode delegated lane) · 2026-12-20
+
+- Completed mastery layers in all 12 modules (36 Study Cases, 37 Expert bullets), added `STUDY-PATH.md`, 14 pseudocode markers linked to `examples/lib/`, 1 positive + 1 negative TLA-ts spec with faithful mutant, anchored all 60 exam Refs with official URLs and completed 60-row scoring key. Track gates and scoped root checks passed (86 tests + `test:tla` 0 issues).
+- Modeled stateful spec: `10-atom-registry` (`registryMatchesReferenceCounts`).
+- TLA-ts triage: `01-static-extraction.ts`, `02-config-merge.ts`, `03-style-merge.ts`, `04-pattern-props.ts`, `05-token-graph.ts`, `06-theme-selectors.ts`, `07-recipe-resolve.ts`, `08-slot-recipe.ts`, `09-jsx-props.ts`, `10-literal-fold.ts`, `11-build-info.ts`, `12-upgrade-audit.ts`, `scripts/v2-upgrade-audit.ts` — tla: not applicable — pure deterministic merge/resolve/scan/fold helpers with no mutable protocol state.
+- Residual: Playwright/Chromium unavailable in this environment, so e2e suites skipped cleanly; related Expert proofs are non-executable with reasons/anchors.

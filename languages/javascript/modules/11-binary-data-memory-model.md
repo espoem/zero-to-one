@@ -198,6 +198,33 @@ function unlock(i32, idx) {
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Resizable `ArrayBuffer` silently shrinks fixed views to length 0**
+
+- **Naive assumption / failure mode:** Creating a fixed-length slice view (`new Uint8Array(rab, 0, 4)`) alongside a length-tracking view over a resizable `ArrayBuffer` assumes shrinking the buffer only trims trailing elements while keeping the fixed view readable.
+- **Mechanism and observable signal:** Per §25.1, when `rab.resize(2)` shrinks below the fixed view's `byteOffset + byteLength` (`4`), the fixed view transitions out of bounds and reports `length === 0`, whereas the length-tracking view tracks `6` then `2`; downstream code silently reads `undefined` or writes zero bytes instead of throwing.
+- **Production practice and trade-off:** Use length-tracking views when a buffer may shrink, or re-check `view.length` / re-create fixed views after every `resize()`; tracking views avoid silent zeroing at the cost of checking bounds dynamically per access.
+
+**Case 2: `structuredClone` silently drops class prototypes, symbol keys, and frozenness**
+
+- **Naive assumption / failure mode:** Replacing a manual clone helper with `structuredClone` across worker messages or state snapshots assumes class instances, getters, and `Object.freeze` metadata survive unchanged.
+- **Mechanism and observable signal:** HTML §2.7 serializes data slots without prototypes (`Object.getPrototypeOf(c.p) === Object.prototype`), omits Symbol-keyed properties, evaluates getters once turning them into plain data properties, and returns unfrozen copies (`Object.isFrozen(c) === false`); callers throw `TypeError: x.norm is not a function` or accidentally mutate previously frozen objects.
+- **Production practice and trade-off:** Pass plain DTO records across `structuredClone`/`postMessage` boundaries and re-hydrate class instances (or re-freeze) on the receiving side; DTO contracts keep cloning fast and explicit at the cost of small hydration helpers.
+
+## Expert and Niche Boundary Cases
+
+- **`Atomics.wait` rejects non-shared memory and non-Int32/BigInt64 views — Trigger:** Calling `Atomics.wait(new Int32Array(4), 0, 0, 0)` or passing a `Uint8Array` backed by a `SharedArrayBuffer`. **Observable signal:** Throws `TypeError` synchronously in both cases (and throws `TypeError` on browser main threads where `[[CanBlock]]` is `false`). **Blast radius:** Generic synchronization helpers accepting any `TypedArray` crash when handed an unshared buffer or wrong element width, or freeze/throw on the UI thread. **Decision/containment rule:** Constrain wait/notify slots to `Int32Array` or `BigInt64Array` backed by a `SharedArrayBuffer`, and use `Atomics.waitAsync` on threads where `[[CanBlock]]` may be `false`. Proof: [`../examples/11-binary-data-memory-model.test.js`](../examples/11-binary-data-memory-model.test.js) › `"NEGATIVE: Atomics.wait requires an Int32Array or BigInt64Array on shared memory"` — asserts `TypeError` for both unshared `Int32Array` and shared `Uint8Array`.
+- **Float16 overflow and `Uint8ClampedArray` half-to-even rounding — Trigger:** Writing `65520` into a `Float16Array` (ES2025) or `[300, -5, 1.5, 2.5]` into a `Uint8ClampedArray`. **Observable signal:** `Float16Array([65520])[0]` overflows to `Infinity` (max finite is `65504`), while `Uint8ClampedArray` produces `[255, 0, 2, 2]` (round half to even, not round half up). **Blast radius:** ML/graphics quantization pipelines expecting half-up rounding or wider dynamic range silently produce `Infinity` or off-by-one pixel/weight values. **Decision/containment rule:** Document exact element conversion semantics when selecting `Float16Array` vs `Float32Array` or `Uint8Array` vs `Uint8ClampedArray`, and clamp/check ranges before packing. Proof: [`../examples/11-binary-data-memory-model.test.js`](../examples/11-binary-data-memory-model.test.js) › `"conversions on write: wrap, clamp, float16 rounding"` — asserts `[255, 0, 2, 2]`, `Infinity`, and `65504`.
+- **Misaligned typed array byte offsets throw `RangeError` — Trigger:** Constructing `new Int32Array(new ArrayBuffer(8), 2)` at a byte offset not divisible by `BYTES_PER_ELEMENT` (`4`). **Observable signal:** Throws `RangeError` synchronously during view construction. **Blast radius:** Binary packet parsers reading variable-length headers followed by 32-bit or 64-bit fields crash on unaligned network frames. **Decision/containment rule:** Use `DataView` (which supports unaligned offsets and explicit endianness) for wire framing, and reserve typed array views for aligned homogeneous buffers. Proof: [`../examples/11-binary-data-memory-model.test.js`](../examples/11-binary-data-memory-model.test.js) › `"NEGATIVE: misaligned typed array views throw RangeError"` — asserts `RangeError` at byte offset `2`.
+
+## Continuity
+
+- **Previous module:** [Module 10: Explicit resource management and Temporal](10-resource-management-temporal.md) finishes the ES2027 language additions before moving to binary representation and concurrency.
+- **Next module:** [Module 12: Engine internals for JavaScript developers (V8 Lens)](12-engine-internals-v8.md) examines how V8 optimizes objects, arrays, and closures in memory.
+- **Study path:** Stop 11 in the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [algorithms/dsa · Module 14: Parallel algorithms, concurrency and interview execution](../../../algorithms/dsa/modules/14-parallel-algorithms-concurrency-and-interview-execution.md) owns language-neutral concurrency theory (CAS, ABA, lock-free structures); [technologies/nodejs · Module 09: Concurrency and scaling](../../../technologies/nodejs/modules/09-concurrency-and-scaling.md) owns `worker_threads` pools and ring buffers; this track owns `ArrayBuffer`/`TypedArray`, `structuredClone`, `SharedArrayBuffer`, `Atomics`, and ECMA-262 §29.
+
 ## Interview Drill
 
 <details><summary>1. What is the difference between `subarray` and `slice` on a typed array?</summary>

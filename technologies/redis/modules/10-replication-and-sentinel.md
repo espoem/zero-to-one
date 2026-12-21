@@ -5,7 +5,7 @@ A single Redis process is a single point of failure. Replication copies a primar
 > [!NOTE]
 > Leader/follower replication, replication-lag anomalies and split brain in general are owned by [data-systems M07](../../../architecture/data-systems/modules/07-replication-mechanics-and-consensus.md); failure detection and consensus by [distributed-systems M02](../../../architecture/distributed-systems/modules/02-networks-rpc-and-failure-detection.md) and [M07](../../../architecture/distributed-systems/modules/07-raft-consensus-deep-dive.md). This module is Redis's realisation.
 
-**Executable proofs:** [`examples/ts/10-replication-and-sentinel.test.ts`](../examples/ts/10-replication-and-sentinel.test.ts) with [`src/replication.ts`](../examples/ts/src/replication.ts) (PSYNC decisions, promotion with `replid2`, backlog sizing, `min-replicas-to-write`, Sentinel quorum and majority, replica selection); [`examples/ts/integration/10-replication-sentinel.test.ts`](../examples/ts/integration/10-replication-sentinel.test.ts) (spawns a primary, a replica and three Sentinels; ran green against a local 7.0.15 binary).
+**Executable proofs:** [`examples/ts/10-replication-and-sentinel.test.ts`](../examples/ts/10-replication-and-sentinel.test.ts) with [`lib/replication.ts`](../examples/ts/lib/replication.ts) (PSYNC decisions, promotion with `replid2`, backlog sizing, `min-replicas-to-write`, Sentinel quorum and majority, replica selection); [`examples/ts/integration/10-replication-sentinel.test.ts`](../examples/ts/integration/10-replication-sentinel.test.ts) (spawns a primary, a replica and three Sentinels; ran green against a local 7.0.15 binary).
 
 ---
 
@@ -379,6 +379,77 @@ Migration pitfalls: tooling that greps `INFO` for `slave` keeps working, tooling
 | `min-replicas-to-write` refuses writes; bounds split brain | `min-replicas-to-write …`, `split brain …` | `negative: min-replicas-to-write …` |
 | Quorum for ODOWN, majority for failover; selection order | `Sentinel: quorum …`, `negative: a quorum larger …`, `replica selection …` | `Sentinel: killing the primary promotes the replica …` |
 | Acknowledged writes lost on failover, split-brain write loss | model only | **needs a real network partition** (Docker network disconnect or toxiproxy); not executed |
+
+---
+
+## Key Algorithms in Code
+
+### PSYNC partial-resynchronisation decision
+
+<!-- algorithm: PSYNC_DECISION lib=../examples/ts/lib/replication.ts#psync -->
+
+```text
+PSYNC_DECISION(state, replid, offset)
+1   // decision reads current replid, replid2, backlogStart, masterOffset and backlogAllocated
+2   // invariant: CONTINUE only when replid matches current (or previous within secondReplidOffset),
+3   //            backlog is allocated, and offset lies in [backlogStart, masterOffset + 1]
+4   idOk ← (replid = state.replid) OR (replid = state.replid2 AND offset ≤ state.secondReplidOffset)
+5   if NOT idOk then return FULLRESYNC
+6   if NOT state.backlogAllocated then return FULLRESYNC
+7   if offset < state.backlogStart OR offset > state.masterOffset + 1 then return FULLRESYNC
+8   return CONTINUE
+```
+
+The invariant holds because all three conditions must pass before partial streaming is chosen; otherwise a full resync ships a snapshot. The decision is $O(1)$; memory for the backlog is sized by write rate × tolerated disconnect. Implemented in [`../examples/ts/lib/replication.ts`](../examples/ts/lib/replication.ts).
+
+**Optimizations:** keeping a circular backlog avoids full resyncs after short blips (trade-off: RAM proportional to backlog size), and `replid2` lets sibling replicas continue from a promoted replica up to the old offset (trade-off: limited to that offset once new writes occur).
+
+### Sentinel failover quorum and majority check
+
+<!-- algorithm: SENTINEL_FAILOVER lib=../examples/ts/lib/replication.ts#canFailover -->
+
+```text
+SENTINEL_FAILOVER(view, reachableSentinels, sdownVotes)
+1   majority ← floor(view.total / 2) + 1
+2   // invariant: ODOWN requires sdownVotes ≥ quorum; failover additionally requires reachable ≥ max(majority, quorum)
+3   if sdownVotes < view.quorum then return false
+4   if reachableSentinels < max(majority, view.quorum) then return false
+5   return true
+```
+
+The invariant holds because both the detection threshold and the election reachability threshold are checked before authorising failover, so a minority partition can detect but never promote. It is $O(1)$ arithmetic. Implemented in [`../examples/ts/lib/replication.ts`](../examples/ts/lib/replication.ts).
+
+**Optimizations:** separating quorum detection from majority election prevents split-brain promotion (trade-off: a quorum above majority blocks failover even when a majority exists, so configure quorum = majority); deterministic replica ordering by priority, offset and run id makes promotion reproducible (trade-off: priority 0 replicas are permanently ineligible).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `min-replicas-to-write` cannot stop stale reads from an isolated replica**
+
+- **Naive assumption / failure mode:** After enabling `min-replicas-to-write 1` and `min-replicas-max-lag 10`, teams assume clients can never see stale or aborted reads during a network partition.
+- **Mechanism and observable signal:** The setting stops the isolated primary from accepting writes after roughly 11 seconds, but a replica on the minority side separated from the primary can answer read traffic with stale data or aborts depending on topology; the signal is client reads on the minority replica diverging from the majority primary while the primary log shows `-NOREPLICAS` only after the lag window.
+- **Production practice and trade-off:** Route reads with consistency requirements to the primary or use `WAIT`-aware sessions, and treat replica reads as eventually consistent; the trade-off is read scaling and availability against stale reads during partitions.
+
+**Case 2: Manual failover with an outdated configuration epoch is overwritten**
+
+- **Naive assumption / failure mode:** An operator promotes a replica manually and assumes the cluster accepts the change because the replica is healthy.
+- **Mechanism and observable signal:** Sentinel propagates the highest `config-epoch`; a lower-epoch configuration is replaced when the majority's higher epoch arrives, so the promoted node can be demoted back and clients flip; the signal is `+switch-master` churn and `SENTINEL masters` epoch mismatches.
+- **Production practice and trade-off:** Perform failover through Sentinel or increment the epoch consistently across the majority, and monitor `config-epoch`; the trade-off is giving up ad-hoc manual promotion for deterministic single-leader ownership.
+
+## Expert and Niche Boundary Cases
+
+- **Replicas continue from a promoted primary via `replid2` — Trigger:** After failover, a sibling replica that followed the old primary up to an offset resumes with the old replication ID. **Observable signal:** `psync` with the old ID and an offset within `secondReplidOffset` returns `CONTINUE` instead of forcing a full resync. **Blast radius:** Without `replid2` every sibling replica needs a costly full resync after every failover. **Decision/containment rule:** Keep `replid2` and its offset on promotion and monitor full-sync counters after failover. Proof: [`../examples/ts/10-replication-and-sentinel.test.ts`](../examples/ts/10-replication-and-sentinel.test.ts) › `"after failover, other replicas can continue from the promoted replica via replid2"` — asserts `psync` returns `CONTINUE` for the old ID within the stored offset after `promote`.
+- **`min-replicas-to-write` bounds the isolated primary's lost-write window — Trigger:** A primary is partitioned from its replicas and its clients keep writing. **Observable signal:** With `min-replicas-to-write 0` the write window is infinite (until partition heals); with min replicas 1 and max lag 10 it stops accepting writes after 11 seconds (`maxLag + 1`). **Blast radius:** The bounded window limits how many acknowledged writes are discarded when the old primary rejoins and resyncs. **Decision/containment rule:** Set min replicas and max lag for data you cannot lose and accept the availability trade-off when replicas are down. Proof: [`../examples/ts/10-replication-and-sentinel.test.ts`](../examples/ts/10-replication-and-sentinel.test.ts) › `"split brain: min-replicas bounds the isolated primary's lost-write window"` — asserts an infinite window for min-replicas 0 and `maxLag + 1` for min-replicas 1.
+- **Quorum detects ODOWN, majority elects the failover leader — Trigger:** Five Sentinels with quorum 2 split so only two are reachable while two others still report the primary subjectively down. **Observable signal:** `objectivelyDown` is true at two votes, but `canFailover` is false with two reachable Sentinels and true only with three (a majority of all five). **Blast radius:** A minority partition that could fail over would create split brain. **Decision/containment rule:** Run at least three Sentinels on separate failure domains and keep quorum at the majority; monitor Sentinel quorum and majority reachability. Proof: [`../examples/ts/10-replication-and-sentinel.test.ts`](../examples/ts/10-replication-and-sentinel.test.ts) › `"Sentinel: quorum decides ODOWN, but failover needs a majority of all sentinels"` — asserts ODOWN at quorum and `canFailover` false at minority reachability, true at majority.
+
+## Continuity
+
+- **Previous module:** [Module 09: Persistence, RDB, AOF and Backup](09-persistence-rdb-aof-and-backup.md)
+- **Next module:** [Module 11: Redis Cluster](11-redis-cluster.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 10 (PSYNC/backlog, asynchronous loss, WAIT/WAITAOF, Sentinel quorum and split brain).
+- **Cross-track ownership:** [distributed-systems · Module 05 §1: Primary-Backup Replication](../../../architecture/distributed-systems/modules/05-replication-protocols-and-quorums.md#1-primary-backup-replication) owns primary-backup replication theory; this track adds PSYNC2 backlog rules, `WAIT`/`WAITAOF` and Sentinel quorum versus majority.
+- **Cross-track ownership:** [data-systems · Module 07 §1: Replication Architectures: Single-Leader, Multi-Leader, and Leaderless](../../../architecture/data-systems/modules/07-replication-mechanics-and-consensus.md#1-replication-architectures-single-leader-multi-leader-and-leaderless) owns replication architecture taxonomy; this track adds Redis asynchronous loss windows and `min-replicas-to-write`.
 
 ---
 

@@ -125,6 +125,27 @@ $$S_{\text{bool}}(d) = \text{boost} \cdot \Big( \sum_{c \in \text{must}} S_c(d) 
 
 There is no coordination factor since Lucene 7. Tests: `bool.must score = sum of its clause scores; a filter adds nothing`.
 
+<!-- algorithm: EXECUTE_BOOL lib=../examples/lib/search.ts#execute -->
+
+```text
+EXECUTE_BOOL(bool, reader, scoring)
+ 1  mustSet ← intersection of EXECUTE(c, reader, scoring) for c in bool.must
+ 2  filterSet ← intersection of EXECUTE(c, reader, false) for c in bool.filter
+ 3  excludeSet ← union of EXECUTE(c, reader, false) for c in bool.must_not
+ 4  shouldSet ← union of EXECUTE(c, reader, scoring) for c in bool.should
+ 5  k ← bool.minimum_should_match if present else (0 if must or filter exists else 1 if should exists else 0)
+ 6  // invariant: M(bool) depends only on must/filter/must_not/should membership, never on whether a clause is in query or filter context
+ 7  candidates ← (mustSet ∩ filterSet) \ excludeSet
+ 8  for each document d in candidates:
+ 9      // invariant: a document survives only if it matches at least k should clauses when no must/filter constrains it
+10      if no must and no filter and count of should clauses matching d < k then continue
+11      score ← 0
+12      if scoring then score ← bool.boost · (Σ scores of matching must clauses + Σ scores of matching should clauses)
+13      emit (d, score)
+```
+
+**Optimizations:** Filter clauses are evaluated unscored on a doc-id bitset, which enables the per-segment node query cache and lets Lucene order clauses by cost; `dis_max` takes the best field score plus a small tie-breaker instead of summing every field, and `constant_score` replaces BM25 with a fixed boost for filter-only use. The tested implementation is `execute` in [`../examples/lib/search.ts`](../examples/lib/search.ts). Time $O(\sum_c |P_c|)$ postings decoding with skipping, plus $O(|M(q)| \log k)$ for top-$k$ collection; space $O(|M(\text{filter})|)$ bitset for cached filters.
+
 **`minimum_should_match` default.** If the `bool` has **no** `must` or `filter` clause, at least one `should` must match (default 1). If it has a `must` or `filter`, `should` clauses become optional and only add score (default 0). Fixtures `02-should-minimum-should-match` (only docs tagged `rgb` or `ergonomic`) and `03-should-with-filter-default-msm-zero` (all mice; the `rgb` one ranks first) contrast the two. This rule changed: before 7.0, a `bool` _in filter context_ also required one should clause; the rule is now uniform.
 
 A `bool` with only `must_not` matches every other document with score 0 (test `must_not alone matches everything else, unscored`).
@@ -350,6 +371,34 @@ The response carries `is_running` and `is_partial`; partial aggregation results 
 7. **Missing tiebreaker** in `search_after`: silently skipped documents.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Rescore applies per shard, not to the global hit list**
+
+- **Naive assumption / failure mode:** A `rescore` window of 10 re-scores the global top 10 hits, so a strong second-stage query can promote any hit the first stage ranked nearby.
+- **Mechanism and observable signal:** Each shard rescores only its own `window_size` hits before the coordinator merges, so a document outside its shard's window never enters the rescoring pass; comparing rescored results with a single-shard index or with `explain: true` shows the missed promotion.
+- **Production practice and trade-off:** Size `window_size` above the expected number of hits per shard (often `size` times the shard count, bounded by the window limit) and prefer retriever-based reranking for top-window control; larger windows trade second-stage CPU for better recall.
+
+**Case 2: Mustache templates substitute raw text into JSON**
+
+- **Naive assumption / failure mode:** A search template safely parameterises a query because the parameter is inserted into a JSON string field.
+- **Mechanism and observable signal:** Mustache replaces `{{text}}` before JSON parsing, so an unquoted string or a value containing quotes produces `parsing_exception` at render time, while a crafted value with `"` and `}` can close the string and inject sibling query clauses; `_render/template` exposes the malformed or altered body before execution.
+- **Production practice and trade-off:** Quote string parameters in the template, render arrays and objects with `{{#toJson}}`, prefer `params`-bound ES|QL or typed clients for user input, and validate rendered templates in tests; the template indirection trades deploy-free query tuning for injection risk if raw values reach JSON.
+
+## Expert and Niche Boundary Cases
+
+- **Query validation rejects unknown clauses before a shard runs them — Trigger:** A hand-written or generated query contains a misspelled clause such as `mtach` or a two-field `term`. **Observable signal:** `_validate/query` and the search request fail with `parsing_exception` naming the unexpected key rather than silently ignoring it. **Blast radius:** A typo in a template or generated query surfaces as a 400 at request time, and a permissive client could mistake it for zero hits if it swallows errors. **Decision/containment rule:** Run `_validate/query?explain` in CI and integration tests for every stored template and generated query shape; fail closed on 4xx. Proof: [`../examples/05-query-dsl.test.ts`](../examples/05-query-dsl.test.ts) › `"validateQuery rejects a misspelled bool clause"` — asserts the validator reports the unknown `mtach` clause.
+- **Sorting on a field suppresses scoring unless `_score` is requested — Trigger:** A search sorts by `price` or `released` and omits `_score` from the sort array. **Observable signal:** Every hit comes back with `_score: null` even though the query is in query context; adding `_score` to the sort or setting `track_scores: true` restores scores. **Blast radius:** Relevance tooling, rescoring and hybrid fusion that read `_score` from sorted responses receive nulls and may drop or rank all hits identically. **Decision/containment rule:** Treat `_score` as absent unless the sort includes it or `track_scores: true`; never combine BM25-dependent logic with a non-score sort without requesting scores. Proof: [`../examples/05-query-dsl.test.ts`](../examples/05-query-dsl.test.ts) › `"sorting by a field disables scoring unless _score is a sort key"` — asserts sorted hits report `_score: null`.
+- **A `must_not`-only `bool` matches every other document with zero score — Trigger:** A query consists solely of `bool.must_not` clauses with no `must`, `filter` or `should`. **Observable signal:** All non-excluded documents match with score 0, so a top-N sort cannot distinguish them and every page returns ties in shard order. **Blast radius:** Pagination and ranking over an exclusion-only query become unstable and unintuitive, and downstream score thresholds treat every hit as equal. **Decision/containment rule:** Pair exclusion filters with an explicit positive query or `match_all`, and sort by a unique key when the result set is used for paging. Proof: [`../examples/05-query-dsl.test.ts`](../examples/05-query-dsl.test.ts) › `"must_not alone matches everything else, unscored"` — asserts the returned non-excluded documents all score zero.
+
+## Continuity
+
+- **Previous module:** [Module 04: Text Analysis](04-text-analysis.md)
+- **Next module:** [Module 06: ES|QL, the Piped Query Language](06-esql.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 5 (query composition, scoring algebra and pagination).
+- **Cross-track ownership:** [data-systems · Module 01 §1: Formal Foundations: Relational Algebra and Relational Calculus](../../../architecture/data-systems/modules/01-data-models-and-query-languages.md#1-formal-foundations-relational-algebra-and-relational-calculus) owns query-language algebra; this track adds the JSON Query DSL AST, Lucene scoring algebra, sorting, pagination and templates.
+- **Cross-track ownership:** [data-systems · Module 08 §4: Request Routing Architectures](../../../architecture/data-systems/modules/08-partitioning-sharding-and-routing.md#4-request-routing-architectures) owns distributed request routing; this track adds query-then-fetch/DFS execution and PIT/`search_after` pagination.
 
 ## Interview Drill
 

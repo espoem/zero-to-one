@@ -5,8 +5,9 @@
   "description": "Executable proofs and models for the zero-to-one Observability track",
   "type": "module",
   "scripts": {
-    "test": "node --import tsx --test 'examples/ts/*.test.ts'",
+    "test": "node --import tsx --test 'examples/ts/*.test.ts' && npm run test:tla",
     "test:integration": "node --import tsx --test 'examples/ts/integration/*.test.ts'",
+    "test:tla": "node ../../tools/tla-check/run.mjs examples/ts/tla",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "oxlint -c ../../.oxlintrc.json .",
     "fmt": "oxfmt -c ../../.oxfmtrc.json .",
@@ -19,6 +20,6 @@
     "typescript": "7.0.2"
   },
   "engines": {
-    "node": ">=25.9.0"
+    "node": ">=26.13.0"
   }
 }

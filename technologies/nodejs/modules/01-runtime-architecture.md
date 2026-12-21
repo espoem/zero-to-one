@@ -360,6 +360,32 @@ sequenceDiagram
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: APM preload lands after the hook it needs to install**
+
+- **Naive assumption / failure mode:** A team assumes command-line order controls preload order, so putting `--import ./otel.mjs` before `-r ./polyfill.cjs` makes the ESM hook run first.
+- **Mechanism and observable signal:** Startup runs every `--require` preload before any `--import` preload regardless of flag order, so the CJS polyfill evaluates before the ESM instrumentation; traces for early module initialization have no root span and the polyfill observes a different loader state.
+- **Production practice and trade-off:** Install synchronous `module.registerHooks` instrumentation in one early `--import` preload that serves both loaders, or make the CJS preload independent of the hook; the trade-off is one ESM preload entry point that must avoid top-level await so it stays loadable early.
+
+**Case 2: Runtime configuration API called after bootstrap**
+
+- **Naive assumption / failure mode:** A bootstrap module calls `process.loadEnvFile()` or `v8.setFlagsFromString('--max-old-space-size=...')` expecting it to shape the already-started process and its preloads.
+- **Mechanism and observable signal:** The V8 isolate and context are deserialised from the built-in snapshot before the entry script runs, and heap limits are fixed at isolate creation, so runtime configuration APIs only affect work after the call; preloaded modules saw neither the env values nor the new limit, and `heap_size_limit` stays unchanged.
+- **Production practice and trade-off:** Supply flags and env files through the launcher (`--env-file`, `NODE_OPTIONS`, config file) and validate the effective configuration at startup, failing fast; the trade-off is configuration that is a deployment artifact rather than something a module can mutate.
+
+## Expert and Niche Boundary Cases
+
+- **`beforeExit` short-circuited by explicit exit — Trigger:** A `beforeExit` listener calls `process.exit(4)` while another listener expects the loop to drain and re-emit `beforeExit`. **Observable signal:** The process exits with code 4 and only the first `beforeExit` log line appears; the re-drain path never runs. **Blast radius:** Teardown code registered for a second drain or for `exit` ordering is skipped, risking truncated resources. **Decision/containment rule:** Keep `beforeExit` listeners idempotent and free of `process.exit()`; flush synchronously, set `exitCode`, and let the loop finish. Proof: [`../examples/01-runtime-architecture.test.ts`](../examples/01-runtime-architecture.test.ts) › `"process.exit() inside beforeExit skips the second beforeExit"` — asserts status 4 and a single `b` line, proving the explicit exit prevents another drain.
+- **LTS marker absent on a patch of the LTS line — Trigger:** A release gate or health check tests `process.release.lts` to decide whether the runtime is supported. **Observable signal:** On 26.12.x the field is `undefined` while 26.13.0 reports `"Lithium"`; the test accepts either by matching the version string when `lts` is absent. **Blast radius:** Startup checks, metrics labels and canary gates misclassify 26.12.x as non-LTS and may refuse to start or route traffic. **Decision/containment rule:** Gate on the supported major line and release schedule (or a version range), never on the presence of `process.release.lts` alone. Proof: [`../examples/01-runtime-architecture.test.ts`](../examples/01-runtime-architecture.test.ts) › `'26.13.0 marks the line as LTS "Lithium"; 26.12.x reports no lts field'` — asserts the exact LTS name when present and otherwise a 26.x version, documenting that the field can be absent.
+- **`-e` entry point shifts `process.argv` indices — Trigger:** A wrapper runs `node -e "script" a b` and parses user arguments with `process.argv.slice(2)` as it would for a file entry. **Observable signal:** No script path is placed at index 1; the test asserts `process.argv.slice(1)` is `['a', 'b']` while `--no-warnings` appears in `execArgv`. **Blast radius:** Wrappers, CI lambdas and test harnesses silently drop the first user argument or treat it as a flag. **Decision/containment rule:** Detect `-e`/`-p` entry mode and slice from index 1 there, or pass arguments through a file entry point and parse with `util.parseArgs`. Proof: [`../examples/01-runtime-architecture.test.ts`](../examples/01-runtime-architecture.test.ts) › `"execArgv holds the Node flags, argv the program arguments"` — asserts flags live in `execArgv` while `argv.slice(1)` equals `['a', 'b']` under `-e`.
+
+## Continuity
+
+- **Next module:** [Module 02: The Event Loop for Real: libuv Phases, `nextTick`, Microtasks and the Thread Pool](02-event-loop.md) — the loop that runs once the process in this module has started.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 1 (runtime architecture foundation; start here).
+- **Cross-track ownership:** [languages/javascript · Module 12 §1: The pipeline](../../../languages/javascript/modules/12-engine-internals-v8.md#1-the-pipeline) owns V8 parsing/compilation and engine internals; this track adds Node's startup snapshot, bundled dependency versions, `process` lifecycle and runtime flags.
+
 ## Interview Drill
 
 <details><summary>1. "Node.js is single-threaded." Is that true? What exactly is single-threaded?</summary>

@@ -271,6 +271,89 @@ Because an individual Durable Object executes on a single thread in a single dat
 
 ---
 
+## 9. Executable Models: Transaction Rollback and Alarm Lifecycle
+
+### 9.1 SQLite Transaction Rollback
+
+<!-- algorithm: DO_SQLITE_TRANSACTION lib=../examples/lib/edge-models.ts#DurableObjectActor -->
+
+```text
+DO_SQLITE_TRANSACTION(actor, operation)
+1   backup = copy(actor.storage)
+2   stagedChanges = empty map
+3   // invariant: operation reads observe its own staged writes while actor.storage remains at the last committed state
+4   tx.get(k) = stagedChanges.get(k) if present else actor.storage.get(k)
+5   tx.put(k, v) = stagedChanges.set(k, v)
+6   try
+7       result = await operation(tx)
+8       for each (k, v) in stagedChanges: actor.storage.set(k, v)
+9       return result
+10  catch err
+11      actor.storage.clear()
+12      for each (k, v) in backup: actor.storage.set(k, v)
+13      throw err
+```
+
+Staging writes separately from the committed map guarantees that a throwing operation cannot expose a partial mutation, while the backup restores the pre-transaction state on rollback. Implemented in [`../examples/lib/edge-models.ts`](../examples/lib/edge-models.ts) (`DurableObjectActor.sqlTransaction`) and bounded-checked in `../examples/tla/06-durable-object-transaction.tla.ts` (bounds: one key, two balance values, 4 transactions). Complexity is O(s + k) time in staged writes s and keys k, and O(k) extra space for the backup.
+
+**Optimizations:** SQLite's native rollback journal or WAL makes commit and rollback proportional to changed pages rather than copying the whole map per transaction; the in-memory map copy in the model favors clarity over production-scale storage cost.
+
+### 9.2 Scheduled Alarm Lifecycle
+
+<!-- algorithm: DO_ALARM_LIFECYCLE lib=../examples/lib/edge-models.ts#DurableObjectActor -->
+
+```text
+DO_ALARM_LIFECYCLE(actor, nowMs, alarmHandler)
+1   // invariant: an alarm fires only when nowMs >= actor.alarmTimestamp and the pending timestamp is cleared before the handler runs
+2   if actor.alarmTimestamp != null and nowMs >= actor.alarmTimestamp
+3       actor.alarmTimestamp = null
+4       await alarmHandler()
+5       return true
+6   return false
+```
+
+Clearing the alarm before awaiting the handler means a crashed handler is retried by the platform rather than reusing a stale timestamp, and a call before the due time is a no-op. Bounded-checked in `../examples/tla/06-durable-object-alarm.tla.ts` (bounds: three timestamps, 4 set/run actions). Complexity is O(1) per alarm check.
+
+**Optimizations:** a single stored timestamp per object avoids per-timer heap structures because only the earliest pending alarm matters (trade-off: calling `setAlarm()` overwrites the previous alarm rather than queuing multiple timers).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Changing shard count halves a bucketed counter after deployment**
+
+- **Naive assumption / failure mode:** a counter spread across 16 Durable Object buckets can be widened to 32 buckets by deploying new code that hashes into 32 names.
+- **Mechanism and observable signal:** old increments remain in the 16 existing bucket actors while readers start summing 32 buckets, including 16 empty names; total counts visibly drop by roughly half at deploy time and never reconcile on their own.
+- **Production practice and trade-off:** keep the bucket count fixed for the lifetime of the counter, or run a versioned migration that dual-reads old buckets while backfilling; the trade-off is slower capacity growth versus losing historical counts or violating counter monotonicity.
+
+**Case 2: An alarm handler that mutates then throws is retried**
+
+- **Naive assumption / failure mode:** an alarm handler runs once at the scheduled time, so a failure after a partial update is harmless.
+- **Mechanism and observable signal:** a throwing `alarm()` is retried with exponential backoff, so the pre-throw mutation repeats on each attempt; logs show repeated alarm invocations and duplicate rows, notifications, or audit events.
+- **Production practice and trade-off:** wrap mutations in `transactionSync()` and make side effects idempotent or keyed by a scheduled run ID, then explicitly catch and reschedule; the trade-off is storing deduplication markers in exchange for at-least-once safety.
+
+**Case 3: Instance fields disappear across WebSocket hibernation**
+
+- **Naive assumption / failure mode:** state saved on a `ChatRoom` instance or a plain `Map` remains available after connections hibernate.
+- **Mechanism and observable signal:** hibernation evicts the V8 isolate while the edge proxy keeps sockets open; on wake, `webSocketMessage()` runs in a fresh isolate with default instance fields, so per-connection identity is missing and broadcasts fall back to anonymous or wrong users.
+- **Production practice and trade-off:** persist per-connection state through `serializeAttachment()` and rehydrate authoritative room state from SQLite, accepting a larger attachment payload per socket in exchange for correct wakes.
+
+## Expert and Niche Boundary Cases
+
+- **Throwing transactions roll back atomically — Trigger:** a `transactionSync` or SQL transaction throws after staging one or more mutations. **Observable signal:** the rejection propagates to the caller while every staged key remains at its pre-transaction value. **Blast radius:** without rollback, partial transfers or multi-row invariant breaks become durable; with rollback, earlier committed rows stay intact. **Decision/containment rule:** validate business invariants inside the synchronous transaction and let exceptions abort the whole unit of work. Proof: [`../examples/03-durable-objects.test.ts`](../examples/03-durable-objects.test.ts) › `"guarantees atomic transactional commits and rollback on SQLite failure"` — asserts Alice's balance remains 100 after a mid-transaction throw and both seeded balances stay unchanged.
+- **Alarms fire only when due and clear on firing — Trigger:** an alarm is scheduled for a future timestamp and checked before and after that time. **Observable signal:** the pre-due call returns `false` without invoking the handler, the due call returns `true` and invokes it, and the pending alarm reads `null` afterwards. **Blast radius:** early firing runs maintenance prematurely; failing to clear causes immediate re-fire loops. **Decision/containment rule:** schedule the next run inside the handler and tolerate retries for throwing handlers. Proof: [`../examples/03-durable-objects.test.ts`](../examples/03-durable-objects.test.ts) › `"manages scheduled alarms lifecycle deterministically"` — asserts the alarm does not fire one second early, fires at or after the timestamp, and is cleared after firing.
+- **External I/O opens the input gate and allows interleaving — Trigger:** one actor method awaits an outbound `fetch()` while another queued request arrives. **Observable signal:** the second method starts while the first is still active, recorded as overlapping `active=2` entries in the actor call log. **Blast radius:** stale in-memory assumptions across the external await can overwrite concurrent state updates. **Decision/containment rule:** re-read and revalidate state after any external await or move external work out of the critical section. Proof: [`../examples/03-durable-objects.test.ts`](../examples/03-durable-objects.test.ts) › `"demonstrates input gate opening and interleaving during external async I/O"` — asserts `opB` starts while `opA` is awaiting external I/O with active count 2.
+
+## Continuity
+
+- **Previous module:** [Module 05: Workers KV and Eventual Consistency](05-workers-kv-and-eventual-consistency.md) explains the eventually consistent store whose atomicity gaps Durable Objects close.
+- **Next module:** [Module 07: D1 SQL and Hyperdrive](07-d1-sql-and-hyperdrive.md) moves from per-actor SQLite to a globally replicated serverless relational database and Hyperdrive pooling.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Module 06 is route stop 6 of 12.
+- **Cross-track ownership:** [distributed-systems · Module 04 §1: Linearizability: Formal Herlihy-Wing Definition](../../../architecture/distributed-systems/modules/04-consistency-models-and-linearizability.md#1-linearizability-formal-herlihy-wing-definition) owns linearizability and consistency-model definitions; this track adds single-threaded actor placement and input/output gate behavior.
+- **Cross-track ownership:** [sqlite · Module 11 §5.2: Cloudflare Durable Objects: Private in-isolate actor SQLite](../../../technologies/sqlite/modules/11-edge-and-distributed-sqlite.md#52-cloudflare-durable-objects-private-in-isolate-actor-sqlite) covers SQLite-on-edge replication context; this track adds Durable Object transactional rollback, alarms, and hibernation semantics.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. How do Input Gates in Durable Objects provide transactional safety, and what happens when an actor performs an external `fetch()`?</summary>

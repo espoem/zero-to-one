@@ -188,6 +188,29 @@ If your workload runs for more than 43% of the hours in a month (approximately 3
 | **Flexible Spend CUD (3-Yr)** | 3 Years | Optional | Global across VM families, GKE, Cloud Run | Up to 46% | ~54% run time |
 | **Spot VMs** | None (Preemptible) | None | Fault-tolerant, stateless batch workloads | 60% – 91% | Zero commitment |
 
+### Commitment Break-Even Analysis Procedure
+
+The break-even calculation is implemented as `cudBreakEvenUtilization` and `shouldCommitCud` in [`../examples/lib/10-finops-models.ts`](../examples/lib/10-finops-models.ts) and verified by the suite in `../examples/10-finops-cud.test.ts`.
+
+<!-- algorithm: CUD_BREAK_EVEN_ANALYSIS lib=../examples/lib/10-finops-models.ts#cudBreakEvenUtilization -->
+
+```text
+CUD_BREAK_EVEN_ANALYSIS(utilizationFraction, retailHourlyRate, discountRate)
+ 1  validate 0 <= discountRate < 1
+ 2  breakEven <- 1 - discountRate                 // invariant: breakEven equals discounted CUD rate divided by retail rate; 57% discount gives 0.43
+ 3  onDemandCost <- utilizationFraction * retailHourlyRate
+ 4  cudCost <- retailHourlyRate * (1 - discountRate)   // invariant: CUD hourly cost is paid at 100% of hours whether the workload runs or is idle
+ 5  if utilizationFraction > breakEven
+ 6      recommended <- CUD                         // cheaper only above the break-even utilization
+ 7  else
+ 8      recommended <- ON_DEMAND
+ 9  return (breakEven, onDemandCost, cudCost, recommended)
+```
+
+**Complexity:** $O(1)$ time and $O(1)$ space per comparison.
+
+**Optimizations:** Comparing utilization directly against `1 - discountRate` avoids rate multiplication in the threshold check while still computing both hourly costs for reporting; the model deliberately omits upfront payment timing, commitment sharing across billing-account projects, and machine-family migration risk, which must be applied as separate qualifications before purchase.
+
 ---
 
 ## 3. Storage & Analytics Cost Optimization
@@ -269,6 +292,39 @@ The following timeline details the major platform milestones, runtime version tr
 | **Cloud SQL** | Cost bloat from over-provisioned disk storage | Storage auto-increase enabled on Cloud SQL continuously grows disk size during a one-time data load; disk cannot be shrunk. | Cloud SQL disk sizes can only scale up, never down. Size initial storage deliberately and monitor transaction log growth before imports. |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: BigQuery billing export is restated by late credits after chargeback closes**
+
+- **Naive assumption / failure mode:** a daily chargeback job that sums yesterday's `gcp_billing_export` rows produces final, immutable cost totals for each team.
+- **Mechanism and observable signal:** billing export rows carry usage and credit adjustments including promotional and commitment credits, and late-arriving or adjusted credit rows can change prior-day net spend after a chargeback report is published; the signal is a month-over-month reconciliation gap where the BigQuery export differs from the invoice or earlier dashboard snapshots.
+- **Production practice and trade-off:** partition reports by invoice month and usage date, keep a restatement window, and recompute net spend as `cost + credits`; restating reports adds ETL complexity but keeps chargeback aligned with invoices.
+
+**Case 2: Moving a steady N2 workload to C3 silently removes Sustained Use Discounts**
+
+- **Naive assumption / failure mode:** a newer, faster machine family inherits the same automatic Sustained Use Discount as N1/N2 because the workload still runs for the full month.
+- **Mechanism and observable signal:** sustained use discounts apply to supported N1/N2 families and newer families such as C3, T2D, and Tau do not receive them, so the per-hour rate rises by the lost discount after migration even though performance improves; the signal is an unexplained unit-cost increase on the compute invoice after an instance-template change.
+- **Production practice and trade-off:** model discount eligibility before migrating families and offset the lost SUD with a resource-based or flexible CUD where usage is steady; commitments recover the rate but introduce term liability, while staying on N2 preserves SUD with lower performance.
+
+**Case 3: Autoclass management fees on billions of tiny objects outrun storage savings**
+
+- **Naive assumption / failure mode:** enabling Autoclass on every bucket automatically lowers cost because cold objects transition to cheaper storage classes.
+- **Mechanism and observable signal:** Autoclass charges a per-object management fee of $0.0025 per 1,000 objects enabled per month, so a bucket with billions of small telemetry or log objects incurs a fee proportional to object count that can exceed the savings from tiering tiny bytes; the signal is a new Autoclass management line item larger than the storage-class delta.
+- **Production practice and trade-off:** inspect object size distribution and count before enabling Autoclass, or compact many tiny objects into larger bundle files; compaction adds pipeline work and read amplification but makes tiering economics favorable.
+
+## Expert and Niche Boundary Cases
+
+- **Break-even utilization equals one minus the discount rate — Trigger:** an engineer compares a 57% or 28% committed use discount against on-demand pricing; **Observable signal:** `cudBreakEvenUtilization(0.57)` returns 0.43 and `cudBreakEvenUtilization(0.28)` returns 0.72, independent of retail rate because the ratio cancels; **Blast radius:** every resource line covered by the commitment if its true hourly utilization sits below the threshold, because unused commitment is still billed; **Decision/containment rule:** compute break-even from the contracted discount and compare against measured hourly utilization over the commitment term; Proof: [`../examples/10-finops-cud.test.ts`](../examples/10-finops-cud.test.ts) › `"CUD break-even utilization equals one minus the discount rate"` — asserts break-even values 0.43 for 57% and 0.72 for 28% discounts.
+- **A 57% CUD is cheaper at 50% utilization above the 43% break-even — Trigger:** a workload runs 50% of its hours with a 57% discount CUD available; **Observable signal:** effective CUD cost is below on-demand cost and `shouldCommitCud` returns true, while a paired below-threshold test at 30% favors on-demand; **Blast radius:** commitment spend covers the full term, so utilization below break-even turns the discount into a loss; **Decision/containment rule:** buy commitments only for the measured baseline above break-even and keep peaks on-demand or Spot; Proof: [`../examples/10-finops-cud.test.ts`](../examples/10-finops-cud.test.ts) › `"A 57% discount CUD is cheaper once utilization exceeds 43%"` — asserts on-demand cost 1.00 versus lower CUD cost at 50% utilization and `shouldCommitCud` true.
+- **Commitment sharing stops at the Cloud Billing account boundary — Trigger:** two projects belong to different Cloud Billing accounts and one leaves committed capacity unconsumed; **Observable signal:** enabling commitment sharing distributes unused CUD capacity only across projects linked to the same billing account, so the second account's usage continues at on-demand rates; **Blast radius:** any architecture group assuming cross-company or cross-billing-account pooling loses the discount on its portion of usage; **Decision/containment rule:** co-locate projects that should share commitments under one billing account and review account boundaries during reorganizations; Proof: non-executable — the suite models break-even economics, not Cloud Billing account sharing configuration; see [§2.2 Committed Use Discounts (CUDs)](#22-committed-use-discounts-cuds).
+
+## Continuity
+
+- **Previous module:** [Module 09: PCA Architecture Case Studies and Disaster Recovery](09-pca-architecture-case-studies-and-disaster-recovery.md) defines DR tiers and migration architectures whose cost trade-offs are quantified here.
+- **Study path:** [STUDY-PATH.md § Ordered Route](../STUDY-PATH.md#ordered-route) — stop 10 of 10; the final module closes the ordered route with FinOps, storage economics, and platform version history.
+- **Cross-track ownership:** [cloud-foundations · Module 14 §2: Commitment Discounts: Savings Plans and Reserved Instances](../../../architecture/cloud-foundations/modules/14-cost-and-finops.md#2-commitment-discounts-savings-plans-and-reserved-instances) owns commitment-discount theory; this track adds GCP Resource-Based versus Flexible Spend-Based CUDs, Sustained Use Discounts, Spot VMs, and break-even math.
+- **Cross-track ownership:** [cloud-foundations · Module 07 §2: Storage Tiers and Minimum Retention Penalties](../../../architecture/cloud-foundations/modules/07-storage-classes-and-durability.md#2-storage-tiers-and-minimum-retention-penalties) owns storage-tier minimum-duration economics; this track adds Cloud Storage Standard/Nearline/Coldline/Archive classes, Autoclass fees, and BigQuery on-demand versus Editions governance.
 
 ## 7. Interview Drill: FinOps & Architectural Modernization Scenarios
 

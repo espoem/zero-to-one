@@ -105,6 +105,30 @@ Vector retrieval cannot compute exact aggregations (`SUM`, `GROUP BY`, `COUNT DI
 3. **Least-Privilege Execution**: Run against a read-only replica role with Row-Level Security (`RLS`) bound to the caller's `tenant_id` and a strict `statement_timeout` (`3–5 s`).
 4. **Execution-Feedback Repair**: On SQL syntax or column errors, feed the sanitized database error message back to the model for at most `1–2` bounded repair attempts before abstaining. See [`examples/04-finetuning-a2a-routing-and-sql.test.ts`](../examples/04-finetuning-a2a-routing-and-sql.test.ts) for a deterministic Text-to-SQL read-only gate proof.
 
+<!-- algorithm: VALIDATE_READ_ONLY_SQL lib=../examples/lib/04-finetuning-routing.ts#validateReadOnlySql -->
+
+```text
+VALIDATE_READ_ONLY_SQL(sql, allowed_tables, max_limit)
+1  stripped ← STRIP_SQL_COMMENTS(sql).trim()
+2  if stripped is empty: return REJECT("empty")
+3  body ← REMOVE_SINGLE_TRAILING_SEMICOLON(stripped)
+4  if ";" in body: return REJECT("stacked statement")
+5  if body does not start with SELECT or WITH: return REJECT("non-read")
+6  if FORBIDDEN_SQL_KEYWORDS matches body: return REJECT("forbidden keyword")
+7  tables ← EXTRACT_FROM_AND_JOIN_TABLES(body)
+8  if tables is empty: return REJECT("no allowed table")
+9  for each t in tables
+10     // invariant: all tables inspected before t are members of allowed_tables
+11     if lower(t) ∉ allowed_tables: return REJECT("disallowed table")
+12 if LIMIT n found in body:
+13     return (n ≤ max_limit) ? ACCEPT(body) : REJECT("limit exceeded")
+14 return ACCEPT(body + " LIMIT " + max_limit)
+```
+
+The invariant holds over every extracted `FROM`/`JOIN` identifier: any table outside `allowed_tables` triggers immediate rejection before execution, and combining comment stripping, single-statement enforcement, keyword blocking, and `LIMIT` capping guarantees only bounded single-statement reads pass the gate. Time and space complexity are $O(|S|)$ in SQL length $|S|$.
+
+**Optimizations:** Pre-compiling the forbidden-keyword and table-extraction regular expressions reduces per-query validation overhead to microseconds, while keeping allow-lists in a hash set gives $O(1)$ table lookups; the trade-off of regex-based lexical gating over a full SQL AST parser is that complex CTE aliases, quoted identifiers, or dialect-specific functions still require defense-in-depth enforcement via a read-only database role, RLS, and `statement_timeout`. Implemented in [`examples/lib/04-finetuning-routing.ts`](../examples/lib/04-finetuning-routing.ts) (`validateReadOnlySql`).
+
 ### 5.2 Corrective RAG (CRAG): Retrieval-Quality Gate
 
 **Corrective RAG** (Yan et al., `arXiv:2401.15884`) separates evidence acquisition from answer generation with a retrieval evaluator that assigns each retrieved document a confidence score and maps it into three bands using upper and lower thresholds:
@@ -133,43 +157,78 @@ flowchart TD
   Budget -->|"No"| Abs["Abstain: INSUFFICIENT_EVIDENCE (zero generation calls)"]
 ```
 
+<!-- algorithm: CRAG lib=../examples/lib/06-production-patterns.ts#correctiveRagAnswer -->
+
 ```text
-PROCEDURE CRAG(q, primary, fallback_sources, grade, tau_high, tau_low, max_retries)
-  candidates ← primary
-  for attempt in 0..max_retries:
-    correct ← {d in candidates : grade(q, d) >= tau_high}
-    ambiguous ← {d in candidates : tau_low <= grade(q, d) < tau_high}
-    if correct is non-empty:
-      refined ← REFINE_STRIPS(q, correct, grade, tau_high)
-      if refined is non-empty:
-        return GENERATE(q, refined, cite=true)
-    if ambiguous is non-empty:
-      refined_internal ← REFINE_STRIPS(q, ambiguous, grade, tau_low)
-      external ← RETRIEVE_SOURCE(fallback_sources[min(attempt, max_retries)], q)
-      combined ← DEDUP(refined_internal ∪ {d in external : grade(q, d) >= tau_low})
-      if combined is non-empty:
-        return GENERATE(q, combined, cite=true)
-    if attempt == max_retries:
-      break
-    q_next ← REWRITE(q, reason="insufficient evidence", attempt)
-    next_source ← fallback_sources[min(attempt + 1, max_retries)]
-    if q_next == q and next_source == fallback_sources[min(attempt, max_retries)]:
-      break                         # no-progress guard: candidates cannot change
-    q ← q_next
-    candidates ← RETRIEVE_SOURCE(next_source, q)
-  return ABSTAIN("INSUFFICIENT_EVIDENCE")   # zero generation calls
+CRAG(q, primary, fallback_sources, grade, tau_high, tau_low, max_retries)
+1  if tau_low > tau_high: error "tau_low must be <= tau_high"
+2  for attempt ← 0 to max_retries
+3      // invariant: attempt ≤ max_retries, zero generation calls have run, and every prior attempt yielded no surviving evidence >= tau_low
+4      candidates ← (attempt == 0) ? primary : RETRIEVE(fallback_sources, q, attempt)
+5      correct ← {d ∈ candidates : grade(q, d) ≥ tau_high}
+6      if correct ≠ ∅:
+7          refined ← REFINE_STRIPS(q, correct, grade, tau_high)
+8          if refined ≠ ∅: return ANSWER(GENERATE(q, refined), cited=ids(refined))
+9      ambiguous ← {d ∈ candidates : tau_low ≤ grade(q, d) < tau_high}
+10     if ambiguous ≠ ∅:
+11         refined_int ← REFINE_STRIPS(q, ambiguous, grade, tau_low)
+12         ext ← {d ∈ RETRIEVE(fallback_sources, q, attempt) : grade(q, d) ≥ tau_low}
+13         combined ← DEDUP(refined_int ∪ ext)
+14         if combined ≠ ∅: return ANSWER(GENERATE(q, combined), cited=ids(combined))
+15     if attempt == max_retries: break
+16     q_next ← REWRITE(q, attempt)
+17     if q_next.trim() == "" or q_next == q: break
+18     q ← q_next
+19 return ABSTAIN("INSUFFICIENT_EVIDENCE")
 ```
+
+The loop invariant holds at the start of every attempt because returning an answer exits immediately after one generation call, while reaching the next iteration guarantees neither `correct` nor `ambiguous` produced surviving refined evidence; termination is bounded by `max_retries + 1` attempts and the no-progress rewrite check, ensuring zero generation calls on abstention. Time complexity is $O(R \cdot (|D| \cdot C_g + C_r))$ for $R = \mathit{maxRetries} + 1$, candidate count $|D|$, grader cost $C_g$, and rewrite/refine cost $C_r$; space complexity is $O(|D|)$.
+
+**Optimizations:** Short-circuiting immediately on non-empty refined `Correct` evidence avoids fallback retrieval calls and saves external search latency/cost on high-confidence queries, while deduplicating `refined_internal ∪ external` prevents duplicate context tokens from inflating generation prefill; the trade-off is running an extra document-level grader pass on every attempt, so grader cost counts directly against the request latency and USD budget. Implemented in [`examples/lib/06-production-patterns.ts`](../examples/lib/06-production-patterns.ts) (`correctiveRagAnswer`).
 
 The gate is cheap to test with fixed grader scores and fake retriever sequences: high-confidence primary evidence is strip-refined and generated once; an ambiguous band combines refined internal evidence with an external source; an incorrect primary falls back after a query rewrite; present-but-missing fallback evidence abstains with zero actual generation calls; `grade == tau_high` is accepted; and a multi-retry sequence changes the query on each hop. [`examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts) executes these branches plus the contract that citations are a subset of accepted evidence and abstention makes zero generation calls. CRAG belongs to the same family as **Agentic RAG** but is narrower: the evaluator decides whether evidence is good enough and may correct the retrieval path; it does not grant unrestricted tool autonomy.
 ---
 
-## 6. Case Study: Diagnosing Silent RAG Failure Modes in a Technical Docs Copilot
+## 6. Illustrative Composite Case Study: Diagnosing Silent RAG Failure Modes in a Technical Docs Copilot
+
+_All figures and incident details in this scenario are synthetic teaching values, not benchmark results from a published deployment._
 
 A developer-platform RAG copilot reported `0.89` synthetic answer fluency yet users downvoted `38%` of multi-step troubleshooting answers. Tracing failed queries revealed three compounding advanced-RAG failures:
 
 1. **Middle-Context Dropoff**: Feeding `25` raw chunks (`~14k` tokens) pushed the critical Kubernetes RBAC snippet into chunk #13, which the generator ignored (**Lost-in-the-Middle**). Adding a Cross-Encoder reranker (`top-120 → top-6`) + U-shaped placement raised answer accuracy by `+19` points and cut input tokens by `72%`.
 2. **Comparison Query Blindness**: Questions like `"Compare latency limits of Region A vs Region B"` retrieved only `Region A` chunks because top-$K$ saturated on one entity. Adding **Query Decomposition** split comparison queries into independent per-entity sub-searches fused prior to generation.
 3. **HyDE Hallucination on Proprietary Flags**: Applying HyDE indiscriminately to internal CLI flags caused the synthetic document to invent plausible-sounding nonexistent flags (`--force-sync`), pulling wrong chunks; restricting HyDE exclusively to conceptual prose queries while routing CLI/error queries to BM25+RRF eliminated the regression.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Incremental GraphRAG edits leaving stale Leiden community summaries**
+
+- **Naive assumption / failure mode:** Engineering updates or deletes source incident postmortems inside the document store and assumes GraphRAG global answers reflect the change immediately.
+- **Mechanism and observable signal:** Global Search reads precomputed hierarchical Leiden community summaries (`C0..Ck`) rather than raw text units; until extraction and clustering re-run, map-reduce synthesis continues citing retracted findings while local vector search looks fresh.
+- **Production practice and trade-off:** Stamp every community summary with its corpus snapshot version, expose freshness lag as a metric, and schedule batched community rebuilds (or fall back to local/hybrid search for time-sensitive queries); trade slightly stale global summaries between batch windows for tractable LLM indexing spend.
+
+**Case 2: Unbounded query expansion saturating vector-store tail latency**
+
+- **Naive assumption / failure mode:** Teams enable MultiQuery expansion (`5` LLM paraphrases per user prompt) plus parallel search across every endpoint to boost recall without capping fan-out concurrency.
+- **Mechanism and observable signal:** Each incoming request multiplies vector-index and BM25 QPS by `5×` plus retry traffic; queue depths climb nonlinearly, p99 retrieval latency crosses request deadlines, and partial timeouts leave RRF fusing incomplete lists biased toward whichever retriever answered first.
+- **Production practice and trade-off:** Apply fan-out budgets per query tier, propagate `AbortSignal` deadlines to every sub-query, and shed expansion gracefully back to a single hybrid query when index saturation trips; trade small recall headroom under load spikes for predictable tail latency and availability.
+
+## Expert and Niche Boundary Cases
+
+- **Ambiguous-band refinement returning zero surviving strips — Trigger:** Primary retrieval lands in the Ambiguous band (`tauLow <= score < tauHigh`), yet strip refinement filters out every internal strip and fallback retrieval scores below `tauLow`. **Observable signal:** `correctiveRagAnswer` yields `status: "abstained"`, `answerCalls === 0`, and zero cited IDs instead of passing ungraded external documents through. **Blast radius:** An unguarded fallback branch leaks irrelevant external text into the prompt and triggers groundedness regressions (bounded behavior is also modeled in `examples/tla/03-corrective-rag-gate.tla.ts`). **Decision/containment rule:** Filter external candidates against `tauLow` and require a non-empty surviving set before calling `generate`. Proof: [`../examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts) › `"Ambiguous band refines internal strips and augments with external evidence"` — asserts both the surviving-strip combined citation list and that empty refinement with low fallback returns `status === 'abstained'` with `answerCalls === 0`.
+- **Exact threshold boundary at `grade === tauHigh` — Trigger:** Top primary document scores exactly equal to `tauHigh` with `maxRetries = 0`. **Observable signal:** Strict `>` comparisons misclassify the document as Ambiguous and burn an unnecessary external fallback call; inclusive `>=` routes directly through strip refinement. **Blast radius:** Extra external retrieval cost and latency on boundary-calibrated corpora whenever scores quantize onto threshold boundaries. **Decision/containment rule:** Use inclusive `>= tauHigh` and `>= tauLow` thresholds and verify `tauLow <= tauHigh` eagerly. Proof: [`../examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts) › `"boundary grade exactly equal to tauHigh is accepted through strip refinement"` — asserts a single primary doc scoring `0.8 === tauHigh` answers directly with `citedIds = ['p-0']` and no fallback.
+- **Text-to-SQL comment smuggling and stacked DDL bypasses — Trigger:** Model-generated SQL hides `DELETE` behind `/* ... */` comments, appends `; DROP TABLE`, accesses unlisted tables, or requests `LIMIT 50000`. **Observable signal:** Naive prefix checks (`startsWith('SELECT')`) pass malicious payloads, whereas comment-stripping, semicolon rejection, allow-list verification, and `LIMIT` clamping block them before reaching the database. **Blast radius:** Data destruction, cross-table PII exposure, or full-table scan saturation on read replicas. **Decision/containment rule:** Pair the read-only validation gate with a least-privilege read-only DB role, tenant RLS, and `statement_timeout`. Proof: [`../examples/04-finetuning-a2a-routing-and-sql.test.ts`](../examples/04-finetuning-a2a-routing-and-sql.test.ts) › `"enforces Text-to-SQL read-only allow-lists and blocks DML, stacked queries, and comment smuggling"` — asserts `LIMIT 200` injection on valid reads and rejection of stacked `DROP`, comment-smuggled `DELETE`, unlisted `payroll_secrets`, and `LIMIT 50000`.
+- **ColBERT per-token matrix memory blowup on long chunks — Trigger:** Indexing verbose documents (`1,000+` tokens per chunk) with ColBERT late interaction instead of compressed short child passages. **Observable signal:** Index RAM/disk footprint scales linearly with total tokens (`N_tok × 128`), exhausting node memory long before bi-encoder document limits. **Blast radius:** OOM crashes during index load and degraded MaxSim cache locality under high concurrency. **Decision/containment rule:** Restrict ColBERT to short child chunks or use it solely as a Stage 2 reranker over bounded hybrid candidates; see [§1](#1-two-stage-reranking-cross-encoders--colbert-late-interaction). Proof: non-executable — ColBERT token-matrix RAM benchmarking requires a late-interaction index engine outside `../examples/`.
+
+## Continuity
+
+- **Previous module:** [Module 02: RAG Pipeline & Vector Retrieval](02-rag-pipeline-and-vector-retrieval.md)
+- **Next module:** [Module 04: Agent Harness & Orchestration Engineering](04-agent-harness-and-orchestration-engineering.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-seven-stages-nine-modules) — Stage 2 (Grounding & retrieval).
+- **Cross-track ownership:** [data-systems · Module 03 §4: Vector Search and Approximate Nearest Neighbors (ANN)](../../data-systems/modules/03-indexing-theory-and-vector-search.md#4-vector-search-and-approximate-nearest-neighbors-ann) owns underlying ANN index structures; this track adds two-stage reranking, GraphRAG, Small-to-Big, HyDE, and CRAG retrieval gating.
+- **Cross-track ownership:** [system-design · Module 25 §2: The Validator Sandwich Pattern](../../system-design/modules/25-reliable-ai-systems.md#2-the-validator-sandwich-pattern-deterministic-brackets-around-probabilistic-inference) owns deterministic egress validation; this track adds Corrective RAG evidence-band grading and Text-to-SQL read-only gates.
 
 ---
 

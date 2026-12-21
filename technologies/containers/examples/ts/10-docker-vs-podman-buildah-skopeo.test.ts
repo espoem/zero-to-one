@@ -7,6 +7,8 @@ import {
   validatePodmanDatabase,
   simulateEngineCrashImpact,
   createPodNamespaceTopology,
+  planConmonSupervision,
+  compileQuadletUnit,
 } from './lib/containers-model.ts';
 
 test('daemon vs daemonless architecture: failure of daemon stops all containers vs conmon isolation', () => {
@@ -94,4 +96,37 @@ test('property-based test: Docker API validator correctly partitions versions ar
       }
     }),
   );
+});
+
+test('quadlet compiler emits podman run command and conmon plan validates pid file', () => {
+  const service = compileQuadletUnit({
+    containerName: 'production-api',
+    image: 'registry.example.com/platform/api:v2.4.0@sha256:abc',
+    description: 'Production API',
+    publishPorts: ['8080:8080'],
+    volumes: ['/var/data/api:/data:Z'],
+    exec: '/bin/api-server --port=8080',
+  });
+  assert.equal(service.description, 'Production API');
+  assert.ok(service.execStart.includes('--name production-api --replace --rm'));
+  assert.ok(service.execStart.includes('-p 8080:8080'));
+  assert.ok(service.execStart.includes('-v /var/data/api:/data:Z'));
+  assert.ok(service.execStart.endsWith('/bin/api-server --port=8080'));
+  assert.equal(service.execStop, '/usr/bin/podman stop --ignore --cidfile /run/production-api.cid');
+
+  const goodPlan = planConmonSupervision({
+    containerId: 'c1',
+    runtimePidFileWritten: true,
+    exitCode: 0,
+  });
+  assert.equal(goodPlan.valid, true);
+  assert.ok(goodPlan.phases.includes('notify-systemd'));
+
+  const badPlan = planConmonSupervision({
+    containerId: 'c2',
+    runtimePidFileWritten: false,
+    exitCode: 1,
+  });
+  assert.equal(badPlan.valid, false);
+  assert.ok(badPlan.error?.includes('pid file'));
 });

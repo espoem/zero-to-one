@@ -149,7 +149,23 @@ Note the two parallel chains created by `class Dog extends Animal`: instances in
 
 ### `new`, implemented
 
-`new F(...args)` (§13.3.5) calls `F.[[Construct]](args, F)`. For an ordinary (non-class, base) function, `[[Construct]]` (§10.2.2) does:
+`new F(...args)` (§13.3.5) calls `F.[[Construct]](args, F)`. For an ordinary (non-class, base) function, implemented in [`examples/lib/04-object-model.js`](../examples/lib/04-object-model.js), `[[Construct]]` (§10.2.2) does:
+
+<!-- algorithm: MY_NEW lib=../examples/lib/04-object-model.js#myNew -->
+
+```text
+MY_NEW(F, args)
+1  // invariant: proto is an Object (falls back to %Object.prototype% when F.prototype is primitive)
+2  proto ← F.prototype if F.prototype is an Object else %Object.prototype%
+3  obj ← ObjectCreate(proto)
+4  result ← Call(F, obj, args)
+5  if result is an Object return result
+6  return obj
+```
+
+**Complexity:** O(1) allocation plus the cost of `F`.
+
+**Optimizations:** Engines allocate `obj` directly from a pre-computed initial map (hidden class) cached on `F` and inline small base constructors (module 12), avoiding dynamic `Object.create` dictionary overhead; the trade-off is deoptimisation when `F.prototype` is reassigned after construction.
 
 ```js
 function myNew(F, ...args) {
@@ -165,7 +181,26 @@ Real `new` additionally sets `new.target`, rejects arrow functions and methods (
 
 ### `instanceof`, implemented
 
-`InstanceofOperator(V, Target)` (§13.10.2): if `Target[Symbol.hasInstance]` exists, call it; otherwise `OrdinaryHasInstance` (§7.3.21), which walks `V`'s prototype chain looking for `Target.prototype`:
+`InstanceofOperator(V, Target)` (§13.10.2): if `Target[Symbol.hasInstance]` exists, call it; otherwise `OrdinaryHasInstance` (§7.3.21), implemented in [`examples/lib/04-object-model.js`](../examples/lib/04-object-model.js), which walks `V`'s prototype chain looking for `Target.prototype`:
+
+<!-- algorithm: ORDINARY_HAS_INSTANCE lib=../examples/lib/04-object-model.js#myInstanceof -->
+
+```text
+ORDINARY_HAS_INSTANCE(v, Target)
+1  if Target[@@hasInstance] is a non-default callable return ToBoolean(Call(Target[@@hasInstance], Target, « v »))
+2  if v is not an Object return false
+3  proto ← Target.prototype
+4  p ← v.[[GetPrototypeOf]]()
+5  while p ≠ null
+6      // invariant: no prototype strictly between v and p (excluding p) equals proto
+7      if p = proto return true
+8      p ← p.[[GetPrototypeOf]]()
+9  return false
+```
+
+**Complexity:** O(_d_) where _d_ is the depth of `v`'s prototype chain; O(1) extra space.
+
+**Optimizations:** Engines cache the negative/positive lookup on the hidden-class chain via prototype validity cells, collapsing repeated `instanceof` checks to a single guard; the trade-off is invalidation of that validity cell whenever `Object.setPrototypeOf` mutates a prototype in the chain.
 
 ```js
 function myInstanceof(v, Target) {
@@ -321,6 +356,33 @@ For any key that is a **canonical numeric string** (including `"-0"`, `"1.5"`, `
 | `instanceof Array` is false for arrays created in an iframe or a `vm` context (messages from workers are fine: structured clone recreates them in the receiving realm) | per-realm intrinsics | `Array.isArray`, `Error.isError` |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `Object.assign` vs spread on targets with prototype setters or read-only keys**
+
+- **Naive assumption / failure mode:** Treating `Object.assign(target, src)` and `{ ...src }` as interchangeable shallow-copy utilities regardless of the target object's prototype descriptors.
+- **Mechanism and observable signal:** `Object.assign` writes via `[[Set]]`, triggering inherited setters on `target` and throwing `TypeError` on inherited non-writable data properties (the override mistake, §10.1.9), whereas object spread uses `[[DefineOwnProperty]]` on a fresh ordinary object, skipping setters completely.
+- **Production practice and trade-off:** Use `{ ...src }` or `Object.defineProperty` when constructing data records without invoking setters, and reserve `Object.assign` for deliberate setter-aware updates; defining properties avoids side-effect bugs at the cost of ignoring validation setters on domain objects.
+
+**Case 2: `JSON.stringify` silently drops object fields while serializing API payloads**
+
+- **Naive assumption / failure mode:** Using `JSON.parse(JSON.stringify(obj))` as a general-purpose deep clone for state containing `Date`, `Map`, `NaN`, or `undefined` properties.
+- **Mechanism and observable signal:** JSON omits `undefined` properties, converts `NaN`/`Infinity` to `null`, turns `Map`/`Set` into empty `{}`, stringifies `Date` to ISO text, and drops prototypes; downstream consumers fail with missing fields or `TypeError: x.get is not a function`.
+- **Production practice and trade-off:** Use `structuredClone` for cyclic plain data (`Map`, `Set`, `Date`, `BigInt`, `-0`) and explicit `toJSON`/DTO mappers for wire formats; `structuredClone` preserves richer built-in types at the cost of rejecting functions/symbols and still stripping class prototypes.
+
+## Expert and Niche Boundary Cases
+
+- **`Object.freeze` leaves private fields and internal slots mutable — Trigger:** Freezing a class instance with `#n` private state or an object holding a `Map` or `Date` via `Object.freeze(o)`. **Observable signal:** Adding `o.added = 1` throws `TypeError`, yet `o.inc()` mutates `#n`, `o.m.set('k', 'v')` succeeds, and `o.d.setTime(5)` updates the timestamp. **Blast radius:** Code that assumes frozen objects are deeply immutable suffers silent state corruption in caches, DTOs, and concurrency hand-offs. **Decision/containment rule:** Treat `Object.freeze` as shallow own-property locking only; expose immutable views or copy internal structures explicitly when immutability is a contract. Proof: [`../examples/04-objects-prototypes-classes.test.js`](../examples/04-objects-prototypes-classes.test.js) › `"NEGATIVE: freezing an instance does not freeze private fields"` — asserts `Object.freeze(new Counter()).inc()` returns `1`.
+- **Non-index keys on Array exotic objects bypass `length` truncation — Trigger:** Assigning `a['1.0'] = 'x'` or `a[-1] = 'y'` on an array and then setting `a.length = 0`. **Observable signal:** `a.length` ignores `'1.0'` and `-1` (leaving length driven only by canonical array indices `0..2³²-2`), and truncating `a.length = 0` deletes `a[10]` while preserving `a['1.0'] === 'x'`. **Blast radius:** Using negative or decimal keys on arrays silently leaks memory after `.length = 0` resets and hides entries from `for...of` and `JSON.stringify`. **Decision/containment rule:** Validate non-negative integer indices before bracket writes on arrays, and use `Map` for arbitrary numeric or string keys. Proof: [`../examples/04-objects-prototypes-classes.test.js`](../examples/04-objects-prototypes-classes.test.js) › `"Array length invariant and non-index keys"` — asserts `a[10]` becomes `undefined` while `a['1.0']` remains `'x'` after `a.length = 0`.
+- **TypedArray canonical numeric keys ignore out-of-bounds and fractional writes — Trigger:** Writing `ta[5] = 1`, `ta[1.5] = 1`, or `ta['-0'] = 1` onto a `new Uint8Array(2)`. **Observable signal:** All three writes are silently discarded with no error and `Reflect.ownKeys(ta)` stays `['0', '1']`, while `ta[0] = 257` wraps modulo 256 to `1` and `Uint8ClampedArray` clamps `300` to `255`. **Blast radius:** Typos in floating-point index math or buffer-overflow offsets silently drop updates instead of throwing, corrupting binary protocols or image buffers. **Decision/containment rule:** Check `Number.isInteger(idx) && idx >= 0 && idx < ta.length` explicitly at binary write boundaries and pick `Uint8ClampedArray` only when clamping is intended. Proof: [`../examples/04-objects-prototypes-classes.test.js`](../examples/04-objects-prototypes-classes.test.js) › `"TypedArrays ignore out-of-bounds and non-integer numeric keys"` — asserts `Reflect.ownKeys(ta)` is `['0', '1']`, `ta[0] === 1`, and clamped `300` becomes `255`.
+
+## Continuity
+
+- **Previous module:** [Module 03: Execution contexts, scope, closures and `this`](03-execution-contexts-scope-closures.md) establishes how `this` and `super` home objects are bound during method and constructor calls.
+- **Next module:** [Module 05: Iterators, generators and async iteration](05-iterators-generators.md) builds on well-known symbols (`Symbol.iterator`) and object internal methods to define iteration protocols.
+- **Study path:** Stop 4 in the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [languages/typescript · Module 05: Classes, mutability and TS-only syntax](../../../languages/typescript/modules/05-classes-mutability-and-ts-only-syntax.md) owns `useDefineForClassFields`, `readonly`, and TypeScript `private` vs `#private` typing; this track owns ECMAScript descriptors, `[[Get]]`/`[[Set]]`, prototypes, and class runtime semantics.
 
 ## Interview Drill
 

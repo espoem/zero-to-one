@@ -1,29 +1,19 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
-
-// ---------------------------------------------------------------------------
-// 1. Growth factor g: total element copies < n * g / (g - 1)
-// ---------------------------------------------------------------------------
-function simulateGrowth(
-  n: number,
-  grow: (cap: number) => number,
-): { copies: number; finalCap: number } {
-  let cap = 1;
-  let copies = 0;
-  for (let size = 0; size < n; size++) {
-    if (size === cap) {
-      copies += size;
-      const next = grow(cap);
-      assert.ok(next > cap, 'growth policy must strictly increase capacity');
-      cap = next;
-    }
-  }
-  return { copies, finalCap: cap };
-}
-
-// V8: JSObject::NewElementsCapacity(old) = old + (old >> 1) + kMinAddedElementsCapacity (16 at time of writing)
-const v8Grow = (cap: number) => cap + (cap >> 1) + 16;
+import {
+  simulateGrowth,
+  v8Grow,
+  buildRho,
+  floyd,
+  reverseList,
+  popcountSwar,
+  popcountNaive,
+  submasks,
+  gosper,
+} from './lib/02b-linear-structures-deep.ts';
+import type { LNode } from './lib/02b-linear-structures-deep.ts';
+import { HeadIndexQueue, TwoStackQueue, MinStack } from './lib/02b-queues-and-min-stack.ts';
 
 describe('Module 02 (deep): dynamic array growth factors', () => {
   it('copies stay below n g / (g - 1) for g in {1.5, 2, 4}', () => {
@@ -79,33 +69,6 @@ describe('Module 02 (deep): specification-level cost of shift()', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 3. Head-index queue with compaction: amortized O(1)
-// ---------------------------------------------------------------------------
-class HeadIndexQueue<T> {
-  private items: T[] = [];
-  private head = 0;
-  moved = 0;
-  get length(): number {
-    return this.items.length - this.head;
-  }
-  enqueue(x: T): void {
-    this.items.push(x);
-  }
-  dequeue(): T | undefined {
-    if (this.head === this.items.length) return undefined;
-    const x = this.items[this.head];
-    this.items[this.head] = undefined as T; // release reference for GC
-    this.head++;
-    if (this.head >= 32 && this.head * 2 >= this.items.length) {
-      this.moved += this.items.length - this.head;
-      this.items = this.items.slice(this.head);
-      this.head = 0;
-    }
-    return x;
-  }
-}
-
 describe('Module 02 (deep): head-index queue', () => {
   it('property: behaves like a naive queue and moves at most one element per dequeue', () => {
     fc.assert(
@@ -132,46 +95,6 @@ describe('Module 02 (deep): head-index queue', () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// 4. Two-stack queue and min-stack
-// ---------------------------------------------------------------------------
-class TwoStackQueue<T> {
-  private inbox: T[] = [];
-  private outbox: T[] = [];
-  transfers = 0;
-  lastTransfer = 0;
-  enqueue(x: T): void {
-    this.inbox.push(x);
-  }
-  dequeue(): T | undefined {
-    this.lastTransfer = 0;
-    if (this.outbox.length === 0) {
-      while (this.inbox.length > 0) {
-        this.outbox.push(this.inbox.pop() as T);
-        this.transfers++;
-        this.lastTransfer++;
-      }
-    }
-    return this.outbox.pop();
-  }
-}
-
-class MinStack {
-  private data: number[] = [];
-  private mins: number[] = []; // mins[i] = min(data[0..i])
-  push(x: number): void {
-    this.data.push(x);
-    this.mins.push(this.mins.length === 0 ? x : Math.min(x, this.mins[this.mins.length - 1]!));
-  }
-  pop(): number | undefined {
-    this.mins.pop();
-    return this.data.pop();
-  }
-  min(): number | undefined {
-    return this.mins[this.mins.length - 1];
-  }
-}
 
 describe('Module 02 (deep): queue from two stacks, min-stack', () => {
   it('each element is transferred at most once, but a single dequeue can cost n', () => {
@@ -230,70 +153,6 @@ describe('Module 02 (deep): queue from two stacks, min-stack', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 5. Linked lists: reversal invariant and Floyd cycle detection
-// ---------------------------------------------------------------------------
-interface LNode {
-  val: number;
-  next: LNode | null;
-}
-
-function buildRho(mu: number, lambda: number): { head: LNode | null; nodes: LNode[] } {
-  // mu tail nodes followed by a cycle of lambda nodes; lambda = 0 means acyclic with mu nodes.
-  const total = mu + lambda;
-  const nodes: LNode[] = Array.from({ length: total }, (_, i) => ({ val: i, next: null }));
-  for (let i = 0; i + 1 < total; i++) nodes[i]!.next = nodes[i + 1]!;
-  if (lambda > 0) nodes[total - 1]!.next = nodes[mu]!;
-  return { head: nodes[0] ?? null, nodes };
-}
-
-function floyd(
-  head: LNode | null,
-): { meetStep: number; mu: number; lambda: number; meetNode: LNode } | null {
-  let slow = head;
-  let fast = head;
-  let steps = 0;
-  while (fast !== null && fast.next !== null) {
-    slow = slow!.next;
-    fast = fast.next.next;
-    steps++;
-    if (slow === fast) {
-      let mu = 0;
-      let a = head!;
-      let b = slow!;
-      while (a !== b) {
-        a = a.next!;
-        b = b.next!;
-        mu++;
-      }
-      let lambda = 1;
-      let c = a.next!;
-      while (c !== a) {
-        c = c.next!;
-        lambda++;
-      }
-      return { meetStep: steps, mu, lambda, meetNode: slow! };
-    }
-  }
-  return null;
-}
-
-function reverseList(
-  head: LNode | null,
-  check: (prev: LNode | null, curr: LNode | null) => void,
-): LNode | null {
-  let prev: LNode | null = null;
-  let curr = head;
-  while (curr !== null) {
-    check(prev, curr); // invariant: prev heads the reversed prefix, curr heads the untouched suffix
-    const next: LNode | null = curr.next;
-    curr.next = prev;
-    prev = curr;
-    curr = next;
-  }
-  return prev;
-}
-
 describe('Module 02 (deep): linked list algorithms', () => {
   it("reversal keeps the invariant 'reversed prefix + untouched suffix' at every iteration", () => {
     fc.assert(
@@ -350,42 +209,6 @@ describe('Module 02 (deep): linked list algorithms', () => {
     assert.equal(r.mu, 3);
   });
 });
-
-// ---------------------------------------------------------------------------
-// 6. Bit tricks with proofs
-// ---------------------------------------------------------------------------
-function popcountSwar(x: number): number {
-  let v = x >>> 0;
-  v = v - ((v >>> 1) & 0x55555555);
-  v = (v & 0x33333333) + ((v >>> 2) & 0x33333333);
-  v = (v + (v >>> 4)) & 0x0f0f0f0f;
-  return Math.imul(v, 0x01010101) >>> 24;
-}
-
-function popcountNaive(x: number): number {
-  let c = 0;
-  for (let v = x >>> 0; v !== 0; v >>>= 1) c += v & 1;
-  return c;
-}
-
-function* submasks(mask: number): Generator<number> {
-  for (let s = mask; s > 0; s = (s - 1) & mask) yield s;
-}
-
-function* gosper(n: number, k: number): Generator<number> {
-  if (k === 0) {
-    yield 0;
-    return;
-  }
-  let x = (1 << k) - 1;
-  const limit = 1 << n;
-  while (x < limit) {
-    yield x;
-    const c = x & -x;
-    const r = x + c;
-    x = (((r ^ x) >>> 2) / c) | r;
-  }
-}
 
 describe('Module 02 (deep): bit manipulation', () => {
   it('property: SWAR popcount equals the naive loop for every uint32', () => {

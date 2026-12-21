@@ -22,7 +22,7 @@ An architect is designing a critical payment API in a cloud region with three Av
 - Why not A: Dynamic autoscaling relies directly on the EC2 control plane API, which is actively failing during the outage.
 - Why not C: Regional DNS failover takes several minutes to propagate due to client TTL caching and introduces cross-region latency.
 - Why not D: Retrying failed control-plane API calls during an outage exacerbates provider rate limiting and fails when the API itself is down.
-- Ref: [modules/01-cloud-model-and-shared-responsibility.md](../modules/01-cloud-model-and-shared-responsibility.md), [AWS Static Stability Guide](https://docs.aws.amazon.com/whitepapers/latest/aws-reliability-pillar/static-stability-using-availability-zones.html)
+- Ref: [modules/01-cloud-model-and-shared-responsibility.md](../modules/01-cloud-model-and-shared-responsibility.md#4-control-plane-vs-data-plane-and-static-stability), [AWS Static Stability Guide](https://docs.aws.amazon.com/whitepapers/latest/aws-reliability-pillar/static-stability-using-availability-zones.html)
 
 </details>
 
@@ -42,7 +42,7 @@ A high-throughput SaaS platform hosts 1,000 enterprise tenants on a shared clust
 - Why not A: Standard round-robin spreads the poison pill to all 8 nodes, crashing the entire cluster and impacting 100% of tenants.
 - Why not B: Consistent hashing without shuffle sharding does not limit the blast radius when a poison pill causes cascading node failures.
 - Why not D: Blue/green clustering doubles infrastructure cost without isolating malicious tenant workloads from each other.
-- Ref: [modules/11-resilience-dr-and-multi-region.md](../modules/11-resilience-dr-and-multi-region.md), [Amazon Builders' Library: Workload Isolation using Shuffle-Sharding](https://aws.amazon.com/builders-library/workload-isolation-using-shuffle-sharding/)
+- Ref: [modules/11-resilience-dr-and-multi-region.md](../modules/11-resilience-dr-and-multi-region.md#4-shuffle-sharding-mathematical-blast-radius-containment), [Amazon Builders' Library: Workload Isolation using Shuffle-Sharding](https://aws.amazon.com/builders-library/workload-isolation-using-shuffle-sharding/)
 
 </details>
 
@@ -62,7 +62,7 @@ A mission-critical financial ledger requires a Recovery Point Objective (RPO) of
 - Why not A: 5-minute snapshots result in an RPO of up to 5 minutes of lost data, and restoring snapshots takes tens of minutes (violating RTO).
 - Why not B: Asynchronous replicas suffer from replication lag, resulting in an RPO > 0 (data loss upon sudden primary termination).
 - Why not D: Daily logical backups result in up to 24 hours of data loss (RPO = 24h) and hours to restore.
-- Ref: [modules/08-managed-databases.md](../modules/08-managed-databases.md), [AWS RDS Multi-AZ Architecture](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZ.html)
+- Ref: [modules/08-managed-databases.md](../modules/08-managed-databases.md#1-high-availability-synchronous-standbys-vs-asynchronous-read-replicas), [AWS RDS Multi-AZ Architecture](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZ.html)
 
 </details>
 
@@ -82,7 +82,7 @@ An engineering team deploys a stateless web application across three Availabilit
 - Why not A: Cross-zone load balancing distributes traffic evenly across all AZs but does not monitor individual target instance health.
 - Why not C: Sticky sessions pin a user to a specific instance, which actually worsens availability if that instance becomes unhealthy.
 - Why not D: Anycast routing provides global edge ingress but does not perform application-layer target health validation.
-- Ref: [modules/05-load-balancing-edge-and-dns.md](../modules/05-load-balancing-edge-and-dns.md), [ALB Target Group Health Checks](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/target-group-health-checks.html)
+- Ref: [modules/05-load-balancing-edge-and-dns.md](../modules/05-load-balancing-edge-and-dns.md#3-health-checks-and-connection-draining), [ALB Target Group Health Checks](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/target-group-health-checks.html)
 
 </details>
 
@@ -102,7 +102,7 @@ A distributed microservice architecture is deployed across multiple cloud region
 - Why not A: TCP RST cannot be sent by destroyed or severed infrastructure.
 - Why not B: Authoritative DNS servers are hosted on global anycast networks separate from regional compute infrastructure.
 - Why not D: BGP routes withdraw in seconds; DNS client caching is the application-level impediment.
-- Ref: [modules/05-load-balancing-edge-and-dns.md](../modules/05-load-balancing-edge-and-dns.md), [AWS Java SDK DNS Cache Configuration](https://docs.aws.amazon.com/sdk-for-java/latest/developer-guide/jvm-ttl-setting.html)
+- Ref: [modules/05-load-balancing-edge-and-dns.md](../modules/05-load-balancing-edge-and-dns.md#5-dns-based-failover-and-the-ttl-caching-reality), [AWS Java SDK DNS Cache Configuration](https://docs.aws.amazon.com/sdk-for-java/latest/developer-guide/jvm-ttl-setting.html)
 
 </details>
 
@@ -126,7 +126,7 @@ In cloud IAM policy evaluation (such as AWS IAM or GCP IAM Conditions), what is 
 - Why not A: SCPs act as guardrails; an SCP Deny cannot be bypassed by an identity policy Allow.
 - Why not C: Evaluation is not sequential or chronological; explicit Deny is an absorbing element.
 - Why not D: The evaluation algorithm is completely deterministic and returns an explicit Deny without throwing.
-- Ref: [modules/03-identity-and-authorization-models.md](../modules/03-identity-and-authorization-models.md), [AWS IAM Policy Evaluation Logic](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html)
+- Ref: [modules/03-identity-and-authorization-models.md](../modules/03-identity-and-authorization-models.md#2-formal-iam-evaluation-algorithm), [AWS IAM Policy Evaluation Logic](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html)
 
 </details>
 
@@ -146,7 +146,7 @@ A DevOps team wants to configure a GitLab CI/CD pipeline to deploy Terraform inf
 - Why not A: Encrypting static keys still leaves a long-lived credential vulnerable to leaks, rotation overhead, and exfiltration.
 - Why not C: Storing root credentials anywhere is a severe violation of cloud security standards.
 - Why not D: Rotating IAM user passwords still relies on static user identities rather than ephemeral federated workload tokens.
-- Ref: [modules/03-identity-and-authorization-models.md](../modules/03-identity-and-authorization-models.md), [GitLab OIDC with AWS](https://docs.gitlab.com/ee/ci/cloud_services/aws/)
+- Ref: [modules/03-identity-and-authorization-models.md](../modules/03-identity-and-authorization-models.md#3-workload-identity-federation-eliminating-static-keys), [GitLab OIDC with AWS](https://docs.gitlab.com/ee/ci/cloud_services/aws/)
 
 </details>
 
@@ -166,7 +166,7 @@ A multi-tenant SaaS application running in AWS Account 1111 needs to access cust
 - Why not A: IP address conditions do not distinguish between legitimate and illegitimate calls made from the SaaS platform's compute fleet.
 - Why not C: Denying bucket deletion does not protect against unauthorized read/write access.
 - Why not D: DynamoDB resource policies have no effect on cross-account IAM role assumption for S3.
-- Ref: [modules/03-identity-and-authorization-models.md](../modules/03-identity-and-authorization-models.md), [AWS IAM Confused Deputy Prevention](https://docs.aws.amazon.com/IAM/latest/UserGuide/confused-deputy.html)
+- Ref: [modules/03-identity-and-authorization-models.md](../modules/03-identity-and-authorization-models.md#4-the-confused-deputy-problem-and-external-ids), [AWS IAM Confused Deputy Prevention](https://docs.aws.amazon.com/IAM/latest/UserGuide/confused-deputy.html)
 
 </details>
 
@@ -186,7 +186,7 @@ An enterprise organization enforces that no S3 buckets across any AWS account in
 - Why not A: AWS Config is a detective control; it detects non-compliance after the fact, creating a brief window of public exposure before remediation runs.
 - Why not C: Permission boundaries apply to specific IAM roles/users and can be bypassed by users who create unconstrained roles if not strictly governed.
 - Why not D: Lifecycle rules manage object transitions and expiration, not network access permissions.
-- Ref: [modules/02-resource-hierarchy-and-governance.md](../modules/02-resource-hierarchy-and-governance.md), [AWS Organizations Service Control Policies](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps.html)
+- Ref: [modules/02-resource-hierarchy-and-governance.md](../modules/02-resource-hierarchy-and-governance.md#4-policy-inheritance-and-service-control-policies-scps), [AWS Organizations Service Control Policies](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps.html)
 
 </details>
 
@@ -207,7 +207,7 @@ An architect is implementing a Break-Glass (emergency access) account procedure 
 - Why not A: Relying on the corporate SSO defeats the primary purpose of emergency break-glass access when the SSO itself fails.
 - Why not D: Break-glass credentials must never be used for routine maintenance.
 - Why not E: Storing emergency access keys in Git repositories creates an immediate severe credential leak risk.
-- Ref: [modules/02-resource-hierarchy-and-governance.md](../modules/02-resource-hierarchy-and-governance.md), [AWS Well-Architected Security Pillar: Emergency Access](https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/emergency-access.html)
+- Ref: [modules/02-resource-hierarchy-and-governance.md](../modules/02-resource-hierarchy-and-governance.md#5-break-glass-emergency-architecture), [AWS Well-Architected Security Pillar: Emergency Access](https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/emergency-access.html)
 
 </details>
 
@@ -231,7 +231,7 @@ An organization has three Virtual Private Clouds (VPC-A, VPC-B, and VPC-C). VPC-
 - Why not A: VPC peering routes native private IP packets without NAT.
 - Why not C: Security groups can reference peered security groups or CIDR blocks across accounts.
 - Why not D: VPC peering has no aggregate bandwidth bottleneck; packets traverse the cloud provider's direct physical fabric.
-- Ref: [modules/04-virtual-networking.md](../modules/04-virtual-networking.md), [AWS VPC Peering Limitations](https://docs.aws.amazon.com/vpc/latest/peering/vpc-peering-basics.html#vpc-peering-limitations)
+- Ref: [modules/04-virtual-networking.md](../modules/04-virtual-networking.md#6-peering-non-transitivity-and-transit-routers), [AWS VPC Peering Limitations](https://docs.aws.amazon.com/vpc/latest/peering/vpc-peering-basics.html#vpc-peering-limitations)
 
 </details>
 
@@ -251,7 +251,7 @@ A cloud architect must allocate private IP subnets for a production VPC in `10.1
 - Why not B: A `/24` subnet provides only 251 usable cloud IP addresses, which is far below the required 1,000.
 - Why not C: A `/26` subnet provides only 59 usable IPs.
 - Why not D: Three `/18` subnets would consume $3 \times 16,384 = 49,152$ addresses, leaving insufficient contiguous space for three separate private tiers.
-- Ref: [modules/04-virtual-networking.md](../modules/04-virtual-networking.md), [RFC 4632](https://datatracker.ietf.org/doc/html/rfc4632)
+- Ref: [modules/04-virtual-networking.md](../modules/04-virtual-networking.md#1-rfc-1918-cidr-planning-and-the-overlap-disaster), [RFC 4632](https://datatracker.ietf.org/doc/html/rfc4632)
 
 </details>
 
@@ -271,7 +271,7 @@ Instances in a private subnet must download software patches from external publi
 - Why not A: Routing a private subnet directly to an Internet Gateway makes instances public if they have public IPs, or leaves them without internet access if they lack public IPs.
 - Why not C: Transit Gateway connects internal VPCs and on-premises networks; it does not provide internet NAT functionality.
 - Why not D: S3 VPC endpoints provide access only to Amazon S3, not general internet package repositories.
-- Ref: [modules/04-virtual-networking.md](../modules/04-virtual-networking.md), [AWS NAT Gateway Documentation](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html)
+- Ref: [modules/04-virtual-networking.md](../modules/04-virtual-networking.md#3-subnets-route-tables-and-egress-architecture), [AWS NAT Gateway Documentation](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html)
 
 </details>
 
@@ -291,7 +291,7 @@ An enterprise backend running in a private subnet communicates with Amazon S3. T
 - Why not B: Moving production compute into public subnets creates severe security risks and does not eliminate bandwidth overhead.
 - Why not C: Global Accelerator adds additional hourly and per-GB charges and is used for public ingress optimization.
 - Why not D: Compressing files reduces payload volume but still incurs NAT per-GB charges for the remaining data.
-- Ref: [modules/04-virtual-networking.md](../modules/04-virtual-networking.md), [AWS Gateway Endpoints](https://docs.aws.amazon.com/vpc/latest/privatelink/gateway-endpoints.html)
+- Ref: [modules/04-virtual-networking.md](../modules/04-virtual-networking.md#5-private-access-to-paas-endpoints-vs-internet-traversal), [AWS Gateway Endpoints](https://docs.aws.amazon.com/vpc/latest/privatelink/gateway-endpoints.html)
 
 </details>
 
@@ -311,7 +311,7 @@ What is the fundamental architectural difference between Cloud Security Groups a
 - Why not A: This inverts the real mechanics; SGs are stateful, NACLs are stateless.
 - Why not B: SGs apply to instances/ENIs, whereas NACLs apply to subnets.
 - Why not D: Security groups only support Allow rules (implicit deny); NACLs support numbered Allow and Deny rules.
-- Ref: [modules/04-virtual-networking.md](../modules/04-virtual-networking.md), [AWS Comparison of SGs and NACLs](https://docs.aws.amazon.com/vpc/latest/userguide/VPC_Security.html#VPC_Security_Comparison)
+- Ref: [modules/04-virtual-networking.md](../modules/04-virtual-networking.md#4-stateful-vs-stateless-filtering-security-groups-vs-nacls), [AWS Comparison of SGs and NACLs](https://docs.aws.amazon.com/vpc/latest/userguide/VPC_Security.html#VPC_Security_Comparison)
 
 </details>
 
@@ -335,7 +335,7 @@ A data engineering team configures an S3 Lifecycle rule that transitions objects
 - Why not A: Glacier base storage per GB ($0.0036/GB) is much cheaper than Standard ($0.023/GB); the trap lies in minimum duration and per-request transition fees.
 - Why not C: Versioning is not mentioned as the root cause of the lifecycle transition penalties.
 - Why not D: In-region lifecycle transitions do not incur cross-region transfer fees.
-- Ref: [modules/07-storage-classes-and-durability.md](../modules/07-storage-classes-and-durability.md), [AWS S3 Pricing Guidelines](https://aws.amazon.com/s3/pricing/)
+- Ref: [modules/07-storage-classes-and-durability.md](../modules/07-storage-classes-and-durability.md#2-storage-tiers-and-minimum-retention-penalties), [AWS S3 Pricing Guidelines](https://aws.amazon.com/s3/pricing/)
 
 </details>
 
@@ -355,7 +355,7 @@ A healthcare provider must store patient medical scans in an object store to sat
 - Why not A: MFA Delete can still be disabled by the root account user.
 - Why not C: Governance Mode allows users with specific IAM permissions (`s3:BypassGovernanceRetention`) to delete the objects or alter the retention period.
 - Why not D: Replicated objects without Object Lock can still be deleted by an administrator.
-- Ref: [modules/07-storage-classes-and-durability.md](../modules/07-storage-classes-and-durability.md), [AWS S3 Object Lock Overview](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-overview.html)
+- Ref: [modules/07-storage-classes-and-durability.md](../modules/07-storage-classes-and-durability.md#4-object-lock-worm-compliance-architecture), [AWS S3 Object Lock Overview](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-overview.html)
 
 </details>
 
@@ -375,7 +375,7 @@ A global banking application requires globally distributed transactions across N
 - Why not A: DynamoDB Global Tables uses multi-master asynchronous replication with "last-writer-wins" conflict resolution, providing eventual consistency.
 - Why not C: Eventual consistency in Cosmos DB does not provide external serializable consistency.
 - Why not D: PostgreSQL asynchronous read replicas suffer from replication lag and do not support global multi-region distributed transactions.
-- Ref: [modules/08-managed-databases.md](../modules/08-managed-databases.md), [Google Spanner Paper (Corbett et al.)](https://research.google/pubs/pub39966/)
+- Ref: [modules/08-managed-databases.md](../modules/08-managed-databases.md#google-cloud-spanner-and-truetime), [Google Spanner Paper (Corbett et al.)](https://research.google/pubs/pub39966/)
 
 </details>
 
@@ -395,7 +395,7 @@ An organization runs serverless AWS Lambda functions that trigger heavily during
 - Why not A: PostgreSQL allocates 5–10 MB of RAM per connection; setting `max_connections = 5,000` causes database server OOM crashes.
 - Why not C: S3 is an object store, not a relational transactional database.
 - Why not D: Setting reserved concurrency to 2,000 ensures Lambda can spawn 2,000 instances, which directly worsens the connection exhaustion problem!
-- Ref: [modules/08-managed-databases.md](../modules/08-managed-databases.md), [Amazon RDS Proxy Concepts](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-proxy.html)
+- Ref: [modules/08-managed-databases.md](../modules/08-managed-databases.md#5-connection-pooling-for-serverless-workloads), [Amazon RDS Proxy Concepts](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-proxy.html)
 
 </details>
 
@@ -415,7 +415,7 @@ When evaluating block storage (such as AWS EBS gp3 vs io2) for high-performance 
 - Why not A: MB/s throughput governs large sequential block streaming (e.g., video rendering or data warehouse scans), not random transactional I/O.
 - Why not C: Durability measures data preservation against loss, not runtime I/O speed.
 - Why not D: Volume size determines storage capacity, although in older volume types (gp2) IOPS were tied to size.
-- Ref: [modules/07-storage-classes-and-durability.md](../modules/07-storage-classes-and-durability.md), [AWS EBS Volume Types](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-volume-types.html)
+- Ref: [modules/07-storage-classes-and-durability.md](../modules/07-storage-classes-and-durability.md#3-block-storage-vs-file-storage), [AWS EBS Volume Types](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-volume-types.html)
 
 </details>
 
@@ -439,7 +439,7 @@ A microservice receives messages from an Amazon SQS queue. A worker process read
 - Why not A: DLQ only receives the message after it has failed processing multiple times (`maxReceiveCount`).
 - Why not C: Long polling governs how long `ReceiveMessage` waits for new messages when the queue is empty.
 - Why not D: Content-based deduplication prevents duplicate messages from being added to FIFO queues.
-- Ref: [modules/09-messaging-and-event-driven-integration.md](../modules/09-messaging-and-event-driven-integration.md), [Amazon SQS Visibility Timeout](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-visibility-timeout.html)
+- Ref: [modules/09-messaging-and-event-driven-integration.md](../modules/09-messaging-and-event-driven-integration.md#3-visibility-timeout-poison-messages-and-dlqs), [Amazon SQS Visibility Timeout](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-visibility-timeout.html)
 
 </details>
 
@@ -459,7 +459,7 @@ Because cloud message queues (such as standard Amazon SQS or Azure Queue Storage
 - Why not A: Synchronous HTTP endpoints also suffer from network timeouts and duplicate retries.
 - Why not C: A visibility timeout of 0 causes immediate redelivery to competing workers, causing massive duplication!
 - Why not D: Producer buffering does not eliminate consumer-side duplicate receipt during redeliveries.
-- Ref: [modules/09-messaging-and-event-driven-integration.md](../modules/09-messaging-and-event-driven-integration.md), [AWS SQS Idempotent Message Handling](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/)
+- Ref: [modules/09-messaging-and-event-driven-integration.md](../modules/09-messaging-and-event-driven-integration.md#4-consumer-idempotency-and-the-transactional-outbox-pattern), [AWS SQS Idempotent Message Handling](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/)
 
 </details>
 
@@ -479,7 +479,7 @@ An e-commerce order checkout process spans three microservices: Inventory Servic
 - Why not A: Pub/sub without coordination cannot manage multi-step failures and rollback states.
 - Why not C: The Bulkhead pattern isolates resource pools (e.g., thread pools); it does not manage distributed transactions.
 - Why not D: Shared NFS creates a massive single point of failure and scalability bottleneck.
-- Ref: [modules/10-serverless-and-durable-workflows.md](../modules/10-serverless-and-durable-workflows.md), [Microservices Saga Pattern](https://microservices.io/patterns/data/saga.html)
+- Ref: [modules/10-serverless-and-durable-workflows.md](../modules/10-serverless-and-durable-workflows.md#3-the-distributed-saga-pattern-compensating-transactions), [Microservices Saga Pattern](https://microservices.io/patterns/data/saga.html)
 
 </details>
 
@@ -499,7 +499,7 @@ A downstream authentication service experiences a brief 10-second database freez
 - Why not A: Disabling retries prevents transient fault recovery for legitimate requests.
 - Why not C: Increasing CPU does not resolve synchronized traffic stampedes.
 - Why not D: HTTP/2 multiplexing does not prevent application-level retry amplification.
-- Ref: [modules/10-serverless-and-durable-workflows.md](../modules/10-serverless-and-durable-workflows.md), [Amazon Builders' Library: Timeouts, Retries, and Backoff with Jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/)
+- Ref: [modules/10-serverless-and-durable-workflows.md](../modules/10-serverless-and-durable-workflows.md#4-retries-timeouts-and-exponential-backoff-with-jitter), [Amazon Builders' Library: Timeouts, Retries, and Backoff with Jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/)
 
 </details>
 
@@ -519,7 +519,7 @@ What is the primary role of a Dead Letter Queue (DLQ) in an asynchronous event-d
 - Why not A: High-priority messages are handled via priority queues, not DLQs.
 - Why not C: DLQs do not cache messages; they hold failed messages for inspection.
 - Why not D: Broadcasting to multiple queues is the role of Pub/Sub topics (e.g. SNS/EventBridge), not DLQs.
-- Ref: [modules/09-messaging-and-event-driven-integration.md](../modules/09-messaging-and-event-driven-integration.md), [AWS SQS Dead-Letter Queues](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html)
+- Ref: [modules/09-messaging-and-event-driven-integration.md](../modules/09-messaging-and-event-driven-integration.md#3-visibility-timeout-poison-messages-and-dlqs), [AWS SQS Dead-Letter Queues](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html)
 
 </details>
 
@@ -543,7 +543,7 @@ A Kubernetes cluster running in `us-east-1` spans three Availability Zones (`us-
 - Why not A: Consolidating all services into a single AZ destroys high availability and creates a catastrophic single point of failure.
 - Why not C: NAT gateways are for outbound internet traffic and add additional data processing costs ($0.045/GB), not internal pod traffic.
 - Why not D: Polling S3 for real-time gRPC microservice calls introduces intolerable latency and massive S3 PUT/GET request fees.
-- Ref: [modules/14-cost-and-finops.md](../modules/14-cost-and-finops.md), [Kubernetes Topology Aware Routing](https://kubernetes.io/docs/concepts/services-networking/topology-aware-routing/)
+- Ref: [modules/14-cost-and-finops.md](../modules/14-cost-and-finops.md#1-cloud-pricing-dimensions-the-hidden-network-traps), [Kubernetes Topology Aware Routing](https://kubernetes.io/docs/concepts/services-networking/topology-aware-routing/)
 
 </details>
 
@@ -563,7 +563,7 @@ An engineering department has steady-state baseline compute usage of 50 c6g.2xla
 - Why not A: 1-Year No Upfront plans provide only $\approx 25 - 35\%$ discounts.
 - Why not C: Spot instances can be interrupted and reclaimed with a 2-minute notice, making them unsuitable for steady-state baseline workloads requiring guaranteed continuous execution.
 - Why not D: On-Demand Capacity Reservations guarantee capacity but provide zero pricing discount unless paired with Savings Plans.
-- Ref: [modules/14-cost-and-finops.md](../modules/14-cost-and-finops.md), [AWS Savings Plans Overview](https://aws.amazon.com/savings-plans/)
+- Ref: [modules/14-cost-and-finops.md](../modules/14-cost-and-finops.md#2-commitment-discounts-savings-plans-and-reserved-instances), [AWS Savings Plans Overview](https://aws.amazon.com/savings-plans/)
 
 </details>
 
@@ -583,7 +583,7 @@ A company generates 200 GB of application logs per day into Amazon CloudWatch Lo
 - Why not A: CloudWatch never purges logs unless a retention period is explicitly defined.
 - Why not B: CloudWatch does not automatically transition logs to Glacier.
 - Why not D: BigQuery is a Google Cloud service; CloudWatch does not natively export there.
-- Ref: [modules/13-observability-and-operations.md](../modules/13-observability-and-operations.md), [AWS CloudWatch Logs Retention](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/Working-with-log-groups-and-streams.html)
+- Ref: [modules/13-observability-and-operations.md](../modules/13-observability-and-operations.md#4-log-cost-control-and-retention-traps), [AWS CloudWatch Logs Retention](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/Working-with-log-groups-and-streams.html)
 
 </details>
 
@@ -603,7 +603,7 @@ What is the core distinction between **Showback** and **Chargeback** in FinOps o
 - Why not B: Both methodologies apply across all cloud resources regardless of compute architecture.
 - Why not C: Neither methodology is tied to a specific infrastructure tool.
 - Why not D: Both are vendor-neutral financial governance practices.
-- Ref: [modules/14-cost-and-finops.md](../modules/14-cost-and-finops.md), [FinOps Foundation Framework](https://www.finops.org/framework/)
+- Ref: [modules/14-cost-and-finops.md](../modules/14-cost-and-finops.md#4-tagging-governance-showback-vs-chargeback), [FinOps Foundation Framework](https://www.finops.org/framework/)
 
 </details>
 
@@ -623,13 +623,15 @@ A video streaming platform serves 50 PB of video downloads per month to public i
 - Why not A: Glacier Flexible Retrieval is for cold archiving with multi-hour retrieval times and charges standard egress fees upon download.
 - Why not C: Azure Blob Archive has high retrieval fees and still incurs egress bandwidth charges.
 - Why not D: EBS volumes are regional block storage attached to individual VMs, not global object stores.
-- Ref: [modules/14-cost-and-finops.md](../modules/14-cost-and-finops.md), [Cloudflare R2 Documentation](https://developers.cloudflare.com/r2/)
+- Ref: [modules/14-cost-and-finops.md](../modules/14-cost-and-finops.md#1-cloud-pricing-dimensions-the-hidden-network-traps), [Cloudflare R2 Documentation](https://developers.cloudflare.com/r2/)
 
 </details>
 
 ---
 
-## Domain Comprehensive Mock Exam (Questions 031–065)
+## Domain Comprehensive Mock Exam (Questions 031–065, 35 Questions · 45 Minutes)
+
+**Time limit:** 45 minutes. **Questions:** 35 (`Q-CLOUD-031`–`Q-CLOUD-065`).
 
 ### Q-CLOUD-031 · Secure Identity, Access & Governance · difficulty 2 · single
 
@@ -647,7 +649,7 @@ Which HTTP header does an AWS SDK client pass when authenticating to AWS API ser
 - Why not A: AWS SigV4 does not use simple OAuth Bearer tokens for core API calls.
 - Why not C: `X-Auth-Key` is a Cloudflare API header.
 - Why not D: Basic auth is not used for AWS APIs.
-- Ref: [modules/03-identity-and-authorization-models.md](../modules/03-identity-and-authorization-models.md), [AWS Signature Version 4 Documentation](https://docs.aws.amazon.com/general/latest/gr/signing_aws_requests.html)
+- Ref: [modules/03-identity-and-authorization-models.md](../modules/03-identity-and-authorization-models.md#3-workload-identity-federation-eliminating-static-keys), [AWS Signature Version 4 Documentation](https://docs.aws.amazon.com/general/latest/gr/signing_aws_requests.html)
 
 </details>
 
@@ -667,7 +669,7 @@ An engineer configures an EC2 instance in a public subnet with a public IP addre
 - Why not B: RAM size has no bearing on network routing.
 - Why not C: Internet Gateways attach at the VPC level, not inside individual subnets.
 - Why not D: IPv4 internet gateways route IPv4 traffic natively.
-- Ref: [modules/04-virtual-networking.md](../modules/04-virtual-networking.md), [AWS Internet Gateways](https://docs.aws.amazon.com/vpc/latest/userguide/VPC_Internet_Gateway.html)
+- Ref: [modules/04-virtual-networking.md](../modules/04-virtual-networking.md#3-subnets-route-tables-and-egress-architecture), [AWS Internet Gateways](https://docs.aws.amazon.com/vpc/latest/userguide/VPC_Internet_Gateway.html)
 
 </details>
 
@@ -687,7 +689,7 @@ A distributed microservice relies on Amazon Route 53 Application Recovery Contro
 - Why not A: Route 53 ARC has an hourly provisioning charge.
 - Why not C: Route 53 ARC cannot force client JVM memory cache expiration.
 - Why not D: ARC operates at the DNS/routing level and does not disable TCP.
-- Ref: [modules/01-cloud-model-and-shared-responsibility.md](../modules/01-cloud-model-and-shared-responsibility.md), [AWS Route 53 ARC Architecture](https://docs.aws.amazon.com/r53recovery/latest/dg/what-is-route-53-recovery.html)
+- Ref: [modules/01-cloud-model-and-shared-responsibility.md](../modules/01-cloud-model-and-shared-responsibility.md#3-failure-domains-regions-availability-zones-and-edge), [AWS Route 53 ARC Architecture](https://docs.aws.amazon.com/r53recovery/latest/dg/what-is-route-53-recovery.html)
 
 </details>
 
@@ -707,7 +709,7 @@ A legacy database backup process uploads uncompressed 500 GB database dumps into
 - Why not B: S3 Select queries structured data using SQL; it does not handle ingestion.
 - Why not C: S3 Express One Zone is a single-AZ ultra-low latency tier, not an upload resiliency mechanism.
 - Why not D: Object tagging manages metadata; it does not split upload streams.
-- Ref: [modules/07-storage-classes-and-durability.md](../modules/07-storage-classes-and-durability.md), [AWS S3 Multipart Upload](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html)
+- Ref: [modules/07-storage-classes-and-durability.md](../modules/07-storage-classes-and-durability.md#1-object-storage-durability-vs-availability), [AWS S3 Multipart Upload](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html)
 
 </details>
 
@@ -727,7 +729,7 @@ An organization wants to restrict all developers in an AWS Organization from pro
 - Why not B: Security groups operate within subnets; they cannot prevent provisioning resources in other regions.
 - Why not C: Removing payment information causes account suspension.
 - Why not D: Developer client configuration files can be trivially edited or bypassed.
-- Ref: [modules/02-resource-hierarchy-and-governance.md](../modules/02-resource-hierarchy-and-governance.md), [AWS SCP Region Restriction Example](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps_examples_general.html#example-scp-deny-region)
+- Ref: [modules/02-resource-hierarchy-and-governance.md](../modules/02-resource-hierarchy-and-governance.md#4-policy-inheritance-and-service-control-policies-scps), [AWS SCP Region Restriction Example](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps_examples_general.html#example-scp-deny-region)
 
 </details>
 
@@ -747,7 +749,7 @@ In the NIST SP 800-145 definition of cloud computing, which characteristic guara
 - Why not A: On-demand self-service means consumers can unilaterally provision capabilities without human interaction with the provider.
 - Why not C: Broad network access means capabilities are accessible over standard network mechanisms via heterogeneous thin/thick clients.
 - Why not D: Resource pooling means provider resources are pooled to serve multiple consumers using a multi-tenant model.
-- Ref: [modules/01-cloud-model-and-shared-responsibility.md](../modules/01-cloud-model-and-shared-responsibility.md), [NIST SP 800-145](https://csrc.nist.gov/publications/detail/sp/800-145/final)
+- Ref: [modules/01-cloud-model-and-shared-responsibility.md](../modules/01-cloud-model-and-shared-responsibility.md#1-formal-foundations-nist-sp-800-145), [NIST SP 800-145](https://csrc.nist.gov/publications/detail/sp/800-145/final)
 
 </details>
 
@@ -767,7 +769,7 @@ An order fulfillment workflow must ensure that order events with the same `custo
 - Why not A: Standard queues do not guarantee strict order and allow out-of-order delivery.
 - Why not C: Fanout exchanges broadcast to all queues without partition-key ordering guarantees.
 - Why not D: Redis Pub/Sub provides no durability, persistence, or per-key serialization guarantees.
-- Ref: [modules/09-messaging-and-event-driven-integration.md](../modules/09-messaging-and-event-driven-integration.md), [AWS SQS FIFO Message Grouping](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/using-messagegroupid-property.html)
+- Ref: [modules/09-messaging-and-event-driven-integration.md](../modules/09-messaging-and-event-driven-integration.md#1-queues-vs-topics-vs-streams), [AWS SQS FIFO Message Grouping](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/using-messagegroupid-property.html)
 
 </details>
 
@@ -787,7 +789,7 @@ According to the FinOps Foundation, what are the three iterative lifecycle phase
 - Why not A: That is the traditional software development lifecycle.
 - Why not C: That describes an ETL data pipeline.
 - Why not D: That describes dysfunctional organizational behavior.
-- Ref: [modules/14-cost-and-finops.md](../modules/14-cost-and-finops.md), [FinOps Foundation Framework](https://www.finops.org/framework/phases/)
+- Ref: [modules/14-cost-and-finops.md](../modules/14-cost-and-finops.md#5-the-well-architected-cost-optimization-pillar), [FinOps Foundation Framework](https://www.finops.org/framework/phases/)
 
 </details>
 
@@ -807,7 +809,7 @@ An architect must connect 50 separate spoke VPCs across multiple business units 
 - Why not B: Software VPNs on micro instances have low throughput limits (sub-1 Gbps), high maintenance overhead, and severe reliability issues.
 - Why not C: Merging distinct business units into a single VPC destroys account isolation and security boundaries.
 - Why not D: Routing internal corporate traffic over the public internet exposes attack surfaces and incurs high public egress costs.
-- Ref: [modules/04-virtual-networking.md](../modules/04-virtual-networking.md), [AWS Transit Gateway Architecture](https://docs.aws.amazon.com/vpc/latest/tgw/what-is-transit-gateway.html)
+- Ref: [modules/04-virtual-networking.md](../modules/04-virtual-networking.md#6-peering-non-transitivity-and-transit-routers), [AWS Transit Gateway Architecture](https://docs.aws.amazon.com/vpc/latest/tgw/what-is-transit-gateway.html)
 
 </details>
 
@@ -827,7 +829,7 @@ What is the fundamental benefit of deploying microservices into a Cell-Based Arc
 - Why not A: A shared database would create a single point of failure that couples all cells together, violating cell isolation.
 - Why not C: Cell-based architectures still require a thin routing layer (cellular router) to direct traffic to the proper cell.
 - Why not D: Running parallel independent cells slightly increases base infrastructure overhead in exchange for dramatic reliability gains.
-- Ref: [modules/11-resilience-dr-and-multi-region.md](../modules/11-resilience-dr-and-multi-region.md), [AWS Cell-Based Architecture Whitepaper](https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/use-fault-isolated-boundaries-to-limit-the-scope-of-impact.html)
+- Ref: [modules/11-resilience-dr-and-multi-region.md](../modules/11-resilience-dr-and-multi-region.md#3-cell-based-architecture), [AWS Cell-Based Architecture Whitepaper](https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/use-fault-isolated-boundaries-to-limit-the-scope-of-impact.html)
 
 </details>
 
@@ -993,7 +995,7 @@ In distributed event-driven systems, what critical data consistency vulnerabilit
 
 ### Q-CLOUD-049 · Event-Driven Systems & Workflows · difficulty 2 · scenario
 
-A mortgage pre-approval workflow orchestrated by AWS Step Functions requires human review by a senior credit underwriter for loan amounts exceeding $500,000. Underwriters may take up to 7 business days to complete their analysis and render an approval verdict. Which design pattern pauses the Step Functions execution indefinitely without running idle compute instances or polling scripts?
+A mortgage pre-approval workflow orchestrated by AWS Step Functions requires human review by an experienced credit underwriter for loan amounts exceeding $500,000. Underwriters may take up to 7 business days to complete their analysis and render an approval verdict. Which design pattern pauses the Step Functions execution indefinitely without running idle compute instances or polling scripts?
 
 - A) A Lambda function that executes an asynchronous `while(true)` sleep loop for 7 days
 - B) A Step Functions task configured with the `.waitForTaskToken` callback pattern that emits a generated task token to an external service and pauses execution until `SendTaskSuccess` is received
@@ -1335,11 +1337,83 @@ An enterprise cloud architecture consists of three distinct workload patterns: (
 
 ## Full Mock Exam Scoring Key & Remediation Breakdown
 
-| Question Range | Primary Exam Domain | Passing Target (72%) | Recommended Review Module |
-| :-- | :-- | :-: | :-- |
-| **Q 001 – 010** | Domain 1: Resilient & Multi-AZ Architectures | 8 / 10 | [`modules/01`](../modules/01-cloud-model-and-shared-responsibility.md), [`modules/11`](../modules/11-resilience-dr-and-multi-region.md) |
-| **Q 011 – 020** | Domain 2: Secure Identity, Access & Governance | 8 / 10 | [`modules/02`](../modules/02-resource-hierarchy-and-governance.md), [`modules/03`](../modules/03-identity-and-authorization-models.md) |
-| **Q 021 – 030** | Domain 3: High-Performing Cloud Networks | 8 / 10 | [`modules/04`](../modules/04-virtual-networking.md), [`modules/05`](../modules/05-load-balancing-edge-and-dns.md) |
-| **Q 031 – 040** | Domain 4: Storage, Databases & Durability | 8 / 10 | [`modules/07`](../modules/07-storage-classes-and-durability.md), [`modules/08`](../modules/08-managed-databases.md) |
-| **Q 041 – 050** | Domain 5: Event-Driven Systems & Workflows | 8 / 10 | [`modules/09`](../modules/09-messaging-and-event-driven-integration.md), [`modules/10`](../modules/10-serverless-and-durable-workflows.md) |
-| **Q 051 – 065** | Domain 6: Cost Optimization & FinOps Operations | 11 / 15 | [`modules/12`](../modules/12-security-posture-and-compliance.md), [`modules/13`](../modules/13-observability-and-operations.md), [`modules/14`](../modules/14-cost-and-finops.md) |
+This scoring key covers the 35-question, 45-minute Domain Comprehensive Mock Exam (`Q-CLOUD-031`–`Q-CLOUD-065`). Overall passing target: at least **26 / 35** correct (74.3%, the smallest whole-question count meeting the 72% threshold, since 72% of 35 is 25.2). Per-domain targets below are rounded up to the smallest integer reaching 72% within that domain, so they are individually stricter than the overall threshold when summed.
+
+| Mock Exam Domain (Actual Q-CLOUD-031–065 Questions) | Questions | Passing Target (≥72% Per Domain) | Recommended Review Module |
+| :-- | :-: | :-: | :-- |
+| **Resilient & Multi-AZ Architectures** | `Q-CLOUD-033`, `Q-CLOUD-036`, `Q-CLOUD-040` (3) | 3 / 3 | [`modules/01`](../modules/01-cloud-model-and-shared-responsibility.md), [`modules/11`](../modules/11-resilience-dr-and-multi-region.md) |
+| **Secure Identity, Access & Governance** | `Q-CLOUD-031`, `Q-CLOUD-035` (2) | 2 / 2 | [`modules/02`](../modules/02-resource-hierarchy-and-governance.md), [`modules/03`](../modules/03-identity-and-authorization-models.md) |
+| **High-Performing Cloud Networks** | `Q-CLOUD-032`, `Q-CLOUD-039` (2) | 2 / 2 | [`modules/04`](../modules/04-virtual-networking.md), [`modules/05`](../modules/05-load-balancing-edge-and-dns.md) |
+| **Data Systems, Storage & Durability** | `Q-CLOUD-034` (1) | 1 / 1 | [`modules/07`](../modules/07-storage-classes-and-durability.md), [`modules/08`](../modules/08-managed-databases.md) |
+| **Event-Driven Systems & Workflows** | `Q-CLOUD-037`, `Q-CLOUD-041`–`Q-CLOUD-050` (11) | 8 / 11 | [`modules/09`](../modules/09-messaging-and-event-driven-integration.md), [`modules/10`](../modules/10-serverless-and-durable-workflows.md) |
+| **Cost Optimization & FinOps Operations** | `Q-CLOUD-038`, `Q-CLOUD-051`–`Q-CLOUD-065` (16) | 12 / 16 | [`modules/06`](../modules/06-compute-models.md), [`modules/13`](../modules/13-observability-and-operations.md), [`modules/14`](../modules/14-cost-and-finops.md) |
+
+## Complete Question Bank Scoring Key
+
+| Question ID | Domain | Type | Difficulty | Correct Answer | Target Module |
+| :-- | :-- | :-- | :-: | :-: | :-- |
+| Q-CLOUD-001 | Resilient & Multi-AZ Architectures | scenario | 2 | B | Module 01 |
+| Q-CLOUD-002 | Resilient & Multi-AZ Architectures | scenario | 3 | C | Module 11 |
+| Q-CLOUD-003 | Resilient & Multi-AZ Architectures | scenario | 2 | C | Module 08 |
+| Q-CLOUD-004 | Resilient & Multi-AZ Architectures | scenario | 2 | B | Module 05 |
+| Q-CLOUD-005 | Resilient & Multi-AZ Architectures | scenario | 3 | C | Module 05 |
+| Q-CLOUD-006 | Secure Identity, Access & Governance | single | 1 | B | Module 03 |
+| Q-CLOUD-007 | Secure Identity, Access & Governance | scenario | 2 | B | Module 03 |
+| Q-CLOUD-008 | Secure Identity, Access & Governance | scenario | 3 | B | Module 03 |
+| Q-CLOUD-009 | Secure Identity, Access & Governance | scenario | 2 | B | Module 02 |
+| Q-CLOUD-010 | Secure Identity, Access & Governance | multi | 2 | B and C | Module 02 |
+| Q-CLOUD-011 | High-Performing Cloud Networks | scenario | 2 | B | Module 04 |
+| Q-CLOUD-012 | High-Performing Cloud Networks | scenario | 2 | A | Module 04 |
+| Q-CLOUD-013 | High-Performing Cloud Networks | scenario | 2 | B | Module 04 |
+| Q-CLOUD-014 | High-Performing Cloud Networks | scenario | 3 | A | Module 04 |
+| Q-CLOUD-015 | High-Performing Cloud Networks | single | 1 | C | Module 04 |
+| Q-CLOUD-016 | Data Systems, Storage & Durability | scenario | 2 | B | Module 07 |
+| Q-CLOUD-017 | Data Systems, Storage & Durability | scenario | 2 | B | Module 07 |
+| Q-CLOUD-018 | Data Systems, Storage & Durability | scenario | 3 | B | Module 08 |
+| Q-CLOUD-019 | Data Systems, Storage & Durability | scenario | 2 | B | Module 08 |
+| Q-CLOUD-020 | Data Systems, Storage & Durability | single | 2 | B | Module 07 |
+| Q-CLOUD-021 | Event-Driven Systems & Workflows | scenario | 2 | B | Module 09 |
+| Q-CLOUD-022 | Event-Driven Systems & Workflows | scenario | 2 | B | Module 09 |
+| Q-CLOUD-023 | Event-Driven Systems & Workflows | scenario | 3 | B | Module 10 |
+| Q-CLOUD-024 | Event-Driven Systems & Workflows | scenario | 2 | B | Module 10 |
+| Q-CLOUD-025 | Event-Driven Systems & Workflows | single | 2 | B | Module 09 |
+| Q-CLOUD-026 | Cost Optimization & FinOps Operations | scenario | 2 | B | Module 14 |
+| Q-CLOUD-027 | Cost Optimization & FinOps Operations | scenario | 2 | B | Module 14 |
+| Q-CLOUD-028 | Cost Optimization & FinOps Operations | scenario | 1 | C | Module 13 |
+| Q-CLOUD-029 | Cost Optimization & FinOps Operations | scenario | 2 | A | Module 14 |
+| Q-CLOUD-030 | Cost Optimization & FinOps Operations | scenario | 2 | B | Module 14 |
+| Q-CLOUD-031 | Secure Identity, Access & Governance | single | 2 | B | Module 03 |
+| Q-CLOUD-032 | High-Performing Cloud Networks | scenario | 2 | A | Module 04 |
+| Q-CLOUD-033 | Resilient & Multi-AZ Architectures | scenario | 3 | B | Module 01 |
+| Q-CLOUD-034 | Data Systems, Storage & Durability | scenario | 2 | A | Module 07 |
+| Q-CLOUD-035 | Secure Identity, Access & Governance | scenario | 2 | A | Module 02 |
+| Q-CLOUD-036 | Resilient & Multi-AZ Architectures | single | 2 | B | Module 01 |
+| Q-CLOUD-037 | Event-Driven Systems & Workflows | scenario | 2 | B | Module 09 |
+| Q-CLOUD-038 | Cost Optimization & FinOps Operations | single | 2 | B | Module 14 |
+| Q-CLOUD-039 | High-Performing Cloud Networks | scenario | 3 | A | Module 04 |
+| Q-CLOUD-040 | Resilient & Multi-AZ Architectures | single | 2 | B | Module 11 |
+| Q-CLOUD-041 | Event-Driven Systems & Workflows | scenario | 2 | B | Module 09 |
+| Q-CLOUD-042 | Event-Driven Systems & Workflows | scenario | 3 | B | Module 06 |
+| Q-CLOUD-043 | Event-Driven Systems & Workflows | scenario | 2 | B | Module 09 |
+| Q-CLOUD-044 | Event-Driven Systems & Workflows | scenario | 2 | B | Module 10 |
+| Q-CLOUD-045 | Event-Driven Systems & Workflows | scenario | 3 | A | Module 09 |
+| Q-CLOUD-046 | Event-Driven Systems & Workflows | scenario | 2 | B | Module 10 |
+| Q-CLOUD-047 | Event-Driven Systems & Workflows | scenario | 3 | B | Module 10 |
+| Q-CLOUD-048 | Event-Driven Systems & Workflows | single | 2 | B | Module 09 |
+| Q-CLOUD-049 | Event-Driven Systems & Workflows | scenario | 2 | B | Module 10 |
+| Q-CLOUD-050 | Event-Driven Systems & Workflows | scenario | 3 | A | Module 09 |
+| Q-CLOUD-051 | Cost Optimization & FinOps Operations | scenario | 2 | C | Module 14 |
+| Q-CLOUD-052 | Cost Optimization & FinOps Operations | scenario | 2 | B | Module 07 |
+| Q-CLOUD-053 | Cost Optimization & FinOps Operations | scenario | 3 | A | Module 07 |
+| Q-CLOUD-054 | Cost Optimization & FinOps Operations | scenario | 2 | A | Module 04 |
+| Q-CLOUD-055 | Cost Optimization & FinOps Operations | scenario | 2 | A | Module 06 |
+| Q-CLOUD-056 | Cost Optimization & FinOps Operations | scenario | 2 | A | Module 06 |
+| Q-CLOUD-057 | Cost Optimization & FinOps Operations | scenario | 2 | B | Module 14 |
+| Q-CLOUD-058 | Cost Optimization & FinOps Operations | single | 1 | A | Module 14 |
+| Q-CLOUD-059 | Cost Optimization & FinOps Operations | scenario | 2 | B | Module 14 |
+| Q-CLOUD-060 | Cost Optimization & FinOps Operations | scenario | 2 | A | Module 14 |
+| Q-CLOUD-061 | Cost Optimization & FinOps Operations | scenario | 3 | A | Module 13 |
+| Q-CLOUD-062 | Cost Optimization & FinOps Operations | scenario | 2 | A | Module 06 |
+| Q-CLOUD-063 | Cost Optimization & FinOps Operations | scenario | 2 | A | Module 07 |
+| Q-CLOUD-064 | Cost Optimization & FinOps Operations | single | 2 | A | Module 07 |
+| Q-CLOUD-065 | Cost Optimization & FinOps Operations | scenario | 3 | A | Module 14 |

@@ -16,8 +16,8 @@ import {
   bloomBytes,
   scalableBloom,
   HLL_STD_ERROR,
-} from './src/query.ts';
-import { mulberry32 } from './src/zset.ts';
+} from './lib/query.ts';
+import { mulberry32 } from './lib/zset.ts';
 
 test('TAG values with punctuation or spaces are escaped so they stay one tag', () => {
   assert.equal(escapeTag('new-york'), 'new\\-york');

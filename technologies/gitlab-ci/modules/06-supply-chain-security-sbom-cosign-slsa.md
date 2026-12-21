@@ -228,7 +228,7 @@ sequenceDiagram
 
 ### OIDC Identity Token Claims Structure
 
-GitLab CI provides configurable OpenID Connect tokens via the `id_tokens` keyword. In keyless signing, the token payload contains precise metadata claims:
+GitLab CI provides configurable OpenID Connect tokens via the `id_tokens` keyword, minted when the job starts with `exp` tied to the job timeout (five minutes by default when no timeout is set); scripts cannot re-mint a fresh token mid-job, so signing that happens long after a build belongs in its own job. In keyless signing, the token payload contains precise metadata claims:
 
 ```json
 {
@@ -360,18 +360,25 @@ GitLab-native pipelines are not the only supply-chain surface; GitHub Actions ha
 - **Fork PRs and self-hosted runners:** ordinary `pull_request` workflows from forks receive a read-only `GITHUB_TOKEN` and no repository secrets by default, but self-hosted runners on public repositories can be persistently compromised by any PR contributor; GitHub warns they should almost never be used for public repositories, and JIT/ephemeral runners must run in a clean environment.
 - **Token permissions:** set the default `GITHUB_TOKEN` to read-only contents and elevate per job only when required; use OIDC for cloud credentials rather than long-lived keys.
 
+<!-- algorithm: GHA-WORKFLOW-POLICY lib=../examples/ts/lib/github-actions-policy.ts#privilegedTriggerPolicy -->
+
 ```text
-PROCEDURE GHA-WORKFLOW-POLICY(workflow)
-  if workflow.usesThirdPartyActionWithTagOnly():
-    return BLOCK("pin action to full-length commit SHA or lockfile")
-  if workflow.trigger in {pull_request_target, workflow_run} and workflow.checksOutUntrustedPRCode() and workflow.executesCheckedOutCode():
-    return BLOCK("pwn request: privileged trigger executes untrusted code")
-  if workflow.usesSelfHostedRunnerOnPublicRepo():
-    return REQUIRE(isolatedEphemeralRunnerWithNoSecrets)
-  if workflow.tokenPermissions() != leastPrivilege():
-    return BLOCK("set explicit least-privilege permissions")
-  return ALLOW
+GHA-WORKFLOW-POLICY(workflow)
+1   // invariant: the policy returns ALLOW only when every checked abuse condition is absent.
+2     if workflow.usesThirdPartyActionWithTagOnly():
+3       return BLOCK("pin action to full-length commit SHA or lockfile")
+4     if workflow.trigger in {pull_request_target, workflow_run} and workflow.checksOutUntrustedPRCode() and workflow.executesCheckedOutCode():
+5       return BLOCK("pwn request: privileged trigger executes untrusted code")
+6     if workflow.usesSelfHostedRunnerOnPublicRepo():
+7       return REQUIRE(isolatedEphemeralRunnerWithNoSecrets)
+8     if workflow.tokenPermissions() != leastPrivilege():
+9       return BLOCK("set explicit least-privilege permissions")
+10     return ALLOW
 ```
+
+**Optimizations:** Ordered short-circuit checks cost O(checks) per workflow and report the first blocking rule; the trade-off is that a later lower-severity finding is hidden until the earlier rule is fixed.
+
+Implementation: [`examples/ts/lib/github-actions-policy.ts`](../examples/ts/lib/github-actions-policy.ts).
 
 The test in [`examples/ts/06-supply-chain-security-sbom-cosign-slsa.test.ts`](../examples/ts/06-supply-chain-security-sbom-cosign-slsa.test.ts) asserts the pinning policy, the privileged-trigger pwn-request detector, and the self-hosted-runner policy; it reuses the track's static-policy style rather than contacting GitHub.
 
@@ -388,24 +395,20 @@ stages:
   - sign
 
 variables:
-  COSIGN_YES: "true"
-  IMAGE_REF: "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA"
+  COSIGN_YES: 'true'
+  IMAGE_REF: '$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA'
 
 build_image:
   stage: build
   image:
     name: moby/buildkit:v0.20.0-rootless
-    entrypoint: [""]
+    entrypoint: ['']
   variables:
     BUILDKITD_FLAGS: --oci-worker-no-process-sandbox
   script:
     - mkdir -p ~/.docker
     - echo "{\"auths\":{\"$CI_REGISTRY\":{\"auth\":\"$(printf "%s:%s" "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" | base64 | tr -d '\n')\"}}}" > ~/.docker/config.json
-    - buildctl-daemonless.sh build
-        --frontend=dockerfile.v0
-        --local context=.
-        --local dockerfile=.
-        --output type=image,name=$IMAGE_REF,push=true
+    - buildctl-daemonless.sh build --frontend=dockerfile.v0 --local context=. --local dockerfile=. --output type=image,name=$IMAGE_REF,push=true
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
@@ -413,7 +416,7 @@ scan_sbom_and_cve:
   stage: scan
   image:
     name: aquasec/trivy:0.76.1
-    entrypoint: [""]
+    entrypoint: ['']
   script:
     - trivy image --format cyclonedx --output sbom.cdx.json "$IMAGE_REF"
     - trivy image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed "$IMAGE_REF"
@@ -430,31 +433,17 @@ sign_and_attest:
   stage: sign
   image:
     name: bitnami/cosign:3.1.4
-    entrypoint: [""]
+    entrypoint: ['']
   id_tokens:
     SIGSTORE_ID_TOKEN:
-      aud: "sigstore"
+      aud: 'sigstore'
   script:
     # 1. Keyless signing of immutable image digest using ephemeral Fulcio certificate and Rekor log
-    - cosign sign --yes
-        --identity-token="$SIGSTORE_ID_TOKEN"
-        "$IMAGE_REF@$IMAGE_DIGEST"
+    - cosign sign --yes --identity-token="$SIGSTORE_ID_TOKEN" "$IMAGE_REF@$IMAGE_DIGEST"
     # 2. Keyless attestation of CycloneDX SBOM as OCI 1.1 Referrers bundle
-    - cosign attest --yes
-        --identity-token="$SIGSTORE_ID_TOKEN"
-        --type cyclonedx
-        --predicate sbom.cdx.json
-        "$IMAGE_REF@$IMAGE_DIGEST"
+    - cosign attest --yes --identity-token="$SIGSTORE_ID_TOKEN" --type cyclonedx --predicate sbom.cdx.json "$IMAGE_REF@$IMAGE_DIGEST"
     # 3. Keyless attestation of SLSA v1.0 Provenance
-    - cosign attest --yes
-        --identity-token="$SIGSTORE_ID_TOKEN"
-        --type slsaprovenance1
-        --predicate provenance.json
-        "$IMAGE_REF@$IMAGE_DIGEST"
-    }
-    EOF
-        )
-        "$IMAGE_REF"
+    - cosign attest --yes --identity-token="$SIGSTORE_ID_TOKEN" --type slsaprovenance1 --predicate provenance.json "$IMAGE_REF@$IMAGE_DIGEST"
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 ```
@@ -603,6 +592,41 @@ The algorithm verifies whether `leaf_hash` is present at index `leaf_index` with
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: The signed digest and the deployed tag quietly part ways**
+
+- **Naive assumption / failure mode:** The pipeline signs the image and the GitOps handoff bumps its tag, so the deployed artifact is assumed to be the signed one.
+- **Mechanism and observable signal:** Signatures and attestations bind to the subject digest under [Section 4](#4-keyless-sigstore-cosign-v3-architecture--oidc-federation) and [Section 5](#5-in-toto-and-slsa-v10-provenance-attestation), while a tag handoff records a mutable name, so if the tag is repointed before the controller syncs, the deployed digest differs from the signed digest — observable as admission rejecting a pipeline-approved release, or a tag-based policy accepting unsigned bits.
+- **Production practice and trade-off:** Commit the digest, not the tag, in the GitOps handoff and verify digest plus issuer and ref claims at admission; the trade-off is less readable manifests against exact artifact identity.
+
+**Case 2: A reused OIDC token fails Fulcio only in the signing job**
+
+- **Naive assumption / failure mode:** The build job exports its OIDC token value for a later signing job to reuse, assuming any later job can present the build job's identity to Fulcio.
+- **Mechanism and observable signal:** A token minted at build-job start is bound to that job and expires with its timeout, so the signing job cannot present a valid fresh identity under [Section 4](#4-keyless-sigstore-cosign-v3-architecture--oidc-federation); see [Module 08 Case 1](08-secrets-management-and-cloud-oidc.md#study-cases-common-failure-modes-vs-production-practice) for the job-minting mechanism — observable as Fulcio unauthorized failures confined to the signing job while build and test jobs stay green.
+- **Production practice and trade-off:** Run signing as its own job so GitLab mints a fresh token at that job's start, with a timeout sized to the signing step; the trade-off is an extra job boundary against stale-token failures.
+
+**Case 3: A restored scanner cache makes a stale database look like a clean scan**
+
+- **Naive assumption / failure mode:** Restoring the vulnerability database from the distributed cache for speed is assumed safe because the scan itself is unchanged.
+- **Mechanism and observable signal:** The cache restores an aged database snapshot alongside the job, so matching runs against stale advisories as the advisory-lag failure of [§11 case 4](#4-false-sense-of-security-from-vulnerability-database-lag), caused here by a stale cache — and because the job re-uploads the restored database under a pull-push cache policy, the snapshot's TTL refreshes on every run so age alone never evicts it — observable as a clean gate followed hours later by runtime scanners flagging the same digest.
+- **Production practice and trade-off:** Refresh the database before the gate or exclude it from long-lived cache keys, and keep runtime re-scanning of deployed digests; the trade-off is scan latency and egress against false-clean releases.
+
+## Expert and Niche Boundary Cases
+
+- **SBOM generated before dependency resolution — Trigger:** the SBOM job scans the source workspace before install or build steps resolve the lockfile into concrete packages. **Observable signal:** the SBOM component count falls far below the deployed image's package inventory, and a vulnerable transitive dependency present in the image is absent from the SBOM the gate approved. **Blast radius:** SCA gates and audit inventories attest to a dependency set that was never shipped. **Decision/containment rule:** generate the SBOM from the built artifact or image digest after dependency resolution, and reconcile the component count against the lockfile before gating. Proof: non-executable — scanner behaviour against a live workspace and image is external to the hermetic suites; see [Generating CycloneDX SBOMs with Syft](#generating-cyclonedx-sboms-in-gitlab-ci-with-syft).
+- **Project rename breaks the provenance builder identity — Trigger:** a project is transferred or renamed while the admission policy pins `builder.id` to the old path-derived builder URI from [§7](#7-kubernetes-admission-enforcement-kyverno--sigstore-policy-controller). **Observable signal:** admission rejects newly signed digests with a builder mismatch although signature, issuer, and source claims still verify. **Blast radius:** a repository move freezes releases until policy and provenance identities are reconciled. **Decision/containment rule:** pin admission to a stable builder identity independent of project path, or update the policy in the same change as any transfer or rename. Proof: non-executable — admission policy evaluation against provenance claims is not exercised by the hermetic suites; see [§7](#7-kubernetes-admission-enforcement-kyverno--sigstore-policy-controller).
+- **Signature present, wrong signer identity — Trigger:** a feature-branch pipeline signs an image and admission checks only that a valid signature exists. **Observable signal:** admission accepts an artifact whose certificate claims name the unprotected feature ref. **Blast radius:** unreviewed code deploys with release-grade trust. **Decision/containment rule:** require the expected issuer and protected source ref in the admission policy. Proof: non-executable — admission policy evaluation against certificate claims is not exercised by the hermetic suites; see [§7](#7-kubernetes-admission-enforcement-kyverno--sigstore-policy-controller).
+- **Expired certificate, valid historical signature — Trigger:** a verifier checks only current certificate expiry for an older artifact. **Observable signal:** legitimate historical releases suddenly fail verification. **Blast radius:** rollback and audit of older digests becomes impossible. **Decision/containment rule:** verify the Rekor signed entry timestamp and Merkle inclusion proof instead of present-day expiry. Proof: non-executable — certificate-validity windows and Merkle inclusion verification against a live transparency log are not exercised by the hermetic suites; see [§8](#8-algorithm-merkle-tree-inclusion-proof-verification).
+
+## Continuity
+
+- **Previous module:** [Module 05: Testing, Quality Gates, and Merge Trains](05-testing-quality-gates-and-merge-trains.md) establishes the gates that must pass before an artifact earns signing and attestation.
+- **Next module:** [Module 07: Deployments, Environments, and GitOps Handoff](07-deployments-environments-and-gitops-handoff.md) promotes verified artifacts through environments without handing cluster credentials to CI.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md) places supply-chain security after quality gates and before deployment mechanics in the route.
+- **Cross-track ownership:** [containers · Module 05 §1.1: The Axiom of Content Addressability](../../containers/modules/05-oci-image-spec.md#11-the-axiom-of-content-addressability) owns OCI content identity and [containers · Module 05 §4.2: The Referrers API](../../containers/modules/05-oci-image-spec.md#42-the-referrers-api) owns artifact-to-image linking; this track adds only GitLab CI generation of SBOMs, keyless signatures, and SLSA provenance against those digests.
+- **Cross-track ownership:** [security-identity · Module 07 §3: ID Token Validation Invariants](../../../architecture/security-identity/modules/07-oidc-and-federation.md#3-id-token-validation-invariants-oidc-core-3137) owns ID token validation and [security-identity · Module 04 §1: X.509 Certificate Architecture](../../../architecture/security-identity/modules/04-pki-x509-and-mtls.md#1-x509-certificate-architecture-rfc-5280) owns PKI; this track adds only the GitLab `id_tokens` claims and Sigstore Fulcio and Rekor realisation inside a pipeline.
+
 ## Interview Drill
 
 <details><summary>1. Explain the architectural difference between key-based Cosign signing and Sigstore keyless signing. Why is keyless considered superior for enterprise CI/CD?</summary>
@@ -683,14 +707,14 @@ VEX is a machine-readable companion assertion format (native to CycloneDX and su
 
 ---
 
-## 13. Proof Map & Executable Verifications
+## 12. Proof Map & Executable Verifications
 
 The theoretical models, cryptographic protocols, and pipeline specifications detailed in this module are backed by executable assertions in the test suite:
 
 | Theoretical Concept | Test Specification / Assertion | Test File Reference |
 | :-- | :-- | :-- |
-| **CycloneDX SBOM Parsing** | Validation of component PURLs, licenses, and graph dependencies | [`../examples/ts/06-supply-chain-security-sbom-cosign-slsa.test.ts`](../examples/ts/06-supply-chain-security-sbom-cosign-slsa.test.ts) |
-| **Sigstore OIDC Token Claims** | Extraction and cryptographic validation of `aud`, `sub`, and `ref_protected` | [`../examples/ts/06-supply-chain-security-sbom-cosign-slsa.test.ts`](../examples/ts/06-supply-chain-security-sbom-cosign-slsa.test.ts) |
-| **Merkle Tree Inclusion Proof** | Execution of RFC 6962 $O(\log N)$ audit path hash verification | [`../examples/ts/06-supply-chain-security-sbom-cosign-slsa.test.ts`](../examples/ts/06-supply-chain-security-sbom-cosign-slsa.test.ts) |
-| **SLSA v1.0 Provenance Envelope** | Verification of in-toto Statement subject digests and predicate builder parameters | [`../examples/ts/06-supply-chain-security-sbom-cosign-slsa.test.ts`](../examples/ts/06-supply-chain-security-sbom-cosign-slsa.test.ts) |
-| **Kyverno Admission Policy Evaluation** | Simulating policy acceptance on matching issuer/subject vs rejection on branch tampering | [`../examples/ts/06-supply-chain-security-sbom-cosign-slsa.test.ts`](../examples/ts/06-supply-chain-security-sbom-cosign-slsa.test.ts) |
+| **CycloneDX SBOM Hash Verification** | `verifyCycloneDXSBOM` validates SHA-256 component hashes against expected digests, with a tampered-component negative test and a fast-check property test; it does not parse licenses or graph dependencies | [`../examples/ts/06-supply-chain-security-sbom-cosign-slsa.test.ts`](../examples/ts/06-supply-chain-security-sbom-cosign-slsa.test.ts) |
+| **Sigstore OIDC Token Claims** | `signAndGenerateSigstoreBundle` and `verifySigstoreCosignBundle` check issuer, audience, subject prefix, Rekor timestamp presence, and digest-bound signature; the negative test rejects an issuer mismatch, leaving `aud` matching `sigstore`, so the audience-mismatch branch in the verifier is not exercised here | [`../examples/ts/06-supply-chain-security-sbom-cosign-slsa.test.ts`](../examples/ts/06-supply-chain-security-sbom-cosign-slsa.test.ts) |
+| **Merkle Tree Inclusion Proof** | Not executed: no RFC 6962 audit-path or inclusion-proof test exists in the suite; Merkle inclusion verification is marked non-executable in the Expert boundary cases | — |
+| **SLSA v1.0 Provenance Envelope** | Verification of in-toto Statement subject digests, trusted builder identity, and `resolvedDependencies` for L3 via `verifySLSALevel3Provenance` | [`../examples/ts/06-supply-chain-security-sbom-cosign-slsa.test.ts`](../examples/ts/06-supply-chain-security-sbom-cosign-slsa.test.ts) |
+| **Kyverno Admission Policy Evaluation** | Not executed: the suite contains no Kyverno `ClusterPolicy` evaluator | — |

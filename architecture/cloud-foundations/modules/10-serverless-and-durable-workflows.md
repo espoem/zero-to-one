@@ -122,6 +122,74 @@ The reverse compensating transaction execution order and exponential backoff jit
 | **Long-Running Workflows** | Step Functions Standard Workflows (up to 1 year) | Cloud Workflows (up to 1 year) | Durable Functions (Indefinite) | Cloudflare Workflows (Durable) |
 | **Event-Driven Compute** | AWS Lambda | Cloud Run functions | Azure Functions | Cloudflare Workers |
 
+## 8. Algorithm: Saga Execution with Reverse Compensation and Full-Jitter Backoff
+
+<!-- algorithm: SAGA_RUN lib=../examples/lib/cloud-models.ts#SagaCoordinator -->
+
+```text
+SAGA_RUN(coordinator, steps)
+1  for each step in steps do
+2      ok := CALL step.execute()
+3      if ok = false or step.execute raises an error then
+4          // invariant: coordinator.executedSteps contains exactly the completed forward steps in execution order
+5          for each executedName in reverse(coordinator.executedSteps) do
+6              comp := FIND steps by name = executedName
+7              CALL comp.compensate()
+8              append comp.name to coordinator.compensatedSteps
+9          end for
+10         return {success: false, failedAt: step.name}
+11     end if
+12     append step.name to coordinator.executedSteps
+13 end for
+14 return {success: true}
+
+FULL_JITTER_BACKOFF(attempt, baseMs, maxMs)
+1  raw := min(maxMs, baseMs * 2^attempt)
+2  // invariant: the exponential ceiling raw never exceeds maxMs, and a jittered sleep is drawn from [0, raw)
+3  if jitter disabled then
+4      return raw
+5  end if
+6  return floor(random() * raw)
+```
+
+**Optimizations:** Iterative forward execution with an executed-step list makes rollback $O(S)$ in the number of steps and avoids distributed lock hold time; the trade-off is that compensations must be explicitly designed and may fail themselves. Full jitter flattens synchronized retry waves by randomizing each sleep across the exponential window at the cost of unpredictable individual retry latency. **Complexity:** $O(S)$ forward execution and $O(S)$ compensation time for $S$ steps, $O(S)$ space for executed-step bookkeeping, and $O(1)$ arithmetic for each backoff computation.
+
+Implementation: [`examples/lib/cloud-models.ts`](../examples/lib/cloud-models.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Partial-batch failure replaying seven successful records**
+
+- **Naive assumption / failure mode:** A function processing a batch of ten queue messages assumes that throwing on the eighth message will leave only the failing record for retry.
+- **Mechanism and observable signal:** Without per-record failure reporting, the event source mapping treats the whole invocation as failed and returns all ten messages to the queue, so records one through seven execute their side effects again; the signal is duplicated downstream operations for earlier records while the poison record repeats.
+- **Production practice and trade-off:** Return a `batchItemFailures` list naming only failed record identifiers and make each record handler idempotent; the trade-off is explicit per-record error handling and response-shape correctness in every consumer.
+
+**Case 2: Saga compensation applied in the wrong order or to a failed step**
+
+- **Naive assumption / failure mode:** A rollback handler assumes it can compensate every step in the workflow definition, including the step that failed and in forward order.
+- **Mechanism and observable signal:** Compensating a step whose forward transaction never committed produces spurious refunds or release calls, and forward-order compensation can violate invariants such as releasing inventory before refunding payment; the signal is compensation logs that include the failed step or appear in the same order as forward execution.
+- **Production practice and trade-off:** Track only completed forward steps and compensate them in reverse order, with each compensation idempotent for retry safety; the trade-off is explicit executed-step bookkeeping and reconciliation for failed compensations.
+
+**Case 3: Long-lived two-phase commit locks during a slow supplier call**
+
+- **Naive assumption / failure mode:** A distributed checkout uses a global two-phase commit transaction across microservice databases so a slow courier call is assumed to roll back cleanly.
+- **Mechanism and observable signal:** Locks held across network calls block unrelated writers for the duration of the slow call, and a coordinator crash leaves participants blocked; the signal is lock-wait timeouts and growing queue depth in unrelated orders during one slow supplier.
+- **Production practice and trade-off:** Use a saga of local transactions with compensating business operations and bounded timeouts, accepting temporary inconsistent intermediate states that are visible and recoverable; the trade-off is designing compensation, idempotency, and reconciliation for each step instead of relying on atomic rollback.
+
+## Expert and Niche Boundary Cases
+
+- **Reverse compensation order after step failure — Trigger:** A three-step saga fails at `DispatchOrder` after inventory reservation and payment authorization succeed. **Observable signal:** The saga reports failure at `DispatchOrder`, and compensation invokes `RefundPayment` before `ReleaseInventory`. **Blast radius:** Forward-order compensation breaks business invariants such as refunding money after admitting inventory cannot be released, while compensating the failed step creates phantom reversals. **Decision/containment rule:** Compensate only completed steps in strict reverse order and make every compensation idempotent. Proof: [`../examples/10-saga-workflows-and-retry-storms.test.ts`](../examples/10-saga-workflows-and-retry-storms.test.ts) › `"executes compensating transactions in reverse order when a step fails"` — asserts failure at `DispatchOrder` and compensation log `['RefundPayment', 'ReleaseInventory']`.
+- **Exponential backoff cap and jitter bounds — Trigger:** A client retries with exponential backoff from a 100ms base and a 5000ms maximum across attempts. **Observable signal:** Deterministic attempts yield 100, 200, 400, and a capped 5000ms, while a jittered attempt stays within its exponential ceiling. **Blast radius:** Removing the cap produces unbounded sleeps that look like hung work, while removing jitter synchronizes every failed client into retry storms. **Decision/containment rule:** Enforce the maximum interval cap and apply full jitter before sleeping, and alarm on retry attempt counts. Proof: [`../examples/10-saga-workflows-and-retry-storms.test.ts`](../examples/10-saga-workflows-and-retry-storms.test.ts) › `"calculates exponential backoff bounds to prevent retry storms"` — asserts 100, 200, 400, 5000ms deterministic ceilings and jitter within [0, 800] for attempt 3.
+- **Durable state machine replay history and determinism — Trigger:** A long-running orchestrator resumes after a worker restart and replays prior events to reconstruct state. **Observable signal:** Side-effecting steps that were not recorded in execution history run again or fail determinism checks during replay. **Blast radius:** Non-deterministic workflow code can duplicate external calls or poison the execution history for hours of in-flight business processes. **Decision/containment rule:** Keep workflow code deterministic, isolate side effects in activities or tasks, and version workflows before changing logic. Proof: non-executable — vendor workflow replay engines and execution-history limits are not simulated by the deterministic suite in `../examples/`; see [Durable State Machines vs. Point-to-Point Choreography](#2-durable-state-machines-vs-point-to-point-choreography).
+
+## Continuity
+
+- **Previous module:** [Module 09: Messaging and Event-Driven Integration](09-messaging-and-event-driven-integration.md)
+- **Next module:** [Module 11: Resilience, Disaster Recovery and Multi-Region](11-resilience-dr-and-multi-region.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 10 of 14 on the ordered route: covers serverless workflow orchestration and compensation before resilience and multi-region design.
+- **Cross-track ownership:** [distributed-systems · Module 09 §5: The Sagas Pattern: Long-Running Distributed Workflows](../../../architecture/distributed-systems/modules/09-distributed-transactions-and-atomic-commit.md#5-the-sagas-pattern-long-running-distributed-workflows) owns saga correctness and compensation theory; this track adds serverless orchestrator realization, partial-batch failure reporting, and retry backoff composition.
+- **Cross-track ownership:** [system-design · Module 08 §5: Retry Storms and Metastable Failures](../../../architecture/system-design/modules/08-rate-limiting-load-shedding-and-resilience.md#5-retry-storms-and-metastable-failures) owns retry amplification and metastable failure theory; this track adds FaaS backoff with full jitter and workflow-level retry controls.
+
 ---
 
 ## Interview Drill

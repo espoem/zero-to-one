@@ -117,6 +117,57 @@ openssl s_client -connect order-service.prod.svc:8443 \
 
 ---
 
+Implementation: [`../examples/lib/09-tls-wire.ts`](../examples/lib/09-tls-wire.ts) exports `parseTLSRecordHeader` and `parseTLSClientHello`.
+
+<!-- algorithm: TLS_RECORD_HEADER lib=../examples/lib/09-tls-wire.ts#parseTLSRecordHeader -->
+
+```text
+TLS_RECORD_HEADER(buffer)
+  // invariant: the declared record length is validated against the buffer before payload slicing, so 5 + length <= buffer length
+  1 if length(buffer) < 5 then return ERROR "truncated TLS record header"
+  2 content_type <- buffer[0]
+  3 version <- read_u16_be(buffer, 1)
+  4 length <- read_u16_be(buffer, 3)
+  5 if length(buffer) < 5 + length then return ERROR "truncated TLS record payload"
+  6 return (record_header(content_type, version, length), slice(buffer, 5, 5 + length))
+```
+
+**Complexity:** $O(1)$ time and $O(1)$ space for the header parse (payload is a zero-copy view).
+
+**Optimizations:** Reading the 5-byte header first permits framing multiple records from a TCP stream without buffering the entire stream; returning a slice avoids copying ciphertext before AEAD decryption. The trade-off is that the caller must reassemble partial records across TCP reads, since a TLS record boundary is not aligned with TCP segments.
+
+<!-- algorithm: TLS_CLIENT_HELLO lib=../examples/lib/09-tls-wire.ts#parseTLSClientHello -->
+
+```text
+TLS_CLIENT_HELLO(handshake)
+  // invariant: every length-prefixed field (handshake, session ID, cipher suites, extensions) is bounds-checked against the declared record extent
+  1 if handshake[0] != 1 then return ERROR "not a ClientHello"
+  2 body_len <- (handshake[1] << 16) | (handshake[2] << 8) | handshake[3]
+  3 if length(handshake) < 4 + body_len then return ERROR "truncated ClientHello"
+  4 offset <- 4
+  5 legacy_version <- read_u16_be(handshake, offset); offset <- offset + 2
+  6 client_random <- handshake[offset .. offset + 31]; offset <- offset + 32
+  7 session_id <- read_length_prefixed(handshake, offset, 1 byte); offset <- after field
+  8 cipher_suites <- read_length_prefixed_u16_list(handshake, offset); offset <- after field
+  9 skip compression_methods(handshake, offset); offset <- after field
+  10 extensions <- empty map; sni <- null; is_tls13 <- false
+  11 if offset + 2 <= length(handshake) then
+  12   ext_len <- read_u16_be(handshake, offset); offset <- offset + 2; ext_end <- offset + ext_len
+  13   while offset + 4 <= ext_end do
+  14     ext_type <- read_u16_be(handshake, offset); data_len <- read_u16_be(handshake, offset + 2)
+  15     data <- handshake[offset + 4 .. offset + 4 + data_len]
+  16     extensions[ext_type] <- data; offset <- offset + 4 + data_len
+  17     if ext_type = 0x0000 then sni <- parse_server_name_list(data)
+  18     if ext_type = 0x002b and 0x0304 in data then is_tls13 <- true
+  19   end while
+  20 end if
+  21 return (legacy_version, client_random, session_id, cipher_suites, extensions, sni, is_tls13)
+```
+
+**Complexity:** $O(E)$ to scan $E$ extensions plus $O(C)$ for $C$ cipher-suite bytes; all operations are linear in the ClientHello size.
+
+**Optimizations:** Walking extensions once records each extension in a map while extracting SNI and `supported_versions` in the same pass, avoiding a second decode; the byte-length guards ensure a malformed length cannot escape the record. The trade-off is that only host-name SNI and TLS 1.3 version are interpreted here; full handshake validation additionally requires AEAD key derivation and transcript hashing.
+
 ## 3. The TLS 1.3 Key Schedule (HKDF)
 
 TLS 1.3 structures its cryptographic key derivation around the **HMAC-based Extract-and-Expand Key Derivation Function (HKDF / RFC 5869)**. Instead of deriving a single master secret, the key schedule progresses through three discrete phases as secrets become available:
@@ -295,6 +346,40 @@ In Wireshark: Navigate to **Preferences $\to$ Protocols $\to$ TLS $\to$ (Pre)-Ma
 | **Quantum Resistance** | 128-bit/256-bit classical ECC susceptible to Shor's algorithm. | Post-Quantum Hybrid Key Exchange (X25519MLKEM768 / RFC 10024). | Neutralizes "Harvest Now, Decrypt Later" quantum decryption attacks. |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Regional 0-RTT Replay Against Non-Idempotent Endpoints**
+
+- **Naive assumption / failure mode:** An edge platform enables 0-RTT for all resumed requests and keeps an anti-replay nonce cache only in each PoP's local memory, assuming a replay will return to the same region.
+- **Mechanism and observable signal:** An attacker records a ClientHello with early data for a state-changing request and replays it to another Anycast PoP whose local cache has never seen the ticket; the server processes the request twice, visible as duplicate order/transfer identifiers from different edge regions within the ticket validity window.
+- **Production practice and trade-off:** Restrict early data to safe idempotent methods and return `HTTP 425 Too Early` for mutations, and share replay state or bind tickets to a single region/PoP with a short acceptance window; global replay stores add cross-region write latency and state, while regional binding preserves latency at the cost of rejecting cross-PoP resume attempts.
+
+**Case 2: ECH Enabled While DNS Resolution Still Leaks the Destination**
+
+- **Naive assumption / failure mode:** A service enables Encrypted Client Hello and assumes an on-path observer can no longer learn which hostname a client is visiting.
+- **Mechanism and observable signal:** Before the TLS handshake, the client queries the `HTTPS` resource record for the real hostname over plaintext DNS or through an untrusted resolver; the wire observer sees the query name even though the subsequent TLS SNI is encrypted, so privacy telemetry shows decrypted SNI not matching the actual destinations observed at the resolver.
+- **Production practice and trade-off:** Combine ECH with encrypted DNS (DoH/DoT/DoQ) to a trusted resolver and monitor resolver query paths as part of the privacy boundary; encrypted resolution adds a dependency on resolver availability and latency and concentrates query metadata at the resolver, so resolver trust must be chosen deliberately.
+
+**Case 3: Node-Local Session Ticket Keys Break Resumption Across PoPs**
+
+- **Naive assumption / failure mode:** TLS 1.3 resumption is enabled to cut handshake latency, but each edge process generates its own random ticket encryption key at startup and assumes any node can decrypt any NewSessionTicket.
+- **Mechanism and observable signal:** A client resumes on a different PoP than the one that issued the ticket; the new server cannot decrypt the PSK, so it falls back to a full handshake or rejects early data, and aggregate metrics show low resumption hit rate with elevated handshake RTT across load-balanced pools.
+- **Production practice and trade-off:** Share ticket-encryption keys across the serving pool with a controlled rotation schedule or route resumption to the issuing node; shared keys restore hit rate and 0-RTT but require key distribution, rotation overlap, and careful forward-secrecy accounting because compromise of a ticket key affects all tickets issued under it.
+
+## Expert and Niche Boundary Cases
+
+- **TLS record header framing and ClientHello extension parsing find SNI and TLS 1.3 — Trigger:** A synthetic TLS record contains a 5-byte handshake record header wrapping a ClientHello with a server-name extension and a `supported_versions` extension listing `0x0304`. **Observable signal:** The record header reports content type 22 and legacy version `0x0303`, while ClientHello parsing extracts SNI `api.zero-to-one.internal`, marks TLS 1.3 support true, and lists cipher suite `0x1301`. **Blast radius:** Off-by-one extension lengths or ignoring compression-method bytes mislocate the extension block, causing SNI routing or version checks to fail for real handshakes. **Decision/containment rule:** Walk variable-length fields with explicit bounds checks and scan the extensions block for types `0x0000` and `0x002b`, reading the SNI name and supported version list from each extension payload. Proof: [`../examples/09-tls-wire-dissection.test.ts`](../examples/09-tls-wire-dissection.test.ts) › `"parses a synthetic TLS 1.3 ClientHello record and extracts SNI and version"` — asserts content type 22, version `0x0303`, parsed SNI `api.zero-to-one.internal`, `isTLS13 === true`, and presence of cipher suite `0x1301`.
+- **HelloRetryRequest forces an extra round trip when groups disagree — Trigger:** A client sends a `key_share` for X25519 while the server policy only accepts P-256, so the server cannot derive the shared secret from the first ClientHello. **Observable signal:** The server responds with HelloRetryRequest instead of a ServerHello, the client sends a second ClientHello with the requested group, and the handshake completes in two round trips instead of one. **Blast radius:** Clients and servers with mismatched default groups pay an extra RTT on every cold connection and may trigger middlebox handshake-timeout alerts. **Decision/containment rule:** Align supported-groups policies with common client preferences and monitor HRR rates; HRR keeps interoperability but should be a rare fallback rather than the default path. Proof: non-executable — the suite in `../examples/` parses a single synthetic ClientHello record and does not simulate server group selection or HRR retransmission; see [§2](#2-handshake-wire-dissection-the-1-rtt-state-machine).
+- **Early-data replay must be rejected at the application boundary — Trigger:** An attacker replays a captured 0-RTT ClientHello carrying early data for a non-idempotent request to the same or another server that accepts early data without anti-replay checks. **Observable signal:** The server executes the mutation once per replay, producing duplicate charges or state transitions with no new client participation. **Blast radius:** Any mutation endpoint that accepts early data can be replayed for the lifetime of the PSK ticket. **Decision/containment rule:** Reject non-idempotent early data with `HTTP 425 Too Early`, use single-use tickets or shared replay filters, and keep early data restricted to idempotent methods. Proof: non-executable — the suite in `../examples/` parses the ClientHello wire structure only and does not model 0-RTT acceptance or replay handling; see [§4](#4-session-resumption--the-0-rtt-replay-vulnerability-rfc-8470).
+
+## Continuity
+
+- **Previous module:** [Module 08: The Domain Name System (DNS), Wire Architecture & Modern Transports](08-dns.md) supplies DNS/HTTPS discovery and naming inputs that TLS uses for SNI, ECH keys, and encrypted transports.
+- **Next module:** [Module 10: HTTP Evolution: Semantic Standards, HTTP/1.1 Smuggling & HTTP/2 Binary Multiplexing](10-http-1-1-and-http-2.md) frames application messages inside the encrypted records established here.
+- **Study path:** Stop 4 of 6 (Naming, TLS & HTTP Framing) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-packet-foundations-to-linux-operations).
+- **Cross-track ownership:** [architecture/security-identity · Module 04 §5: Mutual TLS (mTLS) & Workload Identity (SPIFFE/SPIRE)](../../security-identity/modules/04-pki-x509-and-mtls.md#5-mutual-tls-mtls--workload-identity-spiffespire) owns X.509 validation, certificate lifecycle, and workload identity; this track owns TLS 1.3 wire record/handshake framing, HKDF key schedule, 0-RTT/ECH/PQ transport mechanics.
+- **Cross-track ownership:** [architecture/security-identity · Module 02 §7: Key Derivation (HKDF) & Envelope Encryption](../../security-identity/modules/02-crypto-primitives-for-engineers.md#7-key-derivation-hkdf--envelope-encryption) owns generic HKDF and AEAD primitives; this track owns their TLS 1.3 key-schedule application and post-quantum hybrid key-share wire impact.
 
 ## Interview Drill
 

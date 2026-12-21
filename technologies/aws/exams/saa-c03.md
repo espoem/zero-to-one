@@ -97,7 +97,7 @@ An organization requires that Amazon S3 buckets in its production account allow 
 
 <details><summary>Answer</summary>
 
-**B.** Origin Access Control (OAC) is the modern AWS standard for securing CloudFront-to-S3 origin communications. It signs requests with SigV4, supports all AWS regions, supports SSE-KMS encryption, and allows fine-grained bucket policies using `aws:SourceArn` referencing the specific CloudFront distribution.
+**A.** Origin Access Control (OAC) is the modern AWS standard for securing CloudFront-to-S3 origin communications. It signs requests with SigV4, supports all AWS regions, supports SSE-KMS encryption, and allows fine-grained bucket policies using `aws:SourceArn` referencing the specific CloudFront distribution.
 
 - Why not B: Origin Access Identity (OAI) is a legacy mechanism that does not support SSE-KMS or dynamic regions, and setting bucket ACLs to public-read exposes the bucket to the world.
 - Why not C: Standard S3 buckets are regional public endpoints that cannot be placed inside private VPC subnets.
@@ -1321,7 +1321,7 @@ This full timed mock exam replicates the official AWS Certified Solutions Archit
 | 2 | Q-SAA-002 | Design Secure Architectures | 3 | **B** | [modules/02-iam-in-depth-and-policy-evaluation.md](../modules/02-iam-in-depth-and-policy-evaluation.md#3-cross-account-role-assumption-and-confused-deputy-mitigations) |
 | 3 | Q-SAA-003 | Design Secure Architectures | 2 | **B** | [modules/02-iam-in-depth-and-policy-evaluation.md](../modules/02-iam-in-depth-and-policy-evaluation.md#4-web-identity-federation-and-keyless-cicd-with-oidc) |
 | 4 | Q-SAA-004 | Design Secure Architectures | 2 | **B** | [modules/04-compute-ec2-ecs-and-lambda-internals.md](../modules/04-compute-ec2-ecs-and-lambda-internals.md#1-ec2-nitro-hypervisor-imdsv2-and-instance-lifecycle) |
-| 5 | Q-SAA-005 | Design Secure Architectures | 3 | **B** | [modules/03-networking-vpc-and-hybrid-connectivity.md](../modules/03-networking-vpc-and-hybrid-connectivity.md#9-origin-access-control-oac-for-cloudfront) |
+| 5 | Q-SAA-005 | Design Secure Architectures | 3 | **A** | [modules/03-networking-vpc-and-hybrid-connectivity.md](../modules/03-networking-vpc-and-hybrid-connectivity.md#9-origin-access-control-oac-for-cloudfront) |
 | 6 | Q-SAA-006 | Design Secure Architectures | 2 | **B** | [modules/02-iam-in-depth-and-policy-evaluation.md](../modules/02-iam-in-depth-and-policy-evaluation.md#5-permission-boundaries-and-delegated-administration) |
 | 7 | Q-SAA-007 | Design Secure Architectures | 3 | **A** | [modules/10-security-governance-and-cryptography.md](../modules/10-security-governance-and-cryptography.md#6-aws-secrets-manager-automated-rotation-lifecycle) |
 | 8 | Q-SAA-008 | Design Secure Architectures | 2 | **A** | [modules/06-storage-s3-ebs-and-efs-internals.md](../modules/06-storage-s3-ebs-and-efs-internals.md#5-s3-data-protection-object-lock-versioning-and-compliance) |

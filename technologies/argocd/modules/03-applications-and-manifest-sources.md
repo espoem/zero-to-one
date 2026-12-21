@@ -79,40 +79,36 @@ spec:
 
 ## 3. Internal Mechanics and Manifest Generation Pseudocode
 
-The repo-server processes manifest generation requests using content-addressed caching to optimize performance. Below is the pseudocode illustrating how the repo-server evaluates multi-source inputs and invokes rendering engines.
+The repo-server processes manifest generation requests using content-addressed caching to optimize performance. Multi-source composition replaces `$ref-name/path` tokens in values or patches with content from another source that declares `ref: <ref-name>`; the resolution procedure below is the reference-substitution step the repo-server performs before invoking Helm, Kustomize, or a directory scan.
 
-```ts
-/**
- * Generates and normalizes manifests for multi-source Argo CD applications.
- * Loop Invariant: Each source in the application spec is resolved to a concrete
- * revision SHA, fetched, rendered independently, and merged into a unified manifest set.
- */
-function generateMultiSourceManifests(sources: ApplicationSource[]): KubernetesManifest[] {
-  const renderedManifests: KubernetesManifest[] = [];
-  let valuesReferencePath = '';
+<!-- algorithm: RESOLVE_MULTI_SOURCE_VALUES lib=../examples/ts/lib/argocd-model.ts#resolveMultiSourceValues -->
 
-  for (const source of sources) {
-    const resolvedRepo = repoManager.checkout(source.repoURL, source.targetRevision);
-    if (source.ref) {
-      valuesReferencePath = resolvedRepo.localPath;
-    }
-
-    let manifests: KubernetesManifest[];
-    if (source.helm) {
-      const resolvedValues = resolveValuesFiles(source.helm.valueFiles, valuesReferencePath);
-      manifests = helmRenderer.template(resolvedRepo.path, source.chart, resolvedValues);
-    } else if (source.kustomize) {
-      manifests = kustomizeBuilder.build(resolvedRepo.path, source.kustomize);
-    } else {
-      manifests = directoryScanner.scan(resolvedRepo.path, source.path);
-    }
-
-    renderedManifests.push(...manifests);
-  }
-
-  return enforceNamespaces(renderedManifests);
-}
+```text
+RESOLVE_MULTI_SOURCE_VALUES(sources, valuesContent)
+ 1  output ← ""
+ 2  i ← 0
+ // invariant: output is the resolved form of valuesContent[0..i) and contains no unprocessed "$ref/path" token entirely before i
+ 3  while i < length(valuesContent)
+ 4      if a token "$ref/path" starts at valuesContent[i]
+ 5          refName, filePath ← parse token
+ 6          source ← FIND sources such that source.ref = refName
+ 7          if source exists
+ 8              replacement ← "resolved-from-" + source.path
+ 9          else
+10              replacement ← "missing-ref"
+11          output ← output + replacement
+12          i ← i + length(token)
+13      else
+14          output ← output + valuesContent[i]
+15          i ← i + 1
+16  return output
 ```
+
+**Optimizations:** A single scan over the template emits literal characters until a token starts and resolves each token against the source list, avoiding repeated whole-string splitting. Production implementations pre-index `sources` by `ref` so lookup is $O(1)$ rather than scanning every source per token; the trade-off is allocating a map per Application render and validating that `ref` names are unique.
+
+**Complexity:** $O(|valuesContent| \cdot |sources|)$ with a linear scan per token, reducible to $O(|valuesContent| + |sources|)$ with a ref index; $O(|valuesContent|)$ output space.
+
+**Implementation:** [`argocd-model.ts`](../examples/ts/lib/argocd-model.ts) exports `resolveMultiSourceValues`, verified by the suite in [`../examples/ts/03-applications-and-manifest-sources.test.ts`](../examples/ts/03-applications-and-manifest-sources.test.ts).
 
 ## 4. Version History and Then vs Now
 
@@ -131,6 +127,39 @@ function generateMultiSourceManifests(sources: ApplicationSource[]): KubernetesM
 1. **Helm Dynamic Functions Causing Infinite Diff Loops**: Using non-deterministic Helm functions like `randAlphaNum`, `now`, or `date` inside chart templates causes rendered manifests to change on every reconciliation cycle, triggering constant `OutOfSync` status and endless self-healing cycles.
 2. **Multi-Source Reference Ordering Errors**: In multi-source applications, if a source referencing another ref via `$ref-name` is evaluated before the target repository is checked out, manifest generation fails with missing dependency errors.
 3. **CMP Sidecar Memory Leaks**: Custom Config Management Plugins implemented in Python or Node.js running as repo-server sidecars can experience memory bloat when processing massive manifest trees, crashing the repo-server pod.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A value file references a ref source declared later in the `sources` array**
+
+- **Naive assumption / failure mode:** Authors assume `$values-repo/...` works regardless of source ordering because both sources are listed in the same Application.
+- **Mechanism and observable signal:** The repo-server resolves refs by matching the `ref` field across sources while rendering the consuming source; if the referenced repository has not been checked out or is absent, generation fails with a reference-resolution error for that Application while sibling Applications stay healthy.
+- **Production practice and trade-off:** Place the ref-declaring source before consumers or avoid order-dependent refs by making each source self-contained, and test rendering in CI before merge; the trade-off is a slightly more verbose source list against render-order fragility.
+
+**Case 2: A Helm template calls `now` or `randAlphaNum` and the Application never converges**
+
+- **Naive assumption / failure mode:** The chart is assumed deterministic because `helm template` succeeds locally.
+- **Mechanism and observable signal:** Every repo-server render produces a new timestamp or random suffix, so the desired manifest differs from the live object on each reconciliation; observable as `OutOfSync` immediately after every successful sync with no Git changes.
+- **Production practice and trade-off:** Replace non-deterministic template functions with values passed from Git or checksum annotations computed from immutable inputs, and fail CI on repeated-render checksum drift; the trade-off is moving some generation-time logic into the chart values or build pipeline.
+
+**Case 3: A sidecar CMP serves stale plugin binaries after the repo-server image upgrade**
+
+- **Naive assumption / failure mode:** Upgrading Argo CD is assumed to upgrade every custom manifest generator with the control plane.
+- **Mechanism and observable signal:** CMPs run as independent sidecar containers alongside `argocd-repo-server` and communicate over a local gRPC socket, so an outdated sidecar image can keep returning old rendering behaviour or time out while the main pod reports healthy; observable as plugin-specific render errors or version skew between sidecar image tag and control-plane version.
+- **Production practice and trade-off:** Pin each sidecar image tag in the repo-server deployment and roll sidecars with the control plane, monitoring per-plugin render latency; the trade-off is coordinated upgrade work for every custom generator.
+
+## Expert and Niche Boundary Cases
+
+- **Multi-source `$ref/path` substitution resolves only declared refs — Trigger:** a values template references `$vals/values.yaml` while the source declaring `ref: vals` is missing or renamed. **Observable signal:** the resolver emits the literal `missing-ref` in place of the path instead of failing silently with an empty string, and a matching `ref` resolves to `resolved-from-<source path>`. **Blast radius:** a Helm render with a broken values path can fail or produce wrong values for that Application. **Decision/containment rule:** validate rendered manifests in CI and keep `ref` names stable per repository; never let a missing ref reach `helm template`. Proof: [`../examples/ts/03-applications-and-manifest-sources.test.ts`](../examples/ts/03-applications-and-manifest-sources.test.ts) › `"03-applications-and-manifest-sources: Multi-Source Values Resolution"` — the assertions prove a `$vals/values.yaml` token resolves to the declared source path `envs/prod/values.yaml` and an undeclared `$missing/values.yaml` token resolves to the literal `missing-ref`.
+- **Branch `targetRevision` moves the rendered content without a new commit to the consuming repo — Trigger:** a production Application tracks `main` of an upstream chart repository while the enterprise overlay repository stays unchanged. **Observable signal:** the repo-server checks out a new upstream revision and the diff appears even though no commit landed in the overlay repository. **Blast radius:** an upstream chart push can reach production without an enterprise review. **Decision/containment rule:** pin production chart sources to immutable versions or digests and promote by updating the pinned revision in Git. Proof: non-executable — Git revision movement across repositories is provider-side behaviour not exercised by the value-resolution assertion; see [§2](#2-deep-dive-into-supported-source-types).
+- **`ignoreDifferences` and normalization cannot repair a renderer that emits different keys each pass — Trigger:** a Kustomize or CMP generator injects a different generated name suffix on every render. **Observable signal:** diff output changes between reconciliations without any input change, and the set of drifted fields moves each cycle. **Blast radius:** self-heal keeps applying new objects or fails validation, consuming API server writes. **Decision/containment rule:** make generators deterministic and validate idempotent double-render in CI rather than masking fields with `ignoreDifferences`. Proof: non-executable — renderer determinism requires executing the external generator plugin and is outside the hermetic suite; see [§2](#2-deep-dive-into-supported-source-types).
+
+## Continuity
+
+- **Previous module:** [Module 02: Argo CD Architecture and Internals](02-argocd-architecture-and-controllers.md) introduces the repo-server that executes the manifest generation described here.
+- **Next module:** [Module 04: Sync Mechanics, Waves, and Hooks](04-sync-mechanics-waves-and-hooks.md) consumes the rendered manifests produced here and orders their application to the cluster.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md) places manifest source selection at the third stop of the ordered route.
+- **Cross-track ownership:** [kubernetes · Module 12 §6: Packaging & Deployment: Helm 4 vs. Kustomize](../../kubernetes/modules/12-extending-kubernetes-crds-operators-helm.md#6-packaging--deployment-helm-4-vs-kustomize) owns Helm and Kustomize packaging mechanics; this track adds Argo CD's repo-server multi-source resolution, revision pinning, and sidecar CMP execution model.
 
 ## Interview Drill
 

@@ -1,49 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { computeTOTP, parseAuthDataFlags, verifyAssertionSignature } from './lib/09-webauthn.ts';
 
 /**
  * Module 09: Passkeys, WebAuthn Level 3 & Multi-Factor Authentication (MFA)
  * Demonstrates WebAuthn clientDataJSON validation, authenticatorData flag unpacking,
  * Assertion signature verification over hardware origin, and RFC 6238 TOTP computation.
  */
-
-// Unpack authenticatorData bitfield flags (W3C WebAuthn §6.1)
-function parseAuthDataFlags(flagByte: number) {
-  return {
-    up: (flagByte & 0x01) !== 0, // Bit 0: User Presence
-    uv: (flagByte & 0x04) !== 0, // Bit 2: User Verified (Biometrics/PIN)
-    be: (flagByte & 0x08) !== 0, // Bit 3: Backup Eligibility (Can be synced passkey)
-    bs: (flagByte & 0x10) !== 0, // Bit 4: Backup State (Currently synced)
-    at: (flagByte & 0x40) !== 0, // Bit 6: Attestation Data included
-    ed: (flagByte & 0x80) !== 0, // Bit 7: Extension Data included
-  };
-}
-
-// Compute RFC 6238 TOTP Token
-function computeTOTP(
-  secret: Buffer,
-  timeSeconds: number,
-  timeStep: number = 30,
-  digits: number = 6,
-): string {
-  const counter = Math.floor(timeSeconds / timeStep);
-  const counterBuffer = Buffer.alloc(8);
-  counterBuffer.writeBigUInt64BE(BigInt(counter), 0);
-
-  const hmac = crypto.createHmac('sha1', secret).update(counterBuffer).digest();
-
-  // Dynamic Truncation (RFC 4226 §5.3)
-  const offset = hmac[hmac.length - 1] & 0x0f;
-  const binaryCode =
-    ((hmac[offset] & 0x7f) << 24) |
-    ((hmac[offset + 1] & 0xff) << 16) |
-    ((hmac[offset + 2] & 0xff) << 8) |
-    (hmac[offset + 3] & 0xff);
-
-  const otp = binaryCode % 10 ** digits;
-  return otp.toString().padStart(digits, '0');
-}
 
 describe('Module 09: WebAuthn Assertion Math & RFC 6238 TOTP', () => {
   it('unpacks WebAuthn authenticatorData flags bitfield accurately', () => {
@@ -95,22 +59,25 @@ describe('Module 09: WebAuthn Assertion Math & RFC 6238 TOTP', () => {
     const signature = signer.sign(keyPair.privateKey);
 
     // 4. Server verifies assertion signature
-    const verifier = crypto.createVerify('SHA256');
-    verifier.update(Buffer.concat([authenticatorData, clientDataHash]));
-    verifier.end();
-    const isValid = verifier.verify(keyPair.publicKey, signature);
+    const isValid = verifyAssertionSignature(
+      keyPair.publicKey,
+      authenticatorData,
+      clientDataJSON,
+      signature,
+    );
     assert.equal(isValid, true);
 
     // Prove Phishing Resistance: If the origin was a phishing site, clientDataHash fails verification!
     const phishedClientData = Buffer.from(
       JSON.stringify({ ...clientDataObj, origin: 'https://phishing-bank.com' }),
     );
-    const phishedHash = crypto.createHash('sha256').update(phishedClientData).digest();
-
-    const phishVerifier = crypto.createVerify('SHA256');
-    phishVerifier.update(Buffer.concat([authenticatorData, phishedHash]));
-    phishVerifier.end();
-    assert.equal(phishVerifier.verify(keyPair.publicKey, signature), false);
+    const phishValid = verifyAssertionSignature(
+      keyPair.publicKey,
+      authenticatorData,
+      phishedClientData,
+      signature,
+    );
+    assert.equal(phishValid, false);
   });
 
   it('calculates deterministic RFC 6238 TOTP tokens matching reference test vector', () => {

@@ -228,6 +228,68 @@ In producer-consumer streaming pipelines, fast producers can easily overwhelm sl
 - An `asyncio.Queue(maxsize=N)` enforces backpressure: when the queue contains $N$ items, `await queue.put(item)` suspends the producer coroutine until a consumer processes an item via `await queue.get()`.
 - In Python 3.13+, `asyncio.Queue.shutdown()` was introduced: producers call `queue.shutdown()` to signal that no more items will be sent. Subsequent `put()` calls raise `asyncio.QueueShutDown`, and waiting consumers exit cleanly once all buffered items are consumed.
 
+<!-- algorithm: QUEUE_SHUTDOWN lib=../examples/lib/queue_state.py#BoundedQueue -->
+
+```text
+QUEUE_SHUTDOWN(queue, action)
+1  if action = PUT(item)
+2      // invariant: a shut-down or full bounded queue rejects puts without changing its buffered items
+3      if queue.shut_down or (queue.maxsize > 0 and size(queue) ≥ queue.maxsize)
+4          raise QueueShutDown if queue.shut_down else QueueFull
+5      append item to queue.items
+6  else if action = GET
+7      // invariant: buffered items drain FIFO before a shut-down queue reports QueueShutDown
+8      if queue.items is non-empty
+9          return remove-first(queue.items)
+10     if queue.shut_down
+11         raise QueueShutDown
+12     raise QueueEmpty
+13 else if action = SHUTDOWN(immediate)
+14     queue.shut_down ← true
+15     if immediate
+16         clear queue.items
+17 return
+```
+
+**Complexity:** $O(1)$ amortized per put, get, and shutdown with a deque-backed buffer; immediate shutdown is $O(B)$ when clearing $B$ buffered items.
+
+**Optimizations:** A bounded queue is an $O(1)$ backpressure valve because `put` awaits capacity instead of buffering without limit; non-immediate shutdown drains already accepted work while immediate shutdown abandons it; the trade-off is that graceful drain requires producers to stop before consumers finish, while immediate shutdown trades in-flight work for fast cancellation. The pure state model lives in [examples/lib/queue_state.py](../examples/lib/queue_state.py).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `asyncio.shield` keeps work running after the caller is cancelled**
+
+- **Naive assumption / failure mode:** Wrapping a coroutine in `asyncio.shield()` is assumed to make the operation finish before the cancelled parent unwinds.
+- **Mechanism and observable signal:** The outer await raises `CancelledError` while the shielded inner task continues running independently; if the parent does not retain or await the shielded task later, its result is dropped and its exception may never be retrieved; the observable signal is work continuing after cancellation, delayed writes, or an "exception was never retrieved" warning.
+- **Production practice and trade-off:** Shield only bounded, idempotent cleanup or commit operations, retain the inner task reference, and await or monitor it at shutdown; the trade-off is explicit task tracking in exchange for not orphaning background work.
+
+**Case 2: Shutting down a queue while producers are still submitting**
+
+- **Naive assumption / failure mode:** Calling `queue.shutdown()` is treated as a harmless signal that consumers can stop, even while producer coroutines are still awaiting `put()`.
+- **Mechanism and observable signal:** After shutdown, `put()` raises `asyncio.QueueShutDown`; producers not coordinating with shutdown fail with an exception or drop work, while graceful shutdown with buffered items requires consumers to drain before `get()` starts raising; the observable signal is producer tracebacks at rollout or tasks accepted by clients but never processed.
+- **Production practice and trade-off:** Stop or await producers first, then call `shutdown(immediate=False)` and let workers drain with `queue.join()`, or use `immediate=True` only when discarding buffered work is explicitly acceptable; the trade-off is a more explicit lifecycle protocol in exchange for deterministic draining.
+
+**Case 3: Context set after task creation is invisible to the child**
+
+- **Naive assumption / failure mode:** Code creates a background task and then sets a `ContextVar` expecting the already-running task to observe the new request ID or tenant.
+- **Mechanism and observable signal:** Each task captures a copy of the context at creation time, so later mutations in the parent are isolated from the child; the observable signal is worker logs or downstream calls carrying the old or default context value for one request while new tasks carry the new value.
+- **Production practice and trade-off:** Set context values before spawning child tasks or pass the context explicitly in the task payload; the trade-off is slightly more explicit data flow in exchange for trace and tenant isolation that matches task lifetime.
+
+## Expert and Niche Boundary Cases
+
+- **Swallowed `CancelledError` leaves the task uncancelled — Trigger:** A task catches `asyncio.CancelledError` and returns normally without re-raising or adjusting the cancellation count. **Observable signal:** The task reports `cancelled() is False`, returns a value to its awaiter, and still records a nonzero `cancelling()` count, so callers believe work succeeded while cancellation was requested. **Blast radius:** `TaskGroup` shutdown, timeouts, and server drain logic relying on cancellation to stop work. **Decision/containment rule:** Re-raise `CancelledError` after cleanup unless the task intentionally absorbs cancellation as part of a documented protocol. Proof: non-executable — the pytest suite tests `TaskGroup` sibling cancellation and the `CancelledError` hierarchy, but has no test where a task swallows `CancelledError` and returns normally; see [§3](#3-cancellation-semantics--the-cancellederror-invariant).
+- **`asyncio.to_thread` cannot cancel the underlying thread — Trigger:** A coroutine awaiting `asyncio.to_thread(blocking_call)` is cancelled while the worker thread is still running the synchronous function. **Observable signal:** The awaiting task receives `CancelledError`, but the worker thread continues mutating shared state or holding a resource until the blocking call returns. **Blast radius:** Cancellation-sensitive cleanups that assume the worker stopped when the coroutine unwound. **Decision/containment rule:** Make delegated functions cooperatively cancellable with timeouts or run genuinely interruptible work in a separate process, and treat `to_thread` cancellation as abandoning the result only. Proof: non-executable — the pytest suite tests successful `asyncio.to_thread` delegation only (`test_asyncio_to_thread_delegation`) and has no cancellation test showing the worker thread keeps running; see [§6](#6-running-blocking-code-asyncioto_thread).
+- **`maxsize=0` silently disables backpressure — Trigger:** Queue configuration passes `maxsize=0` from an environment variable or default, assuming any positive-looking configuration caps buffering. **Observable signal:** `asyncio.Queue(maxsize=0)` is unbounded, so `put()` never suspends producers and buffered items grow with incoming rate; the observable signal is unbounded memory growth instead of producer throttling. **Blast radius:** Streaming and worker pipelines configured without validation. **Decision/containment rule:** Validate that configured capacity is at least one, or model unbounded mode explicitly rather than as an accidental zero; the trade-off is rejecting ambiguous configuration values at startup. Proof: non-executable — the pytest suite uses `maxsize=2` queues (`test_asyncio_queue_backpressure_and_shutdown`, `test_bounded_queue_model_backpressure_and_shutdown_semantics`) and has no `maxsize=0` unbounded-buffer test; see [§7](#7-streaming-backpressure-asyncioqueue--queueshutdown).
+
+## Continuity
+
+- **Previous module:** [Module 09: Concurrency: GIL, Threads, Processes & Subinterpreters](09-concurrency-gil-threads-and-subinterpreters.md) compared OS-thread and process concurrency; this module covers cooperative event-loop concurrency and its cancellation contracts.
+- **Next module:** [Module 11: Testing with Pytest & Hypothesis](11-testing-pytest-and-hypothesis.md) shows how to verify these async lifecycle invariants with deterministic tests and properties.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — this is stop 10 of 15 on the ordered route, covering the asyncio reactor, `TaskGroup`, cancellation, timeouts, `contextvars`, `to_thread`, and bounded queues.
+- **Cross-track ownership:** [languages/javascript · Module 06 §4: The HTML event loop processing model](../../../languages/javascript/modules/06-agents-realms-job-queue.md#4-the-html-event-loop-processing-model) owns generic event-loop task and microtask scheduling theory; this track adds asyncio's reactor implementation, structured concurrency, cancellation counters, `contextvars`, and queue backpressure.
+
 ---
 
 ## Interview Drill

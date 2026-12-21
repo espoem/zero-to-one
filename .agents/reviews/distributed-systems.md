@@ -63,3 +63,25 @@
 ## Resolution of findings (2026-10-30)
 
 All findings resolved before final gate. Track is verified, tested, fully documented, and ready for fast-forward merge into `main`.
+
+## Mastery revitalization lane (Antigravity Helium) · 2026-12-20
+
+- Lane completed Study Cases/Expert/Continuity in all 14 modules, created `STUDY-PATH.md`, added 18 pseudocode markers, extracted 16 libraries, added 12 positive + 12 negative TLA-ts specs with faithful mutants, anchored all 75 exam `Ref:` lines with official URLs, and added a complete scoring key. Track gates and scoped root checks passed.
+- TLA-ts triage:
+  - `examples/tla/01-cap-partitioned-kv.tla.ts`, `02b-rpc-watermark.tla.ts`, `03-fenced-storage.tla.ts`, `05-abd-register.tla.ts`, `06-single-decree-paxos.tla.ts`, `07-raft-election-safety.tla.ts`, `08-lock-queue.tla.ts`, `09-two-phase-commit.tla.ts`, `10-log-hw-isolation.tla.ts`, `11-crdt-or-set.tla.ts`, `13-pbft-node.tla.ts`, `14-sharded-kv-handoff.tla.ts`: modeled invariants with seeded-bug negative specs.
+  - `examples/lib/prng.ts`: tla: not applicable — mulberry32 PRNG utility without protocol state invariants.
+  - `examples/lib/01-system-models.ts#simulateTwoGenerals`: tla: not applicable — randomized channel simulation helper (`PartitionedKVStore` is modeled).
+  - `examples/lib/01b-flp-bounds.ts`: tla: not applicable — exhaustive/randomized analytical checkers and simulations (knowledge depth, FloodSet, Ben-Or).
+  - `examples/lib/02-rpc-and-detectors.ts`: tla: not applicable — pure jitter math and floating-point Phi estimation; `IdempotentRpcServer` is covered by the stronger watermark `CounterServer` spec.
+  - `examples/lib/02b-rpc-sessions-swim.ts`: tla: not applicable — Monte Carlo simulators and closed-form estimators; `CounterServer` is modeled.
+  - `examples/lib/03-clocks-and-fencing.ts`: tla: not applicable — scalar/vector arithmetic counters without safety-critical transitions; `FencedStorage` is modeled.
+  - `examples/lib/04-linearizability-checker.ts`: tla: not applicable — offline batch history checker using recursive search.
+  - `examples/lib/05-replication-quorums.ts`: tla: not applicable — `ChainReplication` is a synchronous array fill without failure/reconfiguration transitions; `AbdRegister` is modeled.
+  - `examples/lib/06-paxos.ts`: tla: not applicable — `validateFlexibleQuorums` is a pure set-intersection predicate; `PaxosCluster` is modeled.
+  - `examples/lib/08-lock-queue.ts`: modeled in `08-lock-queue.tla.ts`.
+  - `examples/lib/09-transactions.ts`: tla: not applicable — `SagaOrchestrator` is a synchronous callback loop over caller-supplied closures; `TwoPhaseParticipant` is modeled.
+  - `examples/lib/10-log-partition.ts`: tla: not applicable — `hashPartitionKey` is a pure arithmetic hash; `LogPartition` is modeled.
+  - `examples/lib/11-crdts.ts`: tla: not applicable — `GCounter` is a pure monotonic max-join vector verified with fast-check; `ORSet` is modeled.
+  - `examples/lib/12-dst.ts`: tla: not applicable — deterministic RNG and network meta-simulation harness utilities.
+  - `examples/lib/13-byzantine-pbft.ts`: tla: not applicable — `canTolerateByzantine` is a pure inequality check; `PbftNode` is modeled.
+  - `examples/lib/14-sharded-kv.ts`: tla: not applicable — `ShardController` is a flat index-to-group array without multi-step transition guards; `ReplicaGroup` is modeled.

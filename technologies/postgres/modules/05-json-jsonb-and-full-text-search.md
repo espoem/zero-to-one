@@ -255,6 +255,37 @@ flowchart TD
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: GIN `fastupdate` pending-list spikes causing sudden tail-latency cliffs on write-heavy `jsonb` tables**
+
+- **Naive assumption / failure mode:** Operators assume a GIN index spreads insert costs evenly like a B-tree and keep `fastupdate = on` with large `gin_pending_list_limit` (default 4 MB).
+- **Mechanism and observable signal:** Incoming inserts accumulate in the unordered GIN pending list until a single unfortunate writer crosses `gin_pending_list_limit` and triggers a synchronous flush across posting lists; `EXPLAIN (ANALYZE, BUFFERS)` shows one `INSERT` or `UPDATE` taking seconds with heavy `shared dirtied`/`written` counts, while `SELECT` queries degrade while scanning the oversized pending list.
+- **Production practice and trade-off:** Lower `gin_pending_list_limit` or schedule frequent autovacuum sweeps on high-churn tables (or disable `fastupdate` for read-latency-critical workloads); disabling `fastupdate` trades lower peak write throughput for predictable tail latency on both writes and searches.
+
+**Case 2: `to_tsvector` language mismatch returning zero matches after changing query configs**
+
+- **Naive assumption / failure mode:** Teams generate a stored `tsvector` column using `'english'` stemming and later query it with `to_tsquery('simple', ...)` or user-facing multi-lingual input without matching regconfig dictionaries.
+- **Mechanism and observable signal:** `'running'` stems to `'run'` under `'english'` while `'simple'` emits `'running'`; the `@@` operator returns `false` silently with zero errors because lexeme tokens never collide, and query logs show empty result sets for obviously matching titles.
+- **Production practice and trade-off:** Persist the exact regconfig column alongside the text (or use separate per-language generated vectors) and always pair indexing and querying dictionaries; multi-language indexes trade extra storage and GIN write overhead for correct morphological recall.
+
+## Expert and Niche Boundary Cases
+
+- **`jsonb` silently drops duplicate object keys keeping only the last value — Trigger:** Upstream APIs serialize duplicate JSON object keys (for example `{"status":"open","status":"closed"}`) into a `jsonb` column. **Observable signal:** Unlike `json`, which preserves raw text, `jsonb` collapses the duplicate pair to `{"status": "closed"}` with no error or warning. **Blast radius:** Webhook signature verification and audit-payload replay break if downstream logic hashes stored `jsonb` instead of raw `json`/`text`. **Decision/containment rule:** Store raw immutable wire payloads as `text`/`json` when byte-exact verification or duplicate detection is required, and project `jsonb` alongside for indexing. Proof: [`../examples/05-jsonb-fts.test.ts`](../examples/05-jsonb-fts.test.ts) › `"jsonb deduplicates repeated object keys keeping the last value while json preserves raw text"` — asserts `jsonb` retains `closed` while `json::text` preserves both `open` and `closed`.
+- **`jsonb_path_ops` GIN index cannot accelerate `?` key-existence predicates — Trigger:** A team switches an existing `jsonb_ops` index to `jsonb_path_ops` to shrink index size while application queries still run `WHERE body ? 'tier'`. **Observable signal:** `EXPLAIN` omits `idx_docs_path` and falls back to sequential or alternative scans even with `enable_seqscan = off`. **Blast radius:** Sudden full-table scans and CPU saturation on deployments that drop `jsonb_ops` prematurely. **Decision/containment rule:** Audit `pg_stat_statements` for `?`, `?|`, and `?&` operators before migrating to `jsonb_path_ops`, or pair `@>` containment indexes with explicit expression indexes for required key checks. Proof: [`../examples/05-jsonb-fts.test.ts`](../examples/05-jsonb-fts.test.ts) › `"jsonb_path_ops GIN index cannot satisfy key-existence operator ? without fallback"` — asserts `EXPLAIN` skips `idx_docs_path` for `body ? 'tier'` and uses it for `body @> '{"tier":"gold"}'::jsonb`.
+- **Phrase operator `<->` is order-sensitive and adjacency-strict — Trigger:** A user searches `database <-> systems` against text containing `systems database` or separated words. **Observable signal:** `@@` evaluates `false` for reversed order even though both lexemes appear in the `tsvector` positional array. **Blast radius:** Missed recall on free-text search boxes that feed raw user terms into `to_tsquery` with `<->`. **Decision/containment rule:** Use `websearch_to_tsquery` or `phraseto_tsquery` for user-supplied queries, and reserve `<->` / `<N>` for controlled phrase templates. Proof: [`../examples/05-jsonb-fts.test.ts`](../examples/05-jsonb-fts.test.ts) › `"tsquery phrase operator <-> enforces adjacency and rejects reversed word order"` — asserts forward phrase evaluates `true` and reversed word order evaluates `false`.
+- **`JSON_TABLE` SQL/JSON projection boundary on nested arrays — Trigger:** Path expressions reference a parent scalar (`$.org`) inside an inner array row pattern (`$.items[*]`) without declaring `NESTED PATH`. **Observable signal:** In strict/lax evaluation, missing relative attributes under each array element evaluate to `NULL` rather than throwing a syntax error, while matching relative paths project typed rows cleanly. **Blast radius:** Silent `NULL` columns in ETL pipelines unpacking hierarchical JSON payloads into relational tables. **Decision/containment rule:** Wrap inner arrays in `NESTED PATH` (or pass parent attributes explicitly) and assert non-null columns via constraints or validation tests. Proof: [`../examples/05-jsonb-fts.test.ts`](../examples/05-jsonb-fts.test.ts) › `"JSON_TABLE projects nested JSON arrays into typed relational rows"` — asserts `JSON_TABLE` projects `[40, 120]` from `$.items[*]`.
+
+## Continuity
+
+- **Previous module:** [Module 04: Advanced SQL, CTEs, Window Functions & Analytics](04-advanced-sql-ctes-and-window-functions.md)
+- **Next module:** [Module 06: Indexing Strategies, Access Methods & Physical Storage](06-indexing-in-depth.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — Ordered route stop 5 (JSONB binary layout, GIN opclasses, FTS, `pg_trgm`).
+- **Cross-track ownership:** [data-systems · Module 03 §2: Inverted Indexes and Text Retrieval: TF-IDF and BM25](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#2-inverted-indexes-and-text-retrieval-tf-idf-and-bm25) owns inverted-index and BM25 theory; this track adds PostgreSQL's `jsonb`, `tsvector`/`tsquery`, GIN opclasses, and `pg_trgm`.
+- **Cross-track ownership:** [elasticsearch · Module 12 §5: Elasticsearch or PostgreSQL Full-Text Search?](../../elasticsearch/modules/12-lucene-internals-relevance-and-ecosystem.md#5-elasticsearch-or-postgresql-full-text-search) owns the Lucene/Elasticsearch graduation seam; this track summarizes when ACID FTS stays inside PostgreSQL.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Explain the architectural and performance differences between `json` and `jsonb` data types in PostgreSQL.</summary>

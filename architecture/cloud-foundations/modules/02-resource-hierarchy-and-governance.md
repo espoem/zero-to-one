@@ -104,6 +104,67 @@ The multi-account policy inheritance and break-glass invariants are verified in 
 | **Detective Scanner** | AWS Config & Security Hub | Security Command Center (SCC) | Microsoft Defender for Cloud |
 | **Landing Zone Engine** | AWS Control Tower | Fabric FAST / Terraform Blueprints | Azure Landing Zone Accelerator (ALZ) |
 
+## 9. Algorithm: SCP Deny Inheritance Resolution
+
+<!-- algorithm: RESOLVE_INHERITED_DENIES lib=../examples/lib/02-governance-hierarchy.ts#resolveInheritedDenies -->
+
+```text
+RESOLVE_INHERITED_DENIES(hierarchy, unitId)
+1  unit := FIND(hierarchy, unitId)
+2  if unit = NIL then
+3      return empty set
+4  end if
+5  if unit.parent = NIL then
+6      parentDenies := empty set
+7  else
+8      parentDenies := RESOLVE_INHERITED_DENIES(hierarchy, unit.parent)
+9  end if
+10 result := parentDenies
+11 // invariant: result holds the union of all deny actions attached from the root down to unit, with duplicates removed
+12 for each action in unit.appliedScpDenyActions do
+13     result := result UNION {action}
+14 end for
+15 return result
+```
+
+**Optimizations:** Walking root-to-leaf and carrying a hash set deduplicates actions in $O(1)$ expected time per action and avoids rebuilding sets at every recursion level; the recursive version is shorter but allocates a new set per ancestor, so the trade-off is $O(h)$ call depth and intermediate allocations against iterative simplicity. **Complexity:** $O(h \cdot d)$ time in the worst case for hierarchy depth $h$ and $d$ deny actions per level with the recursive set-merge implementation, and $O(h + D)$ with a memoized or iterative hash-set walk, where $D$ is total distinct deny actions.
+
+Implementation: [`examples/lib/02-governance-hierarchy.ts`](../examples/lib/02-governance-hierarchy.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: CI integration tests throttling production in a shared account**
+
+- **Naive assumption / failure mode:** A single company account is assumed sufficient because IAM roles and tags separate staging from production.
+- **Mechanism and observable signal:** Cloud APIs enforce rate limits and service quotas per account, so a staging test fleet exhausts `RunInstances` or describe-call quotas and production automation receives throttling errors during the same window; the signal is correlated throttling across unrelated environments.
+- **Production practice and trade-off:** Partition workloads into separate accounts by environment and blast radius so quotas, API throttles, and compromised credentials have an account boundary; the trade-off is more accounts to provision, federate, and aggregate for billing.
+
+**Case 2: Root-level SCP change cutting off workloads across every OU**
+
+- **Naive assumption / failure mode:** A new organization-wide deny is assumed to affect only the workload that triggered the policy review, and it is attached directly at the root during a production change.
+- **Mechanism and observable signal:** SCPs filter permissions for every child OU and account, so a deny on a shared action such as KMS decrypt or CloudWatch log delivery breaks unrelated accounts simultaneously; the signal is a wave of `AccessDenied` errors across accounts immediately after the policy attachment.
+- **Production practice and trade-off:** Roll out SCP changes through staged OUs or policy simulation with a tested rollback path, keeping the root policy minimal; the trade-off is slower governance change cadence in exchange for bounded blast radius.
+
+**Case 3: Detective-only guardrail leaving a public bucket live**
+
+- **Naive assumption / failure mode:** Relying on a post-deployment configuration scanner is assumed to prevent public object storage because violations generate tickets.
+- **Mechanism and observable signal:** A detective control evaluates state after the resource exists, leaving a window where the bucket is publicly reachable before remediation runs; the signal is a public-access finding timestamped after external scanners already probed the endpoint.
+- **Production practice and trade-off:** Pair a preventive organization or CI policy that rejects the request before creation with detective scanning for drift and emergency paths; the trade-off is policy authoring and exemption management that must keep pace with legitimate workloads.
+
+## Expert and Niche Boundary Cases
+
+- **Inherited deny union down the organization tree — Trigger:** A production account relies on an OU or root SCP deny being inherited even though the account attaches no deny itself. **Observable signal:** The resolved deny set for the account contains both root and OU actions with no duplicates. **Blast radius:** A missed inherited deny lets a local administrator grant an action the organization intended to block, while an incorrectly invented deny breaks legitimate workloads. **Decision/containment rule:** Resolve effective denies as the deduplicated union along the full ancestor path and test it for every account class before deployment. Proof: [`../examples/02-resource-hierarchy-and-guardrails.test.ts`](../examples/02-resource-hierarchy-and-guardrails.test.ts) › `"models policy inheritance and preventive SCP / Org Policy constraints"` — asserts the production account inherits both the root bucket-policy deny and the prod OU database-delete deny.
+- **Break-glass IdP independence and hardware MFA — Trigger:** Corporate SSO is unavailable or an SCP misconfiguration blocks normal administrative roles, forcing emergency access. **Observable signal:** The emergency account reports SSO federation disabled, hardware MFA enforced, and a P0 alert topic configured. **Blast radius:** If break-glass depends on the same IdP or soft credentials, an identity outage locks out every recovery path. **Decision/containment rule:** Keep break-glass accounts outside corporate federation, protected by hardware keys in dual custody, and wired to immediate SOC paging on console login. Proof: [`../examples/02-resource-hierarchy-and-guardrails.test.ts`](../examples/02-resource-hierarchy-and-guardrails.test.ts) › `"proves break-glass account isolation from central identity provider"` — asserts `ssoFederationEnabled` is false and `hardwareMfaEnforced` is true for the emergency account.
+- **Log archive immutability with Object Lock Compliance — Trigger:** An attacker or compromised administrator obtains delete rights and targets centralized audit logs in the Log Archive account. **Observable signal:** Delete and lifecycle-configuration attempts fail even for administrative principals while audit records remain readable. **Blast radius:** Tampered audit logs destroy forensic evidence for every member account in the landing zone. **Decision/containment rule:** Place the log archive in an isolated account with S3 Object Lock in Compliance Mode, MFA Delete, and a bucket policy denying delete and lifecycle mutations. Proof: non-executable — cross-account log delivery and Object Lock enforcement are provider-managed behaviors not simulated in `../examples/`; see [Core Landing Zone Capabilities](#core-landing-zone-capabilities).
+
+## Continuity
+
+- **Previous module:** [Module 01: Cloud Model and Shared Responsibility](01-cloud-model-and-shared-responsibility.md)
+- **Next module:** [Module 03: Identity and Authorization Models](03-identity-and-authorization-models.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 2 of 14 on the ordered route: builds multi-account governance and guardrails before identity policy evaluation.
+- **Cross-track ownership:** [security-identity · Module 10 §1: Evolution of Access Control Models](../../../architecture/security-identity/modules/10-authorization-models.md#1-evolution-of-access-control-models) owns formal RBAC, ABAC, and ReBAC authorization models; this track adds cloud SCP guardrail filtering and multi-account isolation boundaries.
+- **Cross-track ownership:** [terraform · Module 08 §1: The Policy-as-Code Model and Admission Architecture](../../../technologies/terraform/modules/08-testing-and-policy-as-code.md#1-the-policy-as-code-model-and-admission-architecture) owns policy-as-code engine and admission architecture; this track adds landing-zone guardrail placement and break-glass isolation.
+
 ---
 
 ## Interview Drill

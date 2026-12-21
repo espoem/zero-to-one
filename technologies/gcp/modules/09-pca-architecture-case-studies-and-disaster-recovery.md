@@ -254,6 +254,27 @@ flowchart TD
     Fail -.->|"3. Reroute Global DNS / Load Balancer"| MIG_B
 ```
 
+### Disaster Recovery Tier Selection Procedure
+
+The RTO/RPO tier classifier is implemented as `selectDrTier` in [`../examples/lib/09-dr-models.ts`](../examples/lib/09-dr-models.ts) and verified by the suite in `../examples/09-dr-strategy.test.ts`.
+
+<!-- algorithm: SELECT_DR_STRATEGY lib=../examples/lib/09-dr-models.ts#selectDrTier -->
+
+```text
+SELECT_DR_STRATEGY(objective)
+ 1  if objective.rpoMinutes = 0 AND objective.rtoMinutes <= 0.5
+ 2      return MULTI_REGION_ACTIVE_ACTIVE          // zero RPO and near-zero (< 30s) RTO
+ 3  if objective.rpoMinutes < 1 AND objective.rtoMinutes < 10
+ 4      return WARM_STANDBY                        // sub-10-minute RTO, sub-1-minute RPO
+ 5  if objective.rpoMinutes < 15 AND objective.rtoMinutes <= 30
+ 6      return PILOT_LIGHT                         // invariant: tiers are tested from strictest to loosest, so the first match is the cheapest tier that satisfies the objective
+ 7  return BACKUP_AND_RESTORE                      // hours-to-days RTO, up to 24-hour RPO
+```
+
+**Complexity:** $O(1)$ time and $O(1)$ space per classification.
+
+**Optimizations:** Ordering the checks from strictest to loosest avoids evaluating every tier and makes the selected strategy the cheapest match in the table; the strict `<` and `<=` boundaries mirror the published targets but mean an objective rounded to the wrong minute can fall into a cheaper tier, so inputs must be validated before classification.
+
 ### 3.1 Cloud Storage Turbo Replication for 15-Minute RPO
 
 Standard dual-region Cloud Storage buckets replicate asynchronously across regions, targeting 99.9% of objects replicated within 12 hours without a contractual SLA. For mission-critical disaster recovery where enterprise compliance mandates a strict RPO:
@@ -285,6 +306,40 @@ For applications requiring zero RPO and zero RTO relational data storage:
 | **Cloud Spanner** | Transaction lock contention across interleaved child tables | Heavy updates on child rows acquire shared read/write locks on the root parent split, stalling concurrent transactions. | Ensure query access patterns touch only the specific child records, or partition updates into independent parallel transactions. |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: DMS initial full load saturates the production source database**
+
+- **Naive assumption / failure mode:** Database Migration Service replicates continuously and safely in the background, so starting the initial full dump during peak business hours cannot affect the source database.
+- **Mechanism and observable signal:** DMS performs an initial full-schema dump and table load before continuous CDC begins, reading every table and consuming source I/O, CPU, and network bandwidth; the signal is elevated read latency and replication lag on the source during the load window, with migration progress advancing slowly.
+- **Production practice and trade-off:** schedule the initial load off-peak, throttle table parallelism or bandwidth, and keep CDC running after the snapshot; slower initial load delays cutover but protects production latency.
+
+**Case 2: Storage Transfer Service checksum mismatch keeps source objects and leaves divergence**
+
+- **Naive assumption / failure mode:** enabling delete-after-transfer means source S3 objects disappear as soon as the transfer job lists them as copied, regardless of verification outcome.
+- **Mechanism and observable signal:** Storage Transfer Service computes end-to-end checksums and deletes source objects conditionally only after successful verification; a mismatched object is retried and retained at the source, so recurring sync windows keep copying it while the destination remains absent or different, visible as repeated transfer retries and retained source objects.
+- **Production practice and trade-off:** run a verification-only pass and reconcile manifests before enabling conditional deletes; this delays source cleanup and temporarily doubles storage cost but prevents accidental data loss and repeated failed transfers.
+
+**Case 3: Warm Standby capacity is provisioned but fails to absorb full traffic within RTO**
+
+- **Naive assumption / failure mode:** a secondary region running a scaled-down MIG at 20% capacity can be scaled to 100% quickly enough to meet the under-10-minute RTO during a regional outage.
+- **Mechanism and observable signal:** warm standby assumes spare regional quota, healthy instance templates, and working autoscaling triggers at failover time; if the secondary region lacks quota for the remaining 80% or the database replica promotion stalls, the signal is a failed scale-out with quota errors and a failover that exceeds the RTO target while the warm nodes run at partial capacity.
+- **Production practice and trade-off:** pre-reserve secondary capacity or verify quota and run GameDay failovers with production-like load; reserving idle capacity increases monthly cost, while relying on on-demand scale-out during a disaster risks quota denial exactly when needed.
+
+## Expert and Niche Boundary Cases
+
+- **Multi-Region Active-Active classification requires zero RPO and at most 30 seconds RTO — Trigger:** the DR objective is 2 minutes RTO with zero RPO; **Observable signal:** the classifier rejects Active-Active and returns Warm Standby because RTO exceeds the 0.5-minute (30-second) near-zero target even though RPO is zero; **Blast radius:** a design that assumed Spanner active-active satisfies any sub-minute RTO may select a cheaper pattern that still meets the stated objective; **Decision/containment rule:** feed the classifier the contractual RTO/RPO, not aspirational tiers, and document the selected pattern; Proof: [`../examples/09-dr-strategy.test.ts`](../examples/09-dr-strategy.test.ts) › `"DR classifier selects Multi-Region Active-Active only for near-zero RTO and zero RPO"` — asserts 0.5-minute RTO maps to Active-Active while 2-minute RTO maps to Warm Standby.
+- **Pilot Light requires sub-15-minute RPO and at most 30-minute RTO — Trigger:** the DR objective is 30-minute RTO with 14-minute or 15-minute RPO; **Observable signal:** 14-minute RPO classifies as Pilot Light while 15-minute RPO falls through to Backup and Restore because the table's Pilot Light bound is strictly under 15 minutes; **Blast radius:** any compliance claim that a 15-minute RPO is covered by Pilot Light replication without turbo replication SLA; **Decision/containment rule:** use strict inequalities from the DR table and combine Pilot Light with dual-region storage turbo replication where a 15-minute RPO is contractual; Proof: [`../examples/09-dr-strategy.test.ts`](../examples/09-dr-strategy.test.ts) › `"DR classifier selects Pilot Light for sub-15-minute RPO and 30-minute RTO"` — asserts 14-minute RPO maps to Pilot Light and 15-minute RPO maps to Backup and Restore.
+- **Backup and Restore is the fallback whenever RTO or RPO exceeds Pilot Light bounds — Trigger:** the objective is 120-minute RTO with 60-minute RPO; **Observable signal:** the classifier returns Backup and Restore because no tighter standby tier satisfies both bounds; **Blast radius:** workloads expecting warm standby recovery within minutes will miss their RTO if this tier is selected; **Decision/containment rule:** treat a fallback classification as a signal to revisit business requirements or invest in warm capacity; Proof: [`../examples/09-dr-strategy.test.ts`](../examples/09-dr-strategy.test.ts) › `"DR classifier selects Backup and Restore when RTO and RPO exceed standby thresholds"` — asserts a 120-minute RTO and 60-minute RPO objective maps to Backup and Restore.
+
+## Continuity
+
+- **Previous module:** [Module 08: Observability, SRE, and VPC Service Controls](08-observability-sre-and-vpc-service-controls.md) supplies SLOs, audit logs, VPC perimeters, and key-management controls used in the case-study designs here.
+- **Next module:** [Module 10: Cost Optimization, FinOps, and Version History](10-cost-optimization-finops-and-version-history.md) adds billing attribution, commitment break-even analysis, storage-class economics, deprecations, and then-vs-now platform transitions.
+- **Study path:** [STUDY-PATH.md § Ordered Route](../STUDY-PATH.md#ordered-route) — stop 9 of 10; follows observability and security and precedes FinOps cost optimization and version history.
+- **Cross-track ownership:** [cloud-foundations · Module 08 §2: Recovery Metrics: RPO and RTO Mathematical Derivations](../../../architecture/cloud-foundations/modules/08-managed-databases.md#2-recovery-metrics-rpo-and-rto-mathematical-derivations) owns RPO/RTO derivations; this track adds the GCP Cold/Warm/Hot DR implementation blueprints, turbo replication SLA, and Spanner multi-region availability.
+- **Cross-track ownership:** [cloud-foundations · Module 11 §2: Disaster Recovery (DR) Strategies](../../../architecture/cloud-foundations/modules/11-resilience-dr-and-multi-region.md#2-disaster-recovery-dr-strategies) owns DR strategy taxonomy; this track adds Migration Center, Database Migration Service CDC, Storage Transfer Service integrity, and the four official PCA case studies.
 
 ## 5. Interview Drill: Enterprise Architecture Scenarios
 

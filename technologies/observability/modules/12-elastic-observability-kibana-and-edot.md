@@ -43,6 +43,24 @@ For deep technical fundamentals on Elasticsearch storage engines, inverted indic
 
 ## 4. CLRS-Style Pseudocode: ES\|QL Pipeline Operator Evaluator
 
+<!-- algorithm: EXECUTE_ESQL_STATS lib=../examples/ts/lib/observability-model.ts#ESQLSimulator -->
+
+```text
+EXECUTE_ESQL_STATS(events, query)
+ 1  // invariant: every input event contributes to exactly one service bucket when the query contains STATS
+ 2  if query does not contain "STATS" then return events unchanged
+ 3  counts = empty map from service name to count
+ 4  for each event e in events do
+ 5      service = e.service when present, otherwise "unknown"
+ 6      counts[service] = counts[service] + 1
+ 7  end for
+ 8  return list of (service, count) pairs from counts
+```
+
+**Optimizations:** One pass over $n$ events is $O(n)$ time with at most $O(s)$ memory for $s$ distinct services; real ES|QL pushes filters before stats and computes aggregations on data nodes, so a simulator that ignores `WHERE` trades fidelity for simplicity and can overcount relative to a filtered query.
+
+Canonical runnable implementation: [`examples/ts/lib/observability-model.ts`](../examples/ts/lib/observability-model.ts) (`ESQLSimulator.execute`). The TypeScript sketch below shows a multi-stage pipeline variant for exposition.
+
 Below is a deterministic TypeScript implementation simulating ES\|QL pipe-based execution over observability document streams.
 
 ```typescript
@@ -116,6 +134,39 @@ export class ESQLSimulator {
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Frozen-tier searchable snapshots raise query latency while lowering storage cost**
+
+- **Naive assumption / failure mode:** Moving old telemetry indices to the frozen tier is assumed to cut cost with no visible change to dashboard and incident query behaviour.
+- **Mechanism and observable signal:** Frozen-tier indices are searchable snapshots backed by object storage rather than local disk, so a query covering frozen indices reads data over the object-storage path and returns more slowly; the observable signal is dashboard timeouts and rising search latency for time ranges that cross into the frozen tier while hot-tier queries stay fast.
+- **Production practice and trade-off:** Route exploratory and dashboard queries to hot and warm tiers and reserve frozen-tier searches for deliberate retention lookups, accepting a shorter default dashboard time range in exchange for predictable latency and lower storage cost.
+
+**Case 2: Grouping an ES|QL STATS query by a high-cardinality field exhausts query memory**
+
+- **Naive assumption / failure mode:** Adding `url.path` or another raw request field to a `STATS ... BY` clause is assumed to be cheap because ES|QL is optimized for analytics.
+- **Mechanism and observable signal:** A `STATS ... BY` groups by every distinct combination present in the scanned data, so an unbounded field creates as many groups as distinct values; the observable signal is rising search task memory and query failures or cancellations as cardinality grows, especially across wide time ranges.
+- **Production practice and trade-off:** Group by normalized, bounded fields and keep raw paths or identifiers as filtered examples rather than grouping keys, accepting coarser analytics in exchange for bounded memory per query.
+
+**Case 3: A write-index disk watermark breach rejects bulk telemetry after an ingestion spike**
+
+- **Naive assumption / failure mode:** ILM rollover and retention are assumed to protect the hot tier from a sudden telemetry spike without intervention.
+- **Mechanism and observable signal:** When the hot tier's write index reaches its disk watermark, Elasticsearch rejects further writes to that index, so bulk requests carrying logs or metrics fail until ILM creates space or the index rolls; the observable signal is bulk rejections in the collector and gaps in the data stream for the spike window.
+- **Production practice and trade-off:** Size hot-tier storage and rollover thresholds for peak ingest and alert on disk watermark headroom, accepting more nodes or shorter hot retention to preserve write availability during spikes.
+
+## Expert and Niche Boundary Cases
+
+- **Unfiltered STATS groups event counts by service — Trigger:** an ES|QL-like query asks for counts grouped by service over a batch of telemetry events. **Observable signal:** the result contains one entry per distinct service with counts matching the number of events per service, here two services with payment counted twice. **Blast radius:** a miscounted stats result feeds wrong error-rate conclusions into dashboards or alerts. **Decision/containment rule:** verify aggregation grouping against a representative event fixture whenever the query stage changes. Proof: [`../examples/ts/12-elastic-observability-kibana-and-edot.test.ts`](../examples/ts/12-elastic-observability-kibana-and-edot.test.ts) › "12 - Elastic Observability ES|QL simulation and stats grouping" — asserts the query returns two service groups and that payment has count 2.
+- **A query containing `WHERE` still counts every event in the simulator — Trigger:** a query combines a predicate such as `status >= 500` with `STATS`, while the simulator only checks whether the query text contains `STATS`. **Observable signal:** the simulator's counts include matching and non-matching events alike, so filtered error totals are overstated relative to real ES|QL. **Blast radius:** alert thresholds or tests validated against the simulator would expect non-error traffic to count as errors. **Decision/containment rule:** do not treat the simulator as a query-semantics oracle for predicates; validate filtered pipeline behavior against a real Elasticsearch query or extend the implementation before asserting on it. Proof: non-executable — the active example exercises only an unfiltered STATS query, so WHERE handling is unasserted.
+- **Mapping limits are enforced by the cluster, not the client — Trigger:** a log producer emits dynamic JSON keys that push a backing index past the field-mapping limit. **Observable signal:** the cluster rejects the document once the mapping would exceed its limit; client-side checks in the examples only model a numeric threshold and cannot observe which index would be affected. **Blast radius:** all documents in the affected data stream fail to index until mappings are corrected or an index template is updated and rolled over. **Decision/containment rule:** enforce explicit index templates with dynamic mapping disabled for unstructured payloads and alert on mapping-field counts before the cluster limit is reached. Proof: non-executable — mapping-limit enforcement belongs to a running Elasticsearch cluster and is not exercised by the hermetic examples.
+
+## Continuity
+
+- **Previous module:** [Module 11: Grafana Dashboards as Code and Correlations](11-grafana-dashboards-as-code-and-correlations.md) runs the Grafana LGTM stack; this module implements the Elastic Observability alternative and compares ingestion, storage, and query semantics.
+- **Next module:** [Module 13: Production Observability Cost and Meta-Monitoring](13-production-observability-cost-and-meta-monitoring.md) folds both stacks into cost governance, meta-monitoring, and production operations.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at ordered route stop 12 of 13 as the Elastic shelf before production operations.
+- **Cross-track ownership:** [elasticsearch · Module 06 §1: Shape of a Query](../../elasticsearch/modules/06-esql.md#1-shape-of-a-query) owns Elasticsearch storage, mappings, and ES|QL execution semantics; this track adds Kibana dashboards, EDOT ingestion, data-stream ILM, and observability query patterns.
+
 ## Interview Drill
 
 <details><summary>1. When should an organization choose the Grafana LGTM stack versus Elastic Observability?</summary>
@@ -152,7 +203,11 @@ Kibana Lens provides a drag-and-drop visualization builder that automatically in
 
 ## 9. Proof Map
 
-| Claim in Module | Verification Test in `examples/ts/` |
-| :-- | :-- |
-| ESQL pipeline operator simulation (filter, stats, sort) | `../examples/ts/12-elastic-observability-kibana-and-edot.test.ts` (`it("executes ESQL pipeline simulation correctly")`) |
-| Telemetry document filtering and grouping | `../examples/ts/12-elastic-observability-kibana-and-edot.test.ts` (`it("aggregates error counts by service")`) |
+| Claim in Module | Verified in Test File | Test Case Description |
+| --- | --- | --- |
+| ES\|QL stats grouping | `../examples/ts/12-elastic-observability-kibana-and-edot.test.ts` | `"12 - Elastic Observability ES\|QL simulation and stats grouping"` — asserts two services aggregate counts 2 and 1 |
+| EDOT span-to-document mapping | `../examples/ts/12-elastic-observability-kibana-and-edot.test.ts` | `"12 - EDOT (Elastic Distribution of OpenTelemetry) telemetry pipeline"` — asserts trace.id, service.name and status map into the Elastic document |
+| Dynamic mapping field limit rejection | `../examples/ts/12-elastic-observability-kibana-and-edot.test.ts` | `"12 - Elasticsearch dynamic mapping field explosion limit rejection"` — asserts 1000 fields allowed and 1200 throws |
+| Kibana task queue saturation | `../examples/ts/12-elastic-observability-kibana-and-edot.test.ts` | `"12 - Kibana task manager queue saturation check"` — asserts 50,000 queued tasks is saturated while 5,000 is not |
+
+Elasticsearch cluster mapping enforcement and Kibana task-manager internals are operational systems; the suite models the pure threshold and mapping helpers.

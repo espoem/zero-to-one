@@ -163,6 +163,39 @@ In Two-Phase Locking (Eswaran et al., 1976), transactions must acquire shared (S
     - **Wait-Die (Non-preemptive)**: If old transaction requests lock held by young transaction, old waits; if young requests lock held by old, young dies (aborts).
     - **Wound-Wait (Preemptive)**: If old requests lock held by young, old wounds (aborts) young and steals lock; if young requests lock held by old, young waits.
 
+<!-- algorithm: WAIT_FOR_CYCLE_DETECT lib=../examples/lib/13-caching-and-deadlocks.ts#WaitForLockManager -->
+
+```text
+WAIT_FOR_CYCLE_DETECT(waitingFor)
+1  state <- empty map; stack <- empty list
+2  for each start in keys(waitingFor)
+3      // invariant: every previously visited node has no reachable cycle containing it
+4      if start not in state
+5          cycle <- DFS_VISIT(start, waitingFor, state, stack)
+6          if cycle != NIL then return cycle
+7  return NIL
+```
+
+And the recursive DFS helper invoked at line 4:
+
+```text
+DFS_VISIT(node, waitingFor, state, stack)
+1  state[node] <- VISITING; push node onto stack
+2  for each next in waitingFor[node]
+3      // invariant: stack holds the active directed wait path from DFS root to node
+4      if state[next] = VISITING
+5          return stack[indexOf(next)..end] + [next]
+6      if next not in state
+7          cycle <- DFS_VISIT(next, waitingFor, state, stack)
+8          if cycle != NIL then return cycle
+9  pop node from stack; state[node] <- VISITED
+10 return NIL
+```
+
+**Complexity:** $O(V + E)$ time and $O(V)$ recursion/state space across $V$ waiting transactions and $E$ directed wait-for edges. Three-color DFS (`unvisited`, `VISITING`, `VISITED`) guarantees every vertex and edge is explored at most once and identifies a cycle if and only if a back-edge reaches a `VISITING` ancestor on the current stack.
+
+**Optimizations:** Production lock managers pair periodic wait-for detection (avoiding DFS cost on every lock wait) with strict deadlock timeouts and canonical resource ordering (which eliminates circular wait statically with zero runtime graph overhead), trading victim-abort retries for lower lock-manager contention. See [`../examples/lib/13-caching-and-deadlocks.ts`](../examples/lib/13-caching-and-deadlocks.ts).
+
 ### 2. Multi-Version Concurrency Control (MVCC) and Snapshot Isolation
 
 MVCC decouples reads from writes: **readers never block writers, and writers never block readers**.
@@ -170,6 +203,30 @@ MVCC decouples reads from writes: **readers never block writers, and writers nev
 - Each write creates a new physical tuple version stamped with transaction metadata ($t_{\text{xmin}}, t_{\text{xmax}}$).
 - When transaction $T$ begins, it acquires a read snapshot recording the list of currently active uncommitted transactions. $T$ evaluates tuple visibility: it reads the version created by the most recent transaction that committed _prior_ to $T$'s snapshot.
 - **First-Committer-Wins (Write Conflict Rule)**: If $T_1$ and $T_2$ attempt to update or delete the same row concurrently, the first transaction to commit succeeds; the second transaction aborts with a serialization failure.
+
+<!-- algorithm: MVCC_IS_VISIBLE lib=../examples/lib/05-mvcc-transaction-manager.ts#MVCCTransactionManager -->
+
+```text
+MVCC_IS_VISIBLE(row, snapshot, committed)
+1  // invariant: visibility is evaluated monotonically against snapshot.txnId and snapshot.activeTxnIds
+2  if row.xmin = snapshot.txnId
+3      return (row.xmax = NIL) or (row.xmax != snapshot.txnId)
+4  if row.xmin > snapshot.txnId
+5      return FALSE
+6  if (row.xmin not in committed) or (row.xmin in snapshot.activeTxnIds)
+7      return FALSE
+8  if row.xmax = NIL
+9      return TRUE
+10 if row.xmax = snapshot.txnId
+11     return FALSE
+12 if (row.xmax > snapshot.txnId) or (row.xmax in snapshot.activeTxnIds)
+13     return TRUE
+14 return (row.xmax not in committed)
+```
+
+**Complexity:** $O(1)$ per tuple version check (assuming hash-set membership for `committed` and `activeTxnIds`), with $O(L)$ lookup across a version chain of length $L$ for a given row ID. Treating both post-snapshot transactions (`> txnId`) and in-flight transactions (`activeTxnIds`) as invisible preserves a consistent point-in-time snapshot even when younger transactions commit before the reader finishes.
+
+**Optimizations:** Production engines compress the active-transaction snapshot into `(xmin, xmax, xip[])` ranges and cache commit/abort outcomes directly inside tuple header hint bits (PostgreSQL `HEAP_XMIN_COMMITTED`), eliminating repeated commit-log lookups at the trade-off of extra page dirties on first read after commit. See [`../examples/lib/05-mvcc-transaction-manager.ts`](../examples/lib/05-mvcc-transaction-manager.ts).
 
 ### 3. Serializable Snapshot Isolation (SSI)
 
@@ -233,6 +290,37 @@ _Step-by-step mechanics:_ (1) Strict 2PL holds exclusive locks until commit and 
 - **Symptom**: Application experiences high rates of `40001: serialization_failure` errors during peak traffic.
 - **Root Cause**: SSI uses conservative heuristic tracking of $rw$-antidependency chains. In tables with hot rows (e.g. counter updates, status transitions), false-positive dangerous structures are frequently flagged, causing transactions to abort even when the execution was mathematically serializable.
 - **Mitigation**: Move hot counter updates to atomic increments, separate read-heavy workflows from write-heavy workflows, or implement jittered exponential backoff retry loops at the application layer.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Read-modify-write lost updates under Read Committed**
+
+- **Naive assumption / failure mode:** Reading `balance` in one `SELECT`, subtracting a withdrawal in application code, and writing `UPDATE accounts SET balance = :newBalance` assumes `READ COMMITTED` prevents concurrent balance overwrites.
+- **Mechanism and observable signal:** Two transactions both read `100` before either commits; the second commit silently overwrites the first update so ledger sum audits diverge from transaction-history logs with zero SQL errors.
+- **Production practice and trade-off:** Replace application-side read-modify-write with atomic SQL deltas (`SET balance = balance - $1 WHERE balance >= $1`), optimistic version tokens, or `SELECT ... FOR UPDATE`, trading row-lock wait time or retry logic for conservation invariants.
+
+**Case 2: Idle-in-transaction snapshots pinning MVCC garbage collection**
+
+- **Naive assumption / failure mode:** Leaving an interactive or analytical `REPEATABLE READ` transaction open while waiting on an external HTTP call assumes read-only snapshots impose zero cost on writers.
+- **Mechanism and observable signal:** The long-lived snapshot freezes the global oldest-active `xmin` horizon; dead tuple versions accumulate across unrelated hot tables, bloating heap/index pages and degrading point-lookup latency as readers walk lengthening version chains.
+- **Production practice and trade-off:** Enforce `idle_in_transaction_session_timeout` and route multi-minute analytical exports to isolated read replicas or columnar snapshots, trading occasional export aborts for bounded OLTP table bloat and predictable vacuum throughput.
+
+## Expert and Niche Boundary Cases
+
+- **Snapshot visibility hides concurrent committed updates — Trigger:** Transaction `T1` reads `acc1 = 100`, concurrent `T2` updates `acc1 = 250` and commits, and `T1` re-reads `acc1`. **Observable signal:** `T1` continues observing `100` while a fresh post-commit snapshot `T3` observes `250`, proving repeatable reads without read locks. **Blast radius:** Business logic expecting live state inside a long transaction acts on a frozen view. **Decision/containment rule:** Keep transactions short, and start a fresh snapshot (or use `FOR UPDATE`) when reading mutable workflow state requiring latest committed truth. Proof: [`../examples/05-mvcc-transaction-manager.test.ts`](../examples/05-mvcc-transaction-manager.test.ts) › `"provides consistent snapshot isolation without blocking readers"` — asserts `T1` reads `100` both before and after `T2` commits `250`, while `T3` reads `250`.
+- **Disjoint write sets bypass first-committer-wins under Snapshot Isolation — Trigger:** Two concurrent transactions both scan two `onCall: true` doctors (`alice`, `bob`) and each flips a different row to `false`. **Observable signal:** Both updates and commits succeed with zero write-write conflict errors, and a subsequent audit scan counts `0` on-call doctors. **Blast radius:** Silent violation of cross-row invariants (double-booked inventory, negative aggregate balances, empty on-call rotations). **Decision/containment rule:** Use `SERIALIZABLE` (SSI) or materialize/lock a shared parent guard row whenever an invariant spans multiple rows. Proof: [`../examples/05-mvcc-transaction-manager.test.ts`](../examples/05-mvcc-transaction-manager.test.ts) › `"demonstrates the classic Write Skew anomaly under standard Snapshot Isolation"` — asserts both `T1` and `T2` see `2` on-call doctors, both commit disjoint updates without error, and `tAudit` observes `0` on-call doctors.
+- **SSI rejects pivot transactions on consecutive `rw`-antidependencies — Trigger:** Recording `T1 -rw-> T2` followed by `T2 -rw-> T1` forms a dangerous two-edge structure with pivot transaction `T1`. **Observable signal:** `recordRwEdge` throws `SSI Serialization Failure (Dangerous Structure Detected)` before both transactions can commit. **Blast radius:** Elevated serialization-retry load under high contention, including occasional false-positive aborts. **Decision/containment rule:** Always wrap `SERIALIZABLE` transactions in bounded jittered-backoff retry loops that treat `40001` as transient and idempotent. Proof: [`../examples/05-mvcc-transaction-manager.test.ts`](../examples/05-mvcc-transaction-manager.test.ts) › `"prevents Write Skew using Serializable Snapshot Isolation (SSI) dependency tracking"` — asserts recording the second opposing `rw`-edge throws `/SSI Serialization Failure.*Dangerous Structure Detected/`.
+- **Wait-For Graph cycle detection and canonical lock ordering — Trigger:** Transactions acquire overlapping exclusive locks in opposing order (`T1: A then B`, `T2: B then A`, or 3-node cycles) versus strictly sorted canonical order. **Observable signal:** `detectCycle()` reports the closed cycle (`['T1', 'T2', 'T3', 'T1']`) until a victim aborts, whereas sorted acquisition maintains `detectCycle() === null` across every interleaved round. **Blast radius:** Unchecked lock waits stall worker pools indefinitely or trigger cascading timeout storms. **Decision/containment rule:** Enforce a global canonical resource-lock order in multi-key write paths and keep wait-for detection plus lock timeouts as defense-in-depth. Proof: [`../examples/13-caching-and-deadlocks.test.ts`](../examples/13-caching-and-deadlocks.test.ts) › `"Wait-For Graph detects 2-node and 3-node deadlock cycles and canonical lock ordering eliminates them"` — asserts 2-node and 3-node cycle detection, cycle clearing after aborting `T2`, and zero cycles across interleaved sorted multi-key runs.
+
+## Continuity
+
+- **Previous module:** [Module 04: Buffer Management, Memory Hierarchies, and Operating System I/O](04-buffer-management-and-operating-system-io.md)
+- **Next module:** [Module 06: Durability, Write-Ahead Logging, and the ARIES Recovery Algorithm](06-durability-wal-and-crash-recovery.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 5 of 12 on the ordered route; defines isolation anomalies, MVCC snapshots, SSI, and deadlock control.
+- **Cross-track ownership:** [postgres · Module 08 §3: Snapshot Isolation & ANSI Isolation Levels](../../../technologies/postgres/modules/08-concurrency-mvcc-and-isolation.md#3-snapshot-isolation--ansi-isolation-levels) owns PostgreSQL's MVCC, hint bits, and SSI realisation; this track owns formal Adya/Berenson anomaly theory and MVCC/SSI mechanics.
+- **Cross-track ownership:** [dsa · Module 14 §2: Concurrency Primitives and Lock-Free Data Structures](../../../algorithms/dsa/modules/14-parallel-algorithms-concurrency-and-interview-execution.md#2-concurrency-primitives-and-lock-free-data-structures) owns language-neutral Coffman deadlock conditions and lock primitives; this track adds database Wait-For Graph cycle detection and transactional lock protocols.
 
 ---
 

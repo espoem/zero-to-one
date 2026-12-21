@@ -112,6 +112,25 @@ graph LR
 - A **Tombstone** (a record with a non-null key and a `null` payload) indicates a deletion. The cleaner retains the tombstone long enough for all consumers to observe the delete, and subsequently purges the key entirely.
 - Log-compacted topics enable stateful stream processing workers to restore state tables in minutes by reading only the latest snapshot of each key, rather than billions of historical raw events.
 
+<!-- algorithm: LOG_COMPACT lib=../examples/lib/11-stream-table-duality.ts#StreamTableEngine -->
+
+```text
+LOG_COMPACT(events)
+1  latest <- empty map
+2  for each ev in events                   // scan in strictly increasing offset order
+3      // invariant: latest[k] holds the highest-offset event seen for key k so far
+4      latest[ev.key] <- ev
+5  compacted <- empty list
+6  for each ev in values(latest)
+7      if ev.value != NIL                  // purge terminal tombstones after retention grace
+8          append ev to compacted
+9  return sort compacted ascending by ev.offset
+```
+
+**Complexity:** $O(E + K \log K)$ time and $O(K)$ memory for $E$ input events and $K$ distinct keys (production Kafka cleaners stream dirty segments into a bounded offset map keyed by hashed key digests to keep memory predictable). Sorting surviving records by original offset preserves relative causal order while guaranteeing identical state-table reconstruction for all non-deleted keys.
+
+**Optimizations:** Production log cleaners never drop tombstones until `delete.retention.ms` elapses past segment cleanliness, allowing lagging consumers to observe deletes before final purge, and use two-phase segment compaction (head active segment untouched) to avoid interfering with active appends and reads. See [`../examples/lib/11-stream-table-duality.ts`](../examples/lib/11-stream-table-duality.ts).
+
 ---
 
 ## 4. Processing Guarantees: At-Most-Once, At-Least-Once, and Exactly-Once (EOS)
@@ -244,6 +263,36 @@ _Step-by-step mechanics:_ (1) An append-only partition accumulates multiple upda
 - **Symptom**: Flink or Kafka Streams worker nodes run out of memory or disk space.
 - **Root Cause**: A stateful stream join or session window is configured without a timeout or clean-up TTL (`joinWindow.grace(0)`). Keys with missing join partners accumulate in embedded RocksDB storage indefinitely.
 - **Mitigation**: Explicitly configure state store retention limits and purge inactive keys via state TTL policies.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Expanding partition count on a keyed compacted topic breaking per-key ordering**
+
+- **Naive assumption / failure mode:** Doubling partitions on an active `users` topic from 6 to 12 to relieve consumer throughput assumes `hash(key) % numPartitions` keeps causal history intact for each customer.
+- **Mechanism and observable signal:** Existing keys remap to new partitions while older records remain on old partitions; consumers read a newer `UPDATE` from partition 9 before processing an earlier `CREATE` or `DELETE` still queued in partition 3, producing out-of-order state flips and resurrected records.
+- **Production practice and trade-off:** Over-provision partition counts up front (or migrate by dual-writing to a new topic with clean cutover/drain rather than resizing in place), trading modest per-partition broker metadata overhead for unbreakable per-key ordering.
+
+**Case 2: Tombstone retention shorter than consumer outage causing silent delete loss**
+
+- **Naive assumption / failure mode:** Lowering `delete.retention.ms` on a compacted changelog topic aggressively to free disk assumes every downstream consumer stays caught up continuously.
+- **Mechanism and observable signal:** When a consumer or rebuild job lags longer than the tombstone grace window, compaction purges the `null` tombstone before the consumer reads it; the consumer's local database retains the deleted row permanently while the upstream table has dropped it.
+- **Production practice and trade-off:** Set `delete.retention.ms` strictly above maximum expected consumer restore/downtime SLA and alert on consumer lag approaching the retention window, trading extra tombstone disk footprint for delete-propagation durability.
+
+## Expert and Niche Boundary Cases
+
+- **Stream-to-table fold removes keys on `null` tombstones — Trigger:** Appending updates for `user:1`, `user:2`, `user:3` followed by a `null`-payload event for `user:2`, then calling `materializeTable()`. **Observable signal:** Resulting table holds size `2`, returns `'Alice v2'` for `user:1`, `'Charlie v1'` for `user:3`, and `table.has('user:2') === false`. **Blast radius:** Treating `null` as a literal string or skipping deletion leaves phantom deleted records inside materialized KTables indefinitely. **Decision/containment rule:** Distinguish deletion tombstones explicitly in the wire contract (`value === null`) and test tombstone folding across all stateful consumers. Proof: [`../examples/11-stream-table-duality.test.ts`](../examples/11-stream-table-duality.test.ts) › `"correctly folds mutation stream into a consistent state table"` — asserts `table.size === 2`, latest `'Alice v2'` for `user:1`, and `table.has('user:2') === false` after tombstone append.
+- **Compacted log rebuilds state identically to full raw stream — Trigger:** Appending 10 interleaved updates and a `k3` tombstone, compacting down to 3 surviving records (`k1`, `k2`, `k4`), and folding both streams into maps. **Observable signal:** `compactedLog.length === 3` and `Object.fromEntries(rawTable)` equals `Object.fromEntries(tableFromCompacted)` key-for-key. **Blast radius:** Compacting oldest-wins or forgetting to sort surviving offsets corrupts state recovery or reverses cross-key offset progression. **Decision/containment rule:** Keep strictly the highest offset per key, sort surviving records ascending by offset, and verify equality against full-log replay in tests. Proof: [`../examples/11-stream-table-duality.test.ts`](../examples/11-stream-table-duality.test.ts) › `"proves that state table rebuilt from compacted log is identical to full raw log"` — asserts `compactedLog.length === 3` and deep equality between raw-log and compacted-log materialized tables.
+- **Late-arriving events falling behind event-time watermarks — Trigger:** An offline mobile client reconnects and publishes an event whose `EventTime` precedes the already-emitted window watermark `T`. **Observable signal:** Window emission already closed, forcing the operator either to drop the event (increasing late-drop metrics), route it to a side output, or emit a downstream retraction/upsert. **Blast radius:** Under-counted billing/SLA aggregations or unexpected duplicate emissions when downstream sinks ignore retractions. **Decision/containment rule:** Define an explicit allowed-lateness policy paired with dead-letter/side-output monitoring and idempotent upsert sinks for corrected windows. Proof: non-executable — `StreamTableEngine` in `../examples/` models offset-ordered key compaction without event-time watermark windows; see [Watermarks and Out-of-Order Handling](#watermarks-and-out-of-order-handling).
+
+## Continuity
+
+- **Previous module:** [Module 10: Data Encoding, Binary Serialization, and Schema Evolution](10-encoding-serialization-and-schema-evolution.md)
+- **Next module:** [Module 12: Architectural Decision Matrix, Workload Characterization, and Polyglot Persistence](12-architectural-decision-matrix-and-polyglot-persistence.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 11 of 12 on the ordered route; unifies commit logs, stream-table duality, watermarks, and delivery semantics.
+- **Cross-track ownership:** [distributed-systems · Module 10 §3: Delivery Semantics and Exactly-Once Processing](../../../architecture/distributed-systems/modules/10-messaging-logs-and-delivery-semantics.md#3-delivery-semantics-and-exactly-once-processing) owns formal log delivery-semantics theory; this track owns stream-table duality, compaction, and windowing mechanics.
+- **Cross-track ownership:** [system-design · Module 18 §2: High-Level Architecture, Segmented Commit Log, and Zero-Copy I/O](../../../architecture/system-design/modules/18-distributed-message-queue.md#2-high-level-architecture-segmented-commit-log-and-zero-copy-io) owns broker segment/zero-copy `sendfile` architecture.
 
 ---
 

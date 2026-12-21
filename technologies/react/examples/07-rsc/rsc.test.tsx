@@ -169,13 +169,12 @@ describe('Server Functions are public endpoints', () => {
 });
 
 describe('security patch level (CVE-2025-55182 and follow-ups)', () => {
-  /** First version on each release line that fixes every RSC advisory published so far (see module 07 §8). */
-  const SAFE_FLOOR: Record<string, number> = { '19.0': 8, '19.1': 9, '19.2': 8 }; // after CVE-2026-44907
+  /** First version on each release line that fixes every RSC advisory published so far (see module 07 §7.2). */
+  const SAFE_FLOOR: Record<string, number> = { '19.0': 9, '19.1': 10, '19.2': 9, '19.3': 1 }; // after CVE-2026-126187
 
   function isPatched(version: string): boolean {
     const [maj, min, patch] = version.split('.').map(Number) as [number, number, number];
     if (maj !== 19) return maj > 19;
-    if (min >= 3) return true; // 19.3.0 (2026-09-09) shipped after every advisory listed in module 07 §8
     const floor = SAFE_FLOOR[`19.${min}`];
     return floor !== undefined && patch >= floor;
   }
@@ -185,9 +184,14 @@ describe('security patch level (CVE-2025-55182 and follow-ups)', () => {
     expect(isPatched('19.2.1')).toBe(false); // RCE fixed, DoS/source-exposure not
     expect(isPatched('19.2.5')).toBe(false); // CVE-2026-23870 not fixed
     expect(isPatched('19.2.7')).toBe(false); // CVE-2026-44907 not fixed
-    expect(isPatched('19.2.8')).toBe(true);
+    expect(isPatched('19.2.8')).toBe(false); // CVE-2026-126187 not fixed
+    expect(isPatched('19.2.9')).toBe(true);
     expect(isPatched('19.0.7')).toBe(false);
-    expect(isPatched('19.1.9')).toBe(true);
+    expect(isPatched('19.0.8')).toBe(false);
+    expect(isPatched('19.0.9')).toBe(true);
+    expect(isPatched('19.1.9')).toBe(false);
+    expect(isPatched('19.1.10')).toBe(true);
+    expect(isPatched('19.3.0')).toBe(false);
     expect(isPatched('19.3.1')).toBe(true);
   });
 

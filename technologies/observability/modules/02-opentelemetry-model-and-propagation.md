@@ -79,31 +79,33 @@ The OpenTelemetry Protocol (OTLP) is the native wire protocol for transmitting t
 
 ## Algorithmic Mechanics and CLRS Pseudocode
 
-Below is the formal CLRS-style pseudocode and loop invariant proof for the telemetry processing mechanics covered in this module.
+<!-- algorithm: PARSE_TRACEPARENT lib=../examples/ts/lib/observability-model.ts#W3CTraceContextParser -->
 
 ```text
-PROCEDURE ProcessTelemetryStream(Stream S, Integer MaxCardinality)
-    Let C be an empty Hash Set
-    Let MetricsBuffer be an empty Queue
-    FOR each telemetry record r IN S DO
-        IF Length(C) >= MaxCardinality AND r.key NOT IN C THEN
-            DISCARD r -- Cardinality limit exceeded
-            CONTINUE
-        END IF
-        INSERT r.key INTO C
-        ENQUEUE(MetricsBuffer, r)
-    END FOR
-    RETURN MetricsBuffer
-END PROCEDURE
+PARSE_TRACEPARENT(header)
+ 1  parts = split(header, "-")
+ 2  // invariant: every field validated so far satisfies its fixed-width lowercase-hex grammar and non-zero rule
+ 3  if length(parts) != 4 then raise Error("invalid parts")
+ 4  if version != 2 lowercase hex digits or version == "ff" then raise Error("invalid version")
+ 5  if traceId != 32 lowercase hex digits or traceId == all-zero then raise Error("invalid traceId")
+ 6  if spanId != 16 lowercase hex digits or spanId == all-zero then raise Error("invalid spanId")
+ 7  if traceFlags != 2 lowercase hex digits then raise Error("invalid flags")
+ 8  return record(version, traceId, spanId, traceFlags)
 ```
+
+**Optimizations:** Fixed-width fields make validation $O(1)$ time and $O(1)$ space; compiling the hex checks as tight character loops or a single pre-compiled pattern avoids per-field substring allocation, trading readability for lower per-request cost. Serialization is string concatenation of the four validated fields and preserves the original width.
 
 ### Loop Invariant and Formal Proof
 
-**Initialization**: Prior to the first iteration of the loop, the cardinality set $C$ is empty, and no telemetry records have been processed, satisfying the cardinality bound $0 \le |C| \le \text{MaxCardinality}$.
+**Initialization**: The header is split into four candidate fields; no field has been accepted yet, so the validated-prefix invariant holds vacuously.
 
-**Maintenance**: At the start of each iteration, if an incoming record contains a label key already present in $C$ or if $|C| < \text{MaxCardinality}$, the record is safely buffered and $C$ is updated. If the cardinality threshold is reached and a novel key arrives, the record is dropped, preserving the invariant $|C| \le \text{MaxCardinality}$.
+**Maintenance**: Each check rejects a malformed field before it joins the record; after line $j$ the first $j$ accepted fields satisfy their exact hex widths, version `ff` is excluded, and trace and span IDs are non-zero.
 
-**Termination**: When the stream $S$ is fully consumed, the algorithm terminates with all retained metrics strictly bounded within the permitted cardinality ceiling.
+**Termination**: All four checks succeed only for a well-formed W3C `traceparent`, and the returned record preserves every field verbatim for round-trip serialization.
+
+**Complexity:** $O(1)$ time and $O(1)$ space because field widths are fixed (the general split is $O(|header|)$).
+
+Canonical runnable implementation: [`examples/ts/lib/observability-model.ts`](../examples/ts/lib/observability-model.ts) (`W3CTraceContextParser.parseTraceParent` and `serializeTraceParent`).
 
 ## Production Configuration and Implementation
 
@@ -154,6 +156,39 @@ For candidates preparing for the **OpenTelemetry Certified Associate (OTCA)** ex
 3. **High-Cardinality Span Attributes**: Attaching raw query strings or unparsed URLs as span attributes, causing tracing backends to reject payloads or exhaust index storage.
 4. **Global Meter Provider Misconfiguration**: Initializing multiple competing SDK MeterProviders in a single process, leading to duplicate metric reporting and thread contention.
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Malformed traceparent turns telemetry parsing into a request failure**
+
+- **Naive assumption / failure mode:** Every inbound `traceparent` is assumed to be a well-formed header, so the parser is called inline without a guard in request middleware.
+- **Mechanism and observable signal:** The parser raises on wrong part count, version `ff`, non-hex fields, or all-zero trace and span IDs; if middleware lets that exception escape, a corrupt or proxy-mangled header fails the business request, observable as HTTP 5xx correlated with a crafted `traceparent` in access logs.
+- **Production practice and trade-off:** Extract context defensively at the boundary and compile the telemetry failure into a fresh root trace or a dropped parent instead of a request error, trading a broken trace link for request availability.
+
+**Case 2: Baggage forwards internal tenant hints to third-party hops**
+
+- **Naive assumption / failure mode:** Baggage is treated as harmless diagnostic metadata, so internal identifiers are placed into the `baggage` header at the edge and forwarded automatically.
+- **Mechanism and observable signal:** Baggage propagates arbitrary key-value pairs across every network hop in the distributed context graph, including egress calls to third parties, and unbounded entries enlarge every request header; observable signals are internal baggage keys appearing in outbound proxy logs and growing request-header sizes.
+- **Production practice and trade-off:** Cap baggage entry count and size, drop untrusted baggage at egress trust boundaries, and never treat baggage as an authentication source; the trade-off is losing convenience context and re-propagating it explicitly where it is truly needed.
+
+**Case 3: A batch consumer keeps one parent and drops the rest of the causal fan-in**
+
+- **Naive assumption / failure mode:** A span can have only one parent, so a consumer processing a batch of messages records one upstream trace as its parent and ignores the others.
+- **Mechanism and observable signal:** Parent-child edges form a tree/DAG with one parent per span, and span links are the explicit mechanism for references to unrelated traces; picking one parent makes the other producer traces disappear from the consumer's provenance, observable as a fan-in span whose links are empty while the upstream queue depth shows many producers.
+- **Production practice and trade-off:** Emit a span link for every producer context in a batch and keep a parent only when there is one causal predecessor, accepting extra link storage and denser trace graphs for complete provenance.
+
+## Expert and Niche Boundary Cases
+
+- **All-zero trace identifiers are rejected — Trigger:** an inbound header carries a 32-zero trace ID or 16-zero span ID, as generated by a broken placeholder or uninitialized ID generator. **Observable signal:** `parseTraceParent` throws instead of returning an all-zero record that would collide with every other placeholder. **Blast radius:** colliding trace IDs merge unrelated traces in the backend or break trace lookup entirely. **Decision/containment rule:** reject the header, start a new root trace, and fix the producer rather than storing the placeholder ID. Proof: [`../examples/ts/02-opentelemetry-model-and-propagation.test.ts`](../examples/ts/02-opentelemetry-model-and-propagation.test.ts) › "02 - Reject all-zero traceId" — asserts `parseTraceParent` throws for an all-zero trace ID; the symmetric all-zero span-ID check exists in the parser but is not separately asserted.
+- **Header round-trip preserves every fixed-width field — Trigger:** a proxy parses an incoming `traceparent`, then re-serializes it for a downstream call. **Observable signal:** the serialized header is byte-identical to the input, so downstream trace and span IDs match the upstream record. **Blast radius:** numeric coercion or trimming of leading zeros corrupts IDs and severs trace correlation across the hop. **Decision/containment rule:** keep IDs as fixed-width lowercase hexadecimal strings through parsing and serialization and reject non-canonical inputs at extraction. Proof: [`../examples/ts/02-opentelemetry-model-and-propagation.test.ts`](../examples/ts/02-opentelemetry-model-and-propagation.test.ts) › "02 - OTel model and W3C propagation edge cases" — asserts parse followed by serialize returns the original traceparent string exactly.
+- **Trace flags carry bits beyond the sampled flag — Trigger:** an incoming traceparent carries flags such as `03` or an unknown higher bit set by a newer producer. **Observable signal:** the parser accepts any two hex flags and preserves the byte verbatim, while a naive sampler that tests the whole byte `!== "00"` decides differently from one that masks the least-significant sampled bit. **Blast radius:** inconsistent sampling decisions across services produce broken traces or excess retention. **Decision/containment rule:** test only the sampled bit with `flags & 0x01` and forward unknown bits unchanged. Proof: non-executable — sampled-flag interpretation belongs to SDK samplers outside the parser, and the hermetic examples validate only flag syntax and round-trip preservation.
+
+## Continuity
+
+- **Previous module:** [Module 01: Observability Foundations](01-observability-foundations-and-signals.md) establishes the telemetry pillars, cardinality economics, and head versus tail sampling that this model formalizes.
+- **Next module:** [Module 03: Instrumentation in Practice](03-instrumentation-nodejs-and-python.md) puts these API, SDK, and context-propagation contracts into Node.js and Python applications.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at ordered route stop 2 of 13 after the foundations shelf.
+- **Cross-track ownership:** [distributed-systems · Module 03 §1: Physical Clocks: Skew, Drift, and Non-Monotonicity](../../../architecture/distributed-systems/modules/03-time-clocks-and-ordering.md#1-physical-clocks-skew-drift-and-non-monotonicity) owns clock skew, drift, and causal ordering theory; this track adds W3C trace context and span timestamps that surface skew across processes.
+
 ## Interview Drill
 
 <details><summary><strong>Q1. Explain the architectural rationale behind separating the OpenTelemetry API from the SDK. What happens when a library uses the API but no SDK is present?</strong></summary>
@@ -194,6 +229,9 @@ OTLP serializes telemetry data using Protocol Buffers (Protobuf), providing a co
 
 | Claim in Module | Verified in Test File | Test Case Description |
 | --- | --- | --- |
-| API vs SDK separation and no-op fallback | `../examples/ts/02-opentelemetry-model-and-propagation.test.ts` | `verifies API no-op behavior without SDK and concrete SDK span emission` |
-| W3C traceparent parsing and header propagation | `../examples/ts/02-opentelemetry-model-and-propagation.test.ts` | `decodes W3C traceparent headers and validates context propagation objects` |
-| Metric temporality and instrument behaviors | `../examples/ts/02-opentelemetry-model-and-propagation.test.ts` | `tests counter, histogram, and cumulative vs delta temporality exporters` |
+| W3C traceparent serialization round-trip | `../examples/ts/02-opentelemetry-model-and-propagation.test.ts` | `"02 - OTel model and W3C propagation edge cases"` — asserts parse then serialize reproduces the original header |
+| All-zero identifiers rejected | `../examples/ts/02-opentelemetry-model-and-propagation.test.ts` | `"02 - Reject all-zero traceId"` — asserts all-zero traceId and spanId both throw |
+| Span attributes and status preserved through builder | `../examples/ts/02-opentelemetry-model-and-propagation.test.ts` | `"02 - Span attribute preservation and status handling"` — asserts attributes, status code and 50 ms duration survive SpanBuilder.build |
+| Clock skew produces negative duration | `../examples/ts/02-opentelemetry-model-and-propagation.test.ts` | `"02 - Clock skew and span duration verification"` — asserts end before start yields duration -50 |
+
+API-vs-SDK no-op behavior and metric temporality are described as production semantics; the hermetic suite only exercises the W3C context parser and span builder.

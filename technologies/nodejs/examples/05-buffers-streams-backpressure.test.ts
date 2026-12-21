@@ -17,7 +17,7 @@ import { text, json } from 'node:stream/consumers';
 import { createGzip, createGunzip } from 'node:zlib';
 import { setImmediate as tick } from 'node:timers/promises';
 import fc from 'fast-check';
-import { LineSplitter, boundedProducer, FrameDecoder, encodeFrame } from './05-streams.ts';
+import { LineSplitter, boundedProducer, FrameDecoder, encodeFrame } from './lib/05-streams.ts';
 import { runNode } from './helpers/run-node.ts';
 
 describe('Buffer', () => {

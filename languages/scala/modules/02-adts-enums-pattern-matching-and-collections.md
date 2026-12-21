@@ -216,7 +216,7 @@ flowchart TD
 | `Vector[+A]` | Variable-depth 32-way radix array trie (`Vector0`..`Vector6`) | `apply(i)`: $eO(1)$ ($\le 6$ array hops) | Both `+:`, `:+`, `updated`: $eO(1)$ | Arrays of width 32 fit 1–2 CPU cache lines; vectors $\le 32$ use flat `Vector1` with zero trie overhead |
 | `Queue[+A]` | Okasaki two-list functional queue (`in: List[A]`, `out: List[A]`) | `head`: $O(1)$ | `enqueue`: $O(1)$ / `dequeue`: $O(1)$ amortized | Reverses `in` into `out` when `out` empties; degrades under branching persistence (see FP Module 02) |
 | `LazyList[+A]` | Memoized lazy cons cells (`State.Empty \| State.Cons`) | `head`: $O(1)$ after 1st force | `#::`: $O(1)$ lazy thunk | Both head and tail are deferred; see Section 6 for head-retention trap |
-| `HashMap[K, +V]` / `HashSet[A]` | **CHAMP** (Compressed Hash-Array Mapped Prefix-tree) | `get`: $eO(1)$ ($\le \lceil 32/5 \rceil = 7$ hops) | `+` / `-`: $eO(1)$ | Inline primitive keys/values in flat `Array[Any]` data/node partitions; ~2–3x faster iteration than Scala 2.12 HAMT |
+| `HashMap[K, +V]` / `HashSet[A]` | **CHAMP** (Compressed Hash-Array Mapped Prefix-tree) | `get`: $eO(1)$ ($\le \lceil 32/5 \rceil = 7$ hops) | `+` / `-`: $eO(1)$ | Inline primitive keys/values in flat `Array[Any]` data/node partitions with contiguous inline entries instead of per-slot `HashMap1` leaf wrappers |
 | `TreeMap` / `TreeSet` | Immutable Red-Black balanced BST | $O(\log n)$ | $O(\log n)$ | Deterministic sorted iteration via `Ordering[K]` |
 | `ArraySeq[+A]` / `IArray[+T]` | Immutable array wrapper (`ArraySeq`) / `opaque type IArray` | `apply(i)`: $O(1)$ true constant | Copy-on-update $O(n)$ | `IArray[Int]` lowers directly to unboxed JVM `int[]` with zero wrapper allocation |
 
@@ -368,6 +368,80 @@ def sumStreaming(n: Int): Long =
 ```
 
 In `sumRetainingHead`, the local JVM register holding `numbers` remains a live GC root for the duration of `foldLeft`, pinning all $n$ memoized `LazyList` nodes on the heap until `OutOfMemoryError` occurs for large $n$. In `sumStreaming`, no local variable points to the original head once `foldLeft` advances to `tail`, allowing young-generation GC to reclaim consumed cells in $O(1)$ space. For production streaming over millions of records or I/O effects, prefer `Iterator`, `View`, or FS2 `Stream`.
+
+## Stack-Safe Persistent List Map
+
+<!-- algorithm: MYLIST_MAP lib=../examples/lib/Adts.scala#MyList -->
+
+The runnable implementation lives in [`Adts.scala`](../examples/lib/Adts.scala) (`MyList.map` and `MyList.foldLeft`) and is exercised by the MUnit suite in `../examples/`.
+
+```text
+MYLIST_MAP(xs, f)
+1  acc = Nil
+2  cur = xs
+3  while cur != Nil
+4      // invariant: acc is the reverse of applying f to the prefix of xs already consumed
+5      acc = Cons(f(cur.head), acc)
+6      cur = cur.tail
+7  out = Nil
+8  cur = acc
+9  while cur != Nil
+10     // invariant: out is the f-mapped prefix of xs restored to original order, built from the reversed remainder in cur
+11     out = Cons(cur.head, out)
+12     cur = cur.tail
+13 return out
+```
+
+**Complexity:** $O(n)$ time and $O(n)$ new cons cells; the first loop is `@tailrec` and the second reuses the same helper, so stack usage is $O(1)$ for any list length.
+
+**Optimizations:** Using an accumulator plus reversal replaces stack-consuming `foldRight`/recursive `map` with two tail-recursive passes, eliminating `StackOverflowError` on 50,000-element lists; the trade-off is two passes and $2n$ cons allocations instead of one recursion pass, which is the right trade when stack safety is mandatory.
+
+## Duplicate Detection with Typed Non-Local Exit
+
+<!-- algorithm: FIRST_DUPLICATE lib=../examples/lib/Adts.scala#firstDuplicate -->
+
+```text
+FIRST_DUPLICATE(xs)
+1  seen = empty HashSet
+2  for each x in xs
+3      // invariant: seen contains exactly the distinct elements of the prefix already visited, and no duplicate was found there
+4      if x is already in seen then break(Right(x))
+5      insert x into seen
+6  return Left("no duplicate found")
+```
+
+**Complexity:** Expected $O(k)$ time for the first duplicate at position $k$ and $O(k)$ space; the scan stops immediately at the first repeated element.
+
+**Optimizations:** `boundary`/`break` turns the early return into a typed local jump without allocating a stack trace, while the mutable `HashSet` gives expected $O(1)$ membership checks; the trade-off is a local mutable collection, kept private to the pure outer function so referential transparency is preserved.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Mutable key inserted into an immutable `HashMap`**
+
+- **Naive assumption / failure mode:** Because `scala.collection.immutable.HashMap` is immutable, storing a mutable object or a `case class` with a `var` field as a key is safe.
+- **Mechanism and observable signal:** CHAMP indexes entries by the 5-bit hash slices computed at insertion time, so mutating a key field after insertion leaves the entry on its old hash path; later `get` and `contains` lookups return `None` or `false` for a key still visible during iteration, and equal-at-insertion keys diverge.
+- **Production practice and trade-off:** Use immutable keys whose `equals`/`hashCode` depend only on immutable fields, or key the map by a stable surrogate ID, trading domain-model mutation for hash-invariant stability; rollback by rebuilding the index from source data once the key definition is fixed.
+
+**Case 2: `boundary.break` invoked from a worker thread**
+
+- **Naive assumption / failure mode:** A `boundary` block can be exited from any callback or thread that captured the `Label[T]` within the block.
+- **Mechanism and observable signal:** `break` is synchronous control flow; local breaks lower to a jump and cross-closure breaks throw a stack-trace-less control throwable caught by the same thread's `boundary` frame, so a break executed on an executor thread unwinds that worker instead of the caller and surfaces as an uncaught failure or lost result while the caller either returns normally or waits forever.
+- **Production practice and trade-off:** Keep `boundary` strictly synchronous and propagate asynchronous outcomes with `Future` or `IO` values rather than capturing `Label` in callbacks, trading direct-style syntax for structured async lifetimes; rollback by replacing the async break with a typed result channel and canceling in-flight workers.
+
+## Expert and Niche Boundary Cases
+
+- **`ClassTag` dispatch on nested generic types — Trigger:** A generic dispatcher tests `case xs: List[Int]` or carries `ClassTag[List[Int]]` to distinguish `List[Int]` from `List[String]` at runtime. **Observable signal:** A `List[String]` value enters the `List[Int]` branch and a later element unboxing or cast throws `ClassCastException` far from the dispatch site. **Blast radius:** Every generic parser or payload router relying on erased element tests can misroute cross-tenant data. **Decision/containment rule:** Replace nested type tests with `scala.reflect.TypeTest` evidence or carry an explicit tag in a sealed ADT, and add a negative runtime test with mismatched element types; rollback by routing unknown payloads to a reject branch. Proof: non-executable — the MUnit suite in `../examples/` checks GADT refinement but has no erased nested `ClassTag` dispatch with a mismatched-element payload.
+- **Overbroad `catch` swallowing a `boundary` control throwable — Trigger:** Cleanup or retry code wraps a closure containing `boundary.break` in `catch case _: Throwable => ...`. **Observable signal:** The boundary falls through past the intended early return, returning its fallback value or continuing the loop, and nothing is logged because the control throwable was consumed. **Blast radius:** Early-exit search or validation routines silently return wrong results only when a cleanup handler is active. **Decision/containment rule:** Catch only `NonFatal` exceptions (which exclude control throwables) and never intercept `Throwable` around user callbacks; rollback by rethrowing the control throwable after cleanup. Proof: non-executable — the MUnit suite in `../examples/` asserts normal `boundary`/`break` results but has no catch-all handler around a break.
+- **`@switch` downgraded by a guard or extractor — Trigger:** A developer adds a guard (`case n if n > 0 => ...`) or an extractor to a match annotated with `@switch`. **Observable signal:** Compilation emits a `@switch` warning that is fatal only under `-Werror`, `javap` shows a linear `if` chain instead of `tableswitch`, and latency rises only under high dispatch rates. **Blast radius:** Hot parser or dispatcher loops lose $O(1)$ dispatch without any functional test failure. **Decision/containment rule:** Keep `@switch` matches on constant patterns and move guards into the selected branch, and inspect bytecode for annotated hot methods in CI; rollback by restoring the constant-only cases. Proof: non-executable — the MUnit suite in `../examples/` does not inspect `javap` bytecode or assert instruction selection.
+
+## Continuity
+
+- **Previous module:** [Module 01: Scala 3 Toolchain, TASTy, and JVM Lowering](01-scala3-toolchain-tasty-and-jvm-lowering.md) establishes TASTy, erasure, and JVM lowering consumed by `enum` and GADT encodings here.
+- **Next module:** [Module 03: Type System, Variance, and Type Inference](03-type-system-variance-and-type-inference.md) generalizes the invariance of `Set`/`Map` keys and pattern-matching soundness into the full DOT type lattice.
+- **Study path:** [STUDY-PATH.md › Core Route](../STUDY-PATH.md#core-route) — stop 02 of 10; prerequisite: Module 01.
+- **Cross-track ownership:** [functional-programming · Module 02 §2: Persistent Singly-Linked Lists and Structural Sharing](../../../architecture/functional-programming/modules/02-persistent-data-structures-and-structural-sharing.md#2-persistent-singly-linked-lists-and-structural-sharing) owns persistent list sharing theory; this track adds Scala 3 `enum` lowering and `@tailrec` stack safety.
+- **Cross-track ownership:** [functional-programming · Module 04 §3: Then vs Now: Scala 2 Stream Head-Strictness and Heap-Retention OOM](../../../architecture/functional-programming/modules/04-strictness-laziness-and-corecursion.md#3-then-vs-now-scala-2-stream-head-strictness-and-heap-retention-oom) owns laziness and retention theory; this track adds Scala 3 `LazyList` memoization mechanics.
+- **Cross-track ownership:** [functional-programming · Module 03 §3: The Option and Either Algebras](../../../architecture/functional-programming/modules/03-algebraic-error-handling-and-totality.md#3-the-option-and-either-algebras) owns algebraic error handling; this track adds `Try`/`NonFatal` JVM boundary behavior.
 
 ---
 

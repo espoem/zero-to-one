@@ -140,6 +140,47 @@ def parFoldMap[A, B](as: IndexedSeq[A], m: Monoid[B])(f: A => B): Par[B] =
 
 In production implementations (such as Scala parallel collections or Spark/Ray partition reducers), `foldMapV` switches from parallel splitting to a tight sequential loop below a **sequential threshold** (e.g., `as.length <= 4096`) so task-scheduling and closure-allocation overhead does not exceed the work of combining leaf elements.
 
+<!-- algorithm: FOLD_MAP_V lib=../examples/lib/04-parsers-and-monoids.ts#foldMapV -->
+
+```text
+FOLD_MAP_V(xs, m, f)
+1 n <- length(xs)
+2 if n = 0
+3   return m.empty
+4 if n = 1
+5   return f(xs[0])
+6 // invariant: associative m.combine preserves exact reduction value for any split midpoint mid in [1, n - 1]
+7 mid <- floor(n / 2)
+8 left <- FOLD_MAP_V(xs[0 .. mid - 1], m, f)
+9 right <- FOLD_MAP_V(xs[mid .. n - 1], m, f)
+10 return m.combine(left, right)
+```
+
+Base cases return `m.empty` for empty sequences and `f(xs[0])` for singletons; by structural induction and associativity of `m.combine`, combining the left and right halves yields the same result as left-to-right folding while restricting recursion depth to $\lceil \log_2 n \rceil$.
+
+**Optimizations:** Balanced midpoint splitting cuts parallel critical-path span from $\Theta(n)$ to $\Theta(\log n)$ and bounds stack depth logarithmically; note that `xs.slice(0, mid)` copies subarrays in the reference implementation ($O(n \log n)$ extra copies), so passing `(start, end)` indices (or switching to a sequential loop below a chunk threshold) eliminates slice allocation overhead.
+
+**Complexity:** $O(n)$ combine operations ($O(n \log n)$ slice work if copying; $O(n)$ with index bounds), $O(\log n)$ span and stack depth. Implementation: [`../examples/lib/04-parsers-and-monoids.ts`](../examples/lib/04-parsers-and-monoids.ts).
+
+<!-- algorithm: COUNT_WORDS_PARALLEL lib=../examples/lib/04-parsers-and-monoids.ts#countWordsParallel -->
+
+```text
+COUNT_WORDS_PARALLEL(text)
+1 chars <- [ch for ch in text]
+2 toWC(ch) := Part("", 0, "") if ch is whitespace else Stub(ch)
+3 // invariant: wcMonoid.combine preserves lStub, complete internal word count, and rStub across any chunk boundary
+4 res <- FOLD_MAP_V(chars, wcMonoid, toWC)
+5 if res is Stub(c)
+6   return 1 if length(c) > 0 else 0
+7 return (1 if length(res.lStub) > 0 else 0) + res.words + (1 if length(res.rStub) > 0 else 0)
+```
+
+Every `Stub` carries zero whitespace and every `Part(lStub, words, rStub)` records the exact incomplete boundary fragments plus the exact count of complete internal words; merging two `Part` nodes increments `words` by 1 iff `rStub + lStub` is non-empty, making `wcMonoid` associative across arbitrary chunk splits.
+
+**Optimizations:** Reducing contiguous multi-character slices directly into `Part` at leaf nodes (instead of emitting one `WC` object per character) shrinks allocation count from $O(n)$ down to $O(n / B)$ for chunk size $B$, at the cost of a small sequential inner loop scanning each leaf slice.
+
+**Complexity:** $O(n)$ work in character count (note string concatenation of boundary stubs stays small for normal words, worst-case $O(n)$ if an entire input has no whitespace), $O(\log n)$ span. Implementation: [`../examples/lib/04-parsers-and-monoids.ts`](../examples/lib/04-parsers-and-monoids.ts).
+
 ### TypeScript Parallel-Ready Balanced Reduction
 
 In TypeScript, even on a single-threaded event loop or across Web Workers / Node Worker Threads, balanced `foldMapV` limits recursion depth to $\lceil \log_2 n \rceil$ (never overflowing the stack even for $n = 10^8$) and mirrors divide-and-conquer worker dispatch:
@@ -373,6 +414,36 @@ val neumaierMonoid: Monoid[CompensatedSum] = new Monoid[CompensatedSum]:
 
 3. **Division / Averaging `(Double, (a, b) => (a + b) / 2, 0.0)`:**
    - Fails both associativity and identity: `avg(avg(0, 2), 4) = 2.5 != avg(0, avg(2, 4)) = 1.5`. Always lift averages into the `(sum, count)` product monoid before dividing at the very end!
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: MapReduce `Double` sum shifting across partition re-runs**
+
+- **Naive assumption / failure mode:** A billing analytics job runs parallel `foldMapV` / `treeReduce` over IEEE-754 `Double` amounts assuming addition is associative across partition layouts.
+- **Mechanism and observable signal:** Re-partitioning from 8 shards to 16 shards changes parenthesisation around large positive/negative reversals (`1e16 + (-1e16) + 1.0`), producing different trailing digits on identical input snapshots and failing checksum reconciliation tests.
+- **Production practice and trade-off:** Convert monetary values to fixed-point integer minor units (`BigInt` cents) or carry Neumaier/Kahan `(sum, compensation)` pairs in a product monoid; this adds one extra accumulator field or scaling conversion, but restores exact associativity and deterministic totals across any worker count.
+
+**Case 2: Using a non-idempotent counter monoid for at-least-once event aggregation**
+
+- **Naive assumption / failure mode:** A distributed metrics pipeline merges per-worker totals with `(Int, +, 0)` over an at-least-once message queue, assuming monoid associativity and commutativity guarantee exact counts.
+- **Mechanism and observable signal:** Whenever a worker retries a timed-out batch, its partial sum is added twice; reported throughput/click counts silently exceed source-of-truth event logs while no exception or schema error fires.
+- **Production practice and trade-off:** Dedup by event ID inside a bounded semilattice (`Set.union`, or per-partition high-water-mark `Map` merged with pointwise `max`) before converting to sums; this raises memory/state cost per tracked key or partition, but guarantees exact convergence under duplicate delivery and reordering.
+
+## Expert and Niche Boundary Cases
+
+- **Unlawful subtraction and IEEE-754 `Double` addition failing associativity under property tests — Trigger:** Running `fc.check` associativity properties over `(a - b) - c === a - (b - c)` for integers and `(a + b) + c === a + (b + c)` for doubles in `[-1e16, 1e16]`. **Observable signal:** Both `fc.check` runs report `failed: true` with concrete counterexamples exposing rounding absorption below ULP and left-vs-right subtraction divergence. **Blast radius:** Any parallel reduction, GPU kernel, or `foldMapV` split produces input-order- and partition-count-dependent drift. **Decision/containment rule:** Gate every custom `Monoid` instance with automated associativity and identity property tests before deploying it inside `foldMapV` or distributed combiners. Proof: [`../examples/typescript/04-parsers-and-monoids.test.ts`](../examples/typescript/04-parsers-and-monoids.test.ts) › `"Module 09 negative property test: subtraction and IEEE 754 float addition violate Monoid associativity"` — asserts both `subViolates.failed === true` and `floatViolates.failed === true`.
+- **Single-pass `productMonoid` fusing multiple aggregations across `foldMapV` — Trigger:** Computing both sum and product (or sum, count, and histogram) over `[10, 20, 30, 40]` with `productMonoid(intAddition, intMultiplication)`. **Observable signal:** One balanced reduction returns `[100, 240_000]` without traversing the array twice, and `WC` counts `'  lorem ipsum   dolor sit amet  '` as `5` regardless of leading/trailing/repeated whitespace. **Blast radius:** Replacing `productMonoid` with separate passes doubles memory-bandwidth traffic and breaks single-pass streaming iterators. **Decision/containment rule:** Compose independent associative metrics via `productMonoid` and `mapMergeMonoid` whenever inputs exceed CPU cache or can only be streamed once. Proof: [`../examples/typescript/04-parsers-and-monoids.test.ts`](../examples/typescript/04-parsers-and-monoids.test.ts) › `"Module 09: WC monoid counts words identically across arbitrary chunk splits and fuses sum+product"` — asserts `countWordsParallel(sample) === 5` and single-pass `productMonoid` yields `[100, 240_000]`.
+- **`endoMonoid` stack exhaustion when expressing `foldRight` via `foldMap` — Trigger:** Calling `foldRightViaFoldMap` on a strict list of $n \ge 10{,}000$ elements. **Observable signal:** `foldMap` constructs an $n$-deep composed closure chain (`f1 compose f2 compose ...`) without overflowing, yet applying the returned function to `z` throws `StackOverflowError` / `RangeError`. **Blast radius:** Production fold utilities crash on large inputs despite looking purely algebraic. **Decision/containment rule:** Use iterative `foldLeft` / `reverse` (`foldRightSafe`) or trampoline the endomorphism chain via `TailRec` instead of evaluating bare `compose` chains on strict runtimes. Proof: non-executable — the suite in `../examples/` does not run `endoMonoid` composition at stack-overflow depth; see [§2 Folding Lists and Implementing `foldLeft` / `foldRight` via `foldMap`](#2-folding-lists-and-implementing-foldleft--foldright-via-foldmap).
+
+## Continuity
+
+- **Previous module:** [Module 08: Parser Combinators & Algebraic Design](08-parser-combinators-and-algebraic-design.md) completes Part 2's algebraic library design before lifting into general type classes.
+- **Next module:** [Module 10: Functors, Monads & Kleisli Composition](10-functors-monads-and-kleisli-composition.md) generalizes monoids from values to type constructors (Kleisli arrows and `join`).
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-four-parts-twelve-modules) places this module at Part 3, stop 9 (`Semigroup`, `Monoid`, `foldMapV`, `WC`, homomorphisms, and `Foldable`).
+- **Cross-track ownership:** [languages/scala · Module 08 §1: Cats 2.13.0 Type-Class Hierarchy and Automated Law Verification](../../../languages/scala/modules/08-typelevel-ecosystem-cats-and-cats-effect.md#1-cats-2130-type-class-hierarchy-and-data-types) owns Cats `Semigroup`/`Monoid`/`Foldable` APIs and Discipline checks; this track owns monoid axioms, `WC`, homomorphisms, and parallel reduction math.
+- **Cross-track ownership:** [architecture/distributed-systems · Module 11](../../../architecture/distributed-systems/modules/11-conflict-free-replicated-data-types-crdts.md) owns CRDT protocols, vector clocks, and gossip convergence; this track owns the underlying bounded-semilattice algebraic laws.
 
 ---
 

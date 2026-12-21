@@ -2,7 +2,7 @@
 
 > **Primary sources:** GitLab CI/CD YAML Reference ([Job Control, `needs`, `rules`, and Variables](https://docs.gitlab.com/ci/yaml/)); GitLab Architecture Documentation ([`Ci::Pipeline` and `Ci::Build` State Machines](https://docs.gitlab.com/development/cicd/index.html)); GitLab Merge Trains & Merged Results Documentation (GitLab 19.x).
 >
-> **Executable proof:** [`examples/ts/02-gitlab-ci-execution-model-and-dag.test.ts`](../examples/ts/02-gitlab-ci-execution-model-and-dag.test.ts) asserts topological DAG sorting, asynchronous stage-skipping resolution, 10-tier variable precedence hierarchy, artifact dependency filtering, and speculative merge train queue rebasing.
+> **Executable proof:** [`examples/ts/02-gitlab-ci-execution-model-and-dag.test.ts`](../examples/ts/02-gitlab-ci-execution-model-and-dag.test.ts) asserts topological DAG sorting and cycle detection, rule and workflow guardrails, artifact and cache guardrails, and the 15-tier variable precedence engine including non-overridable predefined variables.
 
 ---
 
@@ -176,41 +176,52 @@ test-frontend:
 
 ## 4. Variable Precedence Hierarchy
 
-Variables in GitLab CI customize pipeline execution across multiple scopes (instance, group, project, pipeline, job). When multiple variables share the same key, GitLab resolves collisions using a strict 10-tier precedence hierarchy (ranked from highest priority to lowest priority).
+Variables in GitLab CI customize pipeline execution across multiple scopes (policy, pipeline, project, group, instance, dotenv, YAML, deployment, predefined). When multiple variables share the same key, GitLab resolves the collision using a 15-tier precedence hierarchy ranked from highest priority to lowest. This track expands GitLab's documented [CI/CD variable precedence](https://docs.gitlab.com/ci/variables/#cicd-variable-precedence) order into 15 explicit tiers: the four YAML sources are listed separately, and project and group settings are split between a matching environment scope and the unscoped `*` default so each source is addressable.
 
 ```mermaid
 flowchart TD
-    V1["1. Trigger Variables / Pipeline API Variables (Highest)"] --> V2["2. Scheduled Pipeline Variables"]
-    V2 --> V3["3. Manual Pipeline Run UI Variables"]
-    V3 --> V4["4. Project CI/CD Variables (Protected / Masked)"]
-    V4 --> V5["5. Group CI/CD Variables (Protected / Masked)"]
-    V5 --> V6["6. Instance CI/CD Variables"]
-    V6 --> V7["7. Job-level Variables defined in YAML (job: variables:)"]
-    V7 --> V8["8. Pipeline Variables defined in YAML (variables: global)"]
-    V8 --> V9["9. Inherited Variables / Includes / Components"]
-    V9 --> V10["10. Predefined CI/CD Variables (e.g., CI_COMMIT_SHA, Lowest)"]
+    V1["1. Pipeline / Scan Execution Policy Variables (Highest)"] --> V2["2. Manual Job Variables"]
+    V2 --> V3["3. Pipeline Variables: Run new pipeline, schedules, pipelines API, triggers API, ci.variable push, upstream pipeline"]
+    V3 --> V4["4. Project Variables (Environment-Scoped, Most Specific Match)"]
+    V4 --> V5["5. Project Variables (Unscoped *)"]
+    V5 --> V6["6. Group Variables (Environment-Scoped, Closest Subgroup)"]
+    V6 --> V7["7. Group Variables (Unscoped *)"]
+    V7 --> V8["8. Instance Variables"]
+    V8 --> V9["9. dotenv Report Variables from dependencies or needs"]
+    V9 --> V10["10. Job rules:variables"]
+    V10 --> V11["11. Job variables"]
+    V11 --> V12["12. workflow:rules:variables"]
+    V12 --> V13["13. Root-Level (Global) variables"]
+    V13 --> V14["14. Deployment Variables"]
+    V14 --> V15["15. Predefined Variables (Lowest)"]
 ```
 
-| Precedence Tier | Variable Source | Security & Scope Controls | Overridable by Lower Tiers? |
+| Precedence Tier | Variable Source | Security & Scope Controls | Override Behaviour |
 | :-- | :-- | :-- | :-- |
-| **1 (Highest)** | Trigger token API payload (`POST /api/v4/projects/:id/trigger/pipeline`) | Scoped to specific API invocation | No |
-| **2** | Scheduled pipeline execution variables | Scoped to schedule record | No |
-| **3** | Manual pipeline trigger variables via GitLab Web UI | Passed by authorized operator | No |
-| **4** | Project Settings Variables (`Settings > CI/CD > Variables`) | Protected (only on protected branches) / Masked / Hidden | No |
-| **5** | Group Settings Variables (inherited down project tree) | Protected / Masked / Environment Scoped | No |
-| **6** | Instance Admin Variables (GitLab-wide) | Protected / Masked | No |
-| **7** | Job-specific `variables:` block in `.gitlab-ci.yml` | Scoped to single job definition | Yes (by Tiers 1–6) |
-| **8** | Pipeline root `variables:` block in `.gitlab-ci.yml` | Committed to source repository | Yes (by Tiers 1–7) |
-| **9** | Inherited variables via `extends`, `!reference`, or `component` | Template defaults | Yes (by Tiers 1–8) |
-| **10 (Lowest)** | Predefined runner variables (`CI_COMMIT_SHA`, `CI_JOB_ID`) | Injected by GitLab Rails / Runner runtime | Overridable only if `variables: CI_...` is set in specific edge contexts |
+| **1 (Highest)** | Pipeline execution policy or scan execution policy variables | Applies only to jobs the policy adds to a pipeline, not to other jobs | Policy-injected jobs only |
+| **2** | Manual job variables, set when running a manual job | Captured from the manual job form or API call | Overrides pipeline variables and all lower tiers |
+| **3** | Pipeline variables from the Run new pipeline page, pipeline schedules, pipelines API, triggers API, the `ci.variable` push option, or an upstream pipeline | Passed per invocation; pipeline-variable use can be restricted by minimum role | Overrides project, group, instance, dotenv, and YAML values |
+| **4** | Project variables with an environment scope matching the job's environment | Protected / Masked; scope matches a specific environment or wildcard | Matching scoped value overrides the unscoped `*` project variable |
+| **5** | Project variables with the unscoped `*` default | Protected / Masked / Hidden; Maintainer role required to edit | Overrides group, instance, dotenv, and YAML values |
+| **6** | Group variables with an environment scope matching the job's environment | Protected / Masked; closest subgroup wins | Matching scoped value overrides the unscoped `*` group variable |
+| **7** | Group variables with the unscoped `*` default | Protected / Masked; closest subgroup wins | Overrides instance, dotenv, and YAML values |
+| **8** | Instance variables | Admin-managed; Protected / Masked | Overrides dotenv and YAML values |
+| **9** | Variables from `dotenv` reports in jobs listed in `dependencies` or `needs` | Produced by upstream job artifacts | Overrides YAML values |
+| **10** | `rules:variables` in the job | Committed to source repository | Highest-priority YAML source |
+| **11** | `variables:` in the job | Committed to source repository | Overrides `workflow:rules:variables` and root-level `variables:` |
+| **12** | `workflow:rules:variables` | Committed to source repository | Applies when the workflow rule matches |
+| **13** | Root-level (global) `variables:` in `.gitlab-ci.yml` (called default variables in GitLab's precedence docs; not a `default: variables:` key) | Committed to source repository; after `extends`/`include` merge | Lowest-priority YAML source |
+| **14** | Deployment variables | Injected by environment deployment integration | Overrides predefined variables |
+| **15 (Lowest)** | Predefined variables (`CI_COMMIT_SHA`, `CI_JOB_ID`) | Injected by GitLab Rails / Runner runtime | Not fully lowest: `CI_ENVIRONMENT_ID`, `CI_ENVIRONMENT_SLUG`, `CI_ENVIRONMENT_URL`, and `CI_PAGES_URL` cannot be overridden |
 
 ### 4.1 Masked and Protected Variables Invariants
 
 - **Protected Variables**: Only injected into jobs running on **protected branches** (e.g., `main`) or **protected tags** (e.g., `v*`). Jobs executing on untrusted feature branches cannot view or read protected variables, preventing secret exfiltration via malicious Merge Requests.
 - **Masked Variables**: Filtered from job execution console logs. To satisfy the masking engine, the variable value must match strict requirements:
-  - Must be a single line (no raw newlines `\n`).
+  - Must be a single line with no spaces.
   - Must be at least 8 characters long.
-  - Must contain only Base64-compatible characters (`[a-zA-Z0-9_+=/@:.~-]`).
+  - Must not match the name of an existing predefined or custom CI/CD variable.
+  - When **Expand variable reference** is enabled, contain only alphanumeric characters plus `_ : @ - + . ~ = /`; when expansion is disabled, any characters can be used.
   - If a secret contains raw JSON or PEM-encoded private keys, it cannot be masked natively; it must be stored as a **File-type Variable** or base64-encoded.
 
 ---
@@ -345,12 +356,14 @@ Below are the formal algorithms executing topological job dispatch and hierarchi
 
 ### 7.1 Asynchronous DAG Job Dispatch Engine
 
+<!-- algorithm: SCHEDULE-DAG-JOBS lib=../examples/ts/lib/gitlab-ci-model.ts#buildPipelineDAG -->
+
 ```text
 SCHEDULE-DAG-JOBS(JobGraph, CompletedJobs, RunningJobs, AvailableRunners)
 1   // JobGraph G = (V, E), where edge (u, v) in E means v needs u
 2   readyQueue = EMPTY-FIFO-QUEUE()
 3
-4   // Loop invariant: For every job v in JobGraph.V, v is enqueued into readyQueue
+4   // invariant: For every job v in JobGraph.V, v is enqueued into readyQueue
 5   // if and only if all of its causal prerequisites are in CompletedJobs with status SUCCESS,
 6   // and v is neither currently running nor already completed.
 7   for each v in JobGraph.V
@@ -376,46 +389,72 @@ SCHEDULE-DAG-JOBS(JobGraph, CompletedJobs, RunningJobs, AvailableRunners)
 27  return RunningJobs
 ```
 
-### 7.2 Ten-Tier Variable Precedence Resolver
+**Optimizations:** Maintaining an in-degree counter turns cycle detection and dispatch into O(V + E) instead of repeated DFS scans; batching ready jobs into one queue preserves dependency order.
+
+Implementation: [`examples/ts/lib/gitlab-ci-model.ts`](../examples/ts/lib/gitlab-ci-model.ts)
+
+### 7.2 Fifteen-Tier Variable Precedence Resolver
+
+The resolver mirrors the 15-tier hierarchy of [Section 4](#4-variable-precedence-hierarchy): tier 1 is policy variables, tier 3 is pipeline variables, and tier 15 is predefined variables, with manual job variables at tier 2.
+
+<!-- algorithm: RESOLVE-VARIABLES lib=../examples/ts/lib/gitlab-ci-model.ts#resolveVariablePrecedence -->
 
 ```text
 RESOLVE-VARIABLES(JobDef, PipelineEvent, ScopeHierarchy)
-1   // ScopeHierarchy contains tiers: Instance, Group, Project, Trigger, Schedule, Manual
-2   finalVariables = EMPTY-DICTIONARY()
-3
-4   // Precedence Tiers from lowest (10) to highest (1)
-5   // Invariant: Higher precedence tiers overwrite keys set by lower precedence tiers.
-6
-7   // Tier 10: Predefined System Variables
-8   for each (k, v) in GET-PREDEFINED-VARIABLES(PipelineEvent)
-9       finalVariables[k] = { VALUE: v, PROTECTED: FALSE, MASKED: FALSE }
-10
-11  // Tier 9 & 8: YAML Job and Pipeline Variables
-12  for each (k, v) in PipelineEvent.ROOT_YAML_VARIABLES
-13      finalVariables[k] = { VALUE: v, PROTECTED: FALSE, MASKED: FALSE }
-14  for each (k, v) in JobDef.YAML_VARIABLES
-15      finalVariables[k] = { VALUE: v, PROTECTED: FALSE, MASKED: FALSE }
-16
-17  // Tiers 6, 5, 4: Instance, Group, and Project Settings Variables
-18  for each tier in [ScopeHierarchy.INSTANCE, ScopeHierarchy.GROUP, ScopeHierarchy.PROJECT]
-19      for each varDef in tier.VARIABLES
-20          if varDef.PROTECTED == TRUE and PipelineEvent.IS_PROTECTED_REF == FALSE
-21              continue // Skip protected variables on untrusted refs
-22          finalVariables[varDef.KEY] = { VALUE: varDef.VALUE, PROTECTED: varDef.PROTECTED, MASKED: varDef.MASKED }
-23
-24  // Tiers 3, 2, 1: Manual, Scheduled, and Trigger API Variables
-25  if PipelineEvent.MANUAL_VARS != NIL
-26      for each (k, v) in PipelineEvent.MANUAL_VARS
-27          finalVariables[k] = { VALUE: v, PROTECTED: FALSE, MASKED: FALSE }
-28  if PipelineEvent.SCHEDULE_VARS != NIL
-29      for each (k, v) in PipelineEvent.SCHEDULE_VARS
-30          finalVariables[k] = { VALUE: v, PROTECTED: FALSE, MASKED: FALSE }
-31  if PipelineEvent.TRIGGER_VARS != NIL
-32      for each (k, v) in PipelineEvent.TRIGGER_VARS
-33          finalVariables[k] = { VALUE: v, PROTECTED: FALSE, MASKED: FALSE }
-34
-35  return finalVariables
+// invariant: finalVariables maps each key at its highest-precedence processed tier; non-overridable predefined keys keep tier 15.
+1   // ScopeHierarchy contains the 15 tiers of Section 4, from policy (1) to predefined (15)
+2   NON_OVERRIDABLE = {CI_ENVIRONMENT_ID, CI_ENVIRONMENT_SLUG, CI_ENVIRONMENT_URL, CI_PAGES_URL}
+3   finalVariables = EMPTY-DICTIONARY()
+4
+5   // WRITE(k, v): if k in NON_OVERRIDABLE and k was written at tier 15, keep existing; else finalVariables[k] = v
+6   // Precedence tiers from lowest (15) to highest (1); higher tiers overwrite lower tiers through WRITE.
+7
+8   // Tier 15: Predefined System Variables (the four NON_OVERRIDABLE keys are locked once written)
+9   for each (k, v) in GET-PREDEFINED-VARIABLES(PipelineEvent)
+10      WRITE(k, { VALUE: v, PROTECTED: FALSE, MASKED: FALSE })
+11
+12  // Tier 14: Deployment Variables
+13  for each (k, v) in GET-DEPLOYMENT-VARIABLES(PipelineEvent)
+14      WRITE(k, { VALUE: v, PROTECTED: FALSE, MASKED: FALSE })
+15
+16  // Tiers 13, 12, 11, 10: YAML sources, lowest to highest; tier 13 is root-level (global) variables, called default variables in the precedence docs
+17  for each (k, v) in PipelineEvent.ROOT_GLOBAL_YAML_VARIABLES
+18      WRITE(k, { VALUE: v, PROTECTED: FALSE, MASKED: FALSE })
+19  for each (k, v) in PipelineEvent.WORKFLOW_RULES_YAML_VARIABLES
+20      WRITE(k, { VALUE: v, PROTECTED: FALSE, MASKED: FALSE })
+21  for each (k, v) in JobDef.YAML_VARIABLES
+22      WRITE(k, { VALUE: v, PROTECTED: FALSE, MASKED: FALSE })
+23  for each (k, v) in JobDef.RULES_YAML_VARIABLES
+24      WRITE(k, { VALUE: v, PROTECTED: FALSE, MASKED: FALSE })
+25
+26  // Tier 9: dotenv Report Variables from jobs in dependencies or needs
+27  for each (k, v) in JobDef.DOTENV_VARIABLES
+28      WRITE(k, { VALUE: v, PROTECTED: FALSE, MASKED: FALSE })
+29
+30  // Tiers 8, 7, 6, 5, 4: Instance, Group unscoped, Group env-scoped, Project unscoped, Project env-scoped
+31  for each tier in [ScopeHierarchy.INSTANCE, ScopeHierarchy.GROUP, ScopeHierarchy.GROUP_ENV, ScopeHierarchy.PROJECT, ScopeHierarchy.PROJECT_ENV]
+32      for each varDef in tier.VARIABLES_ORDERED_LEAST_TO_MOST_SPECIFIC
+33          if varDef.PROTECTED == TRUE and PipelineEvent.IS_PROTECTED_REF == FALSE
+34              continue // Skip protected variables on untrusted refs
+35          WRITE(varDef.KEY, { VALUE: varDef.VALUE, PROTECTED: varDef.PROTECTED, MASKED: varDef.MASKED })
+36
+37  // Tier 3: Pipeline Variables (Run new pipeline UI, schedule, pipelines API, triggers API, ci.variable push, upstream pipeline)
+38  for each (k, v) in PipelineEvent.PIPELINE_VARIABLES
+39      WRITE(k, { VALUE: v, PROTECTED: FALSE, MASKED: FALSE })
+40
+41  // Tier 2: Manual Job Variables
+42  for each (k, v) in PipelineEvent.MANUAL_JOB_VARIABLES
+43      WRITE(k, { VALUE: v, PROTECTED: FALSE, MASKED: FALSE })
+44
+45  // Tier 1: Policy Variables (only for jobs a policy adds to the pipeline)
+46  if JobDef.ADDED_BY_POLICY == TRUE
+47      for each (k, v) in PipelineEvent.POLICY_VARIABLES
+48          WRITE(k, { VALUE: v, PROTECTED: FALSE, MASKED: FALSE })
+49
+50  return finalVariables
 ```
+
+**Optimizations:** One lowest-to-highest pass over the 15 tiers is O(total variable occurrences); writing through a locked set for non-overridable keys avoids a second scan. Trade-off: the caller materializes the full scope hierarchy.
 
 ---
 
@@ -427,7 +466,7 @@ RESOLVE-VARIABLES(JobDef, PipelineEvent, ScopeHierarchy)
 | **Job Filtering** | `only: [master, tags]` and `except: [schedules]` | Declarative `rules:` with boolean expressions and `workflow:rules` | `only/except` lacked compound logic, could not query variable state, and had undefined precedence. |
 | **Concurrent Merges** | Manual branch rebasing by developers; "Fast-forward merge only" blocking | Speculative Merge Trains with automated derailment ejection | Eliminates manual developer rebase thrashing while preventing semantic merge regressions. |
 | **Artifact Scoping** | All earlier stage artifacts downloaded into every subsequent job | Scoped DAG downloads via `needs:artifacts: true/false` and `dependencies:` | Massive network and I/O waste transfering gigabytes of unneeded artifacts to downstream jobs. |
-| **Local Verification** | `gitlab-runner exec docker <job>` CLI command | Local emulation using `gitlab-ci-local` container orchestrator | `gitlab-runner exec` was officially deprecated and removed due to inability to parse DAGs and components. |
+| **Local Verification** | `gitlab-runner exec docker <job>` CLI command | Local emulation using `gitlab-ci-local` container orchestrator | `gitlab-runner exec` was officially deprecated and removed; use `gitlab-ci-local` for local pipeline emulation. |
 
 ---
 
@@ -499,6 +538,40 @@ default:
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A pruned prerequisite fails pipeline creation, it does not skip the dependent job**
+
+- **Naive assumption / failure mode:** Job B declares `needs: [A]` without `optional: true`, job A is excluded by a `rules:` clause for this commit, and the team expects B to be silently skipped while the rest of the pipeline runs.
+- **Mechanism and observable signal:** Creation follows [Module 01 §3.2](01-cicd-fundamentals-and-dora.md#32-compilation-and-lifecycle-of-gitlab-ciyml): `when: never` jobs are pruned first, then every non-optional `needs` target must exist in the surviving graph, so creation fails with a config error before any job runs — the observable signal is a creation-failed pipeline with no job rows, not a missing graph node.
+- **Production practice and trade-off:** Add `optional: true` only where the dependent genuinely tolerates the prerequisite's absence, otherwise make the prerequisite always exist; the trade-off is that optional needs can hide genuinely missing work.
+
+**Case 2: The same YAML resolves a different environment on `main` and on a merge request branch**
+
+- **Naive assumption / failure mode:** A pipeline-level `variables:` entry such as a deploy environment default is assumed to be the effective value on every ref.
+- **Mechanism and observable signal:** Project variables override YAML variables in the precedence tiers of [Section 4](#4-variable-precedence-hierarchy), and protected project variables are injected only on protected refs under [Section 4.1](#41-masked-and-protected-variables-invariants), so `main` resolves the protected project value while a feature branch resolves the YAML default or nothing — observable by echoing the resolved non-secret value per pipeline.
+- **Production practice and trade-off:** Assign each key a single intended source per ref class, use environment-scoped or protected variables deliberately, and print the resolved non-secret configuration in a cheap early job; the trade-off is small log noise against silent wrong-environment deploys.
+
+**Case 3: A merge-train car fails on files its own merge request never touched**
+
+- **Naive assumption / failure mode:** A failing test in train car 2 is attributed to merge request 2, and its author starts debugging code they did not change.
+- **Mechanism and observable signal:** Car 2 tests the speculative merged ref of the target plus merge requests 1 and 2 under [Section 6.3](#63-merge-trains-speculative-concurrency-queuing); when its path filters use an explicit `compare_to` against the target branch, the diff is computed on that merged ref, so merge request 1's paths enter car 2's change set and merge-request-1-caused failures surface in car 2 — the observable signal is a failure stack naming files outside merge request 2's own diff.
+- **Production practice and trade-off:** Attribute failures by intersecting the failing files with each queued merge request's diff before blaming or removing a car (the train ejects genuinely failing cars itself), and keep `compare_to` path filters narrow; the trade-off is attribution effort against misdirected debugging.
+
+## Expert and Niche Boundary Cases
+
+- **Stage order ignored once `needs` edges exist — Trigger:** a deploy-stage job declares `needs` only on an early build job while an unrelated slow test job sits in an intervening stage. **Observable signal:** the deploy job starts before the test stage finishes, at its build prerequisite completion time, while the pipeline graph still renders stage lanes that make the deploy look correctly sequenced. **Blast radius:** an untested promotion if the deploy job itself is the release gate, invisible to reviewers reading stage lanes. **Decision/containment rule:** treat the `needs` graph, not stage order, as the only scheduling truth, encode every real gate as an explicit edge, and lint deploy jobs whose `needs` omit the test gate they visually follow. Proof: non-executable — scheduler dispatch against stage barriers is GitLab server behaviour not exercised by the hermetic suites; see [§1.2](#12-the-asynchronous-directed-acyclic-graph-dag-model).
+- **Manual-job variable override diverges from automated runs — Trigger:** an operator supplies a variable when running a `when: manual` job on a commit that also ran automatically. **Observable signal:** the same SHA resolves a different effective configuration on the manual job run. **Blast radius:** a fix validated through a manual job does not reproduce in the automated pipeline. **Decision/containment rule:** avoid manual job variable overrides for deploy-defining keys and record resolved non-secret variables in logs. Proof: [`../examples/ts/02-gitlab-ci-execution-model-and-dag.test.ts`](../examples/ts/02-gitlab-ci-execution-model-and-dag.test.ts) › `"Manual-run variable override diverges from automated run on the same SHA"` (the automated context resolves the same key to the project value at tier 5 while the manual context resolves it to the manual job variable at tier 2).
+- **Empty `needs` on a late-stage job — Trigger:** a deploy-stage job sets `needs: []` to escape the stage barrier. **Observable signal:** the job enters `pending` at pipeline creation with an empty workspace. **Blast radius:** the job races or runs without the artifacts it assumes. **Decision/containment rule:** forbid empty `needs` except on genuinely source-independent jobs; name real producers elsewhere. Proof: non-executable — pending-at-creation scheduling timing is server-side and not asserted by the hermetic suites; [`../examples/ts/02-gitlab-ci-execution-model-and-dag.test.ts`](../examples/ts/02-gitlab-ci-execution-model-and-dag.test.ts) › `"needs: [] starts with no prerequisites and downloads no earlier-stage artifacts"` models zero downloaded artifacts and skipped earlier-stage jobs only; see [§1.2](#12-the-asynchronous-directed-acyclic-graph-dag-model).
+- **`allow_failure` prerequisite consumed downstream — Trigger:** a job with `allow_failure: true` fails and a dependent job still runs. **Observable signal:** downstream jobs start after a red prerequisite in the graph. **Blast radius:** a believed gate becomes advisory and defective output flows onward. **Decision/containment rule:** reserve `allow_failure: true` for telemetry and quarantine jobs whose output nothing downstream consumes. Proof: non-executable — job state transitions are server-side and not exercised by the hermetic suites; see [§2.1](#21-state-transition-invariants).
+
+## Continuity
+
+- **Previous module:** [Module 01: CI/CD Fundamentals and DORA](01-cicd-fundamentals-and-dora.md) defines the trunk-based workflow and declarative pipeline compilation that this execution model refines.
+- **Next module:** [Module 03: Pipeline Reuse, Components, and Child Pipelines](03-pipeline-reuse-components-and-child-pipelines.md) composes this DAG out of reusable components and generated child pipelines.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md) shows where execution-model fluency sits in the route before composition and runners.
+- **Cross-track ownership:** [security-identity · Module 03 §5: Enterprise Secrets Management Architecture](../../../architecture/security-identity/modules/03-passwords-and-secrets-at-rest.md#5-enterprise-secrets-management-architecture) owns enterprise secrets management; this track adds only GitLab protected, masked, and precedence behaviour for CI variables.
+
 ## Interview Drill
 
 <details><summary>1. What is the fundamental latency difference between synchronous stages and an asynchronous DAG in GitLab CI?</summary>
@@ -516,9 +589,9 @@ Setting `needs: []` (an empty array) signals to the pipeline compiler that the j
 Artifacts are designed for guaranteed, deterministic inter-job communication and permanent build output archival. They are uploaded to GitLab object storage, tracked in PostgreSQL, downloadable via the GitLab Web UI/API, and protected by strict consistency (if an artifact upload fails, the job fails). In contrast, Cache is an ephemeral optimization designed to speed up builds across runs (e.g., storing package directories like `node_modules`). Cache is stored in an S3/MinIO bucket on the runner, operates on best-effort consistency (a cache upload/download failure never halts a job), can be expired or evicted at any time, and is not accessible via the GitLab UI.
 </details>
 
-<details><summary>4. How does the 10-tier variable precedence hierarchy resolve conflicts between `.gitlab-ci.yml` variables and Project CI/CD settings variables?</summary>
+<details><summary>4. How does the 15-tier variable precedence hierarchy resolve conflicts between `.gitlab-ci.yml` variables and Project CI/CD settings variables?</summary>
 
-Variables defined in the project settings (`Settings > CI/CD > Variables`, Tier 4) have higher precedence than variables declared inside the `.gitlab-ci.yml` file (`variables:` in YAML, Tier 7 for global and Tier 8 for job-level). If a variable `DATABASE_URL` is set to `postgres://prod` in project settings and defined as `postgres://dev` in `.gitlab-ci.yml`, the job receives `postgres://prod`. However, manual pipeline runs via the Web UI (Tier 3) or trigger tokens via API (Tier 1) take precedence over project settings variables, allowing operators to override configuration for custom runs.
+Variables defined in the project settings (`Settings > CI/CD > Variables`, Tier 5 unscoped, or Tier 4 when an environment scope matches the job) have higher precedence than variables declared inside the `.gitlab-ci.yml` file (`variables:` in a job at Tier 11, root-level (global) `variables:` at Tier 13). If a variable `DATABASE_URL` is set to `postgres://prod` in project settings and defined as `postgres://dev` in `.gitlab-ci.yml`, the job receives `postgres://prod`. Manual job variables (Tier 2) and pipeline variables from the Run new pipeline page, schedules, pipelines API, triggers API, `ci.variable` push option, or an upstream pipeline (Tier 3) take precedence over project settings variables, and policy variables (Tier 1) apply only to jobs a policy adds, allowing operators to override configuration for custom runs. Job-level YAML variables do not override project, group, or instance settings variables.
 </details>
 
 <details><summary>5. What is a "Semantic Merge Conflict," and how do Merge Trains prevent it?</summary>
@@ -533,16 +606,18 @@ In Merge Request pipelines (`CI_PIPELINE_SOURCE == "merge_request_event"`), GitL
 
 <details><summary>7. What are the constraints for masking a variable in GitLab CI, and how do you handle complex secrets like private keys?</summary>
 
-To be masked in job console logs, a variable must: (1) be a single line containing no newlines or carriage returns, (2) have a minimum length of 8 characters, and (3) consist exclusively of Base64-compatible characters (`[a-zA-Z0-9_+=/@:.~-]`). Multi-line secrets (such as PEM RSA/Ed25519 private keys or complex JSON service account files) cannot be masked natively. To secure them, engineers must either: store them as **File-type Variables** (which GitLab injects as a temporary file path rather than an environment variable, preventing accidental shell echo), base64-encode the payload, or authenticate via keyless OpenID Connect (OIDC) tokens.
+To be masked in job console logs, a variable must: (1) be a single line with no spaces, (2) have a minimum length of 8 characters, and (3) not match the name of an existing predefined or custom CI/CD variable; when **Expand variable reference** is enabled, the value must contain only alphanumeric characters plus `_ : @ - + . ~ = /`, while disabling expansion allows any characters. Multi-line secrets (such as PEM RSA/Ed25519 private keys or complex JSON service account files) cannot be masked natively. To secure them, engineers must either: store them as **File-type Variables** (which GitLab injects as a temporary file path rather than an environment variable, preventing accidental shell echo), base64-encode the payload, or authenticate via keyless OpenID Connect (OIDC) tokens.
 </details>
 
 ---
 
-## 12. Proof Map and Verification
+## 11. Proof Map and Verification
 
-The algorithmic behaviors, topological DAG calculations, and precedence rules explained in this module are proven by executable test suites in [`examples/ts/02-gitlab-ci-execution-model-and-dag.test.ts`](../examples/ts/02-gitlab-ci-execution-model-and-dag.test.ts):
+The pipeline-rule evaluation, dependency-graph, artifact/cache guardrails, and variable-precedence behavior covered in this module are verified by [`examples/ts/02-gitlab-ci-execution-model-and-dag.test.ts`](../examples/ts/02-gitlab-ci-execution-model-and-dag.test.ts):
 
-- **DAG Scheduling Engine**: Tests execute `SCHEDULE-DAG-JOBS`, verifying that downstream jobs in stage `deploy` start asynchronously the moment their `needs:` prerequisites finish, independently of unrelated jobs in stage `test`.
-- **Variable Precedence Engine**: Tests execute `RESOLVE-VARIABLES` across all 10 tiers, confirming that Project Settings variables override YAML variables while Trigger API variables override Project Settings.
-- **Artifact Dependency Isolation**: Tests assert that jobs with explicit `needs` only receive artifacts from their specified causal parents, verifying prevention of artifact amnesia and bandwidth waste.
-- **Merge Train Simulation**: Tests model speculative queue execution, validating that the derailment of Car 1 triggers automatic rebase and rescheduling of Car 2 onto the target baseline.
+- **Rule and Workflow Guardrails**: Tests assert mixing legacy `only`/`except` with `rules` throws a parser error, a branch push with an open merge request creates duplicate pipelines without `workflow:rules`, and `rules:changes` without `compare_to` evaluates true on scheduled and tag pipelines.
+- **DAG Construction and Scheduling Topology**: Tests execute `buildPipelineDAG` for Kahn topological sorting and cycle detection; a property test confirms exact sequential ordering for acyclic chains; `needs: []` starts with no prerequisites and downloads no earlier-stage artifacts; needs targeting a pruned job fails unless optional.
+- **Artifact and Cache Guardrails**: Tests assert explicit `needs` restricts downloaded artifacts to causal parents, unkeyed or global cache keys are flagged risky, and missing `artifacts:expire_in` is flagged unsafe.
+- **Variable Precedence Engine**: Tests execute `resolveVariablePrecedence` across representative tiers of the 15-tier hierarchy (policy 1, manual job 2, pipeline 3, scoped project 4, project 5, root-level (global) YAML 13, deployment 14, predefined 15), assert non-overridable predefined variables stay at tier 15, and verify manual-job variables diverge from automated runs on the same SHA.
+
+Not executed in this suite: asynchronous `SCHEDULE-DAG-JOBS` dispatch, server-side merge-train cascade simulation (covered in Module 05's suite), and artifact expiry or retention timing.

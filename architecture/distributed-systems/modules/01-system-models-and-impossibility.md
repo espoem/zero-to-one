@@ -323,19 +323,28 @@ _Step-by-step mechanics:_ (1) In synchronous FloodSet ($f=2$), partial crashes i
 
 In a synchronous system with crash faults, flooding solves consensus, and no algorithm can do it in fewer than $f+1$ rounds (Fischer-Lynch 1982 prove the bound for Byzantine faults, Dolev-Strong 1983 treat authenticated agreement, and Aguilera-Toueg 1999 give a short bivalency argument for the crash case).
 
+<!-- algorithm: FLOODSET lib=../examples/lib/01b-flp-bounds.ts#floodSetAgrees -->
+
 ```text
-FLOODSET(x_p, f):                           // process p
-  W <- { x_p }
-  for r <- 1 to f + 1:
-      send W to all
-      receive W_q from every q that did not crash before round r's send
-      W <- W ∪ (∪ W_q)
-  decide min(W)
-// Invariant (after round r): if some process crashed in round r, then at least one
-// round remains in which the surviving holder can relay what it learned.
-// Among f + 1 rounds at most f contain a crash, so some round r* is crash-free.
-// After r* every live process has received the same sets, so W is identical.
+FLOODSET(inputs, f, rounds)
+1  for each process p in 0..n-1
+2      W[p] <- { inputs[p] }
+3  for r <- 1 to rounds
+4      // invariant: if r <= f + 1 and some round r* <= r had zero crashes, then for all live p, q: W[p] = W[q]
+5      snapshot <- copy(W)
+6      for each live process p
+7          send snapshot[p] to all live q != p (partial delivery only if p crashes in round r)
+8          for each delivered message (p -> q)
+9              W[q] <- W[q] union snapshot[p]
+10 decide min(W[p]) for every surviving process p
+11 return (all surviving decisions equal)
 ```
+
+Because at most $f$ processes can crash across $f+1$ synchronous rounds, the pigeonhole principle guarantees at least one crash-free round $r^{\ast}$; after $r^{\ast}$ every live process holds the identical set $W[p]$, and subsequent rounds only preserve equality, so $\min(W[p])$ agrees across all survivors. Time complexity is $O(R \cdot n^2 \cdot |V|)$ where $R = f + 1$ and $|V|$ is the input domain size; space complexity is $O(n \cdot |V|)$.
+
+**Optimizations:** Deduplicating values with a fixed bitmask (for binary consensus) reduces set union and message payload from $O(|V|)$ to $O(1)$ bitwise OR, trading off support for arbitrary value domains. Early stopping terminates a process once it completes a round in which no new value appears in its $W[p]$ set, lowering benign-case latency from $f+1$ rounds to $2$ rounds at the cost of tracking per-round failure counts.
+
+Runnable TypeScript implementation: [`floodSetAgrees`](../examples/lib/01b-flp-bounds.ts).
 
 The counterexample for $f$ rounds is a **chain of partial crashes**: with $f=2$, p0 holds the only 0, crashes in round 1 after telling only p1; p1 crashes in round 2 after telling only p2. After 2 rounds p2 knows 0 and p3 does not, so they decide differently. A third round lets p2 relay.
 
@@ -354,18 +363,32 @@ The test exhaustively enumerates every crash pattern (which process, which round
 
 Binary consensus with $n > 2f$ crash faults, asynchronous, termination with probability 1.
 
+<!-- algorithm: BENOR lib=../examples/lib/01b-flp-bounds.ts#benOr -->
+
 ```text
-BENOR(x_p):
-  for r <- 1, 2, ... :
-      // Phase R
-      send (R, r, x_p) to all; wait for n - f messages (R, r, *)
-      if more than n/2 of them carry the same v then proposal <- v else proposal <- ⊥
-      // Phase P
-      send (P, r, proposal) to all; wait for n - f messages (P, r, *)
-      if at least f + 1 carry the same v ≠ ⊥ then decide v          // keep participating
-      elif at least one carries some v ≠ ⊥ then x_p <- v
-      else x_p <- random bit
+BENOR(inputs, f, crashed)
+1  x <- copy(inputs); decided <- empty map; alive <- {0..n-1} \ crashed
+2  for round <- 1, 2, ...
+3      // invariant: if any process decides v in round r, then no process can propose 1-v in round r and every live process adopts v before round r+1
+4      for each p in alive                                  // Phase R
+5          got <- receive any n - f reports from alive
+6          proposal[p] <- v if count(v in got) > n/2 else bottom
+7      for each p in alive                                  // Phase P
+8          got <- receive any n - f proposals from alive
+9          if count(v in got) >= f + 1 for v != bottom
+10             decided[p] <- first_or(decided[p], v); x[p] <- v
+11         else if count(v in got) >= 1 for v != bottom
+12             x[p] <- v
+13         else
+14             x[p] <- uniform_random_bit()
+15     if every p in alive is in decided then return (decided, round)
 ```
+
+Any two distinct strict majorities ($> n/2$) must intersect, so Phase R yields at most one non-$\bot$ proposal value $v$ per round; once any process sees $f+1$ proposals for $v$, every other sample of size $n-f$ intersects that set because $(n-f)+(f+1) > n$, locking all live processes onto $v$ for the next round. Per-round time complexity is $O(n^2)$ messages (in the broadcast model) with $O(n)$ space per process, and expected rounds are $O(2^n)$ with local coins under an adversarial scheduler.
+
+**Optimizations:** Replacing independent local coins with a threshold-signature common coin (Rabin 1983) collapses expected termination from exponential $O(2^n)$ rounds to $O(1)$ expected rounds, at the cost of a trusted dealer or distributed key generation setup and cryptographic verification per round.
+
+Runnable TypeScript implementation: [`benOr`](../examples/lib/01b-flp-bounds.ts).
 
 **Agreement.** Since $n-f > n/2$, two different non-⊥ proposals cannot exist in the same round (each needs more than $n/2$ matching reports, two such sets intersect). If a process decides $v$ in round $r$, it saw $f+1$ proposals for $v$; any other process's $(n-f)$-sized sample intersects those $f+1$ (because $(n-f)+(f+1) > n$), so everybody sets $x \leftarrow v$. In round $r+1$ all $n-f$ reports are $v$, everyone proposes $v$ and decides. **Validity**: unanimous input $v$ makes every report $v$, so round 1 decides.
 
@@ -438,6 +461,33 @@ This is also the formal reason Raft's guarantees split as they do. Election Safe
 | DDIA 2e ch. 10, "The Cost of Linearizability", "Consensus" | CAP, FLP, equivalence of consensus problems | §8-10 |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Asymmetric Control-Plane Partition Declared Healthy**
+
+- **Naive assumption / failure mode:** Operators assume a partition is always a clean symmetric cut dividing a 5-node cluster into `{A,B,C}` and `{D,E}`, so a node reachable from the load balancer must belong to the healthy majority.
+- **Mechanism and observable signal:** An asymmetric switch ACL or BGP leak lets ingress reach isolated node `A` while blocking `A`↔`{B,C,D,E}`, so ingress health checks keep routing writes to `A`; a CP store returns quorum-unavailable errors or times out on `A` while `{B,C,D,E}` commits normally, creating a sharp per-node 5xx divergence and rising `no_quorum` error counters.
+- **Production practice and trade-off:** Gate ingress routing on quorum-backed readiness probes (or redirect writes to the majority leader) and enforce strict CP rejection on isolated partitions; this preserves linearizability at the cost of draining ingress traffic from affected AZs until full mesh connectivity recovers.
+
+**Case 2: Mixing AP Reads with CP Writes During Failover**
+
+- **Naive assumption / failure mode:** A team configures a CP consensus store for writes but falls back to serving local cache/follower reads whenever the leader is unreachable, assuming "availability on reads" leaves CAP intact.
+- **Mechanism and observable signal:** During a partition that isolates a stale replica, clients writing through the majority side receive `200 OK`, then immediately read from the isolated replica and observe pre-write state (`version` regresses across consecutive client requests), violating the linearizable read-after-write condition from the Gilbert-Lynch proof.
+- **Production practice and trade-off:** Classify endpoints explicitly into CP-read (fail closed when quorum/lease cannot be confirmed) versus bounded-staleness read (return `stale=true` metadata and last-synced timestamp), accepting higher minority-side read error rates on invariants that cannot tolerate stale reads.
+
+## Expert and Niche Boundary Cases
+
+- **Even-sized cluster split symmetry — Trigger:** A 2-node or 4-node CP store experiences a 50/50 partition (`1|1` or `2|2`), where neither side satisfies $\lfloor N/2 \rfloor + 1$. **Observable signal:** Write availability drops to 0% on both sides simultaneously despite zero crashed nodes, and election attempts loop without a majority. **Blast radius:** Total cluster write and leader-election outage until the partition heals or an operator reconfigures membership. **Decision/containment rule:** Provision odd voting sets ($N = 2f+1$) or add a non-data tie-breaker witness in an independent failure domain; note that adding a 4th voting node lowers availability relative to 3 nodes. Proof: [`../examples/01-system-models-and-bounds.test.ts`](../examples/01-system-models-and-bounds.test.ts) › `"CAP Theorem: CP mode rejects minority partition writes to preserve consistency"` — verifies that minority partition size below `floor(N/2)+1` rejects CP writes (bounded companion spec `01-cap-partitioned-kv.tla.ts` checks 3-node CP majority agreement under all 2-partition splits).
+- **Partial-crash chain defeats f-round synchronous consensus — Trigger:** In a synchronous $f$-fault model run for only $f$ rounds, each faulty process crashes in round $r$ after delivering its state to a single downstream survivor ($p_0 \to p_1 \to p_2$). **Observable signal:** Surviving processes end round $f$ with strictly different $W[p]$ sets and output conflicting decisions even though the network obeyed the delay bound $\Delta$. **Blast radius:** Immediate Agreement safety violation across non-faulty nodes before the protocol returns. **Decision/containment rule:** Enforce at least $f + 1$ synchronous rounds (or fall back to partial synchrony with explicit quorum intersection) so at least one round is crash-free. Proof: [`../examples/01b-flp-knowledge-and-round-bounds.test.ts`](../examples/01b-flp-knowledge-and-round-bounds.test.ts) › `"f = 2, n = 4: two rounds fail (chain of partial crashes), three rounds hold"` — asserts `floodSetAgrees([0, 1, 1, 1], 2, chain)` is `false` while `3` rounds is `true`, and exhaustively validates all 3-round crash patterns for $n=4, f=2$.
+- **Indistinguishability chain prevents common knowledge at arbitrary depth — Trigger:** A protocol attempts to synchronize two peers over a lossy link by appending more confirmation hops (`ACK`, `ACK-ACK`, ...). **Observable signal:** Each extra delivered message increments the mutual-knowledge depth $E^{d-1}\varphi$ by 1, while the greatest fixpoint $C\varphi$ remains empty in every world $w_d$. **Blast radius:** Any correctness rule assuming simultaneous bilateral commitment can suffer one-sided execution whenever the final message drops. **Decision/containment rule:** Replace simultaneous attack with asymmetric commitment (one side commits durably, the other executes an idempotent retryable follow-up). Proof: [`../examples/01b-flp-knowledge-and-round-bounds.test.ts`](../examples/01b-flp-knowledge-and-round-bounds.test.ts) › `"common knowledge holds in no world (the chain connects every world to d = 0)"` — asserts the greatest fixpoint `commonKnowledge` is empty across all worlds $d = 0..12$.
+
+## Continuity
+
+- **Next module:** [Module 02: Networks, RPC & Failure Detection](02-networks-rpc-and-failure-detection.md) builds the concrete RPC retry, deduplication, and $\Phi$-accrual failure-detection mechanics operating inside the timing models defined here.
+- **Study path:** Stop 1 of 6 (Foundations & Impossibility) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-impossibility-to-global-consensus).
+- **Cross-track ownership:** [data-systems · Module 07 §5: Distributed Consensus: Paxos, Raft, and Distributed Lock Warnings](../../data-systems/modules/07-replication-mechanics-and-consensus.md#5-distributed-consensus-paxos-raft-and-distributed-lock-warnings) consumes these impossibility bounds for storage replication; this track owns the formal FLP, CAP/PACELC, and Two Generals proofs.
+- **Cross-track ownership:** [networking · Module 01 §4: Latency Economics & The Four Delay Components](../../networking/modules/01-layers-and-packets.md#4-latency-economics--the-four-delay-components) owns physical wire propagation and queuing delay mechanics; this track models delays abstractly as $\Delta$ bounds and partial synchrony.
 
 ## Interview Drill
 

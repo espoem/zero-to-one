@@ -391,6 +391,40 @@ flowchart TD
 | **SaaS Consumer Access** | Public internet APIs with IP allow-lists or complex reciprocal VPC peering configurations. | AWS PrivateLink Endpoint Services backed by internal NLBs with Proxy Protocol v2. | Supports overlapping CIDRs; eliminates public internet ingress; isolates microservices securely. |
 | **Global Multi-Region WAN** | Manual mesh of inter-region Transit Gateway peering attachments with custom route propagation. | AWS Cloud WAN declarative global core network with automated regional segment mappings. | Centralizes global network policy in a single JSON document; automates global multi-region routing. |
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Stateless NACL drops return traffic on ephemeral ports**
+
+- **Naive assumption / failure mode:** Allowing inbound TCP 443 in a Network ACL is enough because the Security Group already allows all outbound traffic for return packets.
+- **Mechanism and observable signal:** NACLs are stateless, so the server's outbound reply to the client's ephemeral source port must be explicitly allowed on outbound rules; VPC Flow Logs record `ACCEPT` on the inbound flow and `REJECT` on the outbound response.
+- **Production practice and trade-off:** Add an explicit outbound rule for ephemeral client ports alongside the Security Group's stateful tracking; the trade-off is a broader port range in the NACL, which must be scoped and reviewed.
+
+**Case 2: Single-AZ Route 53 Resolver outbound endpoint failure**
+
+- **Naive assumption / failure mode:** A Route 53 Resolver outbound endpoint created in one subnet is a highly available managed service and does not need multi-AZ placement.
+- **Mechanism and observable signal:** The outbound endpoint is backed by ENIs in the selected subnets, so an AZ outage removes the forwarding path and on-premises queries time out while VPC workloads lose corporate DNS resolution; Resolver query logs show missing or timed-out forwarded queries.
+- **Production practice and trade-off:** Deploy endpoints across at least two AZs in subnets with free IP addresses and attach forwarding rules to all of them; the trade-off is multiple ENI IP addresses and hourly endpoint charges.
+
+**Case 3: PrivateLink provider loses original client IP behind consumer SNAT**
+
+- **Naive assumption / failure mode:** The provider backend sees the real end-user source IP when a consumer connects through an Interface VPC Endpoint.
+- **Mechanism and observable signal:** PrivateLink performs SNAT at the consumer endpoint ENI, so the provider NLB and backend observe the endpoint ENI private IP; access logs and application rate limits collapse all consumer traffic onto one address.
+- **Production practice and trade-off:** Enable Proxy Protocol v2 on the provider NLB target group and parse the leading PROXY header in the backend; the trade-off is that the backend listener must support the protocol header and pass the real client IP into logs safely.
+
+## Expert and Niche Boundary Cases
+
+- **Conntrack exhaustion and untracked flows — Trigger:** A Security Group permits an extremely high rate of short-lived UDP or TCP connections, filling the hypervisor connection tracking table. **Observable signal:** Packets are dropped even though Security Group rules allow the traffic, and flow logs show intermittent rejects without a rule change. **Blast radius:** New connections to every workload using the affected ENI fail until tracking entries age out. **Decision/containment rule:** Reduce connection churn with pooling or use a symmetric allow-any untracked flow design only where line-rate risk justifies removing stateful inspection. Proof: non-executable — connection tracking limits live in the Nitro hypervisor and cannot be reproduced in a hermetic unit test.
+- **Gateway endpoint route not transitive across TGW or Direct Connect — Trigger:** A VPC relies on an S3 Gateway Endpoint and on-premises clients routed through Transit Gateway or Direct Connect expect the same private S3 path. **Observable signal:** On-premises route tables have no path to the S3 prefix list target, and traffic either fails or falls back to internet/NAT egress. **Blast radius:** Hybrid workloads silently lose private S3 access or incur unexpected NAT and egress costs. **Decision/containment rule:** Use Interface endpoints or private DNS designs when hybrid reachability is required, and explicitly test routes from every attached network. Proof: non-executable — Transit Gateway and Direct Connect route propagation are managed AWS control-plane behaviours.
+- **NACL rule number ordering with an earlier Deny — Trigger:** A NACL has a broader Allow at rule 100 and a narrower Deny at rule 50 or 200 for a sensitive port. **Observable signal:** Packets matching the earlier numbered rule follow that rule's action and later conflicting rules are never reached, producing unexpected allows or drops relative to the visual rule list. **Blast radius:** Subnet-wide access control can invert intent for every workload in the subnet. **Decision/containment rule:** Order deny rules before broader allows and validate with flow logs during a controlled canary; the trade-off is maintaining readable numbering as rules grow. Proof: non-executable — NACL rule evaluation ordering is enforced by the VPC data plane.
+
+## Continuity
+
+- **Previous module:** [Module 02: IAM in Depth and Policy Evaluation](02-iam-in-depth-and-policy-evaluation.md) establishes principal authorization before network paths are considered.
+- **Next module:** [Module 04: Compute: EC2, ECS, and Lambda Internals](04-compute-ec2-ecs-and-lambda-internals.md) consumes the VPC fabric for instance, task, and Lambda execution environments.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at Stage 2, stop 3 of 14 on the ordered route.
+- **Cross-track ownership:** [cloud-foundations · Module 04 §4: Stateful vs. Stateless Filtering: Security Groups vs. NACLs](../../../architecture/cloud-foundations/modules/04-virtual-networking.md#4-stateful-vs-stateless-filtering-security-groups-vs-nacls) owns provider-neutral filtering and subnetting theory; this track adds AWS Security Group conntrack, NACL ephemeral port behaviour, and gateway versus interface endpoint mechanics.
+- **Cross-track ownership:** [networking · Module 13 §1: Layer 4 vs. Layer 7 Load Balancing Architecture](../../../architecture/networking/modules/13-load-balancing-cdn-nat.md#1-layer-4-vs-layer-7-load-balancing-architecture) owns load-balancing and edge routing fundamentals; this track adds AWS PrivateLink SNAT, Proxy Protocol v2, CloudFront OAC, and Global Accelerator anycast specifics.
+
 ---
 
 ## Interview Drill

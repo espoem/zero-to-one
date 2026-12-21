@@ -32,6 +32,29 @@ _Step-by-step Dijkstra execution: popping `(1, C)` relaxes `C -> B` from `4` to 
 
 Dijkstra relies on a **Greedy Monotonicity Invariant**: once a vertex $u$ is popped from the min-heap, its shortest path distance $\text{dist}[u]$ is permanently finalized and will never be improved. If an edge has a negative weight ($w(x, y) < 0$), a path traversing through $x$ and $y$ later could reduce $\text{dist}[u]$ after $u$ was already finalized, violating the greedy choice property and producing incorrect distances.
 
+<!-- algorithm: DIJKSTRA lib=../examples/lib/08-shortest-paths-and-mst.ts#dijkstra -->
+
+```text
+DIJKSTRA(V, E, src)
+1  dist = [INF]*V; dist[src] = 0
+2  H = min-heap containing (0, src)
+3  while H is not empty
+4      // invariant: every finalized vertex popped with d == dist[u] holds its exact shortest-path distance
+5      (d, u) = EXTRACT_MIN(H)
+6      if d > dist[u]  continue
+7      for each (v, w) in adj[u] where w >= 0
+8          if dist[u] + w < dist[v]
+9              dist[v] = dist[u] + w
+10             INSERT(H, (dist[v], v))
+11 return dist
+```
+
+**Complexity:** $O((V + E) \log V)$ time with binary heap (lazy deletion) and $O(V + E)$ space.
+
+**Optimizations:** Lazy duplicate heap entries plus the `if d > dist[u] continue` guard skip stale relaxations in $O(1)$ without implementing decrease-key pointers, trading slightly higher peak heap size ($O(E)$ instead of $O(V)$) for simpler, cache-friendly code.
+
+**Implementation:** [`08-shortest-paths-and-mst.ts`](../examples/lib/08-shortest-paths-and-mst.ts) (`dijkstra`).
+
 ---
 
 ## 2. Negative Cycles & Bellman-Ford Algorithm
@@ -52,6 +75,32 @@ flowchart TD
 ### The Longest Simple Path Invariant
 
 In a graph with $V$ vertices without negative cycles, any shortest path contains at most $V - 1$ edges. Therefore, relaxing all edges $V - 1$ times guarantees that all shortest paths are computed. If an edge can still relax on the $V$-th pass, a **negative-weight cycle** must exist, allowing an infinite loop of decreasing distances.
+
+<!-- algorithm: BELLMAN_FORD lib=../examples/lib/08-shortest-paths-and-mst.ts#bellmanFord -->
+
+```text
+BELLMAN_FORD(V, E, src)
+1  dist = [INF]*V; dist[src] = 0
+2  for pass = 1 to V - 1
+3      // invariant: after pass k, dist[v] <= shortest path to v using at most k edges
+4      changed = false
+5      for each (u, v, w) in E
+6          if dist[u] != INF and dist[u] + w < dist[v]
+7              dist[v] = dist[u] + w
+8              changed = true
+9      if not changed  break
+10 hasNegCycle = false
+11 for each (u, v, w) in E
+12     if dist[u] != INF and dist[u] + w < dist[v]
+13         hasNegCycle = true
+14 return (dist, hasNegCycle)
+```
+
+**Complexity:** $O(V \cdot E)$ worst-case time and $\Theta(V)$ auxiliary space.
+
+**Optimizations:** Checking `if not changed break` terminates early as soon as shortest paths converge (often well before $V - 1$ passes), and guarding `dist[u] != INF` avoids propagating negative cycles unreachable from `src` or subtracting from `Infinity`.
+
+**Implementation:** [`08-shortest-paths-and-mst.ts`](../examples/lib/08-shortest-paths-and-mst.ts) (`bellmanFord`).
 
 ---
 
@@ -101,6 +150,27 @@ flowchart TD
    - If $\text{find}(u) \neq \text{find}(v)$: add $(u, v)$ to MST and call $\text{union}(u, v)$.
    - Else: discard (would create a cycle). **Complexity**: $O(E \log E) = O(E \log V)$.
 
+<!-- algorithm: KRUSKAL_MST lib=../examples/lib/08-shortest-paths-and-mst.ts#kruskalMST -->
+
+```text
+KRUSKAL_MST(V, E)
+1  sorted = sort E ascending by weight
+2  dsu = MAKE_DSU(V)
+3  mst = []; total = 0
+4  for each (u, v, w) in sorted
+5      // invariant: mst is a subset of some minimum spanning tree over G
+6      if dsu.UNION(u, v)
+7          APPEND(mst, (u, v, w))
+8          total = total + w
+9  return (total, mst)
+```
+
+**Complexity:** $O(E \log E)$ time ($O(E \log V)$ since $|E| \le V^2$) and $O(V + E)$ space.
+
+**Optimizations:** DSU union-by-rank plus path compression reduces cycle checks to $O(\alpha(V))$ amortized time, and early-stopping once `length(mst) == V - 1` skips remaining heavier edges on dense connected graphs.
+
+**Implementation:** [`08-shortest-paths-and-mst.ts`](../examples/lib/08-shortest-paths-and-mst.ts) (`kruskalMST`).
+
 ### 2. Prim's Algorithm (Vertex Cut Expansion)
 
 Grows an MST from an arbitrary starting vertex using a Priority Queue, repeatedly adding the minimum-weight edge connecting the tree to an unvisited vertex (identical structure to Dijkstra). **Complexity**: $O((V + E) \log V)$.
@@ -146,6 +216,34 @@ _Kruskal adds sorted edges while skipping cycles via DSU (whose `find(4)` path c
 **Tarjan's Theorem (1975)**: Any sequence of $m$ operations on a DSU with $n$ elements using both path compression and union by rank runs in: $$O(m \cdot \alpha(n)) \text{ total time}$$ where $\alpha(n)$ is the **Inverse Ackermann Function**. Because Ackermann's function $A(k)$ grows at an astronomical rate ($A(4) = 2^{2^{2^{65536}}}$), its inverse $\alpha(n) \le 4$ for any input $n$ smaller than the number of atoms in the observable universe ($10^{80}$). Thus, DSU operations run in **strictly $O(1)$ amortized time** for all physical engineering purposes.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Disconnected negative-weight cycles escaping single-source Bellman-Ford**
+
+- **Naive assumption / failure mode:** Running `bellmanFord(V, E, src)` from a single start vertex `src` to verify globally that a currency-arbitrage or billing graph contains no negative-weight cycles.
+- **Mechanism and observable signal:** Because relaxations guard `dist[u] !== Infinity`, a negative cycle located in a component unreachable from `src` never relaxes; `hasNegativeCycle` returns `false` while arbitrage loops or unbounded discounts persist elsewhere in the graph.
+- **Production practice and trade-off:** Add a virtual super-source with zero-weight edges to every vertex (or initialize all `dist[v] = 0` when only cycle detection is needed), paying one extra pass over $V$ vertices to detect negative cycles in every component.
+
+**Case 2: Missing stale-entry guard degrading Dijkstra under dense relaxations**
+
+- **Naive assumption / failure mode:** Pushing updated `(newDist, v)` tuples into a binary min-heap without checking `if (d > dist[u]) continue` when popping.
+- **Mechanism and observable signal:** Every obsolete distance entry re-scans all outgoing edges of `u`; on graphs with frequent relaxations, edge inspections multiply and worst-case work inflates above $O((V + E) \log V)$ alongside unnecessary heap insertions.
+- **Production practice and trade-off:** Guard pops with `if (d > dist[u]) continue` (skipping stale duplicates in $O(1)$), or switch to an indexed binary heap with true `decreaseKey` when memory pressure forbids $O(E)$ queued heap entries.
+
+## Expert and Niche Boundary Cases
+
+- **Negative-weight cycle reachable from source detected on the $V$-th pass — Trigger:** Including a negative-sum directed cycle such as `1 -> 2 (1), 2 -> 3 (-3), 3 -> 1 (1)` reachable from `0 -> 1 (5)` inside Bellman-Ford. **Observable signal:** After `V - 1` passes, an edge still satisfies `dist[u] + w < dist[v]`, flipping `hasNegativeCycle` to `true`. **Blast radius:** Infinite-loop shortest-path loops, unbounded arbitrage paths, or garbage distance metrics if callers ignore the flag. **Decision/containment rule:** Always check `hasNegativeCycle` before reading `dist[]`; distinguish unreachable cycles via a super-source when global cycle freedom is required. Proof: [`../examples/08-shortest-paths-and-mst.test.ts`](../examples/08-shortest-paths-and-mst.test.ts) › `"Bellman-Ford handles negative edge weights and flags negative-weight cycles"` — verifies exact distance `2` on a negative-edge acyclic graph and `hasNegativeCycle === true` on the `1 -> 2 -> 3 -> 1` negative cycle.
+- **DSU equal-rank branch linking raw arguments instead of roots — Trigger:** Writing `this.parent[y] = x` instead of `this.parent[rootY] = rootX` inside the equal-rank merge branch of Disjoint-Set Union. **Observable signal:** Calling `union` on non-root nodes detaches `rootY` from `y`, so `find(rootY) !== find(x)` even though the sets were supposedly merged. **Blast radius:** Broken Kruskal MST cycle checks (phantom disconnected components or accidental cycles) and corrupted equivalence classes. **Decision/containment rule:** Always resolve `rootX = find(x)` and `rootY = find(y)` before mutating `parent` or `rank`, and never index `parent` by raw caller IDs. Proof: [`../examples/08-shortest-paths-and-mst.test.ts`](../examples/08-shortest-paths-and-mst.test.ts) › `"Kruskal's algorithm computes the Minimum Spanning Tree using DSU"` — asserts exact MST weight `6` and `3` edges on a `4`-node graph exercising DSU merges and cycle rejection.
+- **Disconnected MST forests accepted silently as spanning trees — Trigger:** Calling `kruskalMST` on a disconnected graph and treating `mstEdges` as a single spanning tree without asserting `mstEdges.length === V - 1`. **Observable signal:** `kruskalMST` returns a minimum spanning _forest_ containing fewer than `V - 1` edges, leaving unreachable islands disconnected while returning a finite `totalWeight`. **Blast radius:** Partitioned network topologies or incomplete infrastructure plans misreported as connected. **Decision/containment rule:** Validate `mstEdges.length === V - 1` (for `V > 0`) at callers that require full connectivity, or explicitly name the output a forest. Proof: non-executable — the executable test asserts a connected `4`-node graph (`mstEdges.length === 3`) rather than a disconnected forest; see [§4](#1-kruskals-algorithm-edge-greedy--dsu).
+
+## Continuity
+
+- **Previous module:** [Module 07: Graph Foundations, Traversals & Topological Sorting](07-graph-foundations-and-traversals.md) covers unweighted BFS/DFS, 0-1 BFS, topological sorting, and SCCs.
+- **Next module:** [Module 09: Recursion, Backtracking & Divide-and-Conquer](09-recursion-backtracking-and-divide-and-conquer.md) moves from polynomial graph optimization into exponential state-space search, bitmask pruning, and divide-and-conquer speedups.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places Module 08 at stop 8 of the ordered curriculum route (weighted shortest paths, MSTs, and DSU).
+- **Bounded model check:** `examples/tla/08-disjoint-set-union.tla.ts` checks `DisjointSetUnion` (`partitionMatchesModel`) on 4 elements within 3 unions (paired with `negative/08-disjoint-set-union-violates-invariant.tla.ts`).
+- **Cross-track ownership:** [dsa · Module 15 §4: Informed Search: Heuristics, Greedy Best-First and A*](15-ai-search-and-adversarial-search.md#4-informed-search-heuristics-greedy-best-first-and-a) extends Dijkstra (`h = 0`) with admissible/consistent heuristics; [distributed-systems · Module 12 §4: Formal Methods: TLA+ and PlusCal](../../../architecture/distributed-systems/modules/12-verification-testing-and-fault-injection.md#4-formal-methods-tla-and-pluscal) owns formal specification methodology, while this module owns Dijkstra, Bellman-Ford, Floyd-Warshall, MSTs, and DSU.
 
 ## Interview Drill
 

@@ -2,7 +2,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
-import { auditContainerSecurity, type ContainerSecurityProfile } from './lib/containers-model.ts';
+import {
+  auditContainerSecurity,
+  evaluateSeccompBpf,
+  verifyCosignSignature,
+  computeSha256Digest,
+  type ContainerSecurityProfile,
+} from './lib/containers-model.ts';
 
 test('gotcha: mounting /var/run/docker.sock inside container gives root control over host', () => {
   const insecureProfile: ContainerSecurityProfile = {
@@ -99,4 +105,40 @@ test('property-based test: any profile mounting docker socket triggers CRITICAL 
       },
     ),
   );
+});
+
+test('seccomp evaluator honors argument constraints and cosign verifier requires all checks', () => {
+  const rules = [
+    {
+      syscallNumber: 321,
+      action: 'ERRNO_EPERM' as const,
+      argConstraints: [{ index: 0, op: 'eq' as const, value: 1 }],
+    },
+    { syscallNumber: 321, action: 'ALLOW' as const },
+  ];
+  assert.equal(evaluateSeccompBpf(321, [1], rules), 'ERRNO_EPERM');
+  assert.equal(evaluateSeccompBpf(321, [0], rules), 'ALLOW');
+  assert.equal(evaluateSeccompBpf(999, [0], rules), 'ERRNO_EPERM');
+
+  const digest = computeSha256Digest('image');
+  const verified = verifyCosignSignature(digest, 'gitlab.com/org/repo', [
+    {
+      certificateChainValid: true,
+      subjectAlternativeName: 'gitlab.com/org/repo',
+      signatureValid: true,
+      rekorInclusionValid: true,
+    },
+  ]);
+  assert.equal(verified.verified, true);
+  assert.equal(verified.matchedDigest, digest);
+
+  const failed = verifyCosignSignature(digest, 'gitlab.com/org/repo', [
+    {
+      certificateChainValid: true,
+      subjectAlternativeName: 'gitlab.com/org/repo',
+      signatureValid: true,
+      rekorInclusionValid: false,
+    },
+  ]);
+  assert.equal(failed.verified, false);
 });

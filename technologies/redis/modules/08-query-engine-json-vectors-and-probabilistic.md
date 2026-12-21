@@ -5,7 +5,7 @@ Redis 8 is no longer "just" a key-value data-structure server. The former Redis 
 > [!NOTE]
 > Indexing theory (inverted indexes, BM25, ANN algorithms such as HNSW and IVF, quantisation) is owned by [data-systems M03](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md). Bloom, Count-Min and HyperLogLog mathematics are owned by [dsa M13](../../../algorithms/dsa/modules/13-probabilistic-data-structures-and-randomized-algorithms.md). This module is the Redis realisation.
 
-**Executable proofs:** [`examples/ts/08-query-engine-and-probabilistic.test.ts`](../examples/ts/08-query-engine-and-probabilistic.test.ts) with [`src/query.ts`](../examples/ts/src/query.ts) (query escaping, vector blobs, distances, exact k-NN, Bloom sizing); [`examples/ts/integration/08-query-engine.test.ts`](../examples/ts/integration/08-query-engine.test.ts) (HLL on any version; JSON, `FT.*`, `BF.*`, `VADD`/`VSIM` on Redis 8.0+).
+**Executable proofs:** [`examples/ts/08-query-engine-and-probabilistic.test.ts`](../examples/ts/08-query-engine-and-probabilistic.test.ts) with [`lib/query.ts`](../examples/ts/lib/query.ts) (query escaping, vector blobs, distances, exact k-NN, Bloom sizing); [`examples/ts/integration/08-query-engine.test.ts`](../examples/ts/integration/08-query-engine.test.ts) (HLL on any version; JSON, `FT.*`, `BF.*`, `VADD`/`VSIM` on Redis 8.0+).
 
 ---
 
@@ -156,7 +156,7 @@ If user input is interpolated without escaping, an attacker can break out of tag
 "@tenant:{tenant1} | @role:{admin}"
 ```
 
-The resulting query tree transforms from a scoped tenant lookup into an `OR` condition that exposes administrative records across all tenants. Always sanitize user input using dedicated escaping utilities (e.g. `escapeTag` in [`src/query.ts`](../examples/ts/src/query.ts)) or pass parameters using `PARAMS` where supported.
+The resulting query tree transforms from a scoped tenant lookup into an `OR` condition that exposes administrative records across all tenants. Always sanitize user input using dedicated escaping utilities (e.g. `escapeTag` in [`lib/query.ts`](../examples/ts/lib/query.ts)) or pass parameters using `PARAMS` where supported.
 
 ### 3.3 Aggregation and hybrid search
 
@@ -385,6 +385,78 @@ Porting rule: an application using only `JSON.*`, `BF.*` and vector KNN queries 
 | Bloom sizing and scalable error bound | `Bloom sizing …`, `scalable Bloom …` | `Bloom filter: no false negatives …` (**8.0+**) |
 | HLL error 0.81 %, 12 KB, type string | `HyperLogLog in Redis …` | `PFCOUNT of 100 000 …` (ran on 7.0.15) |
 | Vector Sets | — | `Vector Set: VADD and VSIM …` (**8.0+**) |
+
+---
+
+## Key Algorithms in Code
+
+### Exact k-NN ground truth
+
+<!-- algorithm: EXACT_KNN lib=../examples/ts/lib/query.ts#knn -->
+
+```text
+EXACT_KNN(query, items, k, metric)
+1   best ← empty list of (distance, id)
+2   for each item in items do
+3       // invariant: best holds the k smallest (distance, id) pairs seen so far, ordered by distance then id
+4       d ← (metric = COSINE) ? 1 − dot(query, item.v) / (|query|·|item.v|) : L2_SQUARED(query, item.v)
+5       insert (d, item.id) into best; if |best| > k then remove largest pair
+6   return best sorted by (distance, id)
+```
+
+The invariant holds because each insertion keeps only the globally smallest $k$ distances and tie-breaks by id. Time is $O(N \cdot D + N \log k)$ for $N$ items of dimension $D$; space is $O(k)$ plus stored vectors. Implemented in [`../examples/ts/lib/query.ts`](../examples/ts/lib/query.ts).
+
+**Optimizations:** a size-$k$ bounded structure avoids sorting all $N$ items (trade-off: heap maintenance per item), and FLOAT32 little-endian blobs cut memory/bandwidth (trade-off: precision loss on scores); exact search is the recall baseline while HNSW trades recall for latency.
+
+### Scalable Bloom filter sizing
+
+<!-- algorithm: SCALABLE_BLOOM lib=../examples/ts/lib/query.ts#scalableBloom -->
+
+```text
+SCALABLE_BLOOM(capacity, p, expansion, inserted)
+1   filters ← 1; cap ← capacity; err ← p; totalBytes ← 0
+2   // invariant: each appended sub-filter has error err·r with r = 0.5 and capacity cap·expansion,
+3   //            so the geometric series keeps compound false-positive probability below p / (1 − r) = 2p
+4   while inserted > cap do
+5       totalBytes ← totalBytes + BLOOM_BYTES(cap, err)
+6       cap ← cap · expansion; err ← err · 0.5; filters ← filters + 1
+7   totalBytes ← totalBytes + BLOOM_BYTES(cap, err)
+8   return (filters, totalBytes, compoundErrorBound = p / (1 − 0.5))
+```
+
+The invariant holds because each added filter covers `expansion` times more elements at half the previous error rate, so the sum of per-filter false positives stays below a geometric bound while allowing unbounded insertion. Time dependencies are $O(\log_{e}(\text{inserted}/\text{capacity}))$ filters and $\Theta(m)$ bits for optimal bits-per-element $m/n = -\ln p / (\ln 2)^2$. Implemented in [`../examples/ts/lib/query.ts`](../examples/ts/lib/query.ts).
+
+**Optimizations:** geometric capacity growth and shrinking error keep the compound bound under $2p$ (trade-off: every lookup must probe all sub-filters); the optimal sizing formula minimizes bits for a target $p$ (trade-off: rounded bytes and hash count); pre-reserving capacity avoids chains entirely when cardinality is known.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: FLOAT32 vector transport changes neighbor ordering near ties**
+
+- **Naive assumption / failure mode:** A team computes embeddings in float64, sends them through `FT.KNN` or by-hash vector fields, and expects the same nearest-neighbor order as its offline float64 evaluation.
+- **Mechanism and observable signal:** Vectors travel as little-endian FLOAT32 blobs and cosine distance is computed on the rounded floats; near-equal distances can swap ranks, so offline recall@k against exact float64 k-NN drops or tie cases return a different neighbor.
+- **Production practice and trade-off:** Evaluate recall@k using the same FLOAT32 representation as production, normalize vectors consistently, and pad dimensions if needed; the trade-off is half the memory and bandwidth of float64 against small ranking-precision differences.
+
+**Case 2: A Count-Min Sketch used as an exact frequency biller overcounts heavy hitters**
+
+- **Naive assumption / failure mode:** A billing or quota service uses CMS counts as exact totals and sizes the sketch from a rough guess of traffic volume.
+- **Mechanism and observable signal:** Count-Min Sketch only overestimates, with additive error $\varepsilon N$ at probability $1-\delta$ where width and depth derive from `err` and `prob`; collisions on hot keys inflate counts, and as total volume $N$ grows the absolute error grows even if the relative error rate held, so the signal is tiers crossing quota earlier than true event totals.
+- **Production practice and trade-off:** Size width/depth from expected $N$ and tolerance, use CMS only for heavy-hitter detection or soft quotas, and keep exact counters or durable records for billing; the trade-off is fixed memory per sketch against hard accuracy guarantees.
+
+## Expert and Niche Boundary Cases
+
+- **TAG escaping keeps punctuation inside one tag value — Trigger:** A user-supplied tag contains a hyphen, spaces, `@` or braces and is inserted into a `FT.SEARCH` query. **Observable signal:** `escapeTag` backslash-escapes special characters so the compound query stays one `@city:{...}` value. **Blast radius:** Unescaped input closes the tag and injects operators, potentially querying other tenants or turning a filter into an OR. **Decision/containment rule:** Always pass tag values through the escape helper or parameterized queries and validate field names. Proof: [`../examples/ts/08-query-engine-and-probabilistic.test.ts`](../examples/ts/08-query-engine-and-probabilistic.test.ts) › `"TAG values with punctuation or spaces are escaped so they stay one tag"` — asserts escaped tags and the joined query string for multi-value tags.
+- **FLOAT32 blobs lose float64 precision by construction — Trigger:** A double-precision vector is serialised with `float32Blob` and read back. **Observable signal:** Values round to IEEE-754 single precision and the returned vector differs slightly from the input. **Blast radius:** Expecting bit-identical float64 distances misleads recall evaluation and tie handling. **Decision/containment rule:** Treat FLOAT32 as the wire/storage contract, round-trip test embeddings, and compute recall baselines on the persisted representation. Proof: [`../examples/ts/08-query-engine-and-probabilistic.test.ts`](../examples/ts/08-query-engine-and-probabilistic.test.ts) › `"vectors travel as little-endian FLOAT32 blobs; float64 precision is lost"` — asserts little-endian layout and measurable precision loss after round-trip.
+- **Scalable Bloom adds sub-filters while holding the compound error bound — Trigger:** Insert more elements than the reserved capacity into a scalable Bloom filter with `EXPANSION` 2 and `r = 0.5`. **Observable signal:** The filter adds sub-filters until capacity covers the inserts while the compound false-positive bound stays between the base rate and `2p`. **Blast radius:** Overfilling a fixed-capacity filter or expecting no lookup-cost growth slows queries and may misjudge false positives. **Decision/containment rule:** Reserve for expected cardinality or budget for multiple sub-filters in memory/latency. Proof: [`../examples/ts/08-query-engine-and-probabilistic.test.ts`](../examples/ts/08-query-engine-and-probabilistic.test.ts) › `"scalable Bloom: overflowing capacity adds sub-filters; compound error stays below 2p"` — asserts the sub-filter count and compound error bound at 15k inserts into a 1k/1% filter.
+
+## Continuity
+
+- **Previous module:** [Module 07: Coordination: Rate Limits, Locks and Idempotency](07-coordination-rate-limits-locks-and-idempotency.md)
+- **Next module:** [Module 09: Persistence, RDB, AOF and Backup](09-persistence-rdb-aof-and-backup.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 8 (JSON, Query Engine, vector search, Vector Sets, time series, probabilistic types, Valkey deltas).
+- **Cross-track ownership:** [data-systems · Module 03 §2: Inverted Indexes and Text Retrieval: TF-IDF and BM25](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#2-inverted-indexes-and-text-retrieval-tf-idf-and-bm25) owns inverted-index and BM25 theory; this track adds Redis Query Engine `FT.*` syntax, TAG escaping and DIALECT rules.
+- **Cross-track ownership:** [data-systems · Module 03 §4: Vector Search and Approximate Nearest Neighbors (ANN)](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#4-vector-search-and-approximate-nearest-neighbors-ann) owns ANN/HNSW theory; this track adds FLOAT32 blob transport, exact k-NN recall baselines and Vector Sets.
 
 ---
 

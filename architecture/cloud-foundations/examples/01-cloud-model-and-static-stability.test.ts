@@ -1,16 +1,15 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import {
+  NIST_ESSENTIAL_CHARACTERISTICS,
+  isStaticallyStable,
+  type SystemComponent,
+} from './lib/01-cloud-model.ts';
 
 describe('Module 01: Cloud Model & Static Stability', () => {
   it('differentiates static stability from control-plane runtime dependency', () => {
     // A statically stable system continues processing existing data plane traffic
     // even when the cloud provider control plane API (e.g. EC2 RunInstances, Route 53 control plane) is 100% down.
-    interface SystemComponent {
-      name: string;
-      plane: 'CONTROL' | 'DATA';
-      availableDuringControlPlaneOutage: boolean;
-    }
-
     const architecture: SystemComponent[] = [
       {
         name: 'EC2 Instance AutoScaling API',
@@ -47,6 +46,7 @@ describe('Module 01: Cloud Model & Static Stability', () => {
     const dataPlaneComponents = architecture.filter((c) => c.plane === 'DATA');
     assert.equal(dataPlaneComponents.length, 3);
     assert.ok(dataPlaneComponents.every((c) => c.availableDuringControlPlaneOutage));
+    assert.ok(isStaticallyStable(architecture));
 
     const controlPlaneComponents = architecture.filter((c) => c.plane === 'CONTROL');
     assert.equal(controlPlaneComponents.length, 3);
@@ -54,13 +54,7 @@ describe('Module 01: Cloud Model & Static Stability', () => {
   });
 
   it('validates NIST SP 800-145 essential characteristics boundaries', () => {
-    const nistCharacteristics = [
-      'ON_DEMAND_SELF_SERVICE',
-      'BROAD_NETWORK_ACCESS',
-      'RESOURCE_POOLING',
-      'RAPID_ELASTICITY',
-      'MEASURED_SERVICE',
-    ];
+    const nistCharacteristics = [...NIST_ESSENTIAL_CHARACTERISTICS];
     assert.equal(nistCharacteristics.length, 5);
   });
 });

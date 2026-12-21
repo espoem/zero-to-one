@@ -172,7 +172,7 @@ print(add_item("apple"))  # ['apple']
 print(add_item("banana"))  # ['apple', 'banana'] -- BUG: shared list instance!
 ```
 
-**The Senior Engineering Fix**: Use `None` as the default argument sentinel and assign a fresh list inside the function:
+**The Production-Safe Fix**: Use `None` as the default argument sentinel and assign a fresh list inside the function:
 
 ```python
 def add_item(item: str, target: list[str] | None = None) -> list[str]:
@@ -248,6 +248,35 @@ Available `annotationlib.Format` formats:
 - `FORWARDREF`: Returns a `ForwardRef` proxy object for undefined types, allowing safe inspection without runtime failure.
 - `STRING`: Returns the exact string representation of the annotation expression.
 - `VALUE_WITH_FAKE_GLOBALS`: Evaluates annotations substituting undefined names with proxy objects.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Deferred annotations forced through `Format.VALUE` at runtime**
+
+- **Naive assumption / failure mode:** Inspectors, validation frameworks, or debug endpoints call `annotationlib.get_annotations(..., format=Format.VALUE)` assuming annotations are always resolvable once the module has loaded.
+- **Mechanism and observable signal:** PEP 649 compiles annotations into `__annotate__` closures that evaluate lazily when requested; a forward reference guarded by `TYPE_CHECKING` or defined later can raise `NameError` at the inspection point, surfacing as a request-time 500 or model-construction failure rather than an import error.
+- **Production practice and trade-off:** Use `Format.FORWARDREF` or `Format.STRING` for safe introspection and resolve `VALUE` only where every referenced name is guaranteed present; the trade-off is proxy types or string handling downstream in exchange for never triggering an evaluation-time `NameError`.
+
+**Case 2: Sentinel identity lost across a serialization boundary**
+
+- **Naive assumption / failure mode:** An API uses a module-level `_MISSING = object()` sentinel as a default and assumes `default is _MISSING` remains true after data crosses a queue or cache.
+- **Mechanism and observable signal:** Pickling reconstructs a new object unless the sentinel class defines how to restore the canonical singleton, so a worker receives a distinct object that compares unequal by identity and treats an omitted argument as explicitly supplied; the observable signal is a fallback branch taking the wrong path only for cross-process or cached calls.
+- **Production practice and trade-off:** Define a sentinel type whose `__reduce__` returns the canonical instance, or carry an explicit presence flag alongside `None`; the trade-off is a small amount of protocol code or payload shape in exchange for identity semantics that survive process boundaries.
+
+## Expert and Niche Boundary Cases
+
+- **Class-scope comprehension cannot see class variables — Trigger:** A list, dict, or set comprehension inside a `class` body references a name bound earlier in that same class body. **Observable signal:** The comprehension raises `NameError` at class creation because its implicit function scope skips the class namespace, even though the name is visible on the line above. **Blast radius:** Generated lookup tables or enum-like classes built with comprehensions fail at import time. **Decision/containment rule:** Bind class-scope values through the first iterable expression, a helper function, or a module-level constant instead of crossing into the class namespace from the comprehension. Proof: non-executable — the pytest suite has no class-scope comprehension test; `test_comprehension_scope_isolation` covers function-to-global isolation only; see [§6](#6-comprehension-scoping--python-3-isolation).
+- **Reused `id()` values after deallocation — Trigger:** Code stores `id(obj)` as a long-lived cache key and later compares it with `id(other)` after the original object can be garbage collected. **Observable signal:** A new object allocated at the same address produces the same integer id, causing a false identity match; the observable signal is a cache hit returning another object's data. **Blast radius:** Memo tables, weak-reference substitutes, and deduplication filters keyed by address. **Decision/containment rule:** Keep a strong reference or weak reference to the object for the lifetime of the key, or use the object's own identity as a dictionary key instead of an integer id. Proof: non-executable — the pytest suite has no test that deallocates an object and observes its `id()` reused as a cache key; see [§2](#2-object-identity-equality--caching).
+- **Exception target name deleted after the handler — Trigger:** Code reads an `except SomeError as exc:` variable after the `except` block exits. **Observable signal:** The name is unbound, so the later read raises `UnboundLocalError` or `NameError` instead of returning the exception. **Blast radius:** Post-mortem logging and error-envelope builders that try to reuse the caught exception variable after a retry loop. **Decision/containment rule:** Copy the exception to a separate variable before leaving the handler and never rely on the `except` target's lifetime. Proof: non-executable — the pytest suite has no test reading an `except ... as exc` target after the handler exits; see [§4](#4-lexical-scoping-the-legb-rule).
+
+## Continuity
+
+- **Previous module:** [Module 01: Execution Model & Tooling Baseline](01-execution-model-and-tooling.md) covers the CPython compilation pipeline, tooling, and startup flags that produce the frames and code objects manipulated here.
+- **Next module:** [Module 03: Data Model & Dunder Protocols](03-data-model-and-dunder-protocols.md) moves from name binding to the protocols that make user objects participate in Python syntax and containers.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — this is stop 02 of 15 on the ordered route, covering object layout, identity, scoping, and PEP 649 annotation evaluation.
+- **Cross-track ownership:** [languages/javascript · Module 03 §1: Execution contexts](../../../languages/javascript/modules/03-execution-contexts-scope-closures.md#1-execution-contexts) owns the language-neutral lexical environment and closure theory; this track adds CPython cell and free-variable mechanics, `PyObject` layout, and PEP 649/749 `annotationlib` behaviour.
 
 ---
 

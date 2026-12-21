@@ -360,6 +360,33 @@ Large applications spend a noticeable share of startup compiling JavaScript. `mo
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `--ignore-scripts` leaves a native dependency unbuilt**
+
+- **Naive assumption / failure mode:** CI installs with `npm ci --ignore-scripts` for supply-chain safety and assumes every dependency is ready to load after install.
+- **Mechanism and observable signal:** A dependency that compiles or downloads a `.node` addon in its install script is never built, so the first `require` of the package throws a module-load error or `ERR_DLOPEN_FAILED` at service startup; the lockfile is intact but the binary artefact is missing.
+- **Production practice and trade-off:** Keep `--ignore-scripts` as the default and explicitly run `npm rebuild <pkg>` (or a prebuild download step) for the allow-listed binary dependencies in the image build; the trade-off is a small, audited list of install scripts and extra build time instead of arbitrary scripts from every transitive package.
+
+**Case 2: Warm compile cache built with the wrong runtime**
+
+- **Naive assumption / failure mode:** A build pipeline runs the app once to warm `NODE_COMPILE_CACHE` in one image layer and assumes every later start reuses all cached bytecode.
+- **Mechanism and observable signal:** V8 code caches are tied to the runtime/version and source; stale or mismatched entries are safely ignored, so the service still starts correctly but cold-start latency returns because the cache miss is silent.
+- **Production practice and trade-off:** Warm the compile cache inside the same image build stage with the pinned Node binary and same source, and key cache directories by runtime version; the trade-off is a larger image layer and cache invalidation on every relevant dependency or flag change.
+
+## Expert and Niche Boundary Cases
+
+- **Static CJS named-export lexer both misses and over-promises — Trigger:** ESM imports named bindings from a CommonJS module whose exports are defined via `Object.defineProperty` getters or assigned inside an unexecuted branch. **Observable signal:** The getter name is absent from the namespace (only the default object exposes it), while the dead-branch assignment still appears as a named export with value `undefined`; the test asserts exactly that shape. **Blast radius:** Consumers get `SyntaxError` for valid getter exports or silently read `undefined` from a statically advertised name. **Decision/containment rule:** Import CJS as a default and destructure at runtime; use explicit static assignment exports for legitimate named imports. Proof: [`../examples/03-modules-and-packages.test.ts`](../examples/03-modules-and-packages.test.ts) › `"named exports come from a static lexer: getters are missed, dead branches are included"` — asserts `c` is absent, `d` is present but `undefined`, and `default.c` works.
+- **TypeScript in `node_modules` is refused by stripping — Trigger:** A package publishes `.ts` entry files that work in a workspace symlink or when run from source, then consumers install it into `node_modules`. **Observable signal:** Loading the package fails with `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING` before any module code runs. **Blast radius:** Every consumer on plain Node fails at startup, while bundler-based local tests may pass. **Decision/containment rule:** Publish compiled JavaScript plus declarations and reserve type stripping for application/workspace sources and tests; the trade-off is a build step in exchange for a runtime that does not depend on Node's loader policy. Proof: [`../examples/03-modules-and-packages.test.ts`](../examples/03-modules-and-packages.test.ts) › `"TypeScript under node_modules is refused"` — asserts stderr contains `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`.
+- **Custom `exports` conditions select a different build — Trigger:** A package exposes production and development variants through a non-default condition, and a test or staging job omits `--conditions`. **Observable signal:** The same specifier resolves to the `production build` by default and the `development build` only when `--conditions=development` is passed; the test asserts both outputs. **Blast radius:** Tests or tools exercise a different implementation than production, or production accidentally enables debug behaviour if the condition is set globally. **Decision/containment rule:** Treat custom conditions as deliberate environment configuration: pass them consistently from launcher scripts and assert the resolved build in startup smoke tests. Proof: [`../examples/03-modules-and-packages.test.ts`](../examples/03-modules-and-packages.test.ts) › `"custom conditions are opt-in with --conditions"` — asserts default resolution yields `production build` and the flag yields `development build`.
+
+## Continuity
+
+- **Previous module:** [Module 02: The Event Loop for Real: libuv Phases, `nextTick`, Microtasks and the Thread Pool](02-event-loop.md) — the loop that executes the modules resolved here.
+- **Next module:** [Module 04: Async Control Flow and Errors: Callbacks, EventEmitter, AbortSignal and Process-Level Policy](04-async-control-flow-and-errors.md) — how code loaded by these module systems signals completion and failure.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 3 (CommonJS/ESM loaders, packages, hooks and type stripping).
+- **Cross-track ownership:** [languages/javascript · Module 08 §1: Module Records and the three phases](../../../languages/javascript/modules/08-modules.md#1-module-records-and-the-three-phases) owns spec-level ESM linking/evaluation, live bindings and cycles; this track adds Node's CJS loader/cache, `require(esm)`, package exports/conditions and loader hooks.
+
 ## Interview Drill
 
 <details><summary>1. What does `require()` do, step by step, and why can a CommonJS cycle return a half-built object?</summary>

@@ -375,6 +375,33 @@ All three are blocked by a Content Security Policy without `'unsafe-eval'` and b
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Shared V8 Context retention leaks request buffers through sibling closures**
+
+- **Naive assumption / failure mode:** Returning a tiny closure (`const onDone = () => 'ok'`) from a request handler appears safe to retain in a long-lived registry or listener table because `onDone` never references the handler's large buffer.
+- **Mechanism and observable signal:** In V8, all inner functions in a lexical scope share one heap-allocated Context containing every variable captured by _any_ sibling closure in that scope, so an unused sibling referencing `big` keeps `big` alive for as long as `onDone` is reachable; heap snapshots show `context` in the retainer chain and `WeakRef.deref()` stays defined after GC.
+- **Production practice and trade-off:** Move large buffers into a separate helper scope, clear references (`big = null`), or pass only derived primitives into long-lived callbacks; splitting scopes adds small call/function boilerplate but eliminates unbounded memory growth without relying on fragile GC timing.
+
+**Case 2: Global `let` collision across concatenated classic scripts**
+
+- **Naive assumption / failure mode:** Assuming a newly appended classic script declaring `let dup = 2;` safely shadows an earlier script's `var dup = 1;` at runtime just as a block does.
+- **Mechanism and observable signal:** `GlobalDeclarationInstantiation` (§16.1.7) validates lexical names against the existing Global Environment Record's object record before executing step 1, throwing `SyntaxError` and preventing `globalThis.ran = true` or any statement in the second script from running.
+- **Production practice and trade-off:** Ship application and vendor code as ES modules (each with its own `ModuleEnvironmentRecord`) rather than shared classic scripts; ESM eliminates global collisions and implicit `var` leakage at the cost of requiring module-aware tooling and strict mode everywhere.
+
+## Expert and Niche Boundary Cases
+
+- **`for (let i ...)` per-iteration copy timing before increment — Trigger:** Pushing a closure inside the update expression of a `for (let i = 0; i < 2; fs.push(() => i), i++)` loop. **Observable signal:** Invoking `fs` yields `[1, 2]` rather than `[0, 1]` because `CreatePerIterationEnvironment` copies `i` into the next iteration's fresh binding before evaluating the update clause. **Blast radius:** Callbacks registered in loop increment clauses observe the post-step value instead of the body's value. **Decision/containment rule:** Bind callbacks inside the loop body (or copy into an explicit `const` inside the body) rather than inside the `for` header's increment expression. Proof: [`../examples/03-execution-contexts-scope-closures.test.js`](../examples/03-execution-contexts-scope-closures.test.js) › `"per-iteration copy happens before the increment expression"` — asserts `fs.map((f) => f())` equals `[1, 2]`.
+- **Re-binding a bound function preserves the first `[[BoundThis]]` — Trigger:** Calling `f.bind({ id: 1 }, 'a').bind({ id: 2 }, 'b')('c')`, or invoking `new (P.bind(ignored, 7))()`. **Observable signal:** Re-binding keeps `this.id === 1` while concatenating arguments (`['a', 'b', 'c']`), names the function `'bound bound f'`, omits `.prototype`, and `new` ignores `[[BoundThis]]` while still passing `instanceof BoundP`. **Blast radius:** Library wrappers that attempt to override `this` on an already-bound callback silently fail to rebind `this`. **Decision/containment rule:** Accept an explicit context parameter or wrap with an arrow/function that calls `f.apply` instead of re-calling `.bind` on unknown callables. Proof: [`../examples/03-execution-contexts-scope-closures.test.js`](../examples/03-execution-contexts-scope-closures.test.js) › `"bound functions: rebinding, new, name, length, prototype (§10.4.1)"` — asserts `[1, 'a', 'b', 'c']`, `'bound bound f'`, missing `prototype`, and `new BoundP()` ignoring `ignored`.
+- **Sloppy-mode Annex B.3.3 block function hoisting vs strict block scope — Trigger:** Declaring `function f() {}` inside a `{}` block in a non-strict script versus strict code. **Observable signal:** In sloppy mode `typeof f` is `'undefined'` before the block and `'function'` after it executes; in strict mode `typeof g` stays `'undefined'` outside the block. **Blast radius:** Refactoring legacy scripts into ESM (always strict) silently breaks code that calls a conditionally declared block function outside its block. **Decision/containment rule:** Never declare functions inside blocks in sloppy scripts; use `const f = () => {}` or place declarations at function/module top level. Proof: [`../examples/03-execution-contexts-scope-closures.test.js`](../examples/03-execution-contexts-scope-closures.test.js) › `"Annex B.3.3: sloppy block function is also var-bound in the enclosing scope"` — asserts `['undefined', 'function']` in sloppy mode and `['undefined']` in strict mode.
+
+## Continuity
+
+- **Previous module:** [Module 02: Types, values and coercion](02-types-values-coercion.md) defines the primitive and object values that bindings point at.
+- **Next module:** [Module 04: Objects, prototypes and classes](04-objects-prototypes-classes.md) explains property storage, prototype delegation, and class construction (`this` and `super` home objects).
+- **Study path:** Stop 3 in the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [technologies/react · Module 03 §5: Closures and stale values](../../../technologies/react/modules/03-state-hooks-and-closures.md#5-closures-and-stale-values) owns React render-snapshot stale closures and hook rules; this track owns Environment Records, V8 Context retention, and `this` binding rules.
+
 ## Interview Drill
 
 <details><summary>1. What is printed by `for (var i = 0; i < 3; i++) setTimeout(() => console.log(i))`? Fix it two ways.</summary>

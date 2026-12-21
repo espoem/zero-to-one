@@ -1,0 +1,11 @@
+{
+  "name": "zero-to-one-python-tooling",
+  "private": true,
+  "scripts": {
+    "test": "mise exec -- uv run pytest",
+    "lint": "mise exec -- uv run ruff check .",
+    "fmt": "mise exec -- uv run ruff format .",
+    "fmt:check": "mise exec -- uv run ruff format --check .",
+    "typecheck": "mise exec -- uv run mypy examples"
+  }
+}

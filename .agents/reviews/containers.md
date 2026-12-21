@@ -40,3 +40,10 @@
 - [x] P3 #1 fixed in `technologies/containers/modules/06-oci-runtime-spec-and-runtimes.md` (renumbered second `## 11.` heading to `## 12. Proof Map and Verification`)
 - [x] P3 #2 fixed in `technologies/containers/modules/01-*.md` through `06-*.md` (standardized `## Then vs. Now:` to `## Then vs Now:` across all modules)
 - [x] P3 #3 fixed in `technologies/containers/CHEATSHEET.md` (pinned Compose v5 images with exact versions and `@sha256:...` digest notation matching `examples/_compose/README.md`)
+
+## Mastery revitalization lane (OpenCode delegated lane) · 2026-12-20
+
+- Completed mastery layers in all 12 modules (36 Study Cases, 36 Expert bullets), added `STUDY-PATH.md`, 17 pseudocode markers linked to `examples/ts/lib/containers-model.ts`, 10 positive + 10 negative TLA-ts specs with faithful mutants, neutralized tier wording and added complete 65-question scoring key. Track gates and scoped root checks passed (60 tests + `test:tla` 0 issues).
+- Modeled stateful specs: `02-pid1-signal-reaping`, `03-cgroup-subtree`, `03-memory-cgroup-limit`, `04-overlayfs-whiteout`, `05-oci-referrers`, `06-oci-lifecycle`, `07-distribution-upload`, `08-buildkit-cache`, `09-docker-firewall`, `11-compose-dag`.
+- TLA-ts triage: isolation/execution-chain helpers, UID/GID map parsing, cpu.max arithmetic, SHA-256/descriptor constructors, runtime comparisons, network/DNS helpers, API-version validators and planners, Compose deep-merge/profile/interpolation helpers, security/seccomp/Cosign predicates in `containers-model.ts` — tla: not applicable — pure stateless deterministic evaluators/bijections/planning helpers; stateful protocol semantics are modeled in the specs.
+- Residual: Module 08 has one intentional non-executable Expert proof (mtime-exclusion cache-key boundary) documented by prose anchor.

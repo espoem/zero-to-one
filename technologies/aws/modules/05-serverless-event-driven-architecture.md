@@ -555,6 +555,40 @@ Lambda scales out horizontally in milliseconds. If 2,000 concurrent Lambda insta
 | **Custom Telemetry** | Synchronous `putMetricData` HTTP calls adding 50–150ms billable latency. | CloudWatch Embedded Metric Format (EMF) via standard out with zero execution latency. |
 | **ETL Batch Scaling** | Step Functions Map state limited to 40 concurrent child iterations. | Distributed Map State executing up to 10,000 parallel workers directly over S3 datasets. |
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Whole-batch failure re-delivers already processed SQS messages**
+
+- **Naive assumption / failure mode:** Throwing an exception when one record in a batch is malformed is safe because SQS will retry only the failed record.
+- **Mechanism and observable signal:** Without `ReportBatchItemFailures`, an unhandled exception fails the entire invocation and the ESM deletes no messages, so all messages reappear after the visibility timeout; CloudWatch logs and `ApproximateReceiveCount` show already-processed records redelivered and downstream side effects duplicated.
+- **Production practice and trade-off:** Enable `ReportBatchItemFailures`, catch per-record errors, return failed message IDs, and keep handlers idempotent; the trade-off is handler complexity to maintain per-item checkpoints and partial-success semantics.
+
+**Case 2: Poison record stalls a Kinesis shard iterator**
+
+- **Naive assumption / failure mode:** Infinite retries on a stream shard will eventually succeed, and other records can continue independently behind the bad record.
+- **Mechanism and observable signal:** Shards preserve strict ordering, so an unhandled failure blocks checkpoint advancement and `GetRecords` retries repeat the same batch; `IteratorAge` climbs while the shard stops serving later records.
+- **Production practice and trade-off:** Enable `BisectBatchOnFunctionError`, cap `MaximumRetryAttempts` and `MaximumRecordAgeInSeconds`, and route exhausted records to an on-failure destination before bypassing them; the trade-off is more invocations during bisection and the need to handle duplicates around the split boundary.
+
+**Case 3: Lambda scaling burst exhausts relational database connections**
+
+- **Naive assumption / failure mode:** An SQS event source mapping can scale Lambda workers to match queue depth without affecting a downstream Aurora database because the database has a connection pool.
+- **Mechanism and observable signal:** Each concurrent Lambda execution tries to open its own database connection, and ESM pollers scale with queue depth; Aurora `DatabaseConnections` spikes, clients receive connection or timeout errors, and messages return to the queue in a retry loop.
+- **Production practice and trade-off:** Cap the ESM with `MaximumConcurrency`, put Amazon RDS Proxy between Lambda and the database, and apply backoff; the trade-off is deliberately bounded throughput and proxy features such as connection pinning limitations.
+
+## Expert and Niche Boundary Cases
+
+- **Async retry age and destination routing — Trigger:** An asynchronous Lambda invocation keeps failing while the event waits in the internal retry queue. **Observable signal:** Retries occur after the configured backoff, then the event is discarded or routed to the failure destination once retry attempts are exhausted or the event exceeds `MaximumEventAgeInSeconds`. **Blast radius:** Events silently age out when the failure destination is missing or misconfigured, and callers that assumed infinite retries never learn about the loss. **Decision/containment rule:** Configure both `OnFailure` destinations and alarms on destination traffic, and size `MaximumRetryAttempts` and maximum event age to business replay requirements. Proof: non-executable — asynchronous retry scheduling and event expiry are implemented inside the managed Lambda invocation queue.
+- **Durable function replay must be deterministic — Trigger:** A durable handler performs a non-deterministic or side-effecting operation outside a checkpointed step, such as generating an ID before an awaited sleep. **Observable signal:** On resume, replay re-executes uncached code from the beginning and produces different IDs or duplicate side effects before reaching the suspension point. **Blast radius:** Duplicate payments, audit gaps, or state corruption across long waits after the microVM was evicted. **Decision/containment rule:** Keep side effects inside checkpointed steps and treat replayed code as deterministic until the wait resumes. Proof: non-executable — Lambda Durable Functions checkpoint-and-replay execution is a managed runtime feature.
+- **Express Workflow asynchronous at-most-once delivery — Trigger:** A high-volume workflow runs as an asynchronous Express execution and is retried by an upstream caller after a timeout. **Observable signal:** The Express execution may already have completed or be in flight, so the retry starts a second execution instead of replaying from a persisted checkpoint; logs show overlapping executions without Step Functions Standard execution history. **Blast radius:** Non-idempotent tasks can run twice, and there is no built-in 90-day visual history to reconcile the duplicate run. **Decision/containment rule:** Use Standard Workflows for business-critical idempotency-sensitive flows and reserve Express for idempotent telemetry or streaming transformations. Proof: non-executable — Standard versus Express execution semantics are enforced by the managed Step Functions service.
+
+## Continuity
+
+- **Previous module:** [Module 04: Compute: EC2, ECS, and Lambda Internals](04-compute-ec2-ecs-and-lambda-internals.md) explains Lambda execution environments and concurrency mechanics that event source mappings invoke.
+- **Next module:** [Module 06: Storage: S3, EBS, and EFS Internals](06-storage-s3-ebs-and-efs-internals.md) provides the durable storage and notification surfaces consumed and emitted by serverless workflows.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at Stage 2, stop 5 of 14 on the ordered route.
+- **Cross-track ownership:** [cloud-foundations · Module 10 §1: Event Source Mappings and Partial-Batch Failures](../../../architecture/cloud-foundations/modules/10-serverless-and-durable-workflows.md#1-event-source-mappings-and-partial-batch-failures) owns event-source and partial-batch theory; this track adds Lambda ESM parameters, bisection controls, destinations, and Step Functions Standard versus Express specifics.
+- **Cross-track ownership:** [distributed-systems · Module 10 §3: Delivery Semantics and Exactly-Once Processing](../../../architecture/distributed-systems/modules/10-messaging-logs-and-delivery-semantics.md#3-delivery-semantics-and-exactly-once-processing) owns delivery-semantics and idempotency theory; this track adds SQS visibility timeouts, Kinesis shard checkpoints, and Powertools idempotency realisations.
+
 ---
 
 ## Interview Drill

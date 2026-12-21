@@ -22,8 +22,8 @@ The modules form one progressive narrative; read them in order.
 | 03 | [Execution contexts, scope, closures and `this`](modules/03-execution-contexts-scope-closures.md) | Environment Records, hoisting and TDZ, closures and V8 context retention, `this` rules, `bind`, strict mode, `eval` | §9.1, §9.4, §10.2, §19.2.1 | [03](examples/03-execution-contexts-scope-closures.test.js) |
 | 04 | [Objects, prototypes and classes](modules/04-objects-prototypes-classes.md) | descriptors, `[[Get]]`/`[[Set]]` and the override mistake, key order, `new`/`instanceof`, classes, private names, exotic objects, copying | §6.1.7, §10.1, §10.4, §15.7 | [04](examples/04-objects-prototypes-classes.test.js) |
 | 05 | [Iterators, generators and async iteration](modules/05-iterators-generators.md) | protocols, IteratorClose, generators as coroutines, iterator helpers, `Iterator.concat`, async generators, `Array.fromAsync` | §7.4, §27.1, §27.5–§27.6 | [05](examples/05-iterators-generators.test.js) |
-| 06 | [Agents, realms, the job queue and the event loop](modules/06-agents-realms-job-queue.md) | agents and realms, promise jobs and tick accounting, rejection tracking, **HTML event-loop processing model** and rendering steps | §9.3–§9.7, §27.2; HTML §8.1.7 | [06](examples/06-agents-realms-job-queue.test.js) + [model](examples/06-event-loop-model.js) |
-| 07 | [Async programming in depth](modules/07-async-in-depth.md) | combinators, `async`/`await` desugaring, cancellation with `AbortSignal`, bounded concurrency, retry with jitter, debounce/throttle, AsyncContext status | §27.2, §27.7; DOM §3 | [07](examples/07-async-in-depth.test.js) + [utils](examples/07-async-utils.ts) |
+| 06 | [Agents, realms, the job queue and the event loop](modules/06-agents-realms-job-queue.md) | agents and realms, promise jobs and tick accounting, rejection tracking, **HTML event-loop processing model** and rendering steps | §9.3–§9.7, §27.2; HTML §8.1.7 | [06](examples/06-agents-realms-job-queue.test.js) + [model](examples/lib/06-event-loop-model.js) |
+| 07 | [Async programming in depth](modules/07-async-in-depth.md) | combinators, `async`/`await` desugaring, cancellation with `AbortSignal`, bounded concurrency, retry with jitter, debounce/throttle, AsyncContext status | §27.2, §27.7; DOM §3 | [07](examples/07-async-in-depth.test.js) + [utils](examples/lib/07-async-utils.ts) |
 | 08 | [Modules](modules/08-modules.md) | Module Records, link/evaluate, live bindings, cycles and TDZ, top-level await, import attributes, `import defer`, `exports` conditions | §16.2, §10.4.6 | [08](examples/08-modules.test.js) + [fixtures](examples/fixtures/08-modules/) |
 | 09 | [Metaprogramming](modules/09-metaprogramming.md) | Proxy and invariants, Reflect, reactivity, well-known symbols, tagged templates, weak references, decorators (Stage 2.7) | §10.5, §26, §28 | [09](examples/09-metaprogramming.test.js) |
 | 10 | [Resource management and Temporal](modules/10-resource-management-temporal.md) | `using`/`await using`, `DisposableStack`, `SuppressedError`; Temporal types, DST disambiguation, durations, migrating from `Date` | ES2027 draft | [10](examples/10-resource-management-temporal.test.js) |
@@ -31,7 +31,7 @@ The modules form one progressive narrative; read them in order.
 | 12 | [Engine internals (V8)](modules/12-engine-internals-v8.md) | tiers (Ignition, Sparkplug, Maglev, Turbofan), hidden classes, inline caches, elements kinds, deopts, GC basics, diagnosis | V8 documentation | [12](examples/12-engine-internals-v8.test.js) |
 | 13 | [Correctness and security pitfalls](modules/13-correctness-security-pitfalls.md) | prototype pollution, ReDoS, lossless JSON, money, dates, sorting; **version history ES2015 → ES2027** | §25.5, §23.1.3.30, §22.2 | [13](examples/13-correctness-security-pitfalls.test.js) |
 
-Each module ends with an **Interview Drill** (answers in collapsible blocks). Supporting material: [STUDY-PATH.md](STUDY-PATH.md) (the ten Just JavaScript episodes mapped onto these modules, plus where the book simplifies the language), [exercises/](exercises/README.md) (predict-then-run suites), [GLOSSARY.md](GLOSSARY.md) (English ↔ Czech), [CHEATSHEET.md](CHEATSHEET.md), and [exams/](exams/). The Just JavaScript quiz items were captured from the public page payload and used as a coverage checklist for the original questions Q-JSI-007–016, 025–027, 041–049 in [exams/interview.md](exams/interview.md).
+Each module ends with an **Interview Drill** (answers in collapsible blocks). Supporting material: [STUDY-PATH.md](STUDY-PATH.md) (the ordered route, per-module mastery ladder, job routes, and ownership boundaries) and [JUST-JAVASCRIPT-BRIDGE.md](JUST-JAVASCRIPT-BRIDGE.md) (the ten Just JavaScript episodes mapped onto these modules, plus where the book simplifies the language), [exercises/](exercises/README.md) (predict-then-run suites), [GLOSSARY.md](GLOSSARY.md) (English ↔ Czech), [CHEATSHEET.md](CHEATSHEET.md), and [exams/](exams/). The Just JavaScript quiz items were captured from the public page payload and used as a coverage checklist for the original questions Q-JSI-007–016, 025–027, 041–049 in [exams/interview.md](exams/interview.md).
 
 **Out of scope, with owners:** libuv phases, `process.nextTick`, streams, the CommonJS loader and `require(esm)` → `technologies/nodejs`; type system → [`languages/typescript`](../typescript/); style/layout/paint internals → `languages/css`; language-neutral concurrency theory → `algorithms/dsa`; `Intl` (ECMA-402) and DOM/Web APIs beyond what async cancellation needs. See [exams/README.md](exams/README.md#syllabus-completeness-against-ecma-262-2026) for the full mapping against the ECMA-262 table of contents.
 
@@ -42,7 +42,8 @@ Tooling is pinned with mise ([`.mise.toml`](.mise.toml): Node 26.12.1). From thi
 ```bash
 mise install                    # installs the pinned Node
 mise exec -- npm ci             # TypeScript, fast-check, esbuild, @types/node (exact versions)
-mise exec -- npm test           # all suites: node --test "examples/**/*.test.{js,mjs,ts}" "exercises/**/*.test.mjs"
+mise exec -- npm test           # all suites + TLA-ts bounded model checks (examples/tla)
+mise exec -- npm run test:tla   # only TLA-ts bounded model checks
 mise exec -- npm run exercises  # only the predict-then-run suites
 mise exec -- npm run typecheck  # tsc --noEmit (TypeScript 7)
 ```
@@ -69,7 +70,7 @@ Notes:
 | JSNSD (OpenJS Node.js Services Developer) | OpenJS Foundation / Linux Foundation | **Inactive** ([LF notice](https://training.linuxfoundation.org/jsnsd-cert-inactive/)) | — | — |
 | **JSA-41-01** JSA™ Certified Associate JavaScript Programmer | JS Institute (OpenEDG) | Active ([official voucher page](https://ums.edube.org/products/jsa-exam), checked 2026-10-28); ECMAScript version not stated | 40 items, 60 minutes, Pearson VUE or OnVUE, US$325; sections Classless Objects 25%, Classes 23%, Built-in Objects 27%, Advanced Functions 25%; passing score not published | secondary target: section matrix + 40-item mock (Mock B) |
 | JSE-40-01 JSE™ Certified Entry-Level JavaScript Programmer | JS Institute (OpenEDG) | Active (OpenEDG store, TestNow) | details unverified | not targeted (below this track's level) |
-| **Senior JavaScript technical interview** | industry format | — | knowledge and output-prediction questions plus live coding | **primary target**: [exams/interview.md](exams/interview.md), 100 questions in 10 domains, 6 hands-on tasks with a verification script, and a 60-minute mock (Mock A) |
+| **JavaScript technical interview** | industry format | — | knowledge and output-prediction questions plus live coding | **primary target**: [exams/interview.md](exams/interview.md), 100 questions in 10 domains, 6 hands-on tasks with a verification script, and a 60-minute mock (Mock A) |
 
 **Exam delta:** JSA-41-01 does not state its ECMAScript edition and its sections predate ES2022–ES2027; expect ES2015–ES2020 era questions. This track's ES2024+ content (Temporal, `using`, iterator helpers, ES2026 built-ins, decorators) is beyond that exam.
 
@@ -77,10 +78,10 @@ Notes:
 
 ```
 languages/javascript/
-├── README.md, GLOSSARY.md, CHEATSHEET.md, STUDY-PATH.md
+├── README.md, GLOSSARY.md, CHEATSHEET.md, STUDY-PATH.md, JUST-JAVASCRIPT-BRIDGE.md
 ├── modules/          01–13, one progressive narrative
 ├── examples/         one *.test.js per module, helpers/, fixtures/08-modules/,
-│                     06-event-loop-model.js, 07-async-utils.ts, exam-solutions.js, exam-hands-on.test.js
+│                     lib/ (extracted implementations), tla/ (bounded TLA-ts specs + negative/), exam-solutions.js, exam-hands-on.test.js
 ├── exercises/        01–07 predict-then-run suites (mental-model drills, no spec proofs)
 ├── exams/            README.md (exams, matrices, delta), interview.md (bank + mocks)
 ├── package.json, package-lock.json, tsconfig.json, .mise.toml

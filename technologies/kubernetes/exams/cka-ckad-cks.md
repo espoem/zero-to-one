@@ -22,7 +22,7 @@ When troubleshooting a Pod stuck in `ContainerCreating`, which command best insp
 - Why not A: `kubectl logs` fails because container creation has not succeeded yet.
 - Why not C: `kubectl exec` cannot enter a container that has not started.
 - Why not D: `kubectl top` retrieves resource utilization from metrics-server, not scheduling events.
-- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md), https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/
+- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md#3-the-metrics-api-and-pressure-stall-information-psi), https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/
 
 </details>
 
@@ -42,7 +42,7 @@ An administrator needs to perform an offline backup of etcd state in a stacked c
 - Why not A: Omitting TLS certificates results in connection rejection by etcd.
 - Why not C: `kubectl get etcd` fails because etcd is a backing datastore accessed via API server, not a core resource.
 - Why not D: `kubeadm` does not have a native `backup etcd` subcommand.
-- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md), https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/#backing-up-an-etcd-cluster
+- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md#61-creating-a-cryptographically-authenticated-snapshot), https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/#backing-up-an-etcd-cluster
 
 </details>
 
@@ -62,7 +62,7 @@ What is the primary function of `EndpointSlices` in Kubernetes networking compar
 - Why not A: Encryption is handled by mTLS meshes or CNI IPsec, not EndpointSlices.
 - Why not C: DNS records are managed by CoreDNS, not EndpointSlices.
 - Why not D: CNI IPam handles IP address allocation, whereas EndpointSlices track service backends.
-- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md), https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/
+- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md#4-endpoints-vs-endpointslices-kep-752), https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/
 
 </details>
 
@@ -82,7 +82,7 @@ Which scheduling feature ensures that a critical monitoring pod is placed on eve
 - Why not A: Deployments do not guarantee strict 1:1 node distribution.
 - Why not C: StatefulSets manage ordered stateful replicas, not node-per-node mapping.
 - Why not D: CronJobs execute batch tasks on schedules, not continuous daemon execution.
-- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md), https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/
+- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md#63-daemonsets), https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/
 
 </details>
 
@@ -102,7 +102,7 @@ A persistent volume claim (PVC) remains in `Pending` state despite a StorageClas
 - Why not A: Etcd restarts do not influence lazy volume binding.
 - Why not C: Dynamic provisioning creates volumes automatically via CSI plugins upon pod scheduling.
 - Why not D: Changing binding mode is unnecessary; scheduling the pod resolves the pending state.
-- Ref: [modules/09-storage-and-csi.md](../modules/09-storage-and-csi.md), https://kubernetes.io/docs/concepts/storage/storage-classes/#volume-binding-mode
+- Ref: [modules/09-storage-and-csi.md](../modules/09-storage-and-csi.md#3-dynamic-provisioning-and-binding-modes-immediate-vs-waitforfirstconsumer), https://kubernetes.io/docs/concepts/storage/storage-classes/#volume-binding-mode
 
 </details>
 
@@ -122,7 +122,7 @@ Execute a live debugging session on a crashing Pod named `api-server-xyz` using 
 - Why not B: `kubectl exec` fails if the container runtime is dead or missing debugging binaries.
 - Why not C: `rollout restart` restarts the workload, losing transient crash state.
 - Why not D: Force replacement deletes and recreates the pod.
-- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md), https://kubernetes.io/docs/concepts/workloads/pods/ephemeral-containers/
+- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md#22-the-three-modes-of-kubectl-debug), https://kubernetes.io/docs/concepts/workloads/pods/ephemeral-containers/
 - Verification: [`examples/ts/15-hands-on-verification.test.ts`](../examples/ts/15-hands-on-verification.test.ts) › "evaluateEphemeralDebugTarget resolves the target container"
 
 </details>
@@ -143,7 +143,7 @@ What is the primary role of the kube-apiserver component in the Kubernetes contr
 - Why not A: The kubelet and CRI runtime execute containers.
 - Why not C: CNI plugins and kube-proxy handle networking.
 - Why not D: CoreDNS manages DNS records.
-- Ref: [modules/02-control-plane-internals.md](../modules/02-control-plane-internals.md), https://kubernetes.io/docs/concepts/overview/components/#kube-apiserver
+- Ref: [modules/02-control-plane-internals.md](../modules/02-control-plane-internals.md#2-the-kube-apiserver-request-pipeline), https://kubernetes.io/docs/concepts/overview/components/#kube-apiserver
 
 </details>
 
@@ -161,7 +161,7 @@ Which mechanisms are valid for exposing a Kubernetes Service externally to clien
 **B, C, D.** NodePort, LoadBalancer, and Gateway API routing explicitly expose services or traffic externally.
 
 - Why not A: ClusterIP restricts service accessibility strictly to internal cluster IPs.
-- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md), https://kubernetes.io/docs/concepts/services-networking/service/
+- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md#32-service-types), https://kubernetes.io/docs/concepts/services-networking/service/
 
 </details>
 
@@ -181,7 +181,7 @@ An administrator wants to ensure that specific memory-intensive cache pods are s
 - Why not A: `nodeName` bypasses the scheduler entirely and targets a hardcoded hostname.
 - Why not B: Tolerations match taints, not node labels.
 - Why not D: `securityContext` configures container privilege and user IDs.
-- Ref: [modules/06-scheduling-and-topology.md](../modules/06-scheduling-and-topology.md), https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
+- Ref: [modules/06-scheduling-and-topology.md](../modules/06-scheduling-and-topology.md#43-taints-and-tolerations), https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
 
 </details>
 
@@ -201,7 +201,7 @@ Which access mode allows a PersistentVolume to be mounted as read-write by a sin
 - Why not A: RWX allows multiple nodes read-write access.
 - Why not B: ROX allows multiple nodes read-only access.
 - Why not D: RWOP restricts mounting to exactly a single Pod across the entire cluster.
-- Ref: [modules/09-storage-and-csi.md](../modules/09-storage-and-csi.md), https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes
+- Ref: [modules/09-storage-and-csi.md](../modules/09-storage-and-csi.md#21-formal-access-modes), https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes
 
 </details>
 
@@ -221,7 +221,7 @@ A cluster node transitions to `NotReady`. Which log file or journal service on t
 - Why not A: Nginx logs are application-specific.
 - Why not C: Etcd static pod manifest defines etcd, not kubelet runtime errors.
 - Why not D: Cluster events show control plane summaries, but worker node internal failures require direct node journal inspection.
-- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md), https://kubernetes.io/docs/tasks/debug/debug-cluster/
+- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md#111-pod-triage-cli-command-flow), https://kubernetes.io/docs/tasks/debug/debug-cluster/
 
 </details>
 
@@ -246,7 +246,7 @@ Order the following steps in the Kubernetes API server request processing pipeli
 **A.** Requests are first authenticated (1), authorized via RBAC (2), modified by mutating webhooks (3), validated against OpenAPI schemas (4), checked by validating webhooks (5), and finally persisted to etcd (6).
 
 - Why not B, C, D: Incorrect execution order bypassing required security gates before persistence.
-- Ref: [modules/02-control-plane-internals.md](../modules/02-control-plane-internals.md), https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/
+- Ref: [modules/02-control-plane-internals.md](../modules/02-control-plane-internals.md#2-the-kube-apiserver-request-pipeline), https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/
 
 </details>
 
@@ -266,7 +266,7 @@ What tool or mechanism does Kubernetes use by default in standard cluster networ
 - Why not A: Kubernetes does not use DHCP for pod IPs.
 - Why not C: Pod IPs are assigned dynamically at runtime by CNI.
 - Why not D: kube-proxy handles Service load balancing, not Pod IP allocation.
-- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md), https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/network-plugins/
+- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md#2-the-container-network-interface-cni), https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/network-plugins/
 
 </details>
 
@@ -286,7 +286,7 @@ An administrator drains a worker node for maintenance, but a Pod without a contr
 - Why not A: `--ignore-daemonsets` specifically bypasses DaemonSet pods.
 - Why not B: `--delete-emptydir-data` allows eviction of pods using local `emptyDir` volumes.
 - Why not D: `--timeout` sets a deadline, not overriding pod ownership checks.
-- Ref: [modules/06-scheduling-and-topology.md](../modules/06-scheduling-and-topology.md), https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/
+- Ref: [modules/06-scheduling-and-topology.md](../modules/06-scheduling-and-topology.md#63-poddisruptionbudgets-pdbs), https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/
 
 </details>
 
@@ -306,7 +306,7 @@ Which volume type mounts an ephemeral temporary directory that shares the lifeti
 - Why not A: PVCs persist beyond pod lifecycles.
 - Why not B: `hostPath` mounts node filesystem paths directly.
 - Why not D: NFS mounts external network storage.
-- Ref: [modules/09-storage-and-csi.md](../modules/09-storage-and-csi.md), https://kubernetes.io/docs/concepts/storage/volumes/#emptydir
+- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md#1-formal-foundations-the-pod-as-the-atomic-unit-of-scheduling), https://kubernetes.io/docs/concepts/storage/volumes/#emptydir
 
 </details>
 
@@ -326,7 +326,7 @@ What does an exit code of `137` in a container status typically indicate?
 - Why not A: Syntax errors yield standard application exit codes (e.g., 1 or 255).
 - Why not C: Exit 0 indicates success.
 - Why not D: Missing config files usually yield application startup exit codes (1).
-- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md), https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md#5-exit-code-diagnostic-taxonomy), https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
 
 </details>
 
@@ -346,7 +346,7 @@ How does Server-Side Apply (SSA) prevent concurrent update conflicts in Kubernet
 - Why not A: Etcd does not lock entire databases for standard object updates.
 - Why not C: SSA tracks fields, not rigid whole-object generation failures.
 - Why not D: Optimistic locking handles resource versions, but SSA provides granular field ownership.
-- Ref: [modules/01-declarative-api-and-reconciliation.md](../modules/01-declarative-api-and-reconciliation.md), https://kubernetes.io/docs/reference/using-api/server-side-apply/
+- Ref: [modules/01-declarative-api-and-reconciliation.md](../modules/01-declarative-api-and-reconciliation.md#62-the-modern-standard-server-side-apply-ssa), https://kubernetes.io/docs/reference/using-api/server-side-apply/
 
 </details>
 
@@ -366,7 +366,7 @@ An administrator needs to troubleshoot why DNS resolution for internal services 
 - Why not A: `/etc/hosts` maps static hostname IPs.
 - Why not C: Kubelet config defines node daemon settings.
 - Why not D: CNI config defines network bridging.
-- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md), https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/
+- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md#4-endpoints-vs-endpointslices-kep-752), https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/
 
 </details>
 
@@ -386,7 +386,7 @@ What is the purpose of a PodDisruptionBudget (PDB)?
 - Why not A: CPU limits are managed via resource limits.
 - Why not C: Memory pressure triggers eviction independent of PDBs.
 - Why not D: Network traffic is governed by NetworkPolicies.
-- Ref: [modules/06-scheduling-and-topology.md](../modules/06-scheduling-and-topology.md), https://kubernetes.io/docs/concepts/workloads/pods/disruptions/
+- Ref: [modules/06-scheduling-and-topology.md](../modules/06-scheduling-and-topology.md#63-poddisruptionbudgets-pdbs), https://kubernetes.io/docs/concepts/workloads/pods/disruptions/
 
 </details>
 
@@ -405,7 +405,7 @@ A PersistentVolume is configured with `persistentVolumeReclaimPolicy: Retain`. W
 
 - Why not A: Deletion is performed under `Delete` policy.
 - Why not C, D: Automatic migration or conversion are not reclaim policies.
-- Ref: [modules/09-storage-and-csi.md](../modules/09-storage-and-csi.md), https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reclaim-policy
+- Ref: [modules/09-storage-and-csi.md](../modules/09-storage-and-csi.md#22-reclaim-policies), https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reclaim-policy
 
 </details>
 
@@ -425,7 +425,7 @@ What does `kubectl get pods --field-selector status.phase=Running` accomplish?
 - Why not A: Name filtering uses label selectors or name arguments.
 - Why not C: Node filtering uses `spec.nodeName`.
 - Why not D: Sorting requires `--sort-by`.
-- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md), https://kubernetes.io/docs/concepts/overview/working-with-objects/field-selectors/
+- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md#1-formal-foundations-the-kubernetes-observability-hierarchy), https://kubernetes.io/docs/concepts/overview/working-with-objects/field-selectors/
 
 </details>
 
@@ -445,7 +445,7 @@ What consensus algorithm does etcd use to replicate state and maintain high avai
 - Why not A: Paxos is a consensus family, but etcd explicitly implements Raft.
 - Why not C: PBFT handles Byzantine failures, which etcd does not assume.
 - Why not D: Two-phase commit is a distributed transaction protocol, not cluster consensus.
-- Ref: [modules/02-control-plane-internals.md](../modules/02-control-plane-internals.md), https://etcd.io/docs/v3.7/learning/why/
+- Ref: [modules/02-control-plane-internals.md](../modules/02-control-plane-internals.md#5-etcd-v3-internal-storage-engine), https://etcd.io/docs/v3.7/learning/why/
 
 </details>
 
@@ -465,7 +465,7 @@ An administrator applies a NetworkPolicy with an empty `ingress: []` rule and no
 - Why not A: Default-deny applies when isolation rules are declared.
 - Why not C: Cluster-wide dropping requires explicit cluster-wide policies; default-deny is namespace-scoped.
 - Why not D: DNS requires explicit egress rules if egress isolation is enabled.
-- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md), https://kubernetes.io/docs/concepts/services-networking/network-policies/
+- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md#4-endpoints-vs-endpointslices-kep-752), https://kubernetes.io/docs/concepts/services-networking/network-policies/
 
 </details>
 
@@ -485,7 +485,7 @@ What is the purpose of taints applied to Kubernetes nodes?
 - Why not A: Permissions are managed via RBAC ServiceAccounts.
 - Why not C: Storage is handled by PVCs and StorageClasses.
 - Why not D: Network routing is managed by CNI and kube-proxy.
-- Ref: [modules/06-scheduling-and-topology.md](../modules/06-scheduling-and-topology.md), https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+- Ref: [modules/06-scheduling-and-topology.md](../modules/06-scheduling-and-topology.md#43-taints-and-tolerations), https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
 
 </details>
 
@@ -505,7 +505,7 @@ Which component is responsible for communicating with storage backend APIs to pr
 - Why not A: Apiserver exposes the API, but does not drive storage vendor RPCs.
 - Why not C: CoreDNS handles DNS.
 - Why not D: kube-proxy handles service iptables/IPVS routing.
-- Ref: [modules/09-storage-and-csi.md](../modules/09-storage-and-csi.md), https://kubernetes.io/docs/concepts/storage/volumes/#csi
+- Ref: [modules/09-storage-and-csi.md](../modules/09-storage-and-csi.md#3-dynamic-provisioning-and-binding-modes-immediate-vs-waitforfirstconsumer), https://kubernetes.io/docs/concepts/storage/volumes/#csi
 
 </details>
 
@@ -527,7 +527,7 @@ A Pod remains in `Pending` with the event `FailedScheduling: 0/3 nodes are avail
 - Why not A: a missing image produces `ImagePullBackOff` after the Pod is scheduled, not `FailedScheduling`.
 - Why not C: probes run only after the container starts; they never block scheduling.
 - Why not D: NotReady nodes are filtered out, but the event would name node readiness rather than insufficient memory.
-- Ref: [modules/06-scheduling-and-topology.md](../modules/06-scheduling-and-topology.md), https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
+- Ref: [modules/06-scheduling-and-topology.md](../modules/06-scheduling-and-topology.md#31-filtering-predicates), https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
 
 </details>
 
@@ -547,7 +547,7 @@ A Deployment's Pods are in `CrashLoopBackOff`. `kubectl logs` shows `Error: Cann
 - Why not A: a low memory limit causes `OOMKilled` (exit code 137), not a missing-module error.
 - Why not C: a failing readiness probe removes the Pod from Service endpoints but does not restart the container.
 - Why not D: node pressure causes eviction with a `Disrupting` event, not a missing file.
-- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md), https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/
+- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md#5-exit-code-diagnostic-taxonomy), https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/
 
 </details>
 
@@ -567,7 +567,7 @@ A Pod is in `ImagePullBackOff`. `kubectl describe pod` shows `Failed to pull ima
 - Why not A: a stopped runtime produces a runtime sandbox error, not `manifest unknown`.
 - Why not C: RBAC controls API calls, not registry pulls; image pulls use the node's registry credentials.
 - Why not D: insufficient disk produces `InsufficientDeviceSpace` or `no space left on device`.
-- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md), https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/
+- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md#111-pod-triage-cli-command-flow), https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/
 
 </details>
 
@@ -587,7 +587,7 @@ A three-member etcd cluster loses two members to a network partition. What is th
 - Why not A: a single member cannot form a quorum, so the cluster cannot accept writes.
 - Why not B: the primary failure is quorum loss; etcd does not continue serving consistent writes.
 - Why not D: the scheduler has no etcd replacement and depends on the API server.
-- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md), https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/
+- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md#32-raft-consensus-and-quorum-mathematics), https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/
 
 </details>
 
@@ -607,7 +607,7 @@ After applying a NetworkPolicy with `policyTypes: [Ingress, Egress]` and `egress
 - Why not A: kubelet probes are node-to-Pod traffic, not affected by the Pod's egress policy.
 - Why not C: NetworkPolicy does not disable the CNI; it only programs rules the CNI enforces.
 - Why not D: `resolv.conf` is set by the kubelet at Pod creation and is not changed by NetworkPolicy.
-- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md), https://kubernetes.io/docs/concepts/services-networking/network-policies/
+- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md#4-endpoints-vs-endpointslices-kep-752), https://kubernetes.io/docs/concepts/services-networking/network-policies/
 
 </details>
 
@@ -627,7 +627,7 @@ A worker node is `NotReady`. `journalctl -u kubelet` shows `x509: certificate ha
 - Why not A: a missing runtime socket produces runtime errors, not x509 errors.
 - Why not C: etcd being full produces `NOSPACE` errors on writes, not kubelet x509 errors.
 - Why not D: a crashed CNI produces network errors, not certificate errors.
-- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md), https://kubernetes.io/docs/tasks/debug/debug-cluster/
+- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md#22-certificate-lifecycles-and-manual-renewal), https://kubernetes.io/docs/tasks/debug/debug-cluster/
 
 </details>
 
@@ -647,7 +647,7 @@ A Pod is stuck in `Terminating` after `kubectl delete pod`. `kubectl get pod` sh
 - Why not A: restarting the kubelet does not clear finalizers; the API server still blocks deletion.
 - Why not C: deleting the node object does not delete the Pod and causes other problems.
 - Why not D: the Pod still exists, so recreation fails with an already-exists error.
-- Ref: [modules/01-declarative-api-and-reconciliation.md](../modules/01-declarative-api-and-reconciliation.md), https://kubernetes.io/docs/concepts/architecture/garbage-collection/
+- Ref: [modules/01-declarative-api-and-reconciliation.md](../modules/01-declarative-api-and-reconciliation.md#51-finalizer-execution-protocol), https://kubernetes.io/docs/concepts/architecture/garbage-collection/
 
 </details>
 
@@ -667,7 +667,7 @@ A Pod is evicted with the event `The node was low on resource: memory`. What det
 - Why not A: PriorityClass affects preemption and scheduling, not eviction order.
 - Why not C: creation time does not determine eviction order.
 - Why not D: `restartPolicy` determines whether the kubelet restarts the container, not eviction priority.
-- Ref: [modules/03-node-internals.md](../modules/03-node-internals.md), https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/
+- Ref: [modules/03-node-internals.md](../modules/03-node-internals.md#53-eviction-candidate-ordering-algorithm), https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/
 
 </details>
 
@@ -687,7 +687,7 @@ Which command lists only the events that involve a specific Pod named `web-0`?
 - Why not B: `--filter` is not a kubectl flag.
 - Why not C: `describe pod` shows events but has no `--events` flag.
 - Why not D: `logs` has no `--events` flag.
-- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md), https://kubernetes.io/docs/tasks/debug/debug-cluster/
+- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md#111-pod-triage-cli-command-flow), https://kubernetes.io/docs/tasks/debug/debug-cluster/
 
 </details>
 
@@ -707,7 +707,7 @@ After etcd hits its backend quota, `kubectl apply` fails with `etcdserver: mvcc:
 - Why not A: restarting does not reclaim space or disarm the alarm.
 - Why not B: disarming the alarm before compaction leaves the database full and writes still fail.
 - Why not D: deleting Pods does not reduce etcd's physical database size; defragmentation is required.
-- Ref: [modules/14-production-architecture-and-scale.md](../modules/14-production-architecture-and-scale.md), https://etcd.io/docs/v3.7/op-guide/maintenance/
+- Ref: [modules/14-production-architecture-and-scale.md](../modules/14-production-architecture-and-scale.md#52-compaction-vs-defragmentation), https://etcd.io/docs/v3.7/op-guide/maintenance/
 
 </details>
 
@@ -727,7 +727,7 @@ A Pod is in `ContainerCreating` with the event `FailedMount: unable to mount vol
 - Why not A: probes run only after mounting.
 - Why not C: ServiceAccounts do not affect volume mounts.
 - Why not D: CNI issues produce network errors, not mount errors.
-- Ref: [modules/09-storage-and-csi.md](../modules/09-storage-and-csi.md), https://kubernetes.io/docs/concepts/storage/persistent-volumes/
+- Ref: [modules/09-storage-and-csi.md](../modules/09-storage-and-csi.md#3-dynamic-provisioning-and-binding-modes-immediate-vs-waitforfirstconsumer), https://kubernetes.io/docs/concepts/storage/persistent-volumes/
 
 </details>
 
@@ -747,7 +747,7 @@ A node named `worker-2` is reported `NotReady`. Which command displays the node'
 - Why not A: `get node` shows only the STATUS column and labels.
 - Why not C: `top node` shows resource usage, not conditions.
 - Why not D: events show recent happenings, not the full conditions table.
-- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md), https://kubernetes.io/docs/concepts/architecture/nodes/
+- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md#111-pod-triage-cli-command-flow), https://kubernetes.io/docs/concepts/architecture/nodes/
 - Verification: [`examples/ts/15-hands-on-verification.test.ts`](../examples/ts/15-hands-on-verification.test.ts) › "classifyNodeConditions reports Ready and NotReady from the Ready condition"
 
 </details>
@@ -768,7 +768,7 @@ A Pod's external DNS lookups are consistently slow, while internal lookups such 
 - Why not A: if UDP 53 were blocked, the internal name would also fail.
 - Why not C: CoreDNS being down would break internal resolution too.
 - Why not D: DNS resolution does not use ServiceAccount permissions.
-- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md), https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/
+- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md#52-the-ndots5-resolution-dilemma), https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/
 
 </details>
 
@@ -788,7 +788,7 @@ What role does a node play in a Kubernetes cluster?
 - Why not A: that describes a Pod.
 - Why not C: that describes the scheduler.
 - Why not D: that describes a controller such as a Deployment.
-- Ref: [modules/03-node-internals.md](../modules/03-node-internals.md), https://kubernetes.io/docs/concepts/architecture/nodes/
+- Ref: [modules/03-node-internals.md](../modules/03-node-internals.md#1-formal-foundations-the-node-architecture-and-kubelet-daemon), https://kubernetes.io/docs/concepts/architecture/nodes/
 
 </details>
 
@@ -808,7 +808,7 @@ What is the primary purpose of a Kubernetes Namespace?
 - Why not A: network isolation is provided by NetworkPolicy.
 - Why not C: quotas are attached to namespaces, not nodes, and CPU and memory allocation is set by requests and limits.
 - Why not D: `restartPolicy` is a Pod field.
-- Ref: [modules/14-production-architecture-and-scale.md](../modules/14-production-architecture-and-scale.md), https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
+- Ref: [modules/14-production-architecture-and-scale.md](../modules/14-production-architecture-and-scale.md#2-multi-tenancy-architecture-soft-vs-hard-isolation), https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
 
 </details>
 
@@ -828,7 +828,7 @@ An administrator has two clusters (`staging` and `production`) in `~/.kube/confi
 - Why not B: `set-cluster` defines or modifies a cluster entry, not the active context.
 - Why not C: `set-credentials` defines a user entry.
 - Why not D: `cluster-info` displays information and does not change the context.
-- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md), https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/
+- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md#23-kubeconfig-cluster-access-configuration), https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/
 
 </details>
 
@@ -848,7 +848,7 @@ Which three top-level sections of a kubeconfig file does a context bind together
 - Why not B: those are API resources, not kubeconfig sections.
 - Why not C: those are object metadata fields.
 - Why not D: those are credential types, not top-level kubeconfig sections.
-- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md), https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/
+- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md#23-kubeconfig-cluster-access-configuration), https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/
 
 </details>
 
@@ -868,7 +868,7 @@ A production cluster runs a stacked etcd control plane with three control plane 
 - Why not A: losing one of three members leaves a majority.
 - Why not C: without quorum, etcd does not accept writes.
 - Why not D: etcd does not automatically remove members; an administrator must remove the failed member.
-- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md), https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/
+- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md#32-raft-consensus-and-quorum-mathematics), https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/
 
 </details>
 
@@ -888,7 +888,7 @@ Order the steps to upgrade a kubeadm control plane node from v1.36 to v1.37: upg
 - Why not A: the upgrade must be applied before draining, or the node's workloads are disrupted without the new control plane.
 - Why not C: draining before upgrading kubeadm leaves the node unable to apply the upgrade.
 - Why not D: the kubelet upgrade happens after the control plane upgrade, not before.
-- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md), https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/
+- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md#5-step-by-step-production-upgrade-sequence), https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/
 
 </details>
 
@@ -908,7 +908,7 @@ An administrator needs to restore an etcd snapshot after a catastrophic failure.
 - Why not B: etcd stores its own format, not Kubernetes YAML.
 - Why not C: the watch cache is in memory and is not backed up.
 - Why not D: PKI is separate from etcd data.
-- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md), https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/
+- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md#61-creating-a-cryptographically-authenticated-snapshot), https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/
 
 </details>
 
@@ -928,7 +928,7 @@ According to the Kubernetes version skew policy, which statement is true?
 - Why not B: the supported skew is three minor versions, not two.
 - Why not C: kubectl may be one minor version older or newer than the API server.
 - Why not D: control plane components must not be newer than the API server.
-- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md), https://kubernetes.io/releases/version-skew-policy/
+- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md#4-kubernetes-version-skew-policy), https://kubernetes.io/releases/version-skew-policy/
 
 </details>
 
@@ -948,7 +948,7 @@ The scheduler Pod on a control plane node is crash-looping. What is the immediat
 - Why not B: Pods are not evicted by a scheduler failure.
 - Why not C: the API server is independent of the scheduler.
 - Why not D: the kubelet is independent of the scheduler.
-- Ref: [modules/02-control-plane-internals.md](../modules/02-control-plane-internals.md), https://kubernetes.io/docs/concepts/overview/components/
+- Ref: [modules/02-control-plane-internals.md](../modules/02-control-plane-internals.md#1-formal-foundations-the-control-plane-topology), https://kubernetes.io/docs/concepts/overview/components/
 
 </details>
 
@@ -968,7 +968,7 @@ The API server is unavailable. Which statement about the running Pods is true?
 - Why not A: the kubelet does not stop containers when the API server is unreachable.
 - Why not C: the scheduler cannot place Pods without the API server.
 - Why not D: etcd does not run the API server.
-- Ref: [modules/02-control-plane-internals.md](../modules/02-control-plane-internals.md), https://kubernetes.io/docs/concepts/overview/components/
+- Ref: [modules/02-control-plane-internals.md](../modules/02-control-plane-internals.md#1-formal-foundations-the-control-plane-topology), https://kubernetes.io/docs/concepts/overview/components/
 
 </details>
 
@@ -988,7 +988,7 @@ What is the primary role of `kube-proxy` on each node?
 - Why not A: IP assignment is done by the CNI.
 - Why not C: DNS is handled by CoreDNS.
 - Why not D: volume mounting is done by the kubelet and CSI.
-- Ref: [modules/03-node-internals.md](../modules/03-node-internals.md), https://kubernetes.io/docs/concepts/services-networking/service/#proxy-mode
+- Ref: [modules/03-node-internals.md](../modules/03-node-internals.md#6-network-dataplane-kube-proxy-vs-ebpf), https://kubernetes.io/docs/concepts/services-networking/service/#proxy-mode
 
 </details>
 
@@ -1008,7 +1008,7 @@ Which Service type allocates a stable IP reachable only from inside the cluster?
 - Why not A: NodePort exposes the Service on every node's IP.
 - Why not B: LoadBalancer provisions an external load balancer.
 - Why not D: ExternalName maps to an external DNS name via CNAME.
-- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md), https://kubernetes.io/docs/concepts/services-networking/service/#publishing-services-service-types
+- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md#4-endpoints-vs-endpointslices-kep-752), https://kubernetes.io/docs/concepts/services-networking/service/#publishing-services-service-types
 
 </details>
 
@@ -1028,7 +1028,7 @@ A namespace has a NetworkPolicy that selects all Pods with `policyTypes: [Egress
 - Why not A: the policy type is Egress, so ingress is unaffected and defaults to allowed.
 - Why not C: DNS is egress and must be allowed explicitly.
 - Why not D: NetworkPolicy does not change Pod networking.
-- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md), https://kubernetes.io/docs/concepts/services-networking/network-policies/
+- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md#4-endpoints-vs-endpointslices-kep-752), https://kubernetes.io/docs/concepts/services-networking/network-policies/
 
 </details>
 
@@ -1048,7 +1048,7 @@ A StatefulSet with a headless Service (`clusterIP: None`) is created. What DNS r
 - Why not A: a ClusterIP Service gets a single A record; a headless Service does not.
 - Why not C: ExternalName uses CNAME, not headless.
 - Why not D: CoreDNS creates records for headless Services.
-- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md), https://kubernetes.io/docs/concepts/services-networking/service/#headless-services
+- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md#4-endpoints-vs-endpointslices-kep-752), https://kubernetes.io/docs/concepts/services-networking/service/#headless-services
 
 </details>
 
@@ -1068,7 +1068,7 @@ What is the effect of the `ndots:5` option in a Pod's `/etc/resolv.conf`?
 - Why not A: `ndots` is a dot threshold, not a rate limit.
 - Why not C: the nameserver list is separate from `ndots`.
 - Why not D: the timeout is controlled by the `timeout` option.
-- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md), https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/
+- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md#52-the-ndots5-resolution-dilemma), https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/
 
 </details>
 
@@ -1088,7 +1088,7 @@ A Service of type `ExternalName` has `externalName: db.example.com`. What happen
 - Why not A: there are no backend Pods.
 - Why not C: NodePort is a different Service type.
 - Why not D: ExternalName does not allocate a ClusterIP.
-- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md), https://kubernetes.io/docs/concepts/services-networking/service/#externalname
+- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md#4-endpoints-vs-endpointslices-kep-752), https://kubernetes.io/docs/concepts/services-networking/service/#externalname
 
 </details>
 
@@ -1108,7 +1108,7 @@ A cluster uses `kube-proxy` in IPVS mode. Compared to iptables mode, what is the
 - Why not B: kube-proxy does not encrypt traffic.
 - Why not C: IP assignment is the CNI's job.
 - Why not D: the CNI is separate from kube-proxy.
-- Ref: [modules/03-node-internals.md](../modules/03-node-internals.md), https://kubernetes.io/docs/concepts/services-networking/service/#proxy-mode-ipvs
+- Ref: [modules/03-node-internals.md](../modules/03-node-internals.md#61-kube-proxy-modes), https://kubernetes.io/docs/concepts/services-networking/service/#proxy-mode-ipvs
 
 </details>
 
@@ -1128,7 +1128,7 @@ When a Deployment is created, which controller creates and manages the ReplicaSe
 - Why not A: the kubelet runs Pods on nodes.
 - Why not C: the scheduler assigns nodes to Pods.
 - Why not D: EndpointSlices track Service backends.
-- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md), https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md#63-daemonsets), https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
 
 </details>
 
@@ -1148,7 +1148,7 @@ A node is tainted `dedicated=gpu:NoSchedule`. Which Pod spec allows a Pod to be 
 - Why not B: `nodeSelector` does not override a taint.
 - Why not C: node affinity does not tolerate a taint.
 - Why not D: PriorityClass affects preemption, not taints.
-- Ref: [modules/06-scheduling-and-topology.md](../modules/06-scheduling-and-topology.md), https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+- Ref: [modules/06-scheduling-and-topology.md](../modules/06-scheduling-and-topology.md#43-taints-and-tolerations), https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
 
 </details>
 
@@ -1168,7 +1168,7 @@ Which resource automatically scales a Deployment's replica count based on CPU ut
 - Why not A: VPA adjusts Pod resource requests, not replica count.
 - Why not C: ClusterAutoscaler adjusts node count, not Pod replicas.
 - Why not D: PDB limits voluntary disruptions.
-- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md), https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/
+- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md#4-workload-autoscaling-horizontal-pod-autoscaler-hpa), https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/
 
 </details>
 
@@ -1188,7 +1188,7 @@ A Pod with `resources.requests.memory: 8Gi` is `Pending` on a cluster with three
 - Why not A: scoring runs only on nodes that pass filtering.
 - Why not C: binding runs only after a node is chosen.
 - Why not D: preemption is attempted only if configured and after filtering.
-- Ref: [modules/06-scheduling-and-topology.md](../modules/06-scheduling-and-topology.md), https://kubernetes.io/docs/concepts/scheduling-eviction/scheduling-framework/
+- Ref: [modules/06-scheduling-and-topology.md](../modules/06-scheduling-and-topology.md#31-filtering-predicates), https://kubernetes.io/docs/concepts/scheduling-eviction/scheduling-framework/
 
 </details>
 
@@ -1208,7 +1208,7 @@ Which field in a StorageClass enables expansion of a PersistentVolume's filesyst
 - Why not B: binding mode controls when provisioning happens.
 - Why not C: reclaim policy controls what happens when the PVC is deleted.
 - Why not D: the provisioner field names the CSI driver; it does not enable expansion.
-- Ref: [modules/09-storage-and-csi.md](../modules/09-storage-and-csi.md), https://kubernetes.io/docs/concepts/storage/storage-classes/#volume-expansion
+- Ref: [modules/09-storage-and-csi.md](../modules/09-storage-and-csi.md#3-dynamic-provisioning-and-binding-modes-immediate-vs-waitforfirstconsumer), https://kubernetes.io/docs/concepts/storage/storage-classes/#volume-expansion
 
 </details>
 
@@ -1227,7 +1227,7 @@ Which Service types expose a Service to clients outside the cluster? (Select all
 
 - Why not C: ClusterIP allocates an internal IP reachable only inside the cluster.
 - Why not D: ExternalName maps to an external DNS name via CNAME; it does not expose the Service itself.
-- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md), https://kubernetes.io/docs/concepts/services-networking/service/#publishing-services-service-types
+- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md#4-endpoints-vs-endpointslices-kep-752), https://kubernetes.io/docs/concepts/services-networking/service/#publishing-services-service-types
 
 </details>
 
@@ -1248,7 +1248,7 @@ How can a container consume key-value pairs stored in a Kubernetes ConfigMap as 
 
 - Why not A: Volume mounts place configmaps as files, not environment variables.
 - Why not C, D: Init containers and PVCs serve different initialization and storage functions.
-- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md), https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/
+- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md#13-consumption-vectors-environment-variables-vs-projected-volumes), https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/
 
 </details>
 
@@ -1268,7 +1268,7 @@ An application developer needs to define a custom API resource type `CronTab` in
 - Why not B: CustomControllers execute reconciliation logic, not define API schemas.
 - Why not C: APIService registers aggregated API servers.
 - Why not D: RoleBinding handles RBAC authorization.
-- Ref: [modules/12-extending-kubernetes-crds-operators-helm.md](../modules/12-extending-kubernetes-crds-operators-helm.md), https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/
+- Ref: [modules/12-extending-kubernetes-crds-operators-helm.md](../modules/12-extending-kubernetes-crds-operators-helm.md#2-customresourcedefinitions-structural-schemas-and-subresources), https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/
 
 </details>
 
@@ -1286,7 +1286,7 @@ During a rolling update of a Deployment, which two parameters control the maximu
 **A.** `maxSurge` and `maxUnavailable` in Deployment rolling update strategy configure surge capacity and availability thresholds.
 
 - Why not B, C, D: These govern replicas, timeouts, deadlines, and grace periods, not rolling update surge limits.
-- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md), https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment
+- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md#64-jobs-and-cronjobs), https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment
 
 </details>
 
@@ -1306,7 +1306,7 @@ An application developer wants to route incoming HTTP traffic based on hostname 
 - Why not A: CoreDNS manages DNS name resolution.
 - Why not C: NetworkPolicy handles OSI layer 3/4 firewall rules.
 - Why not D: PVC handles storage.
-- Ref: [modules/08-gateway-api-and-ingress-migration.md](../modules/08-gateway-api-and-ingress-migration.md), https://kubernetes.io/docs/concepts/services-networking/gateway/
+- Ref: [modules/08-gateway-api-and-ingress-migration.md](../modules/08-gateway-api-and-ingress-migration.md#41-permitting-route-attachment-across-namespaces), https://kubernetes.io/docs/concepts/services-networking/gateway/
 
 </details>
 
@@ -1326,7 +1326,7 @@ Which pod probe configuration checks whether a container has completed its start
 - Why not A: Readiness checks traffic readiness.
 - Why not C: Liveness checks operational health.
 - Why not D: preStop is a lifecycle hook, not a probe.
-- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md), https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
+- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md#41-probe-taxonomy-and-responsibilities), https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
 
 </details>
 
@@ -1345,7 +1345,7 @@ Why is storing sensitive database passwords in Kubernetes ConfigMaps considered 
 
 - Why not A: ConfigMaps are plaintext values.
 - Why not C, D: ConfigMaps do not expire automatically and support up to 1 MB.
-- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md), https://kubernetes.io/docs/concepts/configuration/configmap/
+- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md#11-the-critical-fallacy-base64-encoding-is-not-encryption), https://kubernetes.io/docs/concepts/configuration/configmap/
 
 </details>
 
@@ -1365,7 +1365,7 @@ Create a Helm 4 chart installation command named `my-release` from an OCI regist
 - Why not B: `kubectl apply` installs raw manifests, not Helm charts.
 - Why not C: Kustomize processes YAML overlays.
 - Why not D: Docker runs OCI container images, not helm charts.
-- Ref: [modules/12-extending-kubernetes-crds-operators-helm.md](../modules/12-extending-kubernetes-crds-operators-helm.md), https://helm.sh/docs/topics/registries/
+- Ref: [modules/12-extending-kubernetes-crds-operators-helm.md](../modules/12-extending-kubernetes-crds-operators-helm.md#62-helm-4-architecture-highlights), https://helm.sh/docs/topics/registries/
 - Verification: [`examples/ts/15-hands-on-verification.test.ts`](../examples/ts/15-hands-on-verification.test.ts) › "evaluateHelmChart validates the chart structure"
 
 </details>
@@ -1386,7 +1386,7 @@ What is the primary difference between a Job and a CronJob in Kubernetes?
 - Why not B: Workloads run on worker nodes.
 - Why not C: Jobs can be deleted anytime.
 - Why not D: CronJob pods generate standard container logs.
-- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md), https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/
+- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md#63-daemonsets), https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/
 
 </details>
 
@@ -1405,7 +1405,7 @@ An application developer creates a headless service (`clusterIP: None`) for a St
 
 - Why not A: Public IPs require LoadBalancers or NodePorts.
 - Why not C, D: Headless services enable direct pod routing, not blocking or external LB abstraction.
-- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md), https://kubernetes.io/docs/concepts/services-networking/service/#headless-services
+- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md#4-endpoints-vs-endpointslices-kep-752), https://kubernetes.io/docs/concepts/services-networking/service/#headless-services
 
 </details>
 
@@ -1423,7 +1423,7 @@ A developer needs to retrieve logs from a terminated container in a multi-contai
 **B.** `--previous` (`-p`) retrieves logs from the previous container instance that crashed or terminated.
 
 - Why not A, C, D: These control current stream following, tail limits, or stream parameters.
-- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md), https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/#debugging-pods
+- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md#111-pod-triage-cli-command-flow), https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/#debugging-pods
 
 </details>
 
@@ -1441,7 +1441,7 @@ What object associates a ServiceAccount with token permissions for secure worklo
 **A.** RoleBindings and ClusterRoleBindings bind Roles and ClusterRoles to ServiceAccounts to grant API permissions.
 
 - Why not B, C, D: ConfigMaps, PVs, and NetworkPolicies manage configuration, storage, and networking, not RBAC identity bindings.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#1-formal-foundations-the-4c-security-model-and-request-pipeline), https://kubernetes.io/docs/reference/access-authn-authz/rbac/
 
 </details>
 
@@ -1460,7 +1460,7 @@ A developer wants to customize base Kubernetes manifests for staging and product
 
 - Why not A: Helm uses template engines.
 - Why not C, D: Ansible and Terraform manage provisioning and configuration orchestration.
-- Ref: [modules/12-extending-kubernetes-crds-operators-helm.md](../modules/12-extending-kubernetes-crds-operators-helm.md), https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/
+- Ref: [modules/12-extending-kubernetes-crds-operators-helm.md](../modules/12-extending-kubernetes-crds-operators-helm.md#63-kustomize-overlay-mechanics), https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/
 
 </details>
 
@@ -1480,7 +1480,7 @@ An application requires database migrations to run successfully to completion be
 - Why not A: Liveness probes restart containers upon failure, not sequential startup ordering.
 - Why not C: Sidecars run concurrently with application containers.
 - Why not D: postStart hooks execute asynchronously alongside container startup without blocking application execution deterministically.
-- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md), https://kubernetes.io/docs/concepts/workloads/pods/init-containers/
+- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md#41-probe-taxonomy-and-responsibilities), https://kubernetes.io/docs/concepts/workloads/pods/init-containers/
 
 </details>
 
@@ -1498,7 +1498,7 @@ What does the `ndots:5` default setting in Kubernetes pod `/etc/resolv.conf` mea
 **B.** `ndots:5` triggers search path expansions for any domain containing fewer than 5 dots, generating extra DNS queries before querying the absolute FQDN.
 
 - Why not A, C, D: These misinterpret ndots semantics.
-- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md), https://kubernetes.io/docs/tasks/administer-cluster/dns-custom-nameservers/
+- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md#4-endpoints-vs-endpointslices-kep-752), https://kubernetes.io/docs/tasks/administer-cluster/dns-custom-nameservers/
 
 </details>
 
@@ -1518,7 +1518,7 @@ Which API resource exposes CPU and memory resource usage metrics for pods and no
 - Why not A: Etcd exposes storage metrics.
 - Why not C: Prometheus is an external metrics platform.
 - Why not D: Docker stats inspects container runtimes directly, bypassing Kubernetes APIs.
-- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md), https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/
+- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md#3-the-metrics-api-and-pressure-stall-information-psi), https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/
 
 </details>
 
@@ -1538,7 +1538,7 @@ How can a Pod securely mount a Kubernetes Secret as an encrypted-at-rest filesys
 - Why not B: `envFrom` populates environment variables.
 - Why not C: `hostPath` exposes node filesystem paths insecurely.
 - Why not D: `docker cp` is an imperative anti-pattern.
-- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md), https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/
+- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md#13-consumption-vectors-environment-variables-vs-projected-volumes), https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/
 
 </details>
 
@@ -1557,7 +1557,7 @@ What is the purpose of the `status` subresource in CustomResourceDefinitions (CR
 
 - Why not A: Passwords belong in Secrets.
 - Why not C, D: CRD status does not disable validation or store container logs.
-- Ref: [modules/12-extending-kubernetes-crds-operators-helm.md](../modules/12-extending-kubernetes-crds-operators-helm.md), https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#status-subresource
+- Ref: [modules/12-extending-kubernetes-crds-operators-helm.md](../modules/12-extending-kubernetes-crds-operators-helm.md#21-the-critical-importance-of-subresources), https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#status-subresource
 
 </details>
 
@@ -1575,7 +1575,7 @@ An application deployment experiences frequent cascading failures where restarti
 **B.** Proper probes (`initialDelaySeconds`, readiness gates, startup probes) prevent cascading startup storms by ensuring dependencies are healthy before traffic routing.
 
 - Why not A, C, D: Increasing replicas or removing probes worsens cascading failure and crash loops.
-- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md), https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
+- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md#41-probe-taxonomy-and-responsibilities), https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
 
 </details>
 
@@ -1593,7 +1593,7 @@ What is the function of an Ingress or Gateway API HTTPRoute `backendRef`?
 **B.** `backendRef` specifies the target Kubernetes Service and port where matched HTTP traffic should be forwarded by the gateway controller.
 
 - Why not A, C, D: These govern resources, storage, and TLS certificates, not traffic forwarding backends.
-- Ref: [modules/08-gateway-api-and-ingress-migration.md](../modules/08-gateway-api-and-ingress-migration.md), https://kubernetes.io/docs/concepts/services-networking/gateway/#routes
+- Ref: [modules/08-gateway-api-and-ingress-migration.md](../modules/08-gateway-api-and-ingress-migration.md#41-permitting-route-attachment-across-namespaces), https://kubernetes.io/docs/concepts/services-networking/gateway/#routes
 
 </details>
 
@@ -1613,7 +1613,7 @@ A developer wants to scale deployment pods horizontally based on CPU utilization
 - Why not A: VPA resizes container CPU/memory requests vertically.
 - Why not C: Cluster Autoscaler adds worker nodes to the infrastructure.
 - Why not D: DaemonSet manages node-per-node pod distribution.
-- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md), https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/
+- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md#4-workload-autoscaling-horizontal-pod-autoscaler-hpa), https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/
 
 </details>
 
@@ -1633,7 +1633,7 @@ What is the effect of setting `spec.containers[*].resources.requests.cpu: "500m"
 - Why not A: Requests guarantee allocation; limits govern throttling caps.
 - Why not C: Priority is managed via PriorityClasses.
 - Why not D: Requests do not disable limits.
-- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md), https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md#2-resource-management-requests-limits-and-quotas), https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
 
 </details>
 
@@ -1653,7 +1653,7 @@ A developer packages an application as a reusable Kubernetes artifact containing
 - Why not A: Dockerfile builds container images.
 - Why not C: Kustomize uses overlay patches.
 - Why not D: Systemd runs host OS daemons.
-- Ref: [modules/12-extending-kubernetes-crds-operators-helm.md](../modules/12-extending-kubernetes-crds-operators-helm.md), https://helm.sh/docs/topics/charts/
+- Ref: [modules/12-extending-kubernetes-crds-operators-helm.md](../modules/12-extending-kubernetes-crds-operators-helm.md#62-helm-4-architecture-highlights), https://helm.sh/docs/topics/charts/
 
 </details>
 
@@ -1672,7 +1672,7 @@ What happens to a Deployment's ReplicaSets when a rolling update completes succe
 
 - Why not A: Old ReplicaSets are retained for rollback history.
 - Why not C, D: Conversion to cronjobs or crashes do not occur.
-- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md), https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment
+- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md#61-deployments-and-replicasets), https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment
 
 </details>
 
@@ -1690,7 +1690,7 @@ An application developer needs to ensure that external traffic entering a Gatewa
 **B.** Gateway listeners configure TLS termination by specifying `protocol: HTTPS` and referencing a Kubernetes Secret containing TLS certificates and keys.
 
 - Why not A, C, D: TLS termination occurs at the gateway ingress layer, not inside application entrypoints, DNS, or CNI plugins.
-- Ref: [modules/08-gateway-api-and-ingress-migration.md](../modules/08-gateway-api-and-ingress-migration.md), https://kubernetes.io/docs/concepts/services-networking/gateway/#listeners
+- Ref: [modules/08-gateway-api-and-ingress-migration.md](../modules/08-gateway-api-and-ingress-migration.md#41-permitting-route-attachment-across-namespaces), https://kubernetes.io/docs/concepts/services-networking/gateway/#listeners
 
 </details>
 
@@ -1709,7 +1709,7 @@ What is the function of the `terminationGracePeriodSeconds` field in a Pod speci
 
 - Why not B: Startup timeouts are governed by startup probes.
 - Why not C, D: Log retention and database timeouts are unrelated to pod termination grace periods.
-- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md), https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination
+- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md#63-daemonsets), https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination
 
 </details>
 
@@ -1731,7 +1731,7 @@ Which Pod spec field mounts a ConfigMap as a filesystem volume?
 - Why not A: `envFrom` injects keys as environment variables, not files.
 - Why not C: resources do not reference ConfigMaps.
 - Why not D: ServiceAccount is for API authentication.
-- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md), https://kubernetes.io/docs/concepts/configuration/configmap/
+- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md#13-consumption-vectors-environment-variables-vs-projected-volumes), https://kubernetes.io/docs/concepts/configuration/configmap/
 
 </details>
 
@@ -1751,7 +1751,7 @@ An application must read a TLS private key from a Secret. Which approach keeps t
 - Why not A: ConfigMaps are not designed for sensitive data, and `envFrom` puts the value in the process environment.
 - Why not C: command-line arguments are visible in the process list and the Pod spec.
 - Why not D: labels are metadata and are not mounted into Pods.
-- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md), https://kubernetes.io/docs/concepts/configuration/secret/
+- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md#13-consumption-vectors-environment-variables-vs-projected-volumes), https://kubernetes.io/docs/concepts/configuration/secret/
 
 </details>
 
@@ -1771,7 +1771,7 @@ A namespace has a ResourceQuota that limits `requests.cpu` to `2` and `limits.me
 - Why not A: 2 is the CPU quota in cores, not the replica count.
 - Why not C: 8 would exceed the CPU quota.
 - Why not D: ResourceQuota enforces aggregate requests and limits across the namespace.
-- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md), https://kubernetes.io/docs/concepts/policy/resource-quotas/
+- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md#2-resource-management-requests-limits-and-quotas), https://kubernetes.io/docs/concepts/policy/resource-quotas/
 
 </details>
 
@@ -1791,7 +1791,7 @@ What is the purpose of a LimitRange?
 - Why not A: ResourceQuota limits aggregate resources and object counts.
 - Why not C: image policies are enforced by admission controllers.
 - Why not D: NetworkPolicy enforces network isolation.
-- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md), https://kubernetes.io/docs/concepts/policy/limit-range/
+- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md#2-resource-management-requests-limits-and-quotas), https://kubernetes.io/docs/concepts/policy/limit-range/
 
 </details>
 
@@ -1811,7 +1811,7 @@ A container must not run as root. Which `securityContext` field enforces this?
 - Why not B: `allowPrivilegeEscalation` prevents gaining more privileges than the parent, not running as root.
 - Why not C: a read-only root filesystem prevents writes, not root execution.
 - Why not D: `privileged: false` is the default and does not prevent root.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#42-compliant-restricted-pod-specification), https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
 
 </details>
 
@@ -1831,7 +1831,7 @@ Which ServiceAccount token type is bound to a Pod, has an audience, and expires 
 - Why not A: legacy tokens do not expire by default.
 - Why not C: static tokens are long-lived and not audience-bound.
 - Why not D: OIDC tokens are for cloud identity, not in-cluster API authentication.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#22-modern-architecture-bound-serviceaccount-tokens), https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/
 
 </details>
 
@@ -1851,7 +1851,7 @@ Which field injects all keys from a ConfigMap as environment variables?
 - Why not A: `env` requires one entry per variable.
 - Why not C: `valueFrom` is used inside an `env` entry.
 - Why not D: `configMapKeyRef` references a single key.
-- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md), https://kubernetes.io/docs/concepts/configuration/configmap/
+- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md#13-consumption-vectors-environment-variables-vs-projected-volumes), https://kubernetes.io/docs/concepts/configuration/configmap/
 
 </details>
 
@@ -1871,7 +1871,7 @@ A Pod's readiness probe fails after a configuration change. What happens to the 
 - Why not A: only the liveness probe restarts the container.
 - Why not C: eviction is driven by node pressure, not probes.
 - Why not D: rollback is a manual or automated action, not a probe effect.
-- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md), https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#container-probes
+- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md#41-probe-taxonomy-and-responsibilities), https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#container-probes
 
 </details>
 
@@ -1891,7 +1891,7 @@ Which Secret type is used to store credentials for pulling images from a private
 - Why not A: Opaque is for arbitrary key-value data.
 - Why not B: TLS stores a certificate and key.
 - Why not D: bootstrap tokens are for node joining.
-- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md), https://kubernetes.io/docs/concepts/configuration/secret/#secret-types
+- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md#11-the-critical-fallacy-base64-encoding-is-not-encryption), https://kubernetes.io/docs/concepts/configuration/secret/#secret-types
 
 </details>
 
@@ -1911,7 +1911,7 @@ A team sets `immutable: true` on a ConfigMap that an application mounts as a vol
 - Why not A: immutable means the API server rejects mutations.
 - Why not C: the update never reaches the API server.
 - Why not D: deleting the Pod does not make the ConfigMap mutable.
-- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md), https://kubernetes.io/docs/concepts/configuration/configmap/
+- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md#14-immutable-configmaps-and-secrets), https://kubernetes.io/docs/concepts/configuration/configmap/
 
 </details>
 
@@ -1931,7 +1931,7 @@ What is the smallest deployable unit in Kubernetes that can contain one or more 
 - Why not A: a Deployment manages Pods.
 - Why not C: a Service provides a stable network endpoint.
 - Why not D: a Namespace is a virtual cluster boundary.
-- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md), https://kubernetes.io/docs/concepts/workloads/pods/
+- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md#1-formal-foundations-the-pod-as-the-atomic-unit-of-scheduling), https://kubernetes.io/docs/concepts/workloads/pods/
 
 </details>
 
@@ -1951,7 +1951,7 @@ A Pod needs to run a log collector alongside the application container, sharing 
 - Why not A: init containers run to completion before the main container starts.
 - Why not C: a second Deployment creates separate Pods.
 - Why not D: a DaemonSet runs one Pod per node.
-- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md), https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/
+- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md#63-daemonsets), https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/
 
 </details>
 
@@ -1971,7 +1971,7 @@ What is the key difference between a built-in resource and a CustomResourceDefin
 - Why not A: both built-in and custom resources can be cluster- or namespace-scoped.
 - Why not C: built-in resources have schema validation too.
 - Why not D: both are persisted in etcd.
-- Ref: [modules/12-extending-kubernetes-crds-operators-helm.md](../modules/12-extending-kubernetes-crds-operators-helm.md), https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/
+- Ref: [modules/12-extending-kubernetes-crds-operators-helm.md](../modules/12-extending-kubernetes-crds-operators-helm.md#2-customresourcedefinitions-structural-schemas-and-subresources), https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/
 
 </details>
 
@@ -1991,7 +1991,7 @@ Which file is required in every Helm chart and defines the chart name, version, 
 - Why not A: `values.yaml` is optional and defaults to empty.
 - Why not C: `Chart.lock` is generated when dependencies are present.
 - Why not D: `values.schema.json` is optional validation.
-- Ref: [modules/12-extending-kubernetes-crds-operators-helm.md](../modules/12-extending-kubernetes-crds-operators-helm.md), https://helm.sh/docs/topics/charts/
+- Ref: [modules/12-extending-kubernetes-crds-operators-helm.md](../modules/12-extending-kubernetes-crds-operators-helm.md#62-helm-4-architecture-highlights), https://helm.sh/docs/topics/charts/
 
 </details>
 
@@ -2011,7 +2011,7 @@ Which Kustomize file defines the base resources and overlays for an environment?
 - Why not B: that is a kubeadm cluster config.
 - Why not C: that is Helm metadata.
 - Why not D: that is Helm values.
-- Ref: [modules/12-extending-kubernetes-crds-operators-helm.md](../modules/12-extending-kubernetes-crds-operators-helm.md), https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/
+- Ref: [modules/12-extending-kubernetes-crds-operators-helm.md](../modules/12-extending-kubernetes-crds-operators-helm.md#62-helm-4-architecture-highlights), https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/
 
 </details>
 
@@ -2031,7 +2031,7 @@ An operator reconciles a custom resource. The controller receives an event, comp
 - Why not A: polling is not how controllers receive events.
 - Why not C: only the API server reads etcd directly.
 - Why not D: disabling the cache removes the efficiency benefit and is not required.
-- Ref: [modules/12-extending-kubernetes-crds-operators-helm.md](../modules/12-extending-kubernetes-crds-operators-helm.md), https://kubernetes.io/docs/concepts/architecture/controller/
+- Ref: [modules/12-extending-kubernetes-crds-operators-helm.md](../modules/12-extending-kubernetes-crds-operators-helm.md#4-the-operator-pattern-controller-anatomy--reconciliation), https://kubernetes.io/docs/concepts/architecture/controller/
 
 </details>
 
@@ -2051,7 +2051,7 @@ A Pod must pull an image from a private registry. Which Secret type and Pod fiel
 - Why not A: Opaque Secrets do not carry the Docker config format.
 - Why not C: TLS Secrets are for certificates, and `imagePullPolicy` controls pull behavior, not credentials.
 - Why not D: `spec.registryCredentials` is not a Pod field.
-- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md), https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/
+- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md#11-the-critical-fallacy-base64-encoding-is-not-encryption), https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/
 
 </details>
 
@@ -2071,7 +2071,7 @@ How do Deployments and StatefulSets differ in the guarantees they provide?
 - Why not B: both are namespace-scoped.
 - Why not C: StatefulSets manage Pods directly, not DaemonSets.
 - Why not D: StatefulSets support partitioned rollouts.
-- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md), https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/
+- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md#63-daemonsets), https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/
 
 </details>
 
@@ -2091,7 +2091,7 @@ A rollout introduced a bad image. Which command rolls the Deployment back to the
 - Why not B: restart recreates Pods with the same bad image.
 - Why not C: deleting the Deployment removes it entirely.
 - Why not D: scaling to zero stops traffic but does not roll back.
-- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md), https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment
+- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md#61-deployments-and-replicasets), https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment
 
 </details>
 
@@ -2111,7 +2111,7 @@ Which field controls how many old ReplicaSets Kubernetes retains for rollback?
 - Why not B: maxSurge controls the surge during an update.
 - Why not C: minReadySeconds controls how long a Pod must be ready before it counts.
 - Why not D: progressDeadlineSeconds bounds the rollout duration.
-- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md), https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md#61-deployments-and-replicasets), https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
 
 </details>
 
@@ -2131,7 +2131,7 @@ A team runs a blue/green deployment using two Deployments and a Service. How do 
 - Why not A: deleting blue removes the rollback target.
 - Why not C: scaling blue to zero does not direct traffic to green unless the selector matches both.
 - Why not D: ExternalName maps to an external DNS name.
-- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md), https://kubernetes.io/docs/concepts/services-networking/service/
+- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md#63-daemonsets), https://kubernetes.io/docs/concepts/services-networking/service/
 
 </details>
 
@@ -2151,7 +2151,7 @@ A canary rollout must send 10% of HTTP traffic to a new version. Which Gateway A
 - Why not A: different hostnames route by name, not by percentage.
 - Why not C: a Service selector chooses one set of Pods.
 - Why not D: NetworkPolicy allows or denies traffic; it does not split by weight.
-- Ref: [modules/08-gateway-api-and-ingress-migration.md](../modules/08-gateway-api-and-ingress-migration.md), https://kubernetes.io/docs/concepts/services-networking/gateway/
+- Ref: [modules/08-gateway-api-and-ingress-migration.md](../modules/08-gateway-api-and-ingress-migration.md#41-permitting-route-attachment-across-namespaces), https://kubernetes.io/docs/concepts/services-networking/gateway/
 
 </details>
 
@@ -2171,7 +2171,7 @@ A Job's container exits with a transient error. Which field limits how many time
 - Why not B: activeDeadlineSeconds bounds the total Job duration.
 - Why not C: completions is the number of Pods that must succeed.
 - Why not D: parallelism is the number of Pods running concurrently.
-- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md), https://kubernetes.io/docs/concepts/workloads/controllers/job/
+- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md#63-daemonsets), https://kubernetes.io/docs/concepts/workloads/controllers/job/
 
 </details>
 
@@ -2191,7 +2191,7 @@ A CronJob must not run overlapping instances if the previous run is still active
 - Why not B: `Replace` replaces the active Job.
 - Why not C: startingDeadlineSeconds bounds how late a missed schedule can start.
 - Why not D: successfulJobsHistoryLimit bounds retained Jobs.
-- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md), https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/
+- Ref: [modules/04-pods-and-workloads.md](../modules/04-pods-and-workloads.md#63-daemonsets), https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/
 
 </details>
 
@@ -2211,7 +2211,7 @@ How does a Service select the Pods that receive its traffic?
 - Why not A: names are not used for selection.
 - Why not C: node names are not used.
 - Why not D: ports forward traffic, they do not select Pods.
-- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md), https://kubernetes.io/docs/concepts/services-networking/service/#selector
+- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md#4-endpoints-vs-endpointslices-kep-752), https://kubernetes.io/docs/concepts/services-networking/service/#selector
 
 </details>
 
@@ -2231,7 +2231,7 @@ Which HTTPRoute path match routes only the exact URL `/api/v1/users`?
 - Why not A: PathPrefix `/api` matches all paths beginning with `/api`, which is broader than required.
 - Why not C: hostname matches the request host, not the path.
 - Why not D: method matches the HTTP method, not the path.
-- Ref: [modules/08-gateway-api-and-ingress-migration.md](../modules/08-gateway-api-and-ingress-migration.md), https://kubernetes.io/docs/concepts/services-networking/gateway/
+- Ref: [modules/08-gateway-api-and-ingress-migration.md](../modules/08-gateway-api-and-ingress-migration.md#41-permitting-route-attachment-across-namespaces), https://kubernetes.io/docs/concepts/services-networking/gateway/
 
 </details>
 
@@ -2251,7 +2251,7 @@ Which Gateway API resource allows a backend in namespace `team-a` to reference a
 - Why not A: GatewayClass defines the controller implementation.
 - Why not B: HTTPRoute defines routes but cannot authorize cross-namespace backends by itself.
 - Why not D: BackendTLSPolicy configures TLS to the backend.
-- Ref: [modules/08-gateway-api-and-ingress-migration.md](../modules/08-gateway-api-and-ingress-migration.md), https://kubernetes.io/docs/concepts/services-networking/gateway/
+- Ref: [modules/08-gateway-api-and-ingress-migration.md](../modules/08-gateway-api-and-ingress-migration.md#41-permitting-route-attachment-across-namespaces), https://kubernetes.io/docs/concepts/services-networking/gateway/
 
 </details>
 
@@ -2271,7 +2271,7 @@ A developer wants to allow only the `frontend` Pods to reach the `backend` Pods 
 - Why not B: that policy would restrict the frontend's egress, not the backend's ingress.
 - Why not C: only the backend's ingress policy is required for this requirement.
 - Why not D: NetworkPolicy can select by namespace using `namespaceSelector`.
-- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md), https://kubernetes.io/docs/concepts/services-networking/network-policies/
+- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md#4-endpoints-vs-endpointslices-kep-752), https://kubernetes.io/docs/concepts/services-networking/network-policies/
 
 </details>
 
@@ -2291,7 +2291,7 @@ What DNS name does a Pod use to reach a Service named `catalog` in the `shop` na
 - Why not B: that omits the namespace.
 - Why not C: the order is service then namespace.
 - Why not D: Pods have their own DNS format, not the Service format.
-- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md), https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/
+- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md#4-endpoints-vs-endpointslices-kep-752), https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/
 
 </details>
 
@@ -2311,7 +2311,7 @@ Two HTTPRoute rules match a request: one with `PathPrefix /` and one with `Exact
 - Why not A: prefix matches are lower precedence than exact matches.
 - Why not C: creation order does not determine precedence.
 - Why not D: matching is deterministic, not load-balanced.
-- Ref: [modules/08-gateway-api-and-ingress-migration.md](../modules/08-gateway-api-and-ingress-migration.md), https://kubernetes.io/docs/concepts/services-networking/gateway/
+- Ref: [modules/08-gateway-api-and-ingress-migration.md](../modules/08-gateway-api-and-ingress-migration.md#41-permitting-route-attachment-across-namespaces), https://kubernetes.io/docs/concepts/services-networking/gateway/
 
 </details>
 
@@ -2331,7 +2331,7 @@ Which Service type provisions an external load balancer from the cloud provider?
 - Why not A: ClusterIP is internal only.
 - Why not B: NodePort exposes a port on each node.
 - Why not D: ExternalName maps to an external DNS name.
-- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md), https://kubernetes.io/docs/concepts/services-networking/service/#loadbalancer
+- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md#4-endpoints-vs-endpointslices-kep-752), https://kubernetes.io/docs/concepts/services-networking/service/#loadbalancer
 
 </details>
 
@@ -2351,7 +2351,7 @@ Which command streams a container's logs in real time?
 - Why not B: `--previous` reads the previous container's logs.
 - Why not C: `describe` shows metadata and events, not logs.
 - Why not D: that tails a file inside the container, not the container log stream.
-- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md), https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/
+- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md#111-pod-triage-cli-command-flow), https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/
 
 </details>
 
@@ -2371,7 +2371,7 @@ Which command displays the current CPU and memory usage of Pods?
 - Why not B: `get pods` shows status and labels, not usage.
 - Why not C: `describe` shows events and spec, not live usage.
 - Why not D: `logs` has no `--metrics` flag.
-- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md), https://kubernetes.io/docs/tasks/debug/debug-cluster/
+- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md#3-the-metrics-api-and-pressure-stall-information-psi), https://kubernetes.io/docs/tasks/debug/debug-cluster/
 
 </details>
 
@@ -2391,7 +2391,7 @@ A rollout is stuck because new Pods never become ready. Which command best revea
 - Why not A: `get deployments` shows replica counts, not probe details.
 - Why not C: `top nodes` shows node usage, not Pod readiness.
 - Why not D: `get services` shows endpoints, not the cause.
-- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md), https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/
+- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md#111-pod-triage-cli-command-flow), https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/
 
 </details>
 
@@ -2411,7 +2411,7 @@ A Deployment's Pods are running but the application returns 500 errors. The live
 - Why not A: high limits do not cause 500 errors.
 - Why not C: low replicas reduce capacity but do not cause 500s.
 - Why not D: an empty selector would cause no endpoints, not 500s from running Pods.
-- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md), https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/
+- Ref: [modules/13-observability-and-troubleshooting.md](../modules/13-observability-and-troubleshooting.md#111-pod-triage-cli-command-flow), https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/
 
 </details>
 
@@ -2426,10 +2426,10 @@ Which fields belong in a container `securityContext`? (Select all that apply)
 
 <details><summary>Answer</summary>
 
-**A, B, and D.** `runAsNonRoot`, `allowPrivilegeEscalation`, and `capabilities` are all container `securityContext` fields.
+**A, B, D.** `runAsNonRoot`, `allowPrivilegeEscalation`, and `capabilities` are all container `securityContext` fields.
 
 - Why not C: `imagePullPolicy` is a container field, not a `securityContext` field.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#42-compliant-restricted-pod-specification), https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
 
 </details>
 
@@ -2451,7 +2451,7 @@ Which Pod Security Standard profile provides the most restrictive security postu
 - Why not A: Privileged is completely unconstrained.
 - Why not B: Baseline prevents known privilege escalations but allows standard defaults.
 - Why not D: Unrestricted is not a standard profile.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/concepts/security/pod-security-standards/#restricted
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#4-pod-security-standards-pss-and-admission-psa), https://kubernetes.io/docs/concepts/security/pod-security-standards/#restricted
 
 </details>
 
@@ -2469,7 +2469,7 @@ An enterprise security team requires all container images deployed to the cluste
 **B.** Kyverno and admission webhook policy engines verify image signatures (such as Cosign signatures) before allowing pods to be created.
 
 - Why not A, C, D: CoreDNS, kube-proxy, and etcd do not perform container image signature verification.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kyverno.io/docs/writing-policies/verify-images/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#6-declarative-admission-validatingadmissionpolicy-in-tree-cel), https://kyverno.io/docs/writing-policies/verify-images/
 
 </details>
 
@@ -2488,7 +2488,7 @@ Which runtime security tool monitors system calls against kernel security profil
 
 - Why not B: `kubectl top` measures CPU/memory metrics.
 - Why not C, D: Helm and Kustomize are deployment packaging tools.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://falco.org/docs/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#81-falco-runtime-monitoring-architecture), https://falco.org/docs/
 
 </details>
 
@@ -2508,7 +2508,7 @@ What is the primary purpose of enabling encryption at rest for Kubernetes Secret
 - Why not A: Encryption incurs cryptographic overhead, not speedups.
 - Why not C: Compression is handled by etcd backend mechanisms, not secret encryption.
 - Why not D: RBAC controls API access, not etcd disk confidentiality.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#9-secrets-encryption-at-rest-kms-v2-envelope-encryption), https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/
 
 </details>
 
@@ -2526,7 +2526,7 @@ An administrator auditing RBAC permissions discovers a ClusterRole containing `v
 **A.** Granting wildcard cluster-admin permissions violates the Principle of Least Privilege by giving excessive cluster-wide administrative access.
 
 - Why not B, C, D: These refer to availability, reconciliation, and immutability concepts, not RBAC privilege scope.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#31-privileged-and-dangerous-rbac-verbs), https://kubernetes.io/docs/reference/access-authn-authz/rbac/
 
 </details>
 
@@ -2544,7 +2544,7 @@ What kernel-level security mechanism restricts the system calls a container proc
 **A.** seccomp filters syscalls made by container processes, blocking unauthorized or dangerous kernel system calls.
 
 - Why not B, C, D: DNS, CNI, and PVCs handle networking and storage.
-- Ref: [modules/03-node-internals.md](../modules/03-node-internals.md), https://kubernetes.io/docs/tutorials/security/seccomp/
+- Ref: [modules/03-node-internals.md](../modules/03-node-internals.md#1-formal-foundations-the-node-architecture-and-kubelet-daemon), https://kubernetes.io/docs/tutorials/security/seccomp/
 
 </details>
 
@@ -2562,7 +2562,7 @@ How does enabling user namespaces (`hostUsers: false`) enhance container isolati
 **A.** User namespaces map container root user IDs to unprivileged user IDs on the host, ensuring that even if a process breaks out of the container, it possesses no root privileges on the host OS.
 
 - Why not B, C, D: Network encryption, image pulls, and RBAC are managed by other subsystems.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/concepts/workloads/pods/user-namespaces/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#5-user-namespaces-kernel-level-privilege-decoupling-ga-in-v136), https://kubernetes.io/docs/concepts/workloads/pods/user-namespaces/
 
 </details>
 
@@ -2580,7 +2580,7 @@ What is a Software Bill of Materials (SBOM)?
 **A.** An SBOM provides a comprehensive inventory of software components and dependencies, crucial for vulnerability tracking and supply-chain auditing.
 
 - Why not B, C, D: Deployment manifests, etcd snapshots, and audit logs serve operational and runtime functions, not dependency inventory.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://www.cisa.gov/sbom
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#8-runtime-threat-detection-falco-and-cis-benchmarks), https://www.cisa.gov/sbom
 
 </details>
 
@@ -2598,7 +2598,7 @@ Where are Kubernetes API server audit logs configured and written on a control p
 **A.** Audit logging is configured on the kube-apiserver using audit policy and log path flags, recording all incoming administrative and user API requests.
 
 - Why not B, C, D: ConfigMaps, kube-proxy, and CoreDNS do not manage cluster audit log policies.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#7-audit-logging-architecture), https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/
 
 </details>
 
@@ -2616,7 +2616,7 @@ What is the purpose of the CIS Kubernetes Benchmark?
 **B.** The CIS Benchmark provides consensus-based security configuration standards for hardening control planes, worker nodes, and etcd.
 
 - Why not A, C, D: Benchmarks assess security hardening, not download speeds, etcd throughput, or network bandwidth.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://www.cisecurity.org/benchmark/kubernetes
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#83-automated-cis-hardening-kube-bench), https://www.cisecurity.org/benchmark/kubernetes
 
 </details>
 
@@ -2634,7 +2634,7 @@ An auditor needs to verify whether any ServiceAccounts possess overly permissive
 **A.** `kubectl get clusterrolebindings` inspects cluster-wide role bindings linking subjects (ServiceAccounts, users) to ClusterRoles.
 
 - Why not B, C, D: Nodes, storage classes, and endpoints measure metrics and storage, not RBAC bindings.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#1-formal-foundations-the-4c-security-model-and-request-pipeline), https://kubernetes.io/docs/reference/access-authn-authz/rbac/
 
 </details>
 
@@ -2653,7 +2653,7 @@ What Linux kernel capability allows a process to bypass all kernel permission ch
 
 - Why not A: `CAP_NET_BIND_SERVICE` only allows binding to privileged ports (< 1024).
 - Why not C, D: `CAP_KILL` and `CAP_SETGID` manage process signals and group IDs, not full kernel administration.
-- Ref: [modules/03-node-internals.md](../modules/03-node-internals.md), https://man7.org/linux/man-pages/man7/capabilities.7.html
+- Ref: [modules/03-node-internals.md](../modules/03-node-internals.md#1-formal-foundations-the-node-architecture-and-kubelet-daemon), https://man7.org/linux/man-pages/man7/capabilities.7.html
 
 </details>
 
@@ -2671,7 +2671,7 @@ A developer configures a Pod security context with `allowPrivilegeEscalation: fa
 **A.** `allowPrivilegeEscalation: false` ensures that processes inside the container cannot acquire new privileges (setting the `no_new_privs` kernel flag).
 
 - Why not B, C, D: Network blocking, root execution, and read-only filesystems are governed by network policies, user IDs, and readOnlyRootFilesystem settings.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#42-compliant-restricted-pod-specification), https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
 
 </details>
 
@@ -2689,7 +2689,7 @@ What is the primary function of admission controllers in the Kubernetes API serv
 **B.** Admission controllers intercept requests after authn/authz to enforce policies, validate schemas, or mutate object defaults before writing to etcd.
 
 - Why not A, C, D: Networking, chart compilation, and volume mounting are handled by CNI, Helm, and CSI.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#6-declarative-admission-validatingadmissionpolicy-in-tree-cel), https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/
 
 </details>
 
@@ -2707,7 +2707,7 @@ An incident responder needs to investigate network socket activity and process e
 **A.** Falco and Tetragon leverage eBPF kernel probes to trace security events, process executions, and socket connections in real time.
 
 - Why not B, C, D: Standard Kubernetes tooling does not perform kernel-level eBPF intrusion tracing.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://falco.org/docs/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#81-falco-runtime-monitoring-architecture), https://falco.org/docs/
 
 </details>
 
@@ -2725,7 +2725,7 @@ Why should anonymous requests (`--anonymous-auth=false`) be disabled or restrict
 **A.** Disabling anonymous authentication prevents unauthenticated remote clients from accessing public API server endpoints and inspecting cluster status.
 
 - Why not B, C, D: Anonymous auth settings do not affect speed, DNS, or HPA scaling.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/reference/access-authn-authz/authentication/#anonymous-requests
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#1-formal-foundations-the-4c-security-model-and-request-pipeline), https://kubernetes.io/docs/reference/access-authn-authz/authentication/#anonymous-requests
 
 </details>
 
@@ -2743,7 +2743,7 @@ What is the security risk of mounting the Docker socket (`/var/run/docker.sock`)
 **A.** Mounting the container runtime socket gives the workload root access to the container daemon, enabling immediate container escape and host takeover.
 
 - Why not B, C, D: Runtime socket mounting does not slow networking or disable volume mounts.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/concepts/security/security-checklist/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#1-formal-foundations-the-4c-security-model-and-request-pipeline), https://kubernetes.io/docs/concepts/security/security-checklist/
 
 </details>
 
@@ -2761,7 +2761,7 @@ What Linux security module provides mandatory access control (MAC) policies, oft
 **A.** AppArmor and SELinux enforce mandatory access control (MAC) restricting programs to specific file read, write, and execution privileges.
 
 - Why not B, C, D: CNI, CoreDNS, and etcd manage networking, DNS, and consensus storage.
-- Ref: [modules/03-node-internals.md](../modules/03-node-internals.md), https://kubernetes.io/docs/tutorials/security/apparmor/
+- Ref: [modules/03-node-internals.md](../modules/03-node-internals.md#1-formal-foundations-the-node-architecture-and-kubelet-daemon), https://kubernetes.io/docs/tutorials/security/apparmor/
 
 </details>
 
@@ -2779,7 +2779,7 @@ A security policy mandates that all containers must drop all default Linux capab
 **A.** Dropping `"ALL"` and explicitly adding required capabilities (`NET_BIND_SERVICE`) enforces the principle of least privilege for Linux capabilities.
 
 - Why not B, C, D: Privileged mode, root execution, and writable filesystems weaken security.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tasks/configure-pod-container/security-context/#set-capabilities-for-a-container
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#42-compliant-restricted-pod-specification), https://kubernetes.io/docs/tasks/configure-pod-container/security-context/#set-capabilities-for-a-container
 
 </details>
 
@@ -2797,7 +2797,7 @@ What is the primary role of admission webhooks using Common Expression Language 
 **A.** `ValidatingAdmissionPolicy` evaluates declarative CEL rules directly inside the API server, eliminating external network latency and failure risks associated with HTTP admission webhook servers.
 
 - Why not B, C, D: Image compilation, etcd storage, and CNI IP assignment are outside admission policy evaluation.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#6-declarative-admission-validatingadmissionpolicy-in-tree-cel), https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/
 
 </details>
 
@@ -2815,7 +2815,7 @@ An auditor reviewing audit logs notices numerous `Forbidden` responses on sensit
 **A.** Repeated `Forbidden` audit events indicate scanning, reconnaissance, or unauthorized access attempts against restricted API endpoints.
 
 - Why not B, C, D: CoreDNS, HPA, and etcd operations generate normal cluster telemetry, not unauthorized RBAC forbidden failures.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#7-audit-logging-architecture), https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/
 
 </details>
 
@@ -2833,7 +2833,7 @@ Why is securing kubeconfig files with strict file permissions (e.g., `chmod 600`
 **A.** Kubeconfig files store credentials, client certificates, and bearer tokens; unencrypted read permissions allow local users to steal cluster admin access.
 
 - Why not B, C, D: Permissions do not affect etcd compaction, container execution speed, or DNS resolution.
-- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md), https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/
+- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md#23-kubeconfig-cluster-access-configuration), https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/
 
 </details>
 
@@ -2851,7 +2851,7 @@ An administrator wants to prevent accidental deletion of a production namespace 
 **A.** Finalizers and validating admission policies prevent namespace or resource deletion until cleanup hooks complete or authorization passes.
 
 - Why not B, C, D: Replicas, node selectors, and grace periods govern workloads and scheduling, not deletion protection.
-- Ref: [modules/01-declarative-api-and-reconciliation.md](../modules/01-declarative-api-and-reconciliation.md), https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/
+- Ref: [modules/01-declarative-api-and-reconciliation.md](../modules/01-declarative-api-and-reconciliation.md#51-finalizer-execution-protocol), https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/
 
 </details>
 
@@ -2869,7 +2869,7 @@ What is the benefit of mounting container root filesystems as read-only (`readOn
 **A.** Read-only root filesystems prevent attackers from writing malware binaries or modifying application code inside the container filesystem.
 
 - Why not B, C, D: Routing, probes, and RBAC are unaffected by container root filesystem writability.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#1-formal-foundations-the-4c-security-model-and-request-pipeline), https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
 
 </details>
 
@@ -2887,7 +2887,7 @@ An automated vulnerability scanner flags a container image for containing a high
 **A.** Patching base images and rebuilding container artifacts remediates vulnerabilities at the source of the software supply chain.
 
 - Why not B, C, D: Ignoring vulnerabilities, deleting CoreDNS, or changing grace periods does not patch package CVEs.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/concepts/security/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#8-runtime-threat-detection-falco-and-cis-benchmarks), https://kubernetes.io/docs/concepts/security/
 
 </details>
 
@@ -2909,7 +2909,7 @@ Which Pod Security Standard profile is the most permissive and is intended for s
 - Why not A: restricted is the most restrictive profile.
 - Why not B: baseline is moderately restrictive.
 - Why not D: default is not a Pod Security Standard profile name.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/concepts/security/pod-security-standards/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#4-pod-security-standards-pss-and-admission-psa), https://kubernetes.io/docs/concepts/security/pod-security-standards/
 
 </details>
 
@@ -2929,7 +2929,7 @@ A namespace is labeled `pod-security.kubernetes.io/enforce: restricted`. What ha
 - Why not A: auditing is the `audit` label, not `enforce`.
 - Why not C: warning is the `warn` label.
 - Why not D: Pod Security Admission does not mutate Pods; it only admits or rejects.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/concepts/security/pod-security-admission/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#41-namespace-configuration-modes), https://kubernetes.io/docs/concepts/security/pod-security-admission/
 
 </details>
 
@@ -2949,7 +2949,7 @@ A Pod must use a custom seccomp profile stored at `/var/lib/kubelet/seccomp/prof
 - Why not A: RuntimeDefault uses the container runtime's default profile, not a custom file.
 - Why not C: Unconfined disables seccomp.
 - Why not D: `Default` is not a valid seccomp profile type.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tutorials/security/seccomp/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#42-compliant-restricted-pod-specification), https://kubernetes.io/docs/tutorials/security/seccomp/
 
 </details>
 
@@ -2969,7 +2969,7 @@ A Pod sets `hostUsers: false` in its `securityContext`. What does this enable?
 - Why not B: user namespaces do not grant host `/proc` access.
 - Why not C: the ServiceAccount token is unrelated to user namespaces.
 - Why not D: Pod Security Standards still apply; `hostUsers: false` is required by the restricted profile.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/concepts/workloads/pods/user-namespaces/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#22-modern-architecture-bound-serviceaccount-tokens), https://kubernetes.io/docs/concepts/workloads/pods/user-namespaces/
 
 </details>
 
@@ -2989,7 +2989,7 @@ A container retains the `CAP_NET_RAW` capability. What is the primary risk?
 - Why not A: file access is governed by file permissions and other capabilities.
 - Why not C: the image is read-only at runtime.
 - Why not D: capabilities do not automatically escalate to host root.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#1-formal-foundations-the-4c-security-model-and-request-pipeline), https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
 
 </details>
 
@@ -3009,7 +3009,7 @@ What is the security risk of setting `privileged: true` on a container?
 - Why not A: privileged containers have full network access.
 - Why not C: image pulls use the runtime's transport.
 - Why not D: logs are collected normally.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/concepts/security/pod-security-standards/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#4-pod-security-standards-pss-and-admission-psa), https://kubernetes.io/docs/concepts/security/pod-security-standards/
 
 </details>
 
@@ -3029,7 +3029,7 @@ A team wants to see which Pods would violate the restricted profile without bloc
 - Why not B: `enforce` rejects violating Pods.
 - Why not C: auditing privileged would not detect restricted violations.
 - Why not D: warning on baseline would not detect restricted violations.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/concepts/security/pod-security-admission/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#41-namespace-configuration-modes), https://kubernetes.io/docs/concepts/security/pod-security-admission/
 
 </details>
 
@@ -3049,7 +3049,7 @@ A Pod mounts `hostPath: /var/run/docker.sock` (or the container runtime socket).
 - Why not A: hostPath to the socket does not grant arbitrary file access.
 - Why not C: network performance is unaffected.
 - Why not D: hostPath does not affect scheduling.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/concepts/storage/volumes/#hostpath
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#1-formal-foundations-the-4c-security-model-and-request-pipeline), https://kubernetes.io/docs/concepts/storage/volumes/#hostpath
 
 </details>
 
@@ -3069,7 +3069,7 @@ Which image reference pins an image to an immutable content digest?
 - Why not A: `latest` is a mutable tag.
 - Why not B: version tags are mutable.
 - Why not D: environment tags are mutable.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/concepts/containers/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#8-runtime-threat-detection-falco-and-cis-benchmarks), https://kubernetes.io/docs/concepts/containers/
 
 </details>
 
@@ -3089,7 +3089,7 @@ A team verifies image signatures with cosign using OIDC identity (keyless) inste
 - Why not B: tags are mutable and not part of the signature binding.
 - Why not C: ServiceAccounts are in-cluster identities.
 - Why not D: the runtime does not sign images.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tasks/administer-cluster/verify-signed-artifacts/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#6-declarative-admission-validatingadmissionpolicy-in-tree-cel), https://kubernetes.io/docs/tasks/administer-cluster/verify-signed-artifacts/
 
 </details>
 
@@ -3109,7 +3109,7 @@ Which tool scans container images for known OS and package vulnerabilities?
 - Why not A: cosign verifies signatures, not vulnerabilities.
 - Why not C: kubectl manages the cluster.
 - Why not D: etcdctl manages etcd.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://trivy.dev/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#6-declarative-admission-validatingadmissionpolicy-in-tree-cel), https://trivy.dev/latest/docs/scanner/vulnerability/
 
 </details>
 
@@ -3129,7 +3129,7 @@ A Kyverno `ClusterPolicy` must reject any Pod whose image is not signed. Which p
 - Why not A: a validate rule can check fields but cannot verify a cryptographic signature.
 - Why not C: mutation does not verify signatures.
 - Why not D: generation does not verify signatures.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kyverno.io/docs/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#6-declarative-admission-validatingadmissionpolicy-in-tree-cel), https://kyverno.io/docs/
 
 </details>
 
@@ -3149,7 +3149,7 @@ A team needs to produce an SBOM for every image as part of the build. Which stat
 - Why not B: SBOMs are used at admission to block vulnerable images.
 - Why not C: SBOM and signature attestations are complementary.
 - Why not D: SBOMs are generated at build time, not by the kubelet.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tasks/administer-cluster/verify-signed-artifacts/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#8-runtime-threat-detection-falco-and-cis-benchmarks), https://kubernetes.io/docs/tasks/administer-cluster/verify-signed-artifacts/
 
 </details>
 
@@ -3169,7 +3169,7 @@ A Pod must pull an image from a private registry. The Secret exists in the Pod's
 - Why not A: registry credentials are namespace-scoped Secrets.
 - Why not C: the node's credentials are not used unless configured as a cluster-wide default.
 - Why not D: the Pod starts but the container stays in `ImagePullBackOff`.
-- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md), https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/
+- Ref: [modules/05-configuration-resources-and-autoscaling.md](../modules/05-configuration-resources-and-autoscaling.md#11-the-critical-fallacy-base64-encoding-is-not-encryption), https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/
 
 </details>
 
@@ -3189,7 +3189,7 @@ Which `imagePullPolicy` always pulls the image from the registry, even if a loca
 - Why not A: IfNotPresent pulls only when the image is absent locally.
 - Why not B: Never uses only the local image.
 - Why not D: Default is not a valid policy value.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/concepts/containers/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#8-runtime-threat-detection-falco-and-cis-benchmarks), https://kubernetes.io/docs/concepts/containers/
 
 </details>
 
@@ -3209,7 +3209,7 @@ A build system produces SLSA provenance for each image. What does the provenance
 - Why not A: vulnerability results are separate attestations.
 - Why not C: runtime logs are not part of the build provenance.
 - Why not D: RBAC is cluster configuration, not build metadata.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tasks/administer-cluster/verify-signed-artifacts/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#8-runtime-threat-detection-falco-and-cis-benchmarks), https://kubernetes.io/docs/tasks/administer-cluster/verify-signed-artifacts/
 
 </details>
 
@@ -3229,7 +3229,7 @@ Which audit policy stage logs only the request metadata, not the request or resp
 - Why not A: RequestResponse logs both bodies.
 - Why not C: None disables logging for the request.
 - Why not D: Detailed is not a valid stage.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#7-audit-logging-architecture), https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/
 
 </details>
 
@@ -3249,7 +3249,7 @@ An audit policy must log every read of a Secret in the `finance` namespace. Whic
 - Why not B: that selects Pods, not Secrets.
 - Why not C: stage None disables logging.
 - Why not D: that selects Deployments.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#7-audit-logging-architecture), https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/
 
 </details>
 
@@ -3269,7 +3269,7 @@ Which Falco rule field specifies the condition that triggers an alert?
 - Why not B: `output` defines the message, not the trigger.
 - Why not C: `priority` sets the severity.
 - Why not D: `description` is documentation.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://falco.org/docs/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#81-falco-runtime-monitoring-architecture), https://falco.org/docs/
 
 </details>
 
@@ -3289,7 +3289,7 @@ A runtime security tool uses eBPF to trace syscalls. What is the main advantage 
 - Why not A: eBPF runs in the kernel, not user space.
 - Why not C: eBPF does not require kernel recompilation.
 - Why not D: eBPF can trace syscalls, not just network traffic.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://ebpf.io/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#81-falco-runtime-monitoring-architecture), https://ebpf.io/what-is-ebpf/
 
 </details>
 
@@ -3309,7 +3309,7 @@ A security team needs audit logs to survive a compromised control plane. Which a
 - Why not A: a compromised control plane can delete local logs.
 - Why not C: a higher level increases detail but not durability.
 - Why not D: disabling logging removes the evidence.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#1-formal-foundations-the-4c-security-model-and-request-pipeline), https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/
 
 </details>
 
@@ -3329,7 +3329,7 @@ A Pod suddenly consumes 100% CPU and opens outbound connections to an unknown IP
 - Why not A: static scans run at build time and cannot detect runtime behavior.
 - Why not C: Pod Security Standards control Pod settings, not runtime behavior.
 - Why not D: RBAC audits API calls, not process behavior.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://falco.org/docs/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#1-formal-foundations-the-4c-security-model-and-request-pipeline), https://falco.org/docs/
 
 </details>
 
@@ -3349,7 +3349,7 @@ Which component exposes audit log metrics that can trigger alerts?
 - Why not B: the scheduler does not handle audit logs.
 - Why not C: the kubelet handles node-level logs, not API audit logs.
 - Why not D: CoreDNS handles DNS.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#7-audit-logging-architecture), https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/
 
 </details>
 
@@ -3369,7 +3369,7 @@ Which kube-apiserver flag enables both node and RBAC authorization?
 - Why not A: AlwaysAllow disables authorization.
 - Why not C: Node alone does not handle RBAC.
 - Why not D: AlwaysDeny denies everything.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/reference/access-authn-authz/authorization/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#1-formal-foundations-the-4c-security-model-and-request-pipeline), https://kubernetes.io/docs/reference/access-authn-authz/authorization/
 
 </details>
 
@@ -3389,7 +3389,7 @@ A cluster uses a KMS v2 plugin for Secrets encryption at rest. What is encrypted
 - Why not A: only Secrets and configured resources are encrypted, not the whole database.
 - Why not C: TLS certificates are not encrypted with the KMS key.
 - Why not D: kubelet certificates are not encrypted with the KMS key.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#9-secrets-encryption-at-rest-kms-v2-envelope-encryption), https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/
 
 </details>
 
@@ -3409,7 +3409,7 @@ Which command triggers a certificate renewal for a kubeadm cluster?
 - Why not B: `kubectl rotate-certs` is not a command.
 - Why not C: `kubeadm alpha certs` is not the current command path.
 - Why not D: `kubectl certificate renew` is not a command.
-- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md), https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-certs/
+- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md#22-certificate-lifecycles-and-manual-renewal), https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-certs/
 
 </details>
 
@@ -3429,7 +3429,7 @@ Which combination of kube-apiserver flags is the most secure for authentication 
 - Why not A: anonymous auth and AlwaysAllow disable security.
 - Why not C: anonymous auth is enabled and RBAC is missing.
 - Why not D: AlwaysAllow disables authorization.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/reference/access-authn-authz/authorization/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#1-formal-foundations-the-4c-security-model-and-request-pipeline), https://kubernetes.io/docs/reference/access-authn-authz/authorization/
 
 </details>
 
@@ -3449,7 +3449,7 @@ A bootstrap token has `usage-bootstrap-authentication: true` and `usage-bootstra
 - Why not B: bootstrap tokens do not encrypt Secrets.
 - Why not C: bootstrap tokens are for node joining, not cluster-admin.
 - Why not D: the token remains valid until its expiration.
-- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md), https://kubernetes.io/docs/reference/access-authn-authz/bootstrap-tokens/
+- Ref: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md#1-formal-foundations-the-declarative-cluster-bootstrap), https://kubernetes.io/docs/reference/access-authn-authz/bootstrap-tokens/
 
 </details>
 
@@ -3469,7 +3469,7 @@ Which RBAC verb is the most dangerous because it allows a subject to grant itsel
 - Why not A: `get` only reads.
 - Why not B: `list` only reads.
 - Why not D: `watch` only watches.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#31-privileged-and-dangerous-rbac-verbs), https://kubernetes.io/docs/reference/access-authn-authz/rbac/
 
 </details>
 
@@ -3489,7 +3489,7 @@ A Pod does not need to call the Kubernetes API. Which setting prevents it from a
 - Why not B: an empty `serviceAccountName` is invalid.
 - Why not C: `runAsNonRoot` does not affect token mounting.
 - Why not D: volumes do not control token projection.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#22-modern-architecture-bound-serviceaccount-tokens), https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/
 
 </details>
 
@@ -3509,7 +3509,7 @@ Which label aggregates a custom ClusterRole into the default `admin` role?
 - Why not B: that aggregates into `view`.
 - Why not C: that aggregates into `edit`.
 - Why not D: there is no `aggregate-to-cluster-admin` label.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#31-privileged-and-dangerous-rbac-verbs), https://kubernetes.io/docs/reference/access-authn-authz/rbac/
 
 </details>
 
@@ -3529,7 +3529,7 @@ A team needs to enforce a policy that rejects Pods without a `team` label. Which
 - Why not A: a mutating webhook adds the label rather than rejecting the Pod.
 - Why not C: Kyverno is an external controller; a built-in policy is simpler.
 - Why not D: scheduler plugins do not reject Pods for missing labels.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#6-declarative-admission-validatingadmissionpolicy-in-tree-cel), https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/
 
 </details>
 
@@ -3549,7 +3549,7 @@ Which NetworkPolicy best protects the API server from unexpected Pod traffic?
 - Why not B: egress policies do not protect the API server's ingress.
 - Why not C: allowing all ingress removes the protection.
 - Why not D: disabling the CNI breaks all cluster networking.
-- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md), https://kubernetes.io/docs/concepts/services-networking/network-policies/
+- Ref: [modules/07-networking-services-and-networkpolicy.md](../modules/07-networking-services-and-networkpolicy.md#4-endpoints-vs-endpointslices-kep-752), https://kubernetes.io/docs/concepts/services-networking/network-policies/
 
 </details>
 
@@ -3569,7 +3569,7 @@ Which Linux capability is considered the most dangerous because it grants a wide
 - Why not A: CAP_NET_BIND_SERVICE only allows binding to low ports.
 - Why not C: CAP_CHOWN only allows changing file ownership.
 - Why not D: CAP_SETUID only allows changing UIDs.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#1-formal-foundations-the-4c-security-model-and-request-pipeline), https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
 
 </details>
 
@@ -3589,7 +3589,7 @@ A Pod must use an AppArmor profile named `runtime/default`. Which annotation ena
 - Why not B: `securityContext` has no `apparmorProfile` field.
 - Why not C: the annotation key must be per container.
 - Why not D: there is no Pod-level `apparmorProfile` field.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tutorials/security/apparmor/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#42-compliant-restricted-pod-specification), https://kubernetes.io/docs/tutorials/security/apparmor/
 
 </details>
 
@@ -3609,7 +3609,7 @@ Audit the cluster for ClusterRoles that grant the `escalate` verb and remove tha
 - Why not B: deleting the role removes all of its permissions, breaking legitimate access.
 - Why not C: deleting bindings removes access entirely rather than removing the escalation verb.
 - Why not D: `kubectl auth can-i` checks a subject's permissions, not which verbs a role grants.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#31-privileged-and-dangerous-rbac-verbs), https://kubernetes.io/docs/reference/access-authn-authz/rbac/
 - Verification: [`examples/ts/15-hands-on-verification.test.ts`](../examples/ts/15-hands-on-verification.test.ts) › "auditRbacEscalate finds the escalate verb"
 
 </details>
@@ -3630,7 +3630,7 @@ Configure a container to drop all capabilities and add only `NET_BIND_SERVICE`, 
 - Why not B: adding ALL grants every capability.
 - Why not C: `privileged: true` grants all capabilities and host device access.
 - Why not D: dropping only NET_BIND_SERVICE leaves the other default capabilities in place.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#42-compliant-restricted-pod-specification), https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
 - Verification: [`examples/ts/15-hands-on-verification.test.ts`](../examples/ts/15-hands-on-verification.test.ts) › "evaluateCapabilities resolves the effective set"
 
 </details>
@@ -3651,7 +3651,7 @@ Verify an image signature with cosign and reject an unsigned image before admiss
 - Why not B: signing an image does not verify an existing image.
 - Why not C: `kubectl verify image` is not a kubectl command.
 - Why not D: kubeconform validates Kubernetes manifests, not image signatures.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/tasks/administer-cluster/verify-signed-artifacts/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#6-declarative-admission-validatingadmissionpolicy-in-tree-cel), https://kubernetes.io/docs/tasks/administer-cluster/verify-signed-artifacts/
 - Verification: [`examples/ts/15-hands-on-verification.test.ts`](../examples/ts/15-hands-on-verification.test.ts) › "verifyImageSignature validates the digest"
 
 </details>
@@ -3671,9 +3671,204 @@ Which RBAC verbs should be restricted to prevent privilege escalation? (Select a
 
 - Why not C: `get` only reads a resource.
 - Why not D: `list` only lists resources.
-- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md), https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+- Ref: [modules/11-security-hardening-and-cks.md](../modules/11-security-hardening-and-cks.md#22-modern-architecture-bound-serviceaccount-tokens), https://kubernetes.io/docs/reference/access-authn-authz/rbac/
 
 </details>
+
+---
+
+## Complete Scoring Key
+
+This complete scoring key covers all 186 questions in the bank with their official domain, type, difficulty, answer, and target module.
+
+| Question ID | Domain | Type | Difficulty | Correct Answer | Target Module |
+| :-- | :-- | :-- | :-- | :-- | :-- |
+| Q-K8S-001 | CKA Troubleshooting | single | 1 | B | Module 13 |
+| Q-K8S-002 | CKA Cluster Architecture | scenario | 2 | B | Module 10 |
+| Q-K8S-003 | CKA Services & Networking | single | 2 | B | Module 07 |
+| Q-K8S-004 | CKA Workloads & Scheduling | single | 1 | B | Module 04 |
+| Q-K8S-005 | CKA Storage | scenario | 2 | B | Module 09 |
+| Q-K8S-006 | CKA Troubleshooting | hands-on | 2 | A | Module 13 |
+| Q-K8S-007 | CKA Cluster Architecture | single | 1 | B | Module 02 |
+| Q-K8S-008 | CKA Services & Networking | multi | 2 | B, C, D | Module 07 |
+| Q-K8S-009 | CKA Workloads & Scheduling | scenario | 2 | C | Module 06 |
+| Q-K8S-010 | CKA Storage | single | 1 | C | Module 09 |
+| Q-K8S-011 | CKA Troubleshooting | scenario | 3 | B | Module 13 |
+| Q-K8S-012 | CKA Cluster Architecture | ordering | 2 | A | Module 02 |
+| Q-K8S-013 | CKA Services & Networking | single | 2 | B | Module 07 |
+| Q-K8S-014 | CKA Workloads & Scheduling | scenario | 2 | C | Module 06 |
+| Q-K8S-015 | CKA Storage | single | 2 | C | Module 04 |
+| Q-K8S-016 | CKA Troubleshooting | single | 1 | B | Module 13 |
+| Q-K8S-017 | CKA Cluster Architecture | single | 2 | B | Module 01 |
+| Q-K8S-018 | CKA Services & Networking | scenario | 2 | B | Module 07 |
+| Q-K8S-019 | CKA Workloads & Scheduling | single | 2 | B | Module 06 |
+| Q-K8S-020 | CKA Storage | scenario | 2 | B | Module 09 |
+| Q-K8S-021 | CKA Troubleshooting | single | 2 | B | Module 13 |
+| Q-K8S-022 | CKA Cluster Architecture | single | 2 | B | Module 02 |
+| Q-K8S-023 | CKA Services & Networking | scenario | 2 | B | Module 07 |
+| Q-K8S-024 | CKA Workloads & Scheduling | single | 2 | B | Module 06 |
+| Q-K8S-025 | CKA Storage | single | 2 | B | Module 09 |
+| Q-K8S-026 | CKA Troubleshooting | single | 1 | B | Module 06 |
+| Q-K8S-027 | CKA Troubleshooting | scenario | 2 | B | Module 13 |
+| Q-K8S-028 | CKA Troubleshooting | scenario | 2 | B | Module 13 |
+| Q-K8S-029 | CKA Troubleshooting | scenario | 3 | C | Module 10 |
+| Q-K8S-030 | CKA Troubleshooting | scenario | 2 | B | Module 07 |
+| Q-K8S-031 | CKA Troubleshooting | scenario | 2 | B | Module 10 |
+| Q-K8S-032 | CKA Troubleshooting | scenario | 3 | B | Module 01 |
+| Q-K8S-033 | CKA Troubleshooting | scenario | 2 | B | Module 03 |
+| Q-K8S-034 | CKA Troubleshooting | single | 1 | A | Module 13 |
+| Q-K8S-035 | CKA Troubleshooting | scenario | 3 | C | Module 14 |
+| Q-K8S-036 | CKA Troubleshooting | scenario | 2 | B | Module 09 |
+| Q-K8S-037 | CKA Troubleshooting | hands-on | 2 | B | Module 13 |
+| Q-K8S-038 | CKA Troubleshooting | scenario | 2 | B | Module 07 |
+| Q-K8S-039 | CKA Cluster Architecture | single | 1 | B | Module 03 |
+| Q-K8S-040 | CKA Cluster Architecture | single | 1 | B | Module 14 |
+| Q-K8S-041 | CKA Cluster Architecture | scenario | 2 | A | Module 10 |
+| Q-K8S-042 | CKA Cluster Architecture | single | 2 | A | Module 10 |
+| Q-K8S-043 | CKA Cluster Architecture | scenario | 3 | B | Module 10 |
+| Q-K8S-044 | CKA Cluster Architecture | ordering | 2 | B | Module 10 |
+| Q-K8S-045 | CKA Cluster Architecture | scenario | 3 | A | Module 10 |
+| Q-K8S-046 | CKA Cluster Architecture | single | 2 | A | Module 10 |
+| Q-K8S-047 | CKA Cluster Architecture | scenario | 2 | A | Module 02 |
+| Q-K8S-048 | CKA Cluster Architecture | scenario | 3 | B | Module 02 |
+| Q-K8S-049 | CKA Services & Networking | single | 1 | B | Module 03 |
+| Q-K8S-050 | CKA Services & Networking | single | 2 | C | Module 07 |
+| Q-K8S-051 | CKA Services & Networking | scenario | 2 | B | Module 07 |
+| Q-K8S-052 | CKA Services & Networking | scenario | 3 | B | Module 07 |
+| Q-K8S-053 | CKA Services & Networking | single | 2 | B | Module 07 |
+| Q-K8S-054 | CKA Services & Networking | scenario | 2 | B | Module 07 |
+| Q-K8S-055 | CKA Services & Networking | scenario | 3 | A | Module 03 |
+| Q-K8S-056 | CKA Workloads & Scheduling | single | 1 | B | Module 04 |
+| Q-K8S-057 | CKA Workloads & Scheduling | scenario | 2 | A | Module 06 |
+| Q-K8S-058 | CKA Workloads & Scheduling | single | 2 | B | Module 05 |
+| Q-K8S-059 | CKA Workloads & Scheduling | scenario | 3 | B | Module 06 |
+| Q-K8S-060 | CKA Storage | single | 2 | A | Module 09 |
+| Q-K8S-061 | CKA Services & Networking | multi | 2 | A, B | Module 07 |
+| Q-K8S-062 | CKAD Application Environment | single | 1 | B | Module 05 |
+| Q-K8S-063 | CKAD Application Design & Build | scenario | 2 | A | Module 12 |
+| Q-K8S-064 | CKAD Application Deployment | single | 2 | A | Module 04 |
+| Q-K8S-065 | CKAD Services & Networking | scenario | 2 | B | Module 08 |
+| Q-K8S-066 | CKAD Application Observability | single | 2 | B | Module 04 |
+| Q-K8S-067 | CKAD Application Environment | scenario | 2 | B | Module 05 |
+| Q-K8S-068 | CKAD Application Design & Build | hands-on | 2 | A | Module 12 |
+| Q-K8S-069 | CKAD Application Deployment | single | 2 | A | Module 04 |
+| Q-K8S-070 | CKAD Services & Networking | scenario | 2 | B | Module 07 |
+| Q-K8S-071 | CKAD Application Observability | scenario | 2 | B | Module 13 |
+| Q-K8S-072 | CKAD Application Environment | single | 2 | A | Module 11 |
+| Q-K8S-073 | CKAD Application Design & Build | scenario | 2 | B | Module 12 |
+| Q-K8S-074 | CKAD Application Deployment | scenario | 2 | B | Module 04 |
+| Q-K8S-075 | CKAD Services & Networking | single | 2 | B | Module 07 |
+| Q-K8S-076 | CKAD Application Observability | single | 2 | B | Module 13 |
+| Q-K8S-077 | CKAD Application Environment | scenario | 2 | A | Module 05 |
+| Q-K8S-078 | CKAD Application Design & Build | single | 2 | B | Module 12 |
+| Q-K8S-079 | CKAD Application Deployment | scenario | 2 | B | Module 04 |
+| Q-K8S-080 | CKAD Services & Networking | single | 2 | B | Module 08 |
+| Q-K8S-081 | CKAD Application Observability | scenario | 2 | B | Module 05 |
+| Q-K8S-082 | CKAD Application Environment | single | 2 | B | Module 05 |
+| Q-K8S-083 | CKAD Application Design & Build | scenario | 2 | B | Module 12 |
+| Q-K8S-084 | CKAD Application Deployment | single | 2 | B | Module 04 |
+| Q-K8S-085 | CKAD Services & Networking | scenario | 2 | B | Module 08 |
+| Q-K8S-086 | CKAD Application Observability | single | 2 | A | Module 04 |
+| Q-K8S-087 | CKAD Application Environment | single | 1 | B | Module 05 |
+| Q-K8S-088 | CKAD Application Environment | scenario | 2 | B | Module 05 |
+| Q-K8S-089 | CKAD Application Environment | scenario | 3 | B | Module 05 |
+| Q-K8S-090 | CKAD Application Environment | single | 1 | B | Module 05 |
+| Q-K8S-091 | CKAD Application Environment | scenario | 2 | A | Module 11 |
+| Q-K8S-092 | CKAD Application Environment | single | 3 | B | Module 11 |
+| Q-K8S-093 | CKAD Application Environment | single | 1 | B | Module 05 |
+| Q-K8S-094 | CKAD Application Environment | scenario | 3 | B | Module 04 |
+| Q-K8S-095 | CKAD Application Environment | single | 2 | C | Module 05 |
+| Q-K8S-096 | CKAD Application Environment | scenario | 3 | B | Module 05 |
+| Q-K8S-097 | CKAD Application Design & Build | single | 1 | B | Module 04 |
+| Q-K8S-098 | CKAD Application Design & Build | scenario | 3 | B | Module 04 |
+| Q-K8S-099 | CKAD Application Design & Build | single | 2 | B | Module 12 |
+| Q-K8S-100 | CKAD Application Design & Build | single | 1 | B | Module 12 |
+| Q-K8S-101 | CKAD Application Design & Build | single | 1 | A | Module 12 |
+| Q-K8S-102 | CKAD Application Design & Build | scenario | 3 | B | Module 12 |
+| Q-K8S-103 | CKAD Application Design & Build | scenario | 3 | B | Module 05 |
+| Q-K8S-104 | CKAD Application Deployment | single | 1 | A | Module 04 |
+| Q-K8S-105 | CKAD Application Deployment | scenario | 2 | A | Module 04 |
+| Q-K8S-106 | CKAD Application Deployment | single | 1 | A | Module 04 |
+| Q-K8S-107 | CKAD Application Deployment | scenario | 2 | B | Module 04 |
+| Q-K8S-108 | CKAD Application Deployment | scenario | 3 | B | Module 08 |
+| Q-K8S-109 | CKAD Application Deployment | scenario | 2 | A | Module 04 |
+| Q-K8S-110 | CKAD Application Deployment | scenario | 2 | A | Module 04 |
+| Q-K8S-111 | CKAD Services & Networking | single | 1 | B | Module 07 |
+| Q-K8S-112 | CKAD Services & Networking | scenario | 2 | B | Module 08 |
+| Q-K8S-113 | CKAD Services & Networking | single | 2 | C | Module 08 |
+| Q-K8S-114 | CKAD Services & Networking | scenario | 3 | A | Module 07 |
+| Q-K8S-115 | CKAD Services & Networking | single | 1 | A | Module 07 |
+| Q-K8S-116 | CKAD Services & Networking | scenario | 3 | B | Module 08 |
+| Q-K8S-117 | CKAD Services & Networking | scenario | 2 | C | Module 07 |
+| Q-K8S-118 | CKAD Application Observability | single | 1 | A | Module 13 |
+| Q-K8S-119 | CKAD Application Observability | single | 2 | A | Module 13 |
+| Q-K8S-120 | CKAD Application Observability | scenario | 2 | B | Module 13 |
+| Q-K8S-121 | CKAD Application Observability | scenario | 3 | B | Module 13 |
+| Q-K8S-122 | CKAD Application Environment | multi | 2 | A, B, D | Module 11 |
+| Q-K8S-123 | CKS Minimize Microservice Vulnerabilities | single | 2 | C | Module 11 |
+| Q-K8S-124 | CKS Supply Chain Security | scenario | 2 | B | Module 11 |
+| Q-K8S-125 | CKS Monitoring, Logging & Runtime Security | scenario | 2 | A | Module 11 |
+| Q-K8S-126 | CKS Cluster Setup | single | 2 | B | Module 11 |
+| Q-K8S-127 | CKS Cluster Hardening | scenario | 2 | A | Module 11 |
+| Q-K8S-128 | CKS System Hardening | single | 2 | A | Module 03 |
+| Q-K8S-129 | CKS Minimize Microservice Vulnerabilities | scenario | 2 | A | Module 11 |
+| Q-K8S-130 | CKS Supply Chain Security | single | 2 | A | Module 11 |
+| Q-K8S-131 | CKS Monitoring, Logging & Runtime Security | scenario | 2 | A | Module 11 |
+| Q-K8S-132 | CKS Cluster Setup | single | 2 | B | Module 11 |
+| Q-K8S-133 | CKS Cluster Hardening | scenario | 2 | A | Module 11 |
+| Q-K8S-134 | CKS System Hardening | single | 2 | B | Module 03 |
+| Q-K8S-135 | CKS Minimize Microservice Vulnerabilities | scenario | 2 | A | Module 11 |
+| Q-K8S-136 | CKS Supply Chain Security | single | 2 | B | Module 11 |
+| Q-K8S-137 | CKS Monitoring, Logging & Runtime Security | scenario | 2 | A | Module 11 |
+| Q-K8S-138 | CKS Cluster Setup | single | 2 | A | Module 11 |
+| Q-K8S-139 | CKS Cluster Hardening | scenario | 2 | A | Module 11 |
+| Q-K8S-140 | CKS System Hardening | single | 2 | A | Module 03 |
+| Q-K8S-141 | CKS Minimize Microservice Vulnerabilities | scenario | 2 | A | Module 11 |
+| Q-K8S-142 | CKS Supply Chain Security | single | 2 | A | Module 11 |
+| Q-K8S-143 | CKS Monitoring, Logging & Runtime Security | scenario | 2 | A | Module 11 |
+| Q-K8S-144 | CKS Cluster Setup | single | 2 | A | Module 10 |
+| Q-K8S-145 | CKS Cluster Hardening | scenario | 2 | A | Module 01 |
+| Q-K8S-146 | CKS System Hardening | single | 2 | A | Module 11 |
+| Q-K8S-147 | CKS Monitoring, Logging & Runtime Security | scenario | 2 | A | Module 11 |
+| Q-K8S-148 | CKS Minimize Microservice Vulnerabilities | single | 1 | C | Module 11 |
+| Q-K8S-149 | CKS Minimize Microservice Vulnerabilities | scenario | 2 | B | Module 11 |
+| Q-K8S-150 | CKS Minimize Microservice Vulnerabilities | scenario | 3 | B | Module 11 |
+| Q-K8S-151 | CKS Minimize Microservice Vulnerabilities | scenario | 3 | A | Module 11 |
+| Q-K8S-152 | CKS Minimize Microservice Vulnerabilities | scenario | 2 | B | Module 11 |
+| Q-K8S-153 | CKS Minimize Microservice Vulnerabilities | single | 1 | B | Module 11 |
+| Q-K8S-154 | CKS Minimize Microservice Vulnerabilities | scenario | 3 | A | Module 11 |
+| Q-K8S-155 | CKS Minimize Microservice Vulnerabilities | scenario | 3 | B | Module 11 |
+| Q-K8S-156 | CKS Supply Chain Security | single | 1 | C | Module 11 |
+| Q-K8S-157 | CKS Supply Chain Security | scenario | 2 | A | Module 11 |
+| Q-K8S-158 | CKS Supply Chain Security | single | 1 | B | Module 11 |
+| Q-K8S-159 | CKS Supply Chain Security | scenario | 3 | B | Module 11 |
+| Q-K8S-160 | CKS Supply Chain Security | scenario | 2 | A | Module 11 |
+| Q-K8S-161 | CKS Supply Chain Security | scenario | 3 | B | Module 05 |
+| Q-K8S-162 | CKS Supply Chain Security | single | 1 | C | Module 11 |
+| Q-K8S-163 | CKS Supply Chain Security | scenario | 3 | B | Module 11 |
+| Q-K8S-164 | CKS Monitoring, Logging & Runtime Security | single | 1 | B | Module 11 |
+| Q-K8S-165 | CKS Monitoring, Logging & Runtime Security | scenario | 2 | A | Module 11 |
+| Q-K8S-166 | CKS Monitoring, Logging & Runtime Security | single | 1 | A | Module 11 |
+| Q-K8S-167 | CKS Monitoring, Logging & Runtime Security | scenario | 3 | B | Module 11 |
+| Q-K8S-168 | CKS Monitoring, Logging & Runtime Security | scenario | 2 | B | Module 11 |
+| Q-K8S-169 | CKS Monitoring, Logging & Runtime Security | scenario | 3 | B | Module 11 |
+| Q-K8S-170 | CKS Monitoring, Logging & Runtime Security | single | 1 | A | Module 11 |
+| Q-K8S-171 | CKS Cluster Setup | single | 1 | B | Module 11 |
+| Q-K8S-172 | CKS Cluster Setup | scenario | 2 | B | Module 11 |
+| Q-K8S-173 | CKS Cluster Setup | single | 1 | A | Module 10 |
+| Q-K8S-174 | CKS Cluster Setup | scenario | 3 | B | Module 11 |
+| Q-K8S-175 | CKS Cluster Setup | scenario | 2 | A | Module 10 |
+| Q-K8S-176 | CKS Cluster Hardening | single | 1 | C | Module 11 |
+| Q-K8S-177 | CKS Cluster Hardening | scenario | 2 | A | Module 11 |
+| Q-K8S-178 | CKS Cluster Hardening | single | 1 | A | Module 11 |
+| Q-K8S-179 | CKS Cluster Hardening | scenario | 3 | B | Module 11 |
+| Q-K8S-180 | CKS Cluster Hardening | scenario | 2 | A | Module 07 |
+| Q-K8S-181 | CKS System Hardening | single | 1 | B | Module 11 |
+| Q-K8S-182 | CKS System Hardening | scenario | 2 | A | Module 11 |
+| Q-K8S-183 | CKS Cluster Hardening | hands-on | 2 | A | Module 11 |
+| Q-K8S-184 | CKS System Hardening | hands-on | 2 | A | Module 11 |
+| Q-K8S-185 | CKS Supply Chain Security | hands-on | 3 | A | Module 11 |
+| Q-K8S-186 | CKS Cluster Hardening | multi | 2 | A, B | Module 11 |
 
 ## Part 4: Mock Exams & Scoring Keys
 
@@ -3695,7 +3890,7 @@ Each mock exam follows the real exam's format, time limit, and domain mix. The r
 | 6 | Cluster Architecture | Create a kubeconfig context for a second cluster and switch `current-context` to it without editing the file manually. | `examples/ts/15-hands-on-verification.test.ts` › "evaluateKubeconfigContext selects the active context" |
 | 7 | Cluster Architecture | Take an etcd snapshot using the cluster's TLS certificates and verify its hash. | `examples/ts/10-cluster-lifecycle-and-kubeadm.test.ts` › "etcd snapshot backup verification detects corrupt or empty backups" |
 | 8 | Cluster Architecture | Check the expiration date of every cluster certificate and report any that expire within 30 days. | `examples/ts/15-hands-on-verification.test.ts` › "evaluateCertificateExpiry computes days remaining" |
-| 9 | Cluster Architecture | Restore an etcd snapshot into a new data directory and point the etcd static pod at it. | Lab walkthrough: [modules/10-cluster-lifecycle-and-kubeadm.md](../modules/10-cluster-lifecycle-and-kubeadm.md) §6.2 |
+| 9 | Cluster Architecture | Restore an etcd snapshot into a new data directory and point the etcd static pod at it. | `examples/ts/10-cluster-lifecycle-and-kubeadm.test.ts` › "etcd snapshot restore plan quiesces control plane, restores to new data dir, and repoints etcd static pod" |
 | 10 | Services & Networking | Create a Service that selects the `app=web` Pods and verify that its endpoints match the ready Pods. | `examples/ts/15-hands-on-verification.test.ts` › "evaluateServiceEndpoints matches the label selector" |
 | 11 | Services & Networking | Apply a NetworkPolicy that allows only the `frontend` Pods to reach the `backend` Pods on port 8080, and verify the isolation. | `examples/ts/15-hands-on-verification.test.ts` › "evaluateNetworkPolicyIngress allows the frontend Pods" |
 | 12 | Services & Networking | A Pod cannot resolve external hostnames. Inspect `/etc/resolv.conf`, explain the `ndots:5` behavior, and test an absolute lookup. | `examples/ts/07-networking-services-and-networkpolicy.test.ts` › "CoreDNS ndots:5 causes external domains with <5 dots to query cluster search domains first" |

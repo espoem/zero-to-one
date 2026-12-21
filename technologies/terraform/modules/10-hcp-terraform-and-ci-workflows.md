@@ -221,27 +221,26 @@ Strict Saved-Plan Architecture:
 
 ### Two-Stage Plan Verification Algorithm
 
-```
-Algorithm: VerifyAndApplySavedPlan
-Input: PlanArtifactPath, ExpectedChecksum, ApprovedCommitSHA
-Output: ExecutionResult
+<!-- algorithm: VERIFY_AND_APPLY_SAVED_PLAN lib=../examples/ts/lib/terraform-ci.ts#verifyAndApplyPlan -->
 
-1. CurrentCommit = Git.GetCurrentCommitSHA()
-2. if CurrentCommit != ApprovedCommitSHA then:
-3.     raise SecurityError("Pipeline commit SHA mismatch: approved " + ApprovedCommitSHA + " but running " + CurrentCommit)
-4. end if
-5. CalculatedChecksum = Crypto.SHA256(PlanArtifactPath)
-6. if CalculatedChecksum != ExpectedChecksum then:
-7.     raise IntegrityError("Plan artifact tampering detected! Checksum mismatch.")
-8. end if
-9. PlanMetadata = TerraformCore.InspectPlanFile(PlanArtifactPath)
-10. if PlanMetadata.IsStale(CurrentStateLineage, CurrentStateSerial) then:
-11.    raise ConcurrencyError("State lineage or serial changed since plan was generated. Stale plan rejected.")
-12. end if
-13. // Invariant: The plan file is bit-for-bit identical to the reviewed artifact and applies cleanly
-14. ExecutionResult = TerraformCore.ExecuteApply(PlanArtifactPath)
-15. return ExecutionResult
+```text
+VERIFY_AND_APPLY_SAVED_PLAN(PlanArtifactPath, ExpectedChecksum, ApprovedCommitSHA)
+1  currentCommit = git.currentCommit()
+2  if currentCommit != ApprovedCommitSHA then raise SecurityError("pipeline commit SHA mismatch")
+3  calculatedChecksum = SHA256(PlanArtifactPath)
+4  // invariant: the plan bytes applied are bit-for-bit those whose digest equals ExpectedChecksum
+5  if calculatedChecksum != ExpectedChecksum then raise IntegrityError("plan artifact tampered")
+6  metadata = terraform.inspectPlan(PlanArtifactPath)
+7  // invariant: state lineage and serial observed at apply equal the snapshot captured at plan time
+8  if metadata.isStale(currentStateLineage, currentStateSerial) then raise ConcurrencyError("stale plan")
+9  return terraform.applySavedPlan(PlanArtifactPath)
 ```
+
+**Complexity:** $O(P)$ SHA-256 time over the plan artifact of size $P$, plus one metadata inspection and one state comparison before apply.
+
+**Optimizations:** hashing the immutable plan artifact once at creation and verifying it immediately before apply detects cache tampering without re-planning; a central PR lock prevents stale-plan races, while speculative PR plans skip the state lock to keep review fast without granting mutation authority.
+
+**Implementation:** [terraform-ci.ts](../examples/ts/lib/terraform-ci.ts) (`generatePlanArtifact`, `verifyAndApplyPlan`, `triggerRun`, `resolveVariables`).
 
 ### Hardened Production GitLab CI Pipeline Specification
 
@@ -371,6 +370,34 @@ apply:
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Advisory run task failure still applies the plan**
+
+- **Naive assumption / failure mode:** A failed security or cost run task halts the HCP Terraform run before apply.
+- **Mechanism and observable signal:** Run tasks support advisory and mandatory enforcement; an advisory task returns a failed status that appears in the run timeline while the run remains eligible to apply, so a deployment proceeds despite a vulnerability or budget warning.
+- **Production practice and trade-off:** Mark security-blocking run tasks mandatory and keep advisory only for informational checks; mandatory enforcement stops dangerous plans but turns a third-party scanner outage into a pipeline blocker that needs an explicit break-glass process.
+
+**Case 2: Atlantis project lock discarded while a plan is in flight**
+
+- **Naive assumption / failure mode:** Manually discarding an Atlantis project lock simply unblocks the next pull request and is safe once reviewers approve it.
+- **Mechanism and observable signal:** The Atlantis lock serializes PR plan and apply operations per repository and directory; discarding it while a plan is still executing allows a second PR to run against the same directory, visible as concurrent run comments or backend state-lock contention on the same state key.
+- **Production practice and trade-off:** Verify that no Atlantis plan or apply is running before discarding a lock and require apply approval on the active PR; waiting adds queue latency, but it avoids competing applies and stale-plan surprises.
+
+## Expert and Niche Boundary Cases
+
+- **Plan artifact tamper rejection — Trigger:** A saved plan file is altered between plan and apply while metadata carries the original SHA-256 digest. **Observable signal:** The original buffer verifies as valid, while the tampered buffer throws `Integrity failure: Plan artifact was tampered with between plan and apply`. **Blast radius:** A forged plan could provision or destroy resources never reviewed. **Decision/containment rule:** Verify the plan artifact digest immediately before apply from an authenticated artifact store. Proof: [`../examples/ts/10-hcp-terraform-and-ci-workflows.test.ts`](../examples/ts/10-hcp-terraform-and-ci-workflows.test.ts) › `"CI/CD pipeline model: cryptographic plan artifact verification between plan and apply"` — asserts the unmodified artifact passes and the altered artifact is rejected.
+- **Speculative PR plans do not lock state — Trigger:** A pull request webhook triggers a speculative plan while a merge-commit pipeline triggers an apply run. **Observable signal:** The speculative run has `isSpeculative: true`, `acquiresStateLock: false`, and `canMutateState: false`, while the merge run acquires the lock and can mutate state. **Blast radius:** PR review cannot block production applies through state-lock contention, and cannot mutate state by accident. **Decision/containment rule:** Keep speculative PR runs read-only and reserve mutation authority for protected-branch apply runs. Proof: [`../examples/ts/10-hcp-terraform-and-ci-workflows.test.ts`](../examples/ts/10-hcp-terraform-and-ci-workflows.test.ts) › `"speculative plans in PR workflows do not acquire state locks"` — asserts the speculative and merge run flags.
+- **Variable-set hierarchy precedence — Trigger:** The same variable name is defined at organization, project, and workspace scopes in HCP Terraform. **Observable signal:** `AWS_DEFAULT_REGION` resolves to the workspace value `eu-west-1` and `COST_CENTER` resolves to the project value `ecommerce-platform`, overriding organization values. **Blast radius:** A narrower-scope override can silently redirect deployments or cost attribution for one workspace. **Decision/containment rule:** Keep shared defaults organization-wide and reserve workspace variables for genuinely local values with review. Proof: [`../examples/ts/10-hcp-terraform-and-ci-workflows.test.ts`](../examples/ts/10-hcp-terraform-and-ci-workflows.test.ts) › `"HCP Terraform variable sets hierarchy: organization vs project vs workspace scope"` — asserts workspace overrides organization and project overrides organization.
+
+## Continuity
+
+- **Previous module:** [Module 09: Infrastructure Import, Config Generation, Removed Blocks, Terraform Query, and Drift Remediation](09-import-refactoring-and-drift.md)
+- **Next module:** [Module 11: Provider Internals and the Plugin Framework: gRPC Protocol, Schemas, Plan Modifiers, and CRUD](11-provider-internals-and-plugin-framework.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Ordered route stop 10 of 12, the collaborative execution and CI pipeline governance layer.
+- **Cross-track ownership:** [gitlab-ci · Module 08 §3: OpenID Connect (OIDC) & `id_tokens` Architecture](../../gitlab-ci/modules/08-secrets-management-and-cloud-oidc.md#3-openid-connect-oidc--id_tokens-architecture) owns CI OIDC token claims and workload identity mechanics; this track adds Terraform collaboration and saved-plan pipeline integration.
+- **Cross-track ownership:** [security-identity · Module 07 §2: OpenID Provider Discovery & JWKS Architecture](../../../architecture/security-identity/modules/07-oidc-and-federation.md#2-openid-provider-discovery--jwks-architecture) owns OIDC discovery and JWKS validation; this track adds keyless cloud STS federation from Terraform CI pipelines.
+
 ## Interview Drill
 
 <details><summary>1. Why is executing `terraform apply` without an explicit plan file considered a severe anti-pattern in automated CI/CD pipelines?</summary>
@@ -463,8 +490,8 @@ apply:
 
 Every theoretical assertion and design pattern in this module is verified deterministically in the local test suite:
 
-- **Hermetic Test File**: [`../examples/ts/10-hcp-terraform-and-ci-workflows.test.ts`](../examples/ts/10-hcp-terraform-and-ci-workflows.test.ts)
-  - `testSavedPlanVerification()`: Proves the cryptographic checksum verification algorithm and verifies that tampered or stale plans are rejected before execution.
-  - `testAtlantisLockingEngine()`: Simulates centralized project/directory locking, verifying that concurrent PRs touching identical state paths are blocked.
-  - `testHttpBackendProtocol()`: Validates the HTTP REST lock/unlock protocol and verifies mutual exclusion error handling (HTTP 423).
-  - `testOidcTokenExchange()`: Simulates the cryptographic validation of CI JWT claims against cloud provider STS trust boundaries.
+- **Hermetic Test File**: [`../examples/ts/10-hcp-terraform-and-ci-workflows.test.ts`](../examples/ts/10-hcp-terraform-and-ci-workflows.test.ts) and implementation library [`../examples/ts/lib/terraform-ci.ts`](../examples/ts/lib/terraform-ci.ts)
+  - `CI/CD pipeline model: cryptographic plan artifact verification between plan and apply`: Proves tampered plan artifacts fail SHA-256 verification.
+  - `speculative plans in PR workflows do not acquire state locks`: Verifies speculative versus merge-commit run permissions.
+  - `HCP Terraform variable sets hierarchy: organization vs project vs workspace scope`: Verifies workspace and project override precedence.
+  - Live HCP Terraform, Atlantis, and GitLab HTTP backend integration remains non-executable in the hermetic harness.

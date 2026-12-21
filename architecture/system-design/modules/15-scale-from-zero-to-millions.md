@@ -1,4 +1,4 @@
-# Module 15 — Scale From Zero to Millions of Users: Progressive Architectural Evolution
+# Module 15: Scale From Zero to Millions of Users — Progressive Architectural Evolution
 
 Scaling a production system from one user to ten million daily active users is not a series of speculative rewrites; it is a disciplined engineering progression in which every new architectural layer relieves a measured bottleneck and is deferred until its distributed coordination tax is smaller than the local ceiling it removes. Grounded in Amdahl's Law (1967), Gustafson's Law (1988), Neil Gunther's Universal Scalability Law (1993/2007), the AWS Builders' Library (cell-based isolation, shuffle sharding, and static stability), DDIA 2e, and Alex Xu's _System Design Interview_ Vol. 1 Chapter 1, this module formalizes each transition from a single host to globally distributed, fault-isolated cells, compares the 2021 infrastructure baseline against 2026 production defaults, and backs every quantitative claim with deterministic TypeScript proofs.
 
@@ -430,6 +430,39 @@ Every quantitative model and failure mode in this module is backed by determinis
 | **Async Replica Stale Read vs. LSN Pinning** | `PrimaryReplicaCluster` with `120 ms` WAL lag | Negative test proving immediate naive replica read returns stale `'old-bio'` at `t = 10 ms`, while `readWithLsnPin` routes safely to primary and shifts back to replica once caught up. |
 | **Shuffle Sharding Blast Radius** | `assignShuffleShard` vs. `assignFixedShard` ($N = 8, k = 2$, 2,800 tenants) + `fast-check` property test | Proves poison-pill tenant total-outage overlap drops from `~25%` (`1/4`) to `~3.57%` (`1/28`, `> 5×` reduction) and verifies deterministic sorted $k$-subset invariants across 200 seeds. |
 | **Autoscaler Cold-Start Thrashing** | `simulateAutoscaler` separating `trackInflightBoots` and `scaleDownCooldownTicks` (`bootDelayTicks = 3`) | Negative tests proving naive scaling without in-flight boot tracking thrashes `>= 2×` more than stabilized HPA, and that even with in-flight boot tracking enabled, zero cooldown still flaps more than hysteresis + cooldown stabilization. |
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Queue-depth autoscaling exhausts database connections**
+
+- **Naive assumption / failure mode:** Scaling workers on queue depth fixes backlog because more workers drain the queue faster.
+- **Mechanism and observable signal:** Each new pod opens its own database pool, so fleet connections exceed the database limit; connection errors are retried into the same queue the autoscaler watches, which scales further until the database rejects connections outright; the signal is replica count, connection-count saturation, and worker error rate rising together with a lag.
+- **Production practice and trade-off:** Budget database connections fleet-wide (pool per pod derived from the replica cap, ideally behind a pooler), cap replicas by that budget, and scale on downstream saturation signals instead of raw queue depth (see [§2.5](#25-stage-9-telemetry-automation-and-autoscaling-stability)); the trade-off is a hard ceiling on worker parallelism in exchange for queue drain that does not convert a backlog into a database outage.
+
+**Case 2: Region evacuation serves stale configuration epoch**
+
+- **Naive assumption / failure mode:** Evacuating a region by shifting traffic weights completes the failover, because serving capacity in the surviving region is the only prerequisite.
+- **Mechanism and observable signal:** The surviving region still serves a stale feature-flag snapshot or configuration epoch, so evacuated traffic is priced or routed by outdated rules; the signal is error and conversion divergence confined to the evacuated region with a configuration-version skew metric between regions.
+- **Production practice and trade-off:** Gate the traffic shift on a readiness check that the target region has applied the target configuration epoch, and roll the shift forward per percentage while comparing region-versioned business metrics (see [§2.4](#24-stage-68-multi-region-topologies-message-queues-and-database-sharding)); the trade-off is slower evacuation against serving the highest-traffic moment with the wrong configuration.
+
+## Expert and Niche Boundary Cases
+
+- **USL retrograde scaling past N_max (beta > 0) — Trigger:** a capacity plan extrapolates a Gunther USL fit with positive coherency (`alpha = 0.05`, `beta = 0.005`) well past the fitted peak. **Observable signal:** relative capacity at `N = 64` falls below 55% of capacity at the peak near `N_max ≈ 13.78`, instead of plateauing. **Blast radius:** fleet-wide efficiency and cost until the topology is re-capped below the peak. **Decision/containment rule:** fit across several node counts, plan against the lower confidence bound of the peak, and partition into cells instead of growing one cluster past it. Proof: [`../examples/09-scaling-evolution.test.ts`](../examples/09-scaling-evolution.test.ts) › `"Negative test: Gunther's USL exhibits retrograde scaling past N_max when coherency beta > 0"` — asserts `N_max` between 13 and 14.5, peak capacity above 5.0, and capacity at `N = 64` below `0.55` times peak capacity.
+
+- **Shuffle-shard reassignment churn — Trigger:** increasing the worker pool recomputes every tenant's subset at once, coincidentally with a deploy, so warm caches and sessions are invalidated fleet-wide. **Observable signal:** assignment-change rate spikes with a simultaneous cold-cache latency bump across tenants that previously shared nothing. **Blast radius:** all tenants briefly, defeating the isolation the scheme exists to provide. **Decision/containment rule:** version assignment epochs, overlap old and new subsets during transitions, and warm or drain instead of flipping mappings atomically. Proof: non-executable — increasing the worker pool and recomputing tenant subsets, with cache and session invalidation, is not modeled in `../examples/`; baseline [`../examples/09-scaling-evolution.test.ts`](../examples/09-scaling-evolution.test.ts) › `"Shuffle sharding cuts multi-tenant poison-pill blast radius from 1/4 (25%) to ~1/28 (3.57%) at identical worker count"`, `"Property test: Shuffle shard allocator always returns k distinct in-range sorted workers deterministically"` covers only blast-radius ratios and deterministic sorted subsets, not proof of reassignment churn; see [§3.2](#32-shuffle-sharding-combinatorics).
+
+- **Resolver TTL clamping plus connection reuse — Trigger:** recursive resolvers clamp the new low TTL upward, and clients hold long-lived HTTP/2 connections to the evacuating region. **Observable signal:** origin request share by region stays skewed for tens of minutes after DNS answers flip, visible in server-side logs rather than resolver telemetry. **Blast radius:** evacuation duration for a minority of clients, concentrated behind large resolvers. **Decision/containment rule:** combine anycast front doors with connection draining and max-age on the load balancer, and measure evacuation by origin share, not by published TTL. Proof: non-executable — resolver TTL clamping is not modeled in `../examples/`; the failure mode in [§4](#4-production-gotchas-and-failure-modes) item 5 defines the observable.
+
+## Continuity
+
+- **Previous module:** [Module 14: Canonical Designs III](14-canonical-designs-transactional-and-staff.md) supplies the per-design deep dives that this module re-composes into a growth path.
+- **Next module:** [Module 16: Distributed KV Store](16-distributed-key-value-store.md) takes one component from the scaling blueprint and designs it from first principles.
+- **Study path:** [STUDY-PATH.md — Stop 7 practice shelf](../STUDY-PATH.md#stop-7-practice-shelf-by-archetype) places this module on the **Scaling, patterns, and vocabulary** archetype route; its mastery-ladder row is in [§2.2](../STUDY-PATH.md#22-practice-shelf-modules-19).
+- **Cross-track ownership:** [dsa · Module 14 §1: Parallel Computation: The Work-Span Model and Brent's Theorem](../../../algorithms/dsa/modules/14-parallel-algorithms-concurrency-and-interview-execution.md#1-parallel-computation-the-work-span-model-and-brents-theorem) owns parallelism bounds theory; this track adds USL fitting and staged capacity composition.
+- **Cross-track ownership:** [networking · Module 08 §6: Caching Dynamics: Negative Caching & Serve-Stale](../../../architecture/networking/modules/08-dns.md#6-caching-dynamics-negative-caching--serve-stale) owns DNS caching mechanics; this track adds evacuation measurement by origin share and anycast routing composition.
+- **Cross-track ownership:** [data-systems · Module 08 §1: Partitioning Strategies: Range, Hash, and Consistent Hashing](../../../architecture/data-systems/modules/08-partitioning-sharding-and-routing.md#1-partitioning-strategies-range-hash-and-consistent-hashing) owns partitioning theory; this track adds cell counting, shuffle-shard combinatorics, and when not to shard at all.
 
 ---
 

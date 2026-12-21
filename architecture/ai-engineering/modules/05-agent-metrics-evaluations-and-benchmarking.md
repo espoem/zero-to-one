@@ -78,7 +78,7 @@ Using an LLM judge scales rubric grading across thousands of test cases, but raw
 | **Position Bias** | Prefers Candidate A (or B) purely by prompt slot order | Run pairwise comparisons **twice with swapped order** `(A, B)` and `(B, A)`; average or mark ties |
 | **Verbosity Bias** | Rewards longer, padded prose over concise accurate answers | Enforce length-controlled pairwise comparisons or discrete rubric checklists |
 | **Self-Enhancement Bias** | Model $M$ scores outputs from family $M$ higher than peer families | **Never judge a generator with its own model family**; use an independent cross-family judge |
-| **Authority / Sycophancy Bias** | Swayed by confident tone, fake citations, or `"As a Senior Engineer..."` | Strip credentials/citations from unverified prose and blind model identity |
+| **Authority / Sycophancy Bias** | Swayed by confident tone, fake citations, or `"As a domain authority..."` | Strip credentials/citations from unverified prose and blind model identity |
 | **Format Bias** | Penalizes valid answers lacking Markdown headers or bullet lists | Normalize output formatting before passing candidates to the judge |
 | **Leniency / Central Tendency** | Clusters `1–5` ratings around `4` with poor discrimination | Use **integer discrete rubrics** (`0/1/2` or binary criteria) with concrete anchor exemplars |
 
@@ -116,9 +116,41 @@ Public leaderboards overstate production performance because benchmark test ques
 
 ---
 
-## 6. Case Study: Uncovering a Broken RAG Upgrade Before Production
+## 6.. Illustrative Composite Case Study: Uncovering a Broken RAG Upgrade Before Production
+
+_All figures and incident details in this scenario are synthetic teaching values, not benchmark results from a published deployment._
 
 A legal-research team swapped their retriever embedding model and upgraded their generator, seeing `Answer Relevancy` rise from `0.81` to `0.86` in an informal LLM-judge check. Running the full **Ragas 0.4.4** + **8-metric** gate blocked the release after revealing two hidden regressions: (1) `Context Precision@5` dropped from `0.88` to `0.59` because an un-renormalized embedding slice pushed relevant clauses to ranks 4–5; and (2) `Faithfulness` fell from `0.94` to `0.78` because the new generator extrapolated statutory deadlines not present in the retrieved chunks (`Answer Relevancy` stayed high only because the hallucinated answers sounded directly responsive to the prompt!). Pinning `Faithfulness >= 0.92` and `Context Precision@5 >= 0.85` as hard CI gates caught the silent accuracy drop prior to customer exposure.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Floating judge-model alias silently shifting CI gate strictness**
+
+- **Naive assumption / failure mode:** Evaluation CI invokes a floating model alias (e.g., `judge-latest`) to grade pull requests, assuming unchanged rubric prompts produce stationary scores over time.
+- **Mechanism and observable signal:** When the provider rotates weights behind the alias, baseline pass rates jump or fall across every open PR simultaneously even though candidate code did not change; Cohen's $\kappa$ against the fixed human-labeled canary set drops below `0.75`.
+- **Production practice and trade-off:** Pin immutable dated judge snapshots, run a fixed calibration canary slice alongside PR evals, and block automated merges whenever canary agreement drifts until re-calibrated; trade periodic manual re-labeling effort for trustworthy CI regression gates.
+
+**Case 2: Shipping a `pass@5`-winning model to a single-attempt customer workflow**
+
+- **Naive assumption / failure mode:** Model selection picks the candidate with the highest `pass@5` score on a coding/agent benchmark for a live customer-support agent that runs once per ticket without a test oracle.
+- **Mechanism and observable signal:** High-temperature sampling yields strong best-of-5 capability while per-attempt reliability collapses (`pass^5 = p^5` drops steeply below `pass@5`), driving rising production `override_rate` and `escalation_rate` despite impressive offline benchmark charts.
+- **Production practice and trade-off:** Gate single-shot user-facing workflows on `pass^k` across multi-seed trials (`N >= 3`) and reserve `pass@k` strictly for verifiable search/synthesis loops; trade extra offline eval compute (`k×` runs) for accurate production reliability estimates.
+
+## Expert and Niche Boundary Cases
+
+- **McNemar paired sample-size singularity when $\psi \le \delta^2$ — Trigger:** Computing `pairedProportionSampleSizePairs` with a discordant-pair rate $\psi$ at or below $\delta^2$ (e.g., `0.0004` at `delta = 0.02`). **Observable signal:** $\sqrt{\psi - \delta^2}$ becomes zero or imaginary, so an unguarded formula returns `NaN` or silently under-sizes the golden suite instead of failing loudly. **Blast radius:** Teams treat an uninformative zero-discordance pilot as sufficient proof to promote a model change. **Decision/containment rule:** Guard `discordantRate > delta ** 2` explicitly, estimate $\psi$ from a pilot run, and fall back to a larger pilot when too few cases flip. Proof: [`../examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts) › `"paired golden-suite upgrade uses discordant pairs; 8% discordance needs ~1568 pairs"` — asserts `pairedProportionSampleSizePairs(0.08, 0.02) === 1568` and that `pairedProportionSampleSizePairs(0.0004, 0.02)` throws `RangeError`.
+- **Two-arm CI non-overlap mistake halving statistical power — Trigger:** Sizing an independent A/B evaluation strictly for a 95% confidence-interval half-width equal to the target delta (`powerZ = 0`) instead of `80%` power (`Z_80`). **Observable signal:** Total sample count lands near `~3,758` (`~50%` power) instead of `~7,678` (`80%` power) for a `0.90 → 0.88` regression. **Blast radius:** Half of real 2-point regressions pass CI unnoticed due to Type II error. **Decision/containment rule:** Include explicit `z_{1-\beta}` in unpaired sample-size planning, or replay identical cases in a paired suite driven by discordant rate $\psi$. Proof: [`../examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts) › `"independent two-sample 2-point drop needs ~3758 cases for CI and ~7678 for 80% power"` — asserts total CI-boundary samples lie in `3600..3800` and 80%-power samples lie in `7600..7800`.
+- **Pretraining benchmark contamination inflating public leaderboard ranks — Trigger:** Selecting a model using public static benchmarks whose prompts overlap web-scale pretraining corpora. **Observable signal:** Strong leaderboard scores fail to translate onto private post-cutoff production tickets, with sharp drops in `TSR` and `Faithfulness` immediately after launch. **Blast radius:** Costly model migration and user-facing accuracy regressions hidden until live exposure. **Decision/containment rule:** Maintain private, time-sliced golden datasets built from anonymized post-cutoff production traffic and rotate held-out slices quarterly; see [§5](#5-benchmarking-models-contamination--pareto-frontiers). Proof: non-executable — detecting memorization requires private post-cutoff traffic logs unavailable in `../examples/`.
+
+## Continuity
+
+- **Previous module:** [Module 04: Agent Harness & Orchestration Engineering](04-agent-harness-and-orchestration-engineering.md)
+- **Next module:** [Module 06: LLMOps — Serving, Observability & CI/CD](06-llmops-serving-observability-and-cicd.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-seven-stages-nine-modules) — Stage 4 (Measurement & release).
+- **Cross-track ownership:** [ml-foundations · Module 02 §3: Classification, Calibration, and Regression Metrics](../../../algorithms/ml-foundations/modules/02-ml-fundamentals-and-metrics.md#3-classification-calibration-and-regression-metrics) owns general precision/recall/Brier classification theory; this track adds the 8 operational agent metrics, Ragas 0.4.4, LLM-as-a-judge bias controls, and paired eval power sizing.
+- **Cross-track ownership:** [system-design · Module 25 §3.2: Why Verbalized LLM Confidence Fails](../../system-design/modules/25-reliable-ai-systems.md#32-why-verbalized-llm-confidence-fails-calibration-ece-brier-score-and-drift) owns ECE/Brier uncertainty calibration; this track adds trajectory evals, Cohen's $\kappa$ judge gating, and benchmark contamination controls.
 
 ---
 

@@ -1,6 +1,6 @@
 # Redis Certified Associate Developer: Preparation Question Bank
 
-A bank of 65 original practice questions for the **Redis Certified Associate Developer** exam (2026 relaunch: about 65 questions, 90 minutes, 70 % to pass), with a full-length mock exam at the end ([Mock exam](#mock-exam)). The bank doubles as preparation for a senior backend interview on Redis (caching, rate limiting, locks, queues, failure modes).
+A bank of 65 original practice questions for the **Redis Certified Associate Developer** exam (2026 relaunch: about 65 questions, 90 minutes, 70 % to pass), with a full-length mock exam at the end ([Mock exam](#mock-exam)). The bank doubles as preparation for a backend system-design interview on Redis (caching, rate limiting, locks, queues, failure modes).
 
 **How to use it.** Answer first, then open the answer. Every explanation says why each wrong option is wrong, and links to the teaching module heading and to an official redis.io page. Questions tagged `hands-on` can be reproduced against a real server; each names the existing test in [`examples/ts/`](../examples/ts/) that proves the answer.
 
@@ -380,7 +380,7 @@ Which statement about Redis threading is precisely correct?
 - Why not A: Redis has been multi-threaded for I/O since 6.0, and 8.0 replaced that implementation.
 - Why not B: I/O threads do not parallelise execution of commands on the data.
 - Why not C: Redis multiplexes sockets with `epoll`/`kqueue` on an event loop.
-- Ref: [modules/01-model-architecture-and-protocol.md](../modules/01-model-architecture-and-protocol.md#22-what-is-not-on-the-main-thread), https://redis.io/docs/latest/develop/get-started/faq/
+- Ref: [modules/01-model-architecture-and-protocol.md](../modules/01-model-architecture-and-protocol.md#2-process-architecture-one-command-thread-several-helpers), https://redis.io/docs/latest/develop/get-started/faq/
 
 </details>
 
@@ -643,25 +643,23 @@ Producers append with `XADD events MAXLEN ~ 100000 …`. A reporting service rea
 
 A worker `w` uses a list-based reliable queue. Put the events of a crash and recovery in order.
 
-- A) Another worker's `BLMOVE` delivers the job again
-- B) The reaper sees that the heartbeat of `w` is gone and moves the job back with `LMOVE processing:w queue RIGHT LEFT`
-- C) Worker `w` crashes before it acknowledges the job with `LREM`
-- D) The heartbeat key `worker:w`, refreshed with `SET worker:w alive EX 30`, expires
-- E) Worker `w` runs `BLMOVE queue processing:w RIGHT LEFT 0`, so the job now exists only in `processing:w`
+- A) `w` runs `BLMOVE queue processing:w RIGHT LEFT 0` → `w` crashes before `LREM` → the heartbeat key expires → the reaper moves the job back with `LMOVE processing:w queue RIGHT LEFT` → another worker's `BLMOVE` delivers the job again
+- B) `w` crashes before `LREM` → the heartbeat key expires → `w` runs `BLMOVE queue processing:w RIGHT LEFT 0` → the reaper moves the job back → another worker's `BLMOVE` delivers the job again
+- C) `w` runs `BLMOVE queue processing:w RIGHT LEFT 0` → the reaper moves the job back → `w` crashes before `LREM` → the heartbeat key expires → another worker's `BLMOVE` delivers the job again
+- D) `w` runs `BLMOVE queue processing:w RIGHT LEFT 0` → `w` crashes before `LREM` → the reaper moves the job back → the heartbeat key expires → another worker's `BLMOVE` delivers the job again
+- E) `w` runs `BLMOVE queue processing:w RIGHT LEFT 0` → `w` crashes before `LREM` → another worker's `BLMOVE` delivers the job again → the heartbeat key expires → the reaper moves the job back
 
 <details><summary>Answer</summary>
 
-**E, C, D, B, A.** `BLMOVE` is atomic, so a job is never in neither list; the crash leaves it in the processing list; the missing heartbeat identifies the dead worker; the reaper requeues the job; another worker processes it. This is at-least-once delivery, so jobs must be idempotent. A plain `BRPOP` would have lost the job when the worker crashed.
+**A.** `BLMOVE` is atomic, so the job moves into `processing:w` and remains there across the crash. Its heartbeat key expires, the reaper returns the job to the source queue, and another worker's `BLMOVE` delivers it again. This is at-least-once delivery, so jobs must be idempotent; plain `BRPOP` would have lost the job at the crash.
 
-- Why not another order: the reaper can only act after the heartbeat has expired, and the job can be delivered again only after it is back in `queue`.
-- Verification (related): [examples/ts/integration/06-messaging.test.ts](../examples/ts/integration/06-messaging.test.ts) › `BLMOVE reliable queue: the job survives in the processing list until acknowledged`.
+- Why not B: `BLMOVE` must place the job in `processing:w` before the crash, otherwise the reaper has nothing to recover.
+- Why not C: the reaper can only act after the heartbeat key has expired, which happens after the crash.
+- Why not D: the reaper cannot requeue the job before it observes the expired heartbeat.
+- Why not E: another worker cannot receive the job from `queue` until the reaper has moved it back from `processing:w`.
 - Ref: [modules/06-messaging-pubsub-streams-and-queues.md](../modules/06-messaging-pubsub-streams-and-queues.md#3-lists-as-queues-and-the-reliable-queue-pattern), https://redis.io/docs/latest/commands/blmove/
 
 </details>
-
----
-
-## Domain 2: Caching strategies and expiration
 
 ### Q-RCAD-031 · D2 Caching strategies and expiration · difficulty 1 · single
 
@@ -868,17 +866,20 @@ What does raising `maxmemory-samples` from 5 to 10 do?
 
 Put the steps of default-mode, server-assisted client-side caching (RESP3, one connection) in the correct order.
 
-- A) The server pushes an `invalidate` message naming the key to client 1
-- B) Client 1 sends `CLIENT TRACKING ON`
-- C) Client 1 removes the key from its near cache; its next read goes to Redis
-- D) Client 2 modifies the key, for example with `SET`
-- E) Client 1 reads the key with `GET` and stores the reply locally; the server records that client 1 may have cached it
+- A) Client 1 sends `CLIENT TRACKING ON` → client 1 reads the key with `GET` and stores it locally → client 2 modifies the key with `SET` → the server pushes an `invalidate` naming the key to client 1 → client 1 removes the key from its near cache
+- B) Client 1 reads the key with `GET` and stores it locally → client 1 sends `CLIENT TRACKING ON` → client 2 modifies the key with `SET` → the server pushes an `invalidate` → client 1 removes the key from its near cache
+- C) Client 1 sends `CLIENT TRACKING ON` → client 1 reads the key with `GET` and stores it locally → the server pushes an `invalidate` → client 2 modifies the key with `SET` → client 1 removes the key from its near cache
+- D) Client 1 sends `CLIENT TRACKING ON` → client 2 modifies the key with `SET` → client 1 reads the key with `GET` → the server pushes an `invalidate` → client 1 removes the key from its near cache
+- E) Client 1 reads the key with `GET` and stores it locally → client 2 modifies the key with `SET` → client 1 sends `CLIENT TRACKING ON` → the server pushes an `invalidate` → client 1 removes the key from its near cache
 
 <details><summary>Answer</summary>
 
-**B, E, D, A, C.** Tracking is enabled first; a read registers the key in the server's invalidation table; a write by anyone triggers the push; the client drops its copy.
+**A.** Tracking is enabled first; a read after that registers the key in the server's invalidation table; a write by anyone triggers the push; the client drops its cached copy so the next read goes to Redis.
 
-- Why not another order: the server only tracks keys the client has read after tracking was enabled, so `GET` cannot precede `CLIENT TRACKING ON`, and the push cannot be sent before the modification.
+- Why not B: the server only tracks keys read after tracking is enabled, so the `GET` cannot precede `CLIENT TRACKING ON`.
+- Why not C: the invalidation push is caused by the modification, so the write must precede it.
+- Why not D: the key is not tracked until client 1 reads it after enabling tracking.
+- Why not E: neither the read nor the write is tracked while tracking is still off.
 - Ref: [modules/04-caching-patterns.md](../modules/04-caching-patterns.md#5-server-assisted-client-side-caching), https://redis.io/docs/latest/develop/clients/client-side-caching/
 
 </details>
@@ -1472,75 +1473,75 @@ Take the questions in this order (position, then question).
 
 ### Scoring key
 
-Cover this section until you have answered all questions. For `ordering` questions the key is the correct sequence; for `multi` questions it is the set of correct options.
+Cover this section until you have answered all questions. For `ordering` questions the key is the correct option letter; for `multi` questions it is the set of correct options.
 
-| Question | Domain | Type     | Difficulty | Key           |
-| -------- | ------ | -------- | ---------- | ------------- |
-| 001      | D1     | single   | 1          | B             |
-| 002      | D1     | single   | 1          | D             |
-| 003      | D1     | single   | 2          | A             |
-| 004      | D1     | multi    | 2          | A, C          |
-| 005      | D1     | scenario | 3          | A             |
-| 006      | D1     | single   | 2          | B             |
-| 007      | D1     | single   | 1          | D             |
-| 008      | D1     | single   | 3          | A             |
-| 009      | D1     | single   | 2          | C             |
-| 010      | D1     | single   | 3          | B             |
-| 011      | D1     | hands-on | 2          | C             |
-| 012      | D1     | single   | 1          | C             |
-| 013      | D1     | single   | 2          | B             |
-| 014      | D1     | scenario | 2          | B             |
-| 015      | D1     | single   | 3          | C             |
-| 016      | D1     | scenario | 2          | C             |
-| 017      | D1     | single   | 1          | D             |
-| 018      | D1     | multi    | 2          | A, D          |
-| 019      | D1     | scenario | 2          | D             |
-| 020      | D1     | multi    | 3          | B, C          |
-| 021      | D1     | scenario | 2          | D             |
-| 022      | D1     | scenario | 3          | B             |
-| 023      | D1     | single   | 2          | A             |
-| 024      | D1     | scenario | 1          | C             |
-| 025      | D1     | single   | 2          | D             |
-| 026      | D1     | single   | 2          | A             |
-| 027      | D1     | hands-on | 2          | B             |
-| 028      | D1     | single   | 2          | C             |
-| 029      | D1     | scenario | 3          | D             |
-| 030      | D1     | ordering | 3          | E, C, D, B, A |
-| 031      | D2     | single   | 1          | C             |
-| 032      | D2     | single   | 2          | B             |
-| 033      | D2     | single   | 2          | C             |
-| 034      | D2     | single   | 2          | D             |
-| 035      | D2     | scenario | 2          | A             |
-| 036      | D2     | multi    | 2          | B, C          |
-| 037      | D2     | scenario | 2          | A             |
-| 038      | D2     | scenario | 3          | D             |
-| 039      | D2     | scenario | 2          | A             |
-| 040      | D2     | single   | 2          | B             |
-| 041      | D2     | ordering | 2          | B, E, D, A, C |
-| 042      | D2     | scenario | 3          | B             |
-| 043      | D2     | scenario | 3          | C             |
-| 044      | D3     | scenario | 2          | A             |
-| 045      | D3     | scenario | 2          | D             |
-| 046      | D3     | single   | 1          | A             |
-| 047      | D3     | scenario | 3          | B             |
-| 048      | D3     | single   | 1          | C             |
-| 049      | D3     | scenario | 3          | A             |
-| 050      | D3     | scenario | 2          | A             |
-| 051      | D3     | single   | 1          | D             |
-| 052      | D3     | single   | 2          | A             |
-| 053      | D3     | scenario | 3          | C             |
-| 054      | D4     | scenario | 2          | D             |
-| 055      | D4     | scenario | 2          | D             |
-| 056      | D4     | hands-on | 2          | B             |
-| 057      | D4     | single   | 2          | A             |
-| 058      | D4     | scenario | 3          | C             |
-| 059      | D4     | scenario | 3          | B             |
-| 060      | D4     | hands-on | 2          | D             |
-| 061      | D5     | scenario | 2          | D             |
-| 062      | D5     | scenario | 3          | C             |
-| 063      | D5     | hands-on | 2          | B             |
-| 064      | D5     | single   | 2          | C             |
-| 065      | D5     | single   | 1          | A             |
+| Question ID | Domain | Type | Difficulty | Correct answer | Target module |
+| --- | --- | --- | --- | --- | --- |
+| Q-RCAD-001 | D1 Data Modeling with Redis data structures | single | 1 | B | Module 02 |
+| Q-RCAD-002 | D1 Data Modeling with Redis data structures | single | 1 | D | Module 02 |
+| Q-RCAD-003 | D1 Data Modeling with Redis data structures | single | 2 | A | Module 02 |
+| Q-RCAD-004 | D1 Data Modeling with Redis data structures | multi | 2 | A, C | Module 02 |
+| Q-RCAD-005 | D1 Data Modeling with Redis data structures | scenario | 3 | A | Module 02 |
+| Q-RCAD-006 | D1 Data Modeling with Redis data structures | single | 2 | B | Module 02 |
+| Q-RCAD-007 | D1 Data Modeling with Redis data structures | single | 1 | D | Module 02 |
+| Q-RCAD-008 | D1 Data Modeling with Redis data structures | single | 3 | A | Module 02 |
+| Q-RCAD-009 | D1 Data Modeling with Redis data structures | single | 2 | C | Module 08 |
+| Q-RCAD-010 | D1 Data Modeling with Redis data structures | single | 3 | B | Module 02 |
+| Q-RCAD-011 | D1 Data Modeling with Redis data structures | hands-on | 2 | C | Module 02 |
+| Q-RCAD-012 | D1 Data Modeling with Redis data structures | single | 1 | C | Module 07 |
+| Q-RCAD-013 | D1 Data Modeling with Redis data structures | single | 2 | B | Module 02 |
+| Q-RCAD-014 | D1 Data Modeling with Redis data structures | scenario | 2 | B | Module 08 |
+| Q-RCAD-015 | D1 Data Modeling with Redis data structures | single | 3 | C | Module 08 |
+| Q-RCAD-016 | D1 Data Modeling with Redis data structures | scenario | 2 | C | Module 08 |
+| Q-RCAD-017 | D1 Data Modeling with Redis data structures | single | 1 | D | Module 01 |
+| Q-RCAD-018 | D1 Data Modeling with Redis data structures | multi | 2 | A, D | Module 03 |
+| Q-RCAD-019 | D1 Data Modeling with Redis data structures | scenario | 2 | D | Module 03 |
+| Q-RCAD-020 | D1 Data Modeling with Redis data structures | multi | 3 | B, C | Module 05 |
+| Q-RCAD-021 | D1 Data Modeling with Redis data structures | scenario | 2 | D | Module 05 |
+| Q-RCAD-022 | D1 Data Modeling with Redis data structures | scenario | 3 | B | Module 05 |
+| Q-RCAD-023 | D1 Data Modeling with Redis data structures | single | 2 | A | Module 05 |
+| Q-RCAD-024 | D1 Data Modeling with Redis data structures | scenario | 1 | C | Module 06 |
+| Q-RCAD-025 | D1 Data Modeling with Redis data structures | single | 2 | D | Module 06 |
+| Q-RCAD-026 | D1 Data Modeling with Redis data structures | single | 2 | A | Module 06 |
+| Q-RCAD-027 | D1 Data Modeling with Redis data structures | hands-on | 2 | B | Module 06 |
+| Q-RCAD-028 | D1 Data Modeling with Redis data structures | single | 2 | C | Module 06 |
+| Q-RCAD-029 | D1 Data Modeling with Redis data structures | scenario | 3 | D | Module 06 |
+| Q-RCAD-030 | D1 Data Modeling with Redis data structures | ordering | 3 | A | Module 06 |
+| Q-RCAD-031 | D2 Caching strategies and expiration | single | 1 | C | Module 03 |
+| Q-RCAD-032 | D2 Caching strategies and expiration | single | 2 | B | Module 03 |
+| Q-RCAD-033 | D2 Caching strategies and expiration | single | 2 | C | Module 02 |
+| Q-RCAD-034 | D2 Caching strategies and expiration | single | 2 | D | Module 04 |
+| Q-RCAD-035 | D2 Caching strategies and expiration | scenario | 2 | A | Module 04 |
+| Q-RCAD-036 | D2 Caching strategies and expiration | multi | 2 | B, C | Module 04 |
+| Q-RCAD-037 | D2 Caching strategies and expiration | scenario | 2 | A | Module 07 |
+| Q-RCAD-038 | D2 Caching strategies and expiration | scenario | 3 | D | Module 07 |
+| Q-RCAD-039 | D2 Caching strategies and expiration | scenario | 2 | A | Module 03 |
+| Q-RCAD-040 | D2 Caching strategies and expiration | single | 2 | B | Module 03 |
+| Q-RCAD-041 | D2 Caching strategies and expiration | ordering | 2 | A | Module 04 |
+| Q-RCAD-042 | D2 Caching strategies and expiration | scenario | 3 | B | Module 04 |
+| Q-RCAD-043 | D2 Caching strategies and expiration | scenario | 3 | C | Module 03 |
+| Q-RCAD-044 | D3 Persistence, key lifecycle, and operational commands | scenario | 2 | A | Module 12 |
+| Q-RCAD-045 | D3 Persistence, key lifecycle, and operational commands | scenario | 2 | D | Module 03 |
+| Q-RCAD-046 | D3 Persistence, key lifecycle, and operational commands | single | 1 | A | Module 09 |
+| Q-RCAD-047 | D3 Persistence, key lifecycle, and operational commands | scenario | 3 | B | Module 12 |
+| Q-RCAD-048 | D3 Persistence, key lifecycle, and operational commands | single | 1 | C | Module 12 |
+| Q-RCAD-049 | D3 Persistence, key lifecycle, and operational commands | scenario | 3 | A | Module 12 |
+| Q-RCAD-050 | D3 Persistence, key lifecycle, and operational commands | scenario | 2 | A | Module 10 |
+| Q-RCAD-051 | D3 Persistence, key lifecycle, and operational commands | single | 1 | D | Module 10 |
+| Q-RCAD-052 | D3 Persistence, key lifecycle, and operational commands | single | 2 | A | Module 09 |
+| Q-RCAD-053 | D3 Persistence, key lifecycle, and operational commands | scenario | 3 | C | Module 09 |
+| Q-RCAD-054 | D4 Client library usage and connection management | scenario | 2 | D | Module 01 |
+| Q-RCAD-055 | D4 Client library usage and connection management | scenario | 2 | D | Module 10 |
+| Q-RCAD-056 | D4 Client library usage and connection management | hands-on | 2 | B | Module 11 |
+| Q-RCAD-057 | D4 Client library usage and connection management | single | 2 | A | Module 11 |
+| Q-RCAD-058 | D4 Client library usage and connection management | scenario | 3 | C | Module 11 |
+| Q-RCAD-059 | D4 Client library usage and connection management | scenario | 3 | B | Module 10 |
+| Q-RCAD-060 | D4 Client library usage and connection management | hands-on | 2 | D | Module 11 |
+| Q-RCAD-061 | D5 Concurrency, transactions, and atomicity | scenario | 2 | D | Module 07 |
+| Q-RCAD-062 | D5 Concurrency, transactions, and atomicity | scenario | 3 | C | Module 07 |
+| Q-RCAD-063 | D5 Concurrency, transactions, and atomicity | hands-on | 2 | B | Module 05 |
+| Q-RCAD-064 | D5 Concurrency, transactions, and atomicity | single | 2 | C | Module 05 |
+| Q-RCAD-065 | D5 Concurrency, transactions, and atomicity | single | 1 | A | Module 05 |
 
 ### Per-domain score breakdown
 

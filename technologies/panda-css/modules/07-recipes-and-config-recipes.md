@@ -2,7 +2,7 @@
 
 > **Verified against** `@pandacss/dev` 2.4.0 on 2026-10-29. **Executable proof:** [`examples/system/recipes/button.recipe.ts`](../examples/system/recipes/button.recipe.ts); [`examples/react/src/Badge.tsx`](../examples/react/src/Badge.tsx) and [`examples/solid/src/Badge.tsx`](../examples/solid/src/Badge.tsx); fixture [`07-recipes.ts`](../examples/fixtures/positive/07-recipes.ts) + snapshot; negative fixtures [`config-recipe-dynamic.ts`](../examples/fixtures/negative/config-recipe-dynamic.ts), [`recipe-renamed-wrapper.tsx`](../examples/fixtures/negative/recipe-renamed-wrapper.tsx); configs [`recipe-static-css.config.ts`](../examples/fixtures/configs/recipe-static-css.config.ts), [`smart-compounds.config.ts`](../examples/fixtures/configs/smart-compounds.config.ts); [`runtime.test.ts`](../examples/tests/runtime.test.ts) (class strings); the `config recipes (Module 07)` tests; Playwright cascade tests in [`e2e-computed-style.test.ts`](../examples/tests/e2e-computed-style.test.ts).
 
-A **recipe** names the looks of a component. Instead of ternaries inside `css()`, you declare `base`, `variants`, `compoundVariants` and `defaultVariants` once. Panda has two implementations of the same authoring shape, with different CSS output and different extraction rules. Choosing between them is one of the most common senior-level Panda questions.
+A **recipe** names the looks of a component. Instead of ternaries inside `css()`, you declare `base`, `variants`, `compoundVariants` and `defaultVariants` once. Panda has two implementations of the same authoring shape, with different CSS output and different extraction rules. Choosing between them is one of the most common design-system interview questions.
 
 ---
 
@@ -206,6 +206,65 @@ Mechanically, `colorPalette: 'red'` emits declarations that point the `--colors-
 
 ---
 
+## 7.7 Reference procedure: recipe resolution
+
+<!-- algorithm: RESOLVE_RECIPE lib=../examples/lib/07-recipe-resolve.ts#resolveRecipe -->
+
+```text
+RESOLVE_RECIPE(definition, props)
+1  resolved ← copy of definition.defaultVariants
+2  for each (key, value) in props do if value ≠ undefined then resolved[key] ← value
+3  layers ← [definition.base] if present
+4  for each (variantKey, values) in definition.variants do
+5    // invariant: every selected variant layer corresponds to a value present in resolved
+6    selected ← resolved[variantKey]
+7    if selected ≠ undefined and values[selected] exists then append values[selected] to layers
+8  for each compound in definition.compoundVariants do
+9    if every key k in compound.match has resolved[k] in asSet(compound.match[k]) then
+10     append compound.style to layers
+11 return MERGE_STYLE_OBJECTS(layers)
+```
+
+**Complexity:** O(variant keys + variant lookup + compound variants × match keys + size of merged style layers) time; O(merged style size) space.
+
+**Optimizations:** Variant selection resolves defaults and caller props once into a flat map, so each compound match is a key lookup rather than a re-merge of defaults; the trade-off is building one merged style object at runtime for atomic `cva` recipes, while config recipes replace this merge with a precomputed class-name lookup.
+
+Implementation: [`examples/lib/07-recipe-resolve.ts`](../examples/lib/07-recipe-resolve.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A palette variant leaves a child slot on a hard-coded color**
+
+- **Naive assumption / failure mode:** A slot recipe switches its `colorPalette` variant from `red` to `blue`, but one child uses `color: 'red.600'` instead of a `colorPalette.*` token, assuming the palette variant restyles every descendant.
+- **Mechanism and observable signal:** The palette variant emits `--colors-color-palette-*` overrides on the root element, and only properties reading `var(--colors-color-palette-*)` follow it; the hard-coded child keeps red while the rest turns blue. The signal is a mixed-color component after changing only the variant.
+- **Production practice and trade-off:** Route every palette-dependent property through `colorPalette.*` tokens and test at least two palette variants; the virtual palette adds indirection and extra emitted variables per variant but makes variants actually swappable.
+
+**Case 2: Two config recipes share one CSS class stem**
+
+- **Naive assumption / failure mode:** Two recipe files both set `className: 'button'` because they live in different component folders, assuming the config key keeps their classes separate.
+- **Mechanism and observable signal:** The config key is the import and type name while `className` controls the CSS stem; both recipes emit rules into `@layer recipes` under the same `.button` / `.button--…` selectors, so the later emitted rules override the earlier component and both render with the same look. The signal is two visually identical or conflicting buttons and duplicate selectors in the stylesheet.
+- **Production practice and trade-off:** Give every config recipe a globally unique `className` stem (often prefixed by package) and check emitted selectors in tests; unique naming costs a convention but prevents cross-component selector collisions.
+
+**Case 3: Snapshot tests depend on variant class-string order**
+
+- **Naive assumption / failure mode:** A component test snapshots the exact `class` attribute string from `button({ size: 'lg' })`, assuming class order is a stable API.
+- **Mechanism and observable signal:** The runtime appends variant classes in the key order of `defaultVariants` merged with props; reordering a variant key in the config changes the class attribute string and breaks snapshots even though layer-based computed styles are unchanged. The signal is red snapshots with identical computed styles.
+- **Production practice and trade-off:** Assert class tokens as a set or test computed styles rather than raw attribute strings; this costs a slightly more involved assertion helper in exchange for tests that survive harmless resolver ordering changes.
+
+## Expert and Niche Boundary Cases
+
+- **A matching config-recipe compound contributes its own named class — Trigger:** A config recipe is called directly with a variant combination that satisfies a compound variant. **Observable signal:** The returned class string appends the compound class (for example `button--compound__size_lg__visual_outline`) to base and variant classes; non-matching combinations omit it. **Blast radius:** Direct recipe calls without the compound class lose the compound declarations and look different from JSX-rendered variants in v1 code. **Decision/containment rule:** Test both direct calls and JSX tracker usage, and rely on the `recipes.compound_variants` layer for precedence. Proof: [`../examples/tests/runtime.test.ts`](../examples/tests/runtime.test.ts) › `"v2: a matching compound variant contributes its own named class"` — asserts the exact class string for `button({ visual: 'outline', size: 'lg' })` includes the compound class.
+- **`staticCss` pre-generates variants only visible at runtime — Trigger:** A config recipe is called through a runtime variable so extraction sees only the default variant, and `staticCss` lists the needed variant value. **Observable signal:** Without `staticCss` the stylesheet contains `button--size_sm` but not `button--size_lg`; with a targeted `staticCss` rule the `lg` class is emitted. **Blast radius:** Components whose variant is chosen by data or user input render unstyled for un-emitted values. **Decision/containment rule:** Prefer a literal call site or `jsx` tracking; use targeted `staticCss` rules only for genuine runtime-only values and review the wildcard CSS budget. Proof: [`../examples/tests/negative-extraction.test.ts`](../examples/tests/negative-extraction.test.ts) › `"staticCss pre-generates variants that only exist at runtime"` — asserts the `button--size_lg` class is present with the static-css config.
+- **Atomic `cva` compounds contribute atoms only for the matching combination — Trigger:** A `cva` recipe declares a compound variant keyed on two variants and is called with both matching and partially matching props. **Observable signal:** The matching call includes the compound atom (`fw_semibold`) in its class string, while the partial combination omits it. **Blast radius:** Treating compounds as unconditional base styles would apply them to every state; conversely expecting a compound to be a named class belongs to config recipes, not `cva`. **Decision/containment rule:** Declare compound conditions explicitly and test both matching and non-matching combinations. Proof: [`../examples/tests/runtime.test.ts`](../examples/tests/runtime.test.ts) › `"compound variant adds its atoms only for the matching combination"` — asserts the brand+md class string ends with `fw_semibold` and the brand+sm result does not include `fw_semibold`.
+- **Compound sub-layer precedence is exercised by the built app — Trigger:** An element matches a plain variant and a compound variant in a config recipe while utilities also target its border. **Observable signal:** The compound class wins inside `@layer recipes.compound_variants` over the variant class, and the `css` utility class wins over both by layer order. **Blast radius:** v1 code that raised specificity to beat compounds now fights the layer ladder, while new code that expects a class string to suppress a whole compound still leaves un-overridden properties. **Decision/containment rule:** Override each property explicitly through the `css` prop and remove specificity hacks from migration. Proof: non-executable — the computed border assertion runs in the Playwright React/Solid describe block guarded by a runtime skip flag and is excluded from active leaf titles; see [§7.4](#74-compound-variants-then-vs-now).
+
+## Continuity
+
+- **Previous module:** [Module 06: Color Mode and Theming](06-color-mode-and-theming.md)
+- **Next module:** [Module 08: Slot Recipes and Recipe Contexts](08-slot-recipes-and-recipe-contexts.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 7 of 12 (recipes and variants).
+- **Cross-track ownership:** [css · Module 03 §2: Cascade Layers (`@layer`)](../../../languages/css/modules/03-cascade-layers-and-scope.md#2-cascade-layers-layer) owns cascade-layer precedence and specificity; this track adds the `recipes` sub-layer ladder, compound-variant classes and the `cva` versus config-recipe output difference.
+
 ## Interview Drill
 
 <details><summary>1. `cva` or config recipe for a design-system Button? Defend the choice.</summary>
@@ -259,4 +318,4 @@ The runtime orders variant classes by configuration key order in `defaultVariant
 - Virtual color: https://panda-css.com/docs/styling/virtual-color
 - Static CSS: https://panda-css.com/docs/styling/static
 - Optimization (`smartCompoundVariants`): https://panda-css.com/docs/styling/optimization
-- Design note "Compound variant cascade": https://github.com/chakra-ui/panda/blob/main/design-notes/compound-variant-cascade.md
+- Design note "Compound variant cascade": https://github.com/chakra-ui/panda/blob/v2/design-notes/compound-variant-cascade.md

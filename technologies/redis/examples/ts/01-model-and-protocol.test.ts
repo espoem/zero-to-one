@@ -12,7 +12,7 @@ import {
   toJS,
   pipelineWallTime,
   type RespValue,
-} from './src/resp.ts';
+} from './lib/resp.ts';
 
 const parseAll = (s: string | Buffer) => new RespParser().push(s);
 

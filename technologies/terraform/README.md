@@ -1,10 +1,12 @@
 # Terraform & OpenTofu Engineering Curriculum
 
-Verified against Terraform 1.16.7 / 1.17.0, OpenTofu 1.13.2, tflint 0.65.0, Conftest 0.71.1, Node 26.13.0, TypeScript 7.0.2 on 2026-11-07.
+Verified against Terraform 1.17.0 (with 1.16.7 compatibility notes), OpenTofu 1.13.2, tflint 0.65.0, Conftest 0.71.1, Node 26.13.0, TypeScript 7.0.2 on 2026-11-07.
 
 ## Curriculum Overview & Prerequisites
 
 This track provides a comprehensive, rigorous curriculum on Infrastructure as Code (IaC), HashiCorp Configuration Language (HCL), state management, provider architecture, module design, testing, policy-as-code, and production multi-environment orchestration using Terraform and OpenTofu.
+
+For the ordered route, per-module mastery ladder, job-to-be-done paths, and ownership boundaries, see [STUDY-PATH.md](./STUDY-PATH.md).
 
 ### Prerequisites
 

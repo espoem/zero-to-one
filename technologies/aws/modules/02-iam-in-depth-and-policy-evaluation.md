@@ -59,6 +59,37 @@ The AWS policy evaluation engine executes a strict sequence of mathematical eval
 
 _Step-by-step mechanics:_ (1) Sweep all six policy layers simultaneously for any matching `Effect: "Deny"` (immediate unoverridable `Explicit Deny`). (2) Validate Organizations SCP/RCP guardrails and Resource-based Policy rules (either/or for same-account except KMS key policies; mandatory two-sided `Allow` for cross-account). (3) Intersect `Boundary ∩ Session ∩ Identity` policies to produce `Explicit Allow` or fall through to `Implicit Deny`.
 
+Verified implementation: [`aws-models.ts`](../examples/lib/aws-models.ts) delegates to [`02-iam-policy-evaluation.ts`](../examples/lib/02-iam-policy-evaluation.ts) (`evaluateIamPolicy`).
+
+<!-- algorithm: EVALUATE_IAM_POLICY lib=../examples/lib/02-iam-policy-evaluation.ts#evaluateIamPolicy -->
+
+```text
+EVALUATE_IAM_POLICY(ctx)
+ 1  // invariant: any matching Deny in any applicable policy returns EXPLICIT_DENY before any Allow is considered
+ 2  allPolicies ← identityPolicies + resourcePolicy + scpPolicies + permissionBoundary + sessionPolicy
+ 3  allMatched ← findStatements(allPolicies, ctx.action, ctx.resourceArn, ctx.contextValues)
+ 4  denies ← statements in allMatched with Effect = Deny
+ 5  // invariant: denies list is empty before any non-deny decision is evaluated
+ 6  if denies not empty then return EXPLICIT_DENY
+ 7  if scpPolicies not empty then
+ 8    scpMatched ← findStatements(scpPolicies, ctx.action, ctx.resourceArn, ctx.contextValues)
+ 9    if no statement in scpMatched has Effect = Allow then return SCP_DENY
+10  resourceAllowed ← resourcePolicy exists and has matching Allow
+11  identityAllowed ← identityPolicies has matching Allow
+12  // invariant: same-account requests need one Allow; cross-account requests need both resource and identity Allow
+13  if ctx.isSameAccount then
+14    if not resourceAllowed and not identityAllowed then return DEFAULT_DENY
+15  else
+16    if not resourceAllowed or not identityAllowed then return CROSS_ACCOUNT_IDENTITY_DENY
+17  if permissionBoundary exists and (not resourceAllowed or not ctx.isSameAccount) then
+18    if no matching boundary Allow then return PERMISSION_BOUNDARY_DENY
+19  if sessionPolicy exists then
+20    if no matching session Allow then return SESSION_POLICY_DENY
+21  return ACCESS_ALLOWED
+```
+
+**Optimizations:** A single sweep over applicable statements stops immediately on the first matching explicit Deny (worst-case O(S·A) for S statements and A action alternatives, early exit O(1) for deny-heavy policies); indexing statements by action would reduce matching work but adds cache invalidation when policies change. **Complexity:** O(P + S·A) time per evaluation for P policy documents and S statements; O(S) space for matched statements.
+
 ### Step 1: Explicit Deny Evaluation
 
 The engine parses all policies applicable to the request (SCPs, RCPs, Identity policies, Resource policies, Boundaries, Session policies). If **ANY** statement in any policy contains an `Effect: "Deny"` matching the requested action, target resource, and context conditions, evaluation immediately terminates with `Access Denied`. Explicit Deny is non-negotiable and overrides all Allows.
@@ -232,7 +263,7 @@ To authorize a specific GitHub repository and branch to deploy infrastructure, c
 
 ## 5. Permission Boundaries and Delegated Administration
 
-In growing organizations, central platform teams become bottlenecks if every new IAM role requires manual security review. Conversely, granting junior developers or automated CI pipelines `iam:CreateRole` and `iam:AttachRolePolicy` allows them to attach `AdministratorAccess` to their own roles, resulting in immediate privilege escalation.
+In growing organizations, central platform teams become bottlenecks if every new IAM role requires manual security review. Conversely, granting developers or automated CI pipelines `iam:CreateRole` and `iam:AttachRolePolicy` allows them to attach `AdministratorAccess` to their own roles, resulting in immediate privilege escalation.
 
 An **IAM Permission Boundary** resolves this challenge by establishing an immutable maximum permission ceiling.
 
@@ -378,6 +409,29 @@ flowchart TD
     Signature --> Inject["5. Inject Signature into Authorization Header OR Query Parameters"]
 ```
 
+Verified implementation: [`aws-models.ts`](../examples/lib/aws-models.ts) (`generatePresignedUrl` and `validatePresignedUrl`).
+
+<!-- algorithm: SIGN_SIGV4 lib=../examples/lib/aws-models.ts#generatePresignedUrl -->
+
+```text
+SIGN_SIGV4(method, uri, query, headers, payloadHash, accessKey, secretKey, region, service, timestamp)
+ 1  // invariant: the signing key is scoped to the exact date, region, and service and never equals the raw secret key
+ 2  isoDate ← timestamp formatted as YYYYMMDDTHHMMSSZ
+ 3  dateStamp ← first 8 characters of isoDate
+ 4  credentialScope ← accessKey + "/" + dateStamp + "/" + region + "/" + service + "/aws4_request"
+ 5  canonicalRequest ← method + "\n" + uri + "\n" + sortedCanonicalQuery(query) + "\n" + canonicalHeaders(headers) + "\n" + signedHeaders + "\n" + payloadHash
+ 6  stringToSign ← "AWS4-HMAC-SHA256\n" + isoDate + "\n" + credentialScope + "\n" + sha256Hex(canonicalRequest)
+ 7  dateKey ← hmacSha256("AWS4" + secretKey, dateStamp)
+ 8  regionKey ← hmacSha256(dateKey, region)
+ 9  serviceKey ← hmacSha256(regionKey, service)
+10  signingKey ← hmacSha256(serviceKey, "aws4_request")
+11  // invariant: every canonical input byte is bound into the final signature before it is emitted
+12  signature ← hex(hmacSha256(signingKey, stringToSign))
+13  return signedRequest or queryURL with signature and credentialScope
+```
+
+**Optimizations:** Deriving four chained HMAC keys costs four short HMAC operations but avoids ever exposing the long-term secret key to request signing and lets validation recompute only the scoped key; canonical query sorting is O(Q log Q) for Q query parameters and can be avoided only if parameters are already canonically ordered. **Complexity:** O(Q log Q + H) time for Q query entries and H header/payload bytes hashed; O(H) temporary space for the canonical request.
+
 ### Mathematical Key Derivation
 
 SigV4 never uses the raw secret access key directly to sign requests. Instead, it derives a scoped, ephemeral signing key using four sequential HMAC-SHA256 operations: $$k_{\text{Date}} = \text{HMAC-SHA256}(\text{"AWS4"} + \text{SecretKey}, \text{DateStamp})$$ $$k_{\text{Region}} = \text{HMAC-SHA256}(k_{\text{Date}}, \text{Region})$$ $$k_{\text{Service}} = \text{HMAC-SHA256}(k_{\text{Region}}, \text{Service})$$ $$k_{\text{Signing}} = \text{HMAC-SHA256}(k_{\text{Service}}, \text{"aws4-request"})$$
@@ -428,6 +482,40 @@ Because STS credentials are cryptographic assertions evaluated locally by AWS se
 | **On-Premises Workload Identity** | Dedicated IAM users with static access keys embedded in server configuration files. | AWS IAM Roles Anywhere authenticating via local X.509 PKI certificates. | Extends temporary STS security credentials to on-premises servers without persistent cloud secrets. |
 | **Policy Scalability** | Role-Based Access Control (RBAC) with thousands of individual role ARNs hardcoded into policies. | Attribute-Based Access Control (ABAC) dynamically matching principal and resource tags. | Eliminates policy size limit exhaustion; scales authorization automatically with resource tagging. |
 | **Policy Hygiene** | Manual inspection of JSON policies; guessing minimal required permissions. | IAM Access Analyzer automated policy generation based on CloudTrail activity; mathematical formal verification. | Generates mathematically provable least-privilege policies based on actual observed API calls. |
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Explicit Deny hidden in a policy outside code review**
+
+- **Naive assumption / failure mode:** Reviewing the identity policy attached to a role is enough to predict whether an API call will succeed.
+- **Mechanism and observable signal:** Evaluation sweeps identity, resource, SCP, boundary, and session policies for a matching explicit Deny before considering Allows, so a Deny in an SCP or resource policy overrides an apparently clean identity policy; CloudTrail records AccessDenied while IAM policy simulation shows the matching Deny statement Sid.
+- **Production practice and trade-off:** Review the full applicable policy set and include policy simulation or formal checks in change review; the trade-off is extra review latency and tooling, traded against avoiding silent over-permission or surprise denials.
+
+**Case 2: ABAC condition on a resource with no matching tag**
+
+- **Naive assumption / failure mode:** Once a role and resources are tagged with the same project value, tag-based ABAC works automatically for every resource type.
+- **Mechanism and observable signal:** ABAC condition keys resolve only when the referenced principal and resource tags exist and match, so an untagged or differently cased resource produces an authorization failure rather than falling back to role permissions; the audit signal is a 403 with a condition-key miss for `aws:ResourceTag/Project`.
+- **Production practice and trade-off:** Enforce tag-on-create with `aws:RequestTag` guardrails, keep tag keys and values under Tag Policy control, and monitor untagged resources; the trade-off is that application teams depend on tag hygiene before access works.
+
+**Case 3: Deleting an IAM role does not revoke already-issued STS credentials**
+
+- **Naive assumption / failure mode:** Deleting a compromised role or disabling its identity immediately invalidates every session that assumed it.
+- **Mechanism and observable signal:** Temporary STS credentials remain valid assertions until their expiration timestamp, so CloudTrail can still show successful API calls from the assumed-role session after the role is deleted; the observable window lasts until token expiry.
+- **Production practice and trade-off:** Attach an explicit Deny using `aws:TokenIssueTime` or shorten session duration during an incident, then rotate trust and credentials; the trade-off is that tightening session lifetimes increases renewal frequency for normal workloads.
+
+## Expert and Niche Boundary Cases
+
+- **Permission Boundary does not constrain same-account resource-policy grants — Trigger:** A role is bounded to a narrow EC2-only permission boundary, but a same-account S3 bucket policy explicitly allows the role `s3:GetObject`. **Observable signal:** Policy evaluation returns `ACCESS_ALLOWED` even though the boundary has no S3 Allow, so the request is not denied by the boundary path. **Blast radius:** A delegated permission boundary can be bypassed for data access whenever resource-policy owners can grant the role directly. **Decision/containment rule:** Treat permission boundaries as ceilings only on identity-policy grants, restrict who can edit same-account resource policies, and add SCP/RCP or bucket-policy guardrails for data perimeters. Proof: [`../examples/01-iam-evaluation.test.ts`](../examples/01-iam-evaluation.test.ts) › `"Permission Boundary: Does not restrict access granted directly by same-account resource policy"` — asserts the decision is ACCESS_ALLOWED when the resource policy permits the action even though the boundary lists only EC2 actions.
+- **Cross-account grant requires both resource and identity Allows — Trigger:** An S3 bucket policy in the resource account names a foreign role, but that role's own identity policy contains no Allow for the action. **Observable signal:** Evaluation returns `CROSS_ACCOUNT_IDENTITY_DENY` with the resource policy alone and flips to `ACCESS_ALLOWED` only after the principal account also allows the action. **Blast radius:** If an operator grants only one side, workloads fail closed; if both sides are over-broad, access spans account boundaries. **Decision/containment rule:** Provision cross-account access as a two-sided change owned by both accounts and verify both policy documents in CI. Proof: [`../examples/01-iam-evaluation.test.ts`](../examples/01-iam-evaluation.test.ts) › `"Cross-Account Two-Sided Authorization: Requires both resource and identity allows"` — asserts the foreign request is denied without an identity Allow and allowed once both sides Allow.
+- **SigV4 canonical request tampering — Trigger:** A presigned URL is reused with a different HTTP method or with query parameters altered after signing. **Observable signal:** Signature verification fails because the canonical request hash no longer matches the provided `X-Amz-Signature`. **Blast radius:** A leaked presigned URL can be replayed for its intended action until expiry unless the canonical method, URI, and query are bound into the signature. **Decision/containment rule:** Use short expirations, TLS-only delivery, and verify canonical request construction in client tests. Proof: [`../examples/02-s3-presigned-sigv4.test.ts`](../examples/02-s3-presigned-sigv4.test.ts) › `"Detects signature tampering if HTTP method or parameters are altered"` — asserts validation rejects a presigned URL whose method or query parameters change after signing.
+
+## Continuity
+
+- **Previous module:** [Module 01: Account and Organization Model](01-account-and-organization-model.md) provides the account boundary, SCP/RCP guardrails, and identity-domain context for policy evaluation.
+- **Next module:** [Module 03: Networking, VPC, and Hybrid Connectivity](03-networking-vpc-and-hybrid-connectivity.md) applies these authorization decisions to network paths, endpoints, and hybrid connectivity.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at Stage 1, stop 2 of 14 on the ordered route.
+- **Cross-track ownership:** [security-identity · Module 10 §1: Evolution of Access Control Models](../../../architecture/security-identity/modules/10-authorization-models.md#1-evolution-of-access-control-models) owns RBAC, ABAC, ReBAC, and policy-engine theory; this track adds AWS policy types, evaluation precedence, SCP/RCP boundaries, and permission boundary mechanics.
+- **Cross-track ownership:** [security-identity · Module 07 §1: OIDC vs OAuth 2.0: Identity vs Authorization](../../../architecture/security-identity/modules/07-oidc-and-federation.md#1-oidc-vs-oauth-20-identity-vs-authorization) owns OIDC and federation theory; this track adds GitHub Actions OIDC trust-policy claims and `sts:ExternalId` confused-deputy mitigations.
 
 ---
 

@@ -50,11 +50,13 @@ All toolchains are pinned in [`.mise.toml`](.mise.toml) and [`mise.lock`](mise.l
 mise install
 mise exec -- npm install
 mise exec -- uv sync
-mise exec -- npm test          # runs Node 26 TS proofs + pytest Python suite
+mise exec -- npm test          # runs Node 26 TS proofs + pytest Python suite + TLA-ts bounded specs
 mise exec -- npm run typecheck     # runs tsc --noEmit + uv run mypy
 mise exec -- npm run lint          # runs oxlint + uv run ruff check
 mise exec -- npm run fmt:check     # verifies oxfmt + ruff format
 ```
+
+Use [`STUDY-PATH.md`](STUDY-PATH.md) for the ordered route, per-module mastery ladder, job-to-be-done routes, and cross-track ownership boundaries.
 
 ---
 
@@ -64,7 +66,7 @@ No single vendor-neutral certification covers general machine learning foundatio
 
 | Assessment / Benchmark | Vendor / Scope | Target Level & Format | Alignment Reference |
 | --- | --- | --- | --- |
-| **Senior ML Engineer Technical Loop** | Industry standard (FAANG / Frontier AI labs) | 45–60 min theory, coding, and ML system design rounds (leakage debugging, architecture selection, KV-cache & quantization sizing, drift diagnosis) | [exams/ml-foundations.md](exams/ml-foundations.md) |
+| **ML Engineer Technical Interview Loop** | Industry standard (FAANG / Frontier AI labs) | 45–60 min theory, coding, and ML system design rounds (leakage debugging, architecture selection, KV-cache & quantization sizing, drift diagnosis) | [exams/ml-foundations.md](exams/ml-foundations.md) |
 | **AWS Certified Machine Learning Engineer – Associate (`MLA-C01`)** | Amazon Web Services (official guide active 2026) | 65 questions, 130 minutes, scaled passing score `720 / 1000` (Data Preparation, Model Development, Deployment & Monitoring) | [AWS MLA-C01 Exam Guide](https://d1.awsstatic.com/training-and-certification/docs-ml-engineer-associate/AWS-Certified-Machine-Learning-Engineer-Associate_Exam-Guide.pdf) |
 
 - **Coverage Matrix**: [`exams/README.md`](exams/README.md) maps every ML Foundations competency domain and `MLA-C01` overlap to modules, executable proofs, and question IDs (`100%` ✅ full coverage).

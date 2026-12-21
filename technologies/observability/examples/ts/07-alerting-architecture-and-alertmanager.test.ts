@@ -1,36 +1,61 @@
 import test from 'node:test';
 import assert from 'node:assert';
-import { AlertmanagerRouter } from './lib/observability-model.ts';
+import { AlertmanagerRouter, RuleEvaluator } from './lib/observability-model.ts';
 
 test('07 - Alertmanager routing tree and receiver matching', () => {
   const receiver = AlertmanagerRouter.route({ labels: { team: 'payment' }, severity: 'critical' }, [
     'default',
   ]);
   assert.strictEqual(receiver, 'pager-payment-team');
+  assert.strictEqual(
+    AlertmanagerRouter.route({ labels: { team: 'search' }, severity: 'warning' }, [
+      'default',
+      'slack',
+    ]),
+    'default',
+  );
 });
 
 test('07 - PENDING to FIRING transition with for duration', () => {
-  let state = 'PENDING';
-  const evaluationTime = 300; // 5 min for clause
-  if (evaluationTime >= 300) {
-    state = 'FIRING';
-  }
-  assert.strictEqual(state, 'FIRING');
+  const evaluator = new RuleEvaluator(300);
+  assert.strictEqual(evaluator.evaluate(true, 0), 'PENDING');
+  assert.strictEqual(evaluator.evaluate(true, 299), 'PENDING');
+  assert.strictEqual(evaluator.evaluate(true, 300), 'FIRING');
+  assert.strictEqual(evaluator.evaluate(false, 301), 'INACTIVE');
 });
 
 test('07 - Alertmanager inhibition rule self-inhibition check (Gotcha #11)', () => {
-  const inhibitMatch = (sourceSeverity: string, targetSeverity: string) => {
-    if (sourceSeverity === targetSeverity) {
-      throw new Error('Self-inhibition detected: source and target match the same severity.');
-    }
-    return true;
+  const identical = {
+    sourceMatchers: { alertname: 'node_down' },
+    targetMatchers: { alertname: 'node_down' },
+    equalLabels: ['instance'],
   };
-  assert.throws(() => {
-    inhibitMatch('critical', 'critical');
-  });
+  assert.throws(() => AlertmanagerRouter.validateInhibitionRule(identical), /Self-inhibition/);
+  const rule = {
+    sourceMatchers: { alertname: 'node_down' },
+    targetMatchers: { alertname: 'pod_unhealthy' },
+    equalLabels: ['instance'],
+  };
+  assert.strictEqual(
+    AlertmanagerRouter.inhibits(
+      { alertname: 'node_down', instance: 'n1' },
+      { alertname: 'pod_unhealthy', instance: 'n1' },
+      rule,
+    ),
+    true,
+  );
+  assert.strictEqual(
+    AlertmanagerRouter.inhibits(
+      { alertname: 'node_down', instance: 'n1' },
+      { alertname: 'pod_unhealthy', instance: 'n2' },
+      rule,
+    ),
+    false,
+  );
 });
 
 test('07 - Dead-man s-switch Watchdog alert simulation (Gotcha #16)', () => {
-  const watchdogFiring = true;
-  assert.strictEqual(watchdogFiring, true);
+  assert.strictEqual(AlertmanagerRouter.deadManTriggered(null, 100, 60), true);
+  assert.strictEqual(AlertmanagerRouter.deadManTriggered(30, 100, 60), true);
+  assert.strictEqual(AlertmanagerRouter.deadManTriggered(60, 100, 60), false);
 });

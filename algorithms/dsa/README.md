@@ -50,7 +50,7 @@ flowchart TD
 6. [Module 06: Trees, Balanced BSTs & Priority Queues](modules/06-trees-heaps-and-priority-queues.md): Morris in-order traversal $O(1)$ space, AVL vs Red-Black 5 invariants, Binary Heap $O(n)$ `buildHeap` proof, Two-heaps median, Fenwick tree, Tries.
 7. [Module 07: Graph Foundations & Traversals](modules/07-graph-foundations-and-traversals.md): Adjacency representations, stack-safe iterative BFS/DFS, edge classification, Kahn's algorithm, Tarjan's SCC, 0-1 BFS, Bipartite coloring.
 8. [Module 08: Shortest Paths, MST & Disjoint-Set Union](modules/08-shortest-paths-mst-and-disjoint-sets.md): Dijkstra greedy invariant, Bellman-Ford negative cycle detection, Floyd-Warshall, Kruskal's MST, Prim's MST, DSU with path compression + rank ($O(\alpha(n))$ bound).
-9. [Module 09: Recursion, Backtracking & Divide-and-Conquer](modules/09-recursion-backtracking-and-divide-and-conquer.md): State-space tree template choose-explore-unchoose, N-Queens $O(1)$ bitmask pruning, Karatsuba multiplication $O(n^{1.585})$, Meet-in-the-Middle $O(2^{n/2} \cdot n)$.
+9. [Module 09: Recursion, Backtracking & Divide-and-Conquer](modules/09-recursion-backtracking-and-divide-and-conquer.md): State-space tree template choose-explore-unchoose, N-Queens $O(1)$ bitmask pruning, Closest Pair divide-and-conquer $\Theta(n \log n)$, Karatsuba multiplication $O(n^{1.585})$, Meet-in-the-Middle $O(2^{n/2} \cdot n)$.
 10. [Module 10: Dynamic Programming: Foundations to Advanced Dimensions](modules/10-dynamic-programming-foundations-to-advanced.md): Optimal substructure, overlapping subproblems DAG, 0/1 vs unbounded knapsack, LIS via Patience Sorting $O(n \log n)$, LCS & Edit Distance, TSP Bitmask DP $O(n^2 2^n)$.
 11. [Module 11: Greedy Algorithms & Exchange Arguments](modules/11-greedy-algorithms-and-exchange-arguments.md): Greedy-choice property, formal exchange argument proof schema, Interval scheduling, Huffman coding proof, Jump Game, Gas Station, Matroid theory & Rado-Edmonds, Coin change counterexample.
 12. [Module 12: String Algorithms & Pattern Matching](modules/12-string-algorithms-and-pattern-matching.md): KMP prefix function $\pi$, Z-algorithm, Aho-Corasick multi-pattern automaton, Suffix Array & Kasai's $O(n)$ LCP, Manacher's linear $O(n)$ palindrome algorithm.
@@ -75,13 +75,13 @@ flowchart TD
 
 ## 2. Certifications & Exams
 
-This track provides preparation for premier academic examinations and senior technical interview loops:
+This track provides preparation for premier academic examinations and experienced-engineer technical interview loops:
 
 | Examination / Program | Vendor / Institution | Target Level / Format | Syllabus Reference |
 | --- | --- | --- | --- |
 | **MIT 6.1210 (formerly 6.006)** | MIT EECS / CSAIL | Academic Midterm & Final (Written proofs & algorithm design) | [MIT 6.1210 Introduction to Algorithms](https://toc.csail.mit.edu/node/1802) |
 | **MIT 6.1220J (formerly 6.046)** | MIT EECS / Mathematics | Advanced Undergraduate / Graduate (Advanced amortized analysis, parallel algorithms, NP-completeness) | [MIT 6.1220J Design and Analysis of Algorithms](https://toc.csail.mit.edu/node/1803) |
-| **FAANG Senior/Staff DSA Loop** | Google, Meta, Apple, Amazon | 45–60 min Live Technical Rounds (UMPIRE problem-solving, edge cases, invariants, Big-$O$ proofs) | [DSA Interview Question Bank & Mock Exam](exams/interview.md) |
+| **FAANG L5/Staff DSA Loop** | Google, Meta, Apple, Amazon | 45–60 min Live Technical Rounds (UMPIRE problem-solving, edge cases, invariants, Big-$O$ proofs) | [DSA Interview Question Bank & Mock Exam](exams/interview.md) |
 
 - **Coverage Matrix**: Complete domain breakdown in [`exams/README.md`](exams/README.md).
 - **Question Bank**: 80 original scenario questions with exhaustive distractor explanations and difficulty ratings in [`exams/interview.md`](exams/interview.md).
@@ -91,6 +91,7 @@ This track provides preparation for premier academic examinations and senior tec
 
 ## 3. Fast Reference & Glossaries
 
+- **[STUDY-PATH.md](STUDY-PATH.md)**: Ordered curriculum route, per-module mastery ladder linking every Study Cases and Expert section, job-to-be-done routes, and cross-track ownership boundaries.
 - **[CHEATSHEET.md](CHEATSHEET.md)**: High-density lookup table for Master Theorem cases, data structure operation costs, bitwise formulas, and the TypeScript $\leftrightarrow$ Python live coding translation table.
 - **[GLOSSARY.md](GLOSSARY.md)**: Bilingual English ↔ Czech algorithmic terminology index anchored in canonical literature.
 
@@ -107,7 +108,7 @@ cd algorithms/dsa
 # Install pinned development dependencies (fast-check property testing)
 mise exec -- npm install
 
-# Run the complete test suite (125 tests across 18 test files)
+# Run the complete test suite (134 tests across 18 test files plus 22 positive/negative TLA-ts specs)
 mise exec -- npm test
 
 # Run strict TypeScript type verification (zero emit)

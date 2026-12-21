@@ -25,7 +25,7 @@ Verified against TypeScript 7.0.2 (7.1.0-beta noted as preview), Node 26.12.1, Z
 | 13 | [Library Authoring, Performance, and Type Testing](./modules/13-library-authoring-performance-and-type-tests.md) | Declaration emit, `isolatedDeclarations`, `exports`/`types`, attw/publint, type tests, performance limits, migration, version history | [`13-library-authoring`](./examples/13-library-authoring/) |
 | 14 | [Strict Functional Programming Library Design: ES2024 vs ES6](./modules/14-strict-fp-library-es2024-vs-es6.md) | Parallel `#strata/es2024` & `#strata/es6` internal libraries (Underscore/Lodash/Ramda facades), ADTs, transducers, lenses, FSMs + `Symbol.dispose`, `DotPath<T>`, defect audit, SolidJS 2.x learning app | [`14-strict-fp-es2024-vs-es6`](./examples/14-strict-fp-es2024-vs-es6/) |
 
-Also: [GLOSSARY.md](./GLOSSARY.md) (EN ↔ CZ), [CHEATSHEET.md](./CHEATSHEET.md), [exams/](./exams/README.md).
+Also: [STUDY-PATH.md](./STUDY-PATH.md) (ordered route, mastery ladder, job routes), [GLOSSARY.md](./GLOSSARY.md) (EN ↔ CZ), [CHEATSHEET.md](./CHEATSHEET.md), [exams/](./exams/README.md).
 
 ### Prerequisites
 
@@ -45,11 +45,11 @@ There is **no official Microsoft certification** for TypeScript. The recognised 
 
 | Level | Status | Format | Pass rule | Targets |
 | --- | --- | --- | --- | --- |
-| Junior | Active | 50 multiple-choice, 40 min, proctored | 70% | TS version not stated |
+| Entry | Active | 50 multiple-choice, 40 min, proctored | 70% | TS version not stated |
 | Mid-Level | Active | 40 multiple-choice + 2 coding challenges, 135 min | 70% of questions and both challenges | TS version not stated |
-| Senior | Active | 40 multiple-choice + 2 coding challenges, 135 min | 70% of questions and both challenges | TS version not stated |
+| Advanced | Active | 40 multiple-choice + 2 coding challenges, 135 min | 70% of questions and both challenges | TS version not stated |
 
-Domain weights are not published. The coverage matrix, exam delta (TS 7 vs older material) and a 70-question bank with two hands-on challenges and a full mock exam are in [exams/README.md](./exams/README.md) and [exams/certificates-dev-typescript.md](./exams/certificates-dev-typescript.md). Every module also ends with an Interview Drill for interview-format preparation.
+Domain weights are not published. The coverage matrix, exam delta (TS 7 vs older material) and a 120-question bank with three hands-on challenges and a full mock exam are in [exams/README.md](./exams/README.md) and [exams/certificates-dev-typescript.md](./exams/certificates-dev-typescript.md). Every module also ends with an Interview Drill for interview-format preparation.
 
 ## 3. Running the Examples & Verification
 
@@ -82,8 +82,8 @@ There is **no official Microsoft certification** for TypeScript. The recognised 
 
 | Level | Status | Format | Pass rule | Targets |
 | --- | --- | --- | --- | --- |
-| Junior | Active | 50 multiple-choice, 40 min, proctored | Not stated per level | TS version not stated |
+| Entry | Active | 50 multiple-choice, 40 min, proctored | Not stated per level | TS version not stated |
 | Mid-Level | Active | 40 multiple-choice + 2 coding challenges, 135 min | "70% of the questions and both challenges" | Not stated |
-| Senior | Active | 40 multiple-choice + 2 coding challenges, 135 min | Same | Not stated |
+| Advanced | Active | 40 multiple-choice + 2 coding challenges, 135 min | Same | Not stated |
 
-Domain weights are not published. The coverage matrix, exam delta (TS 7 vs older material) and a 70-question bank with two hands-on challenges and a full mock exam are in [exams/README.md](./exams/README.md) and [exams/certificates-dev-typescript.md](./exams/certificates-dev-typescript.md). Every module also ends with an Interview Drill for interview-format preparation.
+Domain weights are not published. The coverage matrix, exam delta (TS 7 vs older material) and a 120-question bank with three hands-on challenges and a full mock exam are in [exams/README.md](./exams/README.md) and [exams/certificates-dev-typescript.md](./exams/certificates-dev-typescript.md). Every module also ends with an Interview Drill for interview-format preparation.

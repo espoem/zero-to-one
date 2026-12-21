@@ -318,63 +318,71 @@ Because every update appends a new revision, the database file (`member/snap/db`
 
 The following pseudocode formalizes the client-go Reflector event synchronization and DeltaFIFO deduplication engine.
 
+<!-- algorithm: INFORMER_REFLECTOR_SYNC lib=../examples/ts/lib/kubernetes-model.ts#InformerCache -->
+
 ```text
-Algorithm: InformerReflectorSync
+INFORMER_REFLECTOR_SYNC(ListerWatcher LW, DeltaFIFO Queue, int SyncPeriod)
 Input: ListerWatcher LW, DeltaFIFO Queue, Int SyncPeriod
 
-Invariant 1: When ListAndWatch executes, the Reflector establishes a linearizable baseline
-             via List, followed by a continuous streaming Watch from the exact List revision.
-Invariant 2: DeltaFIFO compresses redundant updates for the same object identifier,
-             preventing duplicate worker queue thrashing.
-Invariant 3: Any HTTP 410 Gone error triggers an immediate cache flush and relist sequence.
+// invariant: When ListAndWatch executes, the Reflector establishes a linearizable baseline
+// via List, followed by a continuous streaming Watch from the exact List revision.
+// invariant: DeltaFIFO compresses redundant updates for the same object identifier,
+// preventing duplicate worker queue thrashing.
+// invariant: Any HTTP 410 Gone error triggers an immediate cache flush and relist sequence.
 
-1.  Function StartReflector():
-2.      while true do:
-3.          err := ListAndWatch()
-4.          if err != nil then
-5.              LogWarn("Reflector connection lost, backing off", err)
-6.              Sleep(ExponentialBackoff(100ms, 10s))
-7.          end if
-8.      end while
-9.  End Function
+ 1  Function StartReflector():
+ 2  while true do:
+ 3  err := ListAndWatch()
+ 4  if err != nil then
+ 5  LogWarn("Reflector connection lost, backing off", err)
+ 6  Sleep(ExponentialBackoff(100ms, 10s))
+ 7  end if
+ 8  end while
+ 9  End Function
 
-10. Function ListAndWatch():
-11.     // Step 1: Establish baseline snapshot via LIST
-12.     listResult, listMeta := LW.List(ResourceVersion="0")
-13.     items := listResult.Items
-14.     Queue.Replace(items, listMeta.ResourceVersion)
-15.     currentRV := listMeta.ResourceVersion
-16.
-17.     // Step 2: Stream updates via WATCH
-18.     while true do:
-19.         watchStream, err := LW.Watch(ResourceVersion=currentRV, SendBookmarks=true)
-20.         if err != nil then return err
-21.
-22.         for event in watchStream.NextEvent() do:
-23.             switch event.Type do:
-24.                 case "ADDED":
-25.                     Queue.Append(DeltaType="Added", Object=event.Object)
-26.                     currentRV = event.Object.Metadata.ResourceVersion
-27.                 case "MODIFIED":
-28.                     Queue.Append(DeltaType="Updated", Object=event.Object)
-29.                     currentRV = event.Object.Metadata.ResourceVersion
-30.                 case "DELETED":
-31.                     Queue.Append(DeltaType="Deleted", Object=event.Object)
-32.                     currentRV = event.Object.Metadata.ResourceVersion
-33.                 case "BOOKMARK":
-34.                     // Update internal pointer without enqueuing user delta
-35.                     currentRV = event.Object.Metadata.ResourceVersion
-36.                 case "ERROR":
-37.                     if event.Status.Code == 410 then
-38.                         // Compaction occurred; must trigger full Relist
-39.                         return ErrCompacted
-40.                     end if
-41.                     return ErrUnknownAPIError
-42.             end switch
-43.         end for
-44.     end while
-45. End Function
+10  Function ListAndWatch():
+11  // Step 1: Establish baseline snapshot via LIST
+12  listResult, listMeta := LW.List(ResourceVersion="0")
+13  items := listResult.Items
+14  Queue.Replace(items, listMeta.ResourceVersion)
+15  currentRV := listMeta.ResourceVersion
+16
+17  // Step 2: Stream updates via WATCH
+18  while true do:
+19  watchStream, err := LW.Watch(ResourceVersion=currentRV, SendBookmarks=true)
+20  if err != nil then return err
+21
+22  for event in watchStream.NextEvent() do:
+23  switch event.Type do:
+24  case "ADDED":
+25  Queue.Append(DeltaType="Added", Object=event.Object)
+26  currentRV = event.Object.Metadata.ResourceVersion
+27  case "MODIFIED":
+28  Queue.Append(DeltaType="Updated", Object=event.Object)
+29  currentRV = event.Object.Metadata.ResourceVersion
+30  case "DELETED":
+31  Queue.Append(DeltaType="Deleted", Object=event.Object)
+32  currentRV = event.Object.Metadata.ResourceVersion
+33  case "BOOKMARK":
+34  // Update internal pointer without enqueuing user delta
+35  currentRV = event.Object.Metadata.ResourceVersion
+36  case "ERROR":
+37  if event.Status.Code == 410 then
+38  // Compaction occurred; must trigger full Relist
+39  return ErrCompacted
+40  end if
+41  return ErrUnknownAPIError
+42  end switch
+43  end for
+44  end while
+45  End Function
 ```
+
+**Optimizations:** Establishing the baseline with one paginated `LIST` and then streaming `WATCH` from the returned `resourceVersion` avoids periodic full-cluster polling. `SendBookmarks=true` advances the client revision during quiet periods so reconnects stay inside the watch-cache window instead of relisting. The trade-off is extra bookkeeping state per informer and a full relist whenever a bookmark is lost and the revision is compacted.
+
+**Complexity:** an initial `LIST` costs $O(N)$ in objects and memory (bounded by pagination), while each watch event costs $O(1)$ to append to the DeltaFIFO; a `410 Gone` forces a new $O(N)$ relist.
+
+**Runnable implementation:** [`examples/ts/lib/kubernetes-model.ts`](../examples/ts/lib/kubernetes-model.ts) exports `InformerCache`, which this pseudocode mirrors and which is exercised by the track test suite.
 
 ---
 
@@ -430,6 +438,33 @@ Invariant 3: Any HTTP 410 Gone error triggers an immediate cache flush and relis
 - **Remediation**: Never perform network I/O or heavy computations inside Informer event callbacks (`OnAdd`, `OnUpdate`). Handlers must strictly extract the resource key and enqueue it into a rate-limiting `WorkQueue` for decoupled processing by background worker goroutines.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Fail-open admission webhook silently admits unvalidated pods**
+
+- **Naive assumption / failure mode:** An operator sets `failurePolicy: Ignore` on a validating webhook so an outage cannot block the API server, assuming the policy remains enforced by other layers.
+- **Mechanism and observable signal:** While the webhook is unreachable the pipeline skips its validation and records the allow decision at the `etcd` stage; the only signal is missing webhook denials and a gap in admission audit events rather than an error returned to the client.
+- **Production practice and trade-off:** Scope `Ignore` to non-critical policy and exempt `kube-system` from `Fail` webhooks that guard cluster-critical invariants, then alert on webhook request errors and latency; fail-open preserves availability but trades away enforcement during dependency outages.
+
+**Case 2: Compaction frees logical revisions while the etcd file stays full**
+
+- **Naive assumption / failure mode:** After an etcd quota warning, an operator runs `etcdctl compact` and expects the host filesystem usage and `NOSPACE` alarm to clear.
+- **Mechanism and observable signal:** Compaction removes historical MVCC revisions from the logical index, but free bbolt pages remain allocated in the database file; `du` and member status stay near the quota and writes still fail with `mvcc: database space exceeded` until defragmentation rewrites the file.
+- **Production practice and trade-off:** Run compaction on schedule, then defragment members sequentially because defragmentation takes an exclusive lock, and keep enough headroom for the rewrite; compaction is online and cheap while defragmentation reclaims disk at the cost of per-member disruption.
+
+## Expert and Niche Boundary Cases
+
+- **Admission stage ordering and mutation visibility — Trigger:** A mutating webhook injects a label or changes a field before schema and validating admission run. **Observable signal:** The object reaching etcd carries the mutation, and schema or validating failures report the post-mutation stage rather than authn/authz. **Blast radius:** An unauthorized mutating webhook can shape what validating policy sees, and late schema rejection can break objects that looked valid in Git. **Decision/containment rule:** Test webhooks as an ordered chain from authn to etcd and make mutating webhooks idempotent and narrowly scoped. Proof: [`../examples/ts/02-control-plane-internals.test.ts`](../examples/ts/02-control-plane-internals.test.ts) › `"admission pipeline executes stages in strict sequence (authn -> authz -> mutating -> schema -> validating -> etcd)"` — asserts the injected label is visible at the final etcd stage for a healthy mutating plus validating chain.
+- **Quota alarm makes etcd read-only while reads still succeed — Trigger:** Writes push the backend past the configured quota and trigger the `NOSPACE` alarm. **Observable signal:** Writes throw `mvcc: database space exceeded` and the alarm flag stays set, while `get` on previously stored keys still returns the value; `defrag` clears the alarm and allows writes again. **Blast radius:** Every cluster write fails even though cached reads keep serving potentially stale object state. **Decision/containment rule:** Alert on backend size and alarm state before the quota, and run compact, defrag, and alarm-disarm as a rehearsed recovery runbook. Proof: [`../examples/ts/02-control-plane-internals.test.ts`](../examples/ts/02-control-plane-internals.test.ts) › `"negative test: etcd quota exhaustion triggers mvcc: database space exceeded alarm and read-only lock"` — asserts the quota error, the alarm flag, read survival, and recovery after `defrag`.
+- **Compacted watch revision forces a 410 Gone relist — Trigger:** A client reconnects with a `resourceVersion` older than the watch cache's compacted history. **Observable signal:** The watch stream terminates with HTTP 410 Gone and the informer must clear local state and run a fresh LIST before watching again. **Blast radius:** A slow or blocking event handler can push its own informer into repeated relists that amplify apiserver CPU and memory. **Decision/containment rule:** Keep watch handlers non-blocking, advance revisions with bookmarks, and treat 410 responses as a bounded relist rather than an unbounded retry storm. Proof: non-executable — the track model checks bookmark monotonicity and pagination but does not simulate server-side compaction and 410 termination; see [§3.4](#34-compaction-and-the-410-gone-recovery-flow).
+
+## Continuity
+
+- **Previous module:** [Module 01: Declarative API and Level-Triggered Reconciliation](01-declarative-api-and-reconciliation.md) defines the objects whose requests flow through this pipeline.
+- **Next module:** [Module 03: Node Internals](03-node-internals.md) follows the persisted desired state onto kubelet, CRI, and the node dataplane.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 2 of 14 in the control-plane, CKA, and platform-foundation routes.
+- **Cross-track ownership:** [distributed-systems · Module 07 §3: The Five Core Raft Safety Properties](../../../architecture/distributed-systems/modules/07-raft-consensus-deep-dive.md#3-the-five-core-raft-safety-properties) owns Raft consensus safety and quorum theory; this track adds the kube-apiserver watch-cache, informer, and etcd MVCC realization.
 
 ## Interview Drill
 

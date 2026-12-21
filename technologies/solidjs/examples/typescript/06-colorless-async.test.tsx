@@ -30,6 +30,7 @@ import {
   deferred,
   settle,
 } from './support/diagnostics.ts';
+import { FlightTracker } from '../lib/06-async-flights.ts';
 
 afterEach(() => {
   cleanup();
@@ -563,5 +564,31 @@ describe('06 · races and boundaries (internals)', () => {
     });
     expect(String(error)).toMatch(/PENDING_ASYNC_UNTRACKED_READ/);
     expect(codes).toContain('REACTIVITY_HALTED'); // even <Loading> cannot catch a read it never saw
+  });
+});
+
+describe('06 · flight tracker model (examples/lib/06-async-flights.ts)', () => {
+  it('model: stale settlement is discarded after a newer run starts', () => {
+    const tracker = new FlightTracker();
+    const first = tracker.begin();
+    const second = tracker.begin();
+    expect(tracker.settle(second, 'a')).toBe(true);
+    expect(tracker.settle(first, 'b')).toBe(false);
+    expect(tracker.committed).toBe('a');
+    expect(tracker.acceptedRunId).toBe(second);
+    expect(tracker.staleSettlements).toBe(1);
+    expect(tracker.acceptedSettlements).toBe(1);
+  });
+
+  it('model: starting a new run keeps the committed value until the new run settles', () => {
+    const tracker = new FlightTracker();
+    const first = tracker.begin();
+    tracker.settle(first, 'a');
+    const second = tracker.begin();
+    expect(tracker.committed).toBe('a');
+    expect(tracker.isCurrent(second)).toBe(true);
+    expect(tracker.isCurrent(first)).toBe(false);
+    tracker.settle(second, 'b');
+    expect(tracker.committed).toBe('b');
   });
 });

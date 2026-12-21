@@ -168,46 +168,54 @@ When a container terminates, the container runtime records its exit code inside 
 
 ## 6. Mathematical Model: Automated Troubleshooting Triage Algorithm
 
+<!-- algorithm: TRIAGE_POD_FAILURE lib=../examples/ts/lib/kubernetes-model.ts#diagnosePod -->
+
 ```text
-Algorithm: Triage_Pod_Failure(Pod pod, Set<Node> nodes, Set<Event> events)
+TRIAGE_POD_FAILURE(Pod pod, Set<Node> nodes, Set<Event> events)
 Input: Failing Kubernetes Pod, cluster Node pool, relevant cluster Events
 Output: Exact FailureClassification and ActionableRemediation
 
-Invariant 1: Triage must evaluate status conditions before examining raw log streams.
-Invariant 2: OOMKilled flag takes absolute precedence over generic exit code 137.
+// invariant: Triage must evaluate status conditions before examining raw log streams.
+// invariant: OOMKilled flag takes absolute precedence over generic exit code 137.
 
-1:  if pod.status.phase = "Pending" then
-2:      for each condition in pod.status.conditions do
-3:          if condition.type = "PodScheduled" and condition.status = "False" then
-4:              if condition.reason = "Unschedulable" then
-5:                  return ClassifySchedulingFailure(condition.message, nodes)
-6:              end if
-7:          end if
-8:      end for
-9:  end if
-10:
-11: for each cs in pod.status.containerStatuses do
-12:     if cs.state.waiting ≠ NULL then
-13:         reason ← cs.state.waiting.reason
-14:         if reason ∈ {"ImagePullBackOff", "ErrImagePull"} then
-15:             return Remediation("RegistryAuthOrTagMismatch", "Verify image tag and imagePullSecrets")
-16:         else if reason = "CrashLoopBackOff" then
-17:             termState ← cs.lastState.terminated
-18:             if termState.reason = "OOMKilled" then
-19:                 return Remediation("MemoryLimitExceeded", "Increase resources.limits.memory")
-20:             else if termState.exitCode = 137 then
-21:                 return Remediation("SIGKILL_Timeout", "Application failed to terminate within terminationGracePeriodSeconds")
-22:             else if termState.exitCode = 127 then
-23:                 return Remediation("BinaryNotFound", "Check command and PATH inside container")
-24:             else
-25:                 return Remediation("ApplicationCrash", "Inspect previous logs: kubectl logs --previous")
-26:             end if
-27:         end if
-28:     end if
-29: end for
-30:
-31: return Remediation("HealthyOrUnrecognized", "No active container-level failures detected")
+ 1  if pod.status.phase = "Pending" then
+ 2  for each condition in pod.status.conditions do
+ 3  if condition.type = "PodScheduled" and condition.status = "False" then
+ 4  if condition.reason = "Unschedulable" then
+ 5  return ClassifySchedulingFailure(condition.message, nodes)
+ 6  end if
+ 7  end if
+ 8  end for
+ 9  end if
+10
+11  for each cs in pod.status.containerStatuses do
+12  if cs.state.waiting ≠ NULL then
+13  reason ← cs.state.waiting.reason
+14  if reason ∈ {"ImagePullBackOff", "ErrImagePull"} then
+15  return Remediation("RegistryAuthOrTagMismatch", "Verify image tag and imagePullSecrets")
+16  else if reason = "CrashLoopBackOff" then
+17  termState ← cs.lastState.terminated
+18  if termState.reason = "OOMKilled" then
+19  return Remediation("MemoryLimitExceeded", "Increase resources.limits.memory")
+20  else if termState.exitCode = 137 then
+21  return Remediation("SIGKILL_Timeout", "Application failed to terminate within terminationGracePeriodSeconds")
+22  else if termState.exitCode = 127 then
+23  return Remediation("BinaryNotFound", "Check command and PATH inside container")
+24  else
+25  return Remediation("ApplicationCrash", "Inspect previous logs: kubectl logs --previous")
+26  end if
+27  end if
+28  end if
+29  end for
+30
+31  return Remediation("HealthyOrUnrecognized", "No active container-level failures detected")
 ```
+
+**Optimizations:** Checking phase and conditions before scanning container states and log streams avoids expensive log retrieval for unschedulable pods. Prioritizing termination reason `OOMKilled` over a bare exit code 137 prevents misclassifying an OOM kill as a grace-period timeout. The trade-off is that the decision tree intentionally stops at the first classified cause and does not attempt to diagnose multiple simultaneous failures.
+
+**Complexity:** $O(C + E)$ over container statuses and events, with constant-time condition checks before any status iteration.
+
+**Runnable implementation:** [`examples/ts/lib/kubernetes-model.ts`](../examples/ts/lib/kubernetes-model.ts) exports `diagnosePod`, which this pseudocode mirrors and which is exercised by the track test suite.
 
 ---
 
@@ -356,6 +364,34 @@ When control plane static pods crash or fail to launch:
 5. Verify etcd client certificate validity against apiserver: `openssl x509 -in /etc/kubernetes/pki/apiserver-etcd-client.crt -text -noout`.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Exit code 137 is ambiguous until termination reason is inspected**
+
+- **Naive assumption / failure mode:** An on-call engineer treats every exit code 137 as an OOM kill and immediately raises memory limits.
+- **Mechanism and observable signal:** Exit code 137 means SIGKILL and can come from the Linux OOM killer with `reason: OOMKilled` or from the kubelet killing a container after its termination grace period during shutdown; the terminating reason and pod events disambiguate the cause.
+- **Production practice and trade-off:** Inspect `lastState.terminated.reason`, previous logs, and termination events before changing limits; raising memory quickly fixes OOM kills but wastes capacity and masks leaked or unbounded memory behavior.
+
+**Case 2: An ephemeral debug container is permanent in the pod spec**
+
+- **Naive assumption / failure mode:** An engineer attaches a debug container to a production pod assuming the container can be deleted or replaced after the session ends.
+- **Mechanism and observable signal:** Ephemeral containers are added to `spec.ephemeralContainers`, cannot define ports, probes, or resource limits, and remain in the pod specification until the pod terminates; `kubectl get pod -o yaml` still lists the debug container after the session exits.
+- **Production practice and trade-off:** Use `kubectl debug --copy-to` for reproducible debugging or host namespace debugging for node issues, and treat in-pod ephemeral containers as an audit-recorded change; permanent attachment preserves forensic state but leaves extra containers for the pod's remaining lifetime.
+
+## Expert and Niche Boundary Cases
+
+- **CrashLoopBackOff classification requires container state and restart evidence — Trigger:** A pod's main container is not ready and reports repeated restarts with waiting reason `CrashLoopBackOff`. **Observable signal:** The triage diagnostic identifies `CrashLoopBackOff` and points to repeated startup failures rather than pending scheduling or image pull errors. **Blast radius:** Misclassifying a crash loop as a scheduling problem delays inspecting previous logs and prolongs the outage. **Decision/containment rule:** Follow the decision tree from pod phase and container waiting reason to previous logs before changing scheduling or node resources. Proof: [`../examples/ts/13-observability-and-troubleshooting.test.ts`](../examples/ts/13-observability-and-troubleshooting.test.ts) › `"troubleshooting triage accurately diagnoses CrashLoopBackOff"` — asserts the diagnosis is CrashLoopBackOff and the root cause mentions repeated crashes.
+- **OOMKilled takes precedence over generic exit code 137 — Trigger:** A container terminates with exit code 137 and reason OOMKilled. **Observable signal:** The diagnostic reports `OOMKilled` and attributes it to the memory limit/OOM killer rather than a graceful termination timeout. **Blast radius:** Treating an OOM kill as a probe timeout sends debugging toward liveness configuration instead of memory growth. **Decision/containment rule:** Check the termination reason before exit-code heuristics and pair memory limit changes with working-set monitoring. Proof: [`../examples/ts/13-observability-and-troubleshooting.test.ts`](../examples/ts/13-observability-and-troubleshooting.test.ts) › `"troubleshooting triage accurately diagnoses OOMKilled containers (exit code 137)"` — asserts the diagnosis is OOMKilled with a root cause naming exit code 137 and the memory limit.
+- **Mutable image tags with IfNotPresent produce node version skew — Trigger:** Pods reference a mutable `:latest` image with `imagePullPolicy: IfNotPresent` across nodes holding different digests. **Observable signal:** The skew detector reports differing underlying image digests and a node version skew warning. **Blast radius:** Replicas run different code for the same manifest, causing non-reproducible bugs and inconsistent behavior behind a Service. **Decision/containment rule:** Pin images by digest and use `imagePullPolicy: Always` only when a moving tag is unavoidable, then roll nodes deliberately. Proof: [`../examples/ts/13-observability-and-troubleshooting.test.ts`](../examples/ts/13-observability-and-troubleshooting.test.ts) › `"negative test: using :latest tag with imagePullPolicy: IfNotPresent causes node version skew"` — asserts differing digests trigger the version-skew warning.
+
+## Continuity
+
+- **Previous module:** [Module 12: Extending Kubernetes](12-extending-kubernetes-crds-operators-helm.md) introduces operators and CRDs whose failures are triaged with these playbooks.
+- **Next module:** [Module 14: Production Kubernetes at Scale](14-production-architecture-and-scale.md) covers multi-tenancy, autoscaling, and API priority at cluster scale.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 13 of 14 in the core route and the CKA/CKAD observability and troubleshooting routes.
+- **Cross-track ownership:** [observability · Module 01: The Telemetry Pillars and Supplemental Signals](../../observability/modules/01-observability-foundations-and-signals.md#the-telemetry-pillars-and-supplemental-signals) owns metrics, logs, traces, and observability signal theory; this track adds Kubernetes Metrics API, events, pod logs, and ephemeral debug containers.
+- **Cross-track ownership:** [system-design · Module 11 §3: Three Major Observability & Health Failure Modes](../../../architecture/system-design/modules/11-reliability-slos-observability-and-dr.md#3-three-major-observability--health-failure-modes) owns observability and health failure modes at the system level; this track adds Kubernetes pod triage decision trees, exit-code taxonomy, and StorageVersionMigration.
 
 ## Interview Drill
 

@@ -1,7 +1,12 @@
 // Module 09: Infrastructure Import, Config Generation, Removed Blocks, Terraform Query, and Drift Remediation
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { StateRefactorEngine, type StateV4 } from './lib/terraform-model.ts';
+import {
+  StateRefactorEngine,
+  planFromConfig,
+  reconcileDrift,
+  type StateV4,
+} from './lib/terraform-model.ts';
 
 test('declarative import blocks ingest unmanaged infrastructure into state', () => {
   const emptyState: StateV4 = {
@@ -53,22 +58,6 @@ test('production gotcha: deleting prevent_destroy block from config destroys res
   // Scenario:
   // aws_rds_cluster.primary has `prevent_destroy = true` in config v1.
   // Developer wants to delete it or mistakenly deletes the whole block from main.tf.
-
-  const planFromConfig = (
-    resourceInConfig: boolean,
-    preventDestroyInConfig: boolean,
-  ): { action: string; blockedByPreventDestroy: boolean } => {
-    if (!resourceInConfig) {
-      // The resource block was removed from HCL.
-      // Because the block is GONE, prevent_destroy is NO LONGER READ by the parser!
-      // Terraform plans destruction!
-      return { action: 'destroy', blockedByPreventDestroy: false };
-    }
-    if (preventDestroyInConfig) {
-      return { action: 'no-op', blockedByPreventDestroy: true };
-    }
-    return { action: 'update', blockedByPreventDestroy: false };
-  };
 
   // When config block is deleted:
   const outcome = planFromConfig(false, false);
@@ -124,25 +113,13 @@ test('Terraform 1.16+ removed block with destroy = false drops from state withou
 });
 
 test('out-of-band drift detection and planned reconciliation', () => {
-  interface StateInstance {
-    ingressRules: string[];
-  }
-
-  const desiredConfig: StateInstance = {
+  const desiredConfig = {
     ingressRules: ['10.0.0.0/16'],
   };
 
   // Out-of-band drift in cloud: someone added '0.0.0.0/0' in console
-  const liveCloudState: StateInstance = {
+  const liveCloudState = {
     ingressRules: ['10.0.0.0/16', '0.0.0.0/0'],
-  };
-
-  const reconcileDrift = (desired: StateInstance, live: StateInstance) => {
-    const rulesToRemove = live.ingressRules.filter((r) => !desired.ingressRules.includes(r));
-    return {
-      driftDetected: rulesToRemove.length > 0,
-      plannedRevocations: rulesToRemove,
-    };
   };
 
   const diff = reconcileDrift(desiredConfig, liveCloudState);

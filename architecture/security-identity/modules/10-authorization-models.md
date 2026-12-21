@@ -251,6 +251,80 @@ app.get('/api/v1/invoices/:id', authenticateUser, async (req, res) => {
 
 ---
 
+<!-- algorithm: REBAC_CHECK lib=../examples/lib/10-authorization.ts#ReBACEngine -->
+
+## Algorithm: ReBAC Graph Evaluation and Cedar Policy Decision
+
+Implementation: [`examples/lib/10-authorization.ts`](../examples/lib/10-authorization.ts).
+
+```text
+REBAC_CHECK(engine, object, relation, user, visited)
+1  key ← (object, relation, user)
+2  if key in visited then return FALSE
+3  visited.add(key)
+4  if any tuple (object, relation, user) exists then return TRUE
+5  if relation = "viewer" and (REBAC_CHECK(object,"editor",user) or REBAC_CHECK(object,"owner",user)) then return TRUE
+6  if relation = "editor" and REBAC_CHECK(object,"owner",user) then return TRUE
+7  // invariant: cycles terminate because each visited state is evaluated once
+8  for each tuple (object, relation, group#member) do
+9      if REBAC_CHECK(group, "member", user) then return TRUE
+10 for each tuple (object, "parent", parent) do
+11     if REBAC_CHECK(parent, relation, user) then return TRUE
+12 return FALSE
+```
+
+The visited set makes the recursive rewrite graph terminate even when tuples form a cycle, while the direct, computed-userset, group, and parent clauses mirror Zanzibar's userset rewrite semantics.
+
+<!-- algorithm: CEDAR_EVALUATE lib=../examples/lib/10-authorization.ts#CedarEngine -->
+
+```text
+CEDAR_EVALUATE(engine, principalRole, action, resource, context)
+1  hasPermit ← FALSE
+2  for each policy p in engine.policies do
+3      if p.action ≠ "*" and p.action ≠ action then continue
+4      if p.principalRole ≠ NIL and p.principalRole ≠ principalRole then continue
+5      if p.resourcePrefix ≠ NIL and not resource.startsWith(p.resourcePrefix) then continue
+6      if p.condition ≠ NIL and not p.condition(context) then continue
+7      if p.effect = "forbid" then return DENY
+8      // invariant: any matching forbid dominates every previously seen permit
+9      hasPermit ← TRUE
+10 return PERMIT if hasPermit else DENY
+```
+
+The early return on any matching `forbid` enforces forbid-overrides-permit, and the final default deny requires an explicit permit for every allowed request.
+
+**Complexity:** ReBAC evaluation is $O(|T| \cdot |V|)$ in the worst case for $|T|$ tuples and $|V|$ visited object-relation-user states; Cedar evaluation is $O(|P|)$ for $|P|$ policies and $O(1)$ space.
+
+**Optimizations:** Memoizing visited `(object, relation, user)` states prevents exponential re-traversal on sharing diamonds and cycles at the cost of a per-check set; ordering Cedar policies so forbids are evaluated first can short-circuit deny paths without inspecting permissive rules, at the cost of maintaining policy ordering during authoring.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: New-enemy leak from a stale authorization replica**
+
+- **Naive assumption / failure mode:** Assuming a document update visible in the primary region implies the local permission replica has already observed the earlier ACL revocation.
+- **Mechanism and observable signal:** Alice removes Bob and writes sensitive content; Bob's regional read hits a replica whose authorization snapshot predates the revocation and still returns `PERMIT`; audit logs show an access whose snapshot timestamp is older than the ACL mutation.
+- **Production practice and trade-off:** Return a consistency token (Zookie) on the revocation and require later checks to evaluate at a snapshot at least as fresh, stalling or denying lagging replicas; the trade-off is increased read latency and availability dependence on replication catch-up.
+
+**Case 2: Role explosion from contextual business rules in flat RBAC**
+
+- **Naive assumption / failure mode:** Encoding ward, shift, and ownership context as hundreds of bespoke RBAC role names instead of expressing relationships and attributes.
+- **Mechanism and observable signal:** Role count grows with the Cartesian product of contexts, stale roles grant access after transfers, and access reviews cannot map each role back to a business rule.
+- **Production practice and trade-off:** Move dynamic conditions into Cedar/ABAC and object relationships into ReBAC, keeping a small role vocabulary; the trade-off is a policy engine dependency, PDP latency, and the need to test policy packs before rollout.
+
+## Expert and Niche Boundary Cases
+
+- **BOLA query for another tenant's invoice id — Trigger:** An authenticated tenant requests an invoice id owned by a different tenant. **Observable signal:** The tenant-scoped accessor returns `null` for the foreign id while returning the caller's own invoice. **Blast radius:** Without tenant binding, any valid login can read every tenant's invoices by changing the id. **Decision/containment rule:** Bind object reads to the authenticated tenant in the query or database RLS, never only in route middleware. Proof: [`../examples/10-authorization-rebac-cedar.test.ts`](../examples/10-authorization-rebac-cedar.test.ts) › `"prevents BOLA / IDOR by enforcing tenant and user ownership matching"` — asserts the owner reads their invoice and a foreign tenant gets null.
+- **Cedar forbid overriding a matching permit — Trigger:** An engineer matches a read permit, but a global forbid fires on a suspicious-IP context flag. **Observable signal:** Evaluation returns `deny`, while an unmatched action or role also returns default `deny` and a clean permit returns `permit`. **Blast radius:** If permit outweighed forbid, a central guardrail could be bypassed by any service-local policy. **Decision/containment rule:** Short-circuit deny on the first matching forbid and default-deny when no permit matches. Proof: [`../examples/10-authorization-rebac-cedar.test.ts`](../examples/10-authorization-rebac-cedar.test.ts) › `"enforces Cedar Forbid-Overrides-Permit and Default-Deny semantics"` — asserts permit on clean context and deny on forbid, unmatched action, and unmatched role.
+- **Indirect group access inherited through a parent folder — Trigger:** Alice is a member of a group granted editor on a folder that is the parent of a document, and checks viewer/editor access to the document. **Observable signal:** Both viewer and editor checks return true for Alice while Bob is denied. **Blast radius:** Broken userset or parent traversal either denies legitimate sharing or leaks documents to non-members. **Decision/containment rule:** Evaluate direct tuples, computed usersets, group membership, and tuple-to-userset inheritance with cycle detection. Proof: [`../examples/10-authorization-rebac-cedar.test.ts`](../examples/10-authorization-rebac-cedar.test.ts) › `"traverses ReBAC relationship graphs and userset rewrites successfully"` — asserts Alice's inherited viewer/editor access and Bob's denial.
+
+## Continuity
+
+- **Previous module:** [Module 09: Passkeys, WebAuthn Level 3 & Multi-Factor Authentication (MFA)](09-passkeys-webauthn-and-mfa.md) — establishes the authenticated principal whose permissions are evaluated here.
+- **Next module:** [Module 11: Web & API Vulnerability Classes: OWASP Top 10:2025 Deep Dive](11-web-and-api-vulnerability-classes.md) — applies authorization failures to concrete API and injection vulnerability classes.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#2-mastery-ladder) — Stop 3 (Authorization & Application Defence); the policy-engine core before vulnerability classes.
+- **Cross-track ownership:** [kubernetes · Module 11 §3: Least-Privilege Authorization (RBAC) Hardening](../../../technologies/kubernetes/modules/11-security-hardening-and-cks.md#3-least-privilege-authorization-rbac-hardening) owns Kubernetes Role/RoleBinding realization and CKS hardening; this track owns the RBAC/ABAC/ReBAC/Zanzibar/Cedar model semantics and BOLA prevention theory.
+- **Cross-track ownership:** [postgres · Module 10 §7: Row-Level Security (RLS) & Multi-Tenant Defense](../../../technologies/postgres/modules/10-server-programming-and-security.md#7-row-level-security-rls--multi-tenant-defense) owns PostgreSQL RLS policy execution; this track owns tenant-scoped authorization invariants and object-level access models that RLS enforces.
+
 ## Interview Drill
 
 <details><summary>1. Explain the "New-Enemy Problem" in distributed authorization systems, and describe how Google Zanzibar solves it using Zookies.</summary>

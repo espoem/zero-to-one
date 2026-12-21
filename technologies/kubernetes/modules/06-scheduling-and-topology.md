@@ -323,77 +323,85 @@ Modern hardware workloads (AI/ML GPUs, FPGAs, DPUs, network acceleration devices
 
 _Step-by-step mechanics (M06 band):_ (1) Run `Filter` plugins in parallel to eliminate nodes failing CPU, taint, or topology rules; if `feasible == 0`, invoke `PostFilter` preemption to evict minimal lower-priority victims while respecting `PodDisruptionBudget` limits. (2) Run weighted `Score` plugins and pick `ArgMax`, atomically commit capacity in `Reserve`, and execute `Permit -> PreBind -> Bind -> PostBind` asynchronously.
 
+<!-- algorithm: SCHEDULING_FRAMEWORK_RUN lib=../examples/ts/lib/kubernetes-model.ts#runSchedulingFramework -->
+
 ```text
-Algorithm: SchedulingFrameworkRun
+SCHEDULING_FRAMEWORK_RUN(Pod P, ListOfNodes AllNodes, PluginRegistry Plugins)
 Input: Pod P, ListOfNodes AllNodes, PluginRegistry Plugins
 
-Invariant 1: Serialized execution during Filter, Score, and Reserve; asynchronous goroutines for Bind.
-Invariant 2: A node is feasible if and only if it satisfies 100% of enabled Filter plugins.
-Invariant 3: Reserve stage atomically updates in-memory node capacity before the binding cycle starts.
+// invariant: Serialized execution during Filter, Score, and Reserve; asynchronous goroutines for Bind.
+// invariant: A node is feasible if and only if it satisfies 100% of enabled Filter plugins.
+// invariant: Reserve stage atomically updates in-memory node capacity before the binding cycle starts.
 
-1.  Function ScheduleOne(P):
-2.      // Step 1: PreFilter
-3.      status := Plugins.RunPreFilter(P)
-4.      if not status.IsSuccess() then return Reject(status) end if
-5.
-6.      // Step 2: Filter (Parallel Set Intersection)
-7.      feasibleNodes := List()
-8.      for each node in AllNodes parallel do:
-9.          fits := true
-10.         for each plugin in Plugins.FilterPlugins do:
-11.             if not plugin.Filter(P, node) then
-12.                 fits = false
-13.                 break
-14.             end if
-15.         end for
-16.         if fits then feasibleNodes.Append(node) end if
-17.     end for
-18.
-19.     // Step 3: PostFilter / Preemption if no nodes qualify
-20.     if Length(feasibleNodes) == 0 then
-21.         victimNode, victims := Plugins.RunPostFilterPreemption(P, AllNodes)
-22.         if victimNode != nil then
-23.             EvictVictims(victims)
-24.             feasibleNodes.Append(victimNode)
-25.         else
-26.             return MarkUnschedulable(P)
-27.         end if
-28.     end if
-29.
-30.     // Step 4: PreScore & Score
-31.     Plugins.RunPreScore(P, feasibleNodes)
-32.     nodeScores := Map()
-33.     for each node in feasibleNodes parallel do:
-34.         totalScore := 0
-35.         for each plugin in Plugins.ScorePlugins do:
-36.             score := plugin.Score(P, node)
-37.             totalScore += score * plugin.Weight
-38.         end for
-39.         nodeScores[node] = totalScore
-40.     end for
-41.
-42.     // Step 5: Select Best Node (ArgMax with Random Tie-Break)
-43.     bestNode := SelectArgMax(nodeScores)
-44.
-45.     // Step 6: Reserve (Atomic In-Memory Commit)
-46.     Plugins.RunReserve(P, bestNode)
-47.
-48.     // Step 7: Dispatch Asynchronous Binding Cycle
-49.     go StartBindingCycle(P, bestNode)
-50.     return nil
-51. End Function
+ 1  Function ScheduleOne(P):
+ 2  // Step 1: PreFilter
+ 3  status := Plugins.RunPreFilter(P)
+ 4  if not status.IsSuccess() then return Reject(status) end if
+ 5
+ 6  // Step 2: Filter (Parallel Set Intersection)
+ 7  feasibleNodes := List()
+ 8  for each node in AllNodes parallel do:
+ 9  fits := true
+10  for each plugin in Plugins.FilterPlugins do:
+11  if not plugin.Filter(P, node) then
+12  fits = false
+13  break
+14  end if
+15  end for
+16  if fits then feasibleNodes.Append(node) end if
+17  end for
+18
+19  // Step 3: PostFilter / Preemption if no nodes qualify
+20  if Length(feasibleNodes) == 0 then
+21  victimNode, victims := Plugins.RunPostFilterPreemption(P, AllNodes)
+22  if victimNode != nil then
+23  EvictVictims(victims)
+24  feasibleNodes.Append(victimNode)
+25  else
+26  return MarkUnschedulable(P)
+27  end if
+28  end if
+29
+30  // Step 4: PreScore & Score
+31  Plugins.RunPreScore(P, feasibleNodes)
+32  nodeScores := Map()
+33  for each node in feasibleNodes parallel do:
+34  totalScore := 0
+35  for each plugin in Plugins.ScorePlugins do:
+36  score := plugin.Score(P, node)
+37  totalScore += score * plugin.Weight
+38  end for
+39  nodeScores[node] = totalScore
+40  end for
+41
+42  // Step 5: Select Best Node (ArgMax with Random Tie-Break)
+43  bestNode := SelectArgMax(nodeScores)
+44
+45  // Step 6: Reserve (Atomic In-Memory Commit)
+46  Plugins.RunReserve(P, bestNode)
+47
+48  // Step 7: Dispatch Asynchronous Binding Cycle
+49  go StartBindingCycle(P, bestNode)
+50  return nil
+51  End Function
 
-52. Function StartBindingCycle(P, bestNode):
-53.     Plugins.RunPermit(P, bestNode)
-54.     Plugins.RunPreBind(P, bestNode)
-55.     err := APIServerClient.CreateBinding(P.Namespace, P.Name, bestNode.Name)
-56.     if err != nil then
-57.         Plugins.RunUnreserve(P, bestNode)
-58.     else
-59.         Plugins.RunPostBind(P, bestNode)
-60.     end if
-61. End Function
+52  Function StartBindingCycle(P, bestNode):
+53  Plugins.RunPermit(P, bestNode)
+54  Plugins.RunPreBind(P, bestNode)
+55  err := APIServerClient.CreateBinding(P.Namespace, P.Name, bestNode.Name)
+56  if err != nil then
+57  Plugins.RunUnreserve(P, bestNode)
+58  else
+59  Plugins.RunPostBind(P, bestNode)
+60  end if
+61  End Function
 ```
+
+**Optimizations:** Filter plugins run in parallel across nodes and short-circuit on the first failing predicate, pruning candidates before the more expensive Score phase. Serializing Reserve after scoring prevents two scheduling passes from overcommitting the same node, while the asynchronous Bind phase keeps the scheduling cycle free during network I/O. The trade-off is extra bookkeeping to run Unreserve when a bind fails.
+
+**Complexity:** filtering is $O(N \cdot F)$ over $N$ nodes and $F$ enabled filter plugins; scoring is $O(N_{\text{feasible}} \cdot S)$ over qualifying nodes and $S$ score plugins, with bind work off the critical path.
+
+**Runnable implementation:** [`examples/ts/lib/kubernetes-model.ts`](../examples/ts/lib/kubernetes-model.ts) exports `runSchedulingFramework`, which this pseudocode mirrors and which is exercised by the track test suite.
 
 ---
 
@@ -452,6 +460,33 @@ Invariant 3: Reserve stage atomically updates in-memory node capacity before the
 - **Remediation**: Configure `preemptionPolicy: Never` on batch training jobs that can afford to wait in the queue without killing active workloads. Enforce namespace `ResourceQuotas` with priority class scopes to prevent high-priority jobs from starving shared clusters.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Topology spread rejects zones using skew relative to the minimum**
+
+- **Naive assumption / failure mode:** An engineer computes whether a pod fits by checking only the difference between the busiest zone and the candidate zone, forgetting the least-populated zone in the domain set.
+- **Mechanism and observable signal:** The skew formula is `(C(z) + 1) - min_t C(t)`; a candidate zone whose count is not the maximum can still exceed `maxSkew` when another zone is empty, so the `DoNotSchedule` filter rejects the node and the pod stays Pending with a topology-spread event.
+- **Production practice and trade-off:** Count all eligible domains matching `topologyKey`, use `ScheduleAnyway` when capacity is tight, and include `matchLabelKeys: ["pod-template-hash"]` during rolling updates so old and new revisions do not skew each other; exact spreading improves failure isolation but can strand pods when domains are imbalanced.
+
+**Case 2: Permit-stage gang scheduling holds capacity while waiting**
+
+- **Naive assumption / failure mode:** A custom scheduler plugin blocks pods in `Permit` expecting other gang members to arrive, but assumes the reserved node capacity is released when the wait times out.
+- **Mechanism and observable signal:** After `Reserve`, a pod waiting in `Permit` holds its reservation in the scheduler cache until approval or timeout; if binding or permit fails, the framework must invoke `Unreserve` to return capacity to the cache, otherwise later pods see the node as full while no pod is bound.
+- **Production practice and trade-off:** Use short permit timeouts and test the failure path that triggers `Unreserve`, and reserve gang scheduling for workloads that truly require co-placement; atomic gangs avoid partial placement but reduce scheduling throughput under contention.
+
+## Expert and Niche Boundary Cases
+
+- **Filter pipeline rejects by resource, selector, and taint independently — Trigger:** A pod requires CPU/memory, a nodeSelector label, and tolerance of a node taint while candidate nodes each violate a different predicate. **Observable signal:** Each rejected node appears in `failures` with its specific insufficient-resource, selector-mismatch, or untolerated-taint reason while only fully matching nodes remain eligible. **Blast radius:** Diagnosing only one predicate can mislead capacity planning and hide a mislabeled or tainted node fleet. **Decision/containment rule:** Use per-node failure reasons from `kubectl describe pod` and schedule events to fix the dominant predicate instead of lowering all constraints. Proof: [`../examples/ts/06-scheduling-and-topology.test.ts`](../examples/ts/06-scheduling-and-topology.test.ts) › `"scheduler filter pipeline filters nodes by resources, nodeSelector, and taints"` — asserts exactly one eligible node and the distinct CPU and taint failure reasons on the rejected nodes.
+- **PDB with `minAvailable` equal to replicas blocks drain — Trigger:** A single-replica workload has a PDB with `minAvailable: 1` and a drain attempts eviction. **Observable signal:** Eviction is rejected with a drain-deadlock reason reporting `disruptionsAllowed = 0`, so `kubectl drain` waits indefinitely. **Blast radius:** Cluster upgrades and node maintenance stall on every node hosting the protected pod. **Decision/containment rule:** Size PDBs so at least one disruption is allowed (`minAvailable: replicas - 1` or `maxUnavailable: 1`) and test drains before upgrade windows. Proof: [`../examples/ts/06-scheduling-and-topology.test.ts`](../examples/ts/06-scheduling-and-topology.test.ts) › `"negative test: PDB with minAvailable == replicas blocks node drain indefinitely (drain deadlock)"` — asserts the drain is blocked and the reason contains `disruptionsAllowed = 0`.
+- **DRA ResourceClaim satisfaction is a scheduling precondition — Trigger:** A pod requests a structured DRA `ResourceClaim` that no node can currently satisfy because device topology or capacity is incompatible. **Observable signal:** The pod stays Pending with a FailedScheduling event pointing at the claim/driver rather than at scalar CPU or memory shortage. **Blast radius:** Accelerator workloads occupy queue slots while the scheduler evaluates nodes that lack matching device topology. **Decision/containment rule:** Model device requirements in `ResourceClaimTemplate` and monitor DRA plugin allocation latency alongside node capacity. Proof: non-executable — the track model implements scalar filter predicates and PDB drain but does not encode DRA claims or device plugins; see [§7](#7-dynamic-resource-allocation-dra).
+
+## Continuity
+
+- **Previous module:** [Module 05: Configuration, Resource Management, and Autoscaling](05-configuration-resources-and-autoscaling.md) supplies resource requests and scaling signals that become scheduler predicates here.
+- **Next module:** [Module 07: Networking Services and NetworkPolicy](07-networking-services-and-networkpolicy.md) covers how scheduled pods communicate through Services and policy-controlled networks.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 6 of 14 in the core route and the CKA scheduling and platform-scale routes.
+- **Cross-track ownership:** [containers · Module 03 §2: Resource Controllers in Depth](../../containers/modules/03-cgroups-v2.md#2-resource-controllers-in-depth) owns cgroup CPU and memory resource controller semantics; this track adds the scheduler Filter/Score request accounting and preemption victim resource math.
 
 ## Interview Drill
 

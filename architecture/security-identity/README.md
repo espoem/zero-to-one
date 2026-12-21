@@ -4,13 +4,13 @@
 
 Welcome to the **Security & Identity Systems Architecture Complete Learning Track**. This curriculum delivers an exhaustive, zero-to-one engineering reference synthesized from primary specifications (NIST SP 800-series, FIPS 203/204/205, RFC 9106, RFC 5280, RFC 6749, RFC 7636, RFC 9449, RFC 8705, RFC 9068, RFC 9901, W3C WebAuthn Level 3, OWASP ASVS 5.0, OWASP Top 10:2025, Google Zanzibar), seminal computer security literature (Saltzer & Schroeder, Bell-LaPadula, Bruce Schneier, Cynthia Dwork), and battle-tested cloud-native infrastructure architectures (AWS IAM, HashiCorp Vault, SPIFFE/SPIRE, OpenFGA, Cedar, Sigstore).
 
-Every concept is grounded in formal mathematical definitions, cryptographic state machines, binary packet/bitfield layouts, side-channel timing analysis, and deterministic, runnable test suites in [examples/](./examples/).
+Every concept is grounded in formal mathematical definitions, cryptographic state machines, binary packet/bitfield layouts, side-channel timing analysis, and deterministic, runnable test suites in [examples/](./examples/). Use [STUDY-PATH.md](./STUDY-PATH.md) for the ordered route, mastery ladder, job routes, and ownership boundaries.
 
 ---
 
 ## 1. Certifications & Academic Standards
 
-This curriculum provides 100% full coverage for both official industry certification and senior/staff technical interview loops:
+This curriculum provides 100% full coverage for both official industry certification and staff-level technical interview loops:
 
 ### Official Certification: CompTIA Security+ (SY0-701)
 
@@ -36,7 +36,7 @@ This curriculum provides 100% full coverage for both official industry certifica
 
 ## 2. Curriculum Syllabus & Topic Breakdown
 
-The curriculum is structured into 14 self-contained, progressive modules:
+The curriculum is structured into 15 self-contained, progressive modules:
 
 ### [Module 01 — Threat Modeling, Security Principles & Governance](./modules/01-threat-modeling-and-security-principles.md)
 
@@ -111,7 +111,7 @@ The curriculum is structured into 14 self-contained, progressive modules:
 ### [Module 15 — Security Vocabulary Primitives](./modules/15-security-vocabulary-primitives.md)
 
 - **Concepts**: A control-level lexicon across identity and access (phishing-resistant MFA, sender-constrained tokens, JIT privilege, separation of duties, confused deputy, workload identity federation), cryptographic controls (AEAD, Argon2id, HKDF, nonce discipline, domain separation, HSM/KMS, rotation, Ed25519, pinning/CT, ZKP, blind indexing, Shamir, post-quantum hybrids, padding oracles, crypto-shredding), web/API defenses (strict CSP, context-aware encoding, Trusted Types, CSRF, cookie hardening, CORS, clickjacking, HSTS, BOLA/IDOR, mass assignment, SSRF, request smuggling, ReDoS, upload quarantine), infrastructure isolation (microsegmentation, mTLS, seccomp, capabilities, rootless, MAC, microVMs, distroless, IMDSv2, encrypted DNS, kernel hardening, RLS), supply-chain/SDLC controls (SBOM, SLSA, hermetic builds, lockfile pinning, dependency confusion, secretless OIDC, artifact signing, CI isolation) and privacy/detection/response (minimization, pseudonymization, SIEM, eBPF detection, honeytokens, SOAR, forensics, purple teaming, immutable backups, side-channel hardening).
-- **Runnable Proof**: The module's term set is checked against the glossary index by [`examples/15-security-vocabulary-invariants.test.ts`](./examples/15-security-vocabulary-invariants.test.ts).
+- **Runnable Proof**: The module's term set is checked against the glossary index by [`examples/15-security-vocabulary-invariants.test.ts`](./examples/15-security-vocabulary-invariants.test.ts). The Express 5 BFF integration proof lives in [`examples/15-express-auth-bff.test.ts`](./examples/15-express-auth-bff.test.ts).
 
 ### Prerequisites
 
@@ -129,6 +129,7 @@ The curriculum is structured into 14 self-contained, progressive modules:
 
 ## 3. Fast-Lookup Tools & References
 
+- **[STUDY-PATH.md](./STUDY-PATH.md)**: Ordered route, per-module Mastery Ladder, job-to-be-done routes, ownership boundaries, and navigation hygiene.
 - **[GLOSSARY.md](./GLOSSARY.md)**: Exhaustive bilingual English ↔ Czech terminology dictionary covering over 100 security, cryptographic, identity, and operational terms.
 - **[CHEATSHEET.md](./CHEATSHEET.md)**: High-density quick-reference sheet for STRIDE tables, Argon2id parameters, X.509 fields, cookie flags, OAuth 2.1 PKCE formulas, WebAuthn bitfields, Zanzibar/Cedar syntax, and CLI tools.
 - **[exams/README.md](./exams/README.md)**: Complete CompTIA Security+ (SY0-701) objective-to-module coverage matrix.
@@ -157,7 +158,7 @@ mise exec -- npm install
 
 ### Running Test Suites
 
-Run the entire suite of 14 deterministic security proof tests:
+Run the entire suite of 17 deterministic security test files plus the Python and TLA-ts checks:
 
 ```bash
 # Run all test suites

@@ -355,6 +355,54 @@ Run `scalac -source:3.0-migration -rewrite` first to modernize `implicit`/wildca
 - **`-language:strictEquality`**: Requires explicit `CanEqual[A, B]` (`derives CanEqual`) witnesses before comparing values with `==`, eliminating silent `List[Int] == Option[Int]` bugs.
 - **`-release:25` (or `-release:17`)**: Pins generated JVM `.class` bytecode version and JDK standard library API surface regardless of which newer JDK runs the build machine.
 
+## Pure-Model Command Step for Stateful Testing
+
+<!-- algorithm: MODEL_CACHE_STEP lib=../examples/lib/ModelCache.scala#step -->
+
+The runnable implementation lives in [`ModelCache.scala`](../examples/lib/ModelCache.scala) and is exercised by the MUnit suite in `../examples/`.
+
+```text
+MODEL_CACHE_STEP(state, op)
+1  if op is Put(k, v) then
+2      return (state.updated(k, v), no observation)
+3  else if op is Delete(k) then
+4      return (state - k, no observation)
+5  else // Get(k)
+6      // invariant: state is unchanged by Get and the observation equals the model's current value for k
+7      return (state, Some(state.get(k)))
+```
+
+**Complexity:** Expected $O(\log_{32} n)$ path-copy cost per persistent `Map` update with at most 7 array hops for 32-bit hashes, and $O(1)$ for a `Get` lookup; replaying $m$ commands costs $O(m)$ model steps plus the system under test.
+
+**Optimizations:** Keeping the oracle as a pure `Map` step lets commands be generated once, shrunk to a minimal failing sequence, and replayed against both the reference model and a mutable cache without sharing state; batching only read operations (no observation) avoids extra assertions. The trade-off is persistent map allocation per update compared with mutating a reference `HashMap`, in exchange for an exact replayable oracle.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Lazy `StreamConverters` wrapper leaves a Java file stream open**
+
+- **Naive assumption / failure mode:** Converting a Java `Stream` to a Scala collection with `toScala(LazyList)` and consuming it inside a method is safe because the method returns a materialized result.
+- **Mechanism and observable signal:** `toScala` on a Java stream is lazy and pull-based; if the consumer short-circuits with `take` or `exists`, or throws before the terminal operation closes the underlying `Files.lines` stream, the file descriptor remains open until GC finalization, and production metrics show `Too many open files` under load.
+- **Production practice and trade-off:** Wrap the Java stream in `Using` or `Resource` with explicit `close()` in `finally`, or use `Files.readAllLines` for bounded files, trading laziness for deterministic descriptor release; rollback by raising `ulimit` only as a stopgap while patching call sites.
+
+**Case 2: A Scala 2 macro transitively blocks the Scala 3 migration**
+
+- **Naive assumption / failure mode:** Because Scala 3 reads Scala 2.13 `.class` files natively, upgrading the application compiler to 3.10.1 works even if a dependency's compile-time macro is still Scala 2-only.
+- **Mechanism and observable signal:** Scala 2 macros execute inside the Scala 2 compiler against `scala.reflect.macros` AST internals that do not exist in Scala 3; the first call site in Scala 3 source fails compilation with a macro implementation or expander error while ordinary 2.13 JARs link fine.
+- **Production practice and trade-off:** Replace the macro use with Scala 3 `inline`/`Mirror` or `scala.quoted` macros, or isolate the 2.13 macro behind a precompiled facade module, trading migration effort or an extra build boundary for a working Scala 3 upgrade; rollback by pinning the dependent module to Scala 2.13 until the macro is ported.
+
+## Expert and Niche Boundary Cases
+
+- **Missing `@throws` annotation on a Scala method called from Java — Trigger:** A public Scala method that can throw `IOException` is compiled without `@throws[IOException]`, and a Java client wraps the call in `try { ... } catch (IOException e)`. **Observable signal:** `javac` rejects the catch block as unreachable because the method declaration does not advertise the checked exception, even though the exception can occur at runtime; removing the catch hides failures. **Blast radius:** Java consumers of the library cannot compile idiomatic checked-exception handling until the annotation is added. **Decision/containment rule:** Annotate every public Scala method with the checked exceptions it may emit before Java interop and test compilation from a Java fixture; rollback by adding the annotation in a patch. Proof: non-executable — the suite in `../examples/` has no Java source compilation fixture or `@throws` interop test.
+- **Mutating a live `.asJava` wrapper concurrently — Trigger:** A Scala `mutable.ArrayBuffer` or immutable collection is exposed to Java via `CollectionConverters.asJava`, and Java code mutates it while a Scala fiber iterates. **Observable signal:** Immutable collections throw `UnsupportedOperationException` on `add`, while mutable wrappers share the backing buffer and can throw `ConcurrentModificationException` or expose torn iteration state because mutations are visible through both languages. **Blast radius:** Cross-language caches and request builders using converters as views corrupt shared state or fail nondeterministically under concurrency. **Decision/containment rule:** Copy at concurrency or mutability boundaries (`new java.util.ArrayList(xs.asJava)` or `.toVector.asJava` for published read-only snapshots) and document ownership, trading an $O(n)$ copy for isolation; rollback by replacing the view with a snapshot. Proof: non-executable — the suite in `../examples/` does not compile Java clients or stress concurrent mutation through `CollectionConverters`.
+- **Replaying a recorded ScalaCheck seed after generator changes — Trigger:** CI reports a Base64 seed for a failing property; a developer hard-codes `scalaCheckInitialSeed` to reproduce, then changes `Arbitrary`/`Gen` weights before deleting the override. **Observable signal:** The recorded seed no longer generates the same command sequence, so the previously failing case vanishes locally while the bug remains, or the hard-coded seed narrows CI exploration and masks later regressions. **Blast radius:** Regression coverage for stateful models silently narrows to one deterministic sequence. **Decision/containment rule:** Use a replayed seed only in a focused regression test with an explicit minimal counterexample, keep CI on fresh random seeds with logged seeds, and delete temporary overrides after adding the deterministic regression; rollback by restoring the CI seed policy. Proof: non-executable — the suite in `../examples/` uses ScalaCheck's default seed and asserts one falsification but has no seed-override replay test.
+
+## Continuity
+
+- **Previous module:** [Module 09: Functional Streaming: FS2 & ZIO Ecosystem](09-functional-streaming-fs2-and-zio-ecosystem.md) concludes the effect and streaming stack whose production testing, Java interop, and version-evolution practices this module covers.
+- **Study path:** [STUDY-PATH.md › Core Route](../STUDY-PATH.md#core-route) — stop 10 of 10; final stop of the Core Route; prerequisites: Modules 06 and 09.
+- **Cross-track ownership:** [functional-programming · Module 07 §3: Test-Case Minimisation and Shrinking Architectures](../../../architecture/functional-programming/modules/07-property-based-testing-and-shrinking.md#3-test-case-minimisation-and-shrinking-architectures) owns shrinking and counterexample-minimisation theory; this track adds MUnit/ScalaCheck integration, seed replay, `Cogen`, and `FunFixture` mechanics.
+- **Cross-track ownership:** [functional-programming · Module 07 §4: Algebraic Law Taxonomy and Model-Based Testing](../../../architecture/functional-programming/modules/07-property-based-testing-and-shrinking.md#4-algebraic-law-taxonomy-and-model-based-testing) owns law taxonomy and model-based testing theory; this track adds MUnit suite fixtures and ScalaCheck command generators.
+
 ---
 
 ## Interview Drill

@@ -47,12 +47,12 @@ export class IsolateExecutionHarness {
   }
 
   consumeCpu(ms: number): void {
-    this.cpuTimeMs += ms;
-    if (this.cpuTimeMs > this.limits.maxCpuTimeMs) {
+    if (this.cpuTimeMs + ms > this.limits.maxCpuTimeMs) {
       throw new IsolateLimitExceededError(
         `CPU-time limit of ${this.limits.maxCpuTimeMs} ms exceeded`,
       );
     }
+    this.cpuTimeMs += ms;
   }
 
   getMetrics() {
@@ -61,6 +61,27 @@ export class IsolateExecutionHarness {
       cpuTimeMs: this.cpuTimeMs,
     };
   }
+}
+
+// --------------------------------------------------------------------------------
+// 1b. Edge Cache Freshness Decision (max-age + stale-while-revalidate)
+// --------------------------------------------------------------------------------
+
+export type EdgeCacheFreshness = 'fresh' | 'stale-while-revalidate' | 'expired';
+
+/**
+ * Classifies an edge cache entry against `Cache-Control: max-age=M, stale-while-revalidate=S`.
+ * A response is fresh through age M inclusive, stale-but-servable through age M + S inclusive,
+ * and expired afterwards (Module 04 §5).
+ */
+export function classifyEdgeCacheFreshness(
+  ageSeconds: number,
+  maxAgeSeconds: number,
+  staleWhileRevalidateSeconds: number = 0,
+): EdgeCacheFreshness {
+  if (ageSeconds <= maxAgeSeconds) return 'fresh';
+  if (ageSeconds <= maxAgeSeconds + staleWhileRevalidateSeconds) return 'stale-while-revalidate';
+  return 'expired';
 }
 
 // --------------------------------------------------------------------------------
@@ -337,6 +358,19 @@ export interface R2Part {
   etag: string;
 }
 
+const HEX_DIGITS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'];
+
+function bytesToHexPrefix(data: Uint8Array, maxBytes: number): string {
+  const limit = data.length < maxBytes ? data.length : maxBytes;
+  let out = '';
+  for (let i = 0; i < limit; i += 1) {
+    const byte = data[i] ?? 0;
+    out += HEX_DIGITS[Math.floor(byte / 16)] ?? '0';
+    out += HEX_DIGITS[byte % 16] ?? '0';
+  }
+  return out;
+}
+
 export class R2BucketSimulator {
   private readonly objects = new Map<
     string,
@@ -346,9 +380,10 @@ export class R2BucketSimulator {
     string,
     { key: string; parts: Map<number, R2Part> }
   >();
+  private uploadCounter = 0;
 
   put(key: string, body: Uint8Array, metadata?: Record<string, string>): { etag: string } {
-    const etag = `"${Buffer.from(body).toString('hex').slice(0, 16)}"`;
+    const etag = `"${bytesToHexPrefix(body, 8)}"`;
     this.objects.set(key, { body, etag, metadata });
     return { etag };
   }
@@ -358,7 +393,8 @@ export class R2BucketSimulator {
   }
 
   createMultipartUpload(key: string): { uploadId: string } {
-    const uploadId = `mp_${Math.random().toString(36).slice(2, 10)}`;
+    this.uploadCounter += 1;
+    const uploadId = `mp_${this.uploadCounter}`;
     this.multipartSessions.set(uploadId, { key, parts: new Map() });
     return { uploadId };
   }
@@ -368,7 +404,7 @@ export class R2BucketSimulator {
     if (!session) throw new Error('Invalid upload ID');
     if (partNumber < 1 || partNumber > 10000) throw new Error('Part number out of range');
 
-    const etag = `"${partNumber}_${Buffer.from(data).toString('hex').slice(0, 8)}"`;
+    const etag = `"${partNumber}_${bytesToHexPrefix(data, 4)}"`;
     session.parts.set(partNumber, { partNumber, data, etag });
     return { etag };
   }

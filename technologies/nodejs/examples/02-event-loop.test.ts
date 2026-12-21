@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { stat } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { runNode, runModule } from './helpers/run-node.ts';
-import { MiniLoop } from './02-mini-loop.ts';
+import { MiniLoop } from './lib/02-mini-loop.ts';
 
 const lines = (s: string) => s.trim().split(/\s+/);
 

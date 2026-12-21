@@ -169,3 +169,10 @@
 - **Low 12 (hands-on verification).** Added Verification references to all six hands-on questions.
 
 **Post-resolution verification:** 84/84 tests pass; typecheck clean; root `npm run check` exit 0; `tools/check-questions.ts` 0 schema issues; every external URL in the bank returns 200. `.mise.toml` now pins every tool named in the README's verified line.
+
+## Mastery revitalization lane (OpenCode delegated lane) · 2026-12-20
+
+- Completed mastery layers in all 14 modules (33 Study Cases, 42 Expert bullets), added `STUDY-PATH.md`, 14 pseudocode markers linked to `examples/ts/lib/kubernetes-model.ts`, 7 positive + 7 negative TLA-ts specs with faithful mutants, anchored exam Refs and complete scoring keys (CKA/CKAD/CKS/interview/roadmap). Track gates and scoped root checks passed (91 tests + `test:tla` 0 issues; 186-question CKA/CKAD/CKS bank + 12-question supplementary interview bank).
+- Modeled stateful specs: `01-ssa-field-ownership`, `02-informer-bookmark`, `02-etcd-quota`, `04-probe-state-machine`, `05-hpa-reconcile`, `12-controller-finalizer`, `14-apf-shuffle-sharding`.
+- TLA-ts triage: remaining pure helpers/error data types/stateless evaluators in `kubernetes-model.ts` (`applyClientSide`, admission pipeline, pagination, QoS, eviction/termination/rollout/drain estimators, DNS expansion, NetworkPolicy/RBAC/PSS/scheduling/storage predicates, and the single-pass rollout/scheduling/upgrade/restore planners) plus the quota/image/audit/RBAC-escalate predicates in `hands-on-models.ts` (`evaluateResourceQuota`, `verifyImageSignature`, `auditRbacEscalate`) — tla: not applicable — pure stateless predicates, comparators, arithmetic, or single-pass transition/planner helpers verified by `node:test`; stateful controllers listed above are modeled.
+- Adjacent fix: modeled paths in `kubernetes-model.ts` avoid `node:crypto`/`Buffer`/host clock reads (deterministic APF hash, timestamps, resourceVersions); 91 tests remain green.

@@ -174,6 +174,33 @@ Rules for micro-benchmarks: warm up (let tiering happen), defeat dead-code elimi
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Partial initialization of `new Array(n)` leaves hot arrays in holey elements mode**
+
+- **Naive assumption / failure mode:** Pre-allocating `const buf = new Array(n); buf[0] = 1;` is assumed to be faster than `[]` pushing because it avoids resizing.
+- **Mechanism and observable signal:** `new Array(n)` allocates `HOLEY_SMI_ELEMENTS` (verified on V8 14.6 via `%HasHoleyElements`), and partial writes never transition back to packed; holes force hole-check branches and prototype lookups on every empty slot access, whereas `new Array(n).fill(0)`, `Array.from({ length: n }, () => 0)`, and pushing into `[]` produce packed arrays.
+- **Production practice and trade-off:** Initialize pre-sized arrays with `fill()` across the full length or `Array.from`, or use TypedArrays for numeric buffers; `fill()` costs one linear initialization pass up front but avoids permanent holey-element checks for the array's lifetime.
+
+**Case 2: `delete` of even the last-added property triggers dictionary mode on V8 14.6**
+
+- **Naive assumption / failure mode:** Developers assume deleting only the _most recently added_ property (`delete e.y`) reverses the hidden-class transition stack cleanly and keeps fast properties.
+- **Mechanism and observable signal:** While older V8 versions sometimes rolled back the last property transition, on V8 14.6 `%HasFastProperties` returns `false` after deleting either `d.x` or the last-added `e.y` (both move to dictionary mode), whereas setting `f.x = undefined` keeps `%HasFastProperties(f) === true`.
+- **Production practice and trade-off:** Replace transient fields with `undefined` (or omit them via a fixed shape / `Map`) rather than calling `delete` on hot objects; keeping the slot uses one pointer field per object while preserving inline-cache fast paths.
+
+## Expert and Niche Boundary Cases
+
+- **`-0` and `NaN` permanently transition packed Smi arrays to double elements — Trigger:** Pushing `-0` or `NaN` into a packed integer array `[1, 2]`. **Observable signal:** `%HasDoubleElements` flips to `true` and transitions are strictly one-way (popping the double or generic value never restores Smi/double elements). **Blast radius:** One sentinel `NaN` or `-0` in a hot numeric buffer doubles backing-store memory usage and degrades tight integer loops permanently. **Decision/containment rule:** Normalize `-0` to `0`, track missing values outside Smi arrays (or via explicit validity masks), and use `Int32Array`/`Float64Array` when layout guarantees matter. Proof: [`../examples/12-engine-internals-v8.test.js`](../examples/12-engine-internals-v8.test.js) › `"-0 and NaN force double elements"` — asserts `%HasDoubleElements` is `true` after pushing `-0` and `NaN`.
+- **Exceeding 4 distinct maps pushes an IC site megamorphic — Trigger:** Passing ad-hoc object literals with varying key orders or optional fields (`{ w, h }`, `{ h, w }`, `{ w, h, c }`, `{ w, h, id }`, `{ id, w, h }`) to a hot function. **Observable signal:** `%HaveSameMap` counts `5` distinct maps at the site (exceeding V8's 4-map polymorphic ceiling), compared to `1` map from a shared factory function. **Blast radius:** Property loads fall out of inlined monomorphic/polymorphic fast paths to the global megamorphic stub cache, hurting tight inner loops. **Decision/containment rule:** Construct hot-path records through a single class or factory with fixed property order and default optional fields to `undefined`. Proof: [`../examples/12-engine-internals-v8.test.js`](../examples/12-engine-internals-v8.test.js) › `"one factory → one map at the call site; ad-hoc literals → many maps"` — asserts `[distinct(fromFactory), distinct(adHoc)]` equals `[1, 5]`.
+- **`try/catch` no longer blocks TurboFan optimisation on V8 14.6 — Trigger:** Wrapping a numeric division helper `safeDiv(a, b)` in `try { return a / b; } catch { return 0; }` and warming it with Smis. **Observable signal:** `(%GetOptimizationStatus(safeDiv) & TURBOFANNED) !== 0` evaluates to `true`, disproving the pre-2017 Crankshaft-era rule. **Blast radius:** Unnecessary hoisting of `try/catch` out of clean helpers harms readability and error locality without gaining JIT speed. **Decision/containment rule:** Structure `try/catch` for clarity and verify optimization cliffs directly with `--trace-deopt` and CPU profiles instead of applying obsolete Crankshaft folklore. Proof: [`../examples/12-engine-internals-v8.test.js`](../examples/12-engine-internals-v8.test.js) › `"try/catch does not prevent optimisation (Crankshaft-era myth)"` — asserts the `TURBOFANNED` bit is set.
+
+## Continuity
+
+- **Previous module:** [Module 11: Binary data, serialisation and the memory model](11-binary-data-memory-model.md) covers TypedArrays and raw memory layouts referenced by elements kinds here.
+- **Next module:** [Module 13: Correctness and security pitfalls, and the version history](13-correctness-security-pitfalls.md) consolidates language-level bugs, security defences, and the ES2015–ES2027 timeline.
+- **Study path:** Stop 12 in the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [technologies/nodejs · Module 10: V8 memory and GC](../../../technologies/nodejs/modules/10-v8-memory-and-gc.md) owns GC tuning flags, container heap budgets, and leak triage; [technologies/nodejs · Module 11: Diagnostics and performance](../../../technologies/nodejs/modules/11-diagnostics-and-performance.md) owns Node profiling and event-loop utilization diagnostics; this track owns V8 tiering, hidden classes, ICs, and elements kinds at the language level.
+
 ## Interview Drill
 
 <details><summary>1. What is a hidden class (map) and why does property order matter?</summary>

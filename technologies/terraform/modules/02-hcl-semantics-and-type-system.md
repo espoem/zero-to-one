@@ -247,73 +247,44 @@ To execute a graph walk, Terraform must construct the Directed Acyclic Graph dur
 
 The following algorithm formally models HCL AST evaluation with support for typed unknowns, short-circuit conditionals, and Kleene logic.
 
+<!-- algorithm: EVALUATE_HCL_EXPRESSION lib=../examples/ts/lib/terraform-model.ts#typeCheck -->
+
 ```text
-ALGORITHM: EVALUATE-HCL-EXPRESSION(Expr, Context)
-INPUT: An AST expression node Expr and an evaluation context Context containing symbol bindings.
-OUTPUT: A cty.Value containing a type constraint, value payload, and Null/Unknown metadata flags.
-
-PRECONDITIONS:
-  1. Expr is a syntactically valid HCL2 AST node.
-  2. Context contains all in-scope symbol bindings for the active lexical frame.
-
-1. MATCH Expr.Kind:
-2.     CASE LiteralValue:
-3.         RETURN cty.CreateValue(Expr.Type, Expr.RawData, IsNull=FALSE, IsUnknown=FALSE)
-
-4.     CASE VariableReference:
-5.         Let Symbol = Expr.Identifier
-6.         IF Symbol NOT IN Context:
-7.             RAISE DiagnosticError("Reference to undeclared identifier", Expr.SourceRange)
-8.         RETURN Context.Lookup(Symbol)
-
-9.     CASE ConditionalOperator (cond ? true_expr : false_expr):
-10.        Let CondVal = EVALUATE-HCL-EXPRESSION(Expr.Condition, Context)
-11.        IF CondVal.Type != cty.Bool:
-12.            RAISE DiagnosticError("Condition must evaluate to a boolean", Expr.SourceRange)
-13.        IF CondVal.IsUnknown:
-14.            // Cannot determine execution path; result type is unified branch type
-15.            Let TypeTrue = INFER-TYPE(Expr.TrueBranch, Context)
-16.            Let TypeFalse = INFER-TYPE(Expr.FalseBranch, Context)
-17.            Let UnifiedType = UNIFY-TYPES(TypeTrue, TypeFalse)
-18.            RETURN cty.UnknownVal(UnifiedType)
-19.        ELSE IF CondVal.Payload == TRUE:
-20.            RETURN EVALUATE-HCL-EXPRESSION(Expr.TrueBranch, Context)
-21.        ELSE:
-22.            RETURN EVALUATE-HCL-EXPRESSION(Expr.FalseBranch, Context)
-
-23.    CASE BinaryLogicalOperator (Left && Right):
-24.        Let LVal = EVALUATE-HCL-EXPRESSION(Expr.Left, Context)
-25.        Let RVal = EVALUATE-HCL-EXPRESSION(Expr.Right, Context)
-26.        // Apply Kleene logic
-27.        IF (NOT LVal.IsUnknown AND LVal.Payload == FALSE) OR (NOT RVal.IsUnknown AND RVal.Payload == FALSE):
-28.            RETURN cty.CreateValue(cty.Bool, FALSE, IsNull=FALSE, IsUnknown=FALSE)
-29.        IF LVal.IsUnknown OR RVal.IsUnknown:
-30.            RETURN cty.UnknownVal(cty.Bool)
-31.        RETURN cty.CreateValue(cty.Bool, LVal.Payload AND RVal.Payload, IsNull=FALSE, IsUnknown=FALSE)
-
-32.    CASE ForComprehension ([FOR k, v IN coll : expr IF filter]):
-33.        Let CollVal = EVALUATE-HCL-EXPRESSION(Expr.Collection, Context)
-34.        IF CollVal.IsUnknown:
-35.            RETURN cty.UnknownVal(cty.List(INFER-TYPE(Expr.YieldExpr, Context)))
-36.        Let ResultList = []
-37.        FOR EACH (Key, Element) in CollVal.Payload:
-38.            LOOP INVARIANT: ResultList contains transformed elements for all collection entries
-                              processed up to current iteration satisfying the filter predicate.
-39.            Let NestedContext = Context.Extend({Expr.KeyVar: Key, Expr.ValVar: Element})
-40.            IF Expr.HasFilter:
-41.                Let FilterVal = EVALUATE-HCL-EXPRESSION(Expr.Filter, NestedContext)
-42.                IF FilterVal.IsUnknown:
-43.                    RETURN cty.UnknownVal(cty.List(INFER-TYPE(Expr.YieldExpr, Context)))
-44.                IF FilterVal.Payload != TRUE:
-45.                    CONTINUE
-46.            Let YieldVal = EVALUATE-HCL-EXPRESSION(Expr.YieldExpr, NestedContext)
-47.            ResultList.Append(YieldVal)
-48.        RETURN cty.CreateValue(cty.List(UNIFY-ELEMENT-TYPES(ResultList)), ResultList)
-
-POSTCONDITIONS:
-  1. Returned value is a strictly typed cty.Value.
-  2. If any mandatory input is unknown and does not short-circuit under Kleene logic, returned value has IsUnknown=TRUE.
+EVALUATE_HCL_EXPRESSION(Expr, Context)
+1  if Expr is a literal then return typed known value(Expr.type, Expr.raw)
+2  if Expr is a variable reference
+3      if Expr.name not in Context then raise DiagnosticError("reference to undeclared identifier")
+4      return Context.lookup(Expr.name)
+5  if Expr is cond ? trueExpr : falseExpr
+6      c = EVALUATE_HCL_EXPRESSION(cond, Context)
+7      if c is unknown then return unknown(unify(type(trueExpr), type(falseExpr)))
+8      if c is true then return EVALUATE_HCL_EXPRESSION(trueExpr, Context)
+9      return EVALUATE_HCL_EXPRESSION(falseExpr, Context)
+10 if Expr is Left && Right
+11     // invariant: evaluated operands preserve Kleene dominance: false && anything is false and unknown && unknown is unknown
+12     l = EVALUATE_HCL_EXPRESSION(Left, Context)
+13     r = EVALUATE_HCL_EXPRESSION(Right, Context)
+14     if l is false or r is false then return known(false)
+15     if l is unknown or r is unknown then return unknown(bool)
+16     return known(l AND r)
+17 if Expr is [FOR k, v IN coll : yield IF filter]
+18     c = EVALUATE_HCL_EXPRESSION(coll, Context)
+19     if c is unknown then return unknown(list(type(yield)))
+20     result = []
+21     for each (key, elem) in c in iteration order
+22         // invariant: result contains the transformed, filter-passing values of every preceding pair only
+23         nested = Context.extend(k = key, v = elem)
+24         if filter exists and EVALUATE_HCL_EXPRESSION(filter, nested) != true then continue
+25         result.append(EVALUATE_HCL_EXPRESSION(yield, nested))
+26     return known(list(unifyElementTypes(result)), result)
+27 raise DiagnosticError("unsupported expression")
 ```
+
+**Complexity:** $\Theta(|Expr|)$ AST traversal time per evaluation plus linear work in the produced collection size, with $O(|Expr|)$ recursion depth.
+
+**Optimizations:** short-circuiting dominating truth values (`false && _`, `true || _`) avoids evaluating irrelevant branches; returning a single typed unknown for an unknown collection skips element-wise evaluation entirely, and injecting `optional(T, default)` values inside one structural type-check pass removes a second deserialisation traversal.
+
+**Implementation:** [terraform-model.ts](../examples/ts/lib/terraform-model.ts) (`typeCheck`, `kleeneAnd`, `kleeneOr`, `kleeneNot`).
 
 ---
 
@@ -484,6 +455,33 @@ dynamic "tag" {
 If the underlying provider API treats the ordering of nested blocks as significant (e.g., evaluating firewall rules sequentially), variations in set hash ordering between runs produce persistent, spurious plan diffs. Convert sets to ordered lists with sorting functions (`sort(tolist(var.set))`) before dynamic iteration.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Mixed list literals widen numbers to strings**
+
+- **Naive assumption / failure mode:** A literal such as `[22, "443"]` keeps its numeric elements numeric and simply serializes the quoted element as text.
+- **Mechanism and observable signal:** HCL type unification promotes the entire heterogeneous collection to `list(string)`, so a provider attribute expecting `list(number)` fails validation with a type error or receives string ports where numeric ports were intended.
+- **Production practice and trade-off:** Declare an explicit typed variable such as `list(number)` and coerce deliberately at the boundary with tonumber; explicit conversions are verbose and must handle unknown values, but they prevent silent widening.
+
+**Case 2: Kleene dominance hides a branch operand that is unknown**
+
+- **Naive assumption / failure mode:** A boolean expression `true || startswith(aws_instance.web.id, "i-")` should evaluate to unknown because the right operand is known only after apply.
+- **Mechanism and observable signal:** Kleene OR lets `true` dominate, so the expression resolves to known `true` during plan and a ternary selects that branch while `aws_instance.web.id` stays `(known after apply)`; the plan log shows a concrete branch with no unknown propagation.
+- **Production practice and trade-off:** Keep unknown operands out of branch selectors and express required invariants as explicit preconditions or separate locals; this can delay a decision until apply or fail planning, but avoids silently committing a downstream configuration to the wrong branch.
+
+## Expert and Niche Boundary Cases
+
+- **Nested type mismatch path — Trigger:** A list element at index 1 contains a string where the declared object schema requires a number. **Observable signal:** The diagnostic error includes both `List element at index 1` and `Attribute 'node_count'`. **Blast radius:** The entire object assignment is rejected before planning, with no partial coercion. **Decision/containment rule:** Keep structural schemas narrow so the reported path identifies the exact failing attribute and element. Proof: [`../examples/ts/02-hcl-semantics-and-type-system.test.ts`](../examples/ts/02-hcl-semantics-and-type-system.test.ts) › `"negative test: type mismatch in nested structure yields exact path"` — asserts the error matches `List element at index 1` followed by `Attribute 'node_count'`.
+- **Kleene truth-table domination — Trigger:** Boolean `&&`, `||`, or `!` encounters an unknown operand alongside a known `true` or `false`. **Observable signal:** `false && unknown` and `unknown && false` return known `false`; `true || unknown` and `unknown || true` return known `true`; `!unknown` stays unknown. **Blast radius:** Dominating operands can resolve plan conditionals before deferred attributes exist. **Decision/containment rule:** Model boolean checks as Kleene three-valued logic, never as two-valued assumptions about unknowns. Proof: [`../examples/ts/02-hcl-semantics-and-type-system.test.ts`](../examples/ts/02-hcl-semantics-and-type-system.test.ts) › `"three-valued Kleene logic truth table invariants"` — asserts every AND, OR, and NOT domination case plus unknown preservation.
+- **Optional attribute defaults — Trigger:** A structural object schema marks attributes optional with defaults and receives an object omitting them, or misses a required attribute. **Observable signal:** Omitted `protocol` becomes `tcp`, omitted `description` becomes `null`, and a missing required `port` fails with `Missing required attribute 'port'`. **Blast radius:** Downstream expressions can rely on injected defaults, while a missing required field aborts decoding. **Decision/containment rule:** Always pair `optional(T)` with an explicit default where downstream operators expect a concrete type. Proof: [`../examples/ts/02-hcl-semantics-and-type-system.test.ts`](../examples/ts/02-hcl-semantics-and-type-system.test.ts) › `"structural types: object with optional attributes and defaults"` — asserts default injection and rejection of the missing required attribute.
+
+## Continuity
+
+- **Previous module:** [Module 01: Infrastructure as Code and the Terraform Execution Model: DAGs, Providers, and Ecosystem Comparison](01-iac-and-terraform-model.md)
+- **Next module:** [Module 03: Core Workflow and CLI Mechanics: Init, Lock Files, Plan Refresh Modes, and Apply](03-core-workflow-and-cli.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Ordered route stop 02 of 12, the HCL evaluation and type-system layer feeding every plan.
+- **Cross-track ownership:** [dsa · Module 01 §5: Loop Invariants & Correctness Proofs](../../../algorithms/dsa/modules/01-models-of-computation-and-asymptotics.md#5-loop-invariants--correctness-proofs) owns the loop-invariant proof method; this track adds HCL expression-evaluation invariants and Kleene three-valued truth tables.
 
 ## Interview Drill
 

@@ -204,6 +204,59 @@ Starting with PostgreSQL 18, `initdb` enables **data checksums by default** (`da
 
 ---
 
+## Clock-Sweep Buffer Replacement Procedure
+
+<!-- algorithm: CLOCK_SWEEP_VICTIM lib=../examples/lib/01-buffer-pool.ts#clockSweepVictim -->
+
+```text
+CLOCK_SWEEP_VICTIM(frames, startHand)
+1   1. n ← length(frames); if n = 0 then return (null, 0)
+2   2. hand ← startHand mod n
+3   3. for step ← 1 to n · (MAX_USAGE_COUNT + 2)
+4   4.     // invariant: every frame skipped solely by decrement had usageCount > 0,
+5   5.     //            and no frame with pinCount > 0 is ever returned as a victim
+6   6.     f ← frames[hand]; hand ← (hand + 1) mod n
+7   7.     if f.pinCount > 0 then continue
+8   8.     if f.usageCount = 0 then return (f.id, f.pageId, step, hand)
+9   9.     f.usageCount ← f.usageCount − 1
+10   10. return (null, hand)   // all frames are pinned
+```
+
+The invariant holds because pinned frames always hit the `continue` guard, and any unpinned frame starts with `usageCount ≤ MAX_USAGE_COUNT` (5), so at most `MAX_USAGE_COUNT + 1` passes over the ring reduce an unpinned counter to 0 unless every frame is pinned. Complexity is $O(n)$ worst-case per eviction pass with $O(1)$ extra space. Implemented in [`../examples/lib/01-buffer-pool.ts`](../examples/lib/01-buffer-pool.ts) and bounded-checked against pinned-frame eviction in `../examples/tla/01-clock-sweep.tla.ts` (bounds: 3 frames, 3 pages, 4 steps).
+
+**Optimizations:** PostgreSQL caps `usageCount` at 5 to avoid retaining stale cold pages indefinitely (trade-off: hot pages can lose priority after prolonged idle bursts compared to exact LRU), and uses a shared atomic `nextVictimBuffer` sweep hand plus `bgwriter` pre-cleaning so client backends avoid writing dirty pages synchronously (trade-off: modest background CPU/I/O overhead).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `work_mem` multiplication triggering kernel OOM during parallel hash joins**
+
+- **Naive assumption / failure mode:** Operators size `work_mem` by dividing free RAM by `max_connections`, assuming each active query consumes at most one `work_mem` allocation.
+- **Mechanism and observable signal:** A single query with multiple hash joins, sorts, and parallel workers allocates `work_mem` per node per worker; host memory climbs sharply until Linux OOM-killer terminates a backend (`SIGKILL`), causing the postmaster to emit `LOG: server process was terminated by signal 9` and drop **all** active sessions into crash recovery.
+- **Production practice and trade-off:** Set a conservative global `work_mem` (for example 16–64 MB) and raise it selectively via `SET LOCAL work_mem` inside batch roles; this trades occasional disk spills (`temp_blks_written` in `EXPLAIN` and `pg_stat_database.temp_bytes`) for predictable cluster stability.
+
+**Case 2: Checksum verification failing after silent storage bit-rot or `fsync` cache mismatch**
+
+- **Naive assumption / failure mode:** Teams upgrade to PostgreSQL 18 assuming default data checksums automatically repair corrupt pages or allow safely running with volatile write-back disk caches.
+- **Mechanism and observable signal:** Checksums detect silent corruption rather than repairing it; reading a corrupted 8 KB block raises `ERROR: invalid page in block ...` (`SQLSTATE XX001`) and increments `checksum_failures` in `pg_stat_database`, while `pd_checksum` mismatch on base backups stops `pg_basebackup` with a verification error.
+- **Production practice and trade-off:** Alert on `pg_stat_database.checksum_failures > 0`, maintain tested PITR base backups and replicas, and verify disk write-cache durability; detection adds minor CPU overhead per block read/write in exchange for halting silent data corruption propagation.
+
+## Expert and Niche Boundary Cases
+
+- **All-pinned buffer pool stalls eviction — Trigger:** Every frame in `shared_buffers` holds `pinCount > 0` simultaneously when a backend requests a missing page. **Observable signal:** Clock-sweep passes return no victim and backends block on `BufferPin` / `BufFreelistLock` wait events. **Blast radius:** Query latency spikes across unrelated relations sharing the pool until pinned scans release frames. **Decision/containment rule:** Keep transactions short and size `shared_buffers` above concurrent working-set pin footprints; the bounded model in `../examples/tla/01-clock-sweep.tla.ts` checks pinned-frame preservation across 3 frames and 4 steps. Proof: [`../examples/01-buffer-pool.test.ts`](../examples/01-buffer-pool.test.ts) › `"clock sweep returns null when every buffer frame is pinned"` — asserts `clockSweepVictim` and `loadPage` both return `null` when every frame has `pinCount > 0`.
+- **Unlogged table crash truncation via `_init` fork — Trigger:** An unlogged table (`relpersistence = 'u'`) receives writes before an unclean crash or standby promotion. **Observable signal:** On restart, PostgreSQL resets the main fork from `_init`, silently discarding all rows while leaving schema metadata intact; `pg_class.relpersistence` remains `'u'`. **Blast radius:** Complete loss of table contents on crash or replica reads (unlogged tables are never replicated). **Decision/containment rule:** Restrict unlogged tables strictly to rebuildable caches, staging scratch tables, or ephemeral queues. Proof: non-executable — crash-recovery truncation of an unlogged table requires killing a live server process outside the single-process PGlite harness in `../examples/`; see [§4 The `$PGDATA` Directory Layout](#4-the-pgdata-directory-layout).
+- **Clock-sweep `usage_count` saturation hides recency — Trigger:** Repeated page hits keep `usageCount` clamped at `MAX_USAGE_COUNT = 5` across both moderately warm and ultra-hot pages. **Observable signal:** Sequential working-set churn evicts frequently used pages alongside single-hit scans after sweep wraparound, driving `shared_blks_read` upward in `pg_stat_io`. **Blast radius:** Higher tail latency on buffer-pool misses when working set slightly exceeds `shared_buffers`. **Decision/containment rule:** Pair clock-sweep with ring-buffer strategies (PostgreSQL's `BufferAccessStrategy` for bulk scans/vacuum) rather than inflating `shared_buffers` past 40% of RAM. Proof: [`../examples/01-buffer-pool.test.ts`](../examples/01-buffer-pool.test.ts) › `"clock sweep bounds usage_count at MAX_USAGE_COUNT across repeated hits"` — asserts `usageCount` remains clamped at `5` after 10 repeated hits.
+
+## Continuity
+
+- **Next module:** [Module 02: Relational Modeling, Data Types & Integrity Constraints](02-relational-modeling-types-and-constraints.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — Ordered route stop 1 (storage & memory foundation).
+- **Cross-track ownership:** [data-systems · Module 04 §1: Operating System Page Cache versus DBMS Buffer Pool: The Double Buffering Dilemma](../../../architecture/data-systems/modules/04-buffer-management-and-operating-system-io.md#1-operating-system-page-cache-versus-dbms-buffer-pool-the-double-buffering-dilemma) owns general buffer-pool and replacement theory; this track adds PostgreSQL's `postmaster`/backend process model, `$PGDATA` forks, `usage_count = 5` clock sweep, and PG18 AIO/`data_checksums`.
+- **Cross-track ownership:** [data-systems · Module 02 §1: Physical Page Organization: The Slotted-Page Architecture](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#1-physical-page-organization-the-slotted-page-architecture) owns abstract slotted-page layout; this track adds PostgreSQL's 8192-byte `PageHeaderData`/`ItemIdData` binary format and `pageinspect`.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Why does PostgreSQL utilize a multi-process architecture instead of a multi-threaded architecture?</summary>

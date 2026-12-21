@@ -46,7 +46,9 @@ def test_legacy_isolation_level_opens_implicit_transactions(tmp_path):
     """Then: isolation_level='' (the default before autocommit existed) issues an implicit BEGIN
     before DML, so a forgotten commit() leaves a write lock held."""
     path = tmp_path / "legacy.db"
-    a = sqlite3.connect(path, timeout=0)  # legacy default: autocommit=LEGACY_TRANSACTION_CONTROL
+    a = sqlite3.connect(
+        path, timeout=0
+    )  # legacy default: autocommit=LEGACY_TRANSACTION_CONTROL
     assert a.autocommit == sqlite3.LEGACY_TRANSACTION_CONTROL
     a.execute("create table t(x)")
     a.execute("insert into t values (1)")  # implicit BEGIN happened
@@ -83,10 +85,11 @@ def test_context_manager_commits_but_does_not_close():
     con.execute("create table t(x unique)")
     with con:
         con.execute("insert into t values (1)")
-    with pytest.raises(sqlite3.IntegrityError):
-        with con:
-            con.execute("insert into t values (2)")
-            con.execute("insert into t values (1)")  # UNIQUE violation -> rollback of the whole block
+    with pytest.raises(sqlite3.IntegrityError), con:
+        con.execute("insert into t values (2)")
+        con.execute(
+            "insert into t values (1)"
+        )  # UNIQUE violation -> rollback of the whole block
     # The second block rolled back; the connection is still usable.
     assert con.execute("select count(*) from t").fetchone()[0] == 1
 
@@ -95,7 +98,12 @@ def test_type_affinity_versus_strict():
     con = sqlite3.connect(":memory:")
     con.execute("create table loose(n integer)")
     con.execute("insert into loose values ('42'), ('abc')")
-    assert con.execute("select typeof(n) from loose order by rowid").fetchall() == [("integer",), ("text",)]
+    assert con.execute("select typeof(n) from loose order by rowid").fetchall() == [
+        ("integer",),
+        ("text",),
+    ]
     con.execute("create table tight(n integer) strict")
-    with pytest.raises(sqlite3.IntegrityError, match="cannot store TEXT value in INTEGER column"):
+    with pytest.raises(
+        sqlite3.IntegrityError, match="cannot store TEXT value in INTEGER column"
+    ):
         con.execute("insert into tight values ('abc')")

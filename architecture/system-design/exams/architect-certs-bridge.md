@@ -1,6 +1,6 @@
 # Architect Certification Bridge Bank (AWS SAP-C02 · GCP PCA · Azure AZ-305 · CNCF/SRE)
 
-No single vendor-neutral certification tests general distributed system design, so vendor-specific IAM, CLI, and control-plane trivia stay in [`technologies/aws`](../../../technologies/aws/), [`technologies/gcp`](../../../technologies/gcp/), and [`technologies/azure`](../../../technologies/azure/). This bridge bank maps the architectural patterns, quantitative trade-offs, and failure modes taught across `architecture/system-design` directly onto Senior/Architect certification scenario domains (**AWS Solutions Architect – Professional `SAP-C02`**, **Google Cloud Professional Cloud Architect `PCA`**, **Microsoft Azure Solutions Architect Expert `AZ-305`**, and **CNCF / SRE Resilience**).
+No single vendor-neutral certification tests general distributed system design, so vendor-specific IAM, CLI, and control-plane trivia stay in [`technologies/aws`](../../../technologies/aws/), [`technologies/gcp`](../../../technologies/gcp/), and [`technologies/azure`](../../../technologies/azure/). This bridge bank maps the architectural patterns, quantitative trade-offs, and failure modes taught across `architecture/system-design` directly onto architect certification scenario domains (**AWS Solutions Architect – Professional `SAP-C02`**, **Google Cloud Professional Cloud Architect `PCA`**, **Microsoft Azure Solutions Architect Expert `AZ-305`**, and **CNCF / SRE Resilience**).
 
 - **Sequential Growth Plan**: Built sequentially alongside Wave A & Wave B topic completions (target: **60+ original scenario questions** plus a full [60-Question Timed Certification Bridge Mock Exam](#timed-certification-bridge-mock-exam-60-questions--90-minutes)).
 - **Current Coverage**: **70 questions** (`Q-CERT-001`–`Q-CERT-070`) covering Topic 01 (`Scale From Zero to Millions` — Module 15), Topic 02 (`Distributed Key-Value Store` — Module 16), Topic 03 (`Google Maps` — Module 17), Topic 04 (`Distributed Message Queue` — Module 18), Topic 05 (`Hotel Reservation System` — Module 19), Topic 06 (`Distributed Email Service` — Module 20), Topic 07 (`Real-time Gaming Leaderboard` — Module 21), Topic 08 (`Proximity Service` — Module 22), Topic 09 (`Nearby Friends` — Module 23), Topic 10 (`Digital Wallet` — Module 24), Topic 11 (`Reliable AI Systems` — Module 25), and Topic 12 (`Secure-by-Design Architecture & API Security Composition` — Module 26).
@@ -377,6 +377,8 @@ Which **two** concrete architectural improvements result from modernizing a 2021
 </details>
 
 ---
+
+## Module 18: Distributed Message Queue — Commit Logs, Replication, Coordination, and Modern Cloud Brokers (`Q-CERT-019`–`Q-CERT-024`)
 
 ### Q-CERT-019 · AWS SAP-C02: Amazon MSK, Kinesis & SQS Selection · difficulty 3 · scenario
 
@@ -1452,13 +1454,88 @@ Select **two** modernization moves that take a 2021 perimeter-and-damage-control
 </details>
 ---
 
+## Question Bank Scoring Key
+
+| Question ID | Domain | Type | Difficulty | Correct Answer | Target Module |
+| --- | --- | --- | :-: | --- | --- |
+| **Q-CERT-001** | AWS SAP-C02: Design Solutions for Organizational Complexity | scenario | 3 | B | Module 15 |
+| **Q-CERT-002** | AWS SAP-C02: Continuous Improvement for Existing Solutions | single | 2 | B | Module 15 |
+| **Q-CERT-003** | GCP PCA: Designing and Planning a Cloud Solution Architecture | scenario | 3 | A | Module 15 |
+| **Q-CERT-004** | Azure AZ-305: Design Business Continuity Solutions | single | 2 | B | Module 15 |
+| **Q-CERT-005** | CNCF / SRE: Static Stability & Queue-Driven Autoscaling | scenario | 3 | A | Module 15 |
+| **Q-CERT-006** | Multi-Cloud Architecture: 2021 vs. 2026 Infrastructure Modernization | multi | 2 | A, B | Module 15 |
+| **Q-CERT-007** | AWS SAP-C02: Design for New Solutions (DynamoDB Partitioning & Global Tables) | scenario | 3 | B | Module 16 |
+| **Q-CERT-008** | AWS SAP-C02: Reliability & Strongly Consistent Reads (DynamoDB) | single | 2 | B | Module 16 |
+| **Q-CERT-009** | GCP PCA: Designing Data Storage (Cloud Bigtable Row-Key Hotspotting) | scenario | 3 | B | Module 16 |
+| **Q-CERT-010** | Azure AZ-305: Design Data Storage Solutions (Cosmos DB Consistency Levels) | scenario | 3 | B | Module 16 |
+| **Q-CERT-011** | CNCF / SRE: Distributed State & Failure Detection | single | 2 | A | Module 16 |
+| **Q-CERT-012** | Multi-Cloud Architecture: 2021 vs. 2026 KV Store Modernization | multi | 2 | A, B | Module 16 |
+| **Q-CERT-013** | AWS SAP-C02: Design for New Solutions (Immutable Vector Tiles & PMTiles on S3/CloudFront) | single | 2 | A | Module 17 |
+| **Q-CERT-014** | AWS SAP-C02: High-Throughput Telemetry Ingestion (Kinesis / MSK Partitioning) | scenario | 3 | A | Module 17 |
+| **Q-CERT-015** | GCP PCA: Designing Scalable Edge & Streaming Architectures (Pub/Sub + Dataflow + Cloud CDN) | single | 2 | A | Module 17 |
+| **Q-CERT-016** | Azure AZ-305: Design Infrastructure & Real-Time Messaging (WebSocket Scaling & Graceful Drain) | scenario | 3 | A | Module 17 |
+| **Q-CERT-017** | CNCF / SRE: Geospatial Observability & Rerouting Stability | single | 2 | A | Module 17 |
+| **Q-CERT-018** | Multi-Cloud Architecture: 2021 vs. 2026 Mapping Modernization | multi | 2 | A, B | Module 17 |
+| **Q-CERT-019** | AWS SAP-C02: Amazon MSK, Kinesis & SQS Selection | scenario | 3 | C | Module 18 |
+| **Q-CERT-020** | AWS SAP-C02: Zero-Copy, TLS & Broker I/O Sizing | single | 3 | C | Module 18 |
+| **Q-CERT-021** | GCP PCA: Cloud Pub/Sub & Managed Kafka Architecture | scenario | 2 | B | Module 18 |
+| **Q-CERT-022** | Azure AZ-305: Azure Event Hubs vs. Service Bus | scenario | 2 | B | Module 18 |
+| **Q-CERT-023** | CNCF / SRE: Message Queue Observability & Rebalance Stability | single | 3 | B | Module 18 |
+| **Q-CERT-024** | Multi-Cloud Architecture: 2021 vs. 2026 Messaging Modernization | multi | 2 | A, B | Module 18 |
+| **Q-CERT-025** | AWS SAP-C02: High-Concurrency Reservation & CDC Caching Architecture | scenario | 3 | B | Module 19 |
+| **Q-CERT-026** | AWS SAP-C02: Idempotency, Deadlock Prevention & Overbooking Guards | single | 3 | A | Module 19 |
+| **Q-CERT-027** | GCP PCA: Global Hospitality Inventory on Cloud Spanner vs. Cloud SQL | scenario | 3 | B | Module 19 |
+| **Q-CERT-028** | Azure AZ-305: Multi-Shard Reservation Data & Durable Workflows | scenario | 2 | A | Module 19 |
+| **Q-CERT-029** | CNCF / SRE: Reservation Funnel SLIs, Horizon Guardrails & CDC Lag | single | 3 | B | Module 19 |
+| **Q-CERT-030** | Multi-Cloud Architecture: 2021 vs. 2026 Reservation Platform Modernization | multi | 2 | A, B | Module 19 |
+| **Q-CERT-031** | AWS SAP-C02: Dedicated IP Pools, SES Deliverability & Content-Addressed S3 Attachments | scenario | 3 | B | Module 20 |
+| **Q-CERT-032** | AWS SAP-C02: Multi-Tenant Per-User Email Search on Amazon OpenSearch | single | 3 | A | Module 20 |
+| **Q-CERT-033** | GCP PCA: Planetary Mailbox Storage on Cloud Bigtable / Spanner & Pub/Sub | scenario | 3 | A | Module 20 |
+| **Q-CERT-034** | Azure AZ-305: Enterprise Email Pipeline with Azure Communication Services, Cosmos DB & AI Search | scenario | 2 | A | Module 20 |
+| **Q-CERT-035** | CNCF / SRE: SMTP Queue Depth, IP Reputation & DMARC/Complaint Guardrails | single | 3 | B | Module 20 |
+| **Q-CERT-036** | Multi-Cloud Architecture: 2021 vs. 2026 Email Platform Modernization | multi | 2 | A, B | Module 20 |
+| **Q-CERT-037** | AWS SAP-C02: Serverless Gaming Leaderboard with ElastiCache for Valkey & Write-Sharded DynamoDB | scenario | 3 | A | Module 21 |
+| **Q-CERT-038** | AWS SAP-C02: Valkey Memory Sizing, Copy-on-Write Headroom & Sharded Rank Queries | single | 3 | B | Module 21 |
+| **Q-CERT-039** | GCP PCA: Global Tournament Leaderboard on Memorystore for Valkey, Cloud Run & Cloud SQL/Spanner | scenario | 3 | A | Module 21 |
+| **Q-CERT-040** | Azure AZ-305: Real-Time Gaming Backend with Azure Managed Redis & Cosmos DB | scenario | 2 | A | Module 21 |
+| **Q-CERT-041** | CNCF / SRE: Leaderboard Memory Fragmentation, Async UNLINK Rollover & Anti-Cheat Guardrails | single | 3 | A | Module 21 |
+| **Q-CERT-042** | Multi-Cloud Architecture: 2021 vs. 2026 Leaderboard Modernization | multi | 2 | A, B | Module 21 |
+| **Q-CERT-043** | AWS SAP-C02: Global Proximity Service with Aurora PostgreSQL PostGIS, ElastiCache for Valkey & Route 53 Latency Routing | scenario | 3 | B | Module 22 |
+| **Q-CERT-044** | AWS SAP-C02: Hybrid Lexical, Geospatial & Vector POI Discovery with Amazon OpenSearch Service & DynamoDB | single | 3 | B | Module 22 |
+| **Q-CERT-045** | GCP PCA: Multi-Region Location-Based Service on Cloud Run, Memorystore for Valkey & Cloud SQL / Spanner S2 Indexing | scenario | 3 | A | Module 22 |
+| **Q-CERT-046** | Azure AZ-305: Proximity Search with Azure Managed Redis Geospatial, Cosmos DB GeoJSON Spatial Indexing & Traffic Manager | scenario | 2 | A | Module 22 |
+| **Q-CERT-047** | CNCF / SRE: Quadtree Cold-Start Readiness Gating, Geohash Cache-Hit SLIs & GDPR Ephemeral Location Guardrails | single | 3 | A | Module 22 |
+| **Q-CERT-048** | Multi-Cloud Architecture: 2021 vs. 2026 Proximity Service Modernization | multi | 2 | A, B | Module 22 |
+| **Q-CERT-049** | AWS SAP-C02: Real-Time Nearby Friends with ALB/NLB Stateful WebSockets, ElastiCache for Valkey Sharded Pub/Sub & Amazon Keyspaces / Timestream | scenario | 3 | A | Module 23 |
+| **Q-CERT-050** | AWS SAP-C02: WebSocket Fleet Auto-Scaling, Graceful Connection Draining & Consistent-Hash Resubscription Containment | single | 3 | B | Module 23 |
+| **Q-CERT-051** | GCP PCA: Global Ephemeral Location Sharing on GKE Stateful WebSockets, Memorystore for Valkey Cluster & Cloud Bigtable | scenario | 3 | A | Module 23 |
+| **Q-CERT-052** | Azure AZ-305: Managed Real-Time Location Fan-Out with Azure Web PubSub, Azure Managed Redis & Cosmos DB | scenario | 2 | A | Module 23 |
+| **Q-CERT-053** | CNCF / SRE: Pub/Sub Fan-Out CPU Saturation, Cluster-Bus Broadcast Meltdown & Trilateration Privacy Guardrails | single | 3 | B | Module 23 |
+| **Q-CERT-054** | Multi-Cloud Architecture: 2021 vs. 2026 Ephemeral Location-Sharing Modernization | multi | 2 | A, B | Module 23 |
+| **Q-CERT-055** | AWS SAP-C02: High-Throughput Digital Wallet with Temporal/Step Functions TC/C Saga, Sharded Ledgers & S3 Object Lock Snapshots | scenario | 3 | A | Module 24 |
+| **Q-CERT-056** | AWS SAP-C02: Idempotent Financial API Ingestion, KMS Envelope Signing & Double-Entry Conservation Audits | single | 3 | A | Module 24 |
+| **Q-CERT-057** | GCP PCA: Globally Consistent Digital Wallet on Cloud Spanner TrueTime Serializable Transactions & Pub/Sub CQRS | scenario | 3 | A | Module 24 |
+| **Q-CERT-058** | Azure AZ-305: Tamper-Evident Wallet Ledger with Azure SQL Database Ledger, Durable Functions Saga & Cosmos DB CQRS Views | scenario | 2 | A | Module 24 |
+| **Q-CERT-059** | CNCF / SRE: Raft Quorum Loss, TC/C Hanging-Try Tombstone Reconciliation & Zero-Drift Conservation SLIs | single | 3 | B | Module 24 |
+| **Q-CERT-060** | Multi-Cloud Architecture: 2021 vs. 2026 Digital Wallet & Financial Ledger Modernization | multi | 2 | A, B | Module 24 |
+| **Q-CERT-061** | AWS SAP-C02: Reliable AI Gateway Quotas, Queues & Regional Fallback | scenario | 3 | B | Module 25 |
+| **Q-CERT-062** | GCP PCA: Controlled Generation, Model Armor & Human Review Queues | scenario | 3 | A | Module 25 |
+| **Q-CERT-063** | Azure AZ-305 / AI-200: APIM Token Limits, Content Safety & Tenant-Isolated Caching | scenario | 2 | A | Module 25 |
+| **Q-CERT-064** | CNCF / SRE: Calibration Drift Alerts & Bounded Agent Kill Switches | single | 3 | B | Module 25 |
+| **Q-CERT-065** | Multi-Cloud Architecture: 2021–2023 vs. 2026 Reliable AI Modernization | multi | 2 | A, B | Module 25 |
+| **Q-CERT-066** | AWS SAP-C02: Multi-Tenant B2B Edge, Envelope Encryption & Private Partner Access | scenario | 3 | A | Module 26 |
+| **Q-CERT-067** | GCP PCA: Zero Trust Access, Service Perimeters & Customer-Managed Keys | scenario | 3 | A | Module 26 |
+| **Q-CERT-068** | Azure AZ-305: Entra ID OIDC, Front Door WAF & Private Secrets | scenario | 2 | A | Module 26 |
+| **Q-CERT-069** | CNCF / SRE: SPIFFE Workload Identity, Signed Admission & Fail-Closed Policy | scenario | 3 | A | Module 26 |
+| **Q-CERT-070** | Multi-Cloud Architecture: 2021 vs. 2026 Secure-by-Design & API Defense Modernization | multi | 2 | A, B | Module 26 |
+
 ## Timed Certification Bridge Mock Exam (60 Questions · 90 Minutes)
 
 Simulate cross-cloud Solutions Architect and Staff SRE certification conditions (**AWS SAP-C02**, **Google Cloud PCA**, **Microsoft Azure AZ-305**, and **CNCF / SRE Resilience**) using all 60 scenario questions in this bank.
 
 - **Time limit**: **90 minutes** (90 seconds per question). Do not open `<details>` answer blocks until you finish all 60 items.
 - **Scoring & Calibration**: Score 1 point per exact question match (partial credit is not awarded on `multi` questions).
-  - **Associate / Senior Architect readiness**: $\ge 45 / 60$ ($75\%$)
+  - **Associate / Architect readiness**: $\ge 45 / 60$ ($75\%$)
   - **Professional Architect (`SAP-C02` / `PCA` / `AZ-305`) readiness**: $\ge 50 / 60$ ($83.3\%$)
   - **Principal Multi-Cloud & Staff SRE readiness**: $\ge 55 / 60$ ($91.7\%$)
 

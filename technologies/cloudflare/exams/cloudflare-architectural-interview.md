@@ -20,7 +20,7 @@ How does Cloudflare dispatch incoming client HTTP requests to edge Workers acros
 - Why not A: Centralized geo-DNS introduces high latency and does not provide automatic failover at packet level like BGP Anycast.
 - Why not C: Cloudflare Workers run inside lightweight V8 isolates in `workerd`, not Docker containers, and use Anycast rather than round-robin DNS.
 - Why not D: Edge Workers execute on Cloudflare edge server infrastructure, not inside the client browser.
-- Ref: [modules/01-edge-model-and-request-lifecycle.md](../modules/01-edge-model-and-request-lifecycle.md), https://developers.cloudflare.com/workers/reference/how-workers-works/
+- Ref: [modules/01-edge-model-and-request-lifecycle.md](../modules/01-edge-model-and-request-lifecycle.md#1-bgp-anycast-routing-and-edge-topology), https://developers.cloudflare.com/workers/reference/how-workers-works/
 
 </details>
 
@@ -40,7 +40,7 @@ What occurs if a Worker's `fetch` handler returns a `Response` without awaiting 
 - Why not A: Returning a Response terminates the active request context; it does not block waiting for unregistered asynchronous promises.
 - Why not B: Unregistered promises are not preserved across request boundaries; isolate state may be evicted or reset.
 - Why not D: Workers do not transparently provision background containers for unawaited promises.
-- Ref: [modules/01-edge-model-and-request-lifecycle.md](../modules/01-edge-model-and-request-lifecycle.md), https://developers.cloudflare.com/workers/runtime-apis/context/
+- Ref: [modules/01-edge-model-and-request-lifecycle.md](../modules/01-edge-model-and-request-lifecycle.md#4-asynchronous-request-lifecycles-ctxwaituntil-and-ctxpassthroughonexception), https://developers.cloudflare.com/workers/runtime-apis/context/
 
 </details>
 
@@ -59,7 +59,7 @@ Which statements accurately characterize the V8 isolate execution model of `work
 
 - Why not A: Containers use Linux cgroups and namespaces to boot guest environments; `workerd` uses V8 isolates without spinning up OS kernels.
 - Why not D: Workers isolates have a strict 128 MB memory limit and do not have access to an underlying POSIX local filesystem.
-- Ref: [modules/02-runtime-internals-and-workerd.md](../modules/02-runtime-internals-and-workerd.md), https://developers.cloudflare.com/workers/learning/how-workers-works/
+- Ref: [modules/02-runtime-internals-and-workerd.md](../modules/02-runtime-internals-and-workerd.md#1-v8-isolates-vs-linux-containers-and-microvms), https://developers.cloudflare.com/workers/learning/how-workers-works/
 
 </details>
 
@@ -79,7 +79,7 @@ An engineer deploys an image processing Worker that parses raw multipart form pa
 - Why not A: While CPU limits also produce Error 1102, large binary memory allocation specifically triggers heap exhaustion, which paid plans cannot fix without streaming.
 - Why not C: Error 1102 is an isolate runtime resource failure, not a WAF rejection (which returns 403 Forbidden).
 - Why not D: Isolates do not have disk mounts; all operations take place in memory or via capability bindings.
-- Ref: [modules/02-runtime-internals-and-workerd.md](../modules/02-runtime-internals-and-workerd.md), https://developers.cloudflare.com/workers/platform/limits/
+- Ref: [modules/02-runtime-internals-and-workerd.md](../modules/02-runtime-internals-and-workerd.md#4-resource-quotas-cpu-time-vs-wall-clock-accounting), https://developers.cloudflare.com/workers/platform/limits/
 
 </details>
 
@@ -99,7 +99,7 @@ A distributed microservice relies on a module-scoped variable `let cachedToken: 
 - Why not A: V8 handles JavaScript variables cleanly without OS segfaults; the issue is application security and tenant isolation.
 - Why not C: TypeScript and V8 allow mutable module-level variables; the runtime does not prevent code execution.
 - Why not D: Workers deploy identically to all global PoPs regardless of variable scoping.
-- Ref: [modules/02-runtime-internals-and-workerd.md](../modules/02-runtime-internals-and-workerd.md), https://developers.cloudflare.com/workers/runtime-apis/request/
+- Ref: [modules/02-runtime-internals-and-workerd.md](../modules/02-runtime-internals-and-workerd.md#2-workerd-architecture-nanoservices-and-capability-bindings), https://developers.cloudflare.com/workers/runtime-apis/request/
 
 </details>
 
@@ -119,7 +119,7 @@ How does Cloudflare calculate billable compute usage on the Workers Paid standar
 - Why not A: Wall-clock duration waiting for network responses is not billed on standard Workers CPU pricing.
 - Why not C: Workers is a multi-tenant serverless platform without dedicated host core allocations.
 - Why not D: Workers compute billing is distinct from network bandwidth; R2 also features zero egress fees.
-- Ref: [modules/12-observability-limits-and-cost.md](../modules/12-observability-limits-and-cost.md), https://developers.cloudflare.com/workers/platform/pricing/
+- Ref: [modules/12-observability-limits-and-cost.md](../modules/12-observability-limits-and-cost.md#3-serverless-economic-model-cost-and-quota-optimization), https://developers.cloudflare.com/workers/platform/pricing/
 
 </details>
 
@@ -139,7 +139,7 @@ What is the role of the `compatibility_date` setting in `wrangler.jsonc`?
 - Why not A: Workers are not automatically deleted based on compatibility dates; older dates remain supported.
 - Why not C: DNS and traffic routing are governed by deployments and route configurations, not compatibility dates.
 - Why not D: The system clock reports current UTC time; compatibility dates do not freeze the runtime clock.
-- Ref: [modules/03-tooling-configuration-and-deployments.md](../modules/03-tooling-configuration-and-deployments.md), https://developers.cloudflare.com/workers/configuration/compatibility-dates/
+- Ref: [modules/03-tooling-configuration-and-deployments.md](../modules/03-tooling-configuration-and-deployments.md#1-declarative-configuration-wranglerjsonc-schema-and-environments), https://developers.cloudflare.com/workers/configuration/compatibility-dates/
 
 </details>
 
@@ -159,7 +159,7 @@ An engineering team wants to run unit and integration tests inside the exact V8 
 - Why not A: `vitest-pool-workers` is legacy and incompatible with Vitest 5+.
 - Why not C: Jest is not the primary supported runner for native `workerd` Miniflare 3+ simulation.
 - Why not D: `mocha-workerd-runner` does not exist as an official Cloudflare testing package.
-- Ref: [modules/03-tooling-configuration-and-deployments.md](../modules/03-tooling-configuration-and-deployments.md), https://developers.cloudflare.com/workers/testing/vitest-integration/
+- Ref: [modules/03-tooling-configuration-and-deployments.md](../modules/03-tooling-configuration-and-deployments.md#3-local-development-architecture-miniflare-vite-and-remote-bindings), https://developers.cloudflare.com/workers/testing/vitest-integration/
 
 </details>
 
@@ -179,7 +179,7 @@ How are credentials, API keys, and database passwords passed to a Worker securel
 - Why not A: Plaintext keys in `wrangler.jsonc` leak credentials into version control.
 - Why not B: Cloudflare does not natively decrypt custom `.env.vault` files during edge isolate initialization.
 - Why not D: 169.254.169.254 is the AWS EC2 instance metadata service, which is inaccessible and irrelevant in Cloudflare Workers.
-- Ref: [modules/03-tooling-configuration-and-deployments.md](../modules/03-tooling-configuration-and-deployments.md), https://developers.cloudflare.com/workers/configuration/secrets/
+- Ref: [modules/03-tooling-configuration-and-deployments.md](../modules/03-tooling-configuration-and-deployments.md#6-then-vs-now-tooling-evolution), https://developers.cloudflare.com/workers/configuration/secrets/
 
 </details>
 
@@ -199,7 +199,7 @@ A developer deploys a Worker with `ctx.passThroughOnException()`. When an unhand
 - Why not A: Failing open specifically prevents the client from seeing an Error 1101 Worker exception page.
 - Why not C: `passThroughOnException` forwards to the origin server, not another Worker isolate.
 - Why not D: The connection is not severed; standard HTTP processing continues to the configured origin.
-- Ref: [modules/01-edge-model-and-request-lifecycle.md](../modules/01-edge-model-and-request-lifecycle.md), https://developers.cloudflare.com/workers/runtime-apis/context/#passthroughonexception
+- Ref: [modules/01-edge-model-and-request-lifecycle.md](../modules/01-edge-model-and-request-lifecycle.md#4-asynchronous-request-lifecycles-ctxwaituntil-and-ctxpassthroughonexception), https://developers.cloudflare.com/workers/runtime-apis/context/#passthroughonexception
 
 </details>
 
@@ -219,7 +219,7 @@ What Spectre attack mitigation is enforced inside `workerd` to prevent cross-iso
 - Why not A: Dedicated physical blades for each isolate would destroy edge density and serverless economics.
 - Why not C: `workerd` uses V8's JIT compilers (Ignition, Sparkplug, and TurboFan) for high performance.
 - Why not D: Post-quantum cryptography protects network transit, not local CPU cache microarchitectural side channels.
-- Ref: [modules/02-runtime-internals-and-workerd.md](../modules/02-runtime-internals-and-workerd.md), https://blog.cloudflare.com/mitigating-spectre-and-other-security-threats/
+- Ref: [modules/02-runtime-internals-and-workerd.md](../modules/02-runtime-internals-and-workerd.md#5-spectre-mitigations-timer-coarsening-and-single-threaded-isolation), https://blog.cloudflare.com/mitigating-spectre-and-other-security-threats/
 
 </details>
 
@@ -239,7 +239,7 @@ How does Smart Placement optimize Worker performance when connecting to regional
 - Why not A: Smart Placement moves compute closer to data; it does not clone arbitrary regional databases to every PoP.
 - Why not C: Smart Placement operates over Cloudflare's terrestrial Anycast network, not satellite links.
 - Why not D: Smart Placement is a compute routing feature, not an API query language converter.
-- Ref: [modules/01-edge-model-and-request-lifecycle.md](../modules/01-edge-model-and-request-lifecycle.md), https://developers.cloudflare.com/workers/configuration/smart-placement/
+- Ref: [modules/01-edge-model-and-request-lifecycle.md](../modules/01-edge-model-and-request-lifecycle.md#5-smart-placement-mechanics), https://developers.cloudflare.com/workers/configuration/smart-placement/
 
 </details>
 
@@ -259,7 +259,7 @@ What is the correct chronological execution order when an incoming HTTP request 
 - Why not A: WAF and DDoS filtering always execute prior to invoking custom Worker isolates or fetching upstream.
 - Why not C: BGP Anycast and L7 ingress terminate before user-space Worker isolates are dispatched.
 - Why not D: Routed Workers execute prior to the zone cache, giving code programmatic authority over cache lookups.
-- Ref: [modules/01-edge-model-and-request-lifecycle.md](../modules/01-edge-model-and-request-lifecycle.md), https://developers.cloudflare.com/workers/reference/how-workers-works/
+- Ref: [modules/01-edge-model-and-request-lifecycle.md](../modules/01-edge-model-and-request-lifecycle.md#2-ingress-pipeline-order-waf-cache-and-worker-dispatch), https://developers.cloudflare.com/workers/reference/how-workers-works/
 
 </details>
 
@@ -281,7 +281,7 @@ What is the geographical scope of Cloudflare's `caches.default` Cache API within
 - Why not A: Synchronizing every HTTP response globally across 300+ PoPs would incur unsustainable network overhead and latency.
 - Why not C: The edge cache is backed by data center NVMe/RAM clusters shared across isolates in that PoP, not isolate heap.
 - Why not D: Cloudflare edge cache is distributed across edge PoPs, not funneled through Ashburn.
-- Ref: [modules/04-caching-and-edge-content-delivery.md](../modules/04-caching-and-edge-content-delivery.md), https://developers.cloudflare.com/workers/runtime-apis/cache/
+- Ref: [modules/04-caching-and-edge-content-delivery.md](../modules/04-caching-and-edge-content-delivery.md#3-the-worker-cache-api-cachesdefault), https://developers.cloudflare.com/workers/runtime-apis/cache/
 
 </details>
 
@@ -301,7 +301,7 @@ An origin server returns `Cache-Control: public, max-age=60` and `CDN-Cache-Cont
 - Why not A: Edge proxies explicitly obey `CDN-Cache-Control` over standard `Cache-Control`.
 - Why not B: Browser user agents do not evaluate CDN-specific headers and obey `max-age=60`.
 - Why not D: Having distinct edge and browser caching policies via targeted headers is standard HTTP architecture.
-- Ref: [modules/04-caching-and-edge-content-delivery.md](../modules/04-caching-and-edge-content-delivery.md), https://developers.cloudflare.com/cache/concepts/cache-control/
+- Ref: [modules/04-caching-and-edge-content-delivery.md](../modules/04-caching-and-edge-content-delivery.md#2-header-precedence-cache-control-cdn-cache-control-and-cloudflare-cdn-cache-control), https://developers.cloudflare.com/cache/concepts/cache-control/
 
 </details>
 
@@ -321,7 +321,7 @@ What does the Tiered Cache architecture accomplish in Cloudflare's CDN topology?
 - Why not A: Tiered Cache refers to network caching topography, not customer subscription pricing.
 - Why not C: Compression is handled by edge encoding pipelines, not the Tiered Cache topology.
 - Why not D: Caching is an eventually consistent HTTP optimization, not an ACID transaction manager.
-- Ref: [modules/04-caching-and-edge-content-delivery.md](../modules/04-caching-and-edge-content-delivery.md), https://developers.cloudflare.com/cache/how-to/tiered-cache/
+- Ref: [modules/04-caching-and-edge-content-delivery.md](../modules/04-caching-and-edge-content-delivery.md#1-caching-topology-edge-pops-and-tiered-cache), https://developers.cloudflare.com/cache/how-to/tiered-cache/
 
 </details>
 
@@ -341,7 +341,7 @@ A developer updates a static asset and executes a global purge via the Cloudflar
 - Why not B: Cloudflare global zone purges complete across global edge PoPs in under 150 milliseconds.
 - Why not C: All Cloudflare global PoPs receive and process purge control plane signals.
 - Why not D: Cache purges operate on URL and cache keys regardless of transport protocol (HTTP/1, 2, or 3).
-- Ref: [modules/04-caching-and-edge-content-delivery.md](../modules/04-caching-and-edge-content-delivery.md), https://developers.cloudflare.com/workers/runtime-apis/cache/
+- Ref: [modules/04-caching-and-edge-content-delivery.md](../modules/04-caching-and-edge-content-delivery.md#7-production-gotchas-and-edge-failure-modes), https://developers.cloudflare.com/workers/runtime-apis/cache/
 
 </details>
 
@@ -361,7 +361,7 @@ What is the effect of configuring `stale-while-revalidate` in a `Cache-Control` 
 - Why not A: Serving stale content specifically avoids timeouts and latency spikes.
 - Why not C: `stale-while-revalidate` reduces client wait time and avoids forced full reloads.
 - Why not D: It operates over standard stateless HTTP request/response lifecycles.
-- Ref: [modules/04-caching-and-edge-content-delivery.md](../modules/04-caching-and-edge-content-delivery.md), https://developers.cloudflare.com/cache/concepts/cache-control/#stale-while-revalidate
+- Ref: [modules/04-caching-and-edge-content-delivery.md](../modules/04-caching-and-edge-content-delivery.md#5-modern-edge-acceleration-stale-while-revalidate-and-103-early-hints), https://developers.cloudflare.com/cache/concepts/cache-control/#stale-while-revalidate
 
 </details>
 
@@ -381,7 +381,7 @@ An API endpoint serves user-specific content based on an `Authorization: Bearer 
 - Why not A: Cloudflare's default safety rules prevent caching authorized responses to protect against data leakage.
 - Why not C: Cloudflare does not automatically include `Authorization` headers in default cache keys.
 - Why not D: Cloudflare forwards un-cached requests to the origin rather than rejecting them at the edge.
-- Ref: [modules/04-caching-and-edge-content-delivery.md](../modules/04-caching-and-edge-content-delivery.md), https://developers.cloudflare.com/cache/concepts/default-cache-behavior/
+- Ref: [modules/04-caching-and-edge-content-delivery.md](../modules/04-caching-and-edge-content-delivery.md#7-production-gotchas-and-edge-failure-modes), https://developers.cloudflare.com/cache/concepts/default-cache-behavior/
 
 </details>
 
@@ -400,7 +400,7 @@ Which of the following techniques can be used within a Cloudflare Worker to cust
 
 - Why not C: MAC addresses are Layer 2 link-local identifiers stripped at the first router and inaccessible to HTTP workers.
 - Why not D: There is no `worker.setGlobalCacheKey()` method; cache keys are evaluated per request.
-- Ref: [modules/04-caching-and-edge-content-delivery.md](../modules/04-caching-and-edge-content-delivery.md), https://developers.cloudflare.com/workers/runtime-apis/request/#cf-property-requestinitcfproperties
+- Ref: [modules/04-caching-and-edge-content-delivery.md](../modules/04-caching-and-edge-content-delivery.md#4-custom-cache-keys-and-cf-fetch-options), https://developers.cloudflare.com/workers/runtime-apis/request/#cf-property-requestinitcfproperties
 
 </details>
 
@@ -420,7 +420,7 @@ Why do Workers running on the default `*.workers.dev` subdomain exhibit differen
 - Why not B: `workers.dev` runs across all global Anycast PoPs worldwide.
 - Why not C: V8 garbage collection runs identically across all deployment modes.
 - Why not D: Outbound `fetch` subrequests work identically on `workers.dev`.
-- Ref: [modules/04-caching-and-edge-content-delivery.md](../modules/04-caching-and-edge-content-delivery.md), https://developers.cloudflare.com/workers/configuration/routing/workers-dev/
+- Ref: [modules/04-caching-and-edge-content-delivery.md](../modules/04-caching-and-edge-content-delivery.md#7-production-gotchas-and-edge-failure-modes), https://developers.cloudflare.com/workers/configuration/routing/workers-dev/
 
 </details>
 
@@ -440,7 +440,7 @@ What HTTP status code is sent with 103 Early Hints to enable browsers to preload
 - Why not A: 100 Continue is used in `Expect: 100-continue` request negotiations.
 - Why not C: 206 Partial Content is used for HTTP range requests.
 - Why not D: 304 Not Modified indicates that a conditional GET validated successfully against cached ETag/Last-Modified.
-- Ref: [modules/04-caching-and-edge-content-delivery.md](../modules/04-caching-and-edge-content-delivery.md), https://developers.cloudflare.com/cache/advanced-specifications/early-hints/
+- Ref: [modules/04-caching-and-edge-content-delivery.md](../modules/04-caching-and-edge-content-delivery.md#5-modern-edge-acceleration-stale-while-revalidate-and-103-early-hints), https://developers.cloudflare.com/cache/advanced-specifications/early-hints/
 
 </details>
 
@@ -460,7 +460,7 @@ A developer uses `cacheTtlByStatus: { "200-299": 3600, "404": 60, "500-599": 0 }
 - Why not A: 3600 seconds applies to successful 2xx responses per the range specification.
 - Why not B: 60 seconds applies only to 404 Not Found responses.
 - Why not D: 5xx errors do not blacklist the origin; they simply indicate temporary server failures.
-- Ref: [modules/04-caching-and-edge-content-delivery.md](../modules/04-caching-and-edge-content-delivery.md), https://developers.cloudflare.com/workers/runtime-apis/request/#cf-property-requestinitcfproperties
+- Ref: [modules/04-caching-and-edge-content-delivery.md](../modules/04-caching-and-edge-content-delivery.md#4-custom-cache-keys-and-cf-fetch-options), https://developers.cloudflare.com/workers/runtime-apis/request/#cf-property-requestinitcfproperties
 
 </details>
 
@@ -482,7 +482,7 @@ What consistency model does Workers KV provide across Cloudflare global Points o
 - Why not A: Two-phase commit is too slow for global edge latencies and does not scale to hundreds of PoPs.
 - Why not B: Read-your-writes across different global PoPs is not guaranteed by KV; reads may observe stale data for up to 60 seconds.
 - Why not D: Cloudflare KV is not built on Google Spanner and prioritizes read availability over immediate linearizability.
-- Ref: [modules/05-workers-kv-and-eventual-consistency.md](../modules/05-workers-kv-and-eventual-consistency.md), https://developers.cloudflare.com/kv/concepts/how-kv-works/
+- Ref: [modules/05-workers-kv-and-eventual-consistency.md](../modules/05-workers-kv-and-eventual-consistency.md#2-eventual-consistency-and-propagation-latency), https://developers.cloudflare.com/kv/concepts/how-kv-works/
 
 </details>
 
@@ -502,7 +502,7 @@ A developer writes an inventory decrement service using Workers KV: `const val =
 - Why not A: Workers KV is an eventually consistent key-value store without distributed locking.
 - Why not C: JavaScript numbers and JSON strings are valid; the failure is architectural concurrency.
 - Why not D: KV does not block writes for edge invalidation; it accepts writes asynchronously.
-- Ref: [modules/05-workers-kv-and-eventual-consistency.md](../modules/05-workers-kv-and-eventual-consistency.md), https://developers.cloudflare.com/kv/concepts/how-kv-works/
+- Ref: [modules/05-workers-kv-and-eventual-consistency.md](../modules/05-workers-kv-and-eventual-consistency.md#5-architectural-selection-best-uses-vs-critical-anti-patterns), https://developers.cloudflare.com/kv/concepts/how-kv-works/
 
 </details>
 
@@ -522,7 +522,7 @@ A client issues `await env.KV.get("missing_key")` which returns `null`. Five sec
 - Why not A: Keys can be created at any time; they are not permanently locked.
 - Why not C: Negative caching is standard CDN architecture, not a Byzantine corruption.
 - Why not D: Browser request headers do not bypass Workers KV internal storage cache logic.
-- Ref: [modules/05-workers-kv-and-eventual-consistency.md](../modules/05-workers-kv-and-eventual-consistency.md), https://developers.cloudflare.com/kv/concepts/how-kv-works/
+- Ref: [modules/05-workers-kv-and-eventual-consistency.md](../modules/05-workers-kv-and-eventual-consistency.md#3-negative-lookup-caching), https://developers.cloudflare.com/kv/concepts/how-kv-works/
 
 </details>
 
@@ -542,7 +542,7 @@ What is the recommended maximum write rate per key in Workers KV to avoid thrott
 - Why not A: Hardware and distributed replication limits make unlimited write throughput impossible.
 - Why not C: 100,000 writes/sec to a single key will trigger severe 429 rate limiting on KV.
 - Why not D: Microsecond-scale writes require dedicated in-memory actor state, which KV does not support.
-- Ref: [modules/05-workers-kv-and-eventual-consistency.md](../modules/05-workers-kv-and-eventual-consistency.md), https://developers.cloudflare.com/kv/platform/limits/
+- Ref: [modules/05-workers-kv-and-eventual-consistency.md](../modules/05-workers-kv-and-eventual-consistency.md#4-api-capabilities-values-metadata-and-list-pagination), https://developers.cloudflare.com/kv/platform/limits/
 
 </details>
 
@@ -562,7 +562,7 @@ What core concurrency guarantee does a Cloudflare Durable Object provide for a g
 - Why not A: Durable Objects use a single-writer actor model, not multi-master CRDT replication.
 - Why not C: Durable Objects are stateful actors running in `workerd`, not stateless Kubernetes pods.
 - Why not D: Durable Objects provide strong consistency backed by transactional SQLite or KV storage.
-- Ref: [modules/06-durable-objects-and-actor-model.md](../modules/06-durable-objects-and-actor-model.md), https://developers.cloudflare.com/durable-objects/
+- Ref: [modules/06-durable-objects-and-actor-model.md](../modules/06-durable-objects-and-actor-model.md#1-the-actor-model-global-uniqueness-and-single-threaded-isolation), https://developers.cloudflare.com/durable-objects/
 
 </details>
 
@@ -590,7 +590,7 @@ Without wrapping in a transaction, what happens to account A's balance?
 - Why not B: Automatic rollback only occurs inside an explicit transaction block; bare `sql.exec` calls commit immediately.
 - Why not C: The isolate does not restore from backups on application logic errors.
 - Why not D: JavaScript executes sequentially on a single thread; the third line is never reached.
-- Ref: [modules/06-durable-objects-and-actor-model.md](../modules/06-durable-objects-and-actor-model.md), https://developers.cloudflare.com/durable-objects/api/sql-storage/
+- Ref: [modules/06-durable-objects-and-actor-model.md](../modules/06-durable-objects-and-actor-model.md#3-storage-engine-embedded-sqlite-and-transactional-rollback), https://developers.cloudflare.com/durable-objects/api/sql-storage/
 
 </details>
 
@@ -618,7 +618,7 @@ What subtle concurrency issue can occur here despite Durable Objects being singl
 - Why not A: Awaiting external I/O does not cause memory leaks or OOM crashes.
 - Why not C: Durable Objects can make outbound `fetch()` requests freely.
 - Why not D: Input gates unlock specifically to prevent deadlocks during external I/O.
-- Ref: [modules/06-durable-objects-and-actor-model.md](../modules/06-durable-objects-and-actor-model.md), https://blog.cloudflare.com/durable-objects-easy-fast-correct#input-gates
+- Ref: [modules/06-durable-objects-and-actor-model.md](../modules/06-durable-objects-and-actor-model.md#2-concurrency-control-input-gates-and-output-gates), https://blog.cloudflare.com/durable-objects-easy-fast-correct#input-gates
 
 </details>
 
@@ -638,7 +638,7 @@ What capability does the WebSocket Hibernation API provide for Durable Objects?
 - Why not A: Frame compression is handled by standard WebSocket per-message deflate, not hibernation.
 - Why not C: Hibernation is a serverless lifecycle optimization, not a Layer 4 protocol translation.
 - Why not D: Kafka integration is completely unrelated to isolate hibernation.
-- Ref: [modules/06-durable-objects-and-actor-model.md](../modules/06-durable-objects-and-actor-model.md), https://developers.cloudflare.com/durable-objects/best-practices/websockets/#websocket-hibernation-api
+- Ref: [modules/06-durable-objects-and-actor-model.md](../modules/06-durable-objects-and-actor-model.md#5-websocket-hibernation-api-massive-real-time-scalability), https://developers.cloudflare.com/durable-objects/best-practices/websockets/#websocket-hibernation-api
 
 </details>
 
@@ -658,7 +658,7 @@ A real-time gaming backend routes all global players to a single Durable Object 
 - Why not A: Cloudflare Anycast handles tens of millions of requests per second globally.
 - Why not C: Slowdown under 5,000 req/s on a single actor is CPU queuing, not SQLite file corruption.
 - Why not D: A hibernating Durable Object can manage thousands of WebSockets cleanly when properly architected.
-- Ref: [modules/06-durable-objects-and-actor-model.md](../modules/06-durable-objects-and-actor-model.md), https://developers.cloudflare.com/durable-objects/best-practices/scaling/
+- Ref: [modules/06-durable-objects-and-actor-model.md](../modules/06-durable-objects-and-actor-model.md#8-production-gotchas-and-edge-failure-modes), https://developers.cloudflare.com/durable-objects/best-practices/scaling/
 
 </details>
 
@@ -678,7 +678,7 @@ How do Durable Object Alarms function?
 - Why not A: Alarms are program execution timers, not developer notification paging systems.
 - Why not C: They are software runtime primitives, not physical datacenter alarms.
 - Why not D: Alarms execute internal code within the DO isolate rather than publishing to third-party queues.
-- Ref: [modules/06-durable-objects-and-actor-model.md](../modules/06-durable-objects-and-actor-model.md), https://developers.cloudflare.com/durable-objects/api/alarms/
+- Ref: [modules/06-durable-objects-and-actor-model.md](../modules/06-durable-objects-and-actor-model.md#4-scheduled-alarms-and-lifecycle-management), https://developers.cloudflare.com/durable-objects/api/alarms/
 
 </details>
 
@@ -697,7 +697,7 @@ Which criteria make Workers KV the superior architectural choice over Durable Ob
 
 - Why not B: Atomic counters require strong consistency and atomic operations, which require Durable Objects.
 - Why not D: Collaborative editing and WebSockets require coordinated stateful actors, which are built on Durable Objects.
-- Ref: [modules/05-workers-kv-and-eventual-consistency.md](../modules/05-workers-kv-and-eventual-consistency.md), https://developers.cloudflare.com/workers/platform/storage-options/
+- Ref: [modules/05-workers-kv-and-eventual-consistency.md](../modules/05-workers-kv-and-eventual-consistency.md#5-architectural-selection-best-uses-vs-critical-anti-patterns), https://developers.cloudflare.com/workers/platform/storage-options/
 
 </details>
 
@@ -717,7 +717,7 @@ What is the maximum size of an individual value that can be stored in Workers KV
 - Why not A: 1 KB is too restrictive; KV supports rich payloads up to 25 MiB.
 - Why not C: 500 MB exceeds KV's per-value limit and belongs in R2.
 - Why not D: Multi-gigabyte objects must be stored in R2 object storage.
-- Ref: [modules/05-workers-kv-and-eventual-consistency.md](../modules/05-workers-kv-and-eventual-consistency.md), https://developers.cloudflare.com/kv/platform/limits/
+- Ref: [modules/05-workers-kv-and-eventual-consistency.md](../modules/05-workers-kv-and-eventual-consistency.md#4-api-capabilities-values-metadata-and-list-pagination), https://developers.cloudflare.com/kv/platform/limits/
 
 </details>
 
@@ -737,7 +737,7 @@ An engineering team wants to guarantee that a customer's Durable Object is provi
 - Why not A: Durable Objects do not use AWS-style region strings in top-level config.
 - Why not C: Blocking non-EU client IPs does not restrict where the storage and actor are physically located inside Cloudflare's network.
 - Why not D: Running private hardware undermines the serverless managed edge model.
-- Ref: [modules/06-durable-objects-and-actor-model.md](../modules/06-durable-objects-and-actor-model.md), https://developers.cloudflare.com/durable-objects/reference/data-location/
+- Ref: [modules/06-durable-objects-and-actor-model.md](../modules/06-durable-objects-and-actor-model.md#6-location-hints-jurisdictions-and-sharding-topologies), https://developers.cloudflare.com/durable-objects/reference/data-location/
 
 </details>
 
@@ -757,7 +757,7 @@ How does a Worker obtain a reference to invoke an RPC method on a Durable Object
 - Why not A: Durable Objects communicate over internal zero-trust RPC channels, not insecure localhost HTTP.
 - Why not C: Instantiating with `new` runs a local class instance in the caller's isolate without global singleton routing or persistent storage.
 - Why not D: Workers do not use Redis for actor discovery; routing is handled natively by `workerd` fabric.
-- Ref: [modules/06-durable-objects-and-actor-model.md](../modules/06-durable-objects-and-actor-model.md), https://developers.cloudflare.com/durable-objects/api/namespace/
+- Ref: [modules/06-durable-objects-and-actor-model.md](../modules/06-durable-objects-and-actor-model.md#1-the-actor-model-global-uniqueness-and-single-threaded-isolation), https://developers.cloudflare.com/durable-objects/api/namespace/
 
 </details>
 
@@ -777,7 +777,7 @@ What happens if a Durable Object class migration declaration in `wrangler.jsonc`
 - Why not A: Cloudflare does not use speculative AI to guess database schemas.
 - Why not C: Durable Objects do not silently change persistence guarantees to volatile RAM.
 - Why not D: Only the affected Worker's deployments are impacted, not the entire account.
-- Ref: [modules/06-durable-objects-and-actor-model.md](../modules/06-durable-objects-and-actor-model.md), https://developers.cloudflare.com/durable-objects/reference/migrations/
+- Ref: [modules/06-durable-objects-and-actor-model.md](../modules/06-durable-objects-and-actor-model.md#8-production-gotchas-and-edge-failure-modes), https://developers.cloudflare.com/durable-objects/reference/migrations/
 
 </details>
 
@@ -797,7 +797,7 @@ A real-time whiteboard application needs to notify 50 connected clients of a cur
 - Why not A: External subrequests introduce massive latency, egress cost, and external dependencies.
 - Why not C: Polling KV at 50 ms violates KV write/read guidance and creates massive eventual consistency lag.
 - Why not D: Alarms are scheduled background execution timers, not real-time event emitters.
-- Ref: [modules/06-durable-objects-and-actor-model.md](../modules/06-durable-objects-and-actor-model.md), https://developers.cloudflare.com/durable-objects/best-practices/websockets/
+- Ref: [modules/06-durable-objects-and-actor-model.md](../modules/06-durable-objects-and-actor-model.md#5-websocket-hibernation-api-massive-real-time-scalability), https://developers.cloudflare.com/durable-objects/best-practices/websockets/
 
 </details>
 
@@ -819,7 +819,7 @@ What underlying database engine powers Cloudflare D1?
 - Why not A: PostgreSQL is an external relational engine (which Hyperdrive connects to), not the engine powering D1.
 - Why not B: MySQL is not the storage engine of D1.
 - Why not D: MongoDB is a document database, whereas D1 is a relational SQL engine.
-- Ref: [modules/07-d1-sql-and-hyperdrive.md](../modules/07-d1-sql-and-hyperdrive.md), https://developers.cloudflare.com/d1/
+- Ref: [modules/07-d1-sql-and-hyperdrive.md](../modules/07-d1-sql-and-hyperdrive.md#1-cloudflare-d1-architecture-distributed-serverless-sqlite), https://developers.cloudflare.com/d1/
 
 </details>
 
@@ -839,7 +839,7 @@ A user submits a profile update to a Worker writing to D1. Immediately on the ne
 - Why not A: DNS caching has no impact on database replication state within D1.
 - Why not C: PRAGMA settings do not synchronize distributed read replicas across edge PoPs.
 - Why not D: D1 is a managed serverless platform where users do not manually restart underlying database master nodes.
-- Ref: [modules/07-d1-sql-and-hyperdrive.md](../modules/07-d1-sql-and-hyperdrive.md), https://developers.cloudflare.com/d1/learning/consistency/
+- Ref: [modules/07-d1-sql-and-hyperdrive.md](../modules/07-d1-sql-and-hyperdrive.md#2-replication-lag-and-the-sessions-api), https://developers.cloudflare.com/d1/learning/consistency/
 
 </details>
 
@@ -859,7 +859,7 @@ What problem does Cloudflare Hyperdrive solve for edge applications?
 - Why not A: Hyperdrive is a database acceleration service, not a GPU rendering engine.
 - Why not C: Hyperdrive is a network proxy service, not an OS disk defragmenter.
 - Why not D: Hyperdrive passes standard SQL protocols through to target engines without schema mutation.
-- Ref: [modules/07-d1-sql-and-hyperdrive.md](../modules/07-d1-sql-and-hyperdrive.md), https://developers.cloudflare.com/hyperdrive/
+- Ref: [modules/07-d1-sql-and-hyperdrive.md](../modules/07-d1-sql-and-hyperdrive.md#5-cloudflare-hyperdrive-central-database-acceleration), https://developers.cloudflare.com/hyperdrive/
 
 </details>
 
@@ -879,7 +879,7 @@ What is a defining economic differentiator of Cloudflare R2 object storage compa
 - Why not B: R2 is serverless pay-as-you-go without upfront capacity reservations.
 - Why not C: Storage capacity in R2 is billed per GB-month (with a free tier of 10 GB/month); petabytes are not free.
 - Why not D: R2 Class A write operations are competitively priced and do not carry punitive surcharges.
-- Ref: [modules/08-r2-object-storage-and-s3-compatibility.md](../modules/08-r2-object-storage-and-s3-compatibility.md), https://developers.cloudflare.com/r2/pricing/
+- Ref: [modules/08-r2-object-storage-and-s3-compatibility.md](../modules/08-r2-object-storage-and-s3-compatibility.md#1-zero-egress-economics-and-architecture), https://developers.cloudflare.com/r2/pricing/
 
 </details>
 
@@ -899,7 +899,7 @@ An application allows users to upload 2 GB video files directly to R2 from their
 - Why not A: Granting public write access allows anyone on the internet to overwrite or fill the storage bucket with malicious data.
 - Why not C: Exposing account admin tokens in browser code allows total compromise of the Cloudflare account.
 - Why not D: URLs have strict length limits (around 2 KB to 8 KB) and cannot carry 2 GB video payloads.
-- Ref: [modules/08-r2-object-storage-and-s3-compatibility.md](../modules/08-r2-object-storage-and-s3-compatibility.md), https://developers.cloudflare.com/r2/api/s3/presigned-urls/
+- Ref: [modules/08-r2-object-storage-and-s3-compatibility.md](../modules/08-r2-object-storage-and-s3-compatibility.md#3-presigned-urls-offloading-large-uploads-and-downloads), https://developers.cloudflare.com/r2/api/s3/presigned-urls/
 
 </details>
 
@@ -919,7 +919,7 @@ What is the delivery guarantee provided by Cloudflare Queues?
 - Why not A: In distributed messaging, exactly-once delivery across network partitions is impossible without consumer idempotency.
 - Why not C: Queues persist unacknowledged messages and retry them according to retry policies rather than dropping them.
 - Why not D: High-throughput distributed queues do not guarantee strict global FIFO ordering across concurrent consumers.
-- Ref: [modules/09-queues-and-durable-workflows.md](../modules/09-queues-and-durable-workflows.md), https://developers.cloudflare.com/queues/reference/delivery-guarantees/
+- Ref: [modules/09-queues-and-durable-workflows.md](../modules/09-queues-and-durable-workflows.md#1-cloudflare-queues-at-least-once-messaging-architecture), https://developers.cloudflare.com/queues/reference/delivery-guarantees/
 
 </details>
 
@@ -939,7 +939,7 @@ A queue consumer Worker processes a batch of 50 messages. Message #12 throws an 
 - Why not A: Queues does not silently drop failed messages without retry attempts.
 - Why not C: Other queue batches and isolates continue processing normally.
 - Why not D: Application database constraint errors require application code fixes.
-- Ref: [modules/09-queues-and-durable-workflows.md](../modules/09-queues-and-durable-workflows.md), https://developers.cloudflare.com/queues/configuration/batching-retries/
+- Ref: [modules/09-queues-and-durable-workflows.md](../modules/09-queues-and-durable-workflows.md#2-consumer-batching-and-partial-acknowledgments), https://developers.cloudflare.com/queues/configuration/batching-retries/
 
 </details>
 
@@ -968,7 +968,7 @@ What fundamental workflow rule is violated regarding `rand`, and what is the con
 - Why not A: Workflows are durable state machines that can sleep and execute over days or weeks.
 - Why not C: `step.sleep` accepts human-readable string durations such as `"3 days"` or `"1 hour"`.
 - Why not D: Network requests inside `step.do` execute standard HTTP calls without special email filtering.
-- Ref: [modules/09-queues-and-durable-workflows.md](../modules/09-queues-and-durable-workflows.md), https://developers.cloudflare.com/workflows/build/determinism/
+- Ref: [modules/09-queues-and-durable-workflows.md](../modules/09-queues-and-durable-workflows.md#3-cloudflare-workflows-durable-execution-and-replay-mechanics), https://developers.cloudflare.com/workflows/build/determinism/
 
 </details>
 
@@ -988,7 +988,7 @@ What underlying technology powers the durable persistence and state management o
 - Why not A: Cloudflare does not rely on third-party Redis clusters for core infrastructure.
 - Why not C: Cloudflare Workflows run natively on Cloudflare's edge rather than AWS services.
 - Why not D: Workers KV is eventually consistent and cannot provide the strong consistency needed for durable step execution.
-- Ref: [modules/09-queues-and-durable-workflows.md](../modules/09-queues-and-durable-workflows.md), https://developers.cloudflare.com/workflows/
+- Ref: [modules/09-queues-and-durable-workflows.md](../modules/09-queues-and-durable-workflows.md#3-cloudflare-workflows-durable-execution-and-replay-mechanics), https://developers.cloudflare.com/workflows/
 
 </details>
 
@@ -1008,7 +1008,7 @@ What feature allows D1 databases to be restored to any historical point in time 
 - Why not A: "Flashback" is Oracle database terminology.
 - Why not C: "Snapshot Revert" is generic virtualization terminology.
 - Why not D: "Undo Log" is an internal MySQL InnoDB data structure.
-- Ref: [modules/07-d1-sql-and-hyperdrive.md](../modules/07-d1-sql-and-hyperdrive.md), https://developers.cloudflare.com/d1/learning/time-travel/
+- Ref: [modules/07-d1-sql-and-hyperdrive.md](../modules/07-d1-sql-and-hyperdrive.md#4-d1-time-travel-and-disaster-recovery), https://developers.cloudflare.com/d1/learning/time-travel/
 
 </details>
 
@@ -1028,7 +1028,7 @@ A company processes incoming order invoices through an R2 bucket. They want a Wo
 - Why not A: Direct client invocation fails if the client crashes or disconnects between upload and API call.
 - Why not C: Polling `list()` every second is expensive, misses changes between polls, and scales poorly.
 - Why not D: Infinite loops in Workers terminate immediately when CPU time limits are reached.
-- Ref: [modules/08-r2-object-storage-and-s3-compatibility.md](../modules/08-r2-object-storage-and-s3-compatibility.md), https://developers.cloudflare.com/r2/buckets/event-notifications/
+- Ref: [modules/08-r2-object-storage-and-s3-compatibility.md](../modules/08-r2-object-storage-and-s3-compatibility.md#5-event-notifications-and-asynchronous-edge-pipelines), https://developers.cloudflare.com/r2/buckets/event-notifications/
 
 </details>
 
@@ -1047,7 +1047,7 @@ Which requirements must be met when executing a multipart upload in Cloudflare R
 
 - Why not C: Parts can be uploaded concurrently from multiple different clients or edge workers.
 - Why not D: Multipart uploads can remain open for days (subject to bucket lifecycle rules).
-- Ref: [modules/08-r2-object-storage-and-s3-compatibility.md](../modules/08-r2-object-storage-and-s3-compatibility.md), https://developers.cloudflare.com/r2/api/s3/api/#multipart-upload
+- Ref: [modules/08-r2-object-storage-and-s3-compatibility.md](../modules/08-r2-object-storage-and-s3-compatibility.md#4-multipart-uploads-and-invariants), https://developers.cloudflare.com/r2/api/s3/api/#multipart-upload
 
 </details>
 
@@ -1067,7 +1067,7 @@ How does D1 handle multi-statement transactional atomicity across batch SQL quer
 - Why not A: D1 fully supports transactional batches via `db.batch()`.
 - Why not C: HTTP request boundaries cannot hold open SQLite transactions across network round-trips.
 - Why not D: D1 does not use Apache Zookeeper.
-- Ref: [modules/07-d1-sql-and-hyperdrive.md](../modules/07-d1-sql-and-hyperdrive.md), https://developers.cloudflare.com/d1/build-with-d1/d1-client-api/#batch-statements
+- Ref: [modules/07-d1-sql-and-hyperdrive.md](../modules/07-d1-sql-and-hyperdrive.md#3-batch-transactions-and-prepared-statements), https://developers.cloudflare.com/d1/build-with-d1/d1-client-api/#batch-statements
 
 </details>
 
@@ -1089,7 +1089,7 @@ What performance and networking advantage do Service Bindings provide when one W
 - Why not A: Routing over public IP/DNS adds 20-50 ms of avoidable latency; Service Bindings run directly in `workerd`.
 - Why not C: Capability bindings are strictly governed by explicit configuration in `wrangler.jsonc`.
 - Why not D: Each Worker executes in its own isolate with its own discrete resource accounting.
-- Ref: [modules/10-service-bindings-and-composition.md](../modules/10-service-bindings-and-composition.md), https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/
+- Ref: [modules/10-service-bindings-and-composition.md](../modules/10-service-bindings-and-composition.md#1-service-bindings-architecture-zero-network-rpc), https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/
 
 </details>
 
@@ -1109,7 +1109,7 @@ An organization exposes an internal microservice using Cloudflare Tunnel (`cloud
 - Why not A: Eliminating open inbound firewall ports is the primary security value proposition of Cloudflare Tunnel.
 - Why not C: Cloudflare Tunnel operates as a lightweight user-space daemon, not an IPSec tunnel.
 - Why not D: BIOS modifications are impossible and unnecessary.
-- Ref: [modules/11-security-and-zero-trust.md](../modules/11-security-and-zero-trust.md), https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/
+- Ref: [modules/11-security-and-zero-trust.md](../modules/11-security-and-zero-trust.md#3-cloudflare-tunnel-cloudflared-outbound-only-micro-tunnels), https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/
 
 </details>
 
@@ -1129,7 +1129,7 @@ An edge Worker sits behind Cloudflare Access to protect an internal administrati
 - Why not A: Plaintext cookies can be forged easily by attackers.
 - Why not C: ICMP ping cannot verify identity or cryptographic authenticity.
 - Why not D: Anycast IP validation only confirms traffic came through Cloudflare; it does not prove the user logged in via Access.
-- Ref: [modules/11-security-and-zero-trust.md](../modules/11-security-and-zero-trust.md), https://developers.cloudflare.com/cloudflare-one/identity/authorization-cookie/validating-json/
+- Ref: [modules/11-security-and-zero-trust.md](../modules/11-security-and-zero-trust.md#2-cloudflare-access-identity-aware-proxy-iap), https://developers.cloudflare.com/cloudflare-one/identity/authorization-cookie/validating-json/
 
 </details>
 
@@ -1149,7 +1149,7 @@ What modern, privacy-preserving CAPTCHA replacement does Cloudflare provide to p
 - Why not A: reCAPTCHA v2 requires interactive image labeling and collects extensive cross-site tracking data.
 - Why not C: SMS OTP is an authentication factor, not an automated bot challenge.
 - Why not D: Web browsers do not expose retinal scan hardware APIs to websites.
-- Ref: [modules/11-security-and-zero-trust.md](../modules/11-security-and-zero-trust.md), https://developers.cloudflare.com/turnstile/
+- Ref: [modules/11-security-and-zero-trust.md](../modules/11-security-and-zero-trust.md#1-application-security-edge-waf-rate-limiting-and-turnstile), https://developers.cloudflare.com/turnstile/
 
 </details>
 
@@ -1169,7 +1169,7 @@ What is the role of a Tail Worker in a microservice architecture?
 - Why not A: URL normalization is handled by URL rewriting rules.
 - Why not C: HTTP response compression is handled automatically by edge proxy gzip/Brotli modules.
 - Why not D: Layer 3 packet filtering is handled by Magic Transit and edge firewalls.
-- Ref: [modules/10-service-bindings-and-composition.md](../modules/10-service-bindings-and-composition.md), https://developers.cloudflare.com/workers/observability/tail-workers/
+- Ref: [modules/10-service-bindings-and-composition.md](../modules/10-service-bindings-and-composition.md#3-tail-workers-observability-pipelines), https://developers.cloudflare.com/workers/observability/tail-workers/
 
 </details>
 
@@ -1189,7 +1189,7 @@ A SaaS provider allows its enterprise customers to upload custom JavaScript code
 - Why not B: Pages Functions are designed for static site full-stack applications, not dynamic multi-tenant customer code hosting.
 - Why not C: Running untrusted tenant code through `eval()` inside a shared Worker isolate creates massive security vulnerabilities and cross-tenant memory leakage.
 - Why not D: Third-party containers on AWS defeat the latency and operational advantages of Cloudflare's edge platform.
-- Ref: [modules/10-service-bindings-and-composition.md](../modules/10-service-bindings-and-composition.md), https://developers.cloudflare.com/cloudflare-for-platforms/workers-for-platforms/
+- Ref: [modules/10-service-bindings-and-composition.md](../modules/10-service-bindings-and-composition.md#4-workers-for-platforms-multi-tenant-dispatch-namespaces), https://developers.cloudflare.com/cloudflare-for-platforms/workers-for-platforms/
 
 </details>
 
@@ -1209,7 +1209,7 @@ How does RPC invocation via `WorkerEntrypoint` differ from standard `fetch()` ha
 - Why not A: SOAP XML is a legacy web service protocol completely absent from modern Workers RPC.
 - Why not C: Structured cloning supports objects, arrays, buffers, strings, numbers, and errors.
 - Why not D: Service Bindings execute in-process or via local IPC without WebSocket proxies.
-- Ref: [modules/10-service-bindings-and-composition.md](../modules/10-service-bindings-and-composition.md), https://developers.cloudflare.com/workers/runtime-apis/rpc/
+- Ref: [modules/10-service-bindings-and-composition.md](../modules/10-service-bindings-and-composition.md#2-modern-rpc-with-workerentrypoint), https://developers.cloudflare.com/workers/runtime-apis/rpc/
 
 </details>
 
@@ -1231,7 +1231,7 @@ What is the hard ceiling on maximum script bundle size for an individual Worker 
 - Why not A: 500 KB is too small for modern bundled TypeScript applications with complex dependencies.
 - Why not C: 500 MB exceeds the maximum allowable script bundle size by an order of magnitude.
 - Why not D: 2 GB belongs in R2 storage, not in an executable V8 isolate bundle.
-- Ref: [modules/12-observability-limits-and-cost.md](../modules/12-observability-limits-and-cost.md), https://developers.cloudflare.com/workers/platform/limits/
+- Ref: [modules/12-observability-limits-and-cost.md](../modules/12-observability-limits-and-cost.md#2-platform-resource-quotas-and-limits), https://developers.cloudflare.com/workers/platform/limits/
 
 </details>
 
@@ -1251,7 +1251,7 @@ An engineering team migrates a full-stack Next.js project from legacy Cloudflare
 - Why not B: Next.js and full-stack frameworks compile to JavaScript/TypeScript and do not need C++ WebAssembly rewrites.
 - Why not C: Production edge traffic continues to terminate on standard ports 80 and 443.
 - Why not D: Cloudflare Workers is entirely cloud-native; no hardware purchases are required.
-- Ref: [modules/12-observability-limits-and-cost.md](../modules/12-observability-limits-and-cost.md), https://developers.cloudflare.com/workers/static-assets/migration-guides/migrate-from-pages/
+- Ref: [modules/12-observability-limits-and-cost.md](../modules/12-observability-limits-and-cost.md#4-migration-playbook-legacy-cloudflare-pages-to-workers-with-static-assets), https://developers.cloudflare.com/workers/static-assets/migration-guides/migrate-from-pages/
 
 </details>
 
@@ -1271,7 +1271,7 @@ How does Cloudflare Logpush deliver edge telemetry data to customer SIEM platfor
 - Why not A: Workers do not have local hard drives or SSH access.
 - Why not C: Logpush is a managed cloud-to-cloud integration requiring no customer daemons on Cloudflare servers.
 - Why not D: DNS TXT records cannot handle the massive volume of high-throughput application logs.
-- Ref: [modules/12-observability-limits-and-cost.md](../modules/12-observability-limits-and-cost.md), https://developers.cloudflare.com/logs/about-logpush/
+- Ref: [modules/12-observability-limits-and-cost.md](../modules/12-observability-limits-and-cost.md#1-observability-workers-logs-logpush-and-distributed-tracing), https://developers.cloudflare.com/logs/about-logpush/
 
 </details>
 
@@ -1291,7 +1291,7 @@ What subrequest concurrency limit applies to a single incoming request on the Wo
 - Why not A: 5 subrequests is far below the platform limit.
 - Why not C: Workers commonly issue multiple parallel or sequential subrequests during request processing.
 - Why not D: Limits are necessary to prevent uncontrolled recursive fan-out attacks or accidental infinite loops.
-- Ref: [modules/12-observability-limits-and-cost.md](../modules/12-observability-limits-and-cost.md), https://developers.cloudflare.com/workers/platform/limits/#subrequests
+- Ref: [modules/12-observability-limits-and-cost.md](../modules/12-observability-limits-and-cost.md#2-platform-resource-quotas-and-limits), https://developers.cloudflare.com/workers/platform/limits/#subrequests
 
 </details>
 
@@ -1311,7 +1311,7 @@ A developer uses Zod schema validation inside a Worker. After upgrading dependen
 - Why not A: Zod 1.0 is legacy and inefficient.
 - Why not C: Zod is widely used in TypeScript Workers; it is not banned by the compiler.
 - Why not D: Schema compilation and recursive object validation allocate heap memory, which matters in a 128 MB isolate budget.
-- Ref: [modules/12-observability-limits-and-cost.md](../modules/12-observability-limits-and-cost.md), https://developers.cloudflare.com/workers/platform/limits/
+- Ref: [modules/12-observability-limits-and-cost.md](../modules/12-observability-limits-and-cost.md#7-production-gotchas-and-edge-failure-modes), https://developers.cloudflare.com/workers/platform/limits/
 
 </details>
 
@@ -1335,7 +1335,7 @@ An architect must select storage backends for three application components:
 - Why not A: Storing large binary PDFs in Durable Objects exhausts memory limits, and KV cannot coordinate collaborative editing.
 - Why not C: R2 is inefficient for small token lookups, and KV cannot store 50 MB PDFs (max value 25 MiB).
 - Why not D: Hyperdrive is a connection pooler for external relational databases, not a document storage system.
-- Ref: [modules/12-observability-limits-and-cost.md](../modules/12-observability-limits-and-cost.md), https://developers.cloudflare.com/workers/platform/storage-options/
+- Ref: [modules/05-workers-kv-and-eventual-consistency.md](../modules/05-workers-kv-and-eventual-consistency.md#5-architectural-selection-best-uses-vs-critical-anti-patterns), https://developers.cloudflare.com/workers/platform/storage-options/
 
 </details>
 
@@ -1343,7 +1343,7 @@ An architect must select storage backends for three application components:
 
 ## Mock Examination (Timed 60-Minute Assessment)
 
-The following 30-question diagnostic exam simulates the Senior Edge Infrastructure & Distributed Systems Interview Loop.
+The following 30-question diagnostic exam simulates the Edge Infrastructure & Distributed Systems Interview Loop.
 
 ### Mock Exam Question Allocation
 
@@ -1360,7 +1360,7 @@ The following 30-question diagnostic exam simulates the Senior Edge Infrastructu
 - **Passing Threshold**: 24 / 30 (80%)
 - **Score Breakdown**:
   - `28 - 30 Points`: **Staff Edge Architect / Principal Systems Specialist** — Comprehensive mastery of V8 isolate boundaries, actor concurrency, distributed storage consistency, and edge security architectures.
-  - `24 - 27 Points`: **Senior Edge Systems Engineer (Pass)** — Solid operational grasp of `workerd` runtime mechanics, Durable Object transactions, KV caching dynamics, and production troubleshooting.
+  - `24 - 27 Points`: **Edge Systems Engineer (Pass)** — Solid operational grasp of `workerd` runtime mechanics, Durable Object transactions, KV caching dynamics, and production troubleshooting.
   - `20 - 23 Points`: **Developing Edge Practitioner (Needs Targeted Study)** — Gaps in concurrency race conditions (input gates), eventual consistency negative caching, or memory isolate ceilings.
   - `< 20 Points`: **Unprepared** — Review all 12 modules and re-run simulation test suites in `examples/`.
 
@@ -1397,4 +1397,78 @@ The following 30-question diagnostic exam simulates the Senior Edge Infrastructu
 | 27 | Q-CF-054 · Zero Trust Tunnel | B | Module 11 · Outbound-Only Tunnels |
 | 28 | Q-CF-055 · Identity Assertion | B | Module 11 · `Cf-Access-Jwt-Assertion` |
 | 29 | Q-CF-060 · Script Size Limits | B | Module 12 · 64 MiB Script Budgets |
-| 30 | Q-CF-065 · Storage Selection | B | Module 12 · Storage Selection Matrix |
+| 30 | Q-CF-065 · Storage Selection | B | Module 05 · Storage Selection Matrix |
+
+---
+
+## Complete Question Bank Scoring Key
+
+Complete answer key for all 65 questions in the bank (the mock examination above uses a 30-question subset).
+
+| Question ID | Domain | Type | Difficulty | Correct Answer | Module |
+| --- | --- | --- | --- | --- | --- |
+| Q-CF-001 | Edge Runtime | single | 1 | B | Module 01 |
+| Q-CF-002 | Edge Runtime | single | 2 | C | Module 01 |
+| Q-CF-003 | Edge Runtime | multi | 2 | B, C | Module 02 |
+| Q-CF-004 | Edge Runtime | scenario | 2 | B | Module 02 |
+| Q-CF-005 | Edge Runtime | scenario | 3 | B | Module 02 |
+| Q-CF-006 | Edge Runtime | single | 1 | B | Module 12 |
+| Q-CF-007 | Edge Runtime | single | 2 | B | Module 03 |
+| Q-CF-008 | Edge Runtime | scenario | 2 | B | Module 03 |
+| Q-CF-009 | Edge Runtime | single | 1 | C | Module 03 |
+| Q-CF-010 | Edge Runtime | scenario | 3 | B | Module 01 |
+| Q-CF-011 | Edge Runtime | single | 2 | B | Module 02 |
+| Q-CF-012 | Edge Runtime | single | 2 | B | Module 01 |
+| Q-CF-013 | Edge Runtime | ordering | 2 | B | Module 01 |
+| Q-CF-014 | Caching | single | 1 | B | Module 04 |
+| Q-CF-015 | Caching | scenario | 2 | C | Module 04 |
+| Q-CF-016 | Caching | single | 2 | B | Module 04 |
+| Q-CF-017 | Caching | scenario | 2 | A | Module 04 |
+| Q-CF-018 | Caching | single | 2 | B | Module 04 |
+| Q-CF-019 | Caching | scenario | 3 | B | Module 04 |
+| Q-CF-020 | Caching | multi | 2 | A, B | Module 04 |
+| Q-CF-021 | Caching | single | 2 | A | Module 04 |
+| Q-CF-022 | Caching | single | 1 | B | Module 04 |
+| Q-CF-023 | Caching | scenario | 3 | C | Module 04 |
+| Q-CF-024 | Distributed State | single | 1 | C | Module 05 |
+| Q-CF-025 | Distributed State | scenario | 2 | B | Module 05 |
+| Q-CF-026 | Distributed State | scenario | 2 | B | Module 05 |
+| Q-CF-027 | Distributed State | single | 2 | B | Module 05 |
+| Q-CF-028 | Distributed State | single | 1 | B | Module 06 |
+| Q-CF-029 | Distributed State | scenario | 2 | A | Module 06 |
+| Q-CF-030 | Distributed State | scenario | 3 | B | Module 06 |
+| Q-CF-031 | Distributed State | single | 2 | B | Module 06 |
+| Q-CF-032 | Distributed State | scenario | 2 | B | Module 06 |
+| Q-CF-033 | Distributed State | single | 2 | B | Module 06 |
+| Q-CF-034 | Distributed State | multi | 2 | A, C | Module 05 |
+| Q-CF-035 | Distributed State | single | 2 | B | Module 05 |
+| Q-CF-036 | Distributed State | scenario | 3 | B | Module 06 |
+| Q-CF-037 | Distributed State | single | 1 | B | Module 06 |
+| Q-CF-038 | Distributed State | single | 2 | B | Module 06 |
+| Q-CF-039 | Distributed State | scenario | 3 | B | Module 06 |
+| Q-CF-040 | Relational Data & Storage | single | 1 | C | Module 07 |
+| Q-CF-041 | Relational Data & Storage | scenario | 2 | B | Module 07 |
+| Q-CF-042 | Relational Data & Storage | single | 2 | B | Module 07 |
+| Q-CF-043 | Relational Data & Storage | single | 1 | A | Module 08 |
+| Q-CF-044 | Relational Data & Storage | scenario | 2 | B | Module 08 |
+| Q-CF-045 | Relational Data & Storage | single | 2 | B | Module 09 |
+| Q-CF-046 | Relational Data & Storage | scenario | 2 | B | Module 09 |
+| Q-CF-047 | Relational Data & Storage | scenario | 3 | B | Module 09 |
+| Q-CF-048 | Relational Data & Storage | single | 2 | B | Module 09 |
+| Q-CF-049 | Relational Data & Storage | single | 1 | B | Module 07 |
+| Q-CF-050 | Relational Data & Storage | scenario | 2 | B | Module 08 |
+| Q-CF-051 | Relational Data & Storage | multi | 2 | A, B | Module 08 |
+| Q-CF-052 | Relational Data & Storage | single | 1 | B | Module 07 |
+| Q-CF-053 | Service Composition & Security | single | 1 | B | Module 10 |
+| Q-CF-054 | Service Composition & Security | scenario | 2 | B | Module 11 |
+| Q-CF-055 | Service Composition & Security | scenario | 2 | B | Module 11 |
+| Q-CF-056 | Service Composition & Security | single | 1 | B | Module 11 |
+| Q-CF-057 | Service Composition & Security | single | 2 | B | Module 10 |
+| Q-CF-058 | Service Composition & Security | scenario | 3 | A | Module 10 |
+| Q-CF-059 | Service Composition & Security | single | 2 | B | Module 10 |
+| Q-CF-060 | Observability & Economics | single | 2 | B | Module 12 |
+| Q-CF-061 | Observability & Economics | scenario | 2 | A | Module 12 |
+| Q-CF-062 | Observability & Economics | single | 2 | B | Module 12 |
+| Q-CF-063 | Observability & Economics | single | 1 | B | Module 12 |
+| Q-CF-064 | Observability & Economics | scenario | 2 | B | Module 12 |
+| Q-CF-065 | Observability & Economics | scenario | 3 | B | Module 05 |

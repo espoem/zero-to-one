@@ -15,14 +15,14 @@ HashiCorp does not publish official percentage weights on the public 004 review 
 
 | Domain | Official Objective & Focus | Est. Weight / Qs | Mapped Modules | Covered Examples | Status |
 | --- | --- | --- | --- | --- | --- |
-| D1 | Understand Infrastructure as Code (IaC) with Terraform | 12% / 8 Qs | [Module 01](../modules/01-iac-and-terraform-model.md) | `examples/ts/01-*.test.ts` | ✅ Full |
-| D2 | Understand the purpose of Terraform & Fundamentals (Providers, State) | 12% / 8 Qs | [Modules 01, 03, 04](../modules/01-iac-and-terraform-model.md) | `examples/ts/01-*.test.ts`, `03-*.test.ts`, `04-*.test.ts` | ✅ Full |
-| D3 | Use the Terraform CLI & Core Workflow (`init`, `validate`, `plan`, `apply`, `destroy`, `fmt`) | 12% / 8 Qs | [Module 03](../modules/03-core-workflow-and-cli.md) | `examples/ts/03-*.test.ts` | ✅ Full |
-| D4 | Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, `ephemeral` & write-only arguments, Vault) | 19% / 12 Qs | [Modules 02, 04, 05](../modules/02-hcl-semantics-and-type-system.md) | `examples/ts/02-*.test.ts`, `04-*.test.ts`, `05-*.test.ts` | ✅ Full |
-| D5 | Interact with Terraform Modules (sources, scope, versions, design) | 12% / 8 Qs | [Module 07](../modules/07-module-design-and-composition.md) | `examples/ts/07-*.test.ts` | ✅ Full |
-| D6 | Navigate Terraform State Management (backends, locking, drift, security) | 12% / 8 Qs | [Module 06](../modules/06-state-internals-and-backends.md) | `examples/ts/06-*.test.ts` | ✅ Full |
-| D7 | Maintain infrastructure with Terraform (`import`, `moved`, `removed`, `terraform test`, policy-as-code, `TF_LOG`, provider internals) | 10% / 6 Qs | [Modules 08, 09, 11](../modules/08-testing-and-policy-as-code.md) | `examples/ts/08-*.test.ts`, `09-*.test.ts`, `11-*.test.ts` | ✅ Full |
-| D8 | Understand HCP Terraform capabilities & Production/OpenTofu workflows | 11% / 7 Qs | [Modules 10, 12](../modules/10-hcp-terraform-and-ci-workflows.md) | `examples/ts/10-*.test.ts`, `12-*.test.ts` | ✅ Full |
+| D1 | Understand Infrastructure as Code (IaC) with Terraform | 12% / 8 Qs | [Module 01](../modules/01-iac-and-terraform-model.md#1-core-terminology--formal-mathematical-definitions) | `examples/ts/01-*.test.ts` | ✅ Full |
+| D2 | Understand the purpose of Terraform & Fundamentals (Providers, State) | 12% / 8 Qs | [Modules 01, 03, 04](../modules/01-iac-and-terraform-model.md#1-core-terminology--formal-mathematical-definitions) | `examples/ts/01-*.test.ts`, `03-*.test.ts`, `04-*.test.ts` | ✅ Full |
+| D3 | Use the Terraform CLI & Core Workflow (`init`, `validate`, `plan`, `apply`, `destroy`, `fmt`) | 12% / 8 Qs | [Module 03](../modules/03-core-workflow-and-cli.md#1-core-terminology--formal-mathematical-definitions) | `examples/ts/03-*.test.ts` | ✅ Full |
+| D4 | Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, `ephemeral` & write-only arguments, Vault) | 19% / 12 Qs | [Modules 02, 04, 05](../modules/02-hcl-semantics-and-type-system.md#1-core-terminology--formal-mathematical-definitions) | `examples/ts/02-*.test.ts`, `04-*.test.ts`, `05-*.test.ts` | ✅ Full |
+| D5 | Interact with Terraform Modules (sources, scope, versions, design) | 12% / 8 Qs | [Module 07](../modules/07-module-design-and-composition.md#1-formal-module-architecture-and-variable-scoping-model) | `examples/ts/07-*.test.ts` | ✅ Full |
+| D6 | Navigate Terraform State Management (backends, locking, drift, security) | 12% / 8 Qs | [Module 06](../modules/06-state-internals-and-backends.md#1-core-terminology--formal-mathematical-definitions) | `examples/ts/06-*.test.ts` | ✅ Full |
+| D7 | Maintain infrastructure with Terraform (`import`, `moved`, `removed`, `terraform test`, policy-as-code, `TF_LOG`, provider internals) | 10% / 6 Qs | [Modules 08, 09, 11](../modules/08-testing-and-policy-as-code.md#1-the-policy-as-code-model-and-admission-architecture) | `examples/ts/08-*.test.ts`, `09-*.test.ts`, `11-*.test.ts` | ✅ Full |
+| D8 | Understand HCP Terraform capabilities & Production/OpenTofu workflows | 11% / 7 Qs | [Modules 10, 12](../modules/10-hcp-terraform-and-ci-workflows.md#1-collaborative-iac-architecture-and-execution-models) | `examples/ts/10-*.test.ts`, `12-*.test.ts` | ✅ Full |
 
 ## Exam Delta Notes (Terraform 1.12 vs. 1.16/1.17 & OpenTofu 1.13)
 
@@ -51,7 +51,7 @@ What is the primary conceptual difference between imperative and declarative Inf
 - Why not A: Both imperative and declarative tools interact with remote cloud APIs.
 - Why not C: Declarative IaC provides idempotence by design, whereas imperative scripts often lack idempotence unless carefully written.
 - Why not D: Declarative tools are widely used across AWS, GCP, Azure, and other providers.
-- Ref: [modules/01-iac-and-terraform-model.md](../modules/01-iac-and-terraform-model.md), https://developer.hashicorp.com/terraform/intro/vs-chef-puppet
+- Ref: [modules/01-iac-and-terraform-model.md](../modules/01-iac-and-terraform-model.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/intro/vs-chef-puppet
 
 </details>
 
@@ -71,7 +71,7 @@ How does Terraform model resource dependencies when generating an execution plan
 - Why not A: HCL file order does not dictate execution order.
 - Why not C: Terraform state is not a relational database schema.
 - Why not D: Alphabetical sorting is not used for execution scheduling.
-- Ref: [modules/01-iac-and-terraform-model.md](../modules/01-iac-and-terraform-model.md), https://developer.hashicorp.com/terraform/language/syntax/dependencies
+- Ref: [modules/01-iac-and-terraform-model.md](../modules/01-iac-and-terraform-model.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/syntax/dependencies
 
 </details>
 
@@ -91,7 +91,7 @@ A DevOps engineer writes a Terraform configuration where `aws_instance.web` refe
 - Why not A: `depends_on` is for explicit dependencies where attribute references are absent.
 - Why not C: The dependency graph prevents race conditions by scheduling creation order.
 - Why not D: Terraform automatically computes the graph without manual intervention.
-- Ref: [modules/01-iac-and-terraform-model.md](../modules/01-iac-and-terraform-model.md), https://developer.hashicorp.com/terraform/language/syntax/dependencies
+- Ref: [modules/01-iac-and-terraform-model.md](../modules/01-iac-and-terraform-model.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/syntax/dependencies
 
 </details>
 
@@ -111,7 +111,7 @@ What architectural role do Terraform provider plugins play during execution?
 - Why not A: Terraform core evaluates HCL, not providers.
 - Why not C: Backends store state files, not providers.
 - Why not D: Filesystem permissions are managed by the operating system.
-- Ref: [modules/01-iac-and-terraform-model.md](../modules/01-iac-and-terraform-model.md), https://developer.hashicorp.com/terraform/plugin
+- Ref: [modules/01-iac-and-terraform-model.md](../modules/01-iac-and-terraform-model.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/plugin
 
 </details>
 
@@ -131,7 +131,7 @@ Which of the following best defines idempotence in the context of Terraform?
 - Why not B: Backup behavior depends on state backends and commands.
 - Why not C: Rate limit handling involves retries, not automatic rollbacks of arbitrary cloud infra.
 - Why not D: HCL is the primary configuration language.
-- Ref: [modules/01-iac-and-terraform-model.md](../modules/01-iac-and-terraform-model.md), https://developer.hashicorp.com/terraform/intro
+- Ref: [modules/01-iac-and-terraform-model.md](../modules/01-iac-and-terraform-model.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/intro
 
 </details>
 
@@ -149,7 +149,7 @@ Which characteristics distinguish Terraform from procedural configuration manage
 **A, B, D.** Terraform is declarative, maintains a state file, and builds a DAG.
 
 - Why not C: Terraform uses cloud APIs rather than SSH shell scripts for provisioning infrastructure.
-- Ref: [modules/01-iac-and-terraform-model.md](../modules/01-iac-and-terraform-model.md), https://developer.hashicorp.com/terraform/intro/vs-chef-puppet
+- Ref: [modules/01-iac-and-terraform-model.md](../modules/01-iac-and-terraform-model.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/intro/vs-chef-puppet
 
 </details>
 
@@ -169,7 +169,7 @@ How does Terraform handle multi-cloud deployments within a single configuration?
 - Why not A: A single Terraform core binary handles multiple providers.
 - Why not C: Terraform does not perform automatic cross-cloud syntax translation.
 - Why not D: Multi-cloud is a core architectural strength.
-- Ref: [modules/01-iac-and-terraform-model.md](../modules/01-iac-and-terraform-model.md), https://developer.hashicorp.com/terraform/language/providers/configuration
+- Ref: [modules/01-iac-and-terraform-model.md](../modules/01-iac-and-terraform-model.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/providers/configuration
 
 </details>
 
@@ -189,7 +189,7 @@ An organization evaluates Pulumi and Terraform. Which factor most strongly favor
 - Why not A: Pulumi uses general-purpose languages, whereas Terraform uses HCL.
 - Why not C: Terraform is not a container runtime orchestrator.
 - Why not D: Terraform relies heavily on state management.
-- Ref: [modules/01-iac-and-terraform-model.md](../modules/01-iac-and-terraform-model.md), https://developer.hashicorp.com/terraform/intro/vs-pulumi
+- Ref: [modules/01-iac-and-terraform-model.md](../modules/01-iac-and-terraform-model.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/intro/vs-pulumi
 
 </details>
 
@@ -209,7 +209,7 @@ What is the primary function of a Terraform Provider?
 - Why not A: Backends store state, not providers.
 - Why not C: Terraform core handles syntax validation.
 - Why not D: Local shell execution is handled by provisioners, not providers.
-- Ref: [modules/04-providers-resources-and-lifecycle.md](../modules/04-providers-resources-and-lifecycle.md), https://developer.hashicorp.com/terraform/language/providers
+- Ref: [modules/04-providers-resources-and-lifecycle.md](../modules/04-providers-resources-and-lifecycle.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/providers
 
 </details>
 
@@ -229,7 +229,7 @@ Where does Terraform store the mapping between resource declarations in HCL and 
 - Why not A: The `.terraform` directory contains downloaded plugins and modules.
 - Why not C: Provider caches hold plugin binaries.
 - Why not D: Cloud tags are supplementary, not the primary state mapping.
-- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md), https://developer.hashicorp.com/terraform/language/state
+- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/state
 
 </details>
 
@@ -249,7 +249,7 @@ If a teammate deletes `terraform.tfstate` from local disk while remote resources
 - Why not A: Terraform does not automatically rebuild state from cloud APIs without explicit importing.
 - Why not C: It is not a syntax error or account lock.
 - Why not D: Operations fail or duplicate resources are created.
-- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md), https://developer.hashicorp.com/terraform/language/state/purpose
+- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/state/purpose
 
 </details>
 
@@ -269,7 +269,7 @@ What is the purpose of the `.terraform.lock.hcl` file?
 - Why not A: State locking is handled by backend locking mechanisms (e.g., S3 DynamoDB or native lockfiles).
 - Why not C: Secrets should never be stored in lock files.
 - Why not D: Module sources are cached in `.terraform/modules`.
-- Ref: [modules/03-core-workflow-and-cli.md](../modules/03-core-workflow-and-cli.md), https://developer.hashicorp.com/terraform/language/files/dependency-lock
+- Ref: [modules/03-core-workflow-and-cli.md](../modules/03-core-workflow-and-cli.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/files/dependency-lock
 
 </details>
 
@@ -288,7 +288,7 @@ Which mechanisms does Terraform use to prevent concurrent state modifications by
 
 - Why not C: Git branching does not lock Terraform state.
 - Why not D: Token exchanges are for provider authentication, not state concurrency control.
-- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md), https://developer.hashicorp.com/terraform/language/state/locking
+- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/state/locking
 
 </details>
 
@@ -306,7 +306,7 @@ How does Terraform distinguish between a resource that needs creation and one th
 **B.** Terraform compares desired configuration against recorded state to identify additions, modifications, and deletions.
 
 - Why not A, C, D: These do not determine resource existence in Terraform state.
-- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md), https://developer.hashicorp.com/terraform/language/state
+- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/state
 
 </details>
 
@@ -325,7 +325,7 @@ What is a provider alias used for?
 
 - Why not A: Resource renaming is handled by `moved` blocks.
 - Why not C, D: Aliases apply to provider configurations.
-- Ref: [modules/04-providers-resources-and-lifecycle.md](../modules/04-providers-resources-and-lifecycle.md), https://developer.hashicorp.com/terraform/language/providers/configuration#alias-multiple-provider-configurations
+- Ref: [modules/04-providers-resources-and-lifecycle.md](../modules/04-providers-resources-and-lifecycle.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/providers/configuration#alias-multiple-provider-configurations
 
 </details>
 
@@ -345,11 +345,11 @@ An engineer configures an AWS provider with an alias `aws.us_east_1`. How must a
 - Why not A: `provider_alias` is not a valid meta-argument.
 - Why not C: Environment variables configure default providers, but aliased providers require explicit meta-arguments.
 - Why not D: Subdirectory structure does not select provider aliases.
-- Ref: [modules/04-providers-resources-and-lifecycle.md](../modules/04-providers-resources-and-lifecycle.md), https://developer.hashicorp.com/terraform/language/providers/configuration#alias-multiple-provider-configurations
+- Ref: [modules/04-providers-resources-and-lifecycle.md](../modules/04-providers-resources-and-lifecycle.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/providers/configuration#alias-multiple-provider-configurations
 
 </details>
 
-### Q-TFA-017 · D3 Use the Terraform CLI & Core Workflow (`init`, `validate`, `plan`, `apply`, `destroy`, `fmt`) · difficulty 1 · single
+### Q-TFA-017 · D3 Use the Terraform CLI & Core Workflow (init, validate, plan, apply, destroy, fmt) · difficulty 1 · single
 
 Which Terraform CLI command initializes a working directory by downloading providers and modules?
 
@@ -363,11 +363,11 @@ Which Terraform CLI command initializes a working directory by downloading provi
 **B.** `terraform init` initializes the backend, downloads required providers and modules, and generates the lock file.
 
 - Why not A, C, D: These commands assume an initialized working directory.
-- Ref: [modules/03-core-workflow-and-cli.md](../modules/03-core-workflow-and-cli.md), https://developer.hashicorp.com/terraform/cli/commands/init
+- Ref: [modules/03-core-workflow-and-cli.md](../modules/03-core-workflow-and-cli.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/cli/commands/init
 
 </details>
 
-### Q-TFA-018 · D3 Use the Terraform CLI & Core Workflow (`init`, `validate`, `plan`, `apply`, `destroy`, `fmt`) · difficulty 1 · single
+### Q-TFA-018 · D3 Use the Terraform CLI & Core Workflow (init, validate, plan, apply, destroy, fmt) · difficulty 1 · single
 
 What does `terraform validate` check?
 
@@ -383,11 +383,11 @@ What does `terraform validate` check?
 - Why not B: Validation does not contact remote APIs.
 - Why not C: State locking is checked during plan/apply.
 - Why not D: Formatting is checked and applied by `terraform fmt`.
-- Ref: [modules/03-core-workflow-and-cli.md](../modules/03-core-workflow-and-cli.md), https://developer.hashicorp.com/terraform/cli/commands/validate
+- Ref: [modules/03-core-workflow-and-cli.md](../modules/03-core-workflow-and-cli.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/cli/commands/validate
 
 </details>
 
-### Q-TFA-019 · D3 Use the Terraform CLI & Core Workflow (`init`, `validate`, `plan`, `apply`, `destroy`, `fmt`) · difficulty 2 · scenario
+### Q-TFA-019 · D3 Use the Terraform CLI & Core Workflow (init, validate, plan, apply, destroy, fmt) · difficulty 2 · scenario
 
 An auditor requires that CI/CD pipelines review an exact execution plan before applying changes. Which workflow satisfies this requirement?
 
@@ -403,11 +403,11 @@ An auditor requires that CI/CD pipelines review an exact execution plan before a
 - Why not A: `-auto-approve` bypasses interactive review.
 - Why not C: `validate` does not generate an execution plan.
 - Why not D: `refresh` alone does not guarantee plan immutability.
-- Ref: [modules/03-core-workflow-and-cli.md](../modules/03-core-workflow-and-cli.md), https://developer.hashicorp.com/terraform/cli/commands/plan
+- Ref: [modules/03-core-workflow-and-cli.md](../modules/03-core-workflow-and-cli.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/cli/commands/plan
 
 </details>
 
-### Q-TFA-020 · D3 Use the Terraform CLI & Core Workflow (`init`, `validate`, `plan`, `apply`, `destroy`, `fmt`) · difficulty 2 · single
+### Q-TFA-020 · D3 Use the Terraform CLI & Core Workflow (init, validate, plan, apply, destroy, fmt) · difficulty 2 · single
 
 What is the purpose of `terraform fmt`?
 
@@ -421,11 +421,11 @@ What is the purpose of `terraform fmt`?
 **A.** `terraform fmt` automatically formats HCL configuration files to canonical styling.
 
 - Why not B, C, D: It formats configuration files.
-- Ref: [modules/03-core-workflow-and-cli.md](../modules/03-core-workflow-and-cli.md), https://developer.hashicorp.com/terraform/cli/commands/fmt
+- Ref: [modules/03-core-workflow-and-cli.md](../modules/03-core-workflow-and-cli.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/cli/commands/fmt
 
 </details>
 
-### Q-TFA-021 · D3 Use the Terraform CLI & Core Workflow (`init`, `validate`, `plan`, `apply`, `destroy`, `fmt`) · difficulty 2 · single
+### Q-TFA-021 · D3 Use the Terraform CLI & Core Workflow (init, validate, plan, apply, destroy, fmt) · difficulty 2 · single
 
 How can an operator generate a plan that updates state to match reality without proposing any changes to infrastructure?
 
@@ -440,11 +440,11 @@ How can an operator generate a plan that updates state to match reality without 
 
 - Why not A: `-destroy` proposes destroying all resources.
 - Why not C, D: These control formatting and execution parallelism.
-- Ref: [modules/03-core-workflow-and-cli.md](../modules/03-core-workflow-and-cli.md), https://developer.hashicorp.com/terraform/cli/commands/plan#refresh-only-mode
+- Ref: [modules/03-core-workflow-and-cli.md](../modules/03-core-workflow-and-cli.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/cli/commands/plan#refresh-only-mode
 
 </details>
 
-### Q-TFA-022 · D3 Use the Terraform CLI & Core Workflow (`init`, `validate`, `plan`, `apply`, `destroy`, `fmt`) · difficulty 3 · scenario
+### Q-TFA-022 · D3 Use the Terraform CLI & Core Workflow (init, validate, plan, apply, destroy, fmt) · difficulty 3 · scenario
 
 A Terraform apply fails midway due to a network timeout. How can verbose logging be enabled for troubleshooting provider API interactions?
 
@@ -459,11 +459,11 @@ A Terraform apply fails midway due to a network timeout. How can verbose logging
 
 - Why not B: `--verbose` is not a valid flag.
 - Why not C, D: Environment variables (`TF_LOG`) are the standard mechanism for debug logging.
-- Ref: [modules/03-core-workflow-and-cli.md](../modules/03-core-workflow-and-cli.md), https://developer.hashicorp.com/terraform/internals/debugging
+- Ref: [modules/03-core-workflow-and-cli.md](../modules/03-core-workflow-and-cli.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/internals/debugging
 
 </details>
 
-### Q-TFA-023 · D3 Use the Terraform CLI & Core Workflow (`init`, `validate`, `plan`, `apply`, `destroy`, `fmt`) · difficulty 2 · single
+### Q-TFA-023 · D3 Use the Terraform CLI & Core Workflow (init, validate, plan, apply, destroy, fmt) · difficulty 2 · single
 
 What does `terraform destroy` accomplish?
 
@@ -479,11 +479,11 @@ What does `terraform destroy` accomplish?
 - Why not A: Local files remain on disk.
 - Why not C: Backends are generally managed outside the workspace configuration.
 - Why not D: Provider plugins remain in `.terraform`.
-- Ref: [modules/03-core-workflow-and-cli.md](../modules/03-core-workflow-and-cli.md), https://developer.hashicorp.com/terraform/cli/commands/destroy
+- Ref: [modules/03-core-workflow-and-cli.md](../modules/03-core-workflow-and-cli.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/cli/commands/destroy
 
 </details>
 
-### Q-TFA-024 · D3 Use the Terraform CLI & Core Workflow (`init`, `validate`, `plan`, `apply`, `destroy`, `fmt`) · difficulty 3 · ordering
+### Q-TFA-024 · D3 Use the Terraform CLI & Core Workflow (init, validate, plan, apply, destroy, fmt) · difficulty 3 · ordering
 
 Order the standard Terraform execution workflow steps chronologically:
 
@@ -501,11 +501,11 @@ Order the standard Terraform execution workflow steps chronologically:
 
 **A.** Initialize the workspace, validate configuration syntax, generate an execution plan, and apply changes.
 
-- Ref: [modules/03-core-workflow-and-cli.md](../modules/03-core-workflow-and-cli.md), https://developer.hashicorp.com/terraform/cli
+- Ref: [modules/03-core-workflow-and-cli.md](../modules/03-core-workflow-and-cli.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/cli
 
 </details>
 
-### Q-TFA-025 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, `ephemeral` & write-only arguments, Vault) · difficulty 1 · single
+### Q-TFA-025 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) · difficulty 1 · single
 
 What is the distinction between a `resource` block and a `data` source block in Terraform?
 
@@ -521,11 +521,11 @@ What is the distinction between a `resource` block and a `data` source block in 
 - Why not B: Reversed definitions.
 - Why not C: Both use HCL.
 - Why not D: Both rely on state and providers.
-- Ref: [modules/04-providers-resources-and-lifecycle.md](../modules/04-providers-resources-and-lifecycle.md), https://developer.hashicorp.com/terraform/language/data-sources
+- Ref: [modules/04-providers-resources-and-lifecycle.md](../modules/04-providers-resources-and-lifecycle.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/data-sources
 
 </details>
 
-### Q-TFA-026 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, `ephemeral` & write-only arguments, Vault) · difficulty 2 · single
+### Q-TFA-026 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) · difficulty 2 · single
 
 What is the primary risk of using `count` over a list of resources when elements are removed from the middle of the list?
 
@@ -539,11 +539,11 @@ What is the primary risk of using `count` over a list of resources when elements
 **B.** `count` indexes instances numerically (`0`, `1`, `2`). Removing an element from index `1` shifts index `2` to `1`, prompting Terraform to destroy and recreate resources.
 
 - Why not A, C, D: These are unrelated to `count` index shifting.
-- Ref: [modules/04-providers-resources-and-lifecycle.md](../modules/04-providers-resources-and-lifecycle.md), https://developer.hashicorp.com/terraform/language/meta-arguments/count
+- Ref: [modules/04-providers-resources-and-lifecycle.md](../modules/04-providers-resources-and-lifecycle.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/meta-arguments/count
 
 </details>
 
-### Q-TFA-027 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, `ephemeral` & write-only arguments, Vault) · difficulty 2 · scenario
+### Q-TFA-027 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) · difficulty 2 · scenario
 
 To avoid index-shifting destruction when managing collections of resources, which meta-argument should be used instead of `count`?
 
@@ -557,11 +557,11 @@ To avoid index-shifting destruction when managing collections of resources, whic
 **B.** `for_each` keys resource instances by unique map keys or set values rather than positional integers, preventing index shifting.
 
 - Why not A, C, D: These serve other meta-argument functions.
-- Ref: [modules/04-providers-resources-and-lifecycle.md](../modules/04-providers-resources-and-lifecycle.md), https://developer.hashicorp.com/terraform/language/meta-arguments/for_each
+- Ref: [modules/04-providers-resources-and-lifecycle.md](../modules/04-providers-resources-and-lifecycle.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/meta-arguments/for_each
 
 </details>
 
-### Q-TFA-028 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, `ephemeral` & write-only arguments, Vault) · difficulty 2 · single
+### Q-TFA-028 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) · difficulty 2 · single
 
 What does setting `lifecycle { create_before_destroy = true }` achieve?
 
@@ -576,11 +576,11 @@ What does setting `lifecycle { create_before_destroy = true }` achieve?
 
 - Why not A: `prevent_destroy` prevents destruction.
 - Why not C, D: Unrelated to lifecycle ordering.
-- Ref: [modules/04-providers-resources-and-lifecycle.md](../modules/04-providers-resources-and-lifecycle.md), https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle#create_before_destroy
+- Ref: [modules/04-providers-resources-and-lifecycle.md](../modules/04-providers-resources-and-lifecycle.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle#create_before_destroy
 
 </details>
 
-### Q-TFA-029 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, `ephemeral` & write-only arguments, Vault) · difficulty 3 · scenario
+### Q-TFA-029 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) · difficulty 3 · scenario
 
 An engineer wants to prevent a production database instance from being accidentally destroyed via `terraform destroy`. Which lifecycle rule should be applied?
 
@@ -596,11 +596,11 @@ An engineer wants to prevent a production database instance from being accidenta
 - Why not A: `create_before_destroy` changes replacement order, not prevent destruction.
 - Why not C: `ignore_changes` ignores drift.
 - Why not D: `destroy = false` (Terraform 1.16+) applies when configuration blocks are removed, but `prevent_destroy` blocks explicit destruction.
-- Ref: [modules/04-providers-resources-and-lifecycle.md](../modules/04-providers-resources-and-lifecycle.md), https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle#prevent_destroy
+- Ref: [modules/04-providers-resources-and-lifecycle.md](../modules/04-providers-resources-and-lifecycle.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle#prevent_destroy
 
 </details>
 
-### Q-TFA-030 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, `ephemeral` & write-only arguments, Vault) · difficulty 3 · multi
+### Q-TFA-030 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) · difficulty 3 · multi
 
 Which types of custom validation and condition checks are supported in modern Terraform configurations? (Select all that apply)
 
@@ -614,11 +614,11 @@ Which types of custom validation and condition checks are supported in modern Te
 **A, B, C.** Terraform supports variable validation rules, resource preconditions, and resource postconditions.
 
 - Why not D: Kernel patching is outside Terraform's scope.
-- Ref: [modules/05-variables-outputs-validation-and-secrets.md](../modules/05-variables-outputs-validation-and-secrets.md), https://developer.hashicorp.com/terraform/language/expressions/custom-conditions
+- Ref: [modules/05-variables-outputs-validation-and-secrets.md](../modules/05-variables-outputs-validation-and-secrets.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/expressions/custom-conditions
 
 </details>
 
-### Q-TFA-031 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, `ephemeral` & write-only arguments, Vault) · difficulty 2 · single
+### Q-TFA-031 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) · difficulty 2 · single
 
 What is the purpose of marking an input variable or output as `sensitive = true`?
 
@@ -634,11 +634,11 @@ What is the purpose of marking an input variable or output as `sensitive = true`
 - Why not A: State encryption is handled by backends or OpenTofu native encryption.
 - Why not C: State access permissions are managed by backend IAM policies.
 - Why not D: Variables are passed via tfvars or CLI flags.
-- Ref: [modules/05-variables-outputs-validation-and-secrets.md](../modules/05-variables-outputs-validation-and-secrets.md), https://developer.hashicorp.com/terraform/language/values/variables#sensitivedata
+- Ref: [modules/05-variables-outputs-validation-and-secrets.md](../modules/05-variables-outputs-validation-and-secrets.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/values/variables#sensitivedata
 
 </details>
 
-### Q-TFA-032 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, `ephemeral` & write-only arguments, Vault) · difficulty 3 · single
+### Q-TFA-032 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) · difficulty 3 · single
 
 How do `ephemeral` values and write-only arguments improve security compared to traditional `sensitive` variables?
 
@@ -652,11 +652,11 @@ How do `ephemeral` values and write-only arguments improve security compared to 
 **A.** Ephemeral values and write-only arguments prevent sensitive secrets from being persisted in the state file.
 
 - Why not B, C, D: Unrelated to ephemeral secret handling.
-- Ref: [modules/05-variables-outputs-validation-and-secrets.md](../modules/05-variables-outputs-validation-and-secrets.md), https://developer.hashicorp.com/terraform/language/resources/ephemeral
+- Ref: [modules/05-variables-outputs-validation-and-secrets.md](../modules/05-variables-outputs-validation-and-secrets.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/resources/ephemeral
 
 </details>
 
-### Q-TFA-033 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, `ephemeral` & write-only arguments, Vault) · difficulty 2 · single
+### Q-TFA-033 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) · difficulty 2 · single
 
 What does the `dynamic` block construct enable in HCL?
 
@@ -670,11 +670,11 @@ What does the `dynamic` block construct enable in HCL?
 **B.** `dynamic` blocks allow generating repeated nested blocks (like security group rules or IAM policy statements) using for-expressions.
 
 - Why not A, C, D: Unrelated to `dynamic` configuration blocks.
-- Ref: [modules/02-hcl-semantics-and-type-system.md](../modules/02-hcl-semantics-and-type-system.md), https://developer.hashicorp.com/terraform/language/expressions/dynamic-blocks
+- Ref: [modules/02-hcl-semantics-and-type-system.md](../modules/02-hcl-semantics-and-type-system.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/expressions/dynamic-blocks
 
 </details>
 
-### Q-TFA-034 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, `ephemeral` & write-only arguments, Vault) · difficulty 2 · single
+### Q-TFA-034 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) · difficulty 2 · single
 
 What is an "unknown value" (or "known after apply") in Terraform?
 
@@ -689,11 +689,11 @@ What is an "unknown value" (or "known after apply") in Terraform?
 
 - Why not A: Syntax errors are caught by validation.
 - Why not C, D: Unrelated to unknown values.
-- Ref: [modules/02-hcl-semantics-and-type-system.md](../modules/02-hcl-semantics-and-type-system.md), https://developer.hashicorp.com/terraform/language/expressions/references#unknown-values
+- Ref: [modules/02-hcl-semantics-and-type-system.md](../modules/02-hcl-semantics-and-type-system.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/expressions/references#unknown-values
 
 </details>
 
-### Q-TFA-035 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, `ephemeral` & write-only arguments, Vault) · difficulty 2 · single
+### Q-TFA-035 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) · difficulty 2 · single
 
 Which HCL collection type enforces uniqueness of its elements and unordered storage?
 
@@ -707,11 +707,11 @@ Which HCL collection type enforces uniqueness of its elements and unordered stor
 **C.** A `set` is a collection of unique values without duplicate elements or guaranteed ordering.
 
 - Why not A, B, D: Lists and tuples maintain ordering and allow duplicates; maps are key-value pairs.
-- Ref: [modules/02-hcl-semantics-and-type-system.md](../modules/02-hcl-semantics-and-type-system.md), https://developer.hashicorp.com/terraform/language/expressions/types#sets
+- Ref: [modules/02-hcl-semantics-and-type-system.md](../modules/02-hcl-semantics-and-type-system.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/expressions/types#sets
 
 </details>
 
-### Q-TFA-036 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, `ephemeral` & write-only arguments, Vault) · difficulty 3 · scenario
+### Q-TFA-036 · D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) · difficulty 3 · scenario
 
 An engineer writes a splat expression `aws_instance.web[*].id`. What type does this expression evaluate to?
 
@@ -725,7 +725,7 @@ An engineer writes a splat expression `aws_instance.web[*].id`. What type does t
 **B.** Full splat expressions evaluate to a list containing attribute values extracted from each resource instance.
 
 - Why not A, C, D: Splats evaluate to lists of attributes.
-- Ref: [modules/02-hcl-semantics-and-type-system.md](../modules/02-hcl-semantics-and-type-system.md), https://developer.hashicorp.com/terraform/language/expressions/references#splat-expressions
+- Ref: [modules/02-hcl-semantics-and-type-system.md](../modules/02-hcl-semantics-and-type-system.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/expressions/references#splat-expressions
 
 </details>
 
@@ -743,7 +743,7 @@ What is the primary benefit of using Terraform modules?
 **B.** Modules promote encapsulation, reusability, and standardization of infrastructure patterns.
 
 - Why not A, C, D: Unrelated to module purpose.
-- Ref: [modules/07-module-design-and-composition.md](../modules/07-module-design-and-composition.md), https://developer.hashicorp.com/terraform/language/modules
+- Ref: [modules/07-module-design-and-composition.md](../modules/07-module-design-and-composition.md#1-formal-module-architecture-and-variable-scoping-model), https://developer.hashicorp.com/terraform/language/modules
 
 </details>
 
@@ -760,7 +760,7 @@ From which sources can Terraform modules be loaded? (Select all that apply)
 
 **A, B, C, D.** Terraform supports local paths, registries, git repositories, and OCI registries as module sources.
 
-- Ref: [modules/07-module-design-and-composition.md](../modules/07-module-design-and-composition.md), https://developer.hashicorp.com/terraform/language/modules/sources
+- Ref: [modules/07-module-design-and-composition.md](../modules/07-module-design-and-composition.md#1-formal-module-architecture-and-variable-scoping-model), https://developer.hashicorp.com/terraform/language/modules/sources
 
 </details>
 
@@ -778,7 +778,7 @@ A team wants to reference a module stored in a private GitHub repository with a 
 **B.** Git repository sources use the `git::` protocol prefix combined with a `?ref=` query parameter for version tagging.
 
 - Why not A, C, D: Incorrect syntax for git repository module sourcing.
-- Ref: [modules/07-module-design-and-composition.md](../modules/07-module-design-and-composition.md), https://developer.hashicorp.com/terraform/language/modules/sources#git
+- Ref: [modules/07-module-design-and-composition.md](../modules/07-module-design-and-composition.md#1-formal-module-architecture-and-variable-scoping-model), https://developer.hashicorp.com/terraform/language/modules/sources#git
 
 </details>
 
@@ -796,7 +796,7 @@ What is a recommended anti-pattern in module design?
 **B.** Embedding provider configurations inside child modules couples the module to specific credentials and regions, preventing flexible caller-defined provider aliasing.
 
 - Why not A, C, D: These are best practices in module design.
-- Ref: [modules/07-module-design-and-composition.md](../modules/07-module-design-and-composition.md), https://developer.hashicorp.com/terraform/language/modules/develop/providers
+- Ref: [modules/07-module-design-and-composition.md](../modules/07-module-design-and-composition.md#1-formal-module-architecture-and-variable-scoping-model), https://developer.hashicorp.com/terraform/language/modules/develop/providers
 
 </details>
 
@@ -814,7 +814,7 @@ How do child modules access variables passed from a parent module?
 **B.** Child modules define input variables that receive values passed as arguments within parent module blocks.
 
 - Why not A, C, D: Variables are explicitly passed via module arguments and declared in variables files.
-- Ref: [modules/07-module-design-and-composition.md](../modules/07-module-design-and-composition.md), https://developer.hashicorp.com/terraform/language/modules/syntax#passing-values-to-modules
+- Ref: [modules/07-module-design-and-composition.md](../modules/07-module-design-and-composition.md#1-formal-module-architecture-and-variable-scoping-model), https://developer.hashicorp.com/terraform/language/modules/syntax#passing-values-to-modules
 
 </details>
 
@@ -834,7 +834,7 @@ An engineer refactors a configuration by moving a resource into a child module. 
 - Why not B: `prevent_destroy` stops destruction but does not perform refactoring address mapping.
 - Why not C: Provider aliases configure providers.
 - Why not D: `removed` drops resources from management.
-- Ref: [modules/07-module-design-and-composition.md](../modules/07-module-design-and-composition.md), https://developer.hashicorp.com/terraform/language/modules/develop/refactoring
+- Ref: [modules/07-module-design-and-composition.md](../modules/07-module-design-and-composition.md#1-formal-module-architecture-and-variable-scoping-model), https://developer.hashicorp.com/terraform/language/modules/develop/refactoring
 
 </details>
 
@@ -852,7 +852,7 @@ What does module version pinning ensure?
 **B.** Version constraints (`version = "~> 2.1.0"`) ensure module consumers are protected against unexpected breaking changes in upstream releases.
 
 - Why not A, C, D: Unrelated to module versioning.
-- Ref: [modules/07-module-design-and-composition.md](../modules/07-module-design-and-composition.md), https://developer.hashicorp.com/terraform/language/modules/syntax#version
+- Ref: [modules/07-module-design-and-composition.md](../modules/07-module-design-and-composition.md#1-formal-module-architecture-and-variable-scoping-model), https://developer.hashicorp.com/terraform/language/modules/syntax#version
 
 </details>
 
@@ -870,7 +870,7 @@ Which practices represent sound Terraform module design? (Select all that apply)
 **A, B, D.** Focused boundaries, documentation/validation, and avoiding embedded provider configs are module best practices.
 
 - Why not C: Hardcoding account IDs and regions reduces reusability.
-- Ref: [modules/07-module-design-and-composition.md](../modules/07-module-design-and-composition.md), https://developer.hashicorp.com/terraform/language/modules/develop/best-practices
+- Ref: [modules/07-module-design-and-composition.md](../modules/07-module-design-and-composition.md#1-formal-module-architecture-and-variable-scoping-model), https://developer.hashicorp.com/terraform/language/modules/develop/best-practices
 
 </details>
 
@@ -888,7 +888,7 @@ What is the purpose of a Terraform backend?
 **B.** Backends determine where state is stored (local vs. remote object storage like S3 or GCS) and how locking is managed.
 
 - Why not A, C, D: Unrelated to backend responsibilities.
-- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md), https://developer.hashicorp.com/terraform/language/settings/backends
+- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/settings/backends
 
 </details>
 
@@ -906,7 +906,7 @@ Why is storing Terraform state files in unencrypted local disk or public S3 buck
 **B.** State files store resource attributes in plaintext JSON, making unprotected state files a critical security risk for leaked secrets.
 
 - Why not A, C, D: Unrelated to state file security.
-- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md), https://developer.hashicorp.com/terraform/language/state/sensitive-data
+- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/state/sensitive-data
 
 </details>
 
@@ -924,7 +924,7 @@ An operator encounters an error stating that the remote state file is locked by 
 **A.** `terraform force-unlock` (or `terraform unlock` depending on backend) releases a stuck state lock using the lock ID provided in the error message.
 
 - Why not B, C, D: These do not release locks.
-- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md), https://developer.hashicorp.com/terraform/cli/commands/force-unlock
+- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/cli/commands/force-unlock
 
 </details>
 
@@ -944,7 +944,7 @@ What occurs when state drift is detected during `terraform plan`?
 - Why not A: Terraform does not automatically destroy drifted resources without explicit plan application.
 - Why not C: Drift does not corrupt state.
 - Why not D: Default plans refresh state automatically unless `-refresh=false` is passed.
-- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md), https://developer.hashicorp.com/terraform/language/state/drift
+- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/state/drift
 
 </details>
 
@@ -962,7 +962,7 @@ What does the state lineage UUID signify?
 **B.** Lineage UUIDs ensure that separate state files cannot be merged or overwritten if their histories diverge, protecting against state corruption.
 
 - Why not A, C, D: Unrelated to state lineage.
-- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md), https://developer.hashicorp.com/terraform/internals/state-fileformat
+- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/internals/state-fileformat
 
 </details>
 
@@ -980,7 +980,7 @@ Which features are supported by modern S3 remote backend configurations for Terr
 **A, B, D.** Modern S3 backends support native S3 lockfiles, server-side KMS encryption, and DynamoDB-based locking.
 
 - Why not C: S3 backends do not execute local shell scripts.
-- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md), https://developer.hashicorp.com/terraform/language/settings/backends/s3
+- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/language/settings/backends/s3
 
 </details>
 
@@ -999,7 +999,7 @@ How can an administrator remove a resource from Terraform management without des
 
 - Why not A: `destroy` deletes real infrastructure.
 - Why not C, D: Unrelated to state removal.
-- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md), https://developer.hashicorp.com/terraform/cli/commands/state/rm
+- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/cli/commands/state/rm
 
 </details>
 
@@ -1018,11 +1018,11 @@ A team splits a massive monolithic state file into separate component states. Wh
 
 - Why not B: `import` brings external resources into state.
 - Why not C, D: Unrelated to state item relocation.
-- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md), https://developer.hashicorp.com/terraform/cli/commands/state/mv
+- Ref: [modules/06-state-internals-and-backends.md](../modules/06-state-internals-and-backends.md#1-core-terminology--formal-mathematical-definitions), https://developer.hashicorp.com/terraform/cli/commands/state/mv
 
 </details>
 
-### Q-TFA-053 · D7 Maintain infrastructure with Terraform (`import`, `moved`, `removed`, `terraform test`, policy-as-code, `TF_LOG`, provider internals) · difficulty 1 · single
+### Q-TFA-053 · D7 Maintain infrastructure with Terraform (import, moved, removed, terraform test, policy-as-code, TF_LOG, provider internals) · difficulty 1 · single
 
 What is the purpose of the `terraform test` framework introduced in modern Terraform versions?
 
@@ -1036,11 +1036,11 @@ What is the purpose of the `terraform test` framework introduced in modern Terra
 **A.** `terraform test` provides a native testing framework using `.tftest.hcl` files, supporting assertions and mock providers.
 
 - Why not B, C, D: Unrelated to native `terraform test`.
-- Ref: [modules/08-testing-and-policy-as-code.md](../modules/08-testing-and-policy-as-code.md), https://developer.hashicorp.com/terraform/language/tests
+- Ref: [modules/08-testing-and-policy-as-code.md](../modules/08-testing-and-policy-as-code.md#1-the-policy-as-code-model-and-admission-architecture), https://developer.hashicorp.com/terraform/language/tests
 
 </details>
 
-### Q-TFA-054 · D7 Maintain infrastructure with Terraform (`import`, `moved`, `removed`, `terraform test`, policy-as-code, `TF_LOG`, provider internals) · difficulty 2 · scenario
+### Q-TFA-054 · D7 Maintain infrastructure with Terraform (import, moved, removed, terraform test, policy-as-code, TF_LOG, provider internals) · difficulty 2 · scenario
 
 An engineer wants to adopt existing unmanaged AWS infrastructure into Terraform management using declarative configuration. Which block type enables this in modern Terraform?
 
@@ -1054,11 +1054,11 @@ An engineer wants to adopt existing unmanaged AWS infrastructure into Terraform 
 **B.** Declarative `import` blocks link existing external resources to Terraform resource addresses during plans and applies.
 
 - Why not A, C, D: These serve refactoring, removal, and lifecycle rules.
-- Ref: [modules/09-import-refactoring-and-drift.md](../modules/09-import-refactoring-and-drift.md), https://developer.hashicorp.com/terraform/language/import
+- Ref: [modules/09-import-refactoring-and-drift.md](../modules/09-import-refactoring-and-drift.md#1-the-tripartite-reconciliation-model-config-state-and-reality), https://developer.hashicorp.com/terraform/language/import
 
 </details>
 
-### Q-TFA-055 · D7 Maintain infrastructure with Terraform (`import`, `moved`, `removed`, `terraform test`, policy-as-code, `TF_LOG`, provider internals) · difficulty 2 · single
+### Q-TFA-055 · D7 Maintain infrastructure with Terraform (import, moved, removed, terraform test, policy-as-code, TF_LOG, provider internals) · difficulty 2 · single
 
 What is Policy-as-Code in the context of infrastructure management?
 
@@ -1072,11 +1072,11 @@ What is Policy-as-Code in the context of infrastructure management?
 **B.** Policy-as-Code codifies governance and security compliance rules to validate Terraform plans before deployment.
 
 - Why not A, C, D: Unrelated to Policy-as-Code.
-- Ref: [modules/08-testing-and-policy-as-code.md](../modules/08-testing-and-policy-as-code.md), https://developer.hashicorp.com/terraform/tutorials/automation/opa-validate
+- Ref: [modules/08-testing-and-policy-as-code.md](../modules/08-testing-and-policy-as-code.md#1-the-policy-as-code-model-and-admission-architecture), https://developer.hashicorp.com/terraform/tutorials/automation/opa-validate
 
 </details>
 
-### Q-TFA-056 · D7 Maintain infrastructure with Terraform (`import`, `moved`, `removed`, `terraform test`, policy-as-code, `TF_LOG`, provider internals) · difficulty 3 · multi
+### Q-TFA-056 · D7 Maintain infrastructure with Terraform (import, moved, removed, terraform test, policy-as-code, TF_LOG, provider internals) · difficulty 3 · multi
 
 Which policy engines and languages are commonly used for Terraform Policy-as-Code? (Select all that apply)
 
@@ -1090,11 +1090,11 @@ Which policy engines and languages are commonly used for Terraform Policy-as-Cod
 **A, B, C.** OPA/Rego, CEL, and Sentinel are widely used policy engines for evaluating Terraform execution plans.
 
 - Why not D: SQL stored procedures are not used for Terraform policy evaluation.
-- Ref: [modules/08-testing-and-policy-as-code.md](../modules/08-testing-and-policy-as-code.md), https://developer.hashicorp.com/terraform/tutorials/automation/opa-validate
+- Ref: [modules/08-testing-and-policy-as-code.md](../modules/08-testing-and-policy-as-code.md#1-the-policy-as-code-model-and-admission-architecture), https://developer.hashicorp.com/terraform/tutorials/automation/opa-validate
 
 </details>
 
-### Q-TFA-057 · D7 Maintain infrastructure with Terraform (`import`, `moved`, `removed`, `terraform test`, policy-as-code, `TF_LOG`, provider internals) · difficulty 3 · scenario
+### Q-TFA-057 · D7 Maintain infrastructure with Terraform (import, moved, removed, terraform test, policy-as-code, TF_LOG, provider internals) · difficulty 3 · scenario
 
 What does a `removed` block with `lifecycle { destroy = false }` (Terraform 1.16+) accomplish when a resource block is deleted from configuration?
 
@@ -1108,16 +1108,16 @@ What does a `removed` block with `lifecycle { destroy = false }` (Terraform 1.16
 **B.** `removed` blocks with `destroy = false` allow decommissioning resource management in Terraform without destroying underlying cloud resources.
 
 - Why not A, C, D: Unrelated to `removed` blocks.
-- Ref: [modules/09-import-refactoring-and-drift.md](../modules/09-import-refactoring-and-drift.md), https://developer.hashicorp.com/terraform/language/resources/removed
+- Ref: [modules/09-import-refactoring-and-drift.md](../modules/09-import-refactoring-and-drift.md#1-the-tripartite-reconciliation-model-config-state-and-reality), https://developer.hashicorp.com/terraform/language/resources/removed
 
 </details>
 
-### Q-TFA-058 · D7 Maintain infrastructure with Terraform (`import`, `moved`, `removed`, `terraform test`, policy-as-code, `TF_LOG`, provider internals) · difficulty 2 · hands-on
+### Q-TFA-058 · D7 Maintain infrastructure with Terraform (import, moved, removed, terraform test, policy-as-code, TF_LOG, provider internals) · difficulty 2 · hands-on
 
 Create a `.tftest.hcl` file testing a custom variable validation rule. Write a run block with `command = plan` and `expect_failures = [var.instance_type]` when passing an invalid instance type. Verify execution succeeds when passing a valid type.
 <details><summary>Answer</summary>
 
-**Solution:**
+**A.**
 
 ```hcl
 run "invalid_instance_type" {
@@ -1142,7 +1142,8 @@ run "valid_instance_type" {
 ```
 
 - Explanation: Native `terraform test` runs assertions against planned or applied states, enabling robust module testing.
-- Ref: [modules/08-testing-and-policy-as-code.md](../modules/08-testing-and-policy-as-code.md), https://developer.hashicorp.com/terraform/language/tests
+- Verification: [`examples/ts/08-testing-and-policy-as-code.test.ts`](../examples/ts/08-testing-and-policy-as-code.test.ts) › "negative test in terraform test: expect_failures asserts validation failures"
+- Ref: [modules/08-testing-and-policy-as-code.md](../modules/08-testing-and-policy-as-code.md#1-the-policy-as-code-model-and-admission-architecture), https://developer.hashicorp.com/terraform/language/tests
 
 </details>
 
@@ -1160,7 +1161,7 @@ What is HCP Terraform (formerly Terraform Cloud)?
 **B.** HCP Terraform provides remote execution environments, collaboration workspaces, state management, and policy enforcement as a managed service.
 
 - Why not A, C, D: Unrelated to HCP Terraform.
-- Ref: [modules/10-hcp-terraform-and-ci-workflows.md](../modules/10-hcp-terraform-and-ci-workflows.md), https://developer.hashicorp.com/terraform/cloud-docs
+- Ref: [modules/10-hcp-terraform-and-ci-workflows.md](../modules/10-hcp-terraform-and-ci-workflows.md#1-collaborative-iac-architecture-and-execution-models), https://developer.hashicorp.com/terraform/cloud-docs
 
 </details>
 
@@ -1178,7 +1179,7 @@ What is OpenTofu?
 **B.** OpenTofu is an open-source, community-driven fork of Terraform maintained under the CNCF and MPL 2.0 license.
 
 - Why not A, C, D: Unrelated to OpenTofu.
-- Ref: [modules/12-production-architecture-and-opentofu.md](../modules/12-production-architecture-and-opentofu.md), https://opentofu.org/docs/intro/what-is-opentofu
+- Ref: [modules/12-production-architecture-and-opentofu.md](../modules/12-production-architecture-and-opentofu.md#1-production-state-topology-and-blast-radius-engineering), https://opentofu.org/docs/intro/what-is-opentofu
 
 </details>
 
@@ -1196,7 +1197,7 @@ Why did the licensing change from MPL 2.0 to Business Source License (BSL 1.1) i
 **A.** BSL 1.1 allows internal enterprise use and standard adoption, but restricts competitors from offering hosted commercial Terraform services.
 
 - Why not B, C, D: Internal use and plugins remain permitted; state encryption is separate.
-- Ref: [modules/12-production-architecture-and-opentofu.md](../modules/12-production-architecture-and-opentofu.md), https://www.hashicorp.com/license-faq
+- Ref: [modules/12-production-architecture-and-opentofu.md](../modules/12-production-architecture-and-opentofu.md#1-production-state-topology-and-blast-radius-engineering), https://www.hashicorp.com/license-faq
 
 </details>
 
@@ -1214,7 +1215,7 @@ Which capabilities distinguish OpenTofu 1.13 from traditional Terraform features
 **A, B, D.** OpenTofu features native state encryption, provider-defined functions, and operates under CNCF / MPL 2.0.
 
 - Why not C: BSL 1.1 applies to Terraform post-v1.5, not OpenTofu (which is MPL 2.0).
-- Ref: [modules/12-production-architecture-and-opentofu.md](../modules/12-production-architecture-and-opentofu.md), https://opentofu.org/docs/
+- Ref: [modules/12-production-architecture-and-opentofu.md](../modules/12-production-architecture-and-opentofu.md#1-production-state-topology-and-blast-radius-engineering), https://opentofu.org/docs/
 
 </details>
 
@@ -1234,7 +1235,7 @@ A production team runs Terraform plans in CI/CD pipelines. What is the safest wa
 - Why not A: Unreviewed auto-approve risks outages.
 - Why not C: Local operator applies lack CI auditability.
 - Why not D: Disabling locking risks state corruption.
-- Ref: [modules/10-hcp-terraform-and-ci-workflows.md](../modules/10-hcp-terraform-and-ci-workflows.md), https://developer.hashicorp.com/terraform/cloud-docs/run/automation
+- Ref: [modules/10-hcp-terraform-and-ci-workflows.md](../modules/10-hcp-terraform-and-ci-workflows.md#1-collaborative-iac-architecture-and-execution-models), https://developer.hashicorp.com/terraform/cloud-docs/run/automation
 
 </details>
 
@@ -1252,7 +1253,7 @@ What is a primary advantage of organizing production infrastructure into multipl
 **A.** Splitting states reduces blast radius and prevents slow plan times caused by massive monolithic state files.
 
 - Why not B, C, D: Unrelated to state partitioning benefits.
-- Ref: [modules/12-production-architecture-and-opentofu.md](../modules/12-production-architecture-and-opentofu.md), https://developer.hashicorp.com/terraform/tutorials/cloud/cloud-proven-practices
+- Ref: [modules/12-production-architecture-and-opentofu.md](../modules/12-production-architecture-and-opentofu.md#1-production-state-topology-and-blast-radius-engineering), https://developer.hashicorp.com/terraform/tutorials/cloud/cloud-proven-practices
 
 </details>
 
@@ -1261,7 +1262,7 @@ What is a primary advantage of organizing production infrastructure into multipl
 Write an OpenTofu state encryption block configuration in `terraform.tf` enforcing AES-256 GCM encryption at rest with a passphrase key provider.
 <details><summary>Answer</summary>
 
-**Solution:**
+**A.**
 
 ```hcl
 terraform {
@@ -1282,7 +1283,8 @@ terraform {
 ```
 
 - Explanation: OpenTofu native state encryption protects sensitive state contents at rest across any backend storage layer.
-- Ref: [modules/12-production-architecture-and-opentofu.md](../modules/12-production-architecture-and-opentofu.md), https://opentofu.org/docs/language/state/encryption
+- Verification: [`examples/ts/12-production-architecture-and-opentofu.test.ts`](../examples/ts/12-production-architecture-and-opentofu.test.ts) › "OpenTofu 1.13 native state encryption with AES-256-GCM and PBKDF2"
+- Ref: [modules/12-production-architecture-and-opentofu.md](../modules/12-production-architecture-and-opentofu.md#1-production-state-topology-and-blast-radius-engineering), https://opentofu.org/docs/language/state/encryption
 
 </details>
 
@@ -1292,86 +1294,86 @@ terraform {
 - **Time Limit**: 60 minutes
 - **Passing Score**: 70% (46 / 65 correct)
 
-### 65-Question Answer Key
+### 65-Question Scoring Key
 
-| Question ID | Domain | Type     | Difficulty | Correct Key                                      |
-| ----------- | ------ | -------- | ---------- | ------------------------------------------------ |
-| Q-TFA-001   | D1     | single   | 1          | B                                                |
-| Q-TFA-002   | D1     | single   | 1          | B                                                |
-| Q-TFA-003   | D1     | scenario | 2          | B                                                |
-| Q-TFA-004   | D1     | single   | 2          | B                                                |
-| Q-TFA-005   | D1     | single   | 1          | A                                                |
-| Q-TFA-006   | D1     | multi    | 2          | A, B, D                                          |
-| Q-TFA-007   | D1     | single   | 2          | B                                                |
-| Q-TFA-008   | D1     | scenario | 3          | B                                                |
-| Q-TFA-009   | D2     | single   | 1          | B                                                |
-| Q-TFA-010   | D2     | single   | 2          | B                                                |
-| Q-TFA-011   | D2     | scenario | 2          | B                                                |
-| Q-TFA-012   | D2     | single   | 2          | B                                                |
-| Q-TFA-013   | D2     | multi    | 3          | A, B                                             |
-| Q-TFA-014   | D2     | single   | 2          | B                                                |
-| Q-TFA-015   | D2     | single   | 2          | B                                                |
-| Q-TFA-016   | D2     | scenario | 3          | B                                                |
-| Q-TFA-017   | D3     | single   | 1          | B                                                |
-| Q-TFA-018   | D3     | single   | 1          | A                                                |
-| Q-TFA-019   | D3     | scenario | 2          | B                                                |
-| Q-TFA-020   | D3     | single   | 2          | A                                                |
-| Q-TFA-021   | D3     | single   | 2          | B                                                |
-| Q-TFA-022   | D3     | scenario | 3          | A                                                |
-| Q-TFA-023   | D3     | single   | 2          | B                                                |
-| Q-TFA-024   | D3     | ordering | 3          | A (1 -> 2 -> 3 -> 4)                             |
-| Q-TFA-025   | D4     | single   | 1          | A                                                |
-| Q-TFA-026   | D4     | single   | 2          | B                                                |
-| Q-TFA-027   | D4     | scenario | 2          | B                                                |
-| Q-TFA-028   | D4     | single   | 2          | B                                                |
-| Q-TFA-029   | D4     | scenario | 3          | B                                                |
-| Q-TFA-030   | D4     | multi    | 3          | A, B, C                                          |
-| Q-TFA-031   | D4     | single   | 2          | B                                                |
-| Q-TFA-032   | D4     | single   | 3          | A                                                |
-| Q-TFA-033   | D4     | single   | 2          | B                                                |
-| Q-TFA-034   | D4     | single   | 2          | B                                                |
-| Q-TFA-035   | D4     | single   | 2          | C                                                |
-| Q-TFA-036   | D4     | scenario | 3          | B                                                |
-| Q-TFA-037   | D5     | single   | 1          | B                                                |
-| Q-TFA-038   | D5     | multi    | 2          | A, B, C, D                                       |
-| Q-TFA-039   | D5     | scenario | 2          | B                                                |
-| Q-TFA-040   | D5     | single   | 3          | B                                                |
-| Q-TFA-041   | D5     | single   | 2          | B                                                |
-| Q-TFA-042   | D5     | scenario | 3          | A                                                |
-| Q-TFA-043   | D5     | single   | 2          | B                                                |
-| Q-TFA-044   | D5     | multi    | 3          | A, B, D                                          |
-| Q-TFA-045   | D6     | single   | 1          | B                                                |
-| Q-TFA-046   | D6     | single   | 2          | B                                                |
-| Q-TFA-047   | D6     | scenario | 2          | A                                                |
-| Q-TFA-048   | D6     | scenario | 3          | B                                                |
-| Q-TFA-049   | D6     | single   | 2          | B                                                |
-| Q-TFA-050   | D6     | multi    | 3          | A, B, D                                          |
-| Q-TFA-051   | D6     | single   | 2          | B                                                |
-| Q-TFA-052   | D6     | scenario | 3          | A                                                |
-| Q-TFA-053   | D7     | single   | 1          | A                                                |
-| Q-TFA-054   | D7     | scenario | 2          | B                                                |
-| Q-TFA-055   | D7     | single   | 2          | B                                                |
-| Q-TFA-056   | D7     | multi    | 3          | A, B, C                                          |
-| Q-TFA-057   | D7     | scenario | 3          | B                                                |
-| Q-TFA-058   | D7     | hands-on | 2          | Code (`.tftest.hcl` plan with `expect_failures`) |
-| Q-TFA-059   | D8     | single   | 1          | B                                                |
-| Q-TFA-060   | D8     | single   | 2          | B                                                |
-| Q-TFA-061   | D8     | scenario | 2          | A                                                |
-| Q-TFA-062   | D8     | multi    | 3          | A, B, D                                          |
-| Q-TFA-063   | D8     | scenario | 3          | B                                                |
-| Q-TFA-064   | D8     | single   | 2          | A                                                |
-| Q-TFA-065   | D8     | hands-on | 3          | Code (`encryption` block with AES-256-GCM)       |
+| Question ID | Domain | Type | Difficulty | Correct Answer |
+| --- | --- | --- | --- | --- |
+| Q-TFA-001 | D1 Understand Infrastructure as Code (IaC) with Terraform | single | 1 | B |
+| Q-TFA-002 | D1 Understand Infrastructure as Code (IaC) with Terraform | single | 1 | B |
+| Q-TFA-003 | D1 Understand Infrastructure as Code (IaC) with Terraform | scenario | 2 | B |
+| Q-TFA-004 | D1 Understand Infrastructure as Code (IaC) with Terraform | single | 2 | B |
+| Q-TFA-005 | D1 Understand Infrastructure as Code (IaC) with Terraform | single | 1 | A |
+| Q-TFA-006 | D1 Understand Infrastructure as Code (IaC) with Terraform | multi | 2 | A, B, D |
+| Q-TFA-007 | D1 Understand Infrastructure as Code (IaC) with Terraform | single | 2 | B |
+| Q-TFA-008 | D1 Understand Infrastructure as Code (IaC) with Terraform | scenario | 3 | B |
+| Q-TFA-009 | D2 Understand the purpose of Terraform & Fundamentals (Providers, State) | single | 1 | B |
+| Q-TFA-010 | D2 Understand the purpose of Terraform & Fundamentals (Providers, State) | single | 2 | B |
+| Q-TFA-011 | D2 Understand the purpose of Terraform & Fundamentals (Providers, State) | scenario | 2 | B |
+| Q-TFA-012 | D2 Understand the purpose of Terraform & Fundamentals (Providers, State) | single | 2 | B |
+| Q-TFA-013 | D2 Understand the purpose of Terraform & Fundamentals (Providers, State) | multi | 3 | A, B |
+| Q-TFA-014 | D2 Understand the purpose of Terraform & Fundamentals (Providers, State) | single | 2 | B |
+| Q-TFA-015 | D2 Understand the purpose of Terraform & Fundamentals (Providers, State) | single | 2 | B |
+| Q-TFA-016 | D2 Understand the purpose of Terraform & Fundamentals (Providers, State) | scenario | 3 | B |
+| Q-TFA-017 | D3 Use the Terraform CLI & Core Workflow (init, validate, plan, apply, destroy, fmt) | single | 1 | B |
+| Q-TFA-018 | D3 Use the Terraform CLI & Core Workflow (init, validate, plan, apply, destroy, fmt) | single | 1 | A |
+| Q-TFA-019 | D3 Use the Terraform CLI & Core Workflow (init, validate, plan, apply, destroy, fmt) | scenario | 2 | B |
+| Q-TFA-020 | D3 Use the Terraform CLI & Core Workflow (init, validate, plan, apply, destroy, fmt) | single | 2 | A |
+| Q-TFA-021 | D3 Use the Terraform CLI & Core Workflow (init, validate, plan, apply, destroy, fmt) | single | 2 | B |
+| Q-TFA-022 | D3 Use the Terraform CLI & Core Workflow (init, validate, plan, apply, destroy, fmt) | scenario | 3 | A |
+| Q-TFA-023 | D3 Use the Terraform CLI & Core Workflow (init, validate, plan, apply, destroy, fmt) | single | 2 | B |
+| Q-TFA-024 | D3 Use the Terraform CLI & Core Workflow (init, validate, plan, apply, destroy, fmt) | ordering | 3 | A (1 -> 2 -> 3 -> 4) |
+| Q-TFA-025 | D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) | single | 1 | A |
+| Q-TFA-026 | D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) | single | 2 | B |
+| Q-TFA-027 | D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) | scenario | 2 | B |
+| Q-TFA-028 | D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) | single | 2 | B |
+| Q-TFA-029 | D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) | scenario | 3 | B |
+| Q-TFA-030 | D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) | multi | 3 | A, B, C |
+| Q-TFA-031 | D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) | single | 2 | B |
+| Q-TFA-032 | D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) | single | 3 | A |
+| Q-TFA-033 | D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) | single | 2 | B |
+| Q-TFA-034 | D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) | single | 2 | B |
+| Q-TFA-035 | D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) | single | 2 | C |
+| Q-TFA-036 | D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, ephemeral & write-only arguments, Vault) | scenario | 3 | B |
+| Q-TFA-037 | D5 Interact with Terraform Modules (sources, scope, versions, design) | single | 1 | B |
+| Q-TFA-038 | D5 Interact with Terraform Modules (sources, scope, versions, design) | multi | 2 | A, B, C, D |
+| Q-TFA-039 | D5 Interact with Terraform Modules (sources, scope, versions, design) | scenario | 2 | B |
+| Q-TFA-040 | D5 Interact with Terraform Modules (sources, scope, versions, design) | single | 3 | B |
+| Q-TFA-041 | D5 Interact with Terraform Modules (sources, scope, versions, design) | single | 2 | B |
+| Q-TFA-042 | D5 Interact with Terraform Modules (sources, scope, versions, design) | scenario | 3 | A |
+| Q-TFA-043 | D5 Interact with Terraform Modules (sources, scope, versions, design) | single | 2 | B |
+| Q-TFA-044 | D5 Interact with Terraform Modules (sources, scope, versions, design) | multi | 3 | A, B, D |
+| Q-TFA-045 | D6 Navigate Terraform State Management (backends, locking, drift, security) | single | 1 | B |
+| Q-TFA-046 | D6 Navigate Terraform State Management (backends, locking, drift, security) | single | 2 | B |
+| Q-TFA-047 | D6 Navigate Terraform State Management (backends, locking, drift, security) | scenario | 2 | A |
+| Q-TFA-048 | D6 Navigate Terraform State Management (backends, locking, drift, security) | scenario | 3 | B |
+| Q-TFA-049 | D6 Navigate Terraform State Management (backends, locking, drift, security) | single | 2 | B |
+| Q-TFA-050 | D6 Navigate Terraform State Management (backends, locking, drift, security) | multi | 3 | A, B, D |
+| Q-TFA-051 | D6 Navigate Terraform State Management (backends, locking, drift, security) | single | 2 | B |
+| Q-TFA-052 | D6 Navigate Terraform State Management (backends, locking, drift, security) | scenario | 3 | A |
+| Q-TFA-053 | D7 Maintain infrastructure with Terraform (import, moved, removed, terraform test, policy-as-code, TF_LOG, provider internals) | single | 1 | A |
+| Q-TFA-054 | D7 Maintain infrastructure with Terraform (import, moved, removed, terraform test, policy-as-code, TF_LOG, provider internals) | scenario | 2 | B |
+| Q-TFA-055 | D7 Maintain infrastructure with Terraform (import, moved, removed, terraform test, policy-as-code, TF_LOG, provider internals) | single | 2 | B |
+| Q-TFA-056 | D7 Maintain infrastructure with Terraform (import, moved, removed, terraform test, policy-as-code, TF_LOG, provider internals) | multi | 3 | A, B, C |
+| Q-TFA-057 | D7 Maintain infrastructure with Terraform (import, moved, removed, terraform test, policy-as-code, TF_LOG, provider internals) | scenario | 3 | B |
+| Q-TFA-058 | D7 Maintain infrastructure with Terraform (import, moved, removed, terraform test, policy-as-code, TF_LOG, provider internals) | hands-on | 2 | A |
+| Q-TFA-059 | D8 Understand HCP Terraform capabilities & Production/OpenTofu workflows | single | 1 | B |
+| Q-TFA-060 | D8 Understand HCP Terraform capabilities & Production/OpenTofu workflows | single | 2 | B |
+| Q-TFA-061 | D8 Understand HCP Terraform capabilities & Production/OpenTofu workflows | scenario | 2 | A |
+| Q-TFA-062 | D8 Understand HCP Terraform capabilities & Production/OpenTofu workflows | multi | 3 | A, B, D |
+| Q-TFA-063 | D8 Understand HCP Terraform capabilities & Production/OpenTofu workflows | scenario | 3 | B |
+| Q-TFA-064 | D8 Understand HCP Terraform capabilities & Production/OpenTofu workflows | single | 2 | A |
+| Q-TFA-065 | D8 Understand HCP Terraform capabilities & Production/OpenTofu workflows | hands-on | 3 | A |
 
 ### Per-Domain Score Breakdown & Remediation
 
 | Domain | Questions | Weight | Passing Threshold | Remediation Module |
 | --- | --- | --- | --- | --- |
-| D1 Understand Infrastructure as Code (IaC) with Terraform | 8 | 12.3% | 6 / 8 (70%) | [Module 01](../modules/01-iac-and-terraform-model.md) |
-| D2 Understand the purpose of Terraform & Fundamentals (Providers, State) | 8 | 12.3% | 6 / 8 (70%) | [Modules 01, 03, 04](../modules/01-iac-and-terraform-model.md) |
-| D3 Use the Terraform CLI & Core Workflow (`init`, `validate`, `plan`, `apply`, `destroy`, `fmt`) | 8 | 12.3% | 6 / 8 (70%) | [Module 03](../modules/03-core-workflow-and-cli.md) |
-| D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, `ephemeral` & write-only arguments, Vault) | 12 | 18.5% | 8 / 12 (70%) | [Modules 02, 04, 05](../modules/02-hcl-semantics-and-type-system.md) |
-| D5 Interact with Terraform Modules (sources, scope, versions, design) | 8 | 12.3% | 6 / 8 (70%) | [Module 07](../modules/07-module-design-and-composition.md) |
-| D6 Navigate Terraform State Management (backends, locking, drift, security) | 8 | 12.3% | 6 / 8 (70%) | [Module 06](../modules/06-state-internals-and-backends.md) |
-| D7 Maintain infrastructure with Terraform (`import`, `moved`, `removed`, `terraform test`, policy-as-code, `TF_LOG`, provider internals) | 6 | 9.2% | 4 / 6 (70%) | [Modules 08, 09, 11](../modules/08-testing-and-policy-as-code.md) |
-| D8 Understand HCP Terraform capabilities & Production/OpenTofu workflows | 7 | 10.8% | 5 / 7 (70%) | [Modules 10, 12](../modules/10-hcp-terraform-and-ci-workflows.md) |
+| D1 Understand Infrastructure as Code (IaC) with Terraform | 8 | 12.3% | 6 / 8 (70%) | [Module 01](../modules/01-iac-and-terraform-model.md#1-core-terminology--formal-mathematical-definitions) |
+| D2 Understand the purpose of Terraform & Fundamentals (Providers, State) | 8 | 12.3% | 6 / 8 (70%) | [Modules 01, 03, 04](../modules/01-iac-and-terraform-model.md#1-core-terminology--formal-mathematical-definitions) |
+| D3 Use the Terraform CLI & Core Workflow (`init`, `validate`, `plan`, `apply`, `destroy`, `fmt`) | 8 | 12.3% | 6 / 8 (70%) | [Module 03](../modules/03-core-workflow-and-cli.md#1-core-terminology--formal-mathematical-definitions) |
+| D4 Read, generate, and modify Configuration (resources, data, variables, types, expressions, functions, custom conditions, `ephemeral` & write-only arguments, Vault) | 12 | 18.5% | 8 / 12 (70%) | [Modules 02, 04, 05](../modules/02-hcl-semantics-and-type-system.md#1-core-terminology--formal-mathematical-definitions) |
+| D5 Interact with Terraform Modules (sources, scope, versions, design) | 8 | 12.3% | 6 / 8 (70%) | [Module 07](../modules/07-module-design-and-composition.md#1-formal-module-architecture-and-variable-scoping-model) |
+| D6 Navigate Terraform State Management (backends, locking, drift, security) | 8 | 12.3% | 6 / 8 (70%) | [Module 06](../modules/06-state-internals-and-backends.md#1-core-terminology--formal-mathematical-definitions) |
+| D7 Maintain infrastructure with Terraform (`import`, `moved`, `removed`, `terraform test`, policy-as-code, `TF_LOG`, provider internals) | 6 | 9.2% | 4 / 6 (70%) | [Modules 08, 09, 11](../modules/08-testing-and-policy-as-code.md#1-the-policy-as-code-model-and-admission-architecture) |
+| D8 Understand HCP Terraform capabilities & Production/OpenTofu workflows | 7 | 10.8% | 5 / 7 (70%) | [Modules 10, 12](../modules/10-hcp-terraform-and-ci-workflows.md#1-collaborative-iac-architecture-and-execution-models) |
 | **Total** | **65** | **100%** | **46 / 65 (70%)** | **Comprehensive Track Review** |

@@ -281,8 +281,13 @@ Using `mount_setattr(dir_fd, "", AT_EMPTY_PATH, &attr, sizeof(attr))` with the `
 
 The following CLRS-style pseudocode specifies the directory traversal and whiteout masking algorithm executed by the Linux kernel VFS during `readdir(2)` operations over an OverlayFS union mount.
 
+**Implementation:** [`examples/ts/lib/containers-model.ts`](../examples/ts/lib/containers-model.ts) exports `OverlayFsResolver`.
+
+<!-- algorithm: OVERLAY-MERGE-READDIR lib=../examples/ts/lib/containers-model.ts#OverlayFsResolver -->
+
 ```text
 OVERLAY-MERGE-READDIR(upperDir, lowerDirs)
+// invariant: the whiteout mask and already-populated merged map take precedence over every lower directory.
 1  mergedEntries = CreateEmptyDictionary()
 2  whiteoutMask = CreateEmptySet()
 3
@@ -316,6 +321,10 @@ OVERLAY-MERGE-READDIR(upperDir, lowerDirs)
 31
 32 return ExtractValues(mergedEntries)
 ```
+
+**Optimizations:** The whiteout mask uses O(1) hash lookups to suppress deleted names without rescanning upperdir, and an opaque upper directory returns immediately instead of traversing lower layers. Lower directories are scanned only in precedence order and stop contributing once a name is present. The trade-off is that renames and copy-up still touch full directory entries, and mask bookkeeping costs memory proportional to the number of visible entries.
+
+**Complexity:** $O(E)$ expected time for $E$ directory entries across all layers, $O(V)$ extra space for $V$ visible or masked names.
 
 ### Invariants and Mathematical Correctness
 
@@ -382,6 +391,40 @@ OVERLAY-MERGE-READDIR(upperDir, lowerDirs)
 - **Remediation**: Never modify active `lowerdir` files directly on disk while an OverlayFS mount is active. Use direct bind mounts for files requiring real-time `inotify` event propagation.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Workdir crosses a filesystem boundary**
+
+- **Naive assumption / failure mode:** The OverlayFS scratch workdir can live on a fast tmpfs while upperdir stays on persistent disk.
+- **Mechanism and observable signal:** OverlayFS needs atomic rename between workdir and upperdir and requires both on the same superblock; placing them on different mounts makes the overlay mount fail with `EXDEV`, observable at container start before any process runs.
+- **Production practice and trade-off:** Keep workdir beside upperdir inside the snapshotter directory and get scratch speed from a tmpfs-backed upperdir pair when needed, trading persistence for speed.
+
+**Case 2: Opaque directory suppresses lower entries**
+
+- **Naive assumption / failure mode:** After deleting and recreating a directory in the container, files from the image layer still merge back into that directory.
+- **Mechanism and observable signal:** Recreating a directory sets the overlay opaque extended attribute on the upper directory; the kernel stops merging lower entries at that boundary, observable as an empty recreated directory in the merged view even though lower layers still hold the old files.
+- **Production practice and trade-off:** Model opaque markers when writing image-layer change sets and test directory replacement paths explicitly, accepting that the upper directory now duplicates the structure while lower bytes remain.
+
+**Case 3: Lazy-pulled layer stalls first file access**
+
+- **Naive assumption / failure mode:** A fast container start under a lazy snapshotter means the application files are already local and first requests will be fast.
+- **Mechanism and observable signal:** The container starts once metadata is available while file bytes are fetched on demand through range requests; the first access to a binary or shared library blocks on network round trips, observable as low startup time followed by a first-request latency spike and range-request traffic.
+- **Production practice and trade-off:** Prefetch or eagerly pull the hot layers for latency-sensitive services and reserve lazy pulling for cold or scale-to-zero workloads, trading pull time for predictable first-request latency.
+
+## Expert and Niche Boundary Cases
+
+- **Upper layer precedence order — Trigger:** the same path exists in upperdir and several lower layers. **Observable signal:** reads return the upperdir copy first, then the leftmost matching lower layer, and missing paths return null. **Blast radius:** wrong precedence silently serves stale configuration or binaries from a lower image layer. **Decision/containment rule:** rely on ordered lowerdir lists and verify merge precedence whenever a snapshotter composes layers. Proof: [`../examples/ts/04-filesystems-and-storage.test.ts`](../examples/ts/04-filesystems-and-storage.test.ts) › `"overlayfs layer resolution: upperdir overrides lowerdirs in top-to-bottom order"` — the test asserts upper copy wins, middle layer shadows base, base survives, and missing paths return null.
+- **Deletion leaves lower bytes recoverable — Trigger:** Deleting a sensitive file inside a running container removes it from the image and frees the disk space it occupied. **Observable signal:** Deletion creates a whiteout character device in upperdir; the merged view returns null while the lower layer still contains the original bytes and size, so the lower storage does not shrink and the content remains readable from the layer archive. **Blast radius:** secrets or bulky build artifacts persist in every registry copy and local layer archive despite appearing deleted inside the container. **Decision/containment rule:** Rebuild images without sensitive files instead of deleting them at runtime, trading a rebuild cycle for a smaller, sanitized layer history. Proof: [`../examples/ts/04-filesystems-and-storage.test.ts`](../examples/ts/04-filesystems-and-storage.test.ts) › `"gotcha: deleting files in later layers creates whiteout without shrinking lower layer"` — the test asserts a whiteout is created, the lower layer is unchanged, the merged lookup is null, and the lower content is still present.
+- **Copy-up cost is paid once per file — Trigger:** Every write to a file that originated in a lower image layer triggers a full copy from lower to upper storage. **Observable signal:** Only the first write triggers copy-up, copying the entire lower file size; subsequent writes mutate the upper replica in place with zero copied bytes, observable as a single large I/O spike then normal write latency. **Blast radius:** an unlucky first write during a latency-sensitive request stalls the thread and doubles storage for the file size. **Decision/containment rule:** Move hot mutable files onto volumes or copy them during a warm-up phase before serving traffic, trading an explicit warm-up step for predictable steady-state latency. Proof: [`../examples/ts/04-filesystems-and-storage.test.ts`](../examples/ts/04-filesystems-and-storage.test.ts) › `"gotcha: overlayfs copy-up amplification copies entire lower file on first write"` — the test asserts the first write copies the full lower file and the second write triggers no copy-up.
+
+## Continuity
+
+- **Previous module:** [Module 03: Control Groups v2: Unified Hierarchy, Resource Controllers, PSI, and OOM Mechanics](03-cgroups-v2.md) — builds the prerequisite layer completed before this module.
+- **Next module:** [Module 05: OCI Image Specification: Manifests, Indexes, Content-Addressable Layers, and Referrers](05-oci-image-spec.md) — continues from this module into the next layer of the stack.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — stop 4 of 12 on the ordered core route; see the mastery ladder for this module's checkpoints and shelf position.
+- **Cross-track ownership:** [data-systems · Module 04 §1: Operating System Page Cache versus DBMS Buffer Pool: The Double-Buffering Dilemma](../../../architecture/data-systems/modules/04-buffer-management-and-operating-system-io.md#1-operating-system-page-cache-versus-dbms-buffer-pool-the-double-buffering-dilemma) owns page-cache and buffer-pool behavior for database files; this track adds OverlayFS copy-up, whiteout, and container volume placement.
+- **Cross-track ownership:** [kubernetes · Module 09 §1: Formal Foundations: The Storage Decoupling Architecture](../../../technologies/kubernetes/modules/09-storage-and-csi.md#1-formal-foundations-the-storage-decoupling-architecture) owns PersistentVolume, PVC, and CSI storage decoupling; this track adds the node-local OverlayFS and volume mount realization.
 
 ## Interview Drill
 

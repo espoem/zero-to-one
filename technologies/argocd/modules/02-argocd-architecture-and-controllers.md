@@ -81,35 +81,29 @@ spec:
 
 ## 4. Control Loop Internals and Pseudocode
 
-The application controller maintains in-memory watch caches of live cluster resources for all registered destination clusters. Below is the CLRS-style pseudocode illustrating how the controller schedules and executes reconciliation passes across worker shards.
+The application controller maintains in-memory watch caches of live cluster resources for all registered destination clusters. The cache key computed by the repo server and consulted by the application controller determines whether a rendered manifest set can be reused across reconciliation passes, so the canonical form below is the address used for each cached render; worker-queue sharding and reconciliation dispatch are described in prose around it.
 
-```ts
-/**
- * Manages the application controller worker queue and sharded execution.
- * Loop Invariant: Each application in the work queue is processed by exactly one
- * controller shard worker, ensuring thread-safe status updates and atomic sync passes.
- */
-function runApplicationControllerWorker(shardId: number, totalShards: number): void {
-  while (true) {
-    const app = workQueue.getNextItem();
-    if (!belongsToShard(app.metadata.name, shardId, totalShards)) {
-      workQueue.requeue(app);
-      continue;
-    }
+<!-- algorithm: GENERATE_REPO_SERVER_CACHE_KEY lib=../examples/ts/lib/argocd-model.ts#generateRepoServerCacheKey -->
 
-    const currentState = clusterWatchCache.get(app.spec.destination.server);
-    const desiredState = repoServerClient.getManifestsWithCache(app.spec.sources);
-
-    const diffResult = compareStates(desiredState, currentState, app.spec.ignoreDifferences);
-
-    if (diffResult.requiresSync && app.spec.syncPolicy?.automated) {
-      executeAutomatedSync(app, diffResult);
-    } else {
-      updateAppStatusCache(app, diffResult);
-    }
-  }
-}
+```text
+GENERATE_REPO_SERVER_CACHE_KEY(repoURL, revision, path)
+ 1  parts ← (repoURL, revision, path)
+ 2  key ← "repo"
+ // invariant: key contains the literal prefix "repo" plus each segment in parts processed so far, joined by ":" in input order
+ 3  for each segment s in parts
+ 4      key ← key + ":" + s
+ 5  return key
 ```
+
+**Optimizations:** Building one flat colon-delimited key from the repository URL, resolved revision, and path avoids carrying structured request objects into the Redis key space and makes identical renders share a cache entry. The trade-off is delimiter ambiguity if any input contains `:`, so production deployments either restrict repository metadata characters or hash the tuple.
+
+**Complexity:** $O(|repoURL| + |revision| + |path|)$ time and space for the returned key string.
+
+**Implementation:** [`argocd-model.ts`](../examples/ts/lib/argocd-model.ts) exports `generateRepoServerCacheKey`, verified by the suite in [`../examples/ts/02-argocd-architecture-and-controllers.test.ts`](../examples/ts/02-argocd-architecture-and-controllers.test.ts).
+
+### 4.1 Sharded Worker Dispatch
+
+Each application controller replica runs a work queue over Applications. A worker pops an item, checks whether the application name hashes to its shard, and requeues items owned by another shard; only the owning shard fetches live state from its watch cache, obtains rendered manifests from the repo server, computes the diff, and executes an automated sync or updates status.
 
 ## 5. Version History and Then vs Now
 
@@ -128,6 +122,39 @@ function runApplicationControllerWorker(shardId: number, totalShards: number): v
 1. **Repo Server OOM Under Heavy Helm Rendering**: Complex Helm charts with extensive template loops or large values files can exhaust the memory allocation of `argocd-repo-server` pods, causing container restarts and sync timeouts. Operators must set appropriate resource limits and scale repo-server replicas horizontally.
 2. **Redis Cache Invalidation Desync**: When Redis experiences memory pressure or eviction policy misconfigurations (e.g., `volatile-lru` without proper TTLs), stale manifest caches can cause the controller to compare outdated desired states against live clusters.
 3. **Cluster Watch Cache Exhaustion**: Monitoring excessive namespaces or unnecessary CRD kinds across managed clusters bloats the controller's informer cache, leading to high memory consumption and slow reconciliation loops. Use `resource.exclusions` to ignore high-churn resource types like event logs.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Repo-server revision is a moving branch, so the cache key changes on every push**
+
+- **Naive assumption / failure mode:** A team pins `targetRevision: main` and expects repo-server caching to reuse rendered manifests between reconciliations.
+- **Mechanism and observable signal:** The cache key includes the resolved revision string, and every new commit on `main` changes that revision, so the key misses each time while Helm rendering repeats; observable as climbing repo-server CPU and cache misses after frequent merges.
+- **Production practice and trade-off:** Pin production Applications to immutable tags or commit SHAs and reserve branch tracking for lower environments, or accept that each new commit legitimately requires a fresh render; the trade-off is an explicit promotion commit per release against cache warmth.
+
+**Case 2: Redis eviction turns a repo-server cache hit into repeated Helm rendering**
+
+- **Naive assumption / failure mode:** Operators assume the repo-server cache is durable storage and only size the repo-server CPU for first-time renders.
+- **Mechanism and observable signal:** Rendered manifests live in Redis; when memory pressure evicts entries, every controller pass misses and re-renders charts, showing up as synchronized spikes in repo-server CPU and Redis evictions without any Git commits.
+- **Production practice and trade-off:** Size Redis with eviction policy suited to a cache and alert on evictions and render latency, while keeping repo-server horizontal replicas ready for cold cache; the trade-off is paying for Redis memory against repeat compute during failures.
+
+**Case 3: A shard-count change during a rollout creates a temporary ownership gap**
+
+- **Naive assumption / failure mode:** Changing controller replicas is assumed to hand each Application between shards instantaneously with no pause in reconciliation.
+- **Mechanism and observable signal:** Ownership is recomputed from a hash of the application name modulo shard count, so changing the count remaps many Applications at once while old and new pods restart; observable as a burst of requeued items and a temporary gap in status updates for remapped Applications.
+- **Production practice and trade-off:** Roll controller sharding during low-change windows, monitor work-queue depth and reconciliation age per shard, and avoid frequent shard-count thrash; the trade-off is slower capacity changes against fewer ownership churns.
+
+## Expert and Niche Boundary Cases
+
+- **Cache-key reuse is determined by URL, revision, and path only — Trigger:** two requests differ in Helm values or kustomize options but share the same repository URL, revision, and path string. **Observable signal:** the flat key returned for both requests is byte-identical, so a cache keyed only on this helper would collide. **Blast radius:** rendered manifests from one parameter set served to another Application. **Decision/containment rule:** include a hash of all rendering parameters in the real Redis key and treat this helper as a structural example only. Proof: [`../examples/ts/02-argocd-architecture-and-controllers.test.ts`](../examples/ts/02-argocd-architecture-and-controllers.test.ts) › `"02-argocd-architecture-and-controllers: Repo-Server Cache Key & Sharding"` — the assertion fixes the exact `repo:{repoURL}:{revision}:{path}` key format and checks repeatable shard assignment in range.
+- **The repo server never talks to the target cluster API server — Trigger:** a firewall review asks why the repo-server has no kubeconfig while the application controller holds one per destination. **Observable signal:** repo-server network flows terminate only at Git/OCI endpoints and Redis, while Kubernetes API traffic originates from application-controller pods. **Blast radius:** granting the repo-server cluster credentials would expand a manifest-rendering compromise into cluster write access. **Decision/containment rule:** keep repo-server credentials limited to repository reads and Redis, and route all sync writes through the application controller. Proof: non-executable — process network boundary and credential placement are deployment configuration, not exercised by the hermetic suite; see [§2](#2-deep-dive-into-subsystems-and-data-flow).
+- **A single application name maps to one shard only if shard count and hash agree — Trigger:** two controller replicas run with mismatched `ARGOCD_CONTROLLER_SHARDS` values after a partial rollout. **Observable signal:** the same Application is accepted as owned by two shards (or by none) during the rollout, producing duplicate or stalled sync passes. **Blast radius:** concurrent status writes or missed reconciliations across every Application during the mismatch window. **Decision/containment rule:** treat shard count as one atomic configuration value deployed to all replicas and alert on shard ownership disagreement. Proof: non-executable — multi-replica disagreement and rollout timing are outside the single-process shard range assertion; see [§4.1](#41-sharded-worker-dispatch).
+
+## Continuity
+
+- **Previous module:** [Module 01: GitOps Principles and Architecture Comparison](01-gitops-principles-and-architecture-comparison.md) defines the pull model that this module decomposes into concrete control-plane services.
+- **Next module:** [Module 03: Applications and Manifest Sources](03-applications-and-manifest-sources.md) details how the repo-server renders the manifests whose cache keys this module introduces.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md) places architecture fluency at the second stop of the ordered route.
+- **Cross-track ownership:** [kubernetes · Module 12 §4: The Operator Pattern: Controller Anatomy & Reconciliation](../../kubernetes/modules/12-extending-kubernetes-crds-operators-helm.md#4-the-operator-pattern-controller-anatomy--reconciliation) owns generic controller and informer theory; this track adds Argo CD's API server, repo-server, application controller, and Redis division of labor.
 
 ## Interview Drill
 

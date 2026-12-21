@@ -12,7 +12,7 @@ import {
   encodeIntset,
   encodeListpack,
   intsetSearch,
-} from './src/listpack.ts';
+} from './lib/listpack.ts';
 
 test('listpack: the worked example from the module is byte-exact', () => {
   // ["a", 5, 300] -> header(6) + [0x81 'a' 02] [05 01] [0xC1 0x2C 02] + EOF
@@ -116,7 +116,7 @@ test('BITFIELD: WRAP, SAT and FAIL differ exactly at the boundary', () => {
 });
 
 test('RDB LZF: a literal run and a back-reference decode as the reference implementation does', async () => {
-  const { lzfDecompress } = await import('./src/listpack.ts');
+  const { lzfDecompress } = await import('./lib/listpack.ts');
   // literal "abc" (ctrl=2), then back-reference len 3+2=5 distance 3: ctrl = (3<<5)|0, offset byte 2
   const out = lzfDecompress(Buffer.from([0x02, 0x61, 0x62, 0x63, 0x60, 0x02]), 8);
   assert.equal(out.toString(), 'abcabcab');

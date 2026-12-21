@@ -1,9 +1,9 @@
 # AI Engineering Question Bank & Timed Mock Exam
 
-This preparation bank validates production mastery across all seven domains defined in [`exams/README.md`](./README.md), aligned with the Senior AI Engineer interview loop, AWS AIF-C01, and Azure AI-200/AI-102 objectives. Every question is original and anchored in verified 2026 specifications and primary literature.
+This preparation bank validates production mastery across all eight domains defined in [`exams/README.md`](./README.md), aligned with the AI Engineer interview loop, AWS AIF-C01, and Azure AI-200/AI-102 objectives. Every question is original and anchored in verified 2026 specifications and primary literature.
 
-- **Bank scope**: **60 sequential questions** (`Q-AIE-001`–`Q-AIE-060`) spanning LLM fundamentals (`001–008`), RAG pipelines (`009–017`), advanced RAG (`018–025`), agent harnesses & MCP (`026–035`), agent & RAG evaluation (`036–043`), LLMOps (`044–051`), and the 8-layer AI security stack & Responsible AI (`052–060`).
-- **Difficulty tiers**: `1` (foundational mechanics), `2` (Senior implementation trade-offs), `3` (Staff/Principal failure modes, math, and protocol/security edge cases).
+- **Bank scope**: **75 sequential questions** (`Q-AIE-001`–`Q-AIE-075`) spanning LLM fundamentals (`001–008`), RAG pipelines (`009–017`, `069`), advanced RAG (`018–025`, `068`, `071`), agent harnesses & MCP (`026–035`, `066–067`, `072–073`), agent & RAG evaluation (`036–043`, `074`), LLMOps (`044–051`, `070`, `075`), the 8-layer AI security stack & Responsible AI (`052–060`), and fine-tuning & alignment (`061–065`).
+- **Difficulty tiers**: `1` (foundational mechanics), `2` (production implementation trade-offs), `3` (failure modes, math, and protocol/security edge cases).
 - **Timed mock simulation**: Complete the [40-Question Timed Mock Exam](#timed-mock-exam-40-questions--60-minutes) under a 60-minute timer and score against the rubric.
 
 ---
@@ -26,7 +26,7 @@ Why do identical LLM requests with `temperature = 0` still occasionally produce 
 - Why not A: BPE merge tables are deterministic at inference time.
 - Why not C: `temperature = 0` is honored as greedy `argmax` logits, not clamped upward by SDKs.
 - Why not D: KV-cache eviction affects latency/recomputation, not model weights.
-- Ref: [modules/01-llm-fundamentals-prompt-and-context-engineering.md](../modules/01-llm-fundamentals-prompt-and-context-engineering.md), https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/
+- Ref: [modules/01-llm-fundamentals-prompt-and-context-engineering.md](../modules/01-llm-fundamentals-prompt-and-context-engineering.md#12-logits-softmax-and-sampling-controls), https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/
 
 </details>
 
@@ -46,7 +46,7 @@ How does `min-p` sampling improve output coherence at higher temperatures compar
 - Why not A: `min-p` is a stochastic support-filtering rule applied at every decode step, not a switch to greedy decoding.
 - Why not B: Token masking for JSON schemas is handled by CFG/FSM decoders, not `min-p`.
 - Why not D: Sampling parameters adjust token diversity; they cannot verify external factual truth.
-- Ref: [modules/01-llm-fundamentals-prompt-and-context-engineering.md](../modules/01-llm-fundamentals-prompt-and-context-engineering.md), https://arxiv.org/abs/2407.01082
+- Ref: [modules/01-llm-fundamentals-prompt-and-context-engineering.md](../modules/01-llm-fundamentals-prompt-and-context-engineering.md#12-logits-softmax-and-sampling-controls), https://arxiv.org/abs/2407.01082
 
 </details>
 
@@ -66,7 +66,7 @@ Your team injects `Request ID: <uuid>` and `Current Timestamp: <iso>` at line 1 
 - Why not A: Temperature affects output sampling, not input prefix KV hashing.
 - Why not C: Randomizing tool order breaks the token prefix match on every request.
 - Why not D: Structured output decoding masks output logits and does not govern input prefix caching.
-- Ref: [modules/01-llm-fundamentals-prompt-and-context-engineering.md](../modules/01-llm-fundamentals-prompt-and-context-engineering.md), https://docs.anthropic.com/en/docs/build-with-claude/prompt-caching
+- Ref: [modules/01-llm-fundamentals-prompt-and-context-engineering.md](../modules/01-llm-fundamentals-prompt-and-context-engineering.md#31-static-to-volatile-ordering-rule), https://docs.anthropic.com/en/docs/build-with-claude/prompt-caching
 
 </details>
 
@@ -86,7 +86,7 @@ Which failure mode can **still** bypass grammar-constrained JSON decoding (`CFG`
 - Why not A: CFG token masks prohibit unquoted JSON keys whenever `finish_reason === "stop"`.
 - Why not B: A completed `"stop"` generation under a valid JSON CFG cannot leave braces unclosed.
 - Why not D: Markdown fences are forbidden by the root JSON object grammar mask.
-- Ref: [modules/01-llm-fundamentals-prompt-and-context-engineering.md](../modules/01-llm-fundamentals-prompt-and-context-engineering.md), https://platform.openai.com/docs/guides/structured-outputs
+- Ref: [modules/01-llm-fundamentals-prompt-and-context-engineering.md](../modules/01-llm-fundamentals-prompt-and-context-engineering.md#42-structured-outputs-cfgfsm-vs-runtime-validation-zod--pydantic), https://platform.openai.com/docs/guides/structured-outputs
 
 </details>
 
@@ -106,7 +106,7 @@ In a structured classification schema containing `"reasoning"` and `"decision"`,
 - Why not A: `JSON.parse` order does not affect model reasoning; token generation order does.
 - Why not B: Token billing depends on total output token count, not key position.
 - Why not C: CFG/FSM compilers respect the schema's declared order without requiring alphabetical sorting.
-- Ref: [modules/01-llm-fundamentals-prompt-and-context-engineering.md](../modules/01-llm-fundamentals-prompt-and-context-engineering.md), https://platform.openai.com/docs/guides/structured-outputs
+- Ref: [modules/01-llm-fundamentals-prompt-and-context-engineering.md](../modules/01-llm-fundamentals-prompt-and-context-engineering.md#22-prompt-engineering-as-software-specification), https://platform.openai.com/docs/guides/structured-outputs
 
 </details>
 
@@ -126,7 +126,7 @@ Why do BPE-tokenized LLMs frequently miscount characters inside a single word or
 - Why not A: Byte-level BPE preserves all UTF-8 bytes losslessly.
 - Why not C: Causal masks block future tokens, not earlier tokens.
 - Why not D: BBPE encodes raw UTF-8 case sensitively.
-- Ref: [modules/01-llm-fundamentals-prompt-and-context-engineering.md](../modules/01-llm-fundamentals-prompt-and-context-engineering.md), https://aclanthology.org/P16-1162/
+- Ref: [modules/01-llm-fundamentals-prompt-and-context-engineering.md](../modules/01-llm-fundamentals-prompt-and-context-engineering.md#11-byte-pair-encoding-bpe-mechanics), https://aclanthology.org/P16-1162/
 
 </details>
 
@@ -145,7 +145,7 @@ Which **two** practices keep function-calling schemas reliable and cost-efficien
 
 - Why not A: Raw stack traces bloat context tokens and expose internal file paths/secrets.
 - Why not D: Injecting per-user volatile data into tool definitions invalidates prefix caches and leaks PII.
-- Ref: [modules/01-llm-fundamentals-prompt-and-context-engineering.md](../modules/01-llm-fundamentals-prompt-and-context-engineering.md), https://modelcontextprotocol.io/specification/2026-07-28/server/tools
+- Ref: [modules/01-llm-fundamentals-prompt-and-context-engineering.md](../modules/01-llm-fundamentals-prompt-and-context-engineering.md#41-function-calling-mechanics), https://modelcontextprotocol.io/specification/2026-07-28/server/tools
 
 </details>
 
@@ -165,7 +165,7 @@ Which context-assembly ordering maximizes prompt prefix cache reuse while isolat
 - Why not A: Putting user query and timestamp first yields a `0%` prefix-cache hit rate.
 - Why not C: A leading timestamp invalidates the cache on every single call.
 - Why not D: Dynamic per-query RAG chunks placed before static rules break prefix reuse.
-- Ref: [modules/01-llm-fundamentals-prompt-and-context-engineering.md](../modules/01-llm-fundamentals-prompt-and-context-engineering.md), https://docs.anthropic.com/en/docs/build-with-claude/prompt-caching
+- Ref: [modules/01-llm-fundamentals-prompt-and-context-engineering.md](../modules/01-llm-fundamentals-prompt-and-context-engineering.md#31-static-to-volatile-ordering-rule), https://docs.anthropic.com/en/docs/build-with-claude/prompt-caching
 
 </details>
 
@@ -189,7 +189,7 @@ How does Matryoshka Representation Learning (MRL) allow truncating a `3072`-dime
 - Why not A: MRL is an end-to-end training objective, not post-hoc PCA.
 - Why not B: Strided subsampling destroys unaligned learned coordinates unless trained with MRL prefix nesting.
 - Why not D: Distinct model versions occupy incompatible vector spaces and require full re-embedding.
-- Ref: [modules/02-rag-pipeline-and-vector-retrieval.md](../modules/02-rag-pipeline-and-vector-retrieval.md), https://arxiv.org/abs/2205.13147
+- Ref: [modules/02-rag-pipeline-and-vector-retrieval.md](../modules/02-rag-pipeline-and-vector-retrieval.md#22-matryoshka-representation-learning-mrl), https://arxiv.org/abs/2205.13147
 
 </details>
 
@@ -209,7 +209,7 @@ A multi-tenant RAG index holds `1,000,000` chunks, of which `0.5%` belong to Ten
 - Why not A: Global top-`K` ignores tenant predicates until after truncation.
 - Why not C: Cosine similarity depends solely on vector angles, not tenant metadata.
 - Why not D: RRF can only rank items retrieved by Stage 1; it cannot recover dropped candidates.
-- Ref: [modules/02-rag-pipeline-and-vector-retrieval.md](../modules/02-rag-pipeline-and-vector-retrieval.md), https://qdrant.tech/documentation/concepts/filtering/
+- Ref: [modules/02-rag-pipeline-and-vector-retrieval.md](../modules/02-rag-pipeline-and-vector-retrieval.md#5-metadata-filtering-pre-filter-vs-post-filter-selectivity-trap), https://qdrant.tech/documentation/concepts/filtering/
 
 </details>
 
@@ -229,7 +229,7 @@ Why does Reciprocal Rank Fusion (RRF) with $k = 60$ outperform naive raw score s
 - Why not A: RRF is a lightweight arithmetic merge over Stage 1 candidate IDs, not a neural model.
 - Why not B: A rank-1 document in either list contributes $1/61$; documents appearing high in _both_ lists score highest ($\approx 2/61$).
 - Why not C: BM25 still requires an inverted index to generate its ranked list.
-- Ref: [modules/02-rag-pipeline-and-vector-retrieval.md](../modules/02-rag-pipeline-and-vector-retrieval.md), https://dl.acm.org/doi/10.1145/1571941.1572114
+- Ref: [modules/02-rag-pipeline-and-vector-retrieval.md](../modules/02-rag-pipeline-and-vector-retrieval.md#61-reciprocal-rank-fusion-rrf), https://dl.acm.org/doi/10.1145/1571941.1572114
 
 </details>
 
@@ -249,7 +249,7 @@ What operational improvement does Anthropic's Contextual Retrieval provide over 
 - Why not A: It enhances both dense embeddings and BM25, rather than replacing them with regex.
 - Why not C: HNSW `M` tunes graph connectivity/RAM, not chunk semantic completeness.
 - Why not D: Binary quantization compresses vectors, not raw PDF text context.
-- Ref: [modules/02-rag-pipeline-and-vector-retrieval.md](../modules/02-rag-pipeline-and-vector-retrieval.md), https://www.anthropic.com/news/contextual-retrieval
+- Ref: [modules/02-rag-pipeline-and-vector-retrieval.md](../modules/02-rag-pipeline-and-vector-retrieval.md#41-anthropic-contextual-retrieval), https://www.anthropic.com/news/contextual-retrieval
 
 </details>
 
@@ -269,7 +269,7 @@ Your team upgrades from `gemini-embedding-001` (`3072`-d) to `gemini-embedding-2
 - Why not A: `gemini-embedding-2` is multimodal (supporting text, image, audio, video, and PDF).
 - Why not C: `gemini-embedding-2` automatically renormalizes MRL slices (`768`/`1536` recommended).
 - Why not D: BM25 operates over lexical tokens independently of dense embedding dimensions.
-- Ref: [modules/02-rag-pipeline-and-vector-retrieval.md](../modules/02-rag-pipeline-and-vector-retrieval.md), https://ai.google.dev/gemini-api/docs/embeddings
+- Ref: [modules/02-rag-pipeline-and-vector-retrieval.md](../modules/02-rag-pipeline-and-vector-retrieval.md#21-dense-semantic-geometry-and-re-embedding-rules), https://ai.google.dev/gemini-api/docs/embeddings
 
 </details>
 
@@ -289,7 +289,7 @@ Which document type is **most** severely damaged by naive fixed-token chunking (
 - Why not A: Uniform prose paragraphs already fit fixed windows reasonably well.
 - Why not B: Short 20-token FAQ items fit cleanly inside single chunks.
 - Why not D: Short dictionary entries rarely span chunk boundaries.
-- Ref: [modules/02-rag-pipeline-and-vector-retrieval.md](../modules/02-rag-pipeline-and-vector-retrieval.md), https://www.anthropic.com/news/contextual-retrieval
+- Ref: [modules/02-rag-pipeline-and-vector-retrieval.md](../modules/02-rag-pipeline-and-vector-retrieval.md#4-document-processing-chunking--anthropic-contextual-retrieval), https://www.anthropic.com/news/contextual-retrieval
 
 </details>
 
@@ -309,7 +309,7 @@ Approximately how much raw RAM does an in-memory `float32` HNSW index consume fo
 - Why not A: `4 GB` underestimates `float32` vector storage by more than `15×`.
 - Why not B: `640 GB` overstates storage by `~10×`.
 - Why not C: `512 MB` cannot even hold `1536`-d vectors for 100k documents in `float32`.
-- Ref: [modules/02-rag-pipeline-and-vector-retrieval.md](../modules/02-rag-pipeline-and-vector-retrieval.md), [../../data-systems/modules/03-indexing-theory-and-vector-search.md](../../data-systems/modules/03-indexing-theory-and-vector-search.md)
+- Ref: [modules/02-rag-pipeline-and-vector-retrieval.md](../modules/02-rag-pipeline-and-vector-retrieval.md#3-vector-database-selection--memory-sizing), [../../data-systems/modules/03-indexing-theory-and-vector-search.md](../../data-systems/modules/03-indexing-theory-and-vector-search.md), https://qdrant.tech/documentation/concepts/filtering/
 
 </details>
 
@@ -329,7 +329,7 @@ In Okapi BM25, why does term frequency saturate via $\frac{f(q,D)(k_1+1)}{f(q,D)
 - Why not A: Length normalization via $b$ explicitly prevents long documents from winning unfairly.
 - Why not C: BM25 scores remain unbounded non-negative reals, not probabilities.
 - Why not D: BM25 multiplies saturated TF by `IDF(q)` to weight rare discriminative terms higher.
-- Ref: [modules/02-rag-pipeline-and-vector-retrieval.md](../modules/02-rag-pipeline-and-vector-retrieval.md), https://dl.acm.org/doi/10.1561/1500000019
+- Ref: [modules/02-rag-pipeline-and-vector-retrieval.md](../modules/02-rag-pipeline-and-vector-retrieval.md#6-hybrid-search-bm25--dense--reciprocal-rank-fusion-rrf), https://dl.acm.org/doi/10.1561/1500000019
 
 </details>
 
@@ -348,7 +348,7 @@ Which **two** design mechanisms govern pairing `embed-v5.0-pro` and `embed-v5.0-
 
 - Why not C: Both are embedding models, not SQL query generators.
 - Why not D: ACL filtering is a database/gateway responsibility, never handled inside an embedding model.
-- Ref: [modules/02-rag-pipeline-and-vector-retrieval.md](../modules/02-rag-pipeline-and-vector-retrieval.md), https://docs.cohere.com/docs/cohere-embed
+- Ref: [modules/02-rag-pipeline-and-vector-retrieval.md](../modules/02-rag-pipeline-and-vector-retrieval.md#22-matryoshka-representation-learning-mrl), https://docs.cohere.com/docs/cohere-embed
 
 </details>
 
@@ -372,7 +372,7 @@ How does ColBERT's MaxSim late-interaction scoring ($S(q,d) = \sum_{i \in q} \ma
 - Why not A: Joint online cross-attention describes a Cross-Encoder, which is too slow for Stage 1 corpus-wide search.
 - Why not B: ColBERT operates over contextualized neural token embeddings, not character edit distance.
 - Why not D: ColBERT preserves contextualized token embeddings rather than regex rules.
-- Ref: [modules/03-advanced-rag-patterns.md](../modules/03-advanced-rag-patterns.md), https://arxiv.org/abs/2004.12832
+- Ref: [modules/03-advanced-rag-patterns.md](../modules/03-advanced-rag-patterns.md#1-two-stage-reranking-cross-encoders--colbert-late-interaction), https://arxiv.org/abs/2004.12832
 
 </details>
 
@@ -392,7 +392,7 @@ What failure mode does **Small-to-Big (Parent-Document)** retrieval solve?
 - Why not A: Embedding 50-page blobs produces noisy averaged vectors with terrible recall.
 - Why not C: An LLM still synthesizes the final response from returned parent spans.
 - Why not D: Parent IDs are simple document-store pointers, not inferred relational schemas.
-- Ref: [modules/03-advanced-rag-patterns.md](../modules/03-advanced-rag-patterns.md), https://docs.llamaindex.ai/en/stable/
+- Ref: [modules/03-advanced-rag-patterns.md](../modules/03-advanced-rag-patterns.md#2-small-to-big-retrieval-parent-document--sentence-window), https://docs.llamaindex.ai/en/stable/
 
 </details>
 
@@ -412,7 +412,7 @@ An engineering VP asks: `"What are the five most common architectural root cause
 - Why not A: Higher temperature increases randomness without expanding retrieved corpus coverage.
 - Why not C: Adjusting RRF `k` still returns only a tiny top-$K$ sample of individual chunks.
 - Why not D: Sentence-window expansion only adds adjacent sentences around local hits.
-- Ref: [modules/03-advanced-rag-patterns.md](../modules/03-advanced-rag-patterns.md), https://arxiv.org/abs/2404.16130
+- Ref: [modules/03-advanced-rag-patterns.md](../modules/03-advanced-rag-patterns.md#3-graphrag-entity-graphs-leiden-communities--global-queries), https://arxiv.org/abs/2404.16130
 
 </details>
 
@@ -432,7 +432,7 @@ Based on Liu et al.'s **Lost-in-the-Middle** findings (`arXiv:2307.03172`), how 
 - Why not A: Placing the best evidence in the middle directly maximizes Lost-in-the-Middle degradation.
 - Why not B: Removing chunk delimiters destroys provenance and citation grounding.
 - Why not C: Random shuffling places critical evidence in the weak middle region unpredictably.
-- Ref: [modules/03-advanced-rag-patterns.md](../modules/03-advanced-rag-patterns.md), https://arxiv.org/abs/2307.03172
+- Ref: [modules/03-advanced-rag-patterns.md](../modules/03-advanced-rag-patterns.md#4-lost-in-the-middle--context-compression), https://arxiv.org/abs/2307.03172
 
 </details>
 
@@ -452,7 +452,7 @@ A user asks a technical support copilot: `"Compare the rate limits and SLA guara
 - Why not B: `top_p` governs generation sampling after retrieval has already missed Starter Tier.
 - Why not C: On unit-normalized vectors, Euclidean ranking is monotonically identical to cosine ranking.
 - Why not D: Removing BM25 reduces exact lexical matching without solving multi-entity splitting.
-- Ref: [modules/03-advanced-rag-patterns.md](../modules/03-advanced-rag-patterns.md), https://arxiv.org/abs/2205.10625
+- Ref: [modules/03-advanced-rag-patterns.md](../modules/03-advanced-rag-patterns.md#5-query-rewriting-decomposition-hyde--agentic-rag), https://arxiv.org/abs/2205.10625
 
 </details>
 
@@ -472,7 +472,7 @@ When does **HyDE** (Hypothetical Document Embeddings, Gao et al. 2022) **degrade
 - Why not B: Bridging informal questions to formal domain prose is HyDE's core strength.
 - Why not C: MRL embeddings work identically with real or synthetic document embeddings.
 - Why not D: Stage 2 reranking scores against the original query, which does not repair Stage 1 missed candidates.
-- Ref: [modules/03-advanced-rag-patterns.md](../modules/03-advanced-rag-patterns.md), https://arxiv.org/abs/2212.10496
+- Ref: [modules/03-advanced-rag-patterns.md](../modules/03-advanced-rag-patterns.md#5-query-rewriting-decomposition-hyde--agentic-rag), https://arxiv.org/abs/2212.10496
 
 </details>
 
@@ -492,7 +492,7 @@ How does **Step-Back Prompting** improve retrieval on hyper-specific troubleshoo
 - Why not A: Step-back prompting augments retrieval; it does not bypass it.
 - Why not B: The abstraction query is generated automatically by the model.
 - Why not D: 50 tokens has nothing to do with BPE merges or step-back reasoning.
-- Ref: [modules/03-advanced-rag-patterns.md](../modules/03-advanced-rag-patterns.md), https://arxiv.org/abs/2310.06117
+- Ref: [modules/03-advanced-rag-patterns.md](../modules/03-advanced-rag-patterns.md#5-query-rewriting-decomposition-hyde--agentic-rag), https://arxiv.org/abs/2310.06117
 
 </details>
 
@@ -511,7 +511,7 @@ Which **two** controls are essential when deploying **Agentic RAG** (`retrieve �
 
 - Why not B: Retrievers should hold read-only least-privilege scopes, never arbitrary delete rights.
 - Why not D: Disabling tenant pre-filters creates severe cross-tenant data leakage (`OWASP LLM02`/`LLM08`).
-- Ref: [modules/03-advanced-rag-patterns.md](../modules/03-advanced-rag-patterns.md), https://arxiv.org/abs/2501.09136
+- Ref: [modules/03-advanced-rag-patterns.md](../modules/03-advanced-rag-patterns.md#5-query-rewriting-decomposition-hyde--agentic-rag), https://arxiv.org/abs/2501.09136
 
 </details>
 
@@ -535,7 +535,7 @@ In an Agent Harness, why must `SHA-256(toolName + canonicalArgs)` cycle detectio
 - Why not A: Node.js `node:crypto` computes SHA-256 natively in microseconds.
 - Why not B: Step caps bound failure blast radius; they do not fix tool accuracy.
 - Why not C: Dollar and step budgets belong to the host harness envelope, not downstream MCP servers.
-- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md), [../../system-design/modules/25-reliable-ai-systems.md](../../system-design/modules/25-reliable-ai-systems.md)
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md#11-harness-anatomy), [../../system-design/modules/25-reliable-ai-systems.md](../../system-design/modules/25-reliable-ai-systems.md), https://genai.owasp.org/top-10-for-agentic-applications-2026/
 
 </details>
 
@@ -555,7 +555,7 @@ Under the **MCP 2026-07-28** specification, what JSON-RPC error code and HTTP st
 - Why not B: `-32002` is a retired legacy resource-not-found code, not missing `_meta` validation.
 - Why not C: `input_required` drives valid MRTR user/client elicitation flows, not malformed protocol envelopes.
 - Why not D: `-32601` indicates method-not-found, not missing required metadata.
-- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md), https://modelcontextprotocol.io/specification/2026-07-28/basic
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md#32-wire-envelope-mrtr-input_required-and-2026-07-28-changes), https://modelcontextprotocol.io/specification/2026-07-28/basic
 
 </details>
 
@@ -575,7 +575,7 @@ When an MCP 2026-07-28 tool response returns `resultType: "input_required"` with
 - Why not B: Reusing a completed request's JSON-RPC `id` violates JSON-RPC request correlation rules.
 - Why not C: MCP servers are isolated and never retain full host conversation history.
 - Why not D: MCP 2026-07-28 operates strictly over JSON-RPC 2.0.
-- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md), https://modelcontextprotocol.io/specification/2026-07-28/
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md#32-wire-envelope-mrtr-input_required-and-2026-07-28-changes), https://modelcontextprotocol.io/specification/2026-07-28/
 
 </details>
 
@@ -595,7 +595,7 @@ Which three capabilities were **deprecated** in the MCP 2026-07-28 specification
 - Why not A: Tools, resources, and prompts remain the three core server primitives.
 - Why not B: Both `elicitation/create` and `server/discover` are active features in 2026-07-28.
 - Why not D: Standard JSON-RPC 2.0 fields remain mandatory.
-- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md), https://modelcontextprotocol.io/specification/2026-07-28/deprecated
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md#32-wire-envelope-mrtr-input_required-and-2026-07-28-changes), https://modelcontextprotocol.io/specification/2026-07-28/deprecated
 
 </details>
 
@@ -615,7 +615,7 @@ Why does MCP 2026-07-28 prohibit servers from automatically dereferencing remote
 - Why not A: `$ref` exists in 2020-12 for local `$defs`, which must still be depth-bounded.
 - Why not B: Pagination is controlled by `tools/list` cursors, unrelated to `$ref`.
 - Why not C: Schema compilation occurs on hosts/servers, not inside the tokenizer.
-- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md), https://modelcontextprotocol.io/specification/2026-07-28/server/tools
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md#32-wire-envelope-mrtr-input_required-and-2026-07-28-changes), https://modelcontextprotocol.io/specification/2026-07-28/server/tools
 
 </details>
 
@@ -635,7 +635,7 @@ In LangGraph 1.x (`StateGraph`), what execution model governs parallel node bran
 - Why not B: Unsynchronized global variables cause race conditions across concurrent branches.
 - Why not C: LangGraph natively supports cyclic loops and parallel fan-out/fan-in via `Send`.
 - Why not D: GraphQL has no relationship to LangGraph's Pregel runtime.
-- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md), https://docs.langchain.com/oss/python/langgraph/overview
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md#42-langgraph-1x-runtime-mechanics), https://docs.langchain.com/oss/python/langgraph/overview
 
 </details>
 
@@ -655,7 +655,7 @@ How does LangGraph implement durable Human-in-the-Loop (HITL) approval without h
 - Why not A: Busy-waiting ties up worker slots and loses state on container restarts.
 - Why not B: Temperature affects token sampling, not workflow persistence.
 - Why not D: Crashing pods loses in-memory context and triggers retry storms.
-- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md), https://reference.langchain.com/python/langgraph/
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md#5-human-in-the-loop-hitl-design), https://reference.langchain.com/python/langgraph/
 
 </details>
 
@@ -675,7 +675,7 @@ What distinguishes **episodic**, **semantic**, and **procedural** long-term memo
 - Why not A: Model weights and HTTP cookies are not `BaseStore` memory tiers.
 - Why not B: Memory tiers sit outside the finite context window and are selectively retrieved on demand.
 - Why not C: Long-term `BaseStore` memory persists across sessions, unlike single-request buffers.
-- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md), https://docs.langchain.com/oss/python/langgraph/overview
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md#22-memory-architecture), https://docs.langchain.com/oss/python/langgraph/overview
 
 </details>
 
@@ -694,7 +694,7 @@ Which **two** rules govern the MCP Host–Client–Server security architecture?
 
 - Why not B: Sharing full transcripts across servers leaks sensitive context and enables cross-server exfiltration.
 - Why not D: MCP 2026-07-28 is per-request stateless; opaque handles must be re-authorized on every call.
-- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md), https://modelcontextprotocol.io/specification/2026-07-28/architecture
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md#31-hostclientserver-isolation-topology), https://modelcontextprotocol.io/specification/2026-07-28/architecture
 
 </details>
 
@@ -714,7 +714,7 @@ In the **Agent Loop Engineering** cycle, which sequence of phases keeps executio
 - Why not A: Acting before planning and ignoring errors produces ungrounded loops.
 - Why not C: Mutating databases without planning or observation violates safety and harness design.
 - Why not D: Online loops operate over context and tools, not per-turn weight fine-tuning.
-- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md), [../../system-design/modules/25-reliable-ai-systems.md](../../system-design/modules/25-reliable-ai-systems.md)
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md#12-loop-engineering-goal--plan--act--observe--learn), [../../system-design/modules/25-reliable-ai-systems.md](../../system-design/modules/25-reliable-ai-systems.md), https://docs.anthropic.com/en/docs/build-with-claude/tool-use
 
 </details>
 
@@ -738,7 +738,7 @@ Across `100` agent runs, `80` succeed; the agent makes `250` total tool calls of
 - Why not B: Swaps and miscomputes Tool Accuracy (`0.85`), Guardrail Hit Rate, and Override Rate.
 - Why not C: Swaps TSR and Tool Accuracy and uses `12/100` instead of `12/80` proposals for Override Rate.
 - Why not D: Computes `30/100` tasks instead of `30/500` total actions for Guardrail Hit Rate.
-- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md), [../examples/02-agent-harness-and-metrics.test.ts](../examples/02-agent-harness-and-metrics.test.ts)
+- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md#1-the-8-operational-ai-agent-metrics--slos), [../examples/02-agent-harness-and-metrics.test.ts](../examples/02-agent-harness-and-metrics.test.ts), https://github.com/open-telemetry/semantic-conventions-genai
 
 </details>
 
@@ -758,7 +758,7 @@ A RAG evaluation retrieves 5 chunks whose binary relevance to the query is `[0, 
 - Why not B: `2/5 = 0.40` is unweighted Precision@5, which ignores rank ordering.
 - Why not C: `1.00` only occurs when all relevant chunks sit strictly at the top (`[1, 1, 0, 0, 0]`).
 - Why not D: `0.25` divides only the final precision by 2 instead of summing rank precisions.
-- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md), https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/context_precision/
+- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md#3-rag-evaluation-ragas-044), https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/context_precision/
 
 </details>
 
@@ -778,7 +778,7 @@ Which Ragas 0.4.4 metric detects when a generator LLM weaves memorized or fabric
 - Why not A: `Context Recall` measures whether the _retriever_ captured the reference answer's claims.
 - Why not B: `Answer Relevancy` measures similarity to the user prompt and can remain high even on hallucinated facts.
 - Why not D: `Steps Per Task` is an agent execution efficiency metric, not a RAG grounding metric.
-- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md), https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/faithfulness/
+- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md#3-rag-evaluation-ragas-044), https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/faithfulness/
 
 </details>
 
@@ -798,7 +798,7 @@ Why do production agent evaluations score **both** trajectory and outcome instea
 - Why not A: Deterministic unit tests and outcome checks remain mandatory.
 - Why not B: Evaluation inspects recorded traces; it does not alter sampling temperature.
 - Why not C: Outcome assertions still miss wasted steps or unauthorized side-effect reads.
-- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md), [../examples/02-agent-harness-and-metrics.test.ts](../examples/02-agent-harness-and-metrics.test.ts)
+- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md#2-evals-for-agents-trajectory-vs-outcome), [../examples/02-agent-harness-and-metrics.test.ts](../examples/02-agent-harness-and-metrics.test.ts), https://arxiv.org/abs/2306.05685
 
 </details>
 
@@ -817,7 +817,7 @@ Which **two** engineering controls neutralize **Position Bias** and **Self-Enhan
 
 - Why not A: Self-judging directly amplifies self-enhancement bias.
 - Why not D: Rewarding length institutionalizes verbosity bias rather than correcting it.
-- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md), https://arxiv.org/abs/2306.05685
+- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md#4-llm-as-a-judge-cognitive-biases--statistical-calibration), https://arxiv.org/abs/2306.05685
 
 </details>
 
@@ -837,7 +837,7 @@ Before trusting an LLM-as-a-Judge as a CI release gate, what statistical thresho
 - Why not B: `50%` raw agreement can occur by pure coin-flipping on binary labels.
 - Why not C: Embedding similarity of judge prose does not validate rubric accuracy.
 - Why not D: A single trial cannot measure statistical reliability.
-- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md), Fleiss (1981) _Statistical Methods for Rates and Proportions_, https://arxiv.org/abs/2306.05685
+- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md#41-validating-judge-alignment-with-cohens-kappa), Fleiss (1981) _Statistical Methods for Rates and Proportions_, https://arxiv.org/abs/2306.05685
 
 </details>
 
@@ -857,7 +857,7 @@ Why does reporting `pass@5` overstate production reliability for a customer-faci
 - Why not A: Both metrics evaluate task pass rates, not syntax vs latency.
 - Why not B: Both apply the full task-success rubric to each trial.
 - Why not D: `pass@k` specifically relies on stochastic variance (`temperature > 0`) to sample diverse attempts.
-- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md), https://arxiv.org/abs/2406.12045
+- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md#5-benchmarking-models-contamination--pareto-frontiers), https://arxiv.org/abs/2406.12045
 
 </details>
 
@@ -877,7 +877,7 @@ Why must **autonomous execution Time to Resolve (TTR)** be tracked separately fr
 - Why not A: Human queues frequently take minutes to hours.
 - Why not B: Cost per Task is driven by token and tool counts, not wall-clock TTR.
 - Why not C: OpenTelemetry tracks multi-hour workflows via span links and durable trace IDs.
-- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md), https://github.com/open-telemetry/semantic-conventions-genai
+- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md#1-the-8-operational-ai-agent-metrics--slos), https://github.com/open-telemetry/semantic-conventions-genai
 
 </details>
 
@@ -901,7 +901,7 @@ Why does **disaggregated prefill/decode serving** reduce streaming `TPOT` tail l
 - Why not B: Both phases require GPU acceleration; CPU/swap execution would degrade latency by orders of magnitude.
 - Why not C: Disaggregation specifically transfers precomputed KV pages over RDMA/NVLink so decode avoids recomputing prefill.
 - Why not D: Disaggregated serving supports long-generation outputs cleanly without truncating `max_tokens`.
-- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md), [../../system-design/modules/14-canonical-designs-transactional-and-staff.md](../../system-design/modules/14-canonical-designs-transactional-and-staff.md)
+- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md#12-disaggregated-prefill--decode-architecture), [../../system-design/modules/14-canonical-designs-transactional-and-staff.md](../../system-design/modules/14-canonical-designs-transactional-and-staff.md), https://platform.openai.com/docs/guides/latency-optimization
 
 </details>
 
@@ -921,7 +921,7 @@ What specific architectural advantage does **SGLang's RadixAttention** add on to
 - Why not A: RadixAttention is an inference caching structure, not online weight training.
 - Why not B: It accelerates transformer attention inside SGLang.
 - Why not D: SGLang pairs RadixAttention with compressed FSM constrained decoding.
-- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md), https://arxiv.org/abs/2312.07104
+- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md#11-serving-engine-trade-offs), https://arxiv.org/abs/2312.07104
 
 </details>
 
@@ -941,7 +941,7 @@ In OpenTelemetry GenAI semantic conventions, what is the default setting of `OTE
 - Why not A: Capturing raw prompts by default violates privacy and secret-hygiene controls.
 - Why not B: Container rootfs storage is non-standard and fails ephemeral scaling.
 - Why not C: No such mode exists, and weights are never logged in telemetry.
-- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md), https://github.com/open-telemetry/semantic-conventions-genai/tree/main/docs/gen-ai
+- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md#32-privacy-safe-content-capture-governance), https://github.com/open-telemetry/semantic-conventions-genai/tree/main/docs/gen-ai
 
 </details>
 
@@ -961,7 +961,7 @@ Your team observes silent accuracy shifts on Mondays even though no code deploye
 - Why not A: Removing telemetry blinds you to provider drift.
 - Why not C: Unstructured logging leaks PII without solving snapshot pinning.
 - Why not D: Raising temperature degrades precision without pinning backend weights.
-- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md), [../../system-design/modules/25-reliable-ai-systems.md](../../system-design/modules/25-reliable-ai-systems.md)
+- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md#31-trace-hierarchy-spans-and-metrics), [../../system-design/modules/25-reliable-ai-systems.md](../../system-design/modules/25-reliable-ai-systems.md), https://github.com/open-telemetry/semantic-conventions-genai/tree/main/docs/gen-ai
 
 </details>
 
@@ -981,7 +981,7 @@ How does an OTel GenAI trace maintain end-to-end causality across an agent invok
 - Why not B: Credentials must never enter tool names or telemetry attributes.
 - Why not C: Disabling tracing destroys visibility into tool timeouts and errors.
 - Why not D: Alphabetical sorting cannot reconstruct parent-child trace causality.
-- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md), https://github.com/open-telemetry/semantic-conventions-genai/tree/main/docs/gen-ai
+- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md#31-trace-hierarchy-spans-and-metrics), https://github.com/open-telemetry/semantic-conventions-genai/tree/main/docs/gen-ai
 
 </details>
 
@@ -1001,7 +1001,7 @@ Which CI/CD rollout sequence safely promotes a prompt and retriever change witho
 - Why not A: Editing prompts directly in production bypasses version control and eval gates.
 - Why not C: Deleting golden datasets removes regression memory.
 - Why not D: Two manual examples cannot detect tail regressions across edge cases.
-- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md), [../../../technologies/observability/README.md](../../../technologies/observability/README.md)
+- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md#4-cicd-for-llm-applications), [../../../technologies/observability/README.md](../../../technologies/observability/README.md), https://github.com/open-telemetry/semantic-conventions-genai
 
 </details>
 
@@ -1021,7 +1021,7 @@ Which OpenTelemetry GenAI metric isolates GPU **prefill/queue congestion** from 
 - Why not A: Streaming `200 OK` headers start before decode stalls happen.
 - Why not B: Input token count explains workload size, not whether prefill or decode saturated.
 - Why not D: GPU inference bottlenecks live in compute/HBM/KV-cache VRAM, not root disk capacity.
-- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md), https://github.com/open-telemetry/semantic-conventions-genai
+- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md#31-trace-hierarchy-spans-and-metrics), https://github.com/open-telemetry/semantic-conventions-genai
 
 </details>
 
@@ -1040,7 +1040,7 @@ Which **two** practices keep a production golden evaluation dataset fresh and re
 
 - Why not A: Static synthetic sets miss real-world data drift (`PSI > 0.25`).
 - Why not D: Training on the golden eval set invalidates it via contamination.
-- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md), [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md)
+- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md#4-cicd-for-llm-applications), [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md), https://arxiv.org/abs/2211.09110
 
 </details>
 
@@ -1064,7 +1064,7 @@ Why does loading an untrusted `.pkl` or legacy `.pt` PyTorch model file pose an 
 - Why not A: The threat is pickle VM code execution, not gzip buffer overflows.
 - Why not B: Tensor checkpoints do not execute browser CORS cookies.
 - Why not C: PyTorch does not compile pickle streams into WebAssembly.
-- Ref: [modules/07-ai-security-stack-and-responsible-ai.md](../modules/07-ai-security-stack-and-responsible-ai.md), https://github.com/protectai/modelscan
+- Ref: [modules/07-ai-security-stack-and-responsible-ai.md](../modules/07-ai-security-stack-and-responsible-ai.md#layer-4-model-scanning--supply-chain-serialization), https://github.com/protectai/modelscan
 
 </details>
 
@@ -1084,7 +1084,7 @@ How does **ModelScan 0.8.8** inspect suspicious Pickle, H5/HDF5, Keras, and Save
 - Why not B: Running `eval()` or `pickle.loads()` triggers the very RCE exploit being scanned for.
 - Why not C: LLMs cannot reliably parse arbitrary binary pickle opcodes.
 - Why not D: `pickle.loads()` executes code on the host CPU regardless of GPU presence.
-- Ref: [modules/07-ai-security-stack-and-responsible-ai.md](../modules/07-ai-security-stack-and-responsible-ai.md), https://pypi.org/project/modelscan/
+- Ref: [modules/07-ai-security-stack-and-responsible-ai.md](../modules/07-ai-security-stack-and-responsible-ai.md#layer-4-model-scanning--supply-chain-serialization), https://pypi.org/project/modelscan/
 
 </details>
 
@@ -1104,7 +1104,7 @@ An enterprise support agent reads a customer's uploaded PDF containing hidden wh
 - Why not A: Filename regex checks miss hidden text inside PDF bodies and trivial obfuscations.
 - Why not C: Larger `max_tokens` expands output length without blocking tool calls.
 - Why not D: ML-BOMs track supply-chain provenance; disabling them weakens security posture.
-- Ref: [modules/07-ai-security-stack-and-responsible-ai.md](../modules/07-ai-security-stack-and-responsible-ai.md), [../examples/03-ai-security-guardrails.test.ts](../examples/03-ai-security-guardrails.test.ts)
+- Ref: [modules/07-ai-security-stack-and-responsible-ai.md](../modules/07-ai-security-stack-and-responsible-ai.md#layer-2-guardrails--least-privilege-permissions), [../examples/03-ai-security-guardrails.test.ts](../examples/03-ai-security-guardrails.test.ts), https://atlas.mitre.org/
 
 </details>
 
@@ -1124,7 +1124,7 @@ Which new category did the **OWASP Top 10 for LLM Applications 2026** edition in
 - Why not A: SQL injection belongs to downstream output handling (`LLM05`/`LLM10`), not BPE tokenizers.
 - Why not B: Hardware fan telemetry is not an OWASP LLM risk category.
 - Why not D: CSS layout has no connection to OWASP LLM Top 10.
-- Ref: [modules/07-ai-security-stack-and-responsible-ai.md](../modules/07-ai-security-stack-and-responsible-ai.md), https://genai.owasp.org/llm2026/
+- Ref: [modules/07-ai-security-stack-and-responsible-ai.md](../modules/07-ai-security-stack-and-responsible-ai.md#layer-8-security-frameworks--threat-taxonomies-20252026), https://genai.owasp.org/llm2026/
 
 </details>
 
@@ -1144,7 +1144,7 @@ In **MITRE ATLAS v2026.11**, which technique and mitigation pair addresses **mal
 - Why not B: ATLAS focuses on adversarial ML/AI tactics rather than CSS injection or deprecated TLS 1.0.
 - Why not C: Removing authentication worsens `AML.T0034` Cost Harvesting rather than mitigating it.
 - Why not D: Heartbleed (`CVE-2014-0160`) is an OpenSSL bug unrelated to sampling temperature.
-- Ref: [modules/07-ai-security-stack-and-responsible-ai.md](../modules/07-ai-security-stack-and-responsible-ai.md), https://atlas.mitre.org/
+- Ref: [modules/07-ai-security-stack-and-responsible-ai.md](../modules/07-ai-security-stack-and-responsible-ai.md#layer-8-security-frameworks--threat-taxonomies-20252026), https://atlas.mitre.org/
 
 </details>
 
@@ -1164,7 +1164,7 @@ Which specification standardizes machine-readable **ML-BOM** provenance (`machin
 - Why not B: RFC 9112 specifies HTTP/1.1 wire framing, not ML supply-chain BOMs.
 - Why not C: YAML is a generic serialization syntax, not an ML-BOM schema.
 - Why not D: BM25 is an inverted-index lexical ranking formula.
-- Ref: [modules/07-ai-security-stack-and-responsible-ai.md](../modules/07-ai-security-stack-and-responsible-ai.md), https://cyclonedx.org/capabilities/mlbom/
+- Ref: [modules/07-ai-security-stack-and-responsible-ai.md](../modules/07-ai-security-stack-and-responsible-ai.md#layer-5-secrets-hygiene--cyclonedx-17-ml-bom), https://cyclonedx.org/capabilities/mlbom/
 
 </details>
 
@@ -1183,7 +1183,7 @@ What are the **four** core functions of **NIST AI RMF 1.0 (`AI 100-1`)**, and wh
 
 - Why not B: Those are not NIST AI RMF functions.
 - Why not D: `AI 600-1` provides voluntary risk-management guidance, not bans.
-- Ref: [modules/07-ai-security-stack-and-responsible-ai.md](../modules/07-ai-security-stack-and-responsible-ai.md), https://doi.org/10.6028/NIST.AI.600-1
+- Ref: [modules/07-ai-security-stack-and-responsible-ai.md](../modules/07-ai-security-stack-and-responsible-ai.md#layer-8-security-frameworks--threat-taxonomies-20252026), https://doi.org/10.6028/NIST.AI.600-1
 
 </details>
 
@@ -1203,7 +1203,7 @@ In Responsible AI fairness evaluation, why can an imperfect binary classifier **
 - Why not A: This is a mathematical theorem over probability distributions, not a floating-point precision artifact.
 - Why not B: Sampling temperature does not resolve base-rate fairness impossibility.
 - Why not C: `safetensors` is a tensor file format unrelated to subgroup metrics.
-- Ref: [modules/07-ai-security-stack-and-responsible-ai.md](../modules/07-ai-security-stack-and-responsible-ai.md), https://arxiv.org/abs/1609.05807
+- Ref: [modules/07-ai-security-stack-and-responsible-ai.md](../modules/07-ai-security-stack-and-responsible-ai.md#2-responsible-ai-practices-data-ethics-fairness-metrics--governance), https://arxiv.org/abs/1609.05807
 
 </details>
 
@@ -1223,7 +1223,7 @@ In **OWASP Agentic Top 10 (2026)**, which risk IDs correspond to **Tool Misuse &
 - Why not B: `ASI01` is Agent Goal Hijack, `ASI03` is Identity & Privilege Abuse, and `ASI05` is Unexpected Code Execution (RCE).
 - Why not C: `LLM01–LLM03` belong to the OWASP LLM Top 10, not the Agentic `ASI` list.
 - Why not D: HTTP status codes are transport responses, not OWASP Agentic risk IDs.
-- Ref: [modules/07-ai-security-stack-and-responsible-ai.md](../modules/07-ai-security-stack-and-responsible-ai.md), https://genai.owasp.org/top-10-for-agentic-applications-2026/
+- Ref: [modules/07-ai-security-stack-and-responsible-ai.md](../modules/07-ai-security-stack-and-responsible-ai.md#layer-8-security-frameworks--threat-taxonomies-20252026), https://genai.owasp.org/top-10-for-agentic-applications-2026/
 
 </details>
 
@@ -1243,7 +1243,7 @@ Why do modern open-weight models (`8B` parameters trained on `15T+` tokens) inte
 - Why not A: Chinchilla specifically proved that training tokens must scale equally with parameters ($N_{\text{opt}}, D_{\text{opt}} \propto C^{0.5}$).
 - Why not C: Multi-GPU tensor parallelism routinely serves `70B–600B+` models in `BF16`/`FP8`.
 - Why not D: LoRA adapts pre-trained weights using thousands to tens of thousands of examples, not trillions of tokens.
-- Ref: [modules/08-finetuning-alignment-and-post-training.md](../modules/08-finetuning-alignment-and-post-training.md), https://arxiv.org/abs/2203.15556
+- Ref: [modules/08-finetuning-alignment-and-post-training.md](../modules/08-finetuning-alignment-and-post-training.md#11-pre-training-vs-inference-optimal-vs-test-time-compute-scaling), https://arxiv.org/abs/2203.15556
 
 </details>
 
@@ -1263,7 +1263,7 @@ How does **QLoRA** (Dettmers et al., 2023) enable fine-tuning a `70B` parameter 
 - Why not A: QLoRA preserves all transformer layers rather than pruning 95% of them.
 - Why not C: BM25 is a lexical search formula, not a neural fine-tuning method.
 - Why not D: QLoRA computes forward/backward passes on GPU by dequantizing NF4 weights on the fly to `BF16`.
-- Ref: [modules/08-finetuning-alignment-and-post-training.md](../modules/08-finetuning-alignment-and-post-training.md), https://arxiv.org/abs/2305.14314
+- Ref: [modules/08-finetuning-alignment-and-post-training.md](../modules/08-finetuning-alignment-and-post-training.md#32-qlora-quantized-lora), https://arxiv.org/abs/2305.14314
 
 </details>
 
@@ -1283,7 +1283,7 @@ What structural simplification does **Direct Preference Optimization (`DPO`)** i
 - Why not B: DPO removes the explicit reward model entirely.
 - Why not C: DPO explicitly anchors updates to the frozen reference policy $\pi_{\text{ref}}$ weighted by $\beta$.
 - Why not D: DPO is widely used to align autoregressive decoder-only LLMs.
-- Ref: [modules/08-finetuning-alignment-and-post-training.md](../modules/08-finetuning-alignment-and-post-training.md), https://arxiv.org/abs/2305.18290
+- Ref: [modules/08-finetuning-alignment-and-post-training.md](../modules/08-finetuning-alignment-and-post-training.md#21-formal-dpo-objective), https://arxiv.org/abs/2305.18290
 
 </details>
 
@@ -1302,7 +1302,7 @@ Which two mitigations directly counter **Model Collapse** (Shumailov et al., 202
 
 - Why not A: Recursively replacing human corpora with model outputs is the exact trigger of model collapse.
 - Why not D: Greedy `T = 0` sampling collapses output diversity even faster, accelerating tail loss.
-- Ref: [modules/08-finetuning-alignment-and-post-training.md](../modules/08-finetuning-alignment-and-post-training.md), https://www.nature.com/articles/s41586-024-07566-y
+- Ref: [modules/08-finetuning-alignment-and-post-training.md](../modules/08-finetuning-alignment-and-post-training.md#43-synthetic-data--model-collapse), https://www.nature.com/articles/s41586-024-07566-y
 
 </details>
 
@@ -1322,7 +1322,7 @@ In a sparse **Mixture-of-Experts (`MoE`)** LLM with `235B` total parameters and 
 - Why not A: Unselected experts cannot be omitted from memory because other tokens in the same batch route to them.
 - Why not C: That reverses the memory and compute scaling properties of sparse MoE.
 - Why not D: MoE replaces dense FFN layers; attention layers still require a full KV cache.
-- Ref: [modules/08-finetuning-alignment-and-post-training.md](../modules/08-finetuning-alignment-and-post-training.md)
+- Ref: [modules/08-finetuning-alignment-and-post-training.md](../modules/08-finetuning-alignment-and-post-training.md#12-sparse-mixture-of-experts-moe-mechanics), https://arxiv.org/abs/2203.15556
 
 </details>
 
@@ -1342,7 +1342,7 @@ How do **MCP (Model Context Protocol)** and **A2A (Agent2Agent Protocol)** divid
 - Why not A: Both protocols operate over standard HTTP/JSON-RPC/gRPC/SSE transports.
 - Why not C: A2A explicitly preserves opaque execution—peer agents exchange task states, messages, and artifacts without exposing private prompts or internal tools.
 - Why not D: Production systems routinely use A2A between peer agents while each agent uses MCP to invoke its own tools.
-- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md), https://a2a-protocol.org/
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md#33-mcp-transports-remote-oauth-21-rfc-9728-a2a--dynamic-tool-search), https://a2a-protocol.org/
 
 </details>
 
@@ -1362,7 +1362,7 @@ When an unauthenticated client calls a remote **MCP Streamable HTTP** server pro
 - Why not B: Exposing credentials in `tools/list` is a critical secret leak (`LLM02`).
 - Why not C: Ad-hoc endpoint guessing breaks interoperability and invites SSRF/phishing.
 - Why not D: Query-string API keys leak into proxy logs and violate MCP's OAuth 2.1 specification.
-- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md), https://modelcontextprotocol.io/
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md#33-mcp-transports-remote-oauth-21-rfc-9728-a2a--dynamic-tool-search), https://modelcontextprotocol.io/
 
 </details>
 
@@ -1382,7 +1382,7 @@ A **Text-to-SQL** analytics assistant translates natural-language questions into
 - Why not A: Prompt instructions are non-deterministic and defeated by prompt injection; superuser execution turns any bypass into catastrophic data loss.
 - Why not C: Dense vector similarity cannot compute exact relational aggregations (`SUM`, `COUNT DISTINCT`, multi-table joins).
 - Why not D: Unbounded scans exhaust DB memory and overflow the LLM context window.
-- Ref: [modules/03-advanced-rag-patterns.md](../modules/03-advanced-rag-patterns.md)
+- Ref: [modules/03-advanced-rag-patterns.md](../modules/03-advanced-rag-patterns.md#51-rag-over-structured-data-text-to-sql), https://arxiv.org/abs/2501.09136
 
 </details>
 
@@ -1402,7 +1402,7 @@ Your team upgrades its RAG pipeline from `embedding-model-v1` to `embedding-mode
 - Why not A: Unit normalization puts vectors on the unit hypersphere, not in the same semantic coordinate frame.
 - Why not C: BM25 is lexical and unaffected; dense vectors are the exact layer that breaks.
 - Why not D: Matching dimensionality does not align two independently trained latent spaces.
-- Ref: [modules/02-rag-pipeline-and-vector-retrieval.md](../modules/02-rag-pipeline-and-vector-retrieval.md)
+- Ref: [modules/02-rag-pipeline-and-vector-retrieval.md](../modules/02-rag-pipeline-and-vector-retrieval.md#21-dense-semantic-geometry-and-re-embedding-rules), https://ai.google.dev/gemini-api/docs/embeddings
 
 </details>
 
@@ -1422,7 +1422,7 @@ An enterprise AI feature processes `10M` classification and summarization reques
 - Why not A: Routing trivial live queries and 24-hour backfills to a synchronous frontier reasoning model wastes `70%+` of token budget and inflates median latency.
 - Why not C: Disabling validation causes silent contract failures rather than safe cost reduction.
 - Why not D: Per-user `70B` checkpoints are operationally and economically infeasible.
-- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md)
+- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md#21-model-routing-cascading--asynchronous-batch-apis), https://platform.openai.com/docs/guides/latency-optimization
 
 </details>
 
@@ -1454,11 +1454,19 @@ In Corrective RAG (CRAG), which action belongs to the **Ambiguous** grade band?
 
 A code-repair agent uses an evaluator–optimizer loop: draft, run tests, rewrite on failure. A reviewer proposes replacing the test suite with a same-model prompt that asks the generator to “critique and improve your answer” until it approves itself, with no iteration cap. What is the main risk?
 
+- A) The deterministic test suite would become redundant because self-critique guarantees zero correlated blind spots.
+- B) A same-model critic shares the generator's blind spot and tends to self-approve fluent wrong answers, while removing the iteration cap allows oscillation or runaway token cost.
+- C) Removing the iteration cap guarantees monotone accuracy improvement on every consecutive rewrite round.
+- D) Switching to a same-model critic eliminates prompt-injection risk from untrusted drafts automatically.
+
 <details><summary>Answer</summary>
 
-A same-model critic shares the generator's blind spot and tends to self-approve fluent wrong answers; removing the deterministic test suite and iteration cap also removes the independent signal and hard budget, allowing oscillation or runaway cost. Keep an independent check (tests/rubric/other model family), an explicit pass threshold, a hard `maxIter`, and a no-progress guard; on exhaustion escalate or abstain.
+**B.** A same-model critic shares the generator's blind spot and tends to self-approve fluent wrong answers; removing the deterministic test suite and iteration cap also removes the independent signal and hard budget, allowing oscillation or runaway cost. Keep an independent check (tests/rubric/other model family), an explicit pass threshold, a hard `maxIter`, and a no-progress guard; on exhaustion escalate or abstain.
 
-- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md#411-evaluatoroptimizer-mechanics-and-failure-modes)
+- Why not A: Same-model self-critique preserves correlated blind spots rather than replacing independent verification.
+- Why not C: Unbounded reflection routinely oscillates or degrades drafts while burning budget.
+- Why not D: Untrusted draft text inside a critic prompt can still steer a same-model critic (critic injection).
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md#411-evaluatoroptimizer-mechanics-and-failure-modes), https://arxiv.org/abs/2303.11366
 
 </details>
 
@@ -1498,7 +1506,7 @@ A team evaluates a before/after model upgrade on the same golden cases (paired d
 - Why not A: paired observations are correlated, so the independent formula overstates required n and ignores the discordant-pair design.
 - Why not C: a 200-case suite has roughly ±4.2 pp half-width at p=0.90 — far too wide for a 2-point delta.
 - Why not D: an LLM judge is itself a noisy measurement instrument that must be calibrated and replicated across seeds.
-- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md#42-eval-detection-sensitivity-confidence-intervals-and-statistical-power)
+- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md#42-eval-detection-sensitivity-confidence-intervals-and-statistical-power), https://arxiv.org/abs/2211.09110
 
 </details>
 
@@ -1518,15 +1526,97 @@ An LLM gateway routes 70% of requests to a cheap model at 0.1× the frontier uni
 - Why not A: $0.7(0.1) + 0.3(1) = 0.37$ ignores the cheap-model attempt paid by the 30% escalated slice.
 - Why not C: 0.30 double-counts the routing share as a cost.
 - Why not D: the routed easy slice costs 0.1×; the escalation does not erase its savings.
-- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md#2-deploying-llm-applications-gateways--degradation-ladders)
+- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md#2-deploying-llm-applications-gateways--degradation-ladders), https://platform.openai.com/docs/guides/latency-optimization
 
 </details>
 
 ---
 
+## Complete Bank Scoring Key
+
+| Question ID | Domain | Difficulty | Type | Answer | Module |
+| :-- | :-- | :-: | :-- | :-: | :-- |
+| Q-AIE-001 | LLM Fundamentals & Context Engineering | 1 | single | B | Module 01 |
+| Q-AIE-002 | LLM Fundamentals & Context Engineering | 2 | single | C | Module 01 |
+| Q-AIE-003 | LLM Fundamentals & Context Engineering | 2 | scenario | B | Module 01 |
+| Q-AIE-004 | LLM Fundamentals & Context Engineering | 3 | single | C | Module 01 |
+| Q-AIE-005 | LLM Fundamentals & Context Engineering | 2 | single | D | Module 01 |
+| Q-AIE-006 | LLM Fundamentals & Context Engineering | 1 | single | B | Module 01 |
+| Q-AIE-007 | LLM Fundamentals & Context Engineering | 2 | multi | B, C | Module 01 |
+| Q-AIE-008 | LLM Fundamentals & Context Engineering | 2 | ordering | B | Module 01 |
+| Q-AIE-009 | RAG Pipeline & Vector Retrieval | 2 | single | C | Module 02 |
+| Q-AIE-010 | RAG Pipeline & Vector Retrieval | 3 | scenario | B | Module 02 |
+| Q-AIE-011 | RAG Pipeline & Vector Retrieval | 2 | single | D | Module 02 |
+| Q-AIE-012 | RAG Pipeline & Vector Retrieval | 2 | single | B | Module 02 |
+| Q-AIE-013 | RAG Pipeline & Vector Retrieval | 2 | scenario | B | Module 02 |
+| Q-AIE-014 | RAG Pipeline & Vector Retrieval | 1 | single | C | Module 02 |
+| Q-AIE-015 | RAG Pipeline & Vector Retrieval | 3 | single | D | Module 02 |
+| Q-AIE-016 | RAG Pipeline & Vector Retrieval | 2 | single | B | Module 02 |
+| Q-AIE-017 | RAG Pipeline & Vector Retrieval | 2 | multi | A, B | Module 02 |
+| Q-AIE-018 | Advanced RAG Patterns | 2 | single | C | Module 03 |
+| Q-AIE-019 | Advanced RAG Patterns | 2 | single | B | Module 03 |
+| Q-AIE-020 | Advanced RAG Patterns | 3 | scenario | B | Module 03 |
+| Q-AIE-021 | Advanced RAG Patterns | 2 | single | D | Module 03 |
+| Q-AIE-022 | Advanced RAG Patterns | 2 | scenario | A | Module 03 |
+| Q-AIE-023 | Advanced RAG Patterns | 3 | single | A | Module 03 |
+| Q-AIE-024 | Advanced RAG Patterns | 2 | single | C | Module 03 |
+| Q-AIE-025 | Advanced RAG Patterns | 2 | multi | A, C | Module 03 |
+| Q-AIE-026 | Agent Harness & Orchestration | 2 | single | D | Module 04 |
+| Q-AIE-027 | Agent Harness & Orchestration | 3 | single | A | Module 04 |
+| Q-AIE-028 | Agent Harness & Orchestration | 3 | single | A | Module 04 |
+| Q-AIE-029 | Agent Harness & Orchestration | 2 | single | C | Module 04 |
+| Q-AIE-030 | Agent Harness & Orchestration | 3 | single | D | Module 04 |
+| Q-AIE-031 | Agent Harness & Orchestration | 2 | single | A | Module 04 |
+| Q-AIE-032 | Agent Harness & Orchestration | 2 | single | C | Module 04 |
+| Q-AIE-033 | Agent Harness & Orchestration | 2 | single | D | Module 04 |
+| Q-AIE-034 | Agent Harness & Orchestration | 2 | multi | A, C | Module 04 |
+| Q-AIE-035 | Agent Harness & Orchestration | 1 | ordering | B | Module 04 |
+| Q-AIE-036 | Agent Metrics, Evals & Benchmarking | 2 | scenario | A | Module 05 |
+| Q-AIE-037 | Agent Metrics, Evals & Benchmarking | 3 | single | A | Module 05 |
+| Q-AIE-038 | Agent Metrics, Evals & Benchmarking | 2 | single | C | Module 05 |
+| Q-AIE-039 | Agent Metrics, Evals & Benchmarking | 2 | single | D | Module 05 |
+| Q-AIE-040 | Agent Metrics, Evals & Benchmarking | 2 | multi | B, C | Module 05 |
+| Q-AIE-041 | Agent Metrics, Evals & Benchmarking | 2 | single | A | Module 05 |
+| Q-AIE-042 | Agent Metrics, Evals & Benchmarking | 3 | single | C | Module 05 |
+| Q-AIE-043 | Agent Metrics, Evals & Benchmarking | 1 | single | D | Module 05 |
+| Q-AIE-044 | LLMOps: Serving, Observability & CI/CD | 2 | single | A | Module 06 |
+| Q-AIE-045 | LLMOps: Serving, Observability & CI/CD | 2 | single | C | Module 06 |
+| Q-AIE-046 | LLMOps: Serving, Observability & CI/CD | 2 | single | D | Module 06 |
+| Q-AIE-047 | LLMOps: Serving, Observability & CI/CD | 2 | scenario | B | Module 06 |
+| Q-AIE-048 | LLMOps: Serving, Observability & CI/CD | 3 | single | A | Module 06 |
+| Q-AIE-049 | LLMOps: Serving, Observability & CI/CD | 2 | ordering | B | Module 06 |
+| Q-AIE-050 | LLMOps: Serving, Observability & CI/CD | 2 | single | C | Module 06 |
+| Q-AIE-051 | LLMOps: Serving, Observability & CI/CD | 2 | multi | B, C | Module 06 |
+| Q-AIE-052 | AI Security Stack & Responsible AI | 3 | single | D | Module 07 |
+| Q-AIE-053 | AI Security Stack & Responsible AI | 2 | single | A | Module 07 |
+| Q-AIE-054 | AI Security Stack & Responsible AI | 3 | scenario | B | Module 07 |
+| Q-AIE-055 | AI Security Stack & Responsible AI | 2 | single | C | Module 07 |
+| Q-AIE-056 | AI Security Stack & Responsible AI | 2 | single | A | Module 07 |
+| Q-AIE-057 | AI Security Stack & Responsible AI | 2 | single | A | Module 07 |
+| Q-AIE-058 | AI Security Stack & Responsible AI | 2 | multi | A, C | Module 07 |
+| Q-AIE-059 | AI Security Stack & Responsible AI | 3 | single | D | Module 07 |
+| Q-AIE-060 | AI Security Stack & Responsible AI | 2 | single | A | Module 07 |
+| Q-AIE-061 | Fine-Tuning, Alignment & Post-Training | 2 | single | B | Module 08 |
+| Q-AIE-062 | Fine-Tuning, Alignment & Post-Training | 2 | single | B | Module 08 |
+| Q-AIE-063 | Fine-Tuning, Alignment & Post-Training | 3 | single | A | Module 08 |
+| Q-AIE-064 | Fine-Tuning, Alignment & Post-Training | 2 | multi | B, C | Module 08 |
+| Q-AIE-065 | Fine-Tuning, Alignment & Post-Training | 2 | single | B | Module 08 |
+| Q-AIE-066 | Agent Harness, MCP/A2A & Orchestration | 2 | single | B | Module 04 |
+| Q-AIE-067 | Agent Harness, MCP/A2A & Orchestration | 3 | single | A | Module 04 |
+| Q-AIE-068 | Advanced RAG Patterns | 2 | scenario | B | Module 03 |
+| Q-AIE-069 | RAG Pipeline & Vector Retrieval | 2 | single | B | Module 02 |
+| Q-AIE-070 | LLMOps: Serving, Observability & CI/CD | 2 | scenario | B | Module 06 |
+| Q-AIE-071 | Advanced RAG Patterns | 2 | single | B | Module 03 |
+| Q-AIE-072 | Agent Harness & Orchestration | 2 | scenario | B | Module 04 |
+| Q-AIE-073 | Agent Harness & Orchestration | 3 | scenario | C | Module 04 |
+| Q-AIE-074 | Agent Metrics, Evals & Benchmarking | 2 | single | B | Module 05 |
+| Q-AIE-075 | LLMOps: Serving, Observability & CI/CD | 2 | single | B | Module 06 |
+
+---
+
 ## Timed Mock Exam (40 Questions · 60 Minutes)
 
-Simulate a timed certification and Senior AI Engineer written assessment by answering the **40 selected questions** below in **60 minutes** without inspecting `<details>` answers until finished.
+Simulate a timed certification and AI Engineer written assessment by answering the **40 selected questions** below in **60 minutes** without inspecting `<details>` answers until finished.
 
 ### Domain Allocation & Selected IDs
 
@@ -1546,6 +1636,51 @@ Simulate a timed certification and Senior AI Engineer written assessment by answ
 | Score (out of 40) | Percentage | Readiness Band | Recommended Action |
 | :-: | :-: | :-- | :-- |
 | **36–40** | `90%–100%` | **Staff / Principal Ready** | Proceed to live system-design and architecture whiteboard loops. |
-| **30–35** | `75%–87.5%` | **Pass (Senior Ready)** | Review missed difficulty-3 protocol/math rationales and re-run `examples/*.test.ts`. |
+| **30–35** | `75%–87.5%` | **Pass (Ready)** | Review missed difficulty-3 protocol/math rationales and re-run `examples/*.test.ts`. |
 | **24–29** | `60%–72.5%` | **Borderline** | Re-read weak modules (`01–08`) and practice the module Interview Drills. |
 | **< 24** | `< 60%` | **Needs Study** | Work systematically through all 8 modules and executable proof suites before retaking. |
+
+### Per-Item Mock Scoring Key (40 Questions)
+
+| Question ID | Domain | Difficulty | Type | Correct Answer | Target Module |
+| :-- | :-- | :-: | :-- | :-: | :-- |
+| Q-AIE-001 | LLM Fundamentals & Context Engineering | 1 | single | B | Module 01 |
+| Q-AIE-003 | LLM Fundamentals & Context Engineering | 2 | scenario | B | Module 01 |
+| Q-AIE-005 | LLM Fundamentals & Context Engineering | 2 | single | D | Module 01 |
+| Q-AIE-008 | LLM Fundamentals & Context Engineering | 2 | ordering | B | Module 01 |
+| Q-AIE-009 | RAG Pipeline & Vector Retrieval | 2 | single | C | Module 02 |
+| Q-AIE-010 | RAG Pipeline & Vector Retrieval | 3 | scenario | B | Module 02 |
+| Q-AIE-012 | RAG Pipeline & Vector Retrieval | 2 | single | B | Module 02 |
+| Q-AIE-015 | RAG Pipeline & Vector Retrieval | 3 | single | D | Module 02 |
+| Q-AIE-069 | RAG Pipeline & Vector Retrieval | 2 | single | B | Module 02 |
+| Q-AIE-018 | Advanced RAG Patterns | 2 | single | C | Module 03 |
+| Q-AIE-019 | Advanced RAG Patterns | 2 | single | B | Module 03 |
+| Q-AIE-021 | Advanced RAG Patterns | 2 | single | D | Module 03 |
+| Q-AIE-023 | Advanced RAG Patterns | 3 | single | A | Module 03 |
+| Q-AIE-068 | Advanced RAG Patterns | 2 | scenario | B | Module 03 |
+| Q-AIE-026 | Agent Harness & Orchestration | 2 | single | D | Module 04 |
+| Q-AIE-028 | Agent Harness & Orchestration | 3 | single | A | Module 04 |
+| Q-AIE-030 | Agent Harness & Orchestration | 3 | single | D | Module 04 |
+| Q-AIE-032 | Agent Harness & Orchestration | 2 | single | C | Module 04 |
+| Q-AIE-066 | Agent Harness, MCP/A2A & Orchestration | 2 | single | B | Module 04 |
+| Q-AIE-067 | Agent Harness, MCP/A2A & Orchestration | 3 | single | A | Module 04 |
+| Q-AIE-036 | Agent Metrics, Evals & Benchmarking | 2 | scenario | A | Module 05 |
+| Q-AIE-037 | Agent Metrics, Evals & Benchmarking | 3 | single | A | Module 05 |
+| Q-AIE-040 | Agent Metrics, Evals & Benchmarking | 2 | multi | B, C | Module 05 |
+| Q-AIE-041 | Agent Metrics, Evals & Benchmarking | 2 | single | A | Module 05 |
+| Q-AIE-042 | Agent Metrics, Evals & Benchmarking | 3 | single | C | Module 05 |
+| Q-AIE-044 | LLMOps: Serving, Observability & CI/CD | 2 | single | A | Module 06 |
+| Q-AIE-046 | LLMOps: Serving, Observability & CI/CD | 2 | single | D | Module 06 |
+| Q-AIE-047 | LLMOps: Serving, Observability & CI/CD | 2 | scenario | B | Module 06 |
+| Q-AIE-048 | LLMOps: Serving, Observability & CI/CD | 3 | single | A | Module 06 |
+| Q-AIE-070 | LLMOps: Serving, Observability & CI/CD | 2 | scenario | B | Module 06 |
+| Q-AIE-052 | AI Security Stack & Responsible AI | 3 | single | D | Module 07 |
+| Q-AIE-054 | AI Security Stack & Responsible AI | 3 | scenario | B | Module 07 |
+| Q-AIE-056 | AI Security Stack & Responsible AI | 2 | single | A | Module 07 |
+| Q-AIE-059 | AI Security Stack & Responsible AI | 3 | single | D | Module 07 |
+| Q-AIE-060 | AI Security Stack & Responsible AI | 2 | single | A | Module 07 |
+| Q-AIE-061 | Fine-Tuning, Alignment & Post-Training | 2 | single | B | Module 08 |
+| Q-AIE-062 | Fine-Tuning, Alignment & Post-Training | 2 | single | B | Module 08 |
+| Q-AIE-063 | Fine-Tuning, Alignment & Post-Training | 3 | single | A | Module 08 |
+| Q-AIE-064 | Fine-Tuning, Alignment & Post-Training | 2 | multi | B, C | Module 08 |
+| Q-AIE-065 | Fine-Tuning, Alignment & Post-Training | 2 | single | B | Module 08 |

@@ -100,6 +100,10 @@ sequenceDiagram
 
 A malicious host connected to a switch port can rapidly generate tens of thousands of fake Ethernet frames per second, each with a randomized fake Source MAC address. Once the switch's hardware CAM table reaches memory capacity (exhaustion), the switch fails open: it cannot learn new addresses and falls back to **continuous unknown unicast flooding** for all traffic, turning the switched fabric into an unencrypted hub and allowing the attacker to sniff all intra-VLAN packets. Mitigation: **Port Security**, limiting a physical port to a maximum number of learned MAC addresses.
 
+### Loop Prevention: STP, PortFast, and BPDU Guard
+
+Redundant Layer 2 paths create broadcast storms because Ethernet frames have no TTL, so **Spanning Tree Protocol (STP, IEEE 802.1D / RSTP 802.1w)** builds a loop-free logical topology by blocking redundant switch ports. A port still cycles through Listening and Learning (about 30–50 seconds) before Forwarding and emits Topology Change Notifications that flush switch CAM tables network-wide. **PortFast** lets an edge access port skip those states and forward immediately, while **BPDU Guard** disables (`err-disabled`) a PortFast port that receives a BPDU, containing an accidentally connected switch loop.
+
 ---
 
 ## 4. Virtual LANs (IEEE 802.1Q) & Trunking
@@ -124,6 +128,28 @@ Standard Ethernet Frame:
 ### Breakdown of the 4-byte 802.1Q Tag
 
 1. **Tag Protocol Identifier (TPID, 16 bits)**: Set to `0x8100` to indicate an 802.1Q-tagged frame.
+
+Implementation: [`../examples/lib/02-arp-vlan.ts`](../examples/lib/02-arp-vlan.ts) exports `parseVlanTag`, `parseArpPacket`, and `ArpCache`.
+
+<!-- algorithm: PARSE_VLAN_TAG lib=../examples/lib/02-arp-vlan.ts#parseVlanTag -->
+
+```text
+PARSE_VLAN_TAG(buffer, offset)
+  // invariant: offset + 6 <= length(buffer) and the tag begins with TPID 0x8100
+  1 tpid <- read_u16_be(buffer, offset)
+  2 if tpid != 0x8100 then return ERROR "not 802.1Q"
+  3 tci <- read_u16_be(buffer, offset + 2)
+  4 pcp <- (tci >> 13) bitwise_and 0x07
+  5 dei <- (tci >> 12) bitwise_and 0x01
+  6 vid <- tci bitwise_and 0x0fff
+  7 next_ethertype <- read_u16_be(buffer, offset + 4)
+  8 return (vlan(tpid, pcp, dei, vid), next_ethertype)
+```
+
+**Complexity:** $O(1)$ time and $O(1)$ space (three 16-bit reads and constant bit masks).
+
+**Optimizations:** Extracting priority, drop-eligibility, and VLAN identity from one `TCI` read avoids three separate reads and keeps the tag parser usable at arbitrary frame offsets (single-tagged or QinQ inner/outer tags). The trade-off is that nested 802.1ad outer tags must be unwrapped by the caller before invoking this 802.1Q parser.
+
 2. **Tag Control Information (TCI, 16 bits)**:
    - **Priority Code Point (PCP, 3 bits)**: Specifies Class of Service (CoS) priority (0 to 7) defined by IEEE 802.1p for Quality of Service (QoS).
    - **Drop Eligible Indicator (DEI, 1 bit)**: When set to 1, indicates the frame may be dropped during network congestion.
@@ -164,6 +190,27 @@ ARP operates directly over Layer 2 (`EtherType = 0x0806`), bypassing IP:
   1. _IP Conflict Detection_: Checking if another host answers for the newly configured IP.
   2. _High Availability Failover_: When a secondary firewall or load balancer assumes a Virtual IP (VIP), it broadcasts a GARP so all switches immediately update their CAM tables to the new physical port.
 - **Vulnerability**: ARP is stateless and unauthenticated. Any host can send unsolicited ARP replies (**ARP Spoofing / Poisoning**), routing victim traffic through an attacker (Man-in-the-Middle). Mitigated via switch **Dynamic ARP Inspection (DAI)**.
+
+The cache model in [`../examples/lib/02-arp-vlan.ts`](../examples/lib/02-arp-vlan.ts) implements the state machine verified by the ARP TTL tests.
+
+<!-- algorithm: ARP_CACHE_LOOKUP lib=../examples/lib/02-arp-vlan.ts#ArpCache -->
+
+```text
+ARP_CACHE_LOOKUP(ip, now)
+  // invariant: an entry is returned only while age <= ttlMs; expired entries are deleted before returning null
+  1 entry <- cache.get(ip)
+  2 if entry = null then return null
+  3 age <- now - entry.timestamp
+  4 if age > ttlMs then
+  5   cache.delete(ip)
+  6   return null
+  7 end if
+  8 return entry.mac
+```
+
+**Complexity:** Expected $O(1)$ lookup, insertion, and eviction per packet using a hash map.
+
+**Optimizations:** Lazy expiry deletes an entry only when looked up, avoiding a background sweeper timer when traffic is sparse; storing the arrival timestamp with the MAC removes a scan of the table. The trade-off is that stale entries consume memory until either queried or overwritten, so memory is bounded by observed host cardinality rather than by TTL alone.
 
 ### 2. IPv6 Neighbor Discovery Protocol (NDP / RFC 4861)
 
@@ -252,6 +299,39 @@ _Step-by-step mechanics:_ (1) A transparent switch passively learns source MAC `
 | **VLAN Scaling** | IEEE 802.1Q limited to 12-bit VID (maximum 4,094 distinct virtual network segments). | VXLAN (RFC 7348) using 24-bit VNI (16.7 million virtual networks) encapsulated in UDP 4789. | Multi-tenant cloud hypervisors and Kubernetes clusters require orders of magnitude more isolated tenant segments. |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: CAM Table Exhaustion Fails Open on a Shared Access VLAN**
+
+- **Naive assumption / failure mode:** Operators assume a switched VLAN always forwards unicast only to the destination port, so intra-VLAN traffic cannot be observed by another host.
+- **Mechanism and observable signal:** A host flooding frames with randomized source MACs rapidly fills the switch CAM table; once full, the switch floods unknown unicast frames out every port in the VLAN, and interface counters show unknown-unicast and broadcast traffic rising together with host-visible frames never addressed to that host.
+- **Production practice and trade-off:** Bound learned MACs per port with port security or 802.1X, enable storm control, and segment sensitive hosts into separate VLANs; port limits and authentication disrupt unmanaged device moves and VM migration unless dynamic bindings or clear onboarding procedures are maintained.
+
+**Case 2: PMTUD Black Hole Behind an ICMP-Filtering Tunnel**
+
+- **Naive assumption / failure mode:** Small SSH commands and HTTP GETs succeed across a tunnel, so the path is assumed healthy until large TLS certificate chains or downloads hang.
+- **Mechanism and observable signal:** Tunnel encapsulation reduces the effective MTU; full-size 1500-byte packets with `DF=1` are dropped, and the required ICMP Type 3 Code 4 message is filtered by a firewall on the return path, so TCP retransmits the same oversized segments until timeout while the handshake itself completed.
+- **Production practice and trade-off:** Clamp TCP MSS at tunnel boundaries or deploy PLPMTUD, and allow ICMP fragmentation-needed messages through path firewalls; clamping is simple and robust but lowers per-segment payload slightly, while PLPMTUD avoids ICMP dependence at the cost of extra probe traffic and implementation complexity.
+
+**Case 3: Gratuitous ARP Suppressed by Dynamic ARP Inspection During VIP Failover**
+
+- **Naive assumption / failure mode:** High-availability failover relies on a newly promoted node broadcasting gratuitous ARP and assumes switches and hosts always accept the new VIP-to-MAC binding.
+- **Mechanism and observable signal:** If the switch has Dynamic ARP Inspection with a stale DHCP snooping or static binding for the VIP, the GARP is dropped, hosts keep the old MAC in their ARP caches, and traffic blackholes at the failed node while the backup reports the VIP as up.
+- **Production practice and trade-off:** Coordinate VIP failover with DAI bindings or use VRRP/keepalived with explicit GARP handling and test failover under the deployed inspection policy; permissive ARP simplifies failover but reopens spoofing, while strict inspection secures the segment at the cost of coupling failover automation to switch bindings.
+
+## Expert and Niche Boundary Cases
+
+- **802.1Q TCI bit packing recovers PCP, DEI, and 12-bit VID — Trigger:** A trunk carries traffic with strict-priority voice marking (`PCP=5`) and a non-default VLAN ID encoded alongside the DEI bit in one 16-bit TCI. **Observable signal:** Mis-shifted masks report the wrong VLAN or priority, breaking VLAN isolation or dropping the priority class at egress. **Blast radius:** All tagged frames on the trunk are classified into the wrong broadcast domain or QoS queue. **Decision/containment rule:** Extract PCP from bits 15–13, DEI from bit 12, and VID from bits 11–0, then read the inner EtherType at the fixed offset after the 4-byte tag. Proof: [`../examples/02-arp-and-ethernet.test.ts`](../examples/02-arp-and-ethernet.test.ts) › `"correctly parses an 802.1Q VLAN tagged frame"` — asserts `tpid === 0x8100`, `pcp === 5`, `dei === 0`, `vid === 100`, and `nextEtherType === 0x0800`.
+- **ARP cache expiry requires age strictly greater than TTL — Trigger:** An entry is learned at time `t0` with a 1000 ms TTL and looked up at `t0 + 1500` after an earlier lookup at `t0 + 500`. **Observable signal:** The early lookup returns the learned MAC while the late lookup returns `null` and deletes the entry once age exceeds the TTL. **Blast radius:** If expiry is checked with the wrong boundary or without eviction, stale MACs either persist indefinitely or fail one tick early. **Decision/containment rule:** Compare age with `>` against the configured TTL and delete on expiry, while preserving entries at exactly the TTL boundary. Proof: [`../examples/02-arp-and-ethernet.test.ts`](../examples/02-arp-and-ethernet.test.ts) › `"simulates ARP Cache learning and TTL timeout eviction"` — learns a sender MAC at `t0`, asserts lookup at `t0 + 500` returns it, asserts lookup at `t0 + 1000` (exactly the TTL boundary) still returns it, and asserts lookup at `t0 + 1500` returns `null`.
+- **Solicited-node multicast filtering for shared low-order IPv6 bits — Trigger:** Two IPv6 hosts on the same link have addresses whose low 24 bits collide, so both join the same solicited-node multicast MAC. **Observable signal:** Both NICs receive the Neighbor Solicitation in hardware; only the host owning the full target address answers, while the other must discard it after inspecting the ICMPv6 target. **Blast radius:** Choosing a multicast mapping that ignores the low-order bits or expecting only one host to receive the frame misroutes or drops ND solicitation on large links. **Decision/containment rule:** Derive the multicast address from the low 24 bits of the target IPv6 address and validate the full target address after hardware filtering. Proof: non-executable — the suite in `../examples/` models Ethernet VLAN and IPv4 ARP parsing, not ICMPv6 NDP multicast filtering; see [§5](#5-ipv4-arp-vs-ipv6-neighbor-discovery-protocol-ndp).
+
+## Continuity
+
+- **Previous module:** [Module 01: Network Layering, Packet Encapsulation & Latency Economics](01-layers-and-packets.md) establishes encapsulation, framing, and latency bounds that this module narrows to a single link.
+- **Next module:** [Module 03: IP Addressing, Longest Prefix Match & Internet Routing](03-ip-addressing-and-routing.md) moves from local MAC/MTU delivery to global addressing and longest-prefix forwarding.
+- **Study path:** Stop 1 of 6 (Packet Foundations & Link Boundary) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-packet-foundations-to-linux-operations).
+- **Cross-track ownership:** [technologies/containers · Module 09 §2: Virtual Ethernet (veth) Pairs and Linux Bridges](../../../technologies/containers/modules/09-container-networking.md#2-virtual-ethernet-veth-pairs-and-linux-bridges) owns container `veth`/bridge realization and its netfilter hooks; this track owns Ethernet II/802.1Q framing, transparent switching, ARP/NDP, and PMTUD boundaries.
 
 ## Interview Drill
 

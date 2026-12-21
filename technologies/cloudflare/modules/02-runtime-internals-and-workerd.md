@@ -197,6 +197,72 @@ export default {
 
 ---
 
+## 9. Executable Model: Isolate Resource Accounting
+
+<!-- algorithm: ISOLATE_RESOURCE_ACCOUNTING lib=../examples/lib/edge-models.ts#IsolateExecutionHarness -->
+
+```text
+ISOLATE_RESOURCE_ACCOUNTING(harness, operation, amount)
+1   if operation == ALLOCATE
+2       // invariant: allocatedBytes + amount <= maxMemoryBytes before mutating the counter
+3       if harness.allocatedBytes + amount > harness.maxMemoryBytes
+4           throw Error 1102 (memory limit exceeded)
+5       harness.allocatedBytes = harness.allocatedBytes + amount
+6       return SUCCESS
+7   if operation == FREE
+8       harness.allocatedBytes = max(0, harness.allocatedBytes - amount)
+9       return SUCCESS
+10  if operation == CONSUME_CPU
+11      // invariant: cpuTimeMs + amount <= maxCpuTimeMs before mutating the counter
+12      if harness.cpuTimeMs + amount > harness.maxCpuTimeMs
+13          throw Error 1102 (CPU-time limit exceeded)
+14      harness.cpuTimeMs = harness.cpuTimeMs + amount
+15      return SUCCESS
+16  return INVALID_OPERATION
+```
+
+The pre-mutation checks guarantee that rejected allocations and rejected CPU slices leave the recorded counters inside the configured quota, so a terminated isolate never reports usage above its ceiling. Implemented in [`../examples/lib/edge-models.ts`](../examples/lib/edge-models.ts) (`IsolateExecutionHarness`) and bounded-checked in `../examples/tla/02-isolate-quotas.tla.ts` (bounds: 4-byte heap, 2 ms CPU, 1–2 unit actions, at most 4 actions).
+
+**Optimizations:** O(1) time and constant space per operation using two scalar counters instead of retaining an allocation log (trade-off: no per-object leak attribution, so GC and streaming discipline must bound live objects); checking the quota before mutation avoids transient over-limit states in the accounting model.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Chunked request body slips past the Content-Length precheck**
+
+- **Naive assumption / failure mode:** rejecting requests whose `Content-Length` exceeds 20 MB is assumed to bound memory for every upload.
+- **Mechanism and observable signal:** a chunked request has no trustworthy `Content-Length`, so the `TransformStream` counter raises its error only after bytes begin streaming; clients observe a truncated or aborted response after the status line and the stream error appears as a runtime exception rather than a clean 413.
+- **Production practice and trade-off:** enforce the byte ceiling on actual streamed bytes and bound buffered chunks end to end, accepting that some oversized uploads are discovered only mid-stream; the trade-off is streaming memory safety versus the ability to always answer with an early 413.
+
+**Case 2: Wall-clock latency is misread as CPU quota exhaustion**
+
+- **Naive assumption / failure mode:** high request latency on a Worker is attributed to the 10 ms or 30 s CPU-time quota.
+- **Mechanism and observable signal:** a Worker awaiting a slow third-party API consumes 0 ms of CPU during the wait, so metrics show high p95 wall-clock duration alongside low CPU-ms and no Error 1102 termination; engineers scale CPU limits while the real bottleneck is the downstream dependency.
+- **Production practice and trade-off:** dashboard CPU time and wall-clock time separately, attach timeouts to every subrequest, and alert on downstream wait; the trade-off is accepting that wall-clock time is not capped by the CPU quota, so hung I/O must be bounded explicitly.
+
+**Case 3: Compatibility date drift between preview and production**
+
+- **Naive assumption / failure mode:** shipping the same Worker bundle makes runtime semantics identical across environments regardless of `compatibility_date`.
+- **Mechanism and observable signal:** preview and production isolates freeze different compatibility dates, so engine and Web API behavior diverges after a date bump in only one environment; the signal is a test that passes locally and fails only in production or vice versa.
+- **Production practice and trade-off:** bump `compatibility_date` and flags through the same staged pipeline as code, with the test suite exercising the candidate date; the trade-off is deliberate cadence for runtime upgrades in exchange for retaining Free-tier-safe fixed semantics.
+
+## Expert and Niche Boundary Cases
+
+- **Heap allocations beyond 128 MB fail with Error 1102 — Trigger:** an isolate buffers payloads or schema objects until live heap exceeds the 128 MB ceiling. **Observable signal:** the request terminates with `IsolateLimitExceededError` code 1102 and a memory-limit message rather than an application error. **Blast radius:** the entire in-flight request and any unresolved drop of unawaited work in that isolate. **Decision/containment rule:** stream large payloads, keep validation schemas lean, and alert on memory-limit terminations before raising CPU limits. Proof: [`../examples/01-edge-lifecycle.test.ts`](../examples/01-edge-lifecycle.test.ts) › `"rejects heap allocations exceeding 128 MB with Error 1102"` — asserts an allocation that crosses 128 MB throws with code 1102 and the memory-limit message.
+- **CPU quota exhaustion terminates synchronous compute — Trigger:** synchronous parsing, regex backtracking, or serialization consumes more active CPU than the plan allows. **Observable signal:** the harness throws `IsolateLimitExceededError` code 1102 with the CPU-time limit message once the next slice would exceed the configured quota. **Blast radius:** the current invocation is terminated; I/O wait time does not consume this budget. **Decision/containment rule:** bound regexes and loops, move heavy compute to WebAssembly or containers, and size CPU budgets by workload. Proof: [`../examples/01-edge-lifecycle.test.ts`](../examples/01-edge-lifecycle.test.ts) › `"terminates execution when CPU time exceeds quota (Free tier 10ms)"` — asserts consuming CPU past the 10 ms quota throws Error 1102 with the CPU-time message.
+- **Spectre timing defenses cannot be observed from a host unit test — Trigger:** an attacker on shared host hardware tries to time cache hits with `performance.now()` or `SharedArrayBuffer`. **Observable signal:** coarsened timer resolution and restricted shared memory, which are runtime properties of `workerd` rather than return values of user code. **Blast radius:** cross-tenant memory disclosure if timing precision were restored. **Decision/containment rule:** treat timer coarsening and single-threaded isolates as platform invariants and avoid designing timing-sensitive logic on them. Proof: non-executable — the Node-based harness models quota counters, not V8 pointer compression, timer coarsening, or hardware cache timing; see [§5 Spectre Mitigations: Timer Coarsening and Single-Threaded Isolation](#5-spectre-mitigations-timer-coarsening-and-single-threaded-isolation).
+
+## Continuity
+
+- **Previous module:** [Module 01: Edge Model and Request Lifecycle](01-edge-model-and-request-lifecycle.md) covers Anycast ingress and the request pipeline before execution reaches an isolate.
+- **Next module:** [Module 03: Tooling, Configuration, and Deployments](03-tooling-configuration-and-deployments.md) turns the runtime into a configured, versioned, and rollback-safe deployment.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Module 02 is route stop 2 of 12.
+- **Cross-track ownership:** [nodejs · Module 10 §1: Where a Node process's memory goes](../../../technologies/nodejs/modules/10-v8-memory-and-gc.md#1-where-a-node-processs-memory-goes) owns V8 heap generations, GC pauses, and memory budgets; this track adds isolate heap ceilings, pointer compression density, and Error 1102 behavior.
+- **Cross-track ownership:** [cloud-foundations · Module 06 §3: FaaS Lifecycle: Cold Starts, Init Phases, and Concurrency](../../../architecture/cloud-foundations/modules/06-compute-models.md#3-faas-lifecycle-cold-starts-init-phases-and-concurrency) owns generic serverless cold-start lifecycle theory; this track adds `workerd` nanoservices, compatibility dates, and capability bindings.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. How can thousands of tenant isolates run inside a single `workerd` process without risking cross-tenant data corruption?</summary>

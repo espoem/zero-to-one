@@ -922,6 +922,39 @@ type TestDeepRequired = Expect<
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Type-level string length disagrees with runtime `String.prototype.length`**
+
+- **Naive assumption / failure mode:** A validation type uses a recursive `Length<S>` helper to mirror a server-side maximum length check and assumes it counts the same units as JavaScript's `str.length`.
+- **Mechanism and observable signal:** TS 7 template-literal inference consumes one Unicode code point per step, so `Length<'a😀b'>` is `3` while `'a😀b'.length` is `4`; a client-side check accepting a string the server rejects (or the reverse) shows up only for non-BMP input.
+- **Production practice and trade-off:** Decide explicitly whether the limit counts code points, UTF-16 code units, or grapheme clusters, and implement the runtime check with the same unit (`[...str].length`, `str.length`, or `Intl.Segmenter`); aligning both sides costs an explicit counting helper but eliminates emoji and CJK boundary drift.
+
+**Case 2: TS 7.1 preview rejects a constrained type parameter after distribution**
+
+- **Naive assumption / failure mode:** A helper declared as `type Issue<A extends number, B extends A> = A extends B ? never : ...` compiles in 7.0 and is assumed to be portable to the upcoming compiler release.
+- **Mechanism and observable signal:** In the TS 7.1 beta, relating a type parameter constrained to another parameter after the outer parameter has been distributed is an error because `B` is only assignable to the non-distributed `A`; the same source produces a compile error on upgrade while 7.0 silently printed a misleading case.
+- **Production practice and trade-off:** Remove the redundant constraint or add the explicit check inside the distributed branch, and test mapped helpers against both compiler versions when evaluating a beta; the simpler signature costs nothing at runtime but may require rewriting type-level edge cases before adoption.
+
+**Case 3: A recursive `DeepPartial` without a leaf guard corrupts built-ins**
+
+- **Naive assumption / failure mode:** A deep-partial helper recursively maps over every property without excluding `Date`, `RegExp`, functions, or arrays, assuming recursion naturally handles all object shapes.
+- **Mechanism and observable signal:** A `Date` or function is treated as an object to map, so its memoized methods become optional or nested and values no longer type-check as `Date`/functions; the compiler either recurses too deeply (**TS2589**) or produces a type that breaks callers passing real instances.
+- **Production practice and trade-off:** Lead the conditional with an explicit leaf union (`Function | Date | RegExp | primitives`) and special-case arrays, wrapping complex cases with a depth cap; the guard list requires maintenance when new built-ins are introduced but keeps the helper total and avoids recursion blow-ups.
+
+## Expert and Niche Boundary Cases
+
+- **`DeepReadonly` is erased at runtime and cannot freeze values — Trigger:** Mutating a nested property on a value typed `DeepReadonly<{ db: { hosts: string[] } }>` at runtime. **Observable signal:** Both `cfg.db.hosts.push('b')` and `cfg.db = …` are `@ts-expect-error` compile errors, yet `Object.isFrozen(cfg)` is `false` at runtime and a cast mutation succeeds. **Blast radius:** Consumers rely on static readonly as a runtime immutability or security boundary, allowing mutation of shared configuration through aliases. **Decision/containment rule:** Use `Object.freeze` (deep where needed) for runtime immutability and keep `DeepReadonly` as a compile-time review aid. Proof: [`../examples/09-conditional-mapped/conditional-mapped.test.ts`](../examples/09-conditional-mapped/conditional-mapped.test.ts) › `"DeepReadonly is enforced statically, not at runtime"` — asserts the nested mutation errors statically while `Object.isFrozen(cfg)` is `false`.
+- **A mapped handler type derived from a union stays exhaustive — Trigger:** Adding a new variant to the `Event` union or omitting one handler from the derived `Handlers` map. **Observable signal:** The mapped type requires one handler per discriminant; a partial `Handlers` object is a `@ts-expect-error`, while the complete object dispatches `'click'`, `'key'`, and `'focus'` correctly at runtime. **Blast radius:** New union members silently fall through switch statements when handlers are hand-maintained; derived maps turn the gap into a compile error. **Decision/containment rule:** Derive handler maps from the discriminant union with key remapping and keep `default: assertNever` as a runtime backstop. Proof: [`../examples/09-conditional-mapped/conditional-mapped.test.ts`](../examples/09-conditional-mapped/conditional-mapped.test.ts) › `"a handler map derived from a union stays exhaustive"` — asserts a missing handler is rejected statically and the complete handler object dispatches the expected strings.
+- **Route params are derived from the pattern literal and validated at runtime — Trigger:** Calling `matchRoute('/users/:id/posts/:postId', path)` with a matching path, a non-matching literal segment, and access to a nonexistent parameter name. **Observable signal:** The return type is `{ id: string; postId: string } | null`, `slug` is a `@ts-expect-error`, the decoded object is `{ id: '7', postId: '42' }`, and `/teams/7` returns `null`. **Blast radius:** Hand-written route parameter types drift from the path template, and unvalidated matches feed wrong keys into handlers. **Decision/containment rule:** Derive param types from the template and keep a runtime matcher that validates segment count and decodes values before the single audited cast. Proof: [`../examples/09-conditional-mapped/conditional-mapped.test.ts`](../examples/09-conditional-mapped/conditional-mapped.test.ts) › `"matchRoute returns params typed from the pattern literal"` — asserts the literal-derived params type, the `slug` negative type test, the decoded match, and the `null` non-match.
+
+## Continuity
+
+- **Previous module:** [Module 08: Type-Level Programming I — Derivation & Template Literal Types](08-type-derivation-and-template-literals.md) covered `keyof`, indexed access, and template literal construction; this module adds conditional distribution, `infer`, mapped types, and recursion.
+- **Next module:** [Module 10: Type-Safe API Design Patterns](10-type-safe-api-design-patterns.md) applies these type-level techniques to brands, predicates, builders, and resource-management APIs.
+- **Study path:** Stop 9 of the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [javascript · Module 02 §4: String: sequences of UTF-16 code units](../../../languages/javascript/modules/02-types-values-coercion.md#4-string-sequences-of-utf-16-code-units) owns runtime string indexing and UTF-16 length; this track adds code-point template-literal inference and recursive type evaluation limits.
+
 ## Interview Drill
 
 <details><summary>1. Why does <code>T extends string ? 1 : 2</code> with <code>T = string | number</code> give <code>1 | 2</code>, and how do you prevent it?</summary>

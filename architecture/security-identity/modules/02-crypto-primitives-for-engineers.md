@@ -45,6 +45,8 @@ A cryptographic hash function $H: \{0, 1\}^* \to \{0, 1\}^n$ maps an arbitrary-l
 - **Second Preimage Resistance (Weak Collision Resistance)**: Given $x$, it is infeasible to find $x' \ne x$ such that $H(x') = H(x)$ (work factor $\mathcal{O}(2^n)$).
 - **Collision Resistance (Strong Collision Resistance)**: It is infeasible to find any distinct pair $(x_1, x_2)$ such that $H(x_1) = H(x_2)$. Due to the Birthday Paradox, the work factor is $\mathcal{O}(2^{n/2})$.
 
+Cryptographic hashes and block ciphers also target the **avalanche effect**: flipping a single input bit should change roughly 50% of the output bits unpredictably, so small input differences do not produce correlated outputs.
+
 ### The Merkle-Damgård Construction & Length Extension
 
 Classic hash algorithms (MD5, SHA-1, SHA-256, SHA-512) follow the **Merkle-Damgård construction**: the message is split into fixed-size blocks (e.g. 512 bits) with padding, and processed iteratively through a compression function $f$: $$h_0 = \text{IV}, \quad h_i = f(h_{i-1}, m_i), \quad H(M) = h_k$$
@@ -186,6 +188,8 @@ Diffie-Hellman allows two parties with no prior shared secrets to establish a co
 4. Alice computes shared secret $S = a \cdot B = a(b \cdot G)$.
 5. Bob computes shared secret $S = b \cdot A = b(a \cdot G)$. Both arrive at identical shared secret $S$ without exposing $a$ or $b$. **X25519** implements this over the Montgomery curve Curve25519, guaranteeing immunity to side-channel attacks and invalid curve attacks.
 
+Using fresh ephemeral key pairs per exchange that are discarded after session-key derivation gives **Perfect Forward Secrecy (PFS)**: compromise of a long-term signing key later cannot decrypt recorded past sessions, unlike static RSA key exchange. TLS 1.3 mandates ephemeral (EC)DHE for this reason.
+
 ---
 
 ## 7. Key Derivation (HKDF) & Envelope Encryption
@@ -258,6 +262,70 @@ _Step-by-step mechanics:_ (1) Nested HMAC hides internal Merkle-Damgård state w
 | **String Comparison** | Early-exit equality: `if (a === b)` | **`crypto.timingSafeEqual()`** | Early-exit comparisons create microsecond timing oracles allowing iterative key forgery. |
 
 ---
+
+<!-- algorithm: AEAD_ENCRYPT lib=../examples/lib/02-crypto-primitives.ts#encryptAESGCM -->
+
+## Algorithm: AEAD Encryption and HKDF Key Derivation
+
+Implementation: [`examples/lib/02-crypto-primitives.ts`](../examples/lib/02-crypto-primitives.ts).
+
+```text
+AEAD_ENCRYPT(plaintext, key, nonce, aad)
+1  cipher ← init(AES-256-GCM, key, nonce)
+2  if aad ≠ NIL then cipher.setAAD(aad)
+3  ciphertext ← cipher.update(plaintext) ‖ cipher.final()
+4  tag ← cipher.getAuthTag()
+5  return (ciphertext, tag)
+// invariant: (key, nonce) is used at most once for the lifetime of the key
+```
+
+Line 5 carries the security invariant: GCM confidentiality and authenticity rely on never encrypting two messages with the same `(key, nonce)` pair, so the caller must supply a unique nonce and the authenticated tag covers both ciphertext and AAD.
+
+<!-- algorithm: HKDF_DERIVE lib=../examples/lib/02-crypto-primitives.ts#deriveHKDF -->
+
+```text
+HKDF_DERIVE(ikm, salt, info, L)
+1  prk ← HMAC-SHA256(salt, ikm)
+2  okm ← empty ; t ← empty
+3  for i ← 1 to ceil(L / 32) do
+4      // invariant: t is the previous HKDF-Expand block and each block is independent
+5      t ← HMAC-SHA256(prk, t ‖ info ‖ byte(i))
+6      okm ← okm ‖ t
+7  return truncate(okm, L)
+```
+
+Extract concentrates non-uniform input keying material into a uniform PRK, and each Expand iteration chains the previous block with a domain-separating `info` label so different labels yield independent keys.
+
+**Complexity:** AEAD encryption is $O(n)$ time and $O(n)$ ciphertext space in the plaintext length; HKDF is $O(L)$ HMAC blocks with $O(L)$ output space.
+
+**Optimizations:** AES-GCM uses AES-NI hardware instructions and a single GHASH pass to authenticate ciphertext and AAD together, eliminating separate MAC passes at the cost of strict nonce discipline; HKDF reuses one Extract PRK across multiple `info` labels instead of re-extracting per key, trading a tiny per-label Expand cost for fewer HMAC calls on the same input secret.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Nonce reuse after a worker restart**
+
+- **Naive assumption / failure mode:** Assuming random 96-bit nonces cannot collide and leaving the counter or nonce state in volatile memory that resets on process restart.
+- **Mechanism and observable signal:** Two ciphertexts under one key and nonce satisfy $C_1 \oplus C_2 = P_1 \oplus P_2$, and the GCM tag equation exposes the GHASH key; an operator sees duplicate `(keyId, nonce)` pairs in an audit stream or a downstream forgery alert.
+- **Production practice and trade-off:** Persist monotonic nonce counters per key or rotate keys before the birthday bound, and monitor per-key invocation counts; the trade-off is key-management complexity and a hard rotation ceiling versus catastrophic plaintext and tag-key disclosure.
+
+**Case 2: AAD omitted on an API gateway route**
+
+- **Naive assumption / failure mode:** Assuming AEAD protects all request metadata because ciphertext is authenticated, while tenant ID or route headers are left out of the associated data.
+- **Mechanism and observable signal:** A ciphertext decrypts successfully after an attacker swaps the tenant header because the tag never covered it; the application logs a valid decryption followed by a tenant-mismatch or authorization anomaly.
+- **Production practice and trade-off:** Bind every routing or tenant field that influences authorization into the AAD and reject tag failures uniformly; the trade-off is that any legitimate header rewrite forces re-encryption or a versioned envelope format.
+
+## Expert and Niche Boundary Cases
+
+- **One-bit ciphertext tampering — Trigger:** A ciphertext byte is flipped in transit while the nonce, key, and AAD stay unchanged. **Observable signal:** AES-GCM authentication throws rather than returning corrupted plaintext. **Blast radius:** Only that message is rejected; integrity of the stream is preserved if the caller fails closed. **Decision/containment rule:** Never surface decryption output after a tag exception and do not retry with altered parameters. Proof: [`../examples/02-crypto-primitives.test.ts`](../examples/02-crypto-primitives.test.ts) › `"throws authentication tag failure when ciphertext is tampered by even 1 bit"` — asserts a thrown authentication error after flipping one ciphertext bit.
+- **AAD substitution in transit — Trigger:** An on-path attacker changes an associated-data field (for example the tenant identifier) while leaving ciphertext and tag intact. **Observable signal:** Decryption throws an authentication failure even though payload bytes were untouched. **Blast radius:** The affected request is rejected; a tenant-swap bypass is prevented. **Decision/containment rule:** Always supply AAD on decrypt from the same trusted routing context used on encrypt. Proof: [`../examples/02-crypto-primitives.test.ts`](../examples/02-crypto-primitives.test.ts) › `"throws authentication tag failure when Associated Data (AAD) is modified in transit"` — asserts the tag failure on modified AAD.
+- **Key/nonce collision across messages — Trigger:** Two plaintexts are encrypted under the same key and 96-bit nonce. **Observable signal:** XOR of ciphertexts reproduces XOR of plaintexts and the tag-key algebra becomes solvable. **Blast radius:** All past and future messages under that key lose confidentiality and integrity. **Decision/containment rule:** Rotate the key immediately on suspected nonce reuse and treat every ciphertext under it as compromised. Proof: [`../examples/02-crypto-primitives.test.ts`](../examples/02-crypto-primitives.test.ts) › `"demonstrates the AES-GCM Nonce-Reuse Catastrophe: recovers XOR of plaintexts"` — asserts that ciphertext XOR equals plaintext XOR and recovers the second plaintext from the first.
+
+## Continuity
+
+- **Previous module:** [Module 01: Threat Modeling, Security Principles & ASVS 5.0](01-threat-modeling-and-security-principles.md) — trust boundaries define where these primitives are applied.
+- **Next module:** [Module 03: Passwords, Credential Defense & Secrets at Rest](03-passwords-and-secrets-at-rest.md) — applies memory-hard hashing and secret storage to credential material.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#2-mastery-ladder) — Stop 1 (Threat Models & Foundations); the cryptographic primitives baseline required by every later identity mechanism.
+- **Cross-track ownership:** [networking · Module 09 §3: The TLS 1.3 Key Schedule (HKDF)](../../networking/modules/09-tls-1-3-and-pki-on-the-wire.md#3-the-tls-13-key-schedule-hkdf) owns the TLS handshake key-schedule mechanics; this track owns the raw HKDF, AEAD, and constant-time primitive contracts and their failure modes.
 
 ## Interview Drill
 

@@ -1,6 +1,6 @@
 # Module 14 — Expert Security Architecture & Capstone System Design
 
-Senior and Principal Security Architects operate beyond routine vulnerability patching: they design resilient cryptographic trust topologies, architect global identity fabrics, model post-quantum algorithmic migration, formally verify security protocols, and engineer zero-trust distributed perimeters. This capstone module examines the frontier of security systems engineering: the Post-Quantum Cryptography (PQC) migration under the "Harvest Now, Decrypt Later" threat model, automated formal protocol verification with Tamarin and ProVerif, Workload Identity Federation (eliminating static cloud credentials), NIST SP 800-207 Zero Trust Architecture, cryptographic data erasure (Crypto-Shredding), and an end-to-end architectural capstone designing a global, multi-tenant authentication and authorization infrastructure.
+Staff and principal security architects operate beyond routine vulnerability patching: they design resilient cryptographic trust topologies, architect global identity fabrics, model post-quantum algorithmic migration, formally verify security protocols, and engineer zero-trust distributed perimeters. This capstone module examines the frontier of security systems engineering: the Post-Quantum Cryptography (PQC) migration under the "Harvest Now, Decrypt Later" threat model, automated formal protocol verification with Tamarin and ProVerif, Workload Identity Federation (eliminating static cloud credentials), NIST SP 800-207 Zero Trust Architecture, cryptographic data erasure (Crypto-Shredding), and an end-to-end architectural capstone designing a global, multi-tenant authentication and authorization infrastructure.
 
 ---
 
@@ -249,6 +249,69 @@ flowchart TD
 | **Post-Quantum Wire Mandates & OIDC Federation** | 2025–2026 | Federal and browser mandates against "Harvest Now, Decrypt Later" (HNDL); SPIFFE/SPIRE automated mTLS; Workload Identity Federation replacing static IAM keys across CI/CD and cloud platforms. | Static, long-lived cloud API secrets and access keys actively flagged as critical vulnerabilities; classical-only TLS cipher configurations rejected by modern edge proxies. |
 
 ---
+
+<!-- algorithm: ENVELOPE_ENCRYPT lib=../examples/lib/14-envelope.ts#encryptWithEnvelope -->
+
+## Algorithm: Envelope Encryption and Hybrid Key Exchange
+
+Implementation: [`examples/lib/14-envelope.ts`](../examples/lib/14-envelope.ts) and [`examples/lib/14-key-lifecycle.ts`](../examples/lib/14-key-lifecycle.ts).
+
+```text
+ENVELOPE_ENCRYPT(kms, userKekId, plaintext)
+1  dek ← randomBytes(32)
+2  iv ← randomBytes(12)
+3  (ciphertext, tag) ← AEAD-Encrypt(dek, iv, plaintext)
+4  (wrappedDek, dekIv, dekTag) ← KMS.wrapDEK(userKekId, dek)
+5  purge dek from memory
+6  return {ciphertext, iv, tag, wrappedDek, dekIv, dekTag}
+// invariant: only the KMS-wrapped DEK is persisted; the plaintext DEK is ephemeral
+```
+
+The DEK never leaves the application in plaintext, and the KMS stores only the KEK; deleting a user's KEK removes the only path to unwrap the envelope.
+
+<!-- algorithm: HYBRID_KEY_EXCHANGE lib=../examples/lib/14-envelope.ts#computeHybridSharedSecret -->
+
+```text
+HYBRID_KEY_EXCHANGE(classicalSecret, postQuantumSecret)
+1  ikm ← classicalSecret ‖ postQuantumSecret
+2  salt ← 32 zero bytes
+3  // invariant: the derived key depends on both secrets, so either break leaves the other
+4  return HKDF-SHA256(ikm, salt, "hybrid-pqc-tls-1.3", 32)
+```
+
+Concatenating both shared secrets before HKDF means an attacker must break both X25519 and ML-KEM to recover the hybrid key, preserving security through the migration period.
+
+**Complexity:** Envelope encryption is $O(n)$ in plaintext bytes with a single 32-byte KMS wrap call; hybrid exchange is $O(1)$ in secret lengths plus one HKDF extraction.
+
+**Optimizations:** Encrypting bulk data locally with a per-record DEK avoids sending megabytes to the KMS and reduces KMS calls to one per tiny key at the cost of storing wrapped-DEK metadata; combining classical and post-quantum secrets through one HKDF call shares the same code path while increasing handshake payload size.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Crypto-shredding deletes the KEK but a cached plaintext DEK survives**
+
+- **Naive assumption / failure mode:** Assuming deleting the user's KMS KEK instantly erases personal data because the ciphertext becomes unrecoverable.
+- **Mechanism and observable signal:** A worker still holds the unwrapped DEK in memory or a derived cache and can decrypt records after the deletion event; an audit job attempting decryption unexpectedly succeeds while the KMS reports the KEK deleted.
+- **Production practice and trade-off:** Assign a unique per-user KEK from initial write, purge plaintext DEKs from caches and memory promptly, and verify deletion with a decrypt-attempt audit; the trade-off is key-management scale and cache invalidation work against provable erasure.
+
+**Case 2: Long-lived captured traffic protected only by classical key exchange**
+
+- **Naive assumption / failure mode:** Deferring hybrid post-quantum key exchange because no cryptographically relevant quantum computer exists today, ignoring data that must remain confidential for decades.
+- **Mechanism and observable signal:** Recorded TLS sessions use classical-only groups; a later inventory finds high-value or long-retention endpoints negotiating no hybrid key share, making the recorded traffic decryptable once a quantum computer arrives.
+- **Production practice and trade-off:** Enable hybrid X25519MLKEM768 at the edge and inventory long-lived data flows, accepting larger handshakes and some CPU overhead to close the harvest-now-decrypt-later window.
+
+## Expert and Niche Boundary Cases
+
+- **KMS-wrapped DEK round trip — Trigger:** A record is encrypted with a fresh DEK wrapped by an existing user KEK, then decrypted through KMS unwrap. **Observable signal:** The wrapped DEK has the expected 32-byte length and decryption returns the original plaintext. **Blast radius:** Wrong wrapping or IV reuse would corrupt all records under that envelope or expose the DEK. **Decision/containment rule:** Store the wrapped DEK, data IV, and authentication tag per record and unwrap only through the KMS boundary. Proof: [`../examples/14-envelope-encryption-and-crypto-shredding.test.ts`](../examples/14-envelope-encryption-and-crypto-shredding.test.ts) › `"executes Envelope Encryption and successfully decrypts data using KMS-wrapped DEK"` — asserts the wrapped DEK length and recovered plaintext.
+- **KEK deleted after envelope creation — Trigger:** A user invokes erasure after their personal data has been enveloped; the KMS deletes the user KEK. **Observable signal:** A later decryption throws the KMS "Key Destroyed" error and no plaintext is returned. **Blast radius:** If key deletion is incomplete, immutable backups remain decryptable indefinitely. **Decision/containment rule:** Destroy the per-user KEK in the KMS and keep an immutable deletion record; the bounded `14-crypto-shredding.tla.ts` model mirrors the key-lifecycle deletion invariant. Proof: [`../examples/14-envelope-encryption-and-crypto-shredding.test.ts`](../examples/14-envelope-encryption-and-crypto-shredding.test.ts) › `"demonstrates GDPR Crypto-Shredding: deleting the KMS KEK permanently renders immutable data unrecoverable"` — asserts the deletion returns true and decryption throws.
+- **Either hybrid secret changed — Trigger:** The classical or post-quantum shared-secret input is replaced with fresh random bytes before deriving the hybrid key. **Observable signal:** The derived 32-byte key changes completely when either component changes. **Blast radius:** If one component were ignored, an attacker breaking only that primitive would recover the session key. **Decision/containment rule:** Derive the key from the concatenation of both secrets with domain-separated HKDF and never silently fall back to one component. Proof: [`../examples/14-envelope-encryption-and-crypto-shredding.test.ts`](../examples/14-envelope-encryption-and-crypto-shredding.test.ts) › `"proves Hybrid Post-Quantum Key Exchange combines classical and lattice secrets safely"` — asserts the 32-byte output and different outputs when either the classical or the post-quantum secret changes.
+
+## Continuity
+
+- **Previous module:** [Module 13: Security Operations, Detection & Incident Response (OWASP A09:2025)](13-security-operations-and-detection.md) — operational detection and response close the loop on the failures composed here.
+- **Next module:** [Module 15: Security Vocabulary Primitives](15-security-vocabulary-primitives.md) — the control-level lexicon that consolidates every term used across the capstone.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#2-mastery-ladder) — Stop 5 (Expert Systems & Lexicon); the capstone design stop before the vocabulary reference.
+- **Cross-track ownership:** [distributed-systems · Module 12 §4: Formal Methods: TLA+ and PlusCal](../../distributed-systems/modules/12-verification-testing-and-fault-injection.md#4-formal-methods-tla-and-pluscal) owns TLA+/PlusCal and bounded model-checking theory; this track adds security-specific invariants, Dolev-Yao verification practice, and bounded TLA-ts specs for its own state machines.
+- **Cross-track ownership:** [cloud-foundations · Module 03 §3: Workload Identity Federation: Eliminating Static Keys](../../cloud-foundations/modules/03-identity-and-authorization-models.md#3-workload-identity-federation-eliminating-static-keys) owns cloud IAM workload-federation realizations; this track owns OIDC/SPIFFE trust design, zero-trust architecture principles, and the crypto-shredding composition of the capstone.
 
 ## Interview Drill
 

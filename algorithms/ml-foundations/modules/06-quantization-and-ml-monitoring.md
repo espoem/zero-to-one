@@ -14,6 +14,24 @@ $$q = \mathrm{clamp}\!\left(\left\lfloor \frac{w}{s} \right\rceil + z,\; q_{\min
 
 - **Asymmetric** ($q \in [0, 2^b - 1]$): $s = \frac{w_{\max} - w_{\min}}{2^b - 1}$, $z = \lfloor -w_{\min}/s \rceil$. Tightest dynamic range utilization for non-symmetric activations (e.g., post-ReLU), at the cost of extra zero-point cross-terms inside integer GEMM.
 - **Symmetric** ($q \in [-(2^{b-1}-1), 2^{b-1}-1]$): $s = \frac{\lVert w\rVert_\infty}{2^{b-1}-1}$, $z = 0$. Zero-point vanishes, simplifying GEMM inner loops for centered weights.
+
+<!-- algorithm: QUANTIZE_SYMMETRIC_INT4 lib=../examples/ts/lib/02-nn-and-quantization.ts#quantizeSymmetricInt4 -->
+
+```text
+QUANTIZE_SYMMETRIC_INT4(weights)
+1  maxAbs <- 0
+2  for each w in weights
+3      // invariant: maxAbs equals max(|w_k|) over all visited weights
+4      if |w| > maxAbs then maxAbs <- |w|
+5  qMax <- 7
+6  scale <- if maxAbs == 0 then 1 else maxAbs / qMax
+7  return [clamp(round(w / scale), -qMax, qMax) * scale for w in weights]
+```
+
+Time complexity: $\mathcal{O}(n)$ for $n$ weights; space complexity: $\mathcal{O}(n)$ for the quantized/dequantized vector. Reference implementation: [`../examples/ts/lib/02-nn-and-quantization.ts`](../examples/ts/lib/02-nn-and-quantization.ts) (`quantizeSymmetricInt4`).
+
+**Optimizations:** Splitting tensors into blocks of `g = 128` weights bounds single-outlier `maxAbs` expansion to 128 elements instead of the entire row or tensor; trade-off is `~0.0156 B/elem` extra storage for per-group FP16 scale metadata.
+
 - **Group-wise quantization**: Splitting rows into blocks of `g = 128` elements with independent $(s, z)$ bounds outlier blast radius to 128 weights for `~0.016–0.031` extra bytes per element (FP16 scale alone costs `0.0156 B/elem` at `g = 128` and `0.125 B/elem` at `g = 16`; scale + zero-point costs `~0.031 B/elem` at `g = 128` and `0.25 B/elem` at `g = 16`).
 
 ### 1.2 PTQ vs. QAT (Straight-Through Estimator)
@@ -52,6 +70,39 @@ Quantization is one of three common model-compression siblings; pruning removes 
 
 $$\mathcal{L}_{\text{KD}} = \alpha\,\mathrm{CE}(y, p^{(S,1)}) + (1-\alpha)\,\tau^2\,\mathrm{CE}(p^{(T,\tau)}, p^{(S,\tau)})$$
 
+<!-- algorithm: MAGNITUDE_PRUNE lib=../examples/ts/lib/02-nn-and-quantization.ts#magnitudePrune -->
+
+```text
+MAGNITUDE_PRUNE(values, keepCount)
+1  if keepCount is not integer or keepCount < 0 or keepCount > len(values) then error "invalid keepCount"
+2  ranked <- sort pairs (|values[i]|, i) by |values[i]| descending, then i ascending
+3  keep <- set of indices from ranked[0 .. keepCount - 1]
+4  // invariant: |keep| == keepCount, preserving exact target sparsity even under tied magnitudes
+5  return [values[i] if i in keep else 0 for i in 0 .. len(values) - 1]
+```
+
+Time complexity: $\mathcal{O}(n \log n)$ via full sort ($\mathcal{O}(n)$ expected via quickselect partitioning); space complexity: $\mathcal{O}(n)$. Reference implementation: [`../examples/ts/lib/02-nn-and-quantization.ts`](../examples/ts/lib/02-nn-and-quantization.ts) (`magnitudePrune`).
+
+**Optimizations:** Using `nth_element` / quickselect to find the $k$-th magnitude threshold drops sorting cost from $\mathcal{O}(n \log n)$ to $\mathcal{O}(n)$ when tie ordering is broken separately; trade-off is slightly trickier handling of equal-magnitude ties so kept count stays exactly `keepCount`.
+
+<!-- algorithm: DISTILLATION_LOSS lib=../examples/ts/lib/02-nn-and-quantization.ts#distillationLoss -->
+
+```text
+DISTILLATION_LOSS(studentLogits, teacherLogits, hardLabel, alpha, temperature)
+1  if alpha < 0 or alpha > 1 or temperature <= 0 then error "invalid hyperparameters"
+2  // invariant: softmax shifts logits by max before exp to prevent float overflow while preserving ratios
+3  studentSoft <- SOFTMAX(studentLogits / temperature)
+4  teacherSoft <- SOFTMAX(teacherLogits / temperature)
+5  studentHard <- SOFTMAX(studentLogits / 1)
+6  hardLoss <- CROSS_ENTROPY(oneHot(hardLabel), studentHard)
+7  softLoss <- CROSS_ENTROPY(teacherSoft, studentSoft)
+8  return alpha * hardLoss + (1 - alpha) * temperature^2 * softLoss
+```
+
+Time complexity: $\mathcal{O}(K)$ for $K$ output classes; space complexity: $\mathcal{O}(K)$. Reference implementation: [`../examples/ts/lib/02-nn-and-quantization.ts`](../examples/ts/lib/02-nn-and-quantization.ts) (`distillationLoss`).
+
+**Optimizations:** Subtracting `max(scaled)` inside softmax stabilizes exponentiation against `Inf/NaN` overflow, and caching `teacherSoft` offline eliminates teacher forward passes across repeated student epochs; trade-off is extra storage proportional to `dataset_size * top_k_logits`.
+
 The $\tau^2$ factor compensates for the $1/\tau^2$ shrinkage of gradients through the softmax when $\tau > 1$; higher temperatures expose the teacher's similarity structure across incorrect classes (the "dark knowledge") instead of only the argmax label. Note that the soft cross-entropy differs from the Kullback–Leibler divergence $\mathrm{KL}(p^{(T,\tau)} \Vert p^{(S,\tau)})$ by the teacher entropy $H(p^{(T,\tau)})$, which is constant with respect to the student logits; the two losses have identical gradients, the KL term is zero for an identical student while the cross-entropy term at identity equals $\tau^2 H(p^{(T,\tau)})$. Distillation changes the loss, not the architecture; it can compress an ensemble into one deployable model.
 
 ### 1.6 Interpretability Siblings: SHAP, LIME, and Grad-CAM
@@ -71,6 +122,45 @@ $$\phi_i = \sum_{S \subseteq F \setminus \{i\}} \frac{|S|!(|F|-|S|-1)!}{|F|!}\bi
 where $v(S)$ is the model's expected output when the features in $S$ are fixed to the query values $x_S$ and the remaining features $F \setminus S$ are marginalised over a stated background distribution (usually the training set); $\phi_0 = v(\varnothing)$ is the baseline prediction and $v(F) = f(x)$. **Missingness** (Lundberg & Lee's absent-feature property) says a feature absent from the simplified input — its simplified-input component is zero, so it is marginalised out under the stated $v(S)$ definition rather than observed — receives $\phi_i = 0$; the separate **dummy** (null-player) property says a feature with zero marginal contribution to every subset, $v(S \cup \{i\}) = v(S)$, has $\phi_i = 0$. **Consistency** says increasing a feature's marginal contribution cannot decrease its attribution. The display identity $f(x) = \phi_0 + \sum_i \phi_i$ is the **local accuracy** property; it does not say that $\phi_i$ is a causal effect. **LIME** samples perturbed inputs near $x$, weights them by a proximity kernel, and fits an interpretable linear model; because the surrogate is local, two nearby points can receive different explanations and the explanation must be checked for stability before use in high-stakes decisions. **Grad-CAM** computes channel weights $\alpha_k^c = \frac{1}{uv}\sum_{i,j} \frac{\partial y^c}{\partial A^k_{ij}}$ for feature map $A^k \in \mathbb{R}^{u \times v}$ and returns $L^c = \mathrm{ReLU}\bigl(\sum_k \alpha_k^c A^k\bigr)$, highlighting the spatial regions that most influenced class $c$ in the final convolutional layer.
 
 The executable proofs for magnitude pruning, temperature-scaled distillation, Shapley local accuracy, and Grad-CAM weighting live in [`examples/ts/02-nn-and-quantization.test.ts`](../examples/ts/02-nn-and-quantization.test.ts).
+
+<!-- algorithm: SHAPLEY_VALUES lib=../examples/ts/lib/02-nn-and-quantization.ts#shapleyValues -->
+
+```text
+SHAPLEY_VALUES(featureCount, value)
+1  phis <- array of length featureCount
+2  for i <- 0 to featureCount - 1
+3      phi <- 0
+4      for mask <- 0 to 2^featureCount - 1
+5          // invariant: phi accumulates weighted marginal contributions across all subsets S not containing feature i
+6          if bit i is set in mask then continue
+7          S <- {j : bit j is set in mask}
+8          w <- (|S|! * (featureCount - |S| - 1)!) / featureCount!
+9          phi <- phi + w * (value(S U {i}) - value(S))
+10     phis[i] <- phi
+11 return phis
+```
+
+Time complexity: $\mathcal{O}(F \cdot 2^F)$ for $F$ features; space complexity: $\mathcal{O}(F)$. Reference implementation: [`../examples/ts/lib/02-nn-and-quantization.ts`](../examples/ts/lib/02-nn-and-quantization.ts) (`shapleyValues`).
+
+**Optimizations:** Precomputing factorials eliminates redundant multiplication, while production systems replace exact $2^F$ subset enumeration with KernelSHAP weighted regression or polynomial-time TreeSHAP on decision trees; trade-off is sampling variance (KernelSHAP) or model-class specialization (TreeSHAP).
+
+<!-- algorithm: GRAD_CAM lib=../examples/ts/lib/02-nn-and-quantization.ts#gradCam -->
+
+```text
+GRAD_CAM(featureMap, gradients)
+1  heatmap <- zero matrix(height, width)
+2  for k <- 0 to channels - 1
+3      alpha <- (sum_{i,j} gradients[k][i][j]) / (height * width)
+4      for i <- 0 to height - 1
+5          for j <- 0 to width - 1
+6              // invariant: heatmap[i][j] holds linear sum over channels 0..k before final ReLU
+7              heatmap[i][j] <- heatmap[i][j] + alpha * featureMap[k][i][j]
+8  return elementwise max(0, heatmap)
+```
+
+Time complexity: $\mathcal{O}(C H W)$ for $C$ channels and spatial grid $H \times W$; space complexity: $\mathcal{O}(H W)$. Reference implementation: [`../examples/ts/lib/02-nn-and-quantization.ts`](../examples/ts/lib/02-nn-and-quantization.ts) (`gradCam`).
+
+**Optimizations:** Computing `alpha` in a single global-average-pooling reduction reuses the final conv feature map already cached during the forward pass with zero extra parameters; trade-off is coarse spatial resolution bounded by the final conv grid `(H, W)` before upsampling.
 
 ---
 
@@ -137,6 +227,40 @@ Under $H_0$ (identical continuous distributions), reject at level $\alpha$ when 
 | **Drift & Rollout Governance** | Manual offline notebook checks and paging on raw KS $p$-values | Fixed-decile **PSI** + KS **effect size** $D_{n,m}$ + **shadow** evaluation + canary promotion | Recomputing quantile bin edges on live traffic (hiding mean shifts) or trusting $p < 10^{-3}$ at $N = 10^6$ |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Narrow calibration corpus overfitting GPTQ Hessian compensation**
+
+- **Naive assumption / failure mode:** Calibrating a general-purpose 70B checkpoint on `128` short English news snippets assumes second-order error compensation generalizes uniformly across all prompt modalities.
+- **Mechanism and observable signal:** GPTQ's `H^-1` updates cancel rounding error along the calibration covariance subspace while amplifying drift on unseen token distributions; benchmark WikiText perplexity stays near baseline while structured JSON/tool-call errors and multilingual perplexity spike in production.
+- **Production practice and trade-off:** Build a stratified calibration sample spanning code, structured schemas, languages, and long prompts, and gate rollout on slice-level evals; trade-off is higher calibration curation cost and retaining higher-bit FP8 fallback where sensitive slices regress.
+
+**Case 2: Recomputing PSI quantile bin edges on every live production batch**
+
+- **Naive assumption / failure mode:** Calling `np.quantile(live, ...)` independently on each hourly or daily window expects PSI to detect uniform location shifts automatically.
+- **Mechanism and observable signal:** Re-fitting deciles on shifted data forces every bin proportion back toward `0.10` even during a `+3` standard-deviation shift; PSI remains deceptively near `0.00` while raw feature means, clipping rates, and prediction residuals jump sharply.
+- **Production practice and trade-off:** Freeze and version reference decile bin edges with the model artifact, pin outer sentinels to `(-inf, +inf)`, and deduplicate tied edges; trade-off is rebuilding edges explicitly whenever a new reference baseline ships.
+
+**Case 3: Treating local SHAP attributions as causal intervention levers**
+
+- **Naive assumption / failure mode:** Product or risk teams modify or suppress the top-ranked SHAP feature expecting real-world outcomes to change in proportion to its attribution value.
+- **Mechanism and observable signal:** SHAP conditions on correlated proxy features under a chosen background distribution, so attribution signs flip across cohorts while live A/B changes produce zero lift or unintended regressions.
+- **Production practice and trade-off:** Label attribution dashboards strictly as predictive explanations rather than causal effects, group collinear features during audits, and test policy interventions via randomized holdout trials; trade-off is slower decision iteration requiring controlled experimentation.
+
+## Expert and Niche Boundary Cases
+
+- **Activation outlier channel crushing naive symmetric RTN INT4 scale — Trigger:** One moderate weight channel aligns with a calibration activation spike roughly `40x` larger than peer channels under naive round-to-nearest INT4. **Observable signal:** Group scale expands to `maxAbs / 7`, rounding the salient smaller weight coarsely and pushing output MSE more than `10x` above AWQ scaling. **Blast radius:** Steep perplexity collapse at `<= 4` bits on LLM projections containing persistent activation outliers. **Decision/containment rule:** Replace naive RTN at `<= 4` bits with AWQ activation-salient scaling or GPTQ Hessian compensation and assert output MSE against unquantized calibration activations. Proof: [`../examples/ts/02-nn-and-quantization.test.ts`](../examples/ts/02-nn-and-quantization.test.ts) › `"proves AWQ salient-channel scaling lowers INT4 output error vs naive RTN"` — asserts AWQ grid search picks `alpha > 0` and lowers MSE below `0.1 * mseRtn`.
+- **Per-channel ReLU in Grad-CAM masking opposing-channel cancellation — Trigger:** Applying `ReLU` inside the channel accumulation loop instead of once after summing all weighted channels `alpha_k * A_k`. **Observable signal:** A positive channel `+2` remains highlighted even when a peer channel contributes `-3` (net `-1` must clamp to `0`). **Blast radius:** Spurious visual heatmaps misdirecting CNN error audits onto regions net-opposing the target class. **Decision/containment rule:** Sum all signed channel contributions first and apply `ReLU` strictly once at the end. Proof: [`../examples/ts/02-nn-and-quantization.test.ts`](../examples/ts/02-nn-and-quantization.test.ts) › `"Grad-CAM weights feature channels by mean gradient and applies ReLU"` — asserts mixed-sign channels `+2` and `-3` cancel to `[[0]]` after final ReLU.
+- **Non-zero distillation soft cross-entropy at student-teacher identity — Trigger:** Automated convergence checks assume soft loss equals `0` when student and teacher logits are identical (confusing cross-entropy with KL divergence). **Observable signal:** Soft term equals `tau^2 * H(p^(T,tau)) > 0` at exact identity, and out-of-range `alpha` fails parameter validation. **Blast radius:** False regression alerts in distillation CI or inverted loss gradients if `alpha` escapes `[0, 1]`. **Decision/containment rule:** Compare soft CE against the teacher-entropy floor (or subtract `H(p^(T,tau))` to track pure KL) and validate `0 <= alpha <= 1` and `tau > 0`. Proof: [`../examples/ts/02-nn-and-quantization.test.ts`](../examples/ts/02-nn-and-quantization.test.ts) › `"temperature-scaled distillation exposes soft targets and blends hard CE with teacher-entropy soft CE for an identical student"` — asserts identical-logit soft loss equals `tau^2 * entropy` (`alpha=0`) and throws `RangeError` for `alpha=1.5`.
+
+## Continuity
+
+- **Previous module:** [Module 05: KV-Cache Compression & Inference Math](05-kv-cache-compression-and-inference-math.md) — covers KV-cache quantization and dynamic memory compression during autoregressive decode.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-learning-route) — Stop 6 of 6 on the ordered core route (completes the track).
+- **Cross-track ownership:** [architecture/ai-engineering · Module 08 §3.2: QLoRA (Quantized LoRA)](../../../architecture/ai-engineering/modules/08-finetuning-alignment-and-post-training.md#32-qlora-quantized-lora) owns LLM post-training NF4/QLoRA fine-tuning VRAM math; this track owns foundational PTQ/QAT/GPTQ/AWQ quantization theory.
+- **Cross-track ownership:** [architecture/ai-engineering · Module 08 §4.2: Knowledge Distillation](../../../architecture/ai-engineering/modules/08-finetuning-alignment-and-post-training.md#42-knowledge-distillation) owns LLM post-training distillation applications; this track owns temperature-scaled distillation loss math.
+- **Cross-track ownership:** [architecture/system-design · Module 25 §3.2: Why Verbalized LLM Confidence Fails: Calibration, ECE, Brier Score, and Drift](../../../architecture/system-design/modules/25-reliable-ai-systems.md#32-why-verbalized-llm-confidence-fails-calibration-ece-brier-score-and-drift) owns application-layer LLM drift and HITL calibration routing; this track owns PSI, KS effect-size drift detection, and shadow/canary ML monitoring gates.
 
 ## 4. Interview Drill
 

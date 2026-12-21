@@ -225,6 +225,62 @@ CSS Overflow Module Level 3 introduces `overflow: clip`:
 
 ---
 
+## Algorithm: Margin collapsing
+
+<!-- algorithm: COLLAPSE_MARGINS lib=../examples/lib/05-margin-collapse.ts#collapseMargins -->
+
+```text
+COLLAPSE_MARGINS(margins)
+ 1  maxPositive ← 0
+ 2  minNegative ← 0
+ 3  for each margin m in margins do
+ 4      // invariant: maxPositive is max(0, positive margins seen) and minNegative is min(0, negative margins seen)
+ 5      if m > maxPositive then maxPositive ← m
+ 6      if m < minNegative then minNegative ← m
+ 7  return maxPositive + minNegative
+```
+
+**Invariants:** The loop invariant holds after every margin because each candidate updates the positive or negative extreme independently; at termination the collapsed margin is the largest positive plus the most negative, which reduces to the largest positive for all-positive sets and the most negative for all-negative sets.
+
+**Complexity:** O(n) time over the adjoining margins, O(1) extra space.
+
+**Optimizations:** One pass avoids sorting margins and avoids allocating filtered positive and negative arrays; the trade-off is that callers must flatten the adjoining margin set themselves, including nested empty-block collapses.
+
+The runnable implementation lives in [`../examples/lib/05-margin-collapse.ts`](../examples/lib/05-margin-collapse.ts) (`collapseMargins`) and is exercised by the kernel tests in `../examples/`.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Empty wrapper collapses its own top and bottom margins into a single protrusion**
+
+- **Naive assumption / failure mode:** An empty `<div class="spacer">` with both top and bottom margins is assumed to contribute the sum of the two margins to the flow.
+- **Mechanism and observable signal:** Because the empty block has no height, padding, border, or content, its own top and bottom margins collapse with each other and with adjacent siblings, so the visible gap equals the largest margin rather than the sum and later elements shift upward.
+- **Production practice and trade-off:** Use a single explicit spacing token on a non-empty container or make the spacer a BFC with `display: flow-root`; explicit single-axis spacing removes ambiguity but can couple spacing to content structure.
+
+**Case 2: overflow: hidden quietly turns a clipped decorative box into a scroll container**
+
+- **Naive assumption / failure mode:** `overflow: hidden` is treated as a pure visual clip for a decorative background wrapper.
+- **Mechanism and observable signal:** It creates a scroll container and BFC, so scripted `element.scrollLeft = 50` or focus-driven scrolling inside the box shifts the clipped artwork; users see the decoration jump and the scroll container can be focused in some engines.
+- **Production practice and trade-off:** Use `overflow: clip` when content must be clipped without scroll mechanics; `clip` cannot scroll long inner content, which is why scrollable panels still need `hidden` or `auto`.
+
+**Case 3: display: contents removes a wrapper box and its accessibility role**
+
+- **Naive assumption / failure mode:** Replacing a layout wrapper with `display: contents` is assumed to be visually and semantically equivalent to removing its CSS box.
+- **Mechanism and observable signal:** The element generates no principal box while its children project into the parent formatting context; older engines also drop landmark or list-item semantics from the accessibility tree, so screen-reader navigation loses the grouping.
+- **Production practice and trade-off:** Reserve `display: contents` for non-semantic layout wrappers, keep interactive or landmark elements boxed, and verify the accessibility tree; maintaining wrapper semantics costs an extra box but preserves assistive navigation.
+
+## Expert and Niche Boundary Cases
+
+- **display: flow-root contains a child's top margin inside the parent — Trigger:** A parent with no border or padding wrapping a child whose `margin-top` is 50px. **Observable signal:** In normal block flow the parent and child share the same top y-position as the margin collapses outside; with `display: flow-root` the child starts 50px below the parent top. **Blast radius:** Cards and dialogs with decorative backgrounds appear shifted upward and overlap previous sections unless the parent establishes a BFC. **Decision/containment rule:** Prefer `display: flow-root` over clearfix or `overflow: hidden` when isolation is needed without clipping or scroll containers. Proof: [`../examples/05-box-model-and-bfc.test.ts`](../examples/05-box-model-and-bfc.test.ts) › `"demonstrates parent-child margin collapse and its resolution via display: flow-root"` — asserts the collapsing parent and child share y while the flow-root parent contains the 50px offset.
+- **aspect-ratio derives the cross-axis dimension deterministically from the definite axis — Trigger:** A box with `width: 320px` and `aspect-ratio: 16 / 9` and no explicit height. **Observable signal:** The rendered box height is exactly 180px, computed as `320 * 9 / 16`. **Blast radius:** Replacing the explicit ratio with a fixed height breaks at one breakpoint; relying on ratio without a definite width lets content or intrinsic sizing override the ratio and reintroduces layout shift. **Decision/containment rule:** Give media at least one definite dimension next to `aspect-ratio`, and keep width/height reservation for CLS prevention. Proof: [`../examples/05-box-model-and-bfc.test.ts`](../examples/05-box-model-and-bfc.test.ts) › `"proves that aspect-ratio derives cross-axis dimension deterministically"` — asserts box width 320 and height 180.
+- **Adjoining margins with negative values collapse by summing the extremes — Trigger:** Adjacent margins `30px` and `-10px`, or several negative margins in one adjoining set. **Observable signal:** The collapsed result is `20px` for the mixed pair and the most negative value for an all-negative set, never an arithmetic sum of all margins. **Blast radius:** Pull-up cards using negative margins next to positive siblings create gaps that differ from developer expectation and break vertical rhythm. **Decision/containment rule:** Compute collapsed margins with the positive-maximum plus negative-minimum rule when building layout helpers or testing spacing tokens. Proof: [`../examples/16-algorithm-kernels.test.ts`](../examples/16-algorithm-kernels.test.ts) › `"collapses adjoining margins by positive max, negative min, and mixed sum"` — asserts positive, negative, mixed, and empty margin sets and checks the rule with generated cases.
+
+## Continuity
+
+- **Previous module:** [Module 04: Value Processing & Units](04-value-processing-and-units.md) resolves the used lengths and percentages that become box geometry here.
+- **Next module:** [Module 06: Layout: Flexbox, Grid, Subgrid & Grid-Lanes](06-layout-flexbox-grid-subgrid-and-lanes.md) arranges the generated boxes into one- and two-dimensional formatting contexts.
+- **Study path:** Stop 05 of 15 in the ordered route in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route); mastery ladder row in [Mastery Ladder](../STUDY-PATH.md#mastery-ladder).
+- **Cross-track ownership:** [panda-css · Module 04 §4.2: The built-in patterns](../../../technologies/panda-css/modules/04-patterns-and-layout.md#42-the-built-in-patterns-from-pandacsspreset-base) adds framework pattern realisations; this track owns the box tree, box sizing, formatting contexts, and margin collapsing mechanics.
+
 ## Interview Drill
 
 <details><summary>1. What is the exact purpose of `display: flow-root`, and how does it replace legacy clearfix hacks?</summary>

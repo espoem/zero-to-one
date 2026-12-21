@@ -1,15 +1,15 @@
-# Senior JavaScript Interview: Question Bank (`interview`)
+# JavaScript Interview: Question Bank (`interview`)
 
-Original questions for the senior JavaScript technical interview format described in [README.md](README.md). Everything is based on ECMA-262, the HTML Standard and this track's modules; nothing reproduces any real exam or interview content.
+Original questions for the JavaScript technical interview format described in [README.md](README.md). Everything is based on ECMA-262, the HTML Standard and this track's modules; nothing reproduces any real exam or interview content.
 
 - **Question types:** `single` (one answer), `multi` (select all that apply), `scenario` (production situation), `ordering` (put steps or outputs in order), `hands-on` (live-coding task with a verification script).
-- **Difficulty:** 1 = solid mid-level, 2 = senior, 3 = harder than typical interviews (spec-level or engine-level detail).
+- **Difficulty:** 1 = foundational, 2 = experienced practitioner, 3 = harder than typical interviews (spec-level or engine-level detail).
 - **Answers** are collapsed. Each lists why the distractors are wrong and references the teaching module and an official page (MDN or the specification).
 - Unless stated otherwise, code runs as an ES module (strict mode) in Node 26.
 
 ## Domains
 
-The interview format has no official weights. These weights reflect how often each area appears in senior frontend/full-stack JavaScript loops, as described in [README.md](README.md#domains-and-weights).
+The interview format has no official weights. These weights reflect how often each area appears in frontend/full-stack JavaScript loops, as described in [README.md](README.md#domains-and-weights).
 
 | #   | Domain                                      | Weight | Questions |
 | --- | ------------------------------------------- | ------ | --------- |
@@ -46,7 +46,7 @@ What does `typeof null` evaluate to?
 - Why not A: a proposal to return `"null"` was rejected because it broke existing code.
 - Why not C: only Undefined (and `document.all`) report `"undefined"`.
 - Why not D: `typeof` never throws for `null`; it throws only for bindings in their TDZ.
-- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/typeof
+- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md#1-the-eight-language-types) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/typeof
 
 </details>
 
@@ -67,7 +67,7 @@ Which expressions evaluate to `true`? (Select all that apply.)
 - Why not B: `indexOf` uses IsStrictlyEqual, where `NaN !== NaN`, so it returns −1.
 - Why not C: `Object.is` is SameValue, which distinguishes +0 and −0.
 - Why not E: under `==`, `null` is loosely equal only to `undefined` (and itself).
-- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md) §7, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Equality_comparisons_and_sameness
+- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md#7-equality-four-algorithms) §7, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Equality_comparisons_and_sameness
 
 </details>
 
@@ -87,7 +87,7 @@ An object defines `valueOf() { log('v'); return {}; }` and `toString() { log('s'
 - Why not B: with hint "number", `valueOf` is tried first; only hint "string" starts with `toString`.
 - Why not C: the order is reversed, and `"7"` converts to 7, not NaN.
 - Why not D: a non-primitive `valueOf` result is ignored, not converted.
-- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md) §6.1, https://tc39.es/ecma262/#sec-toprimitive
+- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md#61-toprimitive-711) §6.1, https://tc39.es/ecma262/#sec-toprimitive
 
 </details>
 
@@ -107,7 +107,7 @@ An API returns `{"orderId": 9007199254740993}`. After `JSON.parse`, the service 
 - Why not A: there is no 32-bit truncation; the issue is 53-bit significand precision.
 - Why not C: no error is thrown; the precision loss is silent.
 - Why not D: `parseFloat` produces the same binary64 value.
-- Ref: [modules/13-correctness-security-pitfalls.md](../modules/13-correctness-security-pitfalls.md) §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/parse
+- Ref: [modules/13-correctness-security-pitfalls.md](../modules/13-correctness-security-pitfalls.md#3-json-and-numbers) §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/parse
 
 </details>
 
@@ -127,7 +127,7 @@ What does `1 + 2 + '3'` evaluate to?
 - Why not A: that is `'1' + 2 + 3`.
 - Why not B: once a String is involved, `+` concatenates.
 - Why not D: no operator produces this result.
-- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md) §8, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Addition
+- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md#8-the-binary--operator) §8, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Addition
 
 </details>
 
@@ -147,7 +147,7 @@ Which statements about BigInt are true? (Select all that apply.)
 
 - Why not C: unary `+` on a BigInt throws `TypeError` (asm.js relies on `+x` always producing a Number).
 - Why not E: `JSON.stringify` throws `TypeError` on BigInt unless a `toJSON` or replacer handles it.
-- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md) §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/BigInt
+- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md#3-bigint) §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/BigInt
 
 </details>
 
@@ -173,13 +173,13 @@ In a strict-mode ES module, what happens on the second line?
 - Why not A: primitives are immutable; there is no way to change a string in place.
 - Why not B: silent failure is the sloppy-mode behaviour; modules are strict.
 - Why not D: `s` is declared and initialised; the error is the write, not the binding.
-- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String · JSA: Built-in Objects
+- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md#1-the-eight-language-types) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String · JSA: Built-in Objects
 
 </details>
 
 ### Q-JSI-008 · Types and coercion · difficulty 1 · single
 
-A beginner text says "there are nine types of values in JavaScript". How many language types does ECMA-262 define, and why does `typeof` sometimes report a ninth?
+An introductory text says "there are nine types of values in JavaScript". How many language types does ECMA-262 define, and why does `typeof` sometimes report a ninth?
 
 - A) Nine; the specification has a separate Function type.
 - B) Eight; functions are Objects with a `[[Call]]` internal method, and `typeof` labels callables `"function"`.
@@ -193,7 +193,7 @@ A beginner text says "there are nine types of values in JavaScript". How many la
 - Why not A: there is no Function language type; `"function"` is a `typeof` result, not a type.
 - Why not C: undeclared identifiers are a resolution error, not a type.
 - Why not D: there has never been a separate Function type; functions have always been Objects with a `[[Call]]` internal method.
-- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Data_structures#language_types · JSA: Built-in Objects
+- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md#1-the-eight-language-types) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Data_structures#language_types · JSA: Built-in Objects
 
 </details>
 
@@ -216,7 +216,7 @@ console.log(s === 'ab', typeof s, s instanceof String);
 - Why not A: `typeof` of a String object is `"object"`, not `"string"`.
 - Why not C: `===` between an Object and a String is false (different types, no coercion).
 - Why not D: the object's prototype is `String.prototype`, so `instanceof String` is true.
-- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md) §1, [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §5, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String · JSA: Built-in Objects
+- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md#1-the-eight-language-types) §1, [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#5-built-in-exotic-objects) §5, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String · JSA: Built-in Objects
 
 </details>
 
@@ -236,7 +236,7 @@ Which expressions reliably detect that `x` is `NaN`? (Select all that apply.)
 
 - Why not D: the global `isNaN` coerces first, so `isNaN('abc')` is `true`.
 - Why not E: `===` uses IsStrictlyEqual, under which NaN is never equal to anything.
-- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md) §2 and §7, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/isNaN · JSA: Built-in Objects
+- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md#2-number-ieee-754-binary64) §2 and §7, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/isNaN · JSA: Built-in Objects
 
 </details>
 
@@ -256,7 +256,7 @@ Which expression distinguishes `+0` from `-0`?
 - Why not A: `===` uses IsStrictlyEqual, under which `+0 === -0` is `true`.
 - Why not C: neither is less than zero.
 - Why not D: `Number.isNegative` does not exist; `Math.sign(-0)` is `-0`, and `1 / -0` is `-Infinity`.
-- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md) §2 and §7, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/is · JSA: Built-in Objects
+- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md#2-number-ieee-754-binary64) §2 and §7, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/is · JSA: Built-in Objects
 
 </details>
 
@@ -275,7 +275,7 @@ Which of these loose-equality comparisons are `true`? (Select all that apply.)
 **A, B, C, E.** `[[]]` ToPrimitive-hints to `''`, so `'' == ''`. `true == [1]` becomes `1 == 1`. `false == [0]` becomes `0 == 0`. `undefined == null` is the one null/undefined pair that IsLooselyEqual accepts.
 
 - Why not D: `null` is loosely equal only to `undefined` (and itself); `null == 0` is `false`.
-- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md) §7.1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Equality_comparisons_and_sameness · JSA: Built-in Objects
+- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md#71-islooselyequal-7213) §7.1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Equality_comparisons_and_sameness · JSA: Built-in Objects
 
 </details>
 
@@ -295,7 +295,7 @@ What is the difference between `Object.is(a, b)` and `a === b`?
 - Why not A: neither coerces; both are strict algorithms.
 - Why not B: the two special cases differ.
 - Why not D: loose equality is `==`, which coerces.
-- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md) §7, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Equality_comparisons_and_sameness · JSA: Built-in Objects
+- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md#7-equality-four-algorithms) §7, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Equality_comparisons_and_sameness · JSA: Built-in Objects
 
 </details>
 
@@ -315,7 +315,7 @@ What does `x == null` test?
 - Why not A: it also matches `undefined`.
 - Why not B: it also matches `null`.
 - Why not D: `0`, `''`, `false` and `NaN` are falsy but not loosely equal to `null`.
-- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md) §7.1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Equality_comparisons_and_sameness · JSA: Built-in Objects
+- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md#71-islooselyequal-7213) §7.1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Equality_comparisons_and_sameness · JSA: Built-in Objects
 
 </details>
 
@@ -337,7 +337,7 @@ console.log(Number.isSafeInteger(2 ** 53));
 - Why not A: `Number.isSafeInteger` requires an integer in `[MIN_SAFE_INTEGER, MAX_SAFE_INTEGER]`.
 - Why not C: the argument is a finite Number; no error is thrown.
 - Why not D: the result is a Boolean.
-- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md) §2, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/isSafeInteger · JSA: Built-in Objects
+- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md#2-number-ieee-754-binary64) §2, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/isSafeInteger · JSA: Built-in Objects
 
 </details>
 
@@ -360,7 +360,7 @@ console.log(s.length, [...s].length);
 - Why not A: `.length` is code units, not code points.
 - Why not C: the order is reversed.
 - Why not D: spread combines surrogate pairs.
-- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md) §4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/length · JSA: Built-in Objects
+- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md#4-string-sequences-of-utf-16-code-units) §4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/length · JSA: Built-in Objects
 
 </details>
 
@@ -390,7 +390,7 @@ console.log(fs.map((f) => f()).join(','));
 - Why not A: that is the result with `let i`, which creates a fresh binding per iteration.
 - Why not C: the closures capture the binding, which holds 3, not undefined.
 - Why not D: the loop increments `i` to 3 before the condition fails.
-- Ref: [modules/03-execution-contexts-scope-closures.md](../modules/03-execution-contexts-scope-closures.md) §4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Closure
+- Ref: [modules/03-execution-contexts-scope-closures.md](../modules/03-execution-contexts-scope-closures.md#4-closures) §4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Closure
 
 </details>
 
@@ -420,11 +420,11 @@ console.log(readLater()); // line 5
 - Why not A: declaring a function that mentions a later `let` is fine.
 - Why not B: `typeof` special-cases unresolvable references (§13.5.3).
 - Why not C: by line 5, `value` is initialised.
-- Ref: [modules/03-execution-contexts-scope-closures.md](../modules/03-execution-contexts-scope-closures.md) §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/let#temporal_dead_zone_tdz
+- Ref: [modules/03-execution-contexts-scope-closures.md](../modules/03-execution-contexts-scope-closures.md#3-hoisting-formally) §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/let#temporal_dead_zone_tdz
 
 </details>
 
-### Q-JSI-019 · `this` · difficulty 2 · single
+### Q-JSI-019 · this · difficulty 2 · single
 
 In an ES module:
 
@@ -452,11 +452,11 @@ What is `results`?
 - Why not A: the comma form loses the base object.
 - Why not B: `(obj.who)()` still has a Reference with base `obj`.
 - Why not D: `undefined?.name` is `undefined`, not an empty string.
-- Ref: [modules/03-execution-contexts-scope-closures.md](../modules/03-execution-contexts-scope-closures.md) §5, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/this
+- Ref: [modules/03-execution-contexts-scope-closures.md](../modules/03-execution-contexts-scope-closures.md#5-this) §5, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/this
 
 </details>
 
-### Q-JSI-020 · `this` · difficulty 2 · multi
+### Q-JSI-020 · this · difficulty 2 · multi
 
 Which statements about `fn.bind(a)` are true? (Select all that apply.)
 
@@ -472,7 +472,7 @@ Which statements about `fn.bind(a)` are true? (Select all that apply.)
 
 - Why not B: `new` on a bound function ignores `[[BoundThis]]` and constructs the target with a fresh object.
 - Why not E: bound function exotic objects have no `prototype` property; `instanceof` delegates to the target.
-- Ref: [modules/03-execution-contexts-scope-closures.md](../modules/03-execution-contexts-scope-closures.md) §5, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/bind
+- Ref: [modules/03-execution-contexts-scope-closures.md](../modules/03-execution-contexts-scope-closures.md#5-this) §5, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/bind
 
 </details>
 
@@ -492,11 +492,11 @@ A Node service's memory grows per request. A heap snapshot shows large `Buffer`s
 - Why not A: this is documented, deliberate behaviour of the allocation strategy.
 - Why not C: V8 only context-allocates variables referenced by some inner function; the arrow alone would not capture an unused variable.
 - Why not D: buffers are collected when unreachable.
-- Ref: [modules/03-execution-contexts-scope-closures.md](../modules/03-execution-contexts-scope-closures.md) §4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Closure#performance_considerations
+- Ref: [modules/03-execution-contexts-scope-closures.md](../modules/03-execution-contexts-scope-closures.md#4-closures) §4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Closure#performance_considerations
 
 </details>
 
-### Q-JSI-022 · `this` · difficulty 1 · scenario
+### Q-JSI-022 · this · difficulty 1 · scenario
 
 A class component passes `onClick={this.handleClick}`, and the handler throws `Cannot read properties of undefined (reading 'setState')`. Which fix is correct?
 
@@ -512,7 +512,7 @@ A class component passes `onClick={this.handleClick}`, and the handler throws `C
 - Why not A: class code is already strict; that is why `this` is `undefined` rather than the global object.
 - Why not C: the name does not affect `this` binding.
 - Why not D: `super()` is only valid in derived constructors.
-- Ref: [modules/03-execution-contexts-scope-closures.md](../modules/03-execution-contexts-scope-closures.md) §5, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/Public_class_fields
+- Ref: [modules/03-execution-contexts-scope-closures.md](../modules/03-execution-contexts-scope-closures.md#5-this) §5, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/Public_class_fields
 
 </details>
 
@@ -532,7 +532,7 @@ In a sloppy-mode function, `eval('var added = 1')` followed by `typeof added` gi
 - Why not A: that is sloppy-mode behaviour.
 - Why not C: `var` inside eval is valid syntax.
 - Why not D: `typeof` of an unresolvable name returns `"undefined"`.
-- Ref: [modules/03-execution-contexts-scope-closures.md](../modules/03-execution-contexts-scope-closures.md) §7, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/eval
+- Ref: [modules/03-execution-contexts-scope-closures.md](../modules/03-execution-contexts-scope-closures.md#7-eval-and-new-function) §7, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/eval
 
 </details>
 
@@ -552,7 +552,7 @@ Why does `let x = 1` at the top level of a classic script not create `globalThis
 - Why not A: `let` is block-scoped, never function-hoisted.
 - Why not C: a script body is not a block; the reason is the two-part global record.
 - Why not D: `'x' in globalThis` is false.
-- Ref: [modules/03-execution-contexts-scope-closures.md](../modules/03-execution-contexts-scope-closures.md) §3, https://tc39.es/ecma262/#sec-global-environment-records
+- Ref: [modules/03-execution-contexts-scope-closures.md](../modules/03-execution-contexts-scope-closures.md#3-hoisting-formally) §3, https://tc39.es/ecma262/#sec-global-environment-records
 
 </details>
 
@@ -579,7 +579,7 @@ console.log(money);
 - Why not A: that would require passing the variable, which JavaScript does not do.
 - Why not C: `10 * 2` is a valid Number.
 - Why not D: both bindings are in scope.
-- Ref: [modules/03-execution-contexts-scope-closures.md](../modules/03-execution-contexts-scope-closures.md) §2, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Functions#function_parameters · JSA: Advanced Functions
+- Ref: [modules/03-execution-contexts-scope-closures.md](../modules/03-execution-contexts-scope-closures.md#2-environment-records) §2, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Functions#function_parameters · JSA: Advanced Functions
 
 </details>
 
@@ -606,7 +606,7 @@ console.log(user.age);
 - Why not A: that would be true only if the object were copied.
 - Why not C: `30 + 1` is a valid Number.
 - Why not D: `person` is an object, so property assignment is allowed.
-- Ref: [modules/03-execution-contexts-scope-closures.md](../modules/03-execution-contexts-scope-closures.md) §1, [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md) §0, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Functions#function_parameters · JSA: Advanced Functions
+- Ref: [modules/03-execution-contexts-scope-closures.md](../modules/03-execution-contexts-scope-closures.md#1-execution-contexts) §1, [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md#0-mental-models-values-wires-and-properties) §0, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Functions#function_parameters · JSA: Advanced Functions
 
 </details>
 
@@ -630,7 +630,7 @@ console.log(f === g, f === function () {});
 - Why not A: the second expression creates a fresh function object.
 - Why not C: `f` and `g` point at the same value.
 - Why not D: `f === g` is true.
-- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §1, [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md) §0, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/function · JSA: Advanced Functions
+- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#1-properties-and-descriptors) §1, [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md#0-mental-models-values-wires-and-properties) §0, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/function · JSA: Advanced Functions
 
 </details>
 
@@ -664,7 +664,7 @@ What happens on the last line?
 - Why not A: assignment cannot shadow an inherited read-only property.
 - Why not C: assignment never writes to the prototype, and `proto` is frozen.
 - Why not D: the silent failure happens only in sloppy code.
-- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §2.2, https://tc39.es/ecma262/#sec-ordinaryset
+- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#22-set-1019-ordinaryset-and-the-override-mistake) §2.2, https://tc39.es/ecma262/#sec-ordinaryset
 
 </details>
 
@@ -684,7 +684,7 @@ What does `Object.keys({ b: 1, 2: 1, a: 1, 1: 1 })` return?
 - Why not A: integer keys are not kept in insertion order.
 - Why not C: string keys are not sorted alphabetically.
 - Why not D: the order has been specified for own keys since ES2015 (and for `for...in` since ES2020).
-- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §2.3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/keys
+- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#23-own-property-key-order-101111) §2.3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/keys
 
 </details>
 
@@ -718,7 +718,7 @@ console.log(new Derived().seen);
 - Why not A: the field is not yet defined during the base constructor.
 - Why not C: `this` is initialised (the base constructor is running); only the field is missing.
 - Why not D: reading a missing property is not an error.
-- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/Public_class_fields
+- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#4-classes) §4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/Public_class_fields
 
 </details>
 
@@ -738,7 +738,7 @@ A reactive library wraps class instances in a `Proxy`. Calling a method that rea
 - Why not A: enumerability concerns properties; private names are not properties at all.
 - Why not C: proxies can wrap any object; only private access fails.
 - Why not D: `accessor` is a Stage 2.7 decorators feature and unrelated to private name forwarding.
-- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/Private_elements
+- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#4-classes) §4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/Private_elements
 
 </details>
 
@@ -758,7 +758,7 @@ Which differences between `Object.assign(target, src)` and `{ ...src }` are real
 
 - Why not B: neither copies non-enumerable properties.
 - Why not D: neither copies the prototype; spread produces a plain object.
-- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §6, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Spread_syntax
+- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#6-copying-objects) §6, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Spread_syntax
 
 </details>
 
@@ -778,7 +778,7 @@ Why is `value instanceof Array` unreliable for arrays received from an iframe or
 - Why not A: they are genuine Array exotic objects.
 - Why not C: `instanceof Array` works within one realm.
 - Why not D: nothing is frozen; same-thread realms share objects directly.
-- Ref: [modules/06-agents-realms-job-queue.md](../modules/06-agents-realms-job-queue.md) §2, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/isArray
+- Ref: [modules/06-agents-realms-job-queue.md](../modules/06-agents-realms-job-queue.md#2-realms) §2, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/isArray
 
 </details>
 
@@ -798,7 +798,7 @@ What do `Object.freeze` guarantees cover?
 - Why not A: nested objects stay mutable.
 - Why not C: the prototype is not frozen.
 - Why not D: that is `Object.preventExtensions`.
-- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/freeze
+- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#1-properties-and-descriptors) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/freeze
 
 </details>
 
@@ -818,7 +818,7 @@ Why does `class Stack extends Array {}` produce instances whose `length` updates
 - Why not A: methods are inherited through the prototype chain, not copied.
 - Why not C: they can, but the object is ordinary, so `length` is a plain property.
 - Why not D: `Object.create` returns an ordinary extensible object.
-- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/extends
+- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#4-classes) §4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/extends
 
 </details>
 
@@ -838,7 +838,7 @@ When does a `static { ... }` class initialisation block execute in JavaScript?
 - Why not A: static blocks do not wait for instantiation; they run before any instance can be created.
 - Why not C: static blocks are evaluated eagerly with the class definition, not lazily on member access.
 - Why not D: class evaluation is synchronous in the current execution context.
-- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §4.3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/Static_initialization_blocks
+- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#private-names) §4.3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/Static_initialization_blocks
 
 </details>
 
@@ -867,7 +867,7 @@ class Vault {
 - Why not A: `obj.#secret` throws a `TypeError` if `obj` does not have the `#secret` private brand.
 - Why not C: `Object.hasOwn` only checks string and symbol properties, not private names.
 - Why not D: `Reflect.has` operates on property keys (strings/symbols) and does not recognise private identifiers.
-- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §4.2, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/in#private_names
+- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#fields-and-initialization-order) §4.2, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/in#private_names
 
 </details>
 
@@ -903,7 +903,7 @@ What is printed?
 - Why not A: the instance prototype is not `Sub.prototype` because the base constructor returned an ordinary object literal.
 - Why not C: `this.extra = true` executes on the returned object and is set.
 - Why not D: constructors in ES classes are allowed to return an object override.
-- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §4.1, https://tc39.es/ecma262/#sec-super-keyword
+- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#what-is-genuinely-new-not-desugarable-to-es5) §4.1, https://tc39.es/ecma262/#sec-super-keyword
 
 </details>
 
@@ -935,7 +935,7 @@ What is printed?
 
 - Why not A or C: `this` points to the calling class (`Dog`), not `Animal`.
 - Why not B: `Dog.__proto__ === Animal` is `true`; static inheritance uses the constructor prototype chain.
-- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §4.4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/extends
+- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#static-members-and-static-blocks) §4.4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/extends
 
 </details>
 
@@ -966,7 +966,7 @@ An attacker successfully pollutes `Object.prototype` and `AuthManager.prototype`
 **C.** Private methods are not properties on any prototype object; they use lexical private identifiers that require receiver brand validation. Prototype pollution cannot create, mask, or modify private methods.
 
 - Why not A, B, D: private methods never appear in prototype lookup chains and cannot be accessed via string keys.
-- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §4.2, [modules/13-correctness-security-pitfalls.md](../modules/13-correctness-security-pitfalls.md) §1, https://tc39.es/ecma262/#sec-private-methods
+- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#fields-and-initialization-order) §4.2, [modules/13-correctness-security-pitfalls.md](../modules/13-correctness-security-pitfalls.md#1-prototype-pollution) §1, https://tc39.es/ecma262/#sec-private-methods
 
 </details>
 
@@ -990,7 +990,7 @@ console.log(obj.teeth, Object.hasOwn(obj, 'teeth'), 'teeth' in obj);
 - Why not B: `teeth` is not an own property of `obj`.
 - Why not C: the read finds the inherited property.
 - Why not D: `in` sees the inherited property.
-- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §2.1 and §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/hasOwn · JSA: Classless Objects
+- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#21-get-1018-ordinaryget) §2.1 and §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/hasOwn · JSA: Classless Objects
 
 </details>
 
@@ -1010,7 +1010,7 @@ Which of these distinguish an own enumerable property from an inherited one? (Se
 
 - Why not C: `in` walks the prototype chain.
 - Why not E: an inherited property (or an own property whose value is not `undefined`) also satisfies it.
-- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §2.3 and §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/in · JSA: Classless Objects
+- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#23-own-property-key-order-101111) §2.3 and §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/in · JSA: Classless Objects
 
 </details>
 
@@ -1035,7 +1035,7 @@ console.log(human.teeth, gwen.teeth, Object.hasOwn(gwen, 'teeth'));
 - Why not B: assignment never writes to the prototype.
 - Why not C: `gwen` does have an own `teeth` after the assignment.
 - Why not D: the prototype is unchanged and `gwen` has an own property.
-- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §2.2 and §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Working_with_objects#prototype_inheritance · JSA: Classless Objects
+- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#22-set-1019-ordinaryset-and-the-override-mistake) §2.2 and §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Working_with_objects#prototype_inheritance · JSA: Classless Objects
 
 </details>
 
@@ -1060,7 +1060,7 @@ console.log(sherlock.address.city);
 - Why not A: the object was mutated, not copied.
 - Why not C: the property exists and holds `"Malibu"`.
 - Why not D: `john.address` is an object, so the write is allowed.
-- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md) §0, [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Working_with_objects · JSA: Classless Objects
+- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md#0-mental-models-values-wires-and-properties) §0, [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#1-properties-and-descriptors) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Working_with_objects · JSA: Classless Objects
 
 </details>
 
@@ -1084,7 +1084,7 @@ console.log(shrek.species);
 - Why not A: the property was reassigned.
 - Why not C: `const` does not freeze the object.
 - Why not D: `shrek` is declared and initialised.
-- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md) §0, [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/const · JSA: Classless Objects
+- Ref: [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md#0-mental-models-values-wires-and-properties) §0, [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#1-properties-and-descriptors) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/const · JSA: Classless Objects
 
 </details>
 
@@ -1104,7 +1104,7 @@ What is the difference between `__proto__` and `prototype`?
 - Why not A: they live on different objects and mean different things.
 - Why not C: the roles are reversed.
 - Why not D: `__proto__` is the legacy Annex B accessor; `prototype` is a normal function property.
-- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/proto · JSA: Classless Objects
+- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#3-prototypes) §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/proto · JSA: Classless Objects
 
 </details>
 
@@ -1128,7 +1128,7 @@ console.log('toString' in dict, dict.hasOwnProperty);
 - Why not A: `hasOwnProperty` is not on a null-prototype object.
 - Why not C: `toString` is an own property, so `in` is true.
 - Why not D: `in` sees the own property.
-- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/create · JSA: Classless Objects
+- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#3-prototypes) §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/create · JSA: Classless Objects
 
 </details>
 
@@ -1154,7 +1154,7 @@ What happens?
 - Why not A: the second read is on `undefined`, which throws.
 - Why not C: the first read is a normal missing-property read.
 - Why not D: a missing property yields `undefined`, not `null`.
-- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §2.1, [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md) §0, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Working_with_objects · JSA: Classless Objects
+- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#21-get-1018-ordinaryget) §2.1, [modules/02-types-values-coercion.md](../modules/02-types-values-coercion.md#0-mental-models-values-wires-and-properties) §0, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Working_with_objects · JSA: Classless Objects
 
 </details>
 
@@ -1174,7 +1174,7 @@ A library runs `obj.__proto__.smell = 'banana'` on a plain object. What is the e
 - Why not A: the write goes to the prototype, not the object.
 - Why not C: the accessor's setter accepts the write.
 - Why not D: no new object is created; an existing shared one is mutated.
-- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §7, [modules/13-correctness-security-pitfalls.md](../modules/13-correctness-security-pitfalls.md) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/proto · JSA: Classless Objects
+- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#7-production-failure-modes) §7, [modules/13-correctness-security-pitfalls.md](../modules/13-correctness-security-pitfalls.md#1-prototype-pollution) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/proto · JSA: Classless Objects
 
 </details>
 
@@ -1198,7 +1198,7 @@ In which situations does a consumer call the iterator's `return()` method? (Sele
 
 - Why not B: an exhausted iterator is not closed.
 - Why not E: if `next()` throws, the iterator is considered broken and is not closed.
-- Ref: [modules/05-iterators-generators.md](../modules/05-iterators-generators.md) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Iteration_protocols
+- Ref: [modules/05-iterators-generators.md](../modules/05-iterators-generators.md#1-the-two-protocols) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Iteration_protocols
 
 </details>
 
@@ -1227,7 +1227,7 @@ What is `r`?
 - Why not B: the return value is `x * 2`.
 - Why not C: the first argument is ignored; the yielded value is 1.
 - Why not D: `x` is 10, not undefined.
-- Ref: [modules/05-iterators-generators.md](../modules/05-iterators-generators.md) §2, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Generator/next
+- Ref: [modules/05-iterators-generators.md](../modules/05-iterators-generators.md#2-generators) §2, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Generator/next
 
 </details>
 
@@ -1247,7 +1247,7 @@ Why does a second `for...of` over the same generator object produce no iteration
 - Why not B: strict mode is irrelevant.
 - Why not C: the second loop simply sees `done: true` immediately.
 - Why not D: generators do not cache values at all.
-- Ref: [modules/05-iterators-generators.md](../modules/05-iterators-generators.md) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Generator
+- Ref: [modules/05-iterators-generators.md](../modules/05-iterators-generators.md#1-the-two-protocols) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Generator
 
 </details>
 
@@ -1267,7 +1267,7 @@ Which statements about iterator helpers (`Iterator.prototype.map/filter/take/...
 
 - Why not B: callbacks receive `(value, counter)`; there is no third argument.
 - Why not D: helper results are one-shot iterators.
-- Ref: [modules/05-iterators-generators.md](../modules/05-iterators-generators.md) §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Iterator
+- Ref: [modules/05-iterators-generators.md](../modules/05-iterators-generators.md#3-iterator-helpers-es2025-and-sequencing-es2026) §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Iterator
 
 </details>
 
@@ -1287,7 +1287,7 @@ A Node script does `for await (const r of [slowFetch(), failingFetch()])`. `fail
 - Why not A: arrays are iterated through AsyncFromSyncIterator.
 - Why not C: both operations were already started when the array was created.
 - Why not D: `Promise.all` (or `allSettled`) is a fix, not the explanation; the question asks why it crashes.
-- Ref: [modules/05-iterators-generators.md](../modules/05-iterators-generators.md) §4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/for-await...of
+- Ref: [modules/05-iterators-generators.md](../modules/05-iterators-generators.md#4-async-iteration) §4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/for-await...of
 
 </details>
 
@@ -1318,7 +1318,7 @@ console.log('D');
 - Why not A: microtasks run before the next task.
 - Why not C: microtasks wait until the current script finishes.
 - Why not D: B was enqueued before C.
-- Ref: [modules/06-agents-realms-job-queue.md](../modules/06-agents-realms-job-queue.md) §4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Event_loop
+- Ref: [modules/06-agents-realms-job-queue.md](../modules/06-agents-realms-job-queue.md#4-the-html-event-loop-processing-model) §4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Event_loop
 
 </details>
 
@@ -1349,7 +1349,7 @@ console.log('4');
 - Why not B: the continuation of `await null` was enqueued before the `then` callback.
 - Why not C: the body before `await` runs synchronously in the call.
 - Why not D: `await` always yields, even for non-promises.
-- Ref: [modules/06-agents-realms-job-queue.md](../modules/06-agents-realms-job-queue.md) §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/await
+- Ref: [modules/06-agents-realms-job-queue.md](../modules/06-agents-realms-job-queue.md#3-jobs-in-ecma-262) §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/await
 
 </details>
 
@@ -1372,7 +1372,7 @@ Order the settle notifications (all started in the same synchronous turn):
 - Why not B: it is the reverse of the tick counts.
 - Why not C: the `await` continuation needs the fewest turns.
 - Why not D: the thenable resolution jobs add whole microtask turns.
-- Ref: [modules/06-agents-realms-job-queue.md](../modules/06-agents-realms-job-queue.md) §3, https://tc39.es/ecma262/#sec-newpromiseresolvethenablejob
+- Ref: [modules/06-agents-realms-job-queue.md](../modules/06-agents-realms-job-queue.md#3-jobs-in-ecma-262) §3, https://tc39.es/ecma262/#sec-newpromiseresolvethenablejob
 
 </details>
 
@@ -1392,7 +1392,7 @@ Where does a `requestAnimationFrame` callback run in the HTML event loop?
 - Why not A: microtasks are a separate queue.
 - Why not C: they run before paint, which is why DOM writes in rAF are visible in the same frame.
 - Why not D: idle callbacks run only when no task or rendering work is pending.
-- Ref: [modules/06-agents-realms-job-queue.md](../modules/06-agents-realms-job-queue.md) §4, https://html.spec.whatwg.org/multipage/webappapis.html#event-loop-processing-model
+- Ref: [modules/06-agents-realms-job-queue.md](../modules/06-agents-realms-job-queue.md#4-the-html-event-loop-processing-model) §4, https://html.spec.whatwg.org/multipage/webappapis.html#event-loop-processing-model
 
 </details>
 
@@ -1412,7 +1412,7 @@ A page freezes and never repaints while a "background" job processes 200,000 ite
 - Why not A: `await` suspends the function and does not block, but here it resumes immediately.
 - Why not C: no such throttling applies to microtasks.
 - Why not D: `.then`/`await` continuations always run asynchronously, but within the same checkpoint.
-- Ref: [modules/06-agents-realms-job-queue.md](../modules/06-agents-realms-job-queue.md) §4, https://developer.mozilla.org/en-US/docs/Web/API/HTML_DOM_API/Microtask_guide
+- Ref: [modules/06-agents-realms-job-queue.md](../modules/06-agents-realms-job-queue.md#4-the-html-event-loop-processing-model) §4, https://developer.mozilla.org/en-US/docs/Web/API/HTML_DOM_API/Microtask_guide
 
 </details>
 
@@ -1432,7 +1432,7 @@ In Node 26, a promise is rejected without a handler, and `.catch()` is attached 
 - Why not A: one macrotask later is too late.
 - Why not C: that was the default before Node 15 (`warn`).
 - Why not D: the host reports unhandled rejections at a defined point; it does not wait.
-- Ref: [modules/06-agents-realms-job-queue.md](../modules/06-agents-realms-job-queue.md) §3, https://nodejs.org/api/cli.html#--unhandled-rejectionsmode
+- Ref: [modules/06-agents-realms-job-queue.md](../modules/06-agents-realms-job-queue.md#3-jobs-in-ecma-262) §3, https://nodejs.org/api/cli.html#--unhandled-rejectionsmode
 
 </details>
 
@@ -1452,7 +1452,7 @@ Which statements about ECMA-262 jobs and HTML task queues are true? (Select all 
 
 - Why not A: ECMA-262 has no timers; HTML (and Node) define them.
 - Why not D: ordering is guaranteed only within one task source; browsers prioritise sources.
-- Ref: [modules/06-agents-realms-job-queue.md](../modules/06-agents-realms-job-queue.md) §3–§4, https://html.spec.whatwg.org/multipage/webappapis.html#event-loops
+- Ref: [modules/06-agents-realms-job-queue.md](../modules/06-agents-realms-job-queue.md#3-jobs-in-ecma-262) §3–§4, https://html.spec.whatwg.org/multipage/webappapis.html#event-loops
 
 </details>
 
@@ -1472,7 +1472,7 @@ Which statements about ECMA-262 jobs and HTML task queues are true? (Select all 
 - Why not A: the synchronous mutation events (`DOMNodeInserted`) were deprecated for that reason.
 - Why not C: it uses the microtask queue, not a task source.
 - Why not D: delivery is not tied to rendering.
-- Ref: [modules/06-agents-realms-job-queue.md](../modules/06-agents-realms-job-queue.md) §4, https://developer.mozilla.org/en-US/docs/Web/API/MutationObserver
+- Ref: [modules/06-agents-realms-job-queue.md](../modules/06-agents-realms-job-queue.md#4-the-html-event-loop-processing-model) §4, https://developer.mozilla.org/en-US/docs/Web/API/MutationObserver
 
 </details>
 
@@ -1492,7 +1492,7 @@ Inside an async function's `try` block, why is `return await p` preferred to `re
 - Why not A: async functions always return promises.
 - Why not C: both are valid.
 - Why not D: promises adopt thenables; there are no nested promises.
-- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md) §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function
+- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md#3-asyncawait) §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function
 
 </details>
 
@@ -1516,7 +1516,7 @@ What does `Promise.all` do when one input rejects while others are still pending
 - Why not A: cancellation needs explicit plumbing (`AbortSignal`).
 - Why not C: that describes neither `all` nor `allSettled`; `AggregateError` comes from `Promise.any`.
 - Why not D: that resembles `allSettled`, which never rejects and reports `{ status, reason }`.
-- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md) §2, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all
+- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md#2-the-combinators) §2, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all
 
 </details>
 
@@ -1536,7 +1536,7 @@ Which statements about the combinators are true? (Select all that apply.)
 
 - Why not D: `allSettled` never rejects for input rejections.
 - Why not E: results are in input order.
-- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md) §2, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise
+- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md#2-the-combinators) §2, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise
 
 </details>
 
@@ -1556,7 +1556,7 @@ A job imports 50,000 records with `await Promise.all(records.map(upload))`. Prod
 - Why not A: correct but needlessly slow (latency adds up across 50,000 sequential calls).
 - Why not C: it still starts all 50,000 at once.
 - Why not D: it treats the symptom and amplifies the overload with immediate retries.
-- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md) §3–§4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Using_promises
+- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md#3-asyncawait) §3–§4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Using_promises
 
 </details>
 
@@ -1576,7 +1576,7 @@ How do you give a `fetch` a 5-second timeout while still honouring the caller's 
 - Why not A: `fetch` has no `timeout` option.
 - Why not C: the race resolves early, but the request keeps running in the background.
 - Why not D: `AbortSignal` has no `abort` method (only `AbortController` does), and you must not abort the caller's signal.
-- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md) §4, https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/any_static
+- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md#4-cancellation-abortcontroller-and-abortsignal) §4, https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/any_static
 
 </details>
 
@@ -1596,7 +1596,7 @@ What does `[1, 2, 3].forEach(async (x) => { await save(x); })` return, and when?
 - Why not A: `forEach` never returns a promise.
 - Why not C: that is `map`.
 - Why not D: nothing waits; the calls start concurrently.
-- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md) §5, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/forEach
+- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md#5-error-handling-patterns) §5, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/forEach
 
 </details>
 
@@ -1616,7 +1616,7 @@ What is the difference between `Promise.try(fn)` (ES2025) and `Promise.resolve()
 - Why not A: the timing of the call differs.
 - Why not C: errors become rejections; nothing is swallowed.
 - Why not D: any function works; its return value or promise is adopted.
-- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/try
+- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md#1-a-promise-is-a-state-machine-plus-a-reaction-list) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/try
 
 </details>
 
@@ -1636,7 +1636,7 @@ A retry helper retries every failure 5 times with delays of exactly 1, 2, 4, 8, 
 - Why not A: fixed delays synchronise even more.
 - Why not C: more retries add more load.
 - Why not D: parallel retries multiply load.
-- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md) §4, https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/
+- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md#4-cancellation-abortcontroller-and-abortsignal) §4, https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/
 
 </details>
 
@@ -1656,7 +1656,7 @@ Which are good practices for a cancellable async function? (Select all that appl
 
 - Why not C: listeners on long-lived signals retain closures (leaks); use `{ once: true }` and remove them on completion.
 - Why not E: swallowing the abort hides it from the caller, who must see the rejection.
-- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md) §4, https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal
+- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md#4-cancellation-abortcontroller-and-abortsignal) §4, https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal
 
 </details>
 
@@ -1676,7 +1676,7 @@ What is the status of AsyncContext, and what do Node applications use today for 
 - Why not A: it is not standard.
 - Why not C: it was not withdrawn, and JavaScript has no thread-locals.
 - Why not D: `zone.js` is an Angular library, not a TC39 proposal.
-- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md) §6, https://nodejs.org/api/async_context.html
+- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md#6-asynccontext-stage-2) §6, https://nodejs.org/api/async_context.html
 
 </details>
 
@@ -1700,7 +1700,7 @@ What is the status of AsyncContext, and what do Node applications use today for 
 - Why not A: that is CommonJS destructuring behaviour (a copy).
 - Why not C: the binding is initialised before `main.js` runs.
 - Why not D: only _assigning_ to an import throws `TypeError`.
-- Ref: [modules/08-modules.md](../modules/08-modules.md) §2, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/import
+- Ref: [modules/08-modules.md](../modules/08-modules.md#2-live-bindings) §2, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/import
 
 </details>
 
@@ -1720,7 +1720,7 @@ After moving an import line, the app crashes at startup with `ReferenceError: Ca
 - Why not A: a missing export is a `SyntaxError` at link time, before anything runs.
 - Why not C: classes can be exported.
 - Why not D: a deadlock hangs instead of throwing.
-- Ref: [modules/08-modules.md](../modules/08-modules.md) §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules
+- Ref: [modules/08-modules.md](../modules/08-modules.md#3-cycles-and-the-temporal-dead-zone) §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules
 
 </details>
 
@@ -1740,7 +1740,7 @@ After moving an import line, the app crashes at startup with `ReferenceError: Ca
 - Why not A: siblings are not blocked by an unrelated async module.
 - Why not C: evaluation follows import order, so `slow.js` starts first.
 - Why not D: `consumer` depends on `slow` and cannot run before it finishes.
-- Ref: [modules/08-modules.md](../modules/08-modules.md) §4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/await#top_level_await
+- Ref: [modules/08-modules.md](../modules/08-modules.md#4-top-level-await-es2022) §4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/await#top_level_await
 
 </details>
 
@@ -1760,7 +1760,7 @@ A package's `exports` is `{ ".": { "development": "./dev.js", "node": "./node.js
 
 - Why not C: subpaths not listed in `exports` are encapsulated (`ERR_PACKAGE_PATH_NOT_EXPORTED`).
 - Why not E: order is the object's key order, not alphabetical.
-- Ref: [modules/08-modules.md](../modules/08-modules.md) §6, https://nodejs.org/api/packages.html#conditional-exports
+- Ref: [modules/08-modules.md](../modules/08-modules.md#6-package-exports-and-conditions-at-runtime) §6, https://nodejs.org/api/packages.html#conditional-exports
 
 </details>
 
@@ -1780,7 +1780,7 @@ Why must a JSON module be imported with `with { type: 'json' }`?
 - Why not A: they do not change parsing speed.
 - Why not C: JSON modules use strict JSON parsing.
 - Why not D: JSON modules export one `default` value.
-- Ref: [modules/08-modules.md](../modules/08-modules.md) §5, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/import/with
+- Ref: [modules/08-modules.md](../modules/08-modules.md#5-dynamic-import-importmeta-attributes-and-phases) §5, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/import/with
 
 </details>
 
@@ -1804,7 +1804,7 @@ Why should a Proxy `get` trap forward with `Reflect.get(target, key, receiver)` 
 - Why not A: speed is not the reason.
 - Why not C: symbol keys work with bracket access.
 - Why not D: invariants are always checked against the trap's result.
-- Ref: [modules/09-metaprogramming.md](../modules/09-metaprogramming.md) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Reflect/get
+- Ref: [modules/09-metaprogramming.md](../modules/09-metaprogramming.md#1-proxy) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Reflect/get
 
 </details>
 
@@ -1824,7 +1824,7 @@ Why should a Proxy `get` trap forward with `Reflect.get(target, key, receiver)` 
 - Why not A: the result is checked and rejected.
 - Why not B: the trap's value is not silently replaced.
 - Why not D: no path produces `undefined`.
-- Ref: [modules/09-metaprogramming.md](../modules/09-metaprogramming.md) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Proxy/Proxy/get#invariants
+- Ref: [modules/09-metaprogramming.md](../modules/09-metaprogramming.md#1-proxy) §1, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Proxy/Proxy/get#invariants
 
 </details>
 
@@ -1844,7 +1844,7 @@ Which statements about `WeakRef` and `FinalizationRegistry` are true? (Select al
 
 - Why not B: never rely on finalisation for correctness; use `using` or `try/finally`.
 - Why not D: WeakMaps are not iterable, which keeps GC unobservable.
-- Ref: [modules/09-metaprogramming.md](../modules/09-metaprogramming.md) §4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakRef
+- Ref: [modules/09-metaprogramming.md](../modules/09-metaprogramming.md#4-weak-collections-and-weak-references) §4, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakRef
 
 </details>
 
@@ -1863,7 +1863,7 @@ Which statements about `structuredClone` are true? (Select all that apply.)
 **A, C, D, E.**
 
 - Why not B: prototypes are not serialised; instances come back as plain objects.
-- Ref: [modules/11-binary-data-memory-model.md](../modules/11-binary-data-memory-model.md) §4, https://developer.mozilla.org/en-US/docs/Web/API/Window/structuredClone
+- Ref: [modules/11-binary-data-memory-model.md](../modules/11-binary-data-memory-model.md#4-structured-serialisation-and-structuredclone) §4, https://developer.mozilla.org/en-US/docs/Web/API/Window/structuredClone
 
 </details>
 
@@ -1883,7 +1883,7 @@ Four workers each run `counter[0]++` 100,000 times on an `Int32Array` over a `Sh
 - Why not A: the memory model explicitly allows this outcome for racy programs.
 - Why not C: the memory is shared; that is why the race exists.
 - Why not D: worker agents run in parallel.
-- Ref: [modules/11-binary-data-memory-model.md](../modules/11-binary-data-memory-model.md) §6, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Atomics
+- Ref: [modules/11-binary-data-memory-model.md](../modules/11-binary-data-memory-model.md#6-the-memory-model) §6, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Atomics
 
 </details>
 
@@ -1902,7 +1902,7 @@ What is the TC39 status of decorators as of 2026-10-28, and can Node 26 run `@de
 
 - Why not A and B: they are not standard; V8 14.6 rejects `@dec` syntax even with the flag.
 - Why not D: the proposal is active at Stage 2.7.
-- Ref: [modules/09-metaprogramming.md](../modules/09-metaprogramming.md) §5, https://github.com/tc39/proposals
+- Ref: [modules/09-metaprogramming.md](../modules/09-metaprogramming.md#5-decorators-stage-27-runtime-semantics) §5, https://github.com/tc39/proposals
 
 </details>
 
@@ -1926,7 +1926,7 @@ In Europe/Prague, 2026-03-29 has 23 hours. `zdt` is 2026-03-28T12:00 in Prague. 
 - Why not A: the day has 23 hours.
 - Why not C: no operation moves the clock backwards here.
 - Why not D: Temporal handles DST explicitly.
-- Ref: [modules/10-resource-management-temporal.md](../modules/10-resource-management-temporal.md) §7, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/add
+- Ref: [modules/10-resource-management-temporal.md](../modules/10-resource-management-temporal.md#7-time-zones-and-dst-precisely) §7, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/add
 
 </details>
 
@@ -1946,7 +1946,7 @@ In a block with `using a = A; using b = B;`, the body throws `E0`, and `b`'s dis
 - Why not A: the disposal error is not dropped.
 - Why not B: the body error is not dropped either.
 - Why not D: explicit resource management uses `SuppressedError`, not `AggregateError`.
-- Ref: [modules/10-resource-management-temporal.md](../modules/10-resource-management-temporal.md) §2, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/using
+- Ref: [modules/10-resource-management-temporal.md](../modules/10-resource-management-temporal.md#2-using-and-await-using) §2, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/using
 
 </details>
 
@@ -1965,7 +1965,7 @@ Which of these are part of ES2026? (Select all that apply.)
 **A, B, D.**
 
 - Why not C and E: Temporal and explicit resource management reached Stage 4 after the ES2026 cut-off and are slated for ES2027 (both already ship in Node 26).
-- Ref: [modules/01-reading-the-spec.md](../modules/01-reading-the-spec.md) §5, https://github.com/tc39/proposals/blob/main/finished-proposals.md
+- Ref: [modules/01-reading-the-spec.md](../modules/01-reading-the-spec.md#5-the-tc39-process) §5, https://github.com/tc39/proposals/blob/main/finished-proposals.md
 
 </details>
 
@@ -1985,7 +1985,7 @@ Code that calls `Math.sumPrecise` works in a browser but throws `TypeError: Math
 - Why not A: Node 26 ships most of ES2026 (Upsert, `Iterator.concat`, base64, `Error.isError`, ...).
 - Why not C: it is a language built-in, not a web API.
 - Why not D: built-ins do not depend on the module format.
-- Ref: [modules/01-reading-the-spec.md](../modules/01-reading-the-spec.md) §6, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Math/sumPrecise
+- Ref: [modules/01-reading-the-spec.md](../modules/01-reading-the-spec.md#6-editions-vs-engines-feature-detect-do-not-assume) §6, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Math/sumPrecise
 
 </details>
 
@@ -2005,7 +2005,7 @@ Which way of building a constructor that acquires several resources releases the
 - Why not A: workable but error-prone (it must track what was acquired), and cleanup errors overwrite the original.
 - Why not C: finalisers are non-deterministic.
 - Why not D: `this` is not a disposable resource being acquired, and that would dispose the object immediately.
-- Ref: [modules/10-resource-management-temporal.md](../modules/10-resource-management-temporal.md) §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DisposableStack/move
+- Ref: [modules/10-resource-management-temporal.md](../modules/10-resource-management-temporal.md#3-disposablestack-and-asyncdisposablestack) §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DisposableStack/move
 
 </details>
 
@@ -2029,7 +2029,7 @@ After a recursive `merge(config, JSON.parse(body))`, every object in the process
 - Why not A: the clone keeps the own `__proto__` data property; the next merge is still vulnerable.
 - Why not C: nothing throws.
 - Why not D: it blocks one key name, not the pollution path.
-- Ref: [modules/13-correctness-security-pitfalls.md](../modules/13-correctness-security-pitfalls.md) §1, https://cheatsheetseries.owasp.org/cheatsheets/Prototype_Pollution_Prevention_Cheat_Sheet.html
+- Ref: [modules/13-correctness-security-pitfalls.md](../modules/13-correctness-security-pitfalls.md#1-prototype-pollution) §1, https://cheatsheetseries.owasp.org/cheatsheets/Prototype_Pollution_Prevention_Cheat_Sheet.html
 
 </details>
 
@@ -2048,7 +2048,7 @@ Which regular expression is vulnerable to catastrophic backtracking on inputs li
 
 - Why not A, C: single unambiguous quantifiers backtrack linearly.
 - Why not D: bounded repetition without nesting.
-- Ref: [modules/13-correctness-security-pitfalls.md](../modules/13-correctness-security-pitfalls.md) §2, https://owasp.org/www-community/attacks/Regular_expression_Denial_of_Service_-_ReDoS
+- Ref: [modules/13-correctness-security-pitfalls.md](../modules/13-correctness-security-pitfalls.md#2-regular-expression-denial-of-service-redos) §2, https://owasp.org/www-community/attacks/Regular_expression_Denial_of_Service_-_ReDoS
 
 </details>
 
@@ -2068,7 +2068,7 @@ Which changes typically make a hot V8 property-access site faster? (Select all t
 
 - Why not B: see above.
 - Why not D: optional properties create additional maps (polymorphism).
-- Ref: [modules/12-engine-internals-v8.md](../modules/12-engine-internals-v8.md) §2–§4, https://v8.dev/blog/fast-properties
+- Ref: [modules/12-engine-internals-v8.md](../modules/12-engine-internals-v8.md#2-hidden-classes-maps-and-shapes) §2–§4, https://v8.dev/blog/fast-properties
 
 </details>
 
@@ -2088,7 +2088,7 @@ Which changes typically make a hot V8 property-access site faster? (Select all t
 - Why not A: the code runs.
 - Why not C: size limits produce different messages and no deopt.
 - Why not D: GC is unrelated to this deopt reason.
-- Ref: [modules/12-engine-internals-v8.md](../modules/12-engine-internals-v8.md) §1, https://v8.dev/docs/
+- Ref: [modules/12-engine-internals-v8.md](../modules/12-engine-internals-v8.md#1-the-pipeline) §1, https://v8.dev/docs/
 
 </details>
 
@@ -2107,7 +2107,7 @@ What does `[10, 1, 2].sort()` return?
 
 - Why not A: that needs `(a, b) => a - b`.
 - Why not C, D: no ordering rule produces these.
-- Ref: [modules/13-correctness-security-pitfalls.md](../modules/13-correctness-security-pitfalls.md) §6, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/sort
+- Ref: [modules/13-correctness-security-pitfalls.md](../modules/13-correctness-security-pitfalls.md#6-sorting) §6, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/sort
 
 </details>
 
@@ -2126,7 +2126,7 @@ Which comparators violate the "consistent comparator" contract, making the sort 
 **A, B, C, E.** A returns Booleans (never negative); B is inconsistent; C and E produce `NaN`, which is treated as 0 and breaks transitivity.
 
 - Why not D: `localeCompare` returns a consistent negative, zero or positive number.
-- Ref: [modules/13-correctness-security-pitfalls.md](../modules/13-correctness-security-pitfalls.md) §6, https://tc39.es/ecma262/#sec-array.prototype.sort
+- Ref: [modules/13-correctness-security-pitfalls.md](../modules/13-correctness-security-pitfalls.md#6-sorting) §6, https://tc39.es/ecma262/#sec-array.prototype.sort
 
 </details>
 
@@ -2148,10 +2148,11 @@ from the track directory (the path is resolved relative to `examples/`). Referen
 
 <details><summary>Answer</summary>
 
-**Reference:** `promiseAll` in [`examples/07-async-utils.ts`](../examples/07-async-utils.ts). Key points: store by index, count pending, resolve when the count reaches zero, handle the empty iterable after the loop, pass `reject` directly.
+**Reference:** `promiseAll` in [`examples/07-async-utils.ts`](../examples/lib/07-async-utils.ts). Key points: store by index, count pending, resolve when the count reaches zero, handle the empty iterable after the loop, pass `reject` directly.
 
 - Common mistakes: pushing results in completion order; forgetting the empty case (the promise never settles); wrapping each item with `new Promise` instead of `Promise.resolve`.
-- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md) §2, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all
+- Verification: [`examples/exam-hands-on.test.js`](../examples/exam-hands-on.test.js) › "input order, non-promises, empty input"
+- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md#2-the-combinators) §2, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all
 
 </details>
 
@@ -2161,10 +2162,11 @@ from the track directory (the path is resolved relative to `examples/`). Referen
 
 <details><summary>Answer</summary>
 
-**Reference:** `mapWithConcurrency` in [`examples/07-async-utils.ts`](../examples/07-async-utils.ts): `limit` workers pulling from one shared iterator.
+**Reference:** `mapWithConcurrency` in [`examples/07-async-utils.ts`](../examples/lib/07-async-utils.ts): `limit` workers pulling from one shared iterator.
 
 - Common mistakes: batching in fixed groups of `limit` (idle slots while the slowest item in a batch finishes); racing on a shared index without a single iterator; losing order.
-- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md) §3
+- Verification: [`examples/exam-hands-on.test.js`](../examples/exam-hands-on.test.js) › "bounded concurrency and ordered results"
+- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md#3-asyncawait) §3, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all
 
 </details>
 
@@ -2174,10 +2176,11 @@ from the track directory (the path is resolved relative to `examples/`). Referen
 
 <details><summary>Answer</summary>
 
-**Reference:** `debounce` in [`examples/07-async-utils.ts`](../examples/07-async-utils.ts). Clear the pending timer on every call; call `fn` with the latest arguments when the timer fires.
+**Reference:** `debounce` in [`examples/07-async-utils.ts`](../examples/lib/07-async-utils.ts). Clear the pending timer on every call; call `fn` with the latest arguments when the timer fires.
 
 - Common mistakes: calling with the first arguments; losing `this` (use an arrow wrapper or forward `this`).
-- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md) §4
+- Verification: [`examples/exam-hands-on.test.js`](../examples/exam-hands-on.test.js) › "trailing call with the latest arguments"
+- Ref: [modules/07-async-in-depth.md](../modules/07-async-in-depth.md#4-cancellation-abortcontroller-and-abortsignal) §4, https://developer.mozilla.org/en-US/docs/Web/API/Window/setTimeout
 
 </details>
 
@@ -2190,7 +2193,8 @@ from the track directory (the path is resolved relative to `examples/`). Referen
 **Reference:** `myBind` in [`examples/exam-solutions.js`](../examples/exam-solutions.js). Detect construction with `new.target` and use `Reflect.construct(fn, args, newTarget)`.
 
 - Common mistakes: using `fn.apply(thisArg)` under `new` (the instance gets the wrong `this`); forgetting that `name` and `length` are non-writable (use `Object.defineProperty`).
-- Ref: [modules/03-execution-contexts-scope-closures.md](../modules/03-execution-contexts-scope-closures.md) §5, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/bind
+- Verification: [`examples/exam-hands-on.test.js`](../examples/exam-hands-on.test.js) › "this, partial application, name, length"
+- Ref: [modules/03-execution-contexts-scope-closures.md](../modules/03-execution-contexts-scope-closures.md#5-this) §5, https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/bind
 
 </details>
 
@@ -2203,7 +2207,8 @@ from the track directory (the path is resolved relative to `examples/`). Referen
 **Reference:** `deepClone` in [`examples/exam-solutions.js`](../examples/exam-solutions.js): a `Map` from source to clone, registered _before_ recursing (that is what makes cycles work), and `Object.create(Object.getPrototypeOf(value))` with copied descriptors.
 
 - Common mistakes: registering the clone after recursion (infinite recursion on cycles); `JSON.parse(JSON.stringify(x))`; `structuredClone` (loses prototypes, which the task forbids).
-- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md) §6, [modules/11-binary-data-memory-model.md](../modules/11-binary-data-memory-model.md) §4
+- Verification: [`examples/exam-hands-on.test.js`](../examples/exam-hands-on.test.js) › "cycles, shared references, Map, Set, Date, prototypes"
+- Ref: [modules/04-objects-prototypes-classes.md](../modules/04-objects-prototypes-classes.md#6-copying-objects) §6, [modules/11-binary-data-memory-model.md](../modules/11-binary-data-memory-model.md#4-structured-serialisation-and-structuredclone) §4, https://developer.mozilla.org/en-US/docs/Web/API/Window/structuredClone
 
 </details>
 
@@ -2216,15 +2221,125 @@ from the track directory (the path is resolved relative to `examples/`). Referen
 **Reference:** `createSignal` in [`examples/exam-solutions.js`](../examples/exam-solutions.js): a `scheduled` flag plus `queueMicrotask(flush)`.
 
 - Common mistakes: notifying synchronously; using `===` (NaN never equals itself, causing endless notifications); scheduling with `setTimeout` (a task, so the UI could render intermediate state).
-- Ref: [modules/06-agents-realms-job-queue.md](../modules/06-agents-realms-job-queue.md) §4, [modules/09-metaprogramming.md](../modules/09-metaprogramming.md) §1
+- Verification: [`examples/exam-hands-on.test.js`](../examples/exam-hands-on.test.js) › "batches synchronous sets into one notification; ignores equal values"
+- Ref: [modules/06-agents-realms-job-queue.md](../modules/06-agents-realms-job-queue.md#4-the-html-event-loop-processing-model) §4, [modules/09-metaprogramming.md](../modules/09-metaprogramming.md#1-proxy) §1, https://developer.mozilla.org/en-US/docs/Web/API/Window/queueMicrotask
 
 </details>
 
 ---
 
+## Complete Scoring Key
+
+Covers all 100 items in reading order (`Q-JSI-001`–`Q-JSI-100`). For `multi` questions, all listed letters must be selected with no extra options; hands-on tasks `H1`–`H6` are verified by running `SOLUTIONS=./exam-solutions.js node --test examples/exam-hands-on.test.js` (or your own solution path).
+
+| Question ID   | Domain                 | Type     | Difficulty | Key / Task    | Module    |
+| ------------- | ---------------------- | -------- | ---------- | ------------- | --------- |
+| **Q-JSI-001** | Types and coercion     | single   | 1          | B             | Module 02 |
+| **Q-JSI-002** | Types and coercion     | multi    | 2          | A, D          | Module 02 |
+| **Q-JSI-003** | Types and coercion     | ordering | 2          | A             | Module 02 |
+| **Q-JSI-004** | Types and coercion     | scenario | 2          | B             | Module 13 |
+| **Q-JSI-005** | Types and coercion     | single   | 1          | C             | Module 02 |
+| **Q-JSI-006** | Types and coercion     | multi    | 3          | A, B, D       | Module 02 |
+| **Q-JSI-007** | Types and coercion     | single   | 2          | C             | Module 02 |
+| **Q-JSI-008** | Types and coercion     | single   | 1          | B             | Module 02 |
+| **Q-JSI-009** | Types and coercion     | single   | 2          | B             | Module 02 |
+| **Q-JSI-010** | Types and coercion     | multi    | 2          | A, B, C       | Module 02 |
+| **Q-JSI-011** | Types and coercion     | single   | 3          | B             | Module 02 |
+| **Q-JSI-012** | Types and coercion     | multi    | 3          | A, B, C, E    | Module 02 |
+| **Q-JSI-013** | Types and coercion     | single   | 2          | C             | Module 02 |
+| **Q-JSI-014** | Types and coercion     | single   | 1          | C             | Module 02 |
+| **Q-JSI-015** | Types and coercion     | single   | 2          | B             | Module 02 |
+| **Q-JSI-016** | Types and coercion     | single   | 2          | B             | Module 02 |
+| **Q-JSI-017** | Scope and closures     | single   | 1          | B             | Module 03 |
+| **Q-JSI-018** | Scope and closures     | single   | 2          | D             | Module 03 |
+| **Q-JSI-019** | `this`                 | single   | 2          | C             | Module 03 |
+| **Q-JSI-020** | `this`                 | multi    | 2          | A, C, D       | Module 03 |
+| **Q-JSI-021** | Scope and closures     | scenario | 3          | B             | Module 03 |
+| **Q-JSI-022** | `this`                 | scenario | 1          | B             | Module 03 |
+| **Q-JSI-023** | Scope and closures     | single   | 3          | B             | Module 03 |
+| **Q-JSI-024** | Scope and closures     | single   | 2          | B             | Module 03 |
+| **Q-JSI-025** | Scope and closures     | single   | 2          | B             | Module 03 |
+| **Q-JSI-026** | Scope and closures     | single   | 2          | B             | Module 03 |
+| **Q-JSI-027** | Scope and closures     | single   | 2          | B             | Module 04 |
+| **Q-JSI-028** | Objects and prototypes | single   | 2          | B             | Module 04 |
+| **Q-JSI-029** | Objects and prototypes | single   | 1          | B             | Module 04 |
+| **Q-JSI-030** | Classes                | single   | 2          | B             | Module 04 |
+| **Q-JSI-031** | Classes                | scenario | 3          | B             | Module 04 |
+| **Q-JSI-032** | Objects and prototypes | multi    | 2          | A, C, E       | Module 04 |
+| **Q-JSI-033** | Objects and prototypes | single   | 2          | B             | Module 06 |
+| **Q-JSI-034** | Objects and prototypes | single   | 1          | B             | Module 04 |
+| **Q-JSI-035** | Classes                | single   | 2          | B             | Module 04 |
+| **Q-JSI-036** | Classes                | single   | 2          | B             | Module 04 |
+| **Q-JSI-037** | Classes                | single   | 2          | B             | Module 04 |
+| **Q-JSI-038** | Classes                | single   | 3          | B             | Module 04 |
+| **Q-JSI-039** | Classes                | single   | 2          | D             | Module 04 |
+| **Q-JSI-040** | Classes                | scenario | 3          | C             | Module 04 |
+| **Q-JSI-041** | Objects and prototypes | single   | 2          | A             | Module 04 |
+| **Q-JSI-042** | Objects and prototypes | multi    | 2          | A, B, D       | Module 04 |
+| **Q-JSI-043** | Objects and prototypes | single   | 2          | A             | Module 04 |
+| **Q-JSI-044** | Objects and prototypes | scenario | 2          | B             | Module 02 |
+| **Q-JSI-045** | Objects and prototypes | single   | 1          | B             | Module 02 |
+| **Q-JSI-046** | Objects and prototypes | single   | 2          | B             | Module 04 |
+| **Q-JSI-047** | Objects and prototypes | single   | 2          | B             | Module 04 |
+| **Q-JSI-048** | Objects and prototypes | single   | 1          | B             | Module 04 |
+| **Q-JSI-049** | Objects and prototypes | scenario | 2          | B             | Module 04 |
+| **Q-JSI-050** | Iterators              | multi    | 2          | A, C, D       | Module 05 |
+| **Q-JSI-051** | Generators             | single   | 2          | A             | Module 05 |
+| **Q-JSI-052** | Iterators              | single   | 1          | A             | Module 05 |
+| **Q-JSI-053** | Iterators              | multi    | 2          | A, C, E       | Module 05 |
+| **Q-JSI-054** | Async iteration        | scenario | 3          | B             | Module 05 |
+| **Q-JSI-055** | Event loop             | ordering | 1          | B             | Module 06 |
+| **Q-JSI-056** | Event loop             | ordering | 2          | A             | Module 06 |
+| **Q-JSI-057** | Event loop             | ordering | 3          | A             | Module 06 |
+| **Q-JSI-058** | Event loop             | single   | 2          | B             | Module 06 |
+| **Q-JSI-059** | Event loop             | scenario | 2          | B             | Module 06 |
+| **Q-JSI-060** | Event loop             | single   | 2          | B             | Module 06 |
+| **Q-JSI-061** | Event loop             | multi    | 3          | B, C, E       | Module 06 |
+| **Q-JSI-062** | Event loop             | single   | 2          | B             | Module 06 |
+| **Q-JSI-063** | Event loop             | single   | 2          | B             | Module 07 |
+| **Q-JSI-064** | Async patterns         | single   | 1          | B             | Module 07 |
+| **Q-JSI-065** | Async patterns         | multi    | 2          | A, B, C       | Module 07 |
+| **Q-JSI-066** | Async patterns         | scenario | 2          | B             | Module 07 |
+| **Q-JSI-067** | Async patterns         | single   | 2          | B             | Module 07 |
+| **Q-JSI-068** | Async patterns         | single   | 1          | B             | Module 07 |
+| **Q-JSI-069** | Async patterns         | single   | 2          | B             | Module 07 |
+| **Q-JSI-070** | Async patterns         | scenario | 3          | B             | Module 07 |
+| **Q-JSI-071** | Async patterns         | multi    | 2          | A, B, D       | Module 07 |
+| **Q-JSI-072** | Async patterns         | single   | 3          | B             | Module 07 |
+| **Q-JSI-073** | Modules                | single   | 2          | B             | Module 08 |
+| **Q-JSI-074** | Modules                | scenario | 2          | B             | Module 08 |
+| **Q-JSI-075** | Modules                | ordering | 3          | B             | Module 08 |
+| **Q-JSI-076** | Modules                | multi    | 2          | A, B, D       | Module 08 |
+| **Q-JSI-077** | Modules                | single   | 1          | B             | Module 08 |
+| **Q-JSI-078** | Metaprogramming        | single   | 2          | B             | Module 09 |
+| **Q-JSI-079** | Metaprogramming        | single   | 3          | C             | Module 09 |
+| **Q-JSI-080** | Memory                 | multi    | 2          | A, C, E       | Module 09 |
+| **Q-JSI-081** | Binary data            | multi    | 2          | A, C, D, E    | Module 11 |
+| **Q-JSI-082** | Memory model           | scenario | 3          | B             | Module 11 |
+| **Q-JSI-083** | Metaprogramming        | single   | 3          | C             | Module 09 |
+| **Q-JSI-084** | Modern ECMAScript      | single   | 2          | B             | Module 10 |
+| **Q-JSI-085** | Modern ECMAScript      | single   | 2          | C             | Module 10 |
+| **Q-JSI-086** | Modern ECMAScript      | multi    | 1          | A, B, D       | Module 01 |
+| **Q-JSI-087** | Modern ECMAScript      | scenario | 3          | B             | Module 01 |
+| **Q-JSI-088** | Modern ECMAScript      | single   | 2          | B             | Module 10 |
+| **Q-JSI-089** | Security               | scenario | 2          | B             | Module 13 |
+| **Q-JSI-090** | Security               | single   | 2          | B             | Module 13 |
+| **Q-JSI-091** | Performance            | multi    | 2          | A, C, E       | Module 12 |
+| **Q-JSI-092** | Performance            | single   | 3          | B             | Module 12 |
+| **Q-JSI-093** | Correctness            | single   | 1          | B             | Module 13 |
+| **Q-JSI-094** | Correctness            | multi    | 3          | A, B, C, E    | Module 13 |
+| **Q-JSI-095** | Async patterns         | hands-on | 2          | hands-on (H1) | Module 07 |
+| **Q-JSI-096** | Async patterns         | hands-on | 2          | hands-on (H2) | Module 07 |
+| **Q-JSI-097** | Event loop             | hands-on | 1          | hands-on (H3) | Module 07 |
+| **Q-JSI-098** | Scope and closures     | hands-on | 3          | hands-on (H4) | Module 03 |
+| **Q-JSI-099** | Objects and prototypes | hands-on | 3          | hands-on (H5) | Module 04 |
+| **Q-JSI-100** | Event loop             | hands-on | 2          | hands-on (H6) | Module 06 |
+
+---
+
 ## Mock exams
 
-### Mock A · Senior JavaScript technical screen (interview format)
+### Mock A · JavaScript technical screen (interview format)
 
 **Format:** 60 minutes. Part 1: 20 knowledge questions, 30 minutes, no tools. Part 2: one hands-on task, 30 minutes, with a Node 26 runtime, followed by the verification script.
 
@@ -2237,7 +2352,7 @@ from the track directory (the path is resolved relative to `examples/`). Referen
 
 - Part 1: 1 point per correct answer; `multi` questions score only if every correct option and no incorrect option is selected. Maximum 20.
 - Part 2: 10 points if all H2 tests pass; 5 points if they pass but the solution batches in fixed groups; 0 otherwise. Explain the design for up to 5 more points (shared iterator, ordering, failure behaviour).
-- **Total 35.** Indicative bands for a senior loop: ≥ 28 strong hire signal; 22–27 hire signal; 15–21 mixed; < 15 not yet senior on JavaScript fundamentals.
+- **Total 35.** Indicative bands for a technical loop: ≥ 28 strong hire signal; 22–27 hire signal; 15–21 mixed; < 15 foundational gaps on JavaScript fundamentals.
 
 ### Mock B · JSA-41-01-shaped practice (40 items, 60 minutes)
 
@@ -2250,6 +2365,6 @@ Mirrors the published structure of OpenEDG JS Institute's JSA-41-01 (40 items, 6
 | Built-in Objects (27%) | 11 | 002, 004, 006, 053, 065, 084, 085, 086, 087, 093, 094 |
 | Advanced Functions (25%) | 10 | 017, 018, 019, 021, 023, 051, 052, 056, 068, 069 |
 
-**Coverage:** All 9 items in the Classes section are dedicated class questions from the bank.
+**Coverage:** 5 of the 9 Classes-section items are dedicated class questions (030, 031, 035, 036, 037); 022 (`this`), 033 (objects/prototypes), 083 (metaprogramming) and 088 (modern ECMAScript) are cross-domain items.
 
 **Scoring key:** 1 point per item (all-or-nothing for `multi`); maximum 40. The official passing score was not published on the pages checked; this track uses 70% (28/40) as a practice threshold.

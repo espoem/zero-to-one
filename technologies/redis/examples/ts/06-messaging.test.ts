@@ -11,7 +11,7 @@ import {
   IdempotentProducerTable,
   ListQueue,
   disconnectTime,
-} from './src/streams.ts';
+} from './lib/streams.ts';
 
 test('auto IDs are <ms>-<seq> and strictly increasing even when the clock goes backwards', () => {
   fc.assert(

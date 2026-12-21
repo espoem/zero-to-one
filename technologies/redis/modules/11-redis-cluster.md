@@ -5,7 +5,7 @@ Redis Cluster shards one keyspace across several primaries, each with replicas, 
 > [!NOTE]
 > Partitioning theory (hash vs range, consistent hashing, rebalancing, request routing) is owned by [data-systems M08](../../../architecture/data-systems/modules/08-partitioning-sharding-and-routing.md); consistent-hashing algorithms by [dsa M13](../../../algorithms/dsa/modules/13-probabilistic-data-structures-and-randomized-algorithms.md#5-consistent-hashing-algorithms). Redis Cluster uses neither consistent hashing nor a ring: it uses a fixed slot table, a form of the "fixed number of partitions" strategy.
 
-**Executable proofs:** [`examples/ts/11-cluster.test.ts`](../examples/ts/11-cluster.test.ts) with [`src/cluster.ts`](../examples/ts/src/cluster.ts) (CRC16, hash tags, a simulated cluster with migration and a redirect-following client); [`examples/ts/integration/11-cluster.test.ts`](../examples/ts/integration/11-cluster.test.ts) (builds a real 3-node cluster from spawned processes; ran green on 7.0.15). [`docker-compose.yml`](../docker-compose.yml) has a 6-node profile for the owner's machine.
+**Executable proofs:** [`examples/ts/11-cluster.test.ts`](../examples/ts/11-cluster.test.ts) with [`lib/cluster.ts`](../examples/ts/lib/cluster.ts) (CRC16, hash tags, a simulated cluster with migration and a redirect-following client); [`examples/ts/integration/11-cluster.test.ts`](../examples/ts/integration/11-cluster.test.ts) (builds a real 3-node cluster from spawned processes; ran green on 7.0.15). [`docker-compose.yml`](../docker-compose.yml) has a 6-node profile for the owner's machine.
 
 ---
 
@@ -378,6 +378,83 @@ Valkey 9.0 (announced October 2025) shipped two cluster features Redis does not 
 | Cluster clients route transparently | simulated client | `a cluster client follows redirections …` |
 | Election delay, last failover wins | two tests | — (automatic failover and write loss under partition: **compose cluster profile + network partition, not executed**) |
 | Atomic slot migration (8.4+/Valkey 9) | — | **not executed** (needs 8.4+) |
+
+---
+
+## Key Algorithms in Code
+
+### Key-to-slot mapping with hash tags
+
+<!-- algorithm: KEYSLOT lib=../examples/ts/lib/cluster.ts#keySlot -->
+
+```text
+KEYSLOT(key)
+1   bytes ← UTF8(key)
+2   // invariant: if key has '{' and a later '}' with at least one byte between them,
+3   //            hash only the bytes between first '{' and first following '}'; otherwise hash all bytes
+4   tag ← HASH_TAG(bytes)
+5   crc ← 0
+6   for each byte in tag do
+7       crc ← crc XOR (byte << 8)
+8       for i ← 0 to 7 do
+9           crc ← (crc AND 0x8000) ≠ 0 ? ((crc << 1) XOR 0x1021) AND 0xFFFF : (crc << 1) AND 0xFFFF
+10  return crc AND 16383
+```
+
+The invariant holds because hash-tag extraction is a deterministic substring rule and CRC-16/XMODEM is a pure function of the selected bytes, so keys sharing a non-empty hash tag always map to the same slot. Time is $O(|key|)$, and the slot space is fixed at 16 384. Implemented in [`../examples/ts/lib/cluster.ts`](../examples/ts/lib/cluster.ts).
+
+**Optimizations:** hash tags co-locate multi-key operations in one slot (trade-off: over-broad tags concentrate all traffic on one shard), and the fixed slot bitmap fits cluster heartbeats in 2 KB (trade-off: fixed slot granularity).
+
+### Cluster client redirection loop
+
+<!-- algorithm: CLUSTER_ROUTE lib=../examples/ts/lib/cluster.ts#ClusterClient -->
+
+```text
+CLUSTER_ROUTE(cluster, client, cmd, key, value)
+1   slot ← KEYSLOT(key); node ← client.map[slot] OR seed; asking ← false
+2   for hop ← 1 to maxRedirects do
+3       // invariant: MOVED permanently updates map[slot] to the target, while ASK redirects one request
+4       //            with ASKING and leaves the cached slot map unchanged
+5       reply ← node.EXEC(cmd, key, value, asking); asking ← false
+6       if reply starts with 'MOVED' then map[slot] ← target; node ← target; continue
+7       if reply starts with 'ASK' then node ← target; asking ← true; continue
+8       return reply
+9   error 'too many redirections'
+```
+
+The invariant holds because the client updates the slot map only on a permanent `MOVED` and treats `ASK` as a one-shot flag; the bounded loop prevents infinite redirection cycles. Work is $O(1)$ map lookup plus redirect hops. Implemented in [`../examples/ts/lib/cluster.ts`](../examples/ts/lib/cluster.ts).
+
+**Optimizations:** caching slot ownership avoids a seed-node lookup per request (trade-off: stale map entries cost a redirect until updated), and the `ASKING` flag lets migration proceed key-by-key (trade-off: a temporary redirect per key during migration).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: An intentionally shared hash tag turns one slot into a hot shard**
+
+- **Naive assumption / failure mode:** A team tags every key of a large tenant `{tenant}` so all its operations can be multi-key atomic, assuming even distribution across nodes remains roughly unchanged.
+- **Mechanism and observable signal:** All keys with the same tag hash to one slot owned by one primary, so tenant traffic lands on a single CPU core and node; `CLUSTER SHARDS`/slot statistics and client latency show one node saturated while peers idle, and requoting keys without a deliberate tag can produce `CROSSSLOT` errors on transactions.
+- **Production practice and trade-off:** Use hash tags only for keys that truly must move atomically together (a small working set), subdivide large tenants by sub-tags, and split hot reads across replicas or client-side caches; the trade-off is giving up cross-key atomicity on split keys against horizontal scale.
+
+**Case 2: Resharding a slot with live multi-key traffic produces `ASKING` failures for naive clients**
+
+- **Naive assumption / failure mode:** Clients treat `ASK` like `MOVED` and update their cached slot map, or send `ASK` without `ASKING` on the next node.
+- **Mechanism and observable signal:** During migration, keys already moved redirect via `ASK`; a client that updates its permanent map or omits `ASKING` receives a `MOVED` loop back or the target rejects the command because the slot is importing, showing repeated redirections during migration.
+- **Production practice and trade-off:** Use a cluster-aware client that implements `MOVED` (update map) and `ASK` + `ASKING` (one-off, no map update), and use atomic slot migration on 8.4+/Valkey 9 to shorten the window; the trade-off is client complexity and version requirements against manual migration fragility.
+
+## Expert and Niche Boundary Cases
+
+- **Multi-key operations across slots fail with CROSSSLOT; a hash tag fixes it — Trigger:** An `MGET` or transaction touches `user:1` and `user:2` (different slots) vs `cart:{42}` and `cart:{42}:items` (same slot). **Observable signal:** `checkSameSlot` throws `CROSSSLOT` for the untagged pair and returns one slot for the tagged pair. **Blast radius:** Multi-key features ported from standalone Redis fail at runtime on random key pairs once a cluster is introduced. **Decision/containment rule:** Audit every multi-key command/script and hash-tag deliberately or split into per-key calls. Proof: [`../examples/ts/11-cluster.test.ts`](../examples/ts/11-cluster.test.ts) › `"negative: multi-key operations across slots fail with CROSSSLOT; a hash tag fixes it"` — asserts the untagged pair throws while the tagged pair shares a slot.
+- **ASK redirects once without updating the slot map; MOVED does — Trigger:** A slot is migrating and a key has already moved to the target node while the client still caches the source owner. **Observable signal:** The source replies `ASK`; the client redirects with `ASKING` for that one request and keeps the slot map unchanged until the slot completes and a later `MOVED` updates it. **Blast radius:** Treating `ASK` as permanent or omitting `ASKING` breaks reads during resharding or poisons the client map. **Decision/containment rule:** Separate one-shot `ASK` handling from permanent `MOVED` map updates and test against a live migration. Proof: [`../examples/ts/11-cluster.test.ts`](../examples/ts/11-cluster.test.ts) › `"ASK during migration: one-off redirect with ASKING, slot map not updated; MOVED after it completes"` — asserts the ASK path does not alter the cached map while the completed migration's MOVED does.
+- **Higher `configEpoch` wins slot ownership — Trigger:** Two nodes claim the same slot after a failover with different configuration epochs. **Observable signal:** `resolveSlotOwner` keeps the current owner when the claim epoch is lower or equal and replaces it only when the claim epoch is strictly higher. **Blast radius:** Accepting a stale claim would split slot ownership and let an old primary accept writes that are later discarded. **Decision/containment rule:** Only update slot ownership on strictly higher epochs and gossip the new epoch broadly; recover split slots with `CLUSTER SETSLOT`. Proof: [`../examples/ts/11-cluster.test.ts`](../examples/ts/11-cluster.test.ts) › `"slot ownership: the claim with the higher configEpoch wins (last failover wins)"` — asserts higher-epoch claims replace current ownership and stale claims do not.
+
+## Continuity
+
+- **Previous module:** [Module 10: Replication and Sentinel](10-replication-and-sentinel.md)
+- **Next module:** [Module 12: Operations, Security, Observability and Valkey Delta](12-operations-security-observability-and-valkey.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 11 (16 384 slots, hash tags, MOVED/ASK, resharding, failover, Valkey 9 cluster delta).
+- **Cross-track ownership:** [data-systems · Module 08 §1: Partitioning Strategies: Range, Hash, and Consistent Hashing](../../../architecture/data-systems/modules/08-partitioning-sharding-and-routing.md#1-partitioning-strategies-range-hash-and-consistent-hashing) owns partitioning and sharding theory; this track adds the fixed slot space, hash tags and `MOVED`/`ASK`.
+- **Cross-track ownership:** [data-systems · Module 08 §4: Request Routing Architectures](../../../architecture/data-systems/modules/08-partitioning-sharding-and-routing.md#4-request-routing-architectures) owns routing architecture theory; this track adds cluster-aware client slot maps and migration redirection.
 
 ---
 

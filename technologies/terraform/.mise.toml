@@ -1,5 +1,9 @@
 # Toolchain for technologies/terraform. Run everything through mise:
 #   mise install && mise exec -- npm ci && mise exec -- npm test
 [tools]
-node = "26"
+node = "26.13.0"
+terraform = "1.17.0"
+opentofu = "1.13.2"
+tflint = "0.65.0"
+conftest = "0.71.1"
 "npm:typescript" = "7.0.2"

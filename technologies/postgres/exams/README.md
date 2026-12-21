@@ -14,7 +14,7 @@ PostgreSQL is an open-source project without a single vendor-neutral foundation 
    - **Official Exam Guide**: [EnterpriseDB Training & Certification](https://www.enterprisedb.com/training)
    - **Target Version**: PostgreSQL 18.x (with historical coverage of PG15–17)
    - **Format**: 65 multiple-choice, scenario-based, and architectural questions; 90 minutes; passing score 70%.
-2. **Senior Database Reliability Engineer / PostgreSQL DBA Technical Interview Loop**:
+2. **Database Reliability Engineer / PostgreSQL DBA Technical Interview Loop**:
    - Anchored in CMU 15-445/645 (Database Systems), Kleppmann's _Designing Data-Intensive Applications_ (DDIA), and production post-mortems from high-throughput deployments.
 
 ---

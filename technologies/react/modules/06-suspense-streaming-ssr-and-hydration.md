@@ -55,7 +55,7 @@ React **annotates the promise object** with `status`/`value`/`reason`. On the re
 
 ### 2.2 The promise must be cached
 
-Because the component is re-run from the top, `use(fetch(url))` creates a **new** promise on every retry; each one starts pending and suspends again. Test "NEGATIVE: a promise created during render never settles the boundary" is stuck on the fallback forever. React logs _"A component was suspended by an uncached promise…"_ when it can detect the swap during a synchronous replay.
+Because the component is re-run from the top, `use(fetch(url))` creates a **new** promise on every retry; each one starts pending and suspends again. Test "NEGATIVE: a promise created during render never settles the boundary" shows that resolving one render-created promise only triggers a retry that creates another pending promise, so the boundary stays on the fallback. React logs _"A component was suspended by an uncached promise…"_ when it can detect the swap during a synchronous replay.
 
 Where cached promises come from:
 
@@ -301,6 +301,40 @@ Semantics ([react.dev/reference/react-dom/browser](https://react.dev/reference/r
 | `browser()` server bailout → `onBrowserBailout`, clean client render | "browser()…" (2 tests) |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A static PPR shell drifts from the tree passed to `resume` after a deploy**
+
+- **Naive assumption / failure mode:** A cached prelude and serialized `postponed` state from an earlier build are expected to work after a component tree change, because the route URL and data are unchanged.
+- **Mechanism and observable signal:** `resume` streams reveal instructions that target boundary anchors created by the prerender (`B:0`, `S:0`), so a changed shell structure or missing resumable state leaves holes unrevealed or triggers hydration errors while the cached static HTML still loads.
+- **Production practice and trade-off:** Version the static shell together with its build and invalidate it when tree shape or resumable state changes, keeping the shell identical up to the holes; the trade-off is lower CDN cache hit rate on deploys against correct hole resumption.
+
+**Case 2: A hydration mismatch discards the nearest boundary's server HTML**
+
+- **Naive assumption / failure mode:** A small locale or time-zone difference in one timestamp is expected to patch that single text node during hydration.
+- **Mechanism and observable signal:** Since React 18, a mismatch causes React to throw away the server HTML of the nearest Suspense boundary (or the root) and client-render it, reporting a recoverable error such as `Hydration failed because the server rendered text didn't match the client` and replacing the DOM nodes.
+- **Production practice and trade-off:** Pass values formatted on the server or isolate genuinely client-only output inside a `browser()` boundary, accepting an extra client render for that subtree rather than hiding a structural mismatch.
+
+**Case 3: An error inside a boundary returns HTTP 200 with a fallback and a client retry**
+
+- **Naive assumption / failure mode:** A data error inside a Suspense boundary during streaming is expected to fail the response or leave the page blank like an error outside boundaries.
+- **Mechanism and observable signal:** An error inside a boundary does not fail the shell: `onError` fires, the boundary streams its fallback with a client-render marker, the response stays HTTP 200, and the browser retries rendering that boundary; without a digest returned from `onError` and server log correlation, support sees only a fallback with no cause.
+- **Production practice and trade-off:** Place boundaries around risky regions and return a stable digest from `onError` for log correlation, accepting partial degraded output instead of a 500 error page.
+
+## Expert and Niche Boundary Cases
+
+- **Conditional `use()` toggled by a side cache triggers the 19.3 DEV warning — Trigger:** a root component suspends once through `use(promise)` and on the retry reads a side cache value without calling `use()` again. **Observable signal:** the DOM eventually shows the cached value, but the development console records `called use() to suspend in a previous render but did not call use() when it finished`. **Blast radius:** the first render and retry can observe different sources, risking a race between the promise result and the side cache that React's invariant check cannot catch in production. **Decision/containment rule:** always call `use` on the cached promise on every render (a fulfilled promise returns synchronously); only `use(browser())` is designed for conditional use. Proof: [`../examples/06-suspense-ssr/suspense-ssr.test.tsx`](../examples/06-suspense-ssr/suspense-ssr.test.tsx) › `"NEGATIVE (19.3 DEV warning): calling use() only until data is cached elsewhere"` — asserts the DEV warning fires for a suspended-then-skipped `use()` call.
+- **`browser()` server bailouts report to `onBrowserBailout`, never `onError` — Trigger:** a Server-rendered Suspense boundary contains a component calling `use(browser("needs Intl in the user's browser"))`. **Observable signal:** the shell emits the fallback, `onBrowserBailout` is called once with `error.cause` equal to the reason string, `onError` is not called, and the HTML does not contain the reason text. **Blast radius:** monitoring wired only to `onError` misses every deliberate SSR opt-out and its cause; putting sensitive text in the reason still leaks into server error telemetry. **Decision/containment rule:** register `onBrowserBailout`, keep the reason non-sensitive, and size the fallback to reserve layout space. Proof: [`../examples/06-suspense-ssr/suspense-ssr.test.tsx`](../examples/06-suspense-ssr/suspense-ssr.test.tsx) › `"on the server the boundary falls back and onBrowserBailout (not onError) is called"` — asserts the callback routing, cause propagation, and absence of the reason in HTML.
+- **A pre-tagged fulfilled thenable is read synchronously — Trigger:** a promise already carries `status: 'fulfilled'` and `value: 'ready'` before being passed to `use`. **Observable signal:** inside Suspense the pre-tagged thenable renders its content as `<b>ready</b>` without triggering a rejection or missing-status error. **Blast radius:** libraries that pre-set React's thenable metadata depend on an internal shape that can change between React versions, and an incorrectly tagged promise can make `use` return a wrong value synchronously. **Decision/containment rule:** rely on documented cached promises, `lazy`, or Server Components; hand-tag thenables only behind version-pinned integration tests. Proof: [`../examples/06-suspense-ssr/suspense-ssr.test.tsx`](../examples/06-suspense-ssr/suspense-ssr.test.tsx) › `"an already-fulfilled promise with status metadata is read synchronously"` — asserts the fulfilled promise renders content without ever rendering the fallback.
+
+## Continuity
+
+- **Previous module:** [Module 05: Concurrency: Lanes, Transitions, Deferred Values & `<Activity>`](05-concurrency-lanes-transitions.md) introduces the retry lanes and transitions that Suspense uses to reveal content.
+- **Next module:** [Module 07: Server Components & the Flight Protocol](07-server-components-and-flight.md) moves data loading to the server graph and serializes the component tree over Flight.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 06 of 12, bridging client suspension with server streaming and hydration.
+- **Cross-track ownership:** [languages/javascript · Module 07 §1: A promise is a state machine plus a reaction list](../../../languages/javascript/modules/07-async-in-depth.md#1-a-promise-is-a-state-machine-plus-a-reaction-list) owns promise state and reaction semantics; this track adds React's thenable status annotation, retry scheduling and boundary reveal rules.
+- **Cross-track ownership:** [architecture/networking · Module 10 §2: HTTP/1.1 Wire Mechanics: Chunked Transfer & Pipelining](../../../architecture/networking/modules/10-http-1-1-and-http-2.md#2-http11-wire-mechanics-chunked-transfer--pipelining) owns HTTP chunked transfer and streaming wire mechanics; this track adds React's shell, inline segment/reveal script markers and buffering-proxy pitfalls.
 
 ## Interview Drill
 

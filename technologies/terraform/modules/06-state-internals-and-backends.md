@@ -348,53 +348,29 @@ Under this model:
 
 ## 7. CLRS-Style Atomic State Commit Algorithm
 
+<!-- algorithm: ATOMIC_STATE_COMMIT lib=../examples/ts/lib/terraform-model.ts#S3BackendLockManager -->
+
 ```text
-ALGORITHM: ATOMIC-STATE-COMMIT-WITH-LOCK-VALIDATION(Backend, ProposedState, ActiveLock)
-INPUT: Configured Backend storage client, ProposedState generated from apply walk, and ActiveLock handle.
-OUTPUT: Success boolean or raises ConcurrencyConflictError.
-
-PRECONDITIONS:
-  1. ActiveLock is held by current process and matches storage lock token.
-  2. ProposedState has passed schema validation and cryptographic integrity checks.
-
-1. Let StorageState = Backend.ReadRawState()
-
-// Invariant 1: Lineage must match exactly
-2. IF StorageState.Lineage != ProposedState.Lineage:
-3.     Backend.ReleaseLock(ActiveLock)
-4.     RAISE LineageMismatchError("Lineage mismatch! Attempted to commit state to unrelated backend target")
-
-// Invariant 2: Serial must follow strict monotonic ordering (OCC Check)
-5. IF StorageState.Serial != ProposedState.ExpectedBaselineSerial:
-6.     Backend.ReleaseLock(ActiveLock)
-7.     RAISE ConcurrencyConflictError("State serial conflict! Remote state was modified by a concurrent process")
-
-// Prepare updated state payload
-8. ProposedState.Serial = StorageState.Serial + 1
-9. ProposedState.TerraformVersion = CURRENT_CLI_VERSION()
-10. Let SerializedPayload = JSON-ENCODE(ProposedState)
-
-11. IF Backend.EncryptionEnforced:
-12.     SerializedPayload = ENCRYPT-AES-GCM(SerializedPayload, Backend.KeyProvider)
-
-// Execute atomic storage write
-13. Let CommitSuccess = Backend.ConditionalWrite(
-14.     Key = Backend.StateKey,
-15.     Payload = SerializedPayload,
-16.     ExpectedETag = StorageState.ETag
-17. )
-
-18. IF NOT CommitSuccess:
-19.     Backend.ReleaseLock(ActiveLock)
-20.     RAISE StorageWriteFailedError("Conditional write failed on remote storage backend")
-
-21. Backend.ReleaseLock(ActiveLock)
-
-POSTCONDITIONS:
-  1. Remote state in backend contains ProposedState with Serial incremented by exactly 1.
-  2. ActiveLock is completely released from backend storage.
-22. RETURN TRUE
+ATOMIC_STATE_COMMIT(Backend, ProposedState, ActiveLock)
+1  stored = Backend.readRawState()
+2  // invariant: lineage identity is immutable across every commit to the same state key
+3  if stored.lineage != ProposedState.lineage then release(ActiveLock); raise LineageMismatchError
+4  // invariant: compare-and-swap succeeds only when stored serial equals expected baseline serial
+5  if stored.serial != ProposedState.expectedBaselineSerial then release(ActiveLock); raise ConcurrencyConflictError
+6  ProposedState.serial = stored.serial + 1
+7  payload = serialize(ProposedState)
+8  if Backend.encryptionEnforced then payload = encryptAESGCM(payload, Backend.keyProvider)
+9  committed = Backend.conditionalWrite(key = Backend.stateKey, payload = payload, expectedETag = stored.etag)
+10 if not committed then release(ActiveLock); raise StorageWriteFailedError
+11 release(ActiveLock)
+12 return TRUE
 ```
+
+**Complexity:** $O(S)$ serialization, optional encryption, and upload time for a state payload of size $S$; lock acquisition and CAS check add one conditional storage round trip.
+
+**Optimizations:** S3 native `.tflock` conditional writes remove the DynamoDB dependency and its extra IAM surface at the cost of requiring strong consistency on the bucket; client-side AES-GCM encryption protects the payload before it reaches backend storage, while `force-unlock` trades safety for recovery speed and must be paired with process-death verification.
+
+**Implementation:** [terraform-model.ts](../examples/ts/lib/terraform-model.ts) (`S3BackendLockManager`, `StateRefactorEngine`, `executeRefresh`).
 
 ---
 
@@ -458,6 +434,34 @@ moved {
 ```
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Restoring an older state snapshot regresses the serial counter**
+
+- **Naive assumption / failure mode:** Replacing a backend state object with an older backup restores the infrastructure view without changing live resources.
+- **Mechanism and observable signal:** The serial is a monotonically increasing field stored inside the state object; an external backup restore lowers the serial and restores an older resource address set, so the next plan sees missing resource records and proposes creating duplicates for infrastructure that still exists.
+- **Production practice and trade-off:** Treat state restores as incident operations under a verified lock, compare lineage, serial, and resource addresses before applying, and reconcile addresses that vanished via `import` or `moved`; slower recovery prevents orphaned cloud assets and duplicate creation.
+
+**Case 2: Hand-edited state pushed after matching lineage validation**
+
+- **Naive assumption / failure mode:** `terraform state push` is safe because Terraform rejects mismatched lineage and serial metadata.
+- **Mechanism and observable signal:** A pulled local JSON can be edited and its serial incremented so lineage and serial checks pass, yet resource addresses then point at different physical IDs than the plan and CI history record; the next plan shows unexpected updates or destroys outside peer review.
+- **Production practice and trade-off:** Prefer declarative `moved`, `import`, and `removed` blocks for address changes and reserve `state push` for disaster recovery with a reviewed snapshot; declarative refactors take a release cycle, while manual pushes remain a last-resort recovery tool.
+
+## Expert and Niche Boundary Cases
+
+- **S3 lockfile mutual exclusion — Trigger:** Two operators attempt to apply against the same S3 state key while the first holds the conditional lock object. **Observable signal:** The second acquisition throws `StateLockError` exposing the active lock ID and owner, and succeeds only after the first releases. **Blast radius:** Without mutual exclusion both writers can overwrite each other's serial and lose resources from state. **Decision/containment rule:** Use `use_lockfile = true` and never share a state key across concurrent pipelines. Proof: [`../examples/ts/06-state-internals-and-backends.test.ts`](../examples/ts/06-state-internals-and-backends.test.ts) › `"S3 backend with use_lockfile enforces mutual exclusion"` — asserts the second acquire throws `StateLockError` with the active owner and a release permits reacquisition.
+- **Force-unlock stale writer CAS violation — Trigger:** An operator force-unlocks a slow job, a second job writes serial 11 from baseline 10, and the first job then tries to write with the stale baseline 10. **Observable signal:** `writeState` throws `CAS violation: expected serial 10, current state serial is 11`, preventing silent overwrite. **Blast radius:** The stale job fails and must reconcile its planned resources, while state stays at the newer serial. **Decision/containment rule:** Only force-unlock after confirming the original process is dead and require stale plans to re-plan. Proof: [`../examples/ts/06-state-internals-and-backends.test.ts`](../examples/ts/06-state-internals-and-backends.test.ts) › `"production gotcha: force-unlock race condition causes concurrent write corruption"` — asserts the stale baseline write is rejected by the serial CAS check.
+- **Lineage immutability — Trigger:** A write targets an existing state key with a different lineage UUID. **Observable signal:** `writeState` throws `State lineage mismatch` even when the serial equals the expected value. **Blast radius:** A foreign state cannot overwrite the target backend, preventing cross-environment state corruption. **Decision/containment rule:** Never copy state between environments; recreate lineage through backend initialization or explicit import. Proof: [`../examples/ts/06-state-internals-and-backends.test.ts`](../examples/ts/06-state-internals-and-backends.test.ts) › `"state v4 structure invariants: lineage immutability and monotonic serial"` — asserts a foreign-lineage state is rejected with `State lineage mismatch`.
+
+## Continuity
+
+- **Previous module:** [Module 05: Variables, Outputs, Custom Conditions, Ephemeral Values, and Write-Only Secrets](05-variables-outputs-validation-and-secrets.md)
+- **Next module:** [Module 07: Module Design, Scoping, Versioning, OCI Sources, and Declarative Refactoring](07-module-design-and-composition.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Ordered route stop 06 of 12, the state persistence, locking, and lineage subsystem.
+- **Cross-track ownership:** [data-systems · Module 05 §4: Concurrency Control Mechanisms](../../../architecture/data-systems/modules/05-transactions-acid-and-isolation-levels.md#4-concurrency-control-mechanisms) owns optimistic concurrency control and compare-and-swap theory; this track adds `.tfstate` serial and lineage compare-and-swap semantics for remote state commits.
+- **Cross-track ownership:** [distributed-systems · Module 08 §4: Fencing Tokens: Storage-Level Mutual Exclusion](../../../architecture/distributed-systems/modules/08-distributed-coordination-and-locks.md#4-fencing-tokens-storage-level-mutual-exclusion) owns fencing-token mutual exclusion; this track adds S3 native `.tflock` locking and `force-unlock` recovery hazards.
 
 ## Interview Drill
 
@@ -525,11 +529,11 @@ Storing state in Git introduces three critical failures:
 
 ## 12. Proof Map & Executable Verifications
 
-The state serialization schemas, S3 locking invariants, and declarative refactoring mechanics detailed in this module are backed by executable proofs in the test suite:
+The state schema, locking, and CAS mechanics detailed in this module are backed by executable proofs in the test suite:
 
 | Theoretical Concept | Test Assertion / Specification | Test File Reference |
 | :-- | :-- | :-- |
-| **State Schema v4 Validation** | Invariant checking on lineage, serial, and resource records | [`../examples/ts/06-state-internals-and-backends.test.ts`](../examples/ts/06-state-internals-and-backends.test.ts) |
-| **Optimistic Concurrency Control** | Compare-And-Swap rejection on serial mismatch | [`../examples/ts/06-state-internals-and-backends.test.ts`](../examples/ts/06-state-internals-and-backends.test.ts) |
-| **S3 Native Lockfile Protocol** | Conditional write simulation and lock contention | [`../examples/ts/06-state-internals-and-backends.test.ts`](../examples/ts/06-state-internals-and-backends.test.ts) |
-| **Declarative `moved` Blocks** | Readdressing verification without resource recreation | [`../examples/ts/06-state-internals-and-backends.test.ts`](../examples/ts/06-state-internals-and-backends.test.ts) |
+| **S3 Native Lockfile Protocol** | `S3 backend with use_lockfile enforces mutual exclusion` | [`../examples/ts/06-state-internals-and-backends.test.ts`](../examples/ts/06-state-internals-and-backends.test.ts) |
+| **Optimistic Concurrency Control** | `production gotcha: force-unlock race condition causes concurrent write corruption` | [`../examples/ts/06-state-internals-and-backends.test.ts`](../examples/ts/06-state-internals-and-backends.test.ts) |
+| **State Schema v4 Invariants** | `state v4 structure invariants: lineage immutability and monotonic serial` | [`../examples/ts/06-state-internals-and-backends.test.ts`](../examples/ts/06-state-internals-and-backends.test.ts) |
+| **Declarative `moved` and `import` References** | See Module 07 and Module 09 suites for refactoring and import proofs | [`07-module-design-and-composition.test.ts`](../examples/ts/07-module-design-and-composition.test.ts), [`09-import-refactoring-and-drift.test.ts`](../examples/ts/09-import-refactoring-and-drift.test.ts) |

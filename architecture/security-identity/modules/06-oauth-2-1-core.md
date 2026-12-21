@@ -191,6 +191,74 @@ Developers frequently confuse the operational roles of `state`, `code_challenge`
 
 ---
 
+<!-- algorithm: PKCE_DERIVE_CHALLENGE lib=../examples/lib/06-oauth.ts#deriveCodeChallenge -->
+
+## Algorithm: OAuth 2.1 PKCE and Refresh Token Rotation
+
+Implementation: [`examples/lib/06-oauth.ts`](../examples/lib/06-oauth.ts) and [`examples/lib/06-refresh-token-manager.ts`](../examples/lib/06-refresh-token-manager.ts).
+
+```text
+PKCE_DERIVE_CHALLENGE(verifier, method)
+1  if method = "plain" then throw ERROR("OAuth 2.1 forbids plain")
+2  digest ← SHA-256(verifier)
+3  return base64url-no-padding(digest)
+// invariant: only S256 is accepted and the verifier never appears in the front channel
+```
+
+The method check rejects the OAuth 2.0 `plain` downgrade before hashing, and the returned challenge is a one-way commitment that cannot yield the verifier from URL logs.
+
+<!-- algorithm: REFRESH_TOKEN_ROTATE lib=../examples/lib/06-refresh-token-manager.ts#RefreshTokenManagerCore -->
+
+```text
+REFRESH_TOKEN_ROTATE(manager, familyId, submitted, nextToken)
+1  fam ← manager.families[familyId]
+2  if fam = NIL then return FAIL("invalid_grant")
+3  if fam.compromised then return FAIL("family_compromised")
+4  if submitted in fam.invalidatedTokens then
+5      fam.compromised ← TRUE
+6      return FAIL("token_reuse_detected_family_revoked")
+7  if fam.currentToken ≠ submitted then
+8      fam.compromised ← TRUE
+9      return FAIL("unknown_token_family_revoked")
+10 fam.invalidatedTokens.add(submitted)
+11 fam.currentToken ← nextToken
+12 return OK
+// invariant: once compromised, every token in the family is rejected
+```
+
+A valid rotation retires the submitted token and installs its successor; any replay of a retired token flips the whole family to compromised, so the attacker and the legitimate client both lose access until re-authentication.
+
+**Complexity:** PKCE derivation is $O(n)$ over verifier length with one SHA-256 pass; token rotation is $O(1)$ expected time for map/set operations and $O(|F|)$ space for the invalidated-token set of a family.
+
+**Optimizations:** Storing only retired token strings in a hash set makes reuse detection $O(1)$ instead of scanning rotation history; rejecting the plain method before hashing avoids wasted work, at the cost of keeping the family's invalidated-token set for the refresh-token lifetime.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Stolen refresh token replayed after a legitimate rotation**
+
+- **Naive assumption / failure mode:** Believing a refresh token is safe if the attacker only obtains an old copy that the legitimate client already rotated.
+- **Mechanism and observable signal:** The attacker presents retired `RT_1`; the server detects it in the invalidated set, revokes the entire family, and logs `token_reuse_detected_family_revoked` while the legitimate client's next refresh fails with `family_compromised`.
+- **Production practice and trade-off:** Always rotate refresh tokens with family-level reuse detection and alert on the reuse event; the trade-off is that a stolen old token forces the legitimate user to re-authenticate, accepting temporary availability loss to stop persistent theft.
+
+**Case 2: Native app redirect URI matched with a path prefix**
+
+- **Naive assumption / failure mode:** Allowing `redirect_uri` values that start with the registered client origin, assuming that only paths on the client's domain can be reached.
+- **Mechanism and observable signal:** An attacker chains an open redirector on the client domain so the authorization code is sent to the attacker's host; the authorization log shows a callback with an extra path or query fragment not present in the registered URI.
+- **Production practice and trade-off:** Require full byte-for-byte URI equality and reject wildcard or prefix rules, with only a narrowly scoped loopback-port exception for native apps; the trade-off is more registration friction for legitimate redirect variations.
+
+## Expert and Niche Boundary Cases
+
+- **OAuth 2.1 `plain` PKCE downgrade — Trigger:** A client sends `code_challenge_method=plain` or derives a challenge with `plain`. **Observable signal:** Challenge derivation throws the `plain` rejection instead of returning the verifier as a challenge. **Blast radius:** A plain challenge exposes the verifier in the authorization URL, letting any log or proxy reader redeem intercepted codes. **Decision/containment rule:** Accept only `S256` and reject `plain` before issuing or storing any authorization code. Proof: [`../examples/06-oauth-pkce-flow.test.ts`](../examples/06-oauth-pkce-flow.test.ts) › `"strictly forbids code_challenge_method=plain under OAuth 2.1 rules"` — asserts the `plain` rejection throws.
+- **Redirect URI case, subdomain, or suffix variation — Trigger:** A request uses an uppercase path, a subdomain prefix, or an appended `/open-redirect` suffix relative to the registered redirect URI. **Observable signal:** Exact string comparison returns false while the registered URI returns true. **Blast radius:** Loose matching plus any open redirect on the client domain leaks authorization codes to an attacker. **Decision/containment rule:** Compare the complete registered URI byte-for-byte and forbid open redirectors on callback paths. Proof: [`../examples/06-oauth-pkce-flow.test.ts`](../examples/06-oauth-pkce-flow.test.ts) › `"enforces exact byte-for-byte Redirect-URI string comparison"` — asserts exact match true and false for suffix, subdomain, and case variants.
+- **Retired refresh token reused after two rotations — Trigger:** An adversary replays `RT_1` after the client rotated `RT_1 -> RT_2 -> RT_3`. **Observable signal:** The replay fails with `token_reuse_detected_family_revoked` and the family becomes inactive, so `RT_3` also fails with `family_compromised`. **Blast radius:** Only that token family is revoked; other sessions and families remain usable. **Decision/containment rule:** Mark the family compromised on reuse and revoke active refresh and access tokens derived from it. Proof: [`../examples/06-oauth-pkce-flow.test.ts`](../examples/06-oauth-pkce-flow.test.ts) › `"demonstrates Refresh Token Rotation (RTR) and automated family revocation upon reuse"` — asserts both rotations succeed, the replay fails with reuse detection, and the active token is then rejected.
+
+## Continuity
+
+- **Previous module:** [Module 05: Web Sessions, Cookie Security & Browser Defense Architecture](05-sessions-cookies-and-browser-security.md) — protects the browser channel that carries OAuth transactions.
+- **Next module:** [Module 07: OpenID Connect (OIDC), Identity Federation & Token Exchange](07-oidc-and-federation.md) — layers authentication assertions and federation atop OAuth 2.1 authorization.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#2-mastery-ladder) — Stop 2 (Identity, Tokens & PKI); the authorization-code foundation for OIDC and BFF topics.
+- **Cross-track ownership:** [system-design · Module 26 §3: Architectural Authentication, Authorization, and Identity Taxonomy](../../system-design/modules/26-secure-by-design-architecture.md#3-architectural-authentication-authorization-and-identity-taxonomy) owns the architectural auth taxonomy and BFF/RTR custody composition; this track owns OAuth 2.1 protocol hardening, PKCE, redirect-URI matching, and refresh-family revocation mechanics.
+
 ## Interview Drill
 
 <details><summary>1. A security engineer reviews a confidential backend microservice that uses the Authorization Code flow with a secret `client_secret`. The developer asks: "Since we are a confidential client with a server-side secret, can we skip PKCE?" How do you respond?</summary>

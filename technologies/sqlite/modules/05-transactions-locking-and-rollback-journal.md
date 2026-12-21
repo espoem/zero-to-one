@@ -41,6 +41,28 @@ The pager moves each connection through five states ([lockingv3](https://www.sql
 | `PENDING` | wait for readers to drain | existing `SHARED` holders only. **New SHARED requests are refused.** | a writer that needs `EXCLUSIVE` while readers are present |
 | `EXCLUSIVE` | write to the database file | nothing | commit, cache spill, or `BEGIN EXCLUSIVE` |
 
+<!-- algorithm: LOCK-ACQUIRE lib=../examples/ts/lib/05-lock-protocol.ts#RollbackLockManager -->
+
+```text
+LOCK-ACQUIRE(conn, target)
+  1  state ← conn.lock_state
+  2  if target = SHARED and state = UNLOCKED
+  3      if any other connection holds PENDING or EXCLUSIVE: return BUSY
+  4      state ← SHARED
+  5  if target = RESERVED and state ∉ {RESERVED, PENDING, EXCLUSIVE}
+  6      // invariant: at most one connection holds RESERVED, PENDING or EXCLUSIVE
+  7      if any other connection holds RESERVED, PENDING or EXCLUSIVE
+  8          if state = SHARED: return BUSY        ▹ deferred-upgrade deadlock: do not wait
+  9          return BUSY
+ 10      state ← RESERVED
+ 11  if target = EXCLUSIVE and state ∈ {RESERVED, PENDING}
+ 12      if any other connection holds any lock: state ← PENDING; return WAIT
+ 13      state ← EXCLUSIVE
+ 14  return OK
+```
+
+**Optimizations:** the state-machine check consults only the other connections' five-valued lock states, O(N) over open connections with O(1) storage per connection; PENDING makes readers drain in finite time so writers cannot starve, and the immediate BUSY on a deferred upgrade avoids sleeping through an unavoidable cycle. The trade-off is database-granularity locking: two writers to disjoint rows still serialise. Implemented in [`../examples/ts/lib/05-lock-protocol.ts`](../examples/ts/lib/05-lock-protocol.ts), bounded-checked by `../examples/ts/tla/05-lock-states.tla.ts`.
+
 ```mermaid
 flowchart LR
     U["UNLOCKED"] -->|"first read"| S["SHARED"]
@@ -285,7 +307,7 @@ HANDLE-BUSY(stmt_kind, in_explicit_txn)
   6      retry the statement (or rely on busy_timeout)
 ```
 
-This track's wrapper, [`examples/ts/retry.ts`](../examples/ts/retry.ts), encodes the procedure for the common case. It always starts with `BEGIN IMMEDIATE`, and on a retryable error it rolls back and **re-runs the whole function**, never resuming:
+This track's wrapper, [`examples/ts/retry.ts`](../examples/ts/lib/retry.ts), encodes the procedure for the common case. It always starts with `BEGIN IMMEDIATE`, and on a retryable error it rolls back and **re-runs the whole function**, never resuming:
 
 ```ts
 export function writeTx<T>(db: Database.Database, fn: () => T, opts: RetryOptions = {}): T {
@@ -358,6 +380,39 @@ Internally, statement-level atomicity, savepoints and the `ABORT` algorithm use 
 8. **`node:sqlite` with the default `timeout: 0`** returns `SQLITE_BUSY` on the first contention. Set `timeout` explicitly.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: An abandoned `iterate()` result keeps a SHARED lock open**
+
+- **Naive assumption / failure mode:** A handler steps an iterator once, returns the first row, and assumes the read transaction ended when the function returned.
+- **Mechanism and observable signal:** A statement that has returned `SQLITE_ROW` and has not been reset still holds its read transaction and SHARED lock; another connection's `COMMIT` returns `SQLITE_BUSY` until the iterator is exhausted, `return()`-ed, or the statement is finalized.
+- **Production practice and trade-off:** Consume rows with `.all()`/`.get()`, or break from `for...of` so the iterator's `return()` resets the statement; materialized results cost memory but release locks deterministically and avoid starving writers.
+
+**Case 2: A failed `COMMIT` is treated as a rolled-back transaction**
+
+- **Naive assumption / failure mode:** Application code catches `SQLITE_BUSY` from `COMMIT`, logs the failure, and assumes the transaction was aborted.
+- **Mechanism and observable signal:** `COMMIT` failed to acquire EXCLUSIVE because readers held SHARED; the transaction, its uncommitted changes and the PENDING lock remain held, so later statements still see the dirty rows and new readers are refused.
+- **Production practice and trade-off:** Retry `COMMIT` after a short wait (the busy handler may already do so) or explicitly `ROLLBACK`; holding PENDING while retrying protects the writer from starvation but blocks new readers, so bound the retry window.
+
+**Case 3: Defensive mode silently refuses `journal_mode=OFF`**
+
+- **Naive assumption / failure mode:** Code enables `PRAGMA journal_mode = OFF` for a bulk load and assumes it either takes effect or throws an error.
+- **Mechanism and observable signal:** better-sqlite3 13 opens in defensive mode and rejects `OFF`, silently returning the previous mode (`'delete'`) from the pragma; code that ignores the return value believes atomicity is disabled when it is still on (or vice versa on another build).
+- **Production practice and trade-off:** Always inspect the journal mode returned by the pragma and branch on it; disabling the journal trades crash atomicity for speed and is inappropriate for durable databases regardless of the build.
+
+## Expert and Niche Boundary Cases
+
+- **Deferred-upgrade deadlock bypasses the busy handler — Trigger:** Two connections each run `BEGIN`, read (taking SHARED), and then try to `UPDATE`; both configure a 2-second busy timeout. **Observable signal:** The second `UPDATE` returns `SQLITE_BUSY` almost immediately instead of waiting, because each transaction needs the other's SHARED lock to be released. **Blast radius:** Retry loops and connection pools spin or time out under read-then-write load. **Decision/containment rule:** Start every transaction that may write with `BEGIN IMMEDIATE`, and on a deadlock error roll back the loser before retrying from the beginning. Proof: [`../examples/ts/05-transactions-and-locking.test.ts`](../examples/ts/05-transactions-and-locking.test.ts) › `"two readers that both try to write: SQLite returns BUSY at once instead of waiting"` — sets a 2-second busy timeout, asserts `SQLITE_BUSY` in under 1 second, then rolls back and commits.
+- **A statement-level error leaves the transaction open — Trigger:** Inside a write transaction, an `INSERT` violates a primary-key constraint. **Observable signal:** `SQLITE_CONSTRAINT_PRIMARYKEY` is raised, `inTransaction` remains true, and a subsequent `COMMIT` persists the earlier `UPDATE`. **Blast radius:** A catch block that ignores the error and commits later can publish a half-applied business operation. **Decision/containment rule:** Treat any statement error as poisoning the unit of work (roll back) unless the statement is wrapped in a deliberate `SAVEPOINT` and recovered explicitly. Proof: [`../examples/ts/05-transactions-and-locking.test.ts`](../examples/ts/05-transactions-and-locking.test.ts) › `"a statement-level error aborts the statement only; the transaction stays open"` — asserts the constraint code, `inTransaction === true`, and that the earlier update commits.
+- **`journal_mode=MEMORY` loses atomicity on a crash — Trigger:** A child process opens `journal_mode=MEMORY`, sets a tiny page cache, begins a 20,000-row update and dies with `SIGKILL` mid-transaction. **Observable signal:** After reopening, some but not all rows carry the new value (between 0 and 20,000 changed), proving the undo log died with the process. **Blast radius:** Partial updates persist with no rollback path. **Decision/containment rule:** Never use `MEMORY` or `OFF` journal modes for databases that must survive crashes; keep the rollback journal or WAL on durable storage. Proof: [`../examples/ts/05-transactions-and-locking.test.ts`](../examples/ts/05-transactions-and-locking.test.ts) › `"negative: with journal_mode=MEMORY a crash mid-transaction leaves a partial update behind"` — kills the process mid-transaction and asserts `0 < changed < 20000`.
+
+## Continuity
+
+- **Previous module:** [Module 04: The File Format and B-Trees](04-file-format-and-b-trees.md)
+- **Next module:** [Module 06: WAL Mode](06-wal-mode.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 5, rollback-journal locking and atomic commit.
+- **Cross-track ownership:** [data-systems · Module 05 §2: The Concurrency Anomaly Hierarchy: Berenson and Adya Frameworks](../../../architecture/data-systems/modules/05-transactions-acid-and-isolation-levels.md#2-the-concurrency-anomaly-hierarchy-berenson-and-adya-frameworks) and [data-systems · Module 06 §1: Buffer Management Policies: Steal, No-Steal, Force, and No-Force](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md#1-buffer-management-policies-steal-no-steal-force-and-no-force) own isolation and logging theory; this track adds SQLite's five file locks, deferred-upgrade deadlock and rollback-journal commit protocol.
 
 ## Interview Drill
 

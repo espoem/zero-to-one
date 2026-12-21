@@ -177,6 +177,75 @@ When Service A calls Service B over mTLS:
 
 ---
 
+<!-- algorithm: VALIDATE_CERTIFICATE_PATH lib=../examples/lib/04-pki.ts#verifyCert -->
+
+## Algorithm: X.509 Path Validation and SAN Matching
+
+Implementation: [`examples/lib/04-pki.ts`](../examples/lib/04-pki.ts).
+
+```text
+VALIDATE_CERTIFICATE_PATH(child, issuer, currentTime)
+1  if child.issuer ≠ issuer.subject then return INVALID("issuer mismatch")
+2  if not issuer.isCA then return INVALID("BasicConstraints cA is FALSE")
+3  if currentTime < child.notBefore or currentTime > child.notAfter then
+4      return INVALID("certificate expired or not yet valid")
+5  if not Verify(issuer.publicKey, child.tbsBytes, child.signature) then
+6      return INVALID("signature verification failed")
+7  return VALID
+// invariant: every accepted child is signed by a CA and valid at currentTime
+```
+
+Each check is conjunctive and fail-closed: the first false predicate returns `INVALID`, so a path is accepted only when issuer naming, CA basic constraints, temporal validity, and the cryptographic signature all hold.
+
+<!-- algorithm: MATCH_SAN_HOSTNAME lib=../examples/lib/04-pki.ts#matchSAN -->
+
+```text
+MATCH_SAN_HOSTNAME(hostname, sanList)
+1  h ← lowercase(hostname)
+2  for san in sanList do
+3      s ← lowercase(san)
+4      if s = h then return TRUE
+5      // invariant: wildcard matches exactly one DNS label
+6      if s starts with "*." then
+7          base ← s after "*."
+8          if h ends with "." ‖ base and prefix(h) contains no "." then
+9              return TRUE
+10 return FALSE
+```
+
+The single-label rule at line 8 prevents `*.example.com` from matching `a.b.example.com`, while exact equality handles names that contain dots in the registered label.
+
+**Complexity:** Path validation performs $O(1)$ certificate checks plus one asymmetric signature verification per certificate, dominated by the signature cost; SAN matching is $O(|S| \cdot L)$ for $|S|$ SAN entries of length $L$.
+
+**Optimizations:** Short-circuiting on issuer/CA/time failures before signature verification avoids expensive public-key operations on obviously invalid certificates; precomputing a normalized lowercase SAN set turns repeated matches for a hostname into an $O(|S|)$ scan at the cost of one-time normalization and memory.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Revocation check soft-fails when the OCSP responder is blocked**
+
+- **Naive assumption / failure mode:** Treating an unreachable OCSP endpoint as "not revoked" because the handshake previously succeeded whenever the responder was healthy.
+- **Mechanism and observable signal:** A network attacker drops OCSP traffic for a revoked certificate; the client falls back to soft-fail and completes the handshake, while revocation-check logs show timeout outcomes accompanied by successful sessions.
+- **Production practice and trade-off:** Require OCSP stapling with Must-Staple or ship a compressed CRLite set so revocation is evaluated locally; the trade-off is certificate configuration and update bandwidth versus availability when revocation infrastructure is unreachable.
+
+**Case 2: Wildcard SAN scope mistaken for an unlimited suffix match**
+
+- **Naive assumption / failure mode:** Implementing hostname checks with a permissive suffix comparison so `*.internal.example.com` silently matches any depth of subdomain.
+- **Mechanism and observable signal:** The hostname `deep.nested.internal.example.com` is accepted even though RFC 5280 wildcards match a single leftmost label; certificate-matching logs show unexpected wildcard hits for multi-label hosts.
+- **Production practice and trade-off:** Enforce strict single-label wildcard matching and inventory exact SANs for multi-level services; the trade-off is more certificate entries and renewal automation versus a wider blast radius from a single exposed wildcard key.
+
+## Expert and Niche Boundary Cases
+
+- **Non-CA issuer presenting a leaf certificate — Trigger:** A leaf certificate whose issuer field is a valid server certificate with `BasicConstraints cA: FALSE` attempts to sign another certificate. **Observable signal:** Path validation returns invalid with the `cA: FALSE` reason before trusting the child. **Blast radius:** Without the check, any leaf private key could mint universally trusted certificates. **Decision/containment rule:** Check `BasicConstraints` on every issuer before signature verification and never accept a leaf as a CA. Proof: [`../examples/04-pki-cert-validation.test.ts`](../examples/04-pki-cert-validation.test.ts) › `"rejects certificates issued by a non-CA (BasicConstraints cA: FALSE violation)"` — asserts invalid validation and the `cA: FALSE` reason.
+- **Expired leaf at validation time — Trigger:** A certificate is verified after its `notAfter` instant (for example 60 days after issuance on a 45-day SC-081 certificate). **Observable signal:** Validation returns invalid with the expired reason. **Blast radius:** An expired or stolen certificate could remain accepted beyond its validity window if temporal checks were skipped. **Decision/containment rule:** Compare against a trusted clock and fail closed on `currentTime > notAfter` or `< notBefore`. Proof: [`../examples/04-pki-cert-validation.test.ts`](../examples/04-pki-cert-validation.test.ts) › `"rejects expired certificates (Temporal validity check)"` — asserts invalid validation with the expired reason at a post-expiry timestamp.
+- **Deep subdomain under a single-label wildcard — Trigger:** A client requests `deep.nested.internal.example.com` against a certificate containing `*.internal.example.com`. **Observable signal:** `matchSAN` returns false while `db.internal.example.com` returns true. **Blast radius:** A lax suffix matcher would let a wildcard for one label authenticate arbitrary nested hosts. **Decision/containment rule:** Match wildcards only when the remaining prefix has no dot and reject non-matching hosts before any HTTP exchange. Proof: [`../examples/04-pki-cert-validation.test.ts`](../examples/04-pki-cert-validation.test.ts) › `"correctly validates SAN hostnames and enforces single-label wildcard rules"` — asserts valid single-label matches and false for the deep nested hostname and `evil.com`.
+
+## Continuity
+
+- **Previous module:** [Module 03: Passwords, Credential Defense & Secrets at Rest](03-passwords-and-secrets-at-rest.md) — credential material now extends from human passwords to machine certificates.
+- **Next module:** [Module 05: Web Sessions, Cookie Security & Browser Defense Architecture](05-sessions-cookies-and-browser-security.md) — from transport identity to browser session state and request integrity.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#2-mastery-ladder) — Stop 2 (Identity, Tokens & PKI); pairs with mTLS workload identity and OIDC federation.
+- **Cross-track ownership:** [networking · Module 09 §2: Handshake Wire Dissection: The 1-RTT State Machine](../../networking/modules/09-tls-1-3-and-pki-on-the-wire.md#2-handshake-wire-dissection-the-1-rtt-state-machine) owns TLS handshake wire mechanics and CertificateRequest/CertificateVerify messages; this track owns X.509 path-validation invariants, revocation trade-offs, ACME lifecycle policy, and SPIFFE workload identity.
+
 ## Interview Drill
 
 <details><summary>1. A microservice team configures a certificate with `Common Name: api.corp.internal` but omits the Subject Alternative Name (SAN) extension. Modern clients reject the connection with an invalid certificate error. Why?</summary>

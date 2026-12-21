@@ -50,15 +50,33 @@ Given items with weights $w[i]$ and values $v[i]$, maximize total value in capac
 
 - **0/1 Knapsack (Each item used at most once)**: $$DP[i][w] = \max(DP[i-1][w], \ DP[i-1][w - w[i]] + v[i])$$ **1-D Space Optimization**: Iterate $w$ **in reverse** from $W$ down to $w[i]$:
 
-  ```typescript
-  for (let i = 0; i < n; i++) {
-    for (let w = W; w >= weights[i]!; w--) {
-      dp[w] = Math.max(dp[w]!, dp[w - weights[i]!]! + values[i]!);
-    }
-  }
-  ```
+<!-- algorithm: KNAPSACK_01 lib=../examples/lib/10-dynamic-programming.ts#knapsack01 -->
 
-  Iterating backwards ensures $dp[w - weights[i]]$ comes from the **previous** item step $i - 1$, preventing multiple inclusions of the same item.
+```text
+KNAPSACK_01(weights, values, n, W)
+1  dp = array of length W + 1 initialized to 0
+2  for i = 0 to n - 1
+3      for w = W down to weights[i]
+4          // invariant: dp[0 : w] still holds row i-1 values, preventing item i reuse
+5          dp[w] = max(dp[w], dp[w - weights[i]] + values[i])
+6  return dp[W]
+```
+
+**Complexity:** $O(n \cdot W)$ pseudo-polynomial time and $O(W)$ space.
+
+**Optimizations:** Rolling the 2D table into 1D and iterating `w` descending reduces space from $O(n W)$ to $O(W)$ with zero extra copies; the trade-off is that reconstructing the chosen item subset requires either keeping parent choice bits ($O(n W)$ bits) or running Hirschberg-style divide-and-conquer.
+
+**Implementation:** [`10-dynamic-programming.ts`](../examples/lib/10-dynamic-programming.ts) (`knapsack01`).
+
+```typescript
+for (let i = 0; i < n; i++) {
+  for (let w = W; w >= weights[i]!; w--) {
+    dp[w] = Math.max(dp[w]!, dp[w - weights[i]!]! + values[i]!);
+  }
+}
+```
+
+Iterating backwards ensures $dp[w - weights[i]]$ comes from the **previous** item step $i - 1$, preventing multiple inclusions of the same item.
 
 - **Unbounded Knapsack (Items can be reused infinitely)**: Iterate $w$ **forward** from $w[i]$ up to $W$:
   ```typescript
@@ -99,6 +117,25 @@ Aldous and Diaconis proved that LIS corresponds to the game of **Patience Sortin
    - If found at index `idx`, update `tails[idx] = x` (a smaller ending value makes extending the subsequence easier!).
    - If not found (all elements in `tails` are $< x$), append $x$: `tails.push(x)`.
 4. The final length of `tails` is the exact length of the LIS! $$\text{Time Complexity} = O(n \log n), \quad \text{Space Complexity} = O(n)$$
+
+<!-- algorithm: LENGTH_OF_LIS lib=../examples/lib/10-dynamic-programming.ts#lengthOfLIS -->
+
+```text
+LENGTH_OF_LIS(A, n)
+1  tails = []
+2  for each x in A
+3      // invariant: tails is strictly increasing and tails[k] is the smallest end value of any length-(k+1) increasing subsequence seen so far
+4      idx = LOWER_BOUND(tails, x)
+5      if idx == length(tails)  APPEND(tails, x)
+6      else                     tails[idx] = x
+7  return length(tails)
+```
+
+**Complexity:** $O(n \log n)$ time and $O(n)$ auxiliary space.
+
+**Optimizations:** Binary search on the strictly increasing `tails` array drops transition cost from $O(n)$ to $O(\log n)$; using strict `lower_bound` (`>= x`) enforces strictly increasing subsequences, whereas switching to `upper_bound` (`> x`) solves longest non-decreasing subsequence without changing space cost.
+
+**Implementation:** [`10-dynamic-programming.ts`](../examples/lib/10-dynamic-programming.ts) (`lengthOfLIS`).
 
 ![Animated Patience Sorting trace for LIS showing tails piles and binary search replacement vs append](../assets/10-lis-patience-sorting-animated.svg)
 
@@ -146,11 +183,60 @@ flowchart LR
 
 $$DP(\text{mask}, u) = \min_{v \notin \text{mask}} \left( D[u][v] + DP(\text{mask} \ | \ (1 \ll v), \ v) \right)$$ For $n = 20$: $n! \approx 2.4 \times 10^{18}$ (impossible), while $n^2 2^n \approx 400 \times 10^6$ operations (solvable in ~1 second).
 
+<!-- algorithm: TSP_HELD_KARP lib=../examples/lib/10-dynamic-programming.ts#tspHeldKarp -->
+
+```text
+TSP_HELD_KARP(D, n)
+1  dp = table of size 2^n x n filled with INF
+2  dp[1][0] = 0
+3  for mask = 1 to 2^n - 1 step 2
+4      // invariant: dp[mask][u] holds the min cost path from 0 visiting exactly mask and ending at u
+5      for u = 0 to n - 1 where (mask & (1 << u)) != 0
+6          if dp[mask][u] == INF  continue
+7          for v = 1 to n - 1 where (mask & (1 << v)) == 0
+8              nextMask = mask | (1 << v)
+9              dp[nextMask][v] = min(dp[nextMask][v], dp[mask][u] + D[u][v])
+10 return min over u in [1, n) of (dp[2^n - 1][u] + D[u][0])
+```
+
+**Complexity:** $O(n^2 \cdot 2^n)$ time and $O(n \cdot 2^n)$ space.
+
+**Optimizations:** Fixing start city `0` (stepping `mask` by 2 so bit `0` is always set) halves the state table immediately; storing rows in a flat `Float64Array` eliminates GC pressure on nested JS arrays, though `n` remains practically bounded near `n <= 20` by memory.
+
+**Implementation:** [`10-dynamic-programming.ts`](../examples/lib/10-dynamic-programming.ts) (`tspHeldKarp`).
+
 ![Animated Interval DP diagonal length expansion and Held-Karp Bitmask TSP subset transitions](../assets/10-interval-dp-and-held-karp-tsp-animated.svg)
 
 _Left: Interval DP fills upper-triangular subproblem diagonals in increasing length order `len = 2..n` across split points $k$ in $O(n^3)$ time. Right: Held-Karp Bitmask DP advances over subset masks `mask \| (1 << v)` to solve TSP in $O(n^2 2^n)$ time._
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Pseudo-polynomial knapsack OOM when capacity scales with currency precision**
+
+- **Naive assumption / failure mode:** Treating 0/1 Knapsack as "linear" $O(n W)$ when `W` arrives as raw cents, bytes, or unquantized floating budgets (`W = 10^9`).
+- **Mechanism and observable signal:** Table allocation `new Array(W + 1)` depends exponentially on the bit-length of `W`, not on `n`; memory explodes to gigabytes and CPU stalls even with only 50 items.
+- **Production practice and trade-off:** Divide weights and `W` by their GCD, switch to value-indexed DP when total value is small, or use Meet-in-the-Middle when `n <= 40` (or FPTAS scaling when approximate optima suffice), trading exactness or `n` limits for bounded RAM.
+
+**Case 2: Reusing `dp` across 0/1 and Unbounded transitions with the wrong loop direction**
+
+- **Naive assumption / failure mode:** Copying a 1D unbounded knapsack forward loop (`for w = weight..W`) into a 0/1 constraint problem (or vice versa) without noticing the dependency direction.
+- **Mechanism and observable signal:** Forward iteration reads states already updated in the current `i` step, silently packing multiple copies of the same item (`knapsack01([2], [3], 6)` jumps from `3` to `9`); reverse iteration blocks item reuse in unbounded problems.
+- **Production practice and trade-off:** Document the dependency invariant directly beside the loop header and assert 0/1 vs unbounded on single-item capacity-multiple cases (`[2], [3], W = 6`).
+
+## Expert and Niche Boundary Cases
+
+- **0/1 vs Unbounded single-item multiple divergence — Trigger:** Running a 1D knapsack loop on a single item whose weight divides capacity (`weights = [2], values = [3], capacity = 6`). **Observable signal:** 0/1 knapsack returns `3` (one copy), whereas unbounded knapsack returns `9` (three copies); reversing the `w` loop swaps those answers silently. **Blast radius:** Over-allocated single-use budgets or under-utilized repeatable resources in allocation engines. **Decision/containment rule:** Traverse `w` downward for 0/1 and upward for unbounded, and test single-item capacity multiples explicitly. Proof: [`../examples/10-dynamic-programming.test.ts`](../examples/10-dynamic-programming.test.ts) › `"Module 10: Dynamic Programming: Foundations to Advanced Dimensions"` — executes the `0/1` vs `Unbounded` assertion `knapsack01([2], [3], 6) === 3` and `knapsackUnbounded([2], [3], 6) === 9`.
+- **LIS `lower_bound` vs `upper_bound` on duplicate keys — Trigger:** Submitting an array with repeated elements such as `[7, 7, 7, 7]` or `[0, 1, 0, 3, 2, 3]` to Patience Sorting `tails` updates. **Observable signal:** Replacing on `>= x` (`lower_bound`) yields strictly increasing length `1` on `[7, 7, 7, 7]`; accidentally using `> x` (`upper_bound`) appends duplicates and returns `4`. **Blast radius:** Incorrect sequence lengths whenever ties must be excluded (or included) from monotonic trends. **Decision/containment rule:** Match the comparison operator to the problem contract (`>=` strict vs `>` non-decreasing) and cross-check randomized inputs including duplicates against the $O(n^2)$ DP oracle. Proof: [`../examples/10-dynamic-programming.test.ts`](../examples/10-dynamic-programming.test.ts) › `"Module 10: Dynamic Programming: Foundations to Advanced Dimensions"` — asserts `lengthOfLIS([7, 7, 7, 7]) === 1`, `lengthOfLIS([]) === 0`, and checks `lengthOfLIS === naiveLIS` across 100 random arrays.
+- **Word Break naive substring slicing exploding on overlapping prefixes — Trigger:** Evaluating `wordBreakDp` on strings such as `catsandog` or adversarial repeated prefixes when checking `s.slice(j, i)` inside nested loops. **Observable signal:** Every index `i` allocates new substrings for all `j < i` even when no dictionary word shares that prefix, burning CPU and GC pressure on unsegmentable suffixes. **Blast radius:** Algorithmic latency spikes on regex/tokenization pipelines validating untrusted text. **Decision/containment rule:** Cap `j` lookbacks at max dictionary word length or walk a Trie from each reachable `dp[j] === true` index to stop on the first missing character transition. Proof: [`../examples/05b-sweep-line-lca-and-tree-dp.test.ts`](../examples/05b-sweep-line-lca-and-tree-dp.test.ts) › `"Word Break DP handles canonical and negative cases"` — asserts positive segmentations (`leetcode`, `applepenapple`), negative `catsandog`, and empty-string base case `true`.
+
+## Continuity
+
+- **Previous module:** [Module 09: Recursion, Backtracking & Divide-and-Conquer](09-recursion-backtracking-and-divide-and-conquer.md) covers unmemoized state-space trees and independent subproblems.
+- **Next module:** [Module 11: Greedy Algorithms and Exchange Arguments](11-greedy-algorithms-and-exchange-arguments.md) examines when a single irrevocable local choice replaces an entire DP table.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places Module 10 at stop 10 of the ordered curriculum route (dynamic programming across 1D, 2D, trees, strings, and bitmasks).
+- **Cross-track ownership:** [dsa · Module 06 §5: Tries (Prefix Trees)](06-trees-heaps-and-priority-queues.md#5-tries-prefix-trees) owns trie transitions used to accelerate Word Break prefix DP; this module owns DP recurrence design, state-space DAGs, and space optimizations.
 
 ## Interview Drill
 

@@ -85,7 +85,7 @@ flowchart TD
         RG["resource_group: production"]
         Lock["Mutual Exclusion Lock Acquire"]
         Mode["process_mode: newest_first"]
-        Queue["Drop C1 if C2 is Enqueued -> Deploy C2 Directly"]
+        Queue["Select highest pipeline ID when the resource frees -> Deploy C2, C1 stays queued"]
         RG --> Lock
         Lock --> Mode
         Mode --> Queue
@@ -117,7 +117,7 @@ GitLab provides three scheduling algorithms for handling queued jobs waiting on 
 | :-- | :-- | :-- | :-- |
 | `unordered` (Legacy) | Non-deterministic; whichever waiting job acquires the lock first executes. | Non-critical batch jobs. | High risk of deploying stale code over newer releases. |
 | `oldest_first` | Strict FIFO (First-In, First-Out). Jobs execute in the exact sequential order they were enqueued. | Sequential database migrations that must execute every intermediate schema delta. | Slow pipeline drainage; deployment queue accumulates backlog during traffic spikes. |
-| `newest_first` | LIFO with cancellation. Skips intermediate queued jobs and immediately executes the latest commit. | Stateless microservices, frontend applications, GitOps manifest synchronization. | **Highest efficiency**: saves runner hours and delivers the latest code to production instantly. |
+| `newest_first` | Selects the waiting job from the highest pipeline ID among `created`, `scheduled`, and `waiting_for_resource` jobs; older waiting jobs remain queued rather than being dropped, and a newer not-ready manual job can stall selection (the stall `newest_ready_first` addresses). | Stateless microservices, frontend applications, GitOps manifest synchronization. | Efficient for stateless deploys, but can stall behind a newer not-ready job; consider `newest_ready_first` where manual gates exist. |
 
 Configuration in `.gitlab-ci.yml`:
 
@@ -128,7 +128,7 @@ deploy_production:
   environment:
     name: production
   # Process mode can be toggled via API or Project Settings;
-  # newest_first immediately drops stale queued pipelines.
+  # newest_first selects the highest pipeline ID among waiting jobs.
   script:
     - ./scripts/deploy-production.sh
 ```
@@ -445,10 +445,12 @@ flowchart TD
 
 The scheduling engine governing `resource_group` execution with `newest_first` semantics is defined below in formal CLRS pseudocode.
 
+<!-- algorithm: RESOURCE-GROUP-SCHEDULE lib=../examples/ts/lib/gitlab-ci-model.ts#evaluateResourceGroup -->
+
 ```text
 RESOURCE-GROUP-SCHEDULE(resource_key, incoming_job, active_jobs, queue)
 1   // Input: resource_key string, incoming_job J, active_jobs list, queue list
-2   // Invariant: At all times, |active_jobs| ≤ 1 for any resource_key.
+2   // invariant: At all times, |active_jobs| ≤ 1 for any resource_key.
 3
 4   if |active_jobs| == 0 then
 5       active_jobs.APPEND(incoming_job)
@@ -457,36 +459,42 @@ RESOURCE-GROUP-SCHEDULE(resource_key, incoming_job, active_jobs, queue)
 8
 9   // Resource is currently locked by a running job
 10  if incoming_job.process_mode == NEWEST_FIRST then
-11      // Loop Invariant: All jobs remaining in queue from index 1 to i-1 have commit_timestamp
-12      // greater than or equal to their predecessors. Any job strictly older than J is pruned.
-13      for each job K in queue do
-14          if K.commit_timestamp < incoming_job.commit_timestamp then
-15              queue.REMOVE(K)
-16              K.state ← DROPPED
-17              NOTIFY-JOB-DROPPED(K, "Dropped by newest_first scheduling policy")
-18      queue.PREPEND(incoming_job)
-19      incoming_job.state ← QUEUED
-20  else if incoming_job.process_mode == OLDEST_FIRST then
-21      queue.APPEND(incoming_job)
-22      incoming_job.state ← QUEUED
-23
-24  return WAIT_FOR_LOCK(incoming_job)
+11      // Selection at release time picks the highest pipelineId among created,
+12      // scheduled, and waiting_for_resource jobs. Older waiting jobs remain
+13      // queued; newest_first never drops them.
+14      queue.APPEND(incoming_job)
+15      incoming_job.state ← WAITING_FOR_RESOURCE
+16  else if incoming_job.process_mode == OLDEST_FIRST then
+17      queue.APPEND(incoming_job)
+18      incoming_job.state ← WAITING_FOR_RESOURCE
+19
+20  return WAIT_FOR_LOCK(incoming_job)
 ```
+
+**Optimizations:** Tracking active jobs plus a priority queue keyed by pipelineId makes admission and selection O(log Q) per job; scanning the queue is O(Q) but simpler for small queues.
+
+Implementation: [`examples/ts/lib/gitlab-ci-model.ts`](../examples/ts/lib/gitlab-ci-model.ts)
 
 ### Queue Cleanup and Lock Release
 
 ```text
-RESOURCE-GROUP-RELEASE(resource_key, completed_job, active_jobs, queue)
+RESOURCE-GROUP-RELEASE(resource_key, completed_job, active_jobs, queue, process_mode)
 1   active_jobs.REMOVE(completed_job)
 2   if |queue| > 0 then
-3       next_job ← queue.POP_FIRST()
-4       active_jobs.APPEND(next_job)
-5       next_job.state ← RUNNING
-6       return EXECUTE(next_job)
-7   return RELEASE_LOCK(resource_key)
+3       if process_mode == NEWEST_FIRST then
+4           next_job ← job in queue with maximal pipelineId
+5       else if process_mode == NEWEST_READY_FIRST then
+6           next_job ← waiting_for_resource job in queue with maximal pipelineId
+7       else
+8           next_job ← queue.POP_FIRST()
+9       queue.REMOVE(next_job)
+10      active_jobs.APPEND(next_job)
+11      next_job.state ← RUNNING
+12      return EXECUTE(next_job)
+13  return RELEASE_LOCK(resource_key)
 ```
 
-The algorithm maintains mutual exclusion ($|active\_jobs| \le 1$) while guaranteeing that in `NEWEST_FIRST` mode, the length of the waiting queue $|queue|$ never exceeds 1, dropping all obsolete intermediate commits and bounding queue latency to $O(1)$ operations.
+The algorithm maintains mutual exclusion ($|active\_jobs| \le 1$) while, in `NEWEST_FIRST` mode, selecting at release time the job with the highest `pipelineId` among `created`, `scheduled`, and `waiting_for_resource` jobs — older waiting jobs remain queued rather than being dropped, so queue length is bounded only by admitted pipelines; `newest_ready_first` restricts that same descending-pipeline-ID selection to `waiting_for_resource` jobs only.
 
 ---
 
@@ -495,7 +503,7 @@ The algorithm maintains mutual exclusion ($|active\_jobs| \le 1$) while guarante
 | Architectural Dimension | Legacy CI/CD Deployment (Pre-2022) | Modern Cloud-Native Standard (2026 / GitLab 19.5) |
 | :-- | :-- | :-- |
 | **Cluster Access** | CI runners mounted with static, cluster-admin `kubeconfig` files. | Zero cluster credentials in CI; decoupled GitOps handoff to Argo CD. |
-| **Concurrency Control** | Unordered pipeline runs; newer commits overwritten by slow older builds. | `resource_group:process_mode: newest_first` dropping stale intermediate pipelines. |
+| **Concurrency Control** | Unordered pipeline runs; newer commits overwritten by slow older builds. | `resource_group:process_mode: newest_first` selecting the highest pipeline ID among created, scheduled, and waiting jobs, with older waiting jobs remaining queued. |
 | **Preview Environments** | Static shared staging servers with perpetual resource contention. | Ephemeral Review Apps per MR with automated TTL (`auto_stop_in`). |
 | **Terraform State** | Unlocked local files or complex self-managed S3/DynamoDB bucket policies. | Integrated GitLab HTTP state backend with atomic `LockID` mutexes. |
 | **Approval Gates** | External email change tickets or untracked manual Slack approvals. | Native Protected Environments with unified multi-group sign-off rules. |
@@ -540,6 +548,41 @@ The algorithm maintains mutual exclusion ($|active\_jobs| \le 1$) while guarante
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: The approved deployment waits while a newer manual job stalls the resource group**
+
+- **Naive assumption / failure mode:** A protected-environment deploy job waits for manual approval, and the team assumes its commit will deploy next once approved because the resource is idle.
+- **Mechanism and observable signal:** The `resource_group` scheduler in [Section 2](#2-resource-groups-and-concurrency-serialization) with `process_mode: newest_first` selects by descending pipeline ID among `created`, `scheduled`, and `waiting_for_resource` jobs — older waiting jobs remain queued, not dropped — and a newer manual job that is not ready can stall selection (the stall `newest_ready_first` addresses), while approval delay under [Section 6](#6-protected-environments-and-multi-person-approval-gates) leaves the approved job waiting behind it — observable as an approved deploy still waiting with the resource idle.
+- **Production practice and trade-off:** Use `newest_ready_first` where manual gates exist, and direct approval attention to the newest ready job; the trade-off is that ready-first selection may bypass a strictly newer commit that is not yet approvable.
+
+**Case 2: Closing one merge request tears down another review app**
+
+- **Naive assumption / failure mode:** Per-branch review environments are assumed unique because branch names differ.
+- **Mechanism and observable signal:** Environment and DNS names derive from a sanitized branch slug under [Section 3](#3-dynamic-ephemeral-review-apps-and-teardown-hooks), so distinct branch names that sanitize to the same slug share one environment identity, and one merge request's `on_stop` teardown removes the shared app — observable as a live review app vanishing when an unrelated merge request closes.
+- **Production practice and trade-off:** Include the merge request IID in the environment name and slug; the trade-off is longer URLs against cross-teardown of unrelated apps.
+
+**Case 3: Suppressing the GitOps loop also suppresses manifest validation**
+
+- **Naive assumption / failure mode:** Adding `[skip ci]` to bot handoff commits is assumed to be a free fix for recursive pipelines.
+- **Mechanism and observable signal:** The skip token suppresses the configuration repository's entire pipeline under [Section 4](#4-gitops-handoff-architecture-the-clean-cicd-boundary)'s handoff flow, including manifest lint jobs, so invalid manifests reach controller sync and fail in the cluster — observable as a GitOps sync error beside an all-green CI history.
+- **Production practice and trade-off:** Let bot commits run only lightweight validation jobs while suppressing downstream triggers, via author-scoped `workflow:rules`; the trade-off is split pipeline design against unvalidated production state.
+
+## Expert and Niche Boundary Cases
+
+- **Review-app TTL stops a live review — Trigger:** `auto_stop_in` expires while a merge request is still under active review. **Observable signal:** the review environment stops mid-review and its teardown job runs against a branch the reviewers still need. **Blast radius:** reviewers lose their environment and must wait for a redeploy. **Decision/containment rule:** renew or extend the TTL on review activity, and reserve expiry for orphaned environments. Proof: non-executable — environment TTL lifecycle is server-side and not exercised by the hermetic suites; see [§3](#3-dynamic-ephemeral-review-apps-and-teardown-hooks).
+- **Stop job fails silently behind `allow_failure` — Trigger:** a review-app `on_stop` teardown job inherits `allow_failure: true` from the template in [§3](#3-dynamic-ephemeral-review-apps-and-teardown-hooks) and `helm uninstall` fails (release missing or cluster unreachable). **Observable signal:** the pipeline stays green and the environment reads as stopped while the review namespace, pods, and routes persist in the cluster. **Blast radius:** orphaned review resources accumulate behind an all-green pipeline, distinct from teardown jobs that never run at all. **Decision/containment rule:** remove `allow_failure` from stop jobs or alert on stop-job failure as its own signal, and prune by branch existence on a schedule. Proof: non-executable — teardown job execution is server-side and not exercised by the hermetic suites; see [§3](#3-dynamic-ephemeral-review-apps-and-teardown-hooks).
+- **Approval quorum deadlock — Trigger:** the sole designated approver for a protected environment is unavailable. **Observable signal:** the manual deployment job stays pending for days with an otherwise green pipeline. **Blast radius:** releases block on one person despite full automated verification. **Decision/containment rule:** name deputy approvers and an escalation path in the protected-environment rules. Proof: non-executable — approval workflow enforcement is server-side; see [§6](#6-protected-environments-and-multi-person-approval-gates).
+- **Digest rollback leaving newer configuration in place — Trigger:** an operator rolls back by re-deploying the previous verified image digest after configuration (environment variables, resources, or ingress) has since changed in Git. **Observable signal:** the application version is restored while production behaviour still reflects the newer configuration. **Blast radius:** a partial rollback that operators misread as a full recovery. **Decision/containment rule:** roll back the whole Git state with a revert, not the image digest alone, when configuration changed with the release. Proof: non-executable — configuration retention during digest-only rollback is not modelled in the hermetic suites; see [§7](#7-rollback-strategies-automated-vs-git-revert-vs-api)
+
+## Continuity
+
+- **Previous module:** [Module 06: Supply-Chain Security, SBOM, Cosign, and SLSA](06-supply-chain-security-sbom-cosign-slsa.md) produces the signed digests that this module deploys.
+- **Next module:** [Module 08: Secrets Management and Cloud OIDC](08-secrets-management-and-cloud-oidc.md) replaces stored cloud credentials with short-lived federated tokens for those deployments.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md) places deployment mechanics after supply-chain security and before secrets federation in the route.
+- **Cross-track ownership:** [argocd · Module 01 §2: Push vs Pull CI/CD Architecture](../../argocd/modules/01-gitops-principles-and-architecture-comparison.md#2-push-vs-pull-cicd-architecture) owns GitOps principles and pull reconciliation; this track adds only the GitLab handoff job that commits new desired state and suppresses recursive pipelines.
+- **Cross-track ownership:** [terraform · Module 06 §4: Remote Backends and Distributed Concurrency Locking](../../terraform/modules/06-state-internals-and-backends.md#4-remote-backends--distributed-concurrency-locking) owns the IaC state and locking model; this track adds only the GitLab HTTP backend adapter and saved-plan pipeline pattern.
+
 ## Interview Drill
 
 <details><summary>1. Why should container deployments to Kubernetes clusters be decoupled from CI pipelines via GitOps rather than pushed directly using kubectl or Helm?</summary>
@@ -558,7 +601,7 @@ Decoupling CI and CD via GitOps enforces the principle of least privilege, elimi
 
 In high-velocity teams, multiple commits are merged in rapid succession. Under default or `unordered` execution, concurrent deployment jobs can finish out of order, overwriting newer code with older releases. Under `oldest_first`, every single commit must deploy sequentially, causing massive pipeline queue backlogs where runners spend hours deploying intermediate, already-obsolete commits.
 
-`newest_first` solves both problems: when a deployment job finishes, the scheduler inspects the queue of waiting jobs for that resource group. It identifies the job with the latest commit timestamp, immediately marks all older waiting jobs as `dropped` (skipped), and executes the newest job. This ensures that the live environment always advances directly to the latest verified commit while saving runner hours by discarding redundant deployments.
+`newest_first` addresses both problems differently: when the resource frees, the scheduler selects among `created`, `scheduled`, and `waiting_for_resource` jobs by descending pipeline ID and executes that job, while older waiting jobs remain queued rather than being dropped. A newer not-ready manual job can stall that selection, which is why `newest_ready_first` exists for gated environments.
 
 - Ref: GitLab CI Resource Groups Documentation; [modules/07-deployments-environments-and-gitops-handoff.md](../modules/07-deployments-environments-and-gitops-handoff.md#2-resource-groups-and-concurrency-serialization)
 
@@ -625,14 +668,12 @@ Mitigation strategies:
 
 ---
 
-## 13. Proof Map & Executable Verifications
+## 12. Proof Map & Executable Verifications
 
-The deployment state machines, resource group scheduling models, and Terraform backend protocols detailed in this module are backed by executable assertions in the test suite:
+The resource-group queue, environment rollback, and GitOps handoff behavior covered in this module are verified by [`examples/ts/07-deployments-environments-and-gitops-handoff.test.ts`](../examples/ts/07-deployments-environments-and-gitops-handoff.test.ts):
 
-| Theoretical Concept | Test Specification / Assertion | Test File Reference |
-| :-- | :-- | :-- |
-| **Resource Group Queue Scheduling** | Validating mutual exclusion and intermediate job dropping in `newest_first` | [`../examples/ts/07-deployments-environments-and-gitops-handoff.test.ts`](../examples/ts/07-deployments-environments-and-gitops-handoff.test.ts) |
-| **Review App Lifecycle Hooks** | Verifying `environment:on_stop` linkage and sanitized DNS slug generation | [`../examples/ts/07-deployments-environments-and-gitops-handoff.test.ts`](../examples/ts/07-deployments-environments-and-gitops-handoff.test.ts) |
-| **GitOps Handoff Manifest Patching** | Executing deterministic Kustomize `newTag` image replacements with `[skip ci]` | [`../examples/ts/07-deployments-environments-and-gitops-handoff.test.ts`](../examples/ts/07-deployments-environments-and-gitops-handoff.test.ts) |
-| **Terraform State Locking Protocol** | Emulating HTTP backend `LockID` mutex acquisition, HTTP 423 conflict, and release | [`../examples/ts/07-deployments-environments-and-gitops-handoff.test.ts`](../examples/ts/07-deployments-environments-and-gitops-handoff.test.ts) |
-| **Protected Environment Gate Rules** | Asserting deployment job blocking until required approval quorum is satisfied | [`../examples/ts/07-deployments-environments-and-gitops-handoff.test.ts`](../examples/ts/07-deployments-environments-and-gitops-handoff.test.ts) |
+- **Resource Group Queue Scheduling**: Tests detect concurrent deployments racing without `resource_group`, assert a running job serializes queued jobs, and verify `newest_first` selects the highest `pipelineId` among waiting jobs without dropping older waiting jobs; a property test confirms the same selection when `createdAt` disagrees.
+- **Environment Rollback**: Tests verify rollback targets the previous verified deployment digest.
+- **GitOps Handoff**: Tests verify the handoff creates an immutable digest commit and rejects mutable tags.
+
+Not executed in this suite: `environment:on_stop` review-app lifecycle hooks and DNS slug generation, Kustomize `newTag` patching with `[skip ci]`, Terraform HTTP backend `LockID` mutex acquisition and HTTP 423 conflict handling, and protected-environment approval quorum gates are conceptual workflows.

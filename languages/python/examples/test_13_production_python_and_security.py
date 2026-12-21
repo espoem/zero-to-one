@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from lib.safe_path import read_safe_text
 
 
 # 1. Structured JSON Logger Formatter Implementation
@@ -92,20 +93,12 @@ def test_path_traversal_defense(tmp_path: Path) -> None:
     allowed_file = sandbox_dir / "report.txt"
     allowed_file.write_text("Report Data", encoding="utf-8")
 
-    def safe_read(base: Path, user_rel_path: str) -> str:
-        resolved = (base / user_rel_path).resolve()
-        if not resolved.is_relative_to(base.resolve()):
-            raise PermissionError(f"Directory traversal detected: {user_rel_path}")
-        if not resolved.is_file():
-            raise FileNotFoundError(f"File not found: {user_rel_path}")
-        return resolved.read_text(encoding="utf-8")
-
     # Allowed path access
-    assert safe_read(sandbox_dir, "report.txt") == "Report Data"
+    assert read_safe_text(sandbox_dir, "report.txt") == "Report Data"
 
     # Malicious traversal attempt escaping sandbox
     with pytest.raises(PermissionError, match="Directory traversal detected"):
-        safe_read(sandbox_dir, "../secrets/secret.env")
+        read_safe_text(sandbox_dir, "../secrets/secret.env")
 
 
 class _MockExploitTrigger:

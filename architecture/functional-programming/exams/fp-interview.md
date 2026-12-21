@@ -24,7 +24,7 @@ Which definition captures **referential transparency** (RT) as formalized by Chr
 - Why not A: Purity is modular and local; an expression can be RT while encapsulating local mutation (contextual purity) or coexisting with impure modules elsewhere.
 - Why not C: Returning immutable heap-allocated values (like `List` or `Some(42)`) preserves RT completely.
 - Why not D: Computational complexity and allocation count are orthogonal to semantic purity.
-- Ref: [modules/01-referential-transparency-and-lambda-calculus.md](../modules/01-referential-transparency-and-lambda-calculus.md), https://www.scala-lang.org/api/3.x/
+- Ref: [modules/01-referential-transparency-and-lambda-calculus.md](../modules/01-referential-transparency-and-lambda-calculus.md#2-referential-transparency-and-the-substitution-model), https://www.scala-lang.org/api/3.x/
 
 </details>
 
@@ -44,7 +44,7 @@ Consider the Scala snippet `val x = new StringBuilder("Hello"); val r1 = x.appen
 - Why not B: The divergence occurs on `String` values (`r1 != r2`), not on `StringBuilder.equals`.
 - Why not C: `val` is evaluated eagerly once at definition time; `def` re-evaluates on each call.
 - Why not D: `toString` copies characters into an immutable `String`; it does not trigger GC.
-- Ref: [modules/01-referential-transparency-and-lambda-calculus.md](../modules/01-referential-transparency-and-lambda-calculus.md), https://docs.scala-lang.org/scala3/book/fp-what-is-fp.html
+- Ref: [modules/01-referential-transparency-and-lambda-calculus.md](../modules/01-referential-transparency-and-lambda-calculus.md#2-referential-transparency-and-the-substitution-model), https://docs.scala-lang.org/scala3/book/fp-what-is-fp.html
 
 </details>
 
@@ -64,7 +64,7 @@ In untyped $\lambda$-calculus, which reduction step represents **$\beta$-reducti
 - Why not B: $z$ binds to the outermost abstraction parameter $x$, not the inner parameter $y$.
 - Why not C: $\eta$-contraction of $\lambda y.\; z\; y$ simplifies to $z$ only in a subsequent $\eta$-step, not in the single $\beta$-reduction step.
 - Why not D: Renaming $x$ to $w$ is $\alpha$-conversion, not $\beta$-reduction.
-- Ref: [modules/01-referential-transparency-and-lambda-calculus.md](../modules/01-referential-transparency-and-lambda-calculus.md), https://plato.stanford.edu/entries/lambda-calculus/
+- Ref: [modules/01-referential-transparency-and-lambda-calculus.md](../modules/01-referential-transparency-and-lambda-calculus.md#3-untyped-and-simply-typed-lambda-calculus), https://plato.stanford.edu/entries/lambda-calculus/
 
 </details>
 
@@ -84,7 +84,7 @@ Using Reynolds's parametricity and Wadler's free theorems, if a total pure funct
 - Why not A: `f` could drop elements (`_ => Nil`) or duplicate elements (`xs ++ xs`), changing the length.
 - Why not C: `xs.reverse` is only one of infinitely many valid implementations (e.g., `identity`, `take(1)`, `xs ++ xs`).
 - Why not D: `xs => xs.take(1)` satisfies the type signature yet `take(1)([1] ++ [2]) != take(1)([1]) ++ take(1)([2])`.
-- Ref: [modules/01-referential-transparency-and-lambda-calculus.md](../modules/01-referential-transparency-and-lambda-calculus.md), https://dl.acm.org/doi/10.1145/99370.99404
+- Ref: [modules/01-referential-transparency-and-lambda-calculus.md](../modules/01-referential-transparency-and-lambda-calculus.md#5-parametric-polymorphism-free-theorems-and-type-driven-implementation), https://dl.acm.org/doi/10.1145/99370.99404
 
 </details>
 
@@ -103,7 +103,7 @@ Which conditions must hold for the Scala 3 compiler to optimize a recursive meth
 
 - Why not C: `@tailrec` works on any parameter types (`Int`, `List`, etc.); laziness is unrelated.
 - Why not D: The JVM lacks general tail-call elimination across distinct methods, so mutual recursion fails `@tailrec` compilation and requires a trampoline (`TailRec`).
-- Ref: [modules/01-referential-transparency-and-lambda-calculus.md](../modules/01-referential-transparency-and-lambda-calculus.md), https://docs.scala-lang.org/scala3/reference/
+- Ref: [modules/01-referential-transparency-and-lambda-calculus.md](../modules/01-referential-transparency-and-lambda-calculus.md#4-higher-order-functions-tail-recursion-and-stack-frames), https://docs.scala-lang.org/scala3/reference/
 
 </details>
 
@@ -123,7 +123,7 @@ Given an immutable persistent singly-linked list `xs = Cons(1, Cons(2, Cons(3, N
 - Why not A: Defensive copying is only required for mutable structures; immutability makes sharing completely safe.
 - Why not C: $O(\log n)$ path copying applies to branching trees (like tries or RRB-vectors), not singly-linked lists at the head.
 - Why not D: Returning `xs.tail` is a single pointer dereference in $O(1)$.
-- Ref: [modules/02-persistent-data-structures-and-structural-sharing.md](../modules/02-persistent-data-structures-and-structural-sharing.md), https://www.cs.cmu.edu/~rwh/theses/okasaki.pdf
+- Ref: [modules/02-persistent-data-structures-and-structural-sharing.md](../modules/02-persistent-data-structures-and-structural-sharing.md#2-persistent-singly-linked-lists-and-structural-sharing), https://www.cs.cmu.edu/~rwh/theses/okasaki.pdf
 
 </details>
 
@@ -143,7 +143,7 @@ In an immutable singly-linked list `append(xs, ys)`, `xs` has length $n$ and `ys
 - Why not A: `ys` never needs copying because its tail links already terminate cleanly at `Nil`.
 - Why not B: Rebuilding `ys` would not reconnect `xs`'s `Nil` terminator.
 - Why not D: Mutating `xs`'s final `Cons` cell destroys immutability and violates referential transparency for callers still holding `xs`.
-- Ref: [modules/02-persistent-data-structures-and-structural-sharing.md](../modules/02-persistent-data-structures-and-structural-sharing.md), https://www.cs.cmu.edu/~rwh/theses/okasaki.pdf
+- Ref: [modules/02-persistent-data-structures-and-structural-sharing.md](../modules/02-persistent-data-structures-and-structural-sharing.md#5-okasakis-persistent-amortised-bankers-queue), https://www.cs.cmu.edu/~rwh/theses/okasaki.pdf
 
 </details>
 
@@ -163,7 +163,7 @@ A production batch job runs naive recursive `foldRight` over a persistent `List`
 - Why not B: Naive `foldRight` allocates $O(1)$ heap per step; its failure is $O(n)$ call-stack frames.
 - Why not C: `foldLeft` is completely synchronous and single-threaded.
 - Why not D: JIT inlining cannot eliminate non-tail-recursive stack growth over 25,000 dynamic list nodes.
-- Ref: [modules/02-persistent-data-structures-and-structural-sharing.md](../modules/02-persistent-data-structures-and-structural-sharing.md), https://nodejs.org/api/test.html
+- Ref: [modules/02-persistent-data-structures-and-structural-sharing.md](../modules/02-persistent-data-structures-and-structural-sharing.md#3-catamorphisms-foldright-foldleft-and-stack-safety), https://nodejs.org/api/test.html
 
 </details>
 
@@ -183,7 +183,7 @@ How is an Algebraic Data Type (ADT) sized mathematically when combining **sum ty
 - Why not A: $4$ counts only `Pair`, ignoring `Lit`.
 - Why not C: $8$ multiplies $2 \times 4$ instead of summing the two variants.
 - Why not D: $2$ counts only the number of constructors, not their inhabitants.
-- Ref: [modules/02-persistent-data-structures-and-structural-sharing.md](../modules/02-persistent-data-structures-and-structural-sharing.md), https://docs.scala-lang.org/scala3/reference/enums/adts.html
+- Ref: [modules/02-persistent-data-structures-and-structural-sharing.md](../modules/02-persistent-data-structures-and-structural-sharing.md#1-algebraic-data-types-sums-products-and-initial-algebras), https://docs.scala-lang.org/scala3/reference/enums/adts.html
 
 </details>
 
@@ -203,7 +203,7 @@ What characterizes a **catamorphism** such as `fold[A, B](t: Tree[A])(f: A => B)
 - Why not B: Catamorphisms are pure structural folds over immutable inductive data.
 - Why not C: Generating a structure from a seed is an **anamorphism** (`unfold`), the dual of a catamorphism.
 - Why not D: Naive `foldTree` is not tail-recursive without CPS/trampolining.
-- Ref: [modules/02-persistent-data-structures-and-structural-sharing.md](../modules/02-persistent-data-structures-and-structural-sharing.md), https://research.utwente.nl/en/publications/functional-programming-with-bananas-lenses-envelopes-and-barbed-w
+- Ref: [modules/02-persistent-data-structures-and-structural-sharing.md](../modules/02-persistent-data-structures-and-structural-sharing.md#4-persistent-binary-trees-and-general-tree-catamorphisms), https://research.utwente.nl/en/publications/functional-programming-with-bananas-lenses-envelopes-and-barbed-w
 
 </details>
 
@@ -225,7 +225,7 @@ Arrange the steps required to implement a **stack-safe** `foldRight` on an immut
 **B.** First reverse `xs` iteratively via `foldLeft` (`2`), then `foldLeft` over the reversed list applying `(b, a) => f(a, b)` (`1`), and finally return the accumulated `B` (`3`), keeping total call-stack depth $O(1)$ at the cost of $O(n)$ temporary heap cells for the reversed spine.
 
 - Why not A, C, D: Applying `foldLeft` before reversing processes elements left-to-right instead of right-to-left, and returning before folding yields the reversed list instead of `B`.
-- Ref: [modules/02-persistent-data-structures-and-structural-sharing.md](../modules/02-persistent-data-structures-and-structural-sharing.md), https://docs.scala-lang.org/scala3/api/scala/collection/immutable/List.html
+- Ref: [modules/02-persistent-data-structures-and-structural-sharing.md](../modules/02-persistent-data-structures-and-structural-sharing.md#3-catamorphisms-foldright-foldleft-and-stack-safety), https://docs.scala-lang.org/scala3/api/scala/collection/immutable/List.html
 
 </details>
 
@@ -243,7 +243,8 @@ In `examples/typescript/01-persistent-and-errors.test.ts`, what negative counter
 **A.** Running `mise exec -- npm run test:ts` executes `01-persistent-and-errors.test.ts`, asserting `assert.throws(..., RangeError)` for `foldRightUnsafe` at $n = 25{,}000$, exact sum equality for `foldLeft` and `foldRightSafe`, and `assert.strictEqual(ys.tail, xs)` for structural sharing.
 
 - Why not B, C, D: `Tree` folding is single-threaded, `Array.push` mutates in place, and `foldRightUnsafe` crashes with `RangeError` rather than running faster.
-- Ref: [modules/02-persistent-data-structures-and-structural-sharing.md](../modules/02-persistent-data-structures-and-structural-sharing.md), https://nodejs.org/api/test.html
+- Verification: [`examples/typescript/01-persistent-and-errors.test.ts`](../examples/typescript/01-persistent-and-errors.test.ts) › "Module 02 negative test: naive recursive foldRight overflows call stack while foldLeft/foldRightSafe succeed"
+- Ref: [modules/02-persistent-data-structures-and-structural-sharing.md](../modules/02-persistent-data-structures-and-structural-sharing.md#2-persistent-singly-linked-lists-and-structural-sharing), https://nodejs.org/api/test.html
 
 </details>
 
@@ -267,7 +268,7 @@ Why do thrown exceptions (`throw new RuntimeException(...)`) violate referential
 - Why not B: Stack traces are a JVM diagnostic detail, not the reason RT fails.
 - Why not C: Happy-path `try` blocks have near-zero overhead on modern JVMs; the defect is semantic, not performance.
 - Why not D: JVM checked exceptions exist in Java, though Scala treats all exceptions as unchecked.
-- Ref: [modules/03-algebraic-error-handling-and-totality.md](../modules/03-algebraic-error-handling-and-totality.md), https://docs.scala-lang.org/scala3/book/fp-functional-error-handling.html
+- Ref: [modules/03-algebraic-error-handling-and-totality.md](../modules/03-algebraic-error-handling-and-totality.md#2-why-exceptions-break-referential-transparency), https://docs.scala-lang.org/scala3/book/fp-functional-error-handling.html
 
 </details>
 
@@ -287,7 +288,7 @@ Compare `Either[E, A]` and `Validated[NonEmptyList[E], A]` when validating a reg
 - Why not A: The behavior is the exact opposite.
 - Why not B: `Validated` does not even support a lawful monadic `flatMap` that accumulates errors.
 - Why not D: `Validated` is a pure algebraic data type; it never throws exceptions.
-- Ref: [modules/03-algebraic-error-handling-and-totality.md](../modules/03-algebraic-error-handling-and-totality.md), https://typelevel.org/cats/datatypes/validated.html
+- Ref: [modules/03-algebraic-error-handling-and-totality.md](../modules/03-algebraic-error-handling-and-totality.md#5-fail-fast-monadic-either-vs-error-accumulating-validated), https://typelevel.org/cats/datatypes/validated.html
 
 </details>
 
@@ -307,7 +308,7 @@ What does `traverse[A, B](xs: List[A])(f: A => Option[B]): Option[List[B]]` do, 
 - Why not B: `Option` traversal is sequential unless combined with an explicit parallel context.
 - Why not C: Filtering out `None` (`collect`/`flatten`) loses failure information; `traverse` returns `None` if _any_ element produces `None`.
 - Why not D: `Option` carries no retry semantics.
-- Ref: [modules/03-algebraic-error-handling-and-totality.md](../modules/03-algebraic-error-handling-and-totality.md), https://typelevel.org/cats/typeclasses/traverse.html
+- Ref: [modules/03-algebraic-error-handling-and-totality.md](../modules/03-algebraic-error-handling-and-totality.md#4-lifting-total-functions-map2-sequence-and-traverse), https://typelevel.org/cats/typeclasses/traverse.html
 
 </details>
 
@@ -327,7 +328,7 @@ What is the key difference between **call-by-name** (`=> A`) and **call-by-need*
 - Why not B: Call-by-name is non-strict (not eager), and call-by-need is synchronous memoization.
 - Why not C: Call-by-need (`lazy val`) is the foundation of recursive memoized streams (`LazyList`).
 - Why not D: Memoization is actually what causes head retention if the stream head stays reachable.
-- Ref: [modules/04-strictness-laziness-and-corecursion.md](../modules/04-strictness-laziness-and-corecursion.md), https://docs.scala-lang.org/scala3/book/fp-laziness.html
+- Ref: [modules/04-strictness-laziness-and-corecursion.md](../modules/04-strictness-laziness-and-corecursion.md#1-formal-evaluation-strategies-cbv-cbn-and-call-by-need), https://docs.scala-lang.org/scala3/book/fp-laziness.html
 
 </details>
 
@@ -346,7 +347,7 @@ A legacy Scala 2 service suffers `OutOfMemoryError` when iterating `val lines = 
 
 - Why not B, C: Neither uses `ByteBuffer` or `HashMap`; both are singly-linked lazy cons structures.
 - Why not D: Scala 2 `Stream` had a lazy tail (`#::`), not an eager tail like `List`.
-- Ref: [modules/04-strictness-laziness-and-corecursion.md](../modules/04-strictness-laziness-and-corecursion.md), https://www.scala-lang.org/api/3.x/scala/collection/immutable/LazyList.html
+- Ref: [modules/04-strictness-laziness-and-corecursion.md](../modules/04-strictness-laziness-and-corecursion.md#3-then-vs-now-scala-2-stream-head-strictness-and-heap-retention-oom), https://www.scala-lang.org/api/3.x/scala/collection/immutable/LazyList.html
 
 </details>
 
@@ -365,7 +366,7 @@ When evaluating `LazyList(1, 2, 3, 4).map(_ + 10).filter(_ % 2 == 0).toList`, ho
 
 - Why not A: Building the entire intermediate collection is what strict `List` does, not non-strict `LazyList`.
 - Why not C, D: Evaluation order remains left-to-right (`map` then `filter` per element), with zero reversal.
-- Ref: [modules/04-strictness-laziness-and-corecursion.md](../modules/04-strictness-laziness-and-corecursion.md), https://dl.acm.org/doi/10.1145/1291151.1291199
+- Ref: [modules/04-strictness-laziness-and-corecursion.md](../modules/04-strictness-laziness-and-corecursion.md#5-infinite-streams-and-corecursion-unfold-anamorphism), https://dl.acm.org/doi/10.1145/1291151.1291199
 
 </details>
 
@@ -385,7 +386,7 @@ What distinguishes **corecursion** (`unfold[A, S](z: S)(f: S => Option[(A, S)]):
 - Why not B: Because the recursive call sits inside a lazy tail thunk, demanding elements iteratively consumes $O(1)$ stack.
 - Why not C: `unfold` is the canonical generator for linear streams (`LazyList`).
 - Why not D: Returning `None` from `f` emits `Empty` and cleanly terminates a finite stream.
-- Ref: [modules/04-strictness-laziness-and-corecursion.md](../modules/04-strictness-laziness-and-corecursion.md), https://citeseerx.ist.psu.edu/document?repid=rep1&type=pdf&doi=1973c600b0f71092a35733a02d7392c3e9a34c43
+- Ref: [modules/04-strictness-laziness-and-corecursion.md](../modules/04-strictness-laziness-and-corecursion.md#5-infinite-streams-and-corecursion-unfold-anamorphism), https://citeseerx.ist.psu.edu/document?repid=rep1&type=pdf&doi=1973c600b0f71092a35733a02d7392c3e9a34c43
 
 </details>
 
@@ -405,7 +406,7 @@ Why does a purely functional random number generator expose `def nextInt: (Int, 
 - Why not B: Returning a boxed tuple allocates (unless specialized or flattened via `opaque type`/unboxed return); the motivation is purity, not zero allocation.
 - Why not C: Impure methods compile normally in Scala 3.
 - Why not D: Nothing is mutated; each step creates a new `RNG` value with the next seed.
-- Ref: [modules/05-purely-functional-state-and-combinators.md](../modules/05-purely-functional-state-and-combinators.md), https://docs.scala-lang.org/scala3/book/fp-pure-functions.html
+- Ref: [modules/05-purely-functional-state-and-combinators.md](../modules/05-purely-functional-state-and-combinators.md#1-referentially-transparent-state-transitions-s-to-a-s), https://docs.scala-lang.org/scala3/book/fp-pure-functions.html
 
 </details>
 
@@ -425,7 +426,7 @@ You have `type Rand[+A] = RNG => (A, RNG)` and implement `sequence[A](fs: List[R
 - Why not A: The state function built by `map2` explicitly runs its left operand `f` before its right operand `acc`.
 - Why not C: Passing `rng0` to both `ra` and `rb` would be a bug in `map2` violating sequential state threading.
 - Why not D: List ordering is deterministic.
-- Ref: [modules/05-purely-functional-state-and-combinators.md](../modules/05-purely-functional-state-and-combinators.md), https://www.scala-lang.org/api/3.x/
+- Ref: [modules/05-purely-functional-state-and-combinators.md](../modules/05-purely-functional-state-and-combinators.md#2-pure-linear-congruential-generator-rng), https://www.scala-lang.org/api/3.x/
 
 </details>
 
@@ -445,7 +446,7 @@ In Scala 3, why is `opaque type State[S, +A] = S => (A, S)` preferred over `case
 - Why not B: `State` remains strictly sequential; `opaque type` is a representation optimization.
 - Why not C: `case class State[S, +A]` supports `+A` just fine because `A` is in covariant return position of `S => (A, S)`.
 - Why not D: Scala 3 runs on the JVM/JS/Native; `opaque type` erases to the JVM function reference, not a C struct.
-- Ref: [modules/05-purely-functional-state-and-combinators.md](../modules/05-purely-functional-state-and-combinators.md), https://docs.scala-lang.org/scala3/reference/other-new-features/opaques.html
+- Ref: [modules/05-purely-functional-state-and-combinators.md](../modules/05-purely-functional-state-and-combinators.md#4-generalizing-to-states-a-and-get--set--modify), https://docs.scala-lang.org/scala3/reference/other-new-features/opaques.html
 
 </details>
 
@@ -465,7 +466,7 @@ In the pure candy dispenser FSM (`Machine(locked: Boolean, candies: Int, coins: 
 - Why not A: Only 4 valid `'Coin','Turn'` cycles occurred; the duplicate `'Coin'` did not add a 5th coin.
 - Why not C: Four valid turns dispensed 4 candies (`5 - 4 = 1`), leaving 14 coins.
 - Why not D: Each successful `'Turn'` leaves the machine in `locked = true`.
-- Ref: [modules/05-purely-functional-state-and-combinators.md](../modules/05-purely-functional-state-and-combinators.md), https://docs.scala-lang.org/scala3/book/fp-pure-functions.html
+- Ref: [modules/05-purely-functional-state-and-combinators.md](../modules/05-purely-functional-state-and-combinators.md#6-finite-state-machines-mealy-machines-and-production-protocols), https://docs.scala-lang.org/scala3/book/fp-pure-functions.html
 
 </details>
 
@@ -483,7 +484,8 @@ In `examples/typescript/02-laziness-and-state.test.ts`, how is single-pass strea
 **A.** Tracking thunk invocations in `02-laziness-and-state.test.ts` proves both call-by-need memoization (`headEvalCount === 1` across 3 reads) and interleaved lazy fusion (`map(1)` immediately followed by `filter(1)` rather than evaluating all `map` calls first).
 
 - Why not B, C, D: Wall-clock timings and GC snapshots are flaky; deterministic trace assertions prove evaluation order directly.
-- Ref: [modules/04-strictness-laziness-and-corecursion.md](../modules/04-strictness-laziness-and-corecursion.md), https://nodejs.org/api/test.html
+- Verification: [`examples/typescript/02-laziness-and-state.test.ts`](../examples/typescript/02-laziness-and-state.test.ts) › "Module 04: infinite Fibonacci via unfold and single-pass stream fusion"
+- Ref: [modules/04-strictness-laziness-and-corecursion.md](../modules/04-strictness-laziness-and-corecursion.md#2-thunks-and-memoised-lazy-lists-lazylist), https://nodejs.org/api/test.html
 
 </details>
 
@@ -507,7 +509,7 @@ Suppose `Par.fork(a)` is implemented naively over a `java.util.concurrent.Execut
 - Why not A: Fixed thread pools do not perform work-stealing continuation resumption for blocking `.get()` calls.
 - Why not C: `newFixedThreadPool` uses an unbounded `LinkedBlockingQueue`, so the inner task is queued, not rejected.
 - Why not D: `es.submit` dispatches onto the pool thread, not the caller thread.
-- Ref: [modules/06-purely-functional-parallelism-and-laws.md](../modules/06-purely-functional-parallelism-and-laws.md), https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html
+- Ref: [modules/06-purely-functional-parallelism-and-laws.md](../modules/06-purely-functional-parallelism-and-laws.md#3-critical-failure-mode-fixed-size-executorservice-deadlock), https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html
 
 </details>
 
@@ -527,7 +529,7 @@ How does the non-blocking continuation-passing `Par` design (`type Par[A] = Exec
 - Why not B: Spawning unbounded OS threads defeats bounded resource control and crashes under load.
 - Why not C: Tasks still execute concurrently across all available pool threads when capacity $> 1$.
 - Why not D: Deadlocks are avoided structurally by eliminating blocking `.get()`, not via timeouts or retries.
-- Ref: [modules/06-purely-functional-parallelism-and-laws.md](../modules/06-purely-functional-parallelism-and-laws.md), https://typelevel.org/cats-effect/docs/concepts
+- Ref: [modules/06-purely-functional-parallelism-and-laws.md](../modules/06-purely-functional-parallelism-and-laws.md#4-non-blocking-continuation-passing-par-using-actors), https://typelevel.org/cats-effect/docs/concepts
 
 </details>
 
@@ -546,7 +548,7 @@ In the `Par` algebra, why should `map2` combine `Unit` or lazy thunks via `lazyU
 
 - Why not B, D: `unit` is a core primitive of `Par` and works for any type `A`.
 - Why not C: `fork` defers execution onto the `ExecutorService`; it does not globally cache results across pools.
-- Ref: [modules/06-purely-functional-parallelism-and-laws.md](../modules/06-purely-functional-parallelism-and-laws.md), https://docs.scala-lang.org/scala3/book/fp-laziness.html
+- Ref: [modules/06-purely-functional-parallelism-and-laws.md](../modules/06-purely-functional-parallelism-and-laws.md#2-formal-laws-of-par-parametricity-and-fork), https://docs.scala-lang.org/scala3/book/fp-laziness.html
 
 </details>
 
@@ -566,7 +568,7 @@ Given `choiceN[A](n: Par[Int])(choices: List[Par[A]]): Par[A]` and `chooser[A, B
 - Why not A: `Monoid.combine` takes two values of the same type `(A, A) => A`, not a dependent continuation `A => Par[B]`.
 - Why not C: `map` transforms `A => B` without flattening a nested `Par[Par[B]]`.
 - Why not D: `foldRight` collapses a collection rather than sequencing dependent parallel computations.
-- Ref: [modules/06-purely-functional-parallelism-and-laws.md](../modules/06-purely-functional-parallelism-and-laws.md), https://typelevel.org/cats/typeclasses/monad.html
+- Ref: [modules/06-purely-functional-parallelism-and-laws.md](../modules/06-purely-functional-parallelism-and-laws.md#5-refining-combinators-to-their-most-general-form-choice-flatmap-join), https://typelevel.org/cats/typeclasses/monad.html
 
 </details>
 
@@ -584,7 +586,7 @@ In `Par`, if the identity law `map(y)(id) == y` holds and `map(map(y)(g))(f) == 
 **A.** `fork(x) == x` is an algebraic law stating that wrapping a parallel computation in `fork` does not alter its semantic result (`A`). However, under a blocking-`.get()` implementation on a bounded thread pool, `fork(x)` can deadlock while `x` completes—demonstrating how operational implementation bugs can break denotational laws.
 
 - Why not B, C, D: `fork` preserves the exact return type `Par[A]`, does not alter `map2` tuple ordering, and should preserve error semantics.
-- Ref: [modules/06-purely-functional-parallelism-and-laws.md](../modules/06-purely-functional-parallelism-and-laws.md), https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html
+- Ref: [modules/06-purely-functional-parallelism-and-laws.md](../modules/06-purely-functional-parallelism-and-laws.md#6-then-vs-now-scala-future-typescript-promise-virtual-threads-and-effect-runtimes), https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html
 
 </details>
 
@@ -604,7 +606,7 @@ In algebraic property-based testing, what is the role of `Gen[A]` when defined a
 - Why not B: Global entropy sources are non-reproducible and break referential transparency.
 - Why not C: Exhaustive enumeration of $2^{64}$ values is infeasible; `Gen` samples bounded streams of cases.
 - Why not D: `Gen` is a library combinator, not a compiler backend.
-- Ref: [modules/07-property-based-testing-and-shrinking.md](../modules/07-property-based-testing-and-shrinking.md), https://www.cs.tufts.edu/~nr/cs257/archive/john-hughes/quick.pdf
+- Ref: [modules/07-property-based-testing-and-shrinking.md](../modules/07-property-based-testing-and-shrinking.md#1-algebraic-design-of-generators-gena-as-pure-state), https://www.cs.tufts.edu/~nr/cs257/archive/john-hughes/quick.pdf
 
 </details>
 
@@ -622,7 +624,7 @@ Why does `SGen[A]` (`Int => Gen[A]`) parameterize generators by a **size** integ
 **A.** Testing with small sizes first catches boundary bugs (`Nil`, single-element lists) immediately and keeps recursive generators (like `Branch(l, r)`) from recursing infinitely by decreasing `size / 2` in recursive calls.
 
 - Why not B, C, D: `SGen`'s `Int` strictly controls structural size/depth of generated test cases, not threading, type inference, or timeouts.
-- Ref: [modules/07-property-based-testing-and-shrinking.md](../modules/07-property-based-testing-and-shrinking.md), https://scalacheck.org/documentation.html
+- Ref: [modules/07-property-based-testing-and-shrinking.md](../modules/07-property-based-testing-and-shrinking.md#2-sized-generation-sgena-and-property-semantics-prop-result), https://scalacheck.org/documentation.html
 
 </details>
 
@@ -642,7 +644,7 @@ Compare **type-directed shrinking** (classic ScalaCheck / Haskell QuickCheck `Sh
 - Why not B: Shrinking still re-runs the property predicate on candidate smaller trees to verify the failure persists.
 - Why not C: Type-directed shrinking handles primitive integers well; its weakness is compositional invariants under `flatMap`.
 - Why not D: `fast-check` and Hypothesis still use PRNG-driven sampling, then shrink the recorded choice tree.
-- Ref: [modules/07-property-based-testing-and-shrinking.md](../modules/07-property-based-testing-and-shrinking.md), https://fast-check.dev/docs/core-blocks/arbitraries/
+- Ref: [modules/07-property-based-testing-and-shrinking.md](../modules/07-property-based-testing-and-shrinking.md#3-test-case-minimisation-and-shrinking-architectures), https://fast-check.dev/docs/core-blocks/arbitraries/
 
 </details>
 
@@ -661,7 +663,7 @@ When checking a property `forAll(g)(p)` over a finite domain vs. an infinite dom
 
 - Why not B: Random sampling over infinite domains can falsify a property with 1 counterexample, never universally prove it.
 - Why not D: `flatMap` is specifically how dependent generators (like generating `n` then choosing `0 <= idx < n`) are constructed.
-- Ref: [modules/07-property-based-testing-and-shrinking.md](../modules/07-property-based-testing-and-shrinking.md), https://scalameta.org/munit/docs/integrations/scalacheck.html
+- Ref: [modules/07-property-based-testing-and-shrinking.md](../modules/07-property-based-testing-and-shrinking.md#6-testing-higher-order-functions-via-cogen-coarbitrary), https://scalameta.org/munit/docs/integrations/scalacheck.html
 
 </details>
 
@@ -679,7 +681,8 @@ In `examples/typescript/03-par-deadlock-and-nonblocking.test.ts`, what does the 
 **A.** `03-par-deadlock-and-nonblocking.test.ts` deterministically detects worker-slot starvation when nested blocking tasks exceed pool capacity, contrasting directly with continuation-passing `Par`, which yields worker slots upon callback registration and survives 50 nested forks on 1 worker.
 
 - Why not B, C, D: Blocking `Par` deadlocks instead of completing faster, `choiceN` works cleanly with `lazyUnit`, and `parMap` runs without artificial `setTimeout` delays.
-- Ref: [modules/06-purely-functional-parallelism-and-laws.md](../modules/06-purely-functional-parallelism-and-laws.md), https://nodejs.org/api/test.html
+- Verification: [`examples/typescript/03-par-deadlock-and-nonblocking.test.ts`](../examples/typescript/03-par-deadlock-and-nonblocking.test.ts) › "Module 06 negative test: blocking fork.get() deadlocks a bounded 1-worker pool"
+- Ref: [modules/06-purely-functional-parallelism-and-laws.md](../modules/06-purely-functional-parallelism-and-laws.md#3-critical-failure-mode-fixed-size-executorservice-deadlock), https://nodejs.org/api/test.html
 
 </details>
 
@@ -702,7 +705,7 @@ In an algebraic `Parsers[Parser]` interface, why is `flatMap` required alongside
 
 - Why not B, C: `product` and `or` work on arbitrary string parsers.
 - Why not D: `flatMap` commits errors after consuming input; `attempt` is still needed for backtracking.
-- Ref: [modules/08-parser-combinators-and-algebraic-design.md](../modules/08-parser-combinators-and-algebraic-design.md), https://typelevel.org/cats-parse/
+- Ref: [modules/08-parser-combinators-and-algebraic-design.md](../modules/08-parser-combinators-and-algebraic-design.md#1-designing-the-algebra-first-parsersparser_), https://typelevel.org/cats-parse/
 
 </details>
 
@@ -722,7 +725,7 @@ Consider `val p = (string("ab") ** string("c")) or string("abd")` run on input `
 - Why not A: Unconditional backtracking causes exponential worst-case runtime and obscures nested syntax errors.
 - Why not C: Input offset advances by 2, so there is no infinite loop.
 - Why not D: `string("c")` fails, so the entire left `product` fails.
-- Ref: [modules/08-parser-combinators-and-algebraic-design.md](../modules/08-parser-combinators-and-algebraic-design.md), https://hackage.haskell.org/package/parsec
+- Ref: [modules/08-parser-combinators-and-algebraic-design.md](../modules/08-parser-combinators-and-algebraic-design.md#4-structured-parseerror-error-nesting-and-backtracking-control), https://hackage.haskell.org/package/parsec
 
 </details>
 
@@ -740,7 +743,7 @@ Why does an algebraic parser library provide a primitive `slice[A](p: Parser[A])
 **A.** Implementing `many(p)` followed by `slice` lets the interpreter track start/end offsets (`loc.offset` to `loc.offset + consumed`) and extract a single substring slice in $O(1)$ without allocating a `List` of intermediate results for every character.
 
 - Why not B, C, D: `slice` simply returns the consumed input span of any parser `p`, independent of commas, mutation, or whitespace.
-- Ref: [modules/08-parser-combinators-and-algebraic-design.md](../modules/08-parser-combinators-and-algebraic-design.md), https://typelevel.org/cats-parse/
+- Ref: [modules/08-parser-combinators-and-algebraic-design.md](../modules/08-parser-combinators-and-algebraic-design.md#2-chomsky-hierarchy-context-free-vs-context-sensitive-grammars), https://typelevel.org/cats-parse/
 
 </details>
 
@@ -759,7 +762,7 @@ What bug occurs if `many(p)` is applied to a parser `p` that can succeed while c
 
 - Why not A: A zero-width match returns `Success`, not `Failure`.
 - Why not C, D: `many` cannot invent characters to skip or turn nullable parsers into non-nullable ones without an explicit guard.
-- Ref: [modules/08-parser-combinators-and-algebraic-design.md](../modules/08-parser-combinators-and-algebraic-design.md), https://hackage.haskell.org/package/parsec
+- Ref: [modules/08-parser-combinators-and-algebraic-design.md](../modules/08-parser-combinators-and-algebraic-design.md#6-packrat-memoisation-incremental-streaming-and-flatmap-limits), https://hackage.haskell.org/package/parsec
 
 </details>
 
@@ -779,7 +782,7 @@ Which algebraic laws define a lawful **Monoid** `(A, combine, empty)`?
 - Why not A: Commutativity and idempotence define a join-semilattice (CRDTs), not a general monoid.
 - Why not C: Rings/fields require inverses and distributivity, not monoids.
 - Why not D: Equivalence relations satisfy reflexivity, symmetry, and transitivity.
-- Ref: [modules/09-monoids-foldables-and-parallel-reduction.md](../modules/09-monoids-foldables-and-parallel-reduction.md), https://typelevel.org/cats/typeclasses/monoid.html
+- Ref: [modules/09-monoids-foldables-and-parallel-reduction.md](../modules/09-monoids-foldables-and-parallel-reduction.md#1-semigroups-and-monoids-formal-axioms), https://typelevel.org/cats/typeclasses/monoid.html
 
 </details>
 
@@ -798,7 +801,7 @@ Why does **associativity** of a `Monoid[B]` enable balanced parallel reduction (
 
 - Why not B: Associativity does _not_ imply commutativity (`"ab" + "cd" == "abcd"`, whereas `"cd" + "ab" == "cdab"`), so tree reduction must still preserve left-to-right positional order when merging subtree results.
 - Why not C, D: `empty` handles the empty-sequence base case, and `foldMapV` still lifts elements `A => B` via `f`.
-- Ref: [modules/09-monoids-foldables-and-parallel-reduction.md](../modules/09-monoids-foldables-and-parallel-reduction.md), https://typelevel.org/cats/typeclasses/monoid.html
+- Ref: [modules/09-monoids-foldables-and-parallel-reduction.md](../modules/09-monoids-foldables-and-parallel-reduction.md#3-why-associativity-enables-parallelism-balanced-foldmapv), https://typelevel.org/cats/typeclasses/monoid.html
 
 </details>
 
@@ -818,7 +821,7 @@ How does the `WC` (`Stub(chars)` \| `Part(lStub, words, rStub)`) monoid count wo
 - Why not A: Re-concatenating defeats parallel chunk reduction and requires $O(n)$ sequential scanning at the root.
 - Why not C: Consecutive leading/trailing spaces (`"  foo  bar  "`) break space-counting heuristics.
 - Why not D: `WC` specifically solves word counting across _arbitrary_ mid-word splits.
-- Ref: [modules/09-monoids-foldables-and-parallel-reduction.md](../modules/09-monoids-foldables-and-parallel-reduction.md), https://typelevel.org/cats/typeclasses/monoid.html
+- Ref: [modules/09-monoids-foldables-and-parallel-reduction.md](../modules/09-monoids-foldables-and-parallel-reduction.md#4-parallel-word-count-parsing-the-wc-monoid), https://typelevel.org/cats/typeclasses/monoid.html
 
 </details>
 
@@ -836,7 +839,7 @@ Given `productMonoid[A, B](ma: Monoid[A], mb: Monoid[B]): Monoid[(A, B)]` and `m
 **A.** Monoids are closed under products, functions, options, and maps (`Map[K, V]` when `V` is a `Monoid`). Combining `(intAddition, intAddition)` via `productMonoid` computes both sum and length (for mean calculation) in one `foldMap` pass.
 
 - Why not B, C, D: Map merging still relies on key hashing/equality, does not sort into arrays, and preserves (never repairs) associativity.
-- Ref: [modules/09-monoids-foldables-and-parallel-reduction.md](../modules/09-monoids-foldables-and-parallel-reduction.md), https://typelevel.org/cats/typeclasses/monoid.html
+- Ref: [modules/09-monoids-foldables-and-parallel-reduction.md](../modules/09-monoids-foldables-and-parallel-reduction.md#6-composing-monoids-to-fuse-multi-pass-traversals), https://typelevel.org/cats/typeclasses/monoid.html
 
 </details>
 
@@ -854,7 +857,8 @@ In `examples/typescript/04-parsers-and-monoids.test.ts` and `examples/scala/Alge
 **B.** Both TypeScript (`fc.check`) and Scala 3 (`Prop.forAll`) prove counterexamples where integer subtraction fails associativity (e.g., `(0 - 0) - 1 != 0 - (0 - 1)`) and IEEE 754 `double` addition loses low-order mantissa bits differently depending on parenthesization.
 
 - Why not A, C, D: Integer addition (including two's-complement 32-bit wrap-around arithmetic modulo $2^{32}$ and arbitrary-precision `BigInt`), string concatenation, list concatenation, boolean `&&`, `Option[A]`, and `productMonoid` are all strictly associative.
-- Ref: [modules/09-monoids-foldables-and-parallel-reduction.md](../modules/09-monoids-foldables-and-parallel-reduction.md), https://fast-check.dev/
+- Verification: [`examples/typescript/04-parsers-and-monoids.test.ts`](../examples/typescript/04-parsers-and-monoids.test.ts) › "Module 09 negative property test: subtraction and IEEE 754 float addition violate Monoid associativity", [`examples/scala/AlgebraicLaws.test.scala`](../examples/scala/AlgebraicLaws.test.scala) › "Negative property proof: subtraction fails Monoid associativity"
+- Ref: [modules/09-monoids-foldables-and-parallel-reduction.md](../modules/09-monoids-foldables-and-parallel-reduction.md#7-failure-modes-and-negative-counterexamples), https://fast-check.dev/
 
 </details>
 
@@ -874,7 +878,7 @@ A function $h: A \to B$ is a **monoid homomorphism** from $(A, \oplus_A, e_A)$ t
 - Why not B: `("1" + "2").toInt == 12 != 1 + 2`, and `"".toInt` is undefined.
 - Why not C: `Math.abs(3 + (-5)) == 2 != Math.abs(3) + Math.abs(-5) == 8`.
 - Why not D: `(xs ++ ys).length == xs.length + ys.length != xs.length * ys.length`, and `Nil.length == 0 != 1`.
-- Ref: [modules/09-monoids-foldables-and-parallel-reduction.md](../modules/09-monoids-foldables-and-parallel-reduction.md), https://typelevel.org/cats/typeclasses/monoid.html
+- Ref: [modules/09-monoids-foldables-and-parallel-reduction.md](../modules/09-monoids-foldables-and-parallel-reduction.md#5-foldablef_-and-monoid-homomorphisms), https://typelevel.org/cats/typeclasses/monoid.html
 
 </details>
 
@@ -898,7 +902,7 @@ What are the two **Functor laws** for `F[_]` with `map[A, B](fa: F[A])(f: A => B
 - Why not B: Those are the Monad identity laws.
 - Why not C: Functors do not define a binary combination operator.
 - Why not D: Homomorphism and interchange belong to `Applicative`.
-- Ref: [modules/10-functors-monads-and-kleisli-composition.md](../modules/10-functors-monads-and-kleisli-composition.md), https://typelevel.org/cats/typeclasses/functor.html
+- Ref: [modules/10-functors-monads-and-kleisli-composition.md](../modules/10-functors-monads-and-kleisli-composition.md#1-functorf_-structure-preserving-mapping), https://typelevel.org/cats/typeclasses/functor.html
 
 </details>
 
@@ -916,7 +920,7 @@ Which minimal sets of combinators can each serve as a complete basis to derive a
 **A, B, C.** In _FP in Scala_ Ch. 11 (M10), all three bases are algebraically equivalent: `flatMap(fa)(f) == join(map(fa)(f))`, `join(mma) == flatMap(mma)(identity)`, `compose(f, g)(a) == flatMap(f(a))(g)`, and `flatMap(fa)(f) == compose((_: Unit) => fa, f)(())`.
 
 - Why not D: `unit` and `map2` define `Applicative`, which is strictly weaker than `Monad` and cannot express `join` or `flatMap` in general.
-- Ref: [modules/10-functors-monads-and-kleisli-composition.md](../modules/10-functors-monads-and-kleisli-composition.md), https://typelevel.org/cats/typeclasses/monad.html
+- Ref: [modules/10-functors-monads-and-kleisli-composition.md](../modules/10-functors-monads-and-kleisli-composition.md#2-monadf_-and-three-equivalent-minimal-primitive-sets), https://typelevel.org/cats/typeclasses/monad.html
 
 </details>
 
@@ -936,7 +940,7 @@ How are the three **Monad laws** expressed cleanly in terms of Kleisli compositi
 - Why not B: Kleisli composition is not even type-compatible in reverse (`A => F[B]` and `B => F[C]` cannot swap when `A != C`), let alone commutative.
 - Why not C: Applying an effectful function twice (`f >=> f`) generally runs the effect twice, not once.
 - Why not D: `unit >=> unit` has type `A => F[A]`, whereas `join` has type `F[F[A]] => F[A]`.
-- Ref: [modules/10-functors-monads-and-kleisli-composition.md](../modules/10-functors-monads-and-kleisli-composition.md), https://ncatlab.org/nlab/show/Kleisli+category
+- Ref: [modules/10-functors-monads-and-kleisli-composition.md](../modules/10-functors-monads-and-kleisli-composition.md#4-formal-proofs-of-the-monad-laws-kleisli-and-flatmap-forms), https://ncatlab.org/nlab/show/Kleisli+category
 
 </details>
 
@@ -955,7 +959,7 @@ When defining `given stateMonad[S]: Monad[...]` in Scala 3 for `State[S, A]` (wh
 
 - Why not B: In Scala 3, `State[S, _]` (or `State[S, ?]`) denotes an existential wildcard type, _not_ a type lambda (`* -> *`).
 - Why not C, D: `Monad` requires a unary type constructor `F[_]`; dropping `A` or omitting type arguments will fail kind-checking.
-- Ref: [modules/10-functors-monads-and-kleisli-composition.md](../modules/10-functors-monads-and-kleisli-composition.md), https://docs.scala-lang.org/scala3/reference/new-types/type-lambdas.html
+- Ref: [modules/10-functors-monads-and-kleisli-composition.md](../modules/10-functors-monads-and-kleisli-composition.md#5-the-identity-monad-id-and-state-with-scala-3-type-lambdas), https://docs.scala-lang.org/scala3/reference/new-types/type-lambdas.html
 
 </details>
 
@@ -973,7 +977,7 @@ Why is `Applicative` strictly **less powerful** than `Monad`, and why is that re
 **A.** The principle of least power applies directly: `Monad.flatMap` introduces dynamic data dependencies where the next effect `f(a)` is opaque until `a` is computed. `Applicative` (`map2(fa, fb)`) keeps all sub-computations independent, enabling static inspection, error accumulation, and concurrent batching.
 
 - Why not B, C, D: Both `Applicative` and `Monad` work over arbitrary types, compose effects, and can be encoded in TypeScript.
-- Ref: [modules/11-applicative-and-traversable-functors.md](../modules/11-applicative-and-traversable-functors.md), https://www.staff.city.ac.uk/~ross/papers/Applicative.pdf
+- Ref: [modules/11-applicative-and-traversable-functors.md](../modules/11-applicative-and-traversable-functors.md#2-the-power-vs-composability-trade-off), https://www.staff.city.ac.uk/~ross/papers/Applicative.pdf
 
 </details>
 
@@ -993,7 +997,7 @@ Which of the following are the four canonical **Applicative laws** (McBride & Pa
 - Why not B: Those are properties of partial orders / equivalence relations.
 - Why not C: Applicatives need not be commutative (`List` zip/cartesian applicative) or distributive.
 - Why not D: Those are rewriting/recursion properties, not the Applicative laws.
-- Ref: [modules/11-applicative-and-traversable-functors.md](../modules/11-applicative-and-traversable-functors.md), https://www.staff.city.ac.uk/~ross/papers/Applicative.pdf
+- Ref: [modules/11-applicative-and-traversable-functors.md](../modules/11-applicative-and-traversable-functors.md#4-all-four-applicative-laws), https://www.staff.city.ac.uk/~ross/papers/Applicative.pdf
 
 </details>
 
@@ -1011,7 +1015,7 @@ If `F[_]` and `G[_]` are both `Applicative` functors, is their composition `[X] 
 **A.** Composing two `Applicative`s requires only `F.unit(G.unit(a))` and `F.map2(fga, fgb)(G.map2(_, _)(f))`. By contrast, implementing `join: F[G[F[G[A]]]] => F[G[A]]` for `Monad` requires swapping `G[F[_]] => F[G[_]]` (`sequence`), which does not exist for arbitrary monads (hence monad transformers like `OptionT` or `EitherT`).
 
 - Why not B, C, D: `Applicative` composition is universal (`cats.data.Nested`), while `Monad` composition fails in general.
-- Ref: [modules/11-applicative-and-traversable-functors.md](../modules/11-applicative-and-traversable-functors.md), https://typelevel.org/cats/datatypes/nested.html
+- Ref: [modules/11-applicative-and-traversable-functors.md](../modules/11-applicative-and-traversable-functors.md#6-traversal-fusion-nested-traversals-and-monad-composition), https://typelevel.org/cats/datatypes/nested.html
 
 </details>
 
@@ -1029,7 +1033,7 @@ Why is it impossible to give `Validated[E, *]` (which accumulates errors via `Se
 **A.** Every `Monad` induces an `Applicative` where `map2(fa, fb)(f) = flatMap(fa)(a => map(fb)(b => f(a, b)))`. If `fa` is `Invalid(e1)`, `flatMap` never inspects `fb`, so it can only return `Invalid(e1)`—violating `Applicative`/`Monad` consistency if `map2` accumulates errors. This is why Cats keeps `Validated` strictly `Applicative` and provides `.toEither` / `Parallel` conversions.
 
 - Why not B, C, D: `Validated` is a sum type (`Valid | Invalid`), `Semigroup` suffices for combining two errors, and Scala 3 handles two-parameter `given`s via type lambdas.
-- Ref: [modules/11-applicative-and-traversable-functors.md](../modules/11-applicative-and-traversable-functors.md), https://typelevel.org/cats/typeclasses/parallel.html
+- Ref: [modules/11-applicative-and-traversable-functors.md](../modules/11-applicative-and-traversable-functors.md#3-applicative-functors-that-are-not-monads), https://typelevel.org/cats/typeclasses/parallel.html
 
 </details>
 
@@ -1047,7 +1051,7 @@ How can `Traverse[F[_]]` unify both `Functor[F]` (`map`) and `Foldable[F]` (`fol
 **A.** `traverse[Id, A, B](fa)(a => f(a))` preserves shape while transforming elements (`Functor.map`), and `traverse[[X] =>> Const[M, X], A, Nothing](fa)(a => Const(f(a)))` ignores `Nothing` while accumulating `M` via `Monoid[M]` (`Foldable.foldMap`)—proving `Traverse` is a common generalization of both!
 
 - Why not B, C, D: `Traverse` is completely type-safe, applies to `Option`, `List`, `Tree`, `Map[K, *]`, etc., and strictly preserves the shape of `F`.
-- Ref: [modules/11-applicative-and-traversable-functors.md](../modules/11-applicative-and-traversable-functors.md), https://www.cs.ox.ac.uk/jeremy.gibbons/publications/iterator.pdf
+- Ref: [modules/11-applicative-and-traversable-functors.md](../modules/11-applicative-and-traversable-functors.md#5-traversef_-unifying-functor-and-foldable-via-const), https://www.cs.ox.ac.uk/jeremy.gibbons/publications/iterator.pdf
 
 </details>
 
@@ -1067,13 +1071,13 @@ How do you implement `zipWithIndex[A](fa: F[A]): F[(A, Int)]` generically for _a
 - Why not B: `Traverse` has no `toArray` and `toArray` loses `Tree` branching shape.
 - Why not C: `foldMap` collapses `F` to a single `M`, discarding the container shape `F`.
 - Why not D: `Par` evaluates branches concurrently without deterministic index ordering.
-- Ref: [modules/11-applicative-and-traversable-functors.md](../modules/11-applicative-and-traversable-functors.md), https://www.cs.ox.ac.uk/jeremy.gibbons/publications/iterator.pdf
+- Ref: [modules/11-applicative-and-traversable-functors.md](../modules/11-applicative-and-traversable-functors.md#6-traversal-fusion-nested-traversals-and-monad-composition), https://www.cs.ox.ac.uk/jeremy.gibbons/publications/iterator.pdf
 
 </details>
 
-### Q-FP-055 · Algebraic Laws · difficulty 2 · hands-on
+### Q-FP-055 · Algebraic Laws · difficulty 2 · single
 
-In `examples/scala/AlgebraicLaws.test.scala`, what happens if `Monad.map2` calls `map` while `Applicative.map` calls `map2` without `Monad` overriding `map`?
+In `examples/scala/AlgebraicLaws.scala`, what happens if `Monad.map2` calls `map` while `Applicative.map` calls `map2` without `Monad` overriding `map`?
 
 - A) Compilation fails with an ambiguous `given` error.
 - B) Mutual recursion (`map2 -> map -> map2 -> ...`) triggers a `StackOverflowError` at runtime; overriding `Monad.map` as `flatMap(fa)(a => unit(f(a)))` breaks the cycle.
@@ -1082,12 +1086,12 @@ In `examples/scala/AlgebraicLaws.test.scala`, what happens if `Monad.map2` calls
 
 <details><summary>Answer</summary>
 
-**B.** `AlgebraicLaws.test.scala` defines `Applicative.map` via `map2(fa, unit(()))` and `Monad.map2` via `flatMap(fa)(a => map(fb)(...))`. Without `Monad` overriding `map` directly via `flatMap` and `unit`, calling either `map` or `map2` enters infinite mutual recursion and throws `StackOverflowError`.
+**B.** `AlgebraicLaws.scala` defines `Applicative.map` via `map2(fa, unit(()))` and `Monad.map2` via `flatMap(fa)(a => map(fb)(...))`. Without `Monad` overriding `map` directly via `flatMap` and `unit`, calling either `map` or `map2` enters infinite mutual recursion and throws `StackOverflowError`.
 
 - Why not A: There is no ambiguous `given`; both methods live inside the trait hierarchy.
 - Why not C: `@tailrec` cannot eliminate virtual mutual recursion between `map` and `map2`.
 - Why not D: Neither drops `fb`; they recurse infinitely before returning.
-- Ref: [modules/10-functors-monads-and-kleisli-composition.md](../modules/10-functors-monads-and-kleisli-composition.md), https://scalameta.org/munit/
+- Ref: [modules/10-functors-monads-and-kleisli-composition.md](../modules/10-functors-monads-and-kleisli-composition.md#4-formal-proofs-of-the-monad-laws-kleisli-and-flatmap-forms), https://scalameta.org/munit/
 
 </details>
 
@@ -1111,7 +1115,7 @@ How does wrapping side effects in an immutable `IO[A]` data type preserve refere
 - Why not B: Real programs still make syscalls during interpretation at `main`.
 - Why not C: Describing `readLine` twice in `for { a <- readLine; b <- readLine }` executes two distinct reads when interpreted.
 - Why not D: Production `IO` types carry an error channel (or `Throwable` failure algebra) rather than silently swallowing errors as `None`.
-- Ref: [modules/12-effects-io-trampolining-st-and-streaming.md](../modules/12-effects-io-trampolining-st-and-streaming.md), https://typelevel.org/cats-effect/docs/2x/datatypes/io
+- Ref: [modules/12-effects-io-trampolining-st-and-streaming.md](../modules/12-effects-io-trampolining-st-and-streaming.md#1-external-effects-and-the-naive-io-failure-mode), https://typelevel.org/cats-effect/docs/2x/datatypes/io
 
 </details>
 
@@ -1129,7 +1133,7 @@ A naive `IO` monad implements `flatMap(io, f)` as `() => f(io())()`. Executing a
 **A.** By turning control flow into heap data constructors (`Return`, `Suspend`, `FlatMap`) and rotating left-nested `FlatMap(FlatMap(y, g), k)` into right-associated form inside a single `@tailrec` loop (or iterative `while (true)` loop in TypeScript), call-stack depth remains $O(1)$ even for 100,000+ chained binds.
 
 - Why not B, C, D: Increasing `-Xss` or spawning threads fails at arbitrary recursion depth and breaks $O(1)$ stack guarantees; discarding continuations would corrupt program semantics.
-- Ref: [modules/12-effects-io-trampolining-st-and-streaming.md](../modules/12-effects-io-trampolining-st-and-streaming.md), https://blog.higher-order.com/assets/trampolines.pdf
+- Ref: [modules/12-effects-io-trampolining-st-and-streaming.md](../modules/12-effects-io-trampolining-st-and-streaming.md#2-trampolining-tailrec-and-heap-reified-control-flow), https://blog.higher-order.com/assets/trampolines.pdf
 
 </details>
 
@@ -1149,7 +1153,7 @@ What does `Free[F[_], A]` generalize beyond `TailRec[A]`, and how do you execute
 - Why not B: `Free` builds a `Monad` for _free_ from any `F[_]`, precisely when `F` is _not_ already a `Monad`.
 - Why not C: `Free` encodes sequential monadic control flow (`FlatMap`).
 - Why not D: `Free` is stack-safe via trampolining, so infinite or deep recursive loops run in $O(1)$ stack.
-- Ref: [modules/12-effects-io-trampolining-st-and-streaming.md](../modules/12-effects-io-trampolining-st-and-streaming.md), https://typelevel.org/cats/datatypes/freemonad.html
+- Ref: [modules/12-effects-io-trampolining-st-and-streaming.md](../modules/12-effects-io-trampolining-st-and-streaming.md#3-freef_-a-pure-interpreters-and-non-blocking-async), https://typelevel.org/cats/datatypes/freemonad.html
 
 </details>
 
@@ -1167,7 +1171,7 @@ Why is `TailRec` (`Free[Function0, A]`) insufficient on its own for non-blocking
 **A.** `Free[Par, A]` (and modern `IO` fiber runtimes like Cats Effect 3 / ZIO) combines trampolining (`FlatMap` stack safety) with non-blocking asynchronous callbacks (`async` / `Par`), enabling synchronous and asynchronous steps to interleave seamlessly without blocking OS threads.
 
 - Why not B, C, D: `Free[Par, A]` remains stack-safe for `flatMap` chains and works over arbitrary types under normal GC.
-- Ref: [modules/12-effects-io-trampolining-st-and-streaming.md](../modules/12-effects-io-trampolining-st-and-streaming.md), https://typelevel.org/cats-effect/docs/thread-model
+- Ref: [modules/12-effects-io-trampolining-st-and-streaming.md](../modules/12-effects-io-trampolining-st-and-streaming.md#3-freef_-a-pure-interpreters-and-non-blocking-async), https://typelevel.org/cats-effect/docs/thread-model
 
 </details>
 
@@ -1186,7 +1190,7 @@ How does the `ST[S, A]` effect type allow **in-place array mutation** (such as $
 
 - Why not B: Copying on every write would degrade in-place Quicksort to $O(n^2 \log n)$ instead of mutating in place in $O(1)$ per swap.
 - Why not C, D: `ST` is pure in-memory scoped mutability enforced by the type system, unrelated to databases or `@volatile` memory barriers.
-- Ref: [modules/12-effects-io-trampolining-st-and-streaming.md](../modules/12-effects-io-trampolining-st-and-streaming.md), https://www.microsoft.com/en-us/research/publication/lazy-functional-state-threads/
+- Ref: [modules/12-effects-io-trampolining-st-and-streaming.md](../modules/12-effects-io-trampolining-st-and-streaming.md#4-local-effects-sts-a-and-rank-2-polymorphism), https://www.microsoft.com/en-us/research/publication/lazy-functional-state-threads/
 
 </details>
 
@@ -1204,7 +1208,8 @@ In `examples/scala/TrampolineAndST.test.scala`, what does `scala.compiletime.tes
 **A.** `scala.compiletime.testing.typeChecks` inspects whether a Scala 3 snippet type-checks during test compilation. Returning `STRef[S, Int]` requires `A = STRef[S, Int]`, which illegally mentions the inner quantified type parameter `S` outside its scope—producing a compile-time type error proven by `assert(!escapesRef)`.
 
 - Why not B, C, D: The safety guarantee is static (compile-time rejection), not a runtime exception or auto-freezing, and `PureQuicksort.sort(Nil)` returns `Nil`.
-- Ref: [modules/12-effects-io-trampolining-st-and-streaming.md](../modules/12-effects-io-trampolining-st-and-streaming.md), https://docs.scala-lang.org/scala3/reference/new-types/polymorphic-function-types.html
+- Verification: [`examples/scala/TrampolineAndST.test.scala`](../examples/scala/TrampolineAndST.test.scala) › "Negative compile-time proof: STRef[S, Int] cannot escape rank-2 ST.runST"
+- Ref: [modules/12-effects-io-trampolining-st-and-streaming.md](../modules/12-effects-io-trampolining-st-and-streaming.md#4-local-effects-sts-a-and-rank-2-polymorphism), https://docs.scala-lang.org/scala3/reference/new-types/polymorphic-function-types.html
 
 </details>
 
@@ -1223,7 +1228,7 @@ Why do pull-based stream transducers (`Process[F, O]` / FS2 `Stream[F, O]`) solv
 
 - Why not B: Loading the whole file into a `Vector` causes the exact $O(n)$ OOM failure streaming avoids.
 - Why not C, D: `LazyList` supports `map`/`filter`, and `take(n)` is a core pull-stream combinator that triggers upstream finalizers.
-- Ref: [modules/12-effects-io-trampolining-st-and-streaming.md](../modules/12-effects-io-trampolining-st-and-streaming.md), https://fs2.io/
+- Ref: [modules/12-effects-io-trampolining-st-and-streaming.md](../modules/12-effects-io-trampolining-st-and-streaming.md#5-stream-processing-and-incremental-io-process), https://fs2.io/
 
 </details>
 
@@ -1245,7 +1250,7 @@ In a pull-based `Process` transducer pipeline (`resourceStream |> take(2) |> run
 **B.** Acquisition happens lazily on first pull (`2`), downstream pulls 2 rows and signals `Kill` upon reaching the `take(2)` limit (`1`), and the upstream `bracketResource` wrapper runs `release(handle)` immediately upon receiving `Kill` (`3`).
 
 - Why not A, C, D: A handle cannot be released before acquisition, and `Kill` cannot happen before the 2 rows are pulled.
-- Ref: [modules/12-effects-io-trampolining-st-and-streaming.md](../modules/12-effects-io-trampolining-st-and-streaming.md), https://fs2.io/#/guide
+- Ref: [modules/12-effects-io-trampolining-st-and-streaming.md](../modules/12-effects-io-trampolining-st-and-streaming.md#5-stream-processing-and-incremental-io-process), https://fs2.io/#/guide
 
 </details>
 
@@ -1263,7 +1268,7 @@ Comparing the pedagogical `Process[F, O]` stream from _Functional Programming in
 **A.** Processing elements in contiguous `Chunk[O]` arrays amortizes interpreter overhead by orders of magnitude, while Cats Effect 3's uninterruptible `Resource` / `MonadCancel` fiber model ensures cleanup runs even under concurrent race/timeout cancelation.
 
 - Why not B, C, D: Resource safety, non-blocking fiber scheduling, and pure `flatMap` remain the core pillars of FS2, Cats Effect 3, and ZIO 2.
-- Ref: [modules/12-effects-io-trampolining-st-and-streaming.md](../modules/12-effects-io-trampolining-st-and-streaming.md), https://typelevel.org/cats-effect/docs/std/resource
+- Ref: [modules/12-effects-io-trampolining-st-and-streaming.md](../modules/12-effects-io-trampolining-st-and-streaming.md#6-then-vs-now-from-2015-process-to-2026-effect--streaming-ecosystems), https://typelevel.org/cats-effect/docs/std/resource
 
 </details>
 
@@ -1283,19 +1288,92 @@ In `examples/typescript/06-trampoline-free-and-streams.test.ts`, what two failur
 - Why not B: Normal EOF is trivial; the real test of `bracket` is early pull termination and error unwinding.
 - Why not C: `TailRec` succeeds at 100,000 steps (`NaiveIO` is the negative test that throws `RangeError` at 25,000).
 - Why not D: `FreeConsole` is interpreted purely in memory without touching `process.stdout`.
-- Ref: [modules/12-effects-io-trampolining-st-and-streaming.md](../modules/12-effects-io-trampolining-st-and-streaming.md), https://nodejs.org/api/test.html
+- Verification: [`examples/typescript/06-trampoline-free-and-streams.test.ts`](../examples/typescript/06-trampoline-free-and-streams.test.ts) › "Module 12: pull-based Process guarantees resource finalizer runs on early take() and on downstream error"
+- Ref: [modules/12-effects-io-trampolining-st-and-streaming.md](../modules/12-effects-io-trampolining-st-and-streaming.md#5-stream-processing-and-incremental-io-process), https://nodejs.org/api/test.html
 
 </details>
 
 ---
 
+## Complete Question Bank Scoring Key
+
+| Question ID | Correct Answer | Domain | Type | Difficulty | Module |
+| --- | --- | --- | --- | --- | --- |
+| `Q-FP-001` | **B** | Foundations & RT | single | 1 | [`01-referential-transparency-and-lambda-calculus.md`](../modules/01-referential-transparency-and-lambda-calculus.md#2-referential-transparency-and-the-substitution-model) |
+| `Q-FP-002` | **A** | Foundations & RT | scenario | 2 | [`01-referential-transparency-and-lambda-calculus.md`](../modules/01-referential-transparency-and-lambda-calculus.md#2-referential-transparency-and-the-substitution-model) |
+| `Q-FP-003` | **A** | Lambda Calculus | single | 2 | [`01-referential-transparency-and-lambda-calculus.md`](../modules/01-referential-transparency-and-lambda-calculus.md#3-untyped-and-simply-typed-lambda-calculus) |
+| `Q-FP-004` | **B** | Parametricity | single | 3 | [`01-referential-transparency-and-lambda-calculus.md`](../modules/01-referential-transparency-and-lambda-calculus.md#5-parametric-polymorphism-free-theorems-and-type-driven-implementation) |
+| `Q-FP-005` | **A, B** | Tail Recursion | multi | 2 | [`01-referential-transparency-and-lambda-calculus.md`](../modules/01-referential-transparency-and-lambda-calculus.md#4-higher-order-functions-tail-recursion-and-stack-frames) |
+| `Q-FP-006` | **B** | Persistent Data Structures | single | 1 | [`02-persistent-data-structures-and-structural-sharing.md`](../modules/02-persistent-data-structures-and-structural-sharing.md#2-persistent-singly-linked-lists-and-structural-sharing) |
+| `Q-FP-007` | **C** | Persistent Data Structures | scenario | 2 | [`02-persistent-data-structures-and-structural-sharing.md`](../modules/02-persistent-data-structures-and-structural-sharing.md#5-okasakis-persistent-amortised-bankers-queue) |
+| `Q-FP-008` | **A** | Stack Safety & Folds | scenario | 2 | [`02-persistent-data-structures-and-structural-sharing.md`](../modules/02-persistent-data-structures-and-structural-sharing.md#3-catamorphisms-foldright-foldleft-and-stack-safety) |
+| `Q-FP-009` | **B** | Algebraic Data Types | single | 2 | [`02-persistent-data-structures-and-structural-sharing.md`](../modules/02-persistent-data-structures-and-structural-sharing.md#1-algebraic-data-types-sums-products-and-initial-algebras) |
+| `Q-FP-010` | **A** | Catamorphisms | single | 3 | [`02-persistent-data-structures-and-structural-sharing.md`](../modules/02-persistent-data-structures-and-structural-sharing.md#4-persistent-binary-trees-and-general-tree-catamorphisms) |
+| `Q-FP-011` | **B** | Stack Safety | ordering | 2 | [`02-persistent-data-structures-and-structural-sharing.md`](../modules/02-persistent-data-structures-and-structural-sharing.md#3-catamorphisms-foldright-foldleft-and-stack-safety) |
+| `Q-FP-012` | **A** | Structural Sharing | hands-on | 2 | [`02-persistent-data-structures-and-structural-sharing.md`](../modules/02-persistent-data-structures-and-structural-sharing.md#2-persistent-singly-linked-lists-and-structural-sharing) |
+| `Q-FP-013` | **A** | Totality & Exceptions | single | 1 | [`03-algebraic-error-handling-and-totality.md`](../modules/03-algebraic-error-handling-and-totality.md#2-why-exceptions-break-referential-transparency) |
+| `Q-FP-014` | **C** | Error Handling | single | 2 | [`03-algebraic-error-handling-and-totality.md`](../modules/03-algebraic-error-handling-and-totality.md#5-fail-fast-monadic-either-vs-error-accumulating-validated) |
+| `Q-FP-015` | **A** | Error Handling | single | 2 | [`03-algebraic-error-handling-and-totality.md`](../modules/03-algebraic-error-handling-and-totality.md#4-lifting-total-functions-map2-sequence-and-traverse) |
+| `Q-FP-016` | **A** | Strictness & Laziness | single | 1 | [`04-strictness-laziness-and-corecursion.md`](../modules/04-strictness-laziness-and-corecursion.md#1-formal-evaluation-strategies-cbv-cbn-and-call-by-need) |
+| `Q-FP-017` | **A** | Laziness & Evolution | scenario | 3 | [`04-strictness-laziness-and-corecursion.md`](../modules/04-strictness-laziness-and-corecursion.md#3-then-vs-now-scala-2-stream-head-strictness-and-heap-retention-oom) |
+| `Q-FP-018` | **B** | Stream Fusion & Corecursion | single | 2 | [`04-strictness-laziness-and-corecursion.md`](../modules/04-strictness-laziness-and-corecursion.md#5-infinite-streams-and-corecursion-unfold-anamorphism) |
+| `Q-FP-019` | **A** | Corecursion | single | 2 | [`04-strictness-laziness-and-corecursion.md`](../modules/04-strictness-laziness-and-corecursion.md#5-infinite-streams-and-corecursion-unfold-anamorphism) |
+| `Q-FP-020` | **A** | Purely Functional State | single | 1 | [`05-purely-functional-state-and-combinators.md`](../modules/05-purely-functional-state-and-combinators.md#1-referentially-transparent-state-transitions-s-to-a-s) |
+| `Q-FP-021` | **B** | Purely Functional State | scenario | 2 | [`05-purely-functional-state-and-combinators.md`](../modules/05-purely-functional-state-and-combinators.md#2-pure-linear-congruential-generator-rng) |
+| `Q-FP-022` | **A** | Purely Functional State | single | 3 | [`05-purely-functional-state-and-combinators.md`](../modules/05-purely-functional-state-and-combinators.md#4-generalizing-to-states-a-and-get--set--modify) |
+| `Q-FP-023` | **B** | State Machines | scenario | 2 | [`05-purely-functional-state-and-combinators.md`](../modules/05-purely-functional-state-and-combinators.md#6-finite-state-machines-mealy-machines-and-production-protocols) |
+| `Q-FP-024` | **A** | Laziness & State | hands-on | 2 | [`04-strictness-laziness-and-corecursion.md`](../modules/04-strictness-laziness-and-corecursion.md#2-thunks-and-memoised-lazy-lists-lazylist) |
+| `Q-FP-025` | **B** | Functional Parallelism | scenario | 2 | [`06-purely-functional-parallelism-and-laws.md`](../modules/06-purely-functional-parallelism-and-laws.md#3-critical-failure-mode-fixed-size-executorservice-deadlock) |
+| `Q-FP-026` | **A** | Functional Parallelism | single | 3 | [`06-purely-functional-parallelism-and-laws.md`](../modules/06-purely-functional-parallelism-and-laws.md#4-non-blocking-continuation-passing-par-using-actors) |
+| `Q-FP-027` | **A** | Functional Parallelism | single | 2 | [`06-purely-functional-parallelism-and-laws.md`](../modules/06-purely-functional-parallelism-and-laws.md#2-formal-laws-of-par-parametricity-and-fork) |
+| `Q-FP-028` | **B** | Functional Parallelism | single | 2 | [`06-purely-functional-parallelism-and-laws.md`](../modules/06-purely-functional-parallelism-and-laws.md#5-refining-combinators-to-their-most-general-form-choice-flatmap-join) |
+| `Q-FP-029` | **A** | Functional Parallelism | single | 3 | [`06-purely-functional-parallelism-and-laws.md`](../modules/06-purely-functional-parallelism-and-laws.md#6-then-vs-now-scala-future-typescript-promise-virtual-threads-and-effect-runtimes) |
+| `Q-FP-030` | **A** | Property-Based Testing | single | 1 | [`07-property-based-testing-and-shrinking.md`](../modules/07-property-based-testing-and-shrinking.md#1-algebraic-design-of-generators-gena-as-pure-state) |
+| `Q-FP-031` | **A** | Property-Based Testing | single | 2 | [`07-property-based-testing-and-shrinking.md`](../modules/07-property-based-testing-and-shrinking.md#2-sized-generation-sgena-and-property-semantics-prop-result) |
+| `Q-FP-032` | **A** | Shrinking | single | 3 | [`07-property-based-testing-and-shrinking.md`](../modules/07-property-based-testing-and-shrinking.md#3-test-case-minimisation-and-shrinking-architectures) |
+| `Q-FP-033` | **A, C** | Property-Based Testing | multi | 2 | [`07-property-based-testing-and-shrinking.md`](../modules/07-property-based-testing-and-shrinking.md#6-testing-higher-order-functions-via-cogen-coarbitrary) |
+| `Q-FP-034` | **A** | Functional Parallelism | hands-on | 2 | [`06-purely-functional-parallelism-and-laws.md`](../modules/06-purely-functional-parallelism-and-laws.md#3-critical-failure-mode-fixed-size-executorservice-deadlock) |
+| `Q-FP-035` | **A** | Parser Combinators | single | 2 | [`08-parser-combinators-and-algebraic-design.md`](../modules/08-parser-combinators-and-algebraic-design.md#1-designing-the-algebra-first-parsersparser_) |
+| `Q-FP-036` | **B** | Parser Combinators | scenario | 2 | [`08-parser-combinators-and-algebraic-design.md`](../modules/08-parser-combinators-and-algebraic-design.md#4-structured-parseerror-error-nesting-and-backtracking-control) |
+| `Q-FP-037` | **A** | Parser Combinators | single | 2 | [`08-parser-combinators-and-algebraic-design.md`](../modules/08-parser-combinators-and-algebraic-design.md#2-chomsky-hierarchy-context-free-vs-context-sensitive-grammars) |
+| `Q-FP-038` | **B** | Parser Combinators | single | 3 | [`08-parser-combinators-and-algebraic-design.md`](../modules/08-parser-combinators-and-algebraic-design.md#6-packrat-memoisation-incremental-streaming-and-flatmap-limits) |
+| `Q-FP-039` | **B** | Monoids & Semigroups | single | 1 | [`09-monoids-foldables-and-parallel-reduction.md`](../modules/09-monoids-foldables-and-parallel-reduction.md#1-semigroups-and-monoids-formal-axioms) |
+| `Q-FP-040` | **A** | Monoids & Parallelism | single | 2 | [`09-monoids-foldables-and-parallel-reduction.md`](../modules/09-monoids-foldables-and-parallel-reduction.md#3-why-associativity-enables-parallelism-balanced-foldmapv) |
+| `Q-FP-041` | **B** | Monoids | scenario | 3 | [`09-monoids-foldables-and-parallel-reduction.md`](../modules/09-monoids-foldables-and-parallel-reduction.md#4-parallel-word-count-parsing-the-wc-monoid) |
+| `Q-FP-042` | **A** | Monoid Fusion | single | 2 | [`09-monoids-foldables-and-parallel-reduction.md`](../modules/09-monoids-foldables-and-parallel-reduction.md#6-composing-monoids-to-fuse-multi-pass-traversals) |
+| `Q-FP-043` | **B** | Unlawful Monoids | hands-on | 2 | [`09-monoids-foldables-and-parallel-reduction.md`](../modules/09-monoids-foldables-and-parallel-reduction.md#7-failure-modes-and-negative-counterexamples) |
+| `Q-FP-044` | **A** | Monoid Homomorphisms | single | 3 | [`09-monoids-foldables-and-parallel-reduction.md`](../modules/09-monoids-foldables-and-parallel-reduction.md#5-foldablef_-and-monoid-homomorphisms) |
+| `Q-FP-045` | **A** | Functors | single | 1 | [`10-functors-monads-and-kleisli-composition.md`](../modules/10-functors-monads-and-kleisli-composition.md#1-functorf_-structure-preserving-mapping) |
+| `Q-FP-046` | **A, B, C** | Monads & Primitive Sets | multi | 2 | [`10-functors-monads-and-kleisli-composition.md`](../modules/10-functors-monads-and-kleisli-composition.md#2-monadf_-and-three-equivalent-minimal-primitive-sets) |
+| `Q-FP-047` | **A** | Kleisli Composition | single | 2 | [`10-functors-monads-and-kleisli-composition.md`](../modules/10-functors-monads-and-kleisli-composition.md#4-formal-proofs-of-the-monad-laws-kleisli-and-flatmap-forms) |
+| `Q-FP-048` | **A** | Scala 3 Type Lambdas | single | 3 | [`10-functors-monads-and-kleisli-composition.md`](../modules/10-functors-monads-and-kleisli-composition.md#5-the-identity-monad-id-and-state-with-scala-3-type-lambdas) |
+| `Q-FP-049` | **A** | Applicative vs Monad | single | 2 | [`11-applicative-and-traversable-functors.md`](../modules/11-applicative-and-traversable-functors.md#2-the-power-vs-composability-trade-off) |
+| `Q-FP-050` | **A** | Applicative Laws | single | 3 | [`11-applicative-and-traversable-functors.md`](../modules/11-applicative-and-traversable-functors.md#4-all-four-applicative-laws) |
+| `Q-FP-051` | **A** | Applicative Composition | single | 3 | [`11-applicative-and-traversable-functors.md`](../modules/11-applicative-and-traversable-functors.md#6-traversal-fusion-nested-traversals-and-monad-composition) |
+| `Q-FP-052` | **A** | Validated & Monad Incompatibility | scenario | 3 | [`11-applicative-and-traversable-functors.md`](../modules/11-applicative-and-traversable-functors.md#3-applicative-functors-that-are-not-monads) |
+| `Q-FP-053` | **A** | Traversable Functors | single | 2 | [`11-applicative-and-traversable-functors.md`](../modules/11-applicative-and-traversable-functors.md#5-traversef_-unifying-functor-and-foldable-via-const) |
+| `Q-FP-054` | **A** | Traversable Functors | scenario | 2 | [`11-applicative-and-traversable-functors.md`](../modules/11-applicative-and-traversable-functors.md#6-traversal-fusion-nested-traversals-and-monad-composition) |
+| `Q-FP-055` | **B** | Algebraic Laws | single | 2 | [`10-functors-monads-and-kleisli-composition.md`](../modules/10-functors-monads-and-kleisli-composition.md#4-formal-proofs-of-the-monad-laws-kleisli-and-flatmap-forms) |
+| `Q-FP-056` | **A** | IO Monad & Purity | single | 1 | [`12-effects-io-trampolining-st-and-streaming.md`](../modules/12-effects-io-trampolining-st-and-streaming.md#1-external-effects-and-the-naive-io-failure-mode) |
+| `Q-FP-057` | **A** | Stack Safety & Trampolining | scenario | 2 | [`12-effects-io-trampolining-st-and-streaming.md`](../modules/12-effects-io-trampolining-st-and-streaming.md#2-trampolining-tailrec-and-heap-reified-control-flow) |
+| `Q-FP-058` | **A** | Free Monad | single | 3 | [`12-effects-io-trampolining-st-and-streaming.md`](../modules/12-effects-io-trampolining-st-and-streaming.md#3-freef_-a-pure-interpreters-and-non-blocking-async) |
+| `Q-FP-059` | **A** | Async IO | single | 2 | [`12-effects-io-trampolining-st-and-streaming.md`](../modules/12-effects-io-trampolining-st-and-streaming.md#3-freef_-a-pure-interpreters-and-non-blocking-async) |
+| `Q-FP-060` | **A** | Contextual Purity & Rank-2 ST | single | 3 | [`12-effects-io-trampolining-st-and-streaming.md`](../modules/12-effects-io-trampolining-st-and-streaming.md#4-local-effects-sts-a-and-rank-2-polymorphism) |
+| `Q-FP-061` | **A** | Rank-2 ST Escape Prevention | hands-on | 3 | [`12-effects-io-trampolining-st-and-streaming.md`](../modules/12-effects-io-trampolining-st-and-streaming.md#4-local-effects-sts-a-and-rank-2-polymorphism) |
+| `Q-FP-062` | **A** | Stream Transducers & Resource Safety | scenario | 2 | [`12-effects-io-trampolining-st-and-streaming.md`](../modules/12-effects-io-trampolining-st-and-streaming.md#5-stream-processing-and-incremental-io-process) |
+| `Q-FP-063` | **B** | Stream Transducers | ordering | 2 | [`12-effects-io-trampolining-st-and-streaming.md`](../modules/12-effects-io-trampolining-st-and-streaming.md#5-stream-processing-and-incremental-io-process) |
+| `Q-FP-064` | **A** | Modern Effect Runtimes (Then vs Now) | single | 2 | [`12-effects-io-trampolining-st-and-streaming.md`](../modules/12-effects-io-trampolining-st-and-streaming.md#6-then-vs-now-from-2015-process-to-2026-effect--streaming-ecosystems) |
+| `Q-FP-065` | **A** | Streams & Resource Cleanup | hands-on | 2 | [`12-effects-io-trampolining-st-and-streaming.md`](../modules/12-effects-io-trampolining-st-and-streaming.md#5-stream-processing-and-incremental-io-process) |
+
+---
+
 ## Mock Exam
 
-### Timed Simulation: Senior / Staff Functional Systems Assessment
+### Timed Simulation: Staff-Level Functional Systems Assessment
 
 - **Duration**: 90 minutes (closed-book, whiteboard or IDE without external reference)
 - **Question Count**: 30 questions selected from the bank above, weighted to match the 6 curriculum domains (18% / 18% / 16% / 16% / 16% / 16%)
-- **Passing Threshold**: 23 / 30 (76%) for Senior readiness; 27 / 30 (90%) for Staff / Principal Functional Systems readiness
+- **Passing Threshold**: 23 / 30 (76%) for production architecture readiness; 27 / 30 (90%) for Staff / Principal Functional Systems readiness
 
 | Domain | Weight | Selected Mock Questions (30 Total) | Count |
 | --- | --- | --- | --- |

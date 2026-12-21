@@ -5,8 +5,9 @@
   "description": "Executable algebraic-law proofs, persistent structures, lazy streams, Par deadlock counterexamples, parser combinators, trampolining, and rank-2 ST proofs for Zero-to-One Functional Programming",
   "type": "module",
   "scripts": {
-    "test": "npm run test:ts && npm run test:scala",
+    "test": "npm run test:ts && npm run test:tla && npm run test:scala",
     "test:ts": "node --experimental-strip-types --test \"examples/typescript/*.test.ts\"",
+    "test:tla": "node ../../tools/tla-check/run.mjs examples/tla",
     "test:scala": "scala test examples/scala",
     "typecheck": "tsc --noEmit -p tsconfig.json && scala compile --test examples/scala",
     "lint": "oxlint -c ../../.oxlintrc.json . && scala compile --test -Werror examples/scala",

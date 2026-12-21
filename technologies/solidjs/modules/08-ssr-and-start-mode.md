@@ -371,6 +371,43 @@ A server component is _a function returned from a server function_; there is no 
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Hydration input drift from render-time values**
+
+- **Naive assumption / failure mode:** A component renders `Date.now()`, `Math.random()` or a locale-formatted value directly and assumes hydration will reconcile the client's different value with the server markup.
+- **Mechanism and observable signal:** Hydration trusts the server HTML; in rc.19 a data mismatch emits no diagnostic, the server text stays until the binding next updates, and the first client interaction jumps the value (for example count `1` to `6`). Structure mismatches claim nothing at all.
+- **Production practice and trade-off:** Serialize server values, use `createUniqueId` for ids, and switch client-only values in `onSettled` or `clientOnly`; deterministic inputs ensure a clean claim, while client-only placeholders trade immediate accuracy for hydration stability.
+
+**Case 2: Status and header declarations retracted before the shell flushes**
+
+- **Naive assumption / failure mode:** A route writes `httpStatus(404)` inside a branch or error boundary and assumes once the function is called the status stays set for the response.
+- **Mechanism and observable signal:** `httpStatus` and `httpHeader` are scope-tied declarations retracted when their calling scope is disposed; if an ancestor boundary recovers or the declaring branch unmounts before the shell flushes, the response head silently reverts to 200 or drops the header, and writes after shell flush become `LATE_HEADER_WRITE` no-ops in dev.
+- **Production practice and trade-off:** Declare status and headers in a scope that lives for the shell and mark status-deciding async sources `deferStream: true`; delaying the shell guarantees the head but increases time to first byte and blocks streaming earlier content.
+
+**Case 3: Reading a session cookie written in the same request**
+
+- **Naive assumption / failure mode:** A login or preference endpoint appends `Set-Cookie` to `event.response.headers` and then reads the cookie back from `event.request.headers` in the same request, expecting to see the new value.
+- **Mechanism and observable signal:** Reads see only what the client sent; a `Set-Cookie` appended in this request is not present in the request's `Cookie` header, so the read returns the old value or nothing and downstream rendering uses the stale session.
+- **Production practice and trade-off:** Put the resolved user or session data on `event.locals` after verifying the cookie, and re-issue cookies on change; locals threading is explicit per request, while relying on request-header reads would require a client round trip.
+
+## Expert and Niche Boundary Cases
+
+- **Awaiting `renderToStream` trades streaming for settled HTML — Trigger:** A server handler or test awaits the result of `renderToStream` for a page with a pending `<Loading>` boundary. **Observable signal:** The first flushed chunks still contain the fallback and a later chunk contains the resolved content, while awaiting the stream yields HTML containing the settled content. **Blast radius:** Awaiting the stream in production removes time-to-first-byte benefits and keeps the response open until every boundary resolves; using streaming properly requires a response that can flush and swap fragments. **Decision/containment rule:** Await `renderToStream` in tests and in non-streaming adapters; in production pipe it so the shell reaches the browser early. Proof: [`../examples/typescript/08-ssr-and-server-functions.server.test.tsx`](../examples/typescript/08-ssr-and-server-functions.server.test.tsx) › `"awaiting renderToStream yields the fully settled HTML"` — asserts the awaited HTML contains `settled`.
+- **Structurally foreign hydration HTML is not claimed — Trigger:** A client bundle hydrates a root whose server markup has a different structure from the client tree. **Observable signal:** Hydration claims no nodes and renders nothing; the foreign DOM remains in the container and no diagnostics are emitted. **Blast radius:** Deploying stale cached HTML with a newer client bundle, or a proxy injecting markup, leaves an inert page rather than a recoverable mismatch. **Decision/containment rule:** Version HTML and client assets together, purge HTML caches on deploy, and avoid injecting wrapper markup outside Solid's root. Proof: [`../examples/typescript/08-hydration-roundtrip.test.tsx`](../examples/typescript/08-hydration-roundtrip.test.tsx) › `"negative: structurally foreign HTML is not claimed and nothing renders"` — asserts the container keeps its foreign `<section>` markup unchanged.
+- **Safe error branding across the wire — Trigger:** A server function throws a normal error and, in another case, an error wrapped with `markSafeError` or a `redirect()`. **Observable signal:** The branded error message reaches the client, redirect control flow is forwarded as a redirect rather than an error body, and in production the plain error is replaced by a generic sanitised message. **Blast radius:** Treating any thrown error message as safe leaks database or connection details, while over-sanitising hides validation feedback intended for users. **Decision/containment rule:** Brand only deliberate user-facing errors with `markSafeError` and keep redirects as control flow; the allowlist is explicit at each throw site. Proof: [`../examples/typescript/08-ssr-and-server-functions.server.test.tsx`](../examples/typescript/08-ssr-and-server-functions.server.test.tsx) › `"markSafeError content reaches the client; redirect() is control flow, not an error"` — asserts the safe message rejects to the client and the redirect target appears in the response headers.
+
+## Continuity
+
+- **Previous module:** [Module 07: Actions, Transactions and Optimistic UI](07-actions-and-optimistic-state.md) supplies transactions and optimistic state that server-function mutations build on.
+- **Next module:** [Module 09: Testing, Debugging and Performance Attribution](09-testing-debugging-performance.md) covers the harness, build variants and attribution tooling used to verify the full-stack behaviour.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — stop 8 of 10, the full-stack and server boundary.
+- **Cross-track ownership:** [languages/javascript · Module 08 §6: Package exports and conditions at runtime](../../../languages/javascript/modules/08-modules.md#6-package-exports-and-conditions-at-runtime) owns ESM export conditions; this track adds the client/server Solid build postures and server-function compilation boundaries.
+- **Cross-track ownership:** [languages/typescript · Module 11 §4: Standard Schema: a library-neutral contract](../../../languages/typescript/modules/11-runtime-boundaries-validation.md#4-standard-schema-a-library-neutral-contract) owns the Standard Schema typing contract; this track shows server-function boundary validation using it.
+- **Cross-track ownership:** [architecture/security-identity · Module 05 §4: Cross-Site Request Forgery (CSRF) & Defensive Architecture](../../../architecture/security-identity/modules/05-sessions-cookies-and-browser-security.md#4-cross-site-request-forgery-csrf--defensive-architecture) owns CSRF and cookie hardening theory; this track adds the server-function same-origin default and cookie codec.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Where did SolidStart go in Solid 2.0?</summary>
@@ -421,9 +458,4 @@ A shell with layout, a placeholder `<template id="pl-N">` plus the fallback, and
 <details><summary>8. What problem does `ssrSource: "client"` solve, and what does the server render?</summary>
 
 For client-only computations (localStorage, measurements) where a serialized server value is meaningless. The server never runs it; it renders the nearest `<Loading>` fallback (and the client renders after hydration), or a declared `loadingValue`.
-</details>
-
-<details><summary>11. What is `_hk`, and why must `createUniqueId` be used instead of random ids under SSR?</summary>
-
-`_hk` is the hydration key the server writes on claimed elements, derived from the owner-tree position; the client computes the same keys while re-running components and claims nodes by them. Random ids differ between server and client, so labels and ARIA references would point at the wrong element after hydration; `createUniqueId` uses the same deterministic scheme.
 </details>

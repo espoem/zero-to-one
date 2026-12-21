@@ -141,6 +141,69 @@ The deterministic IAM policy evaluation engine, ABAC condition matching, and OID
 | **Policy Language** | JSON Access Policies | IAM Policy Bindings + CEL | Azure RBAC JSON / Bicep | Cloudflare Access Rules |
 | **External ID Token** | `sts:ExternalId` | OIDC Audience / Subject | Tenant & Client ID | Service Token Header |
 
+## 8. Algorithm: Deterministic IAM Policy Evaluation
+
+<!-- algorithm: EVALUATE_IAM_POLICY lib=../examples/lib/cloud-models.ts#IamEvaluator -->
+
+```text
+EVALUATE_IAM_POLICY(policies, request)
+1  explicitAllow := false
+2  for each policy in policies do
+3      for each statement in policy.statements do
+4          if not wildcardMatch(statement.actions, request.action) then continue
+5          if not wildcardMatch(statement.resources, request.resource) then continue
+6          if statement.principals exists and not wildcardMatch(statement.principals, request.principal) then continue
+7          if not conditionsSatisfied(statement.conditions, request) then continue
+8          // invariant: no matching Deny has been observed before this point without returning; every observed match is Deny or sets explicitAllow
+9          if statement.effect = Deny then
+10             return DENIED_EXPLICIT
+11         end if
+12         if statement.effect = Allow then
+13             explicitAllow := true
+14         end if
+15     end for
+16 end for
+17 return explicitAllow ? ALLOWED : DENIED_DEFAULT
+```
+
+**Optimizations:** Returning on the first matching Deny makes the Deny absorbing element and short-circuits remaining statements regardless of policy order; caching compiled wildcard patterns amortizes regular-expression construction across repeated requests at the cost of a bounded pattern cache. **Complexity:** $O(P \cdot S \cdot C)$ time for $P$ policies, $S$ statements per policy, and $C$ action/resource/principal/condition checks per statement, with $O(1)$ decision space.
+
+Implementation: [`examples/lib/cloud-models.ts`](../examples/lib/cloud-models.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: ABAC condition key missing on a newly onboarded principal**
+
+- **Naive assumption / failure mode:** A single tag-based policy is assumed to allow every employee because the tag exists in the HR system.
+- **Mechanism and observable signal:** Evaluation reads principal tags from the request context; a new hire whose session lacks the `Department` tag evaluates the condition against `undefined`, producing `DENIED_DEFAULT` without any explicit policy error. The signal is a cluster of default-denies for one login population while matching peers succeed.
+- **Production practice and trade-off:** Govern tag assignment as part of joiner and mover workflows and alarm on unusual default-deny rates per role; the trade-off is identity-lifecycle automation and tag-drift monitoring in exchange for fewer access-lockout incidents.
+
+**Case 2: Cross-account access granted by only one side of the trust boundary**
+
+- **Naive assumption / failure mode:** Adding a resource-based bucket policy for another account's role is assumed sufficient for cross-account access.
+- **Mechanism and observable signal:** Cross-account requests require an explicit grant from both the caller's identity side and the resource side, so a bucket policy alone still yields `AccessDenied` when the caller's identity policy omits the action; the signal is successful policy simulation on the resource side paired with denied calls from the role session.
+- **Production practice and trade-off:** Treat cross-account grants as a two-sided contract and test both directions in CI before deployment; the trade-off is duplicated policy statements and more review surface for every external integration.
+
+**Case 3: OIDC trust policy pinned only by issuer**
+
+- **Naive assumption / failure mode:** A trust policy that accepts any token from `https://gitlab.com` is assumed to admit only the company's pipeline.
+- **Mechanism and observable signal:** Any project on the same issuer can request a valid JWT, and without a subject or audience constraint it can assume the cloud role; the signal is an unexpected role session name or a foreign repository claim in the audit trail.
+- **Production practice and trade-off:** Pin the trust policy on immutable repository, branch, and audience claims, and keep session lifetimes short; the trade-off is tighter maintenance whenever branch or pipeline identity conventions change.
+
+## Expert and Niche Boundary Cases
+
+- **Explicit Deny absorption over broad Allow — Trigger:** A single broad Allow covers a prefix while a narrower Deny statement covers a confidential child prefix under the same action. **Observable signal:** The public object evaluates to `ALLOWED` while the confidential object under the deny prefix returns `DENIED_EXPLICIT`. **Blast radius:** Any evaluator that treats statement order as precedence or allows an Allow to outvote a Deny leaks protected data. **Decision/containment rule:** Treat explicit Deny as an absorbing return in the evaluator and keep deny statements narrow and independently tested. Proof: [`../examples/03-iam-evaluation-and-workload-identity.test.ts`](../examples/03-iam-evaluation-and-workload-identity.test.ts) › `"demonstrates explicit deny overrides broad allow permissions"` — asserts `ALLOWED` for the public report path and `DENIED_EXPLICIT` for the confidential folder.
+- **ABAC principal tag boundary — Trigger:** Two principals invoke the same action under a tag-conditioned policy with different `aws:PrincipalTag/Department` values. **Observable signal:** The matching tag returns `ALLOWED` and the non-matching tag returns `DENIED_DEFAULT`. **Blast radius:** A missing tag must fail closed, while a mis-evaluated condition key could grant permissions across departments. **Decision/containment rule:** Normalize condition key values and require explicit tag coverage before granting access; test one matching and one non-matching principal per ABAC policy. Proof: [`../examples/03-iam-evaluation-and-workload-identity.test.ts`](../examples/03-iam-evaluation-and-workload-identity.test.ts) › `"evaluates ABAC principal tag condition keys"` — asserts `ALLOWED` for `PlatformEngineering` and `DENIED_DEFAULT` for `Sales`.
+- **OIDC federation claim validation boundary — Trigger:** A workload presents a JWT whose issuer, subject, audience, and expiry must match the configured trust policy. **Observable signal:** A token with matching issuer, subject, and audience before expiry passes, while tokens from a wrong issuer or with a wrong audience are rejected. **Blast radius:** Accepting a wrong issuer lets any tenant of that identity provider assume the role, accepting a wrong audience lets a token minted for another relying party be replayed, and accepting expired tokens violates short-lived credential guarantees. **Decision/containment rule:** Validate issuer, subject/repository, audience, and expiry before exchanging the JWT for short-lived STS credentials. Proof: [`../examples/03-iam-evaluation-and-workload-identity.test.ts`](../examples/03-iam-evaluation-and-workload-identity.test.ts) › `"proves OIDC workload identity eliminates static long-lived credentials"` — asserts the matching issuer, subject, and audience request is accepted, while mismatched-issuer and wrong-audience tokens are rejected.
+
+## Continuity
+
+- **Previous module:** [Module 02: Resource Hierarchy and Governance](02-resource-hierarchy-and-governance.md)
+- **Next module:** [Module 04: Virtual Networking and CIDR Planning](04-virtual-networking.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 3 of 14 on the ordered route: defines IAM evaluation and keyless workload identity before networking isolation.
+- **Cross-track ownership:** [security-identity · Module 07 §7: OAuth Token Exchange (RFC 8693) for Delegation](../../../architecture/security-identity/modules/07-oidc-and-federation.md#7-oauth-token-exchange-rfc-8693-for-delegation) owns token exchange and federation protocol mechanics; this track adds cloud STS trust-policy composition and workload identity federation.
+- **Cross-track ownership:** [security-identity · Module 10 §1: Evolution of Access Control Models](../../../architecture/security-identity/modules/10-authorization-models.md#1-evolution-of-access-control-models) owns formal authorization model theory; this track adds the cloud IAM evaluation algebra, explicit-deny precedence, and ABAC condition keys.
+
 ---
 
 ## Interview Drill

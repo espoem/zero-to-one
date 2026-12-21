@@ -36,6 +36,30 @@ PUT _ingest/pipeline/access-logs
 
 The first test runs this pipeline (modelled) and asserts the parsed, typed document, including `@timestamp` normalisation and the conditional `event.outcome`.
 
+<!-- algorithm: RUN_PIPELINE lib=../examples/lib/lifecycle.ts#runPipeline -->
+
+```text
+RUN_PIPELINE(processors, input, onFailure)
+ 1  ctx ← clone(input)
+ 2  for each processor p in processors in declared order:
+ 3      if p.if exists and p.if(ctx) = false then continue
+ 4      // invariant: while no failure or drop occurs, ctx equals the sequential composition of the processors already applied
+ 5      outcome ← runOne(p, ctx)
+ 6      if outcome = drop then return null
+ 7      on error e raised by p:
+ 8          if p.ignore_failure then continue
+ 9          handlers ← p.on_failure if present else onFailure
+10          // invariant: a processor-level handler resumes the pipeline while a pipeline-level handler terminates it after mutating ctx
+11          if handlers is absent then return error e
+12          set ctx["_ingest.on_failure_message"] ← e.message
+13          run each handler in handlers on ctx in order
+14          remove scratch fields under "_ingest"
+15          if p.on_failure is absent then return ctx
+16  return ctx
+```
+
+**Optimizations:** `if` conditions skip processors whose work is irrelevant; `ignore_failure` and dead-letter `on_failure` routing avoid aborting a whole bulk batch for one malformed document; `_simulate` validates the pipeline before deployment, and `params`-only Painless scripts stay inside the compilation cache. The tested implementation is `runPipeline` in [`../examples/lib/lifecycle.ts`](../examples/lib/lifecycle.ts). Time $O(\text{processors} \times \text{document size})$ per document; space $O(\text{document size})$ per document, amortised across a bulk request.
+
 ### 1.1 Processor catalogue (the ones to know)
 
 | Processor | Does |
@@ -415,6 +439,34 @@ Migration pitfall: moving from alias-based rollover to data streams requires rei
 8. **TSDS rejections** for late-arriving data outside the backing index time window.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: The reindex catch-up window loses writes before an alias swap**
+
+- **Naive assumption / failure mode:** Running `_reindex` from the old index to the new one and then swapping the alias gives a zero-downtime migration because the alias swap is atomic.
+- **Mechanism and observable signal:** The reindex reads a point-in-time snapshot of the old index, so writes accepted by the old index after that snapshot are absent from the new one; after the swap, a document count or checksum comparison shows the new index missing recent updates and deletes.
+- **Production practice and trade-off:** Dual-write to both indices during the migration, or record a watermark and rerun a delta reindex with a range query on `updated_at` until the lag is zero before swapping; dual-write complicates rollback, while a delta pass trades a brief write pause or extra reindex cycle for correctness.
+
+**Case 2: Editing an ILM policy does not rewind an index already in a phase**
+
+- **Naive assumption / failure mode:** Lowering `delete.min_age` in `PUT _ilm/policy/<name>` immediately moves existing indices into the shorter retention rule.
+- **Mechanism and observable signal:** An index caches the phase definition it is currently executing, and policy changes apply at the next phase transition; `_ilm/explain` still shows the old phase, action and age calculation until the index moves on, so disk usage does not drop on the expected schedule.
+- **Production practice and trade-off:** Plan policy changes for new indices or speed up existing ones by moving them to a new policy plus `POST <index>/_ilm/retry`/explain checks; forcing an earlier deletion requires manual index actions, which bypass the safety of `wait_for_snapshot` and the lifecycle state machine.
+
+## Expert and Niche Boundary Cases
+
+- **A multi-index alias needs a designated write index — Trigger:** A write (`index`, `create`, `update` or `delete`) targets an alias that points at more than one index without `is_write_index: true`. **Observable signal:** The write is rejected with `illegal_argument_exception` saying no write index is defined, while the same alias still serves reads across all member indices. **Blast radius:** Applications writing through a migration alias after adding the second index start failing even though reads and searches look healthy. **Decision/containment rule:** Mark exactly one member `is_write_index: true` during alias-based rollover before removing it from the old index; never rely on implicit single-target behaviour once a second index joins. Proof: [`../examples/08-ingest-lifecycle.test.ts`](../examples/08-ingest-lifecycle.test.ts) › `"negative: writing through an alias with several indices and no write index fails"` — asserts `resolveWrite` throws for a two-index alias without a write index.
+- **Decreasing `min_age` across ILM phases is rejected at validation — Trigger:** A policy places `warm.min_age: 30d` before `cold.min_age: 10d` or `delete.min_age` smaller than an earlier phase. **Observable signal:** Policy validation throws `illegal_argument_exception` naming the out-of-order phase; an index cannot jump backwards in phase order. **Blast radius:** A copy-pasted policy with a reordered phase fails at creation time, blocking index templates that reference it. **Decision/containment rule:** Keep `min_age` non-decreasing along `hot → warm → cold → frozen → delete`; test policies with `_ilm/policy` validation in CI before wiring them into templates. Proof: [`../examples/08-ingest-lifecycle.test.ts`](../examples/08-ingest-lifecycle.test.ts) › `"negative: decreasing min_age across phases is rejected"` — asserts `validatePolicy` throws when a later phase has a smaller `min_age`.
+- **A failing `_aliases` action rolls back every action in the request — Trigger:** One `POST _aliases` request contains a valid add or remove followed by an action targeting a missing index or alias. **Observable signal:** The request fails as a unit and the alias registry is unchanged; the earlier action is neither applied nor partially visible. **Blast radius:** A malformed bulk alias migration cannot leave the application pointed at a half-migrated alias, but a single bad action blocks the whole deployment until corrected. **Decision/containment rule:** Validate every index and alias name in the action list before sending, and make the swap request small and reviewed; atomicity is the safety property, not a license to batch unrelated migrations. Proof: [`../examples/08-ingest-lifecycle.test.ts`](../examples/08-ingest-lifecycle.test.ts) › `"a failing action rolls back the whole _aliases request"` — asserts the registry remains equal to its pre-request state after a mixed valid/failing action list.
+
+## Continuity
+
+- **Previous module:** [Module 07: Aggregations](07-aggregations.md)
+- **Next module:** [Module 09: Vector, Semantic and Hybrid Search](09-vector-and-hybrid-search.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 8 (ingest, aliases, data streams and lifecycle).
+- **Cross-track ownership:** [data-systems · Module 11 §3: The Stream-Table Duality and Log Compaction](../../../architecture/data-systems/modules/11-stream-processing-and-event-logs.md#3-the-stream-table-duality-and-log-compaction) owns stream processing and logs; this track adds ingest pipelines, `_bulk`, reindexing, data streams, ILM and index modes.
+- **Cross-track ownership:** [observability · Module 01 §The Telemetry Pillars and Supplemental Signals](../../../technologies/observability/modules/01-observability-foundations-and-signals.md#the-telemetry-pillars-and-supplemental-signals) owns collectors and observability pipelines; this track adds Elasticsearch's ingest pipelines, data streams and lifecycle on the storage side.
 
 ## Interview Drill
 

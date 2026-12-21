@@ -1,6 +1,6 @@
-# Scala 3: EPFL & Senior Functional Systems Interview Question Bank
+# Scala 3: EPFL & Advanced Functional Systems Interview Question Bank
 
-A 65-question preparation bank (`Q-SCALA-001` through `Q-SCALA-065`) aligned with the EPFL / Scala Center Coursera specializations (_Functional Programming in Scala_ and _Effective Programming in Scala_) and Senior Scala & Functional Systems technical interviews. Targets Scala 3.10.1, OpenJDK 25.0.5 LTS, Cats 2.13.0, Cats Effect 3.7.1, FS2 3.16.0, and ZIO 2.1.26.
+A 65-question preparation bank (`Q-SCALA-001` through `Q-SCALA-065`) aligned with the EPFL / Scala Center Coursera specializations (_Functional Programming in Scala_ and _Effective Programming in Scala_) and Advanced Scala & Functional Systems technical interviews. Targets Scala 3.10.1, OpenJDK 25.0.5 LTS, Cats 2.13.0, Cats Effect 3.7.1, FS2 3.16.0, and ZIO 2.1.26.
 
 ---
 
@@ -22,7 +22,7 @@ What primary problem does Scala 3's TASTy (Typed Abstract Syntax Trees) binary f
 - Why not A: The JVM still executes `.class` bytecode; TASTy sits alongside `.class` files for the compiler and tooling.
 - Why not C: TASTy encodes typed program syntax, not Maven/Coursier dependency lockfiles.
 - Why not D: JVM type erasure still happens during backend bytecode generation; TASTy retains the un-erased type trees for Scala compilation.
-- Ref: [modules/01-scala3-toolchain-tasty-and-jvm-lowering.md](../modules/01-scala3-toolchain-tasty-and-jvm-lowering.md), https://docs.scala-lang.org/scala3/reference/language-interoperability/tasty-overview.html
+- Ref: [modules/01-scala3-toolchain-tasty-and-jvm-lowering.md](../modules/01-scala3-toolchain-tasty-and-jvm-lowering.md#3-tasty-binary-format-and-cross-jar-capabilities), https://docs.scala-lang.org/scala3/reference/language-interoperability/tasty-overview.html
 
 </details>
 
@@ -42,7 +42,7 @@ Why can an `object Main extends App` declaration in Scala 2 cause subtle initial
 - Why not B: JVM objects allocate fields on the heap regardless of `App` vs `@main`.
 - Why not C: `@main` generates a regular JVM class with `public static void main(String[])`, not a Java `record`.
 - Why not D: `App` was deprecated/discouraged in Scala 3 for initialization semantics (`DelayedInit` removal), not because of internal `var` warnings.
-- Ref: [modules/01-scala3-toolchain-tasty-and-jvm-lowering.md](../modules/01-scala3-toolchain-tasty-and-jvm-lowering.md), https://docs.scala-lang.org/scala3/book/methods-main-methods.html
+- Ref: [modules/01-scala3-toolchain-tasty-and-jvm-lowering.md](../modules/01-scala3-toolchain-tasty-and-jvm-lowering.md#5-entry-points-main-and-significant-indentation), https://docs.scala-lang.org/scala3/book/methods-main-methods.html
 
 </details>
 
@@ -62,7 +62,7 @@ When compiling a recursive method annotated with `@tailrec`, what JVM bytecode d
 - Why not A: HotSpot JVM bytecode has no general `tailcall` instruction; `Unit` tail-recursive methods are completely valid.
 - Why not C: `scalac` emits zero-allocation loop bytecode, not heap-allocated `Eval` thunks, and does not know runtime recursion depth.
 - Why not D: `@tailrec` has existed since Scala 2 and uses plain JVM jumps, not virtual threads.
-- Ref: [modules/01-scala3-toolchain-tasty-and-jvm-lowering.md](../modules/01-scala3-toolchain-tasty-and-jvm-lowering.md), https://www.scala-lang.org/api/current/scala/annotation/tailrec.html
+- Ref: [modules/01-scala3-toolchain-tasty-and-jvm-lowering.md](../modules/01-scala3-toolchain-tasty-and-jvm-lowering.md#4-jvm-lowering-mechanics-erasure-boxing-singletons-and-tailrec), https://www.scala-lang.org/api/current/scala/annotation/tailrec.html
 
 </details>
 
@@ -82,7 +82,7 @@ You migrate a Scala 2 codebase to Scala 3.10.1 and encounter an `OutOfMemoryErro
 - Why not A: `Stream` had a lazy tail and strict head, and holding a `val` reference to the head of a `LazyList` still causes $O(n)$ heap retention.
 - Why not C: `LazyList` uses strong references for memoized nodes, not `WeakReference` eviction.
 - Why not D: Neither `Stream` nor `LazyList` uses `ArrayBuffer` or CHAMP tries; both are persistent cons-cell lists (`HashMap`/`HashSet` use CHAMP tries).
-- Ref: [modules/02-adts-enums-pattern-matching-and-collections.md](../modules/02-adts-enums-pattern-matching-and-collections.md), https://www.scala-lang.org/api/current/scala/collection/immutable/LazyList.html
+- Ref: [modules/02-adts-enums-pattern-matching-and-collections.md](../modules/02-adts-enums-pattern-matching-and-collections.md#then-vs-now-scala-2-stream-memory-leak-vs-scala-3-lazylist), https://www.scala-lang.org/api/current/scala/collection/immutable/LazyList.html
 
 </details>
 
@@ -102,7 +102,7 @@ How does a Scala 3 GADT `enum Expr[A]` improve pattern matching compared to a st
 - Why not A: Exhaustivity checking remains active and even prunes impossible branches whose type arguments cannot unify with the scrutinee's type.
 - Why not C: Parameterized `enum` cases compile to a `sealed abstract class` hierarchy with case classes, not `java.lang.Enum`.
 - Why not D: Existential/wildcard containers like `List[Expr[?]]` work normally with GADTs.
-- Ref: [modules/02-adts-enums-pattern-matching-and-collections.md](../modules/02-adts-enums-pattern-matching-and-collections.md), https://docs.scala-lang.org/scala3/reference/enums/adts.html
+- Ref: [modules/02-adts-enums-pattern-matching-and-collections.md](../modules/02-adts-enums-pattern-matching-and-collections.md#1-scala-3-enum-simple-enums-adts-and-gadts), https://docs.scala-lang.org/scala3/reference/enums/adts.html
 
 </details>
 
@@ -122,7 +122,7 @@ Why did Scala 2.13/3 replace the original Hash-Array Mapped Trie (HAMT) backing 
 - Why not A: Hash collisions are still possible and handled via collision nodes, not perfect hashing.
 - Why not C: `HashMap[K, +V]` remains invariant in `K` (keys are looked up in contravariant/invariant equality and hashing positions).
 - Why not D: CHAMP is hash-ordered, not key-sorted (`TreeMap` provides sorted range queries).
-- Ref: [modules/02-adts-enums-pattern-matching-and-collections.md](../modules/02-adts-enums-pattern-matching-and-collections.md), https://docs.scala-lang.org/overviews/collections-2.13/performance-characteristics.html
+- Ref: [modules/02-adts-enums-pattern-matching-and-collections.md](../modules/02-adts-enums-pattern-matching-and-collections.md#why-champ-replaced-legacy-hamt-in-hashmap-and-hashset), https://docs.scala-lang.org/overviews/collections-2.13/performance-characteristics.html
 
 </details>
 
@@ -142,7 +142,7 @@ How does Scala 3's `scala.util.boundary` / `break` improve upon Scala 2 non-loca
 - Why not B: `boundary`/`break` is synchronous control flow on the current thread, not multi-threaded interruption.
 - Why not C: It is imperative structured control flow with no `LazyList` allocation.
 - Why not D: `scala.util.boundary` is part of the Scala 3.3+ standard library with zero external dependencies.
-- Ref: [modules/02-adts-enums-pattern-matching-and-collections.md](../modules/02-adts-enums-pattern-matching-and-collections.md), https://docs.scala-lang.org/scala3/reference/dropped-features/nonlocal-returns.html
+- Ref: [modules/02-adts-enums-pattern-matching-and-collections.md](../modules/02-adts-enums-pattern-matching-and-collections.md#5-typed-non-local-control-flow-boundary-and-break), https://docs.scala-lang.org/scala3/reference/dropped-features/nonlocal-returns.html
 
 </details>
 
@@ -161,7 +161,7 @@ Which TWO statements accurately describe Scala 3 `unapply` extractors?
 
 - Why not C: `unapply` can live in any object or even a value class/instance (custom pattern objects), not solely `sealed trait` companions.
 - Why not D: Custom `unapply` extractors are opaque to exhaustivity checking regardless of whether the scrutinee is an `enum` or another class.
-- Ref: [modules/02-adts-enums-pattern-matching-and-collections.md](../modules/02-adts-enums-pattern-matching-and-collections.md), https://docs.scala-lang.org/scala3/reference/changed-features/pattern-matching.html
+- Ref: [modules/02-adts-enums-pattern-matching-and-collections.md](../modules/02-adts-enums-pattern-matching-and-collections.md#3-extractors-unapply-unapplyseq-and-name-based-zero-allocation-matching), https://docs.scala-lang.org/scala3/reference/changed-features/pattern-matching.html
 
 </details>
 
@@ -181,22 +181,23 @@ Order the stages of the Scala 3 compiler pipeline from source file to JVM execut
 
 <details><summary>Answer</summary>
 
-**A (`4 → 2 → 3 → 1`).** The compiler parses source text into untyped trees, runs `typer` to infer types and resolve `given`s, emits TASTy before lowering/type-erasure phases, and finally emits JVM `.class` bytecode.
+**A.** (\1) The compiler parses source text into untyped trees, runs `typer` to infer types and resolve `given`s, emits TASTy before lowering/type-erasure phases, and finally emits JVM `.class` bytecode.
 
 - Why not B, C, D: TASTy cannot be serialized before `typer` resolves types and `given`s, type checking requires a parsed AST, and JVM bytecode emission happens after erasure.
-- Ref: [modules/01-scala3-toolchain-tasty-and-jvm-lowering.md](../modules/01-scala3-toolchain-tasty-and-jvm-lowering.md), https://docs.scala-lang.org/scala3/reference/language-interoperability/tasty-overview.html
+- Ref: [modules/01-scala3-toolchain-tasty-and-jvm-lowering.md](../modules/01-scala3-toolchain-tasty-and-jvm-lowering.md#2-the-scala-3-compilation-pipeline), https://docs.scala-lang.org/scala3/reference/language-interoperability/tasty-overview.html
 
 </details>
 
 ### Q-SCALA-010 · Toolchain, TASTy & ADTs · difficulty 2 · hands-on
 
-Write a Scala 3 `LazyList` test that proves `LazyList.cons(headExpr, tailExpr)` evaluates neither `headExpr` nor `tailExpr` upon construction, evaluates `headExpr` only once when `.head` is read twice, and verifies a `def`-generated infinite `LazyList` reaches element 1,000,000 without head retention.
+Write a Scala 3 `LazyList` test that proves `LazyList.cons(headExpr, tailExpr)` evaluates neither `headExpr` nor `tailExpr` upon construction, evaluates `headExpr` only once when `.head` is read twice, and verifies a `def`-generated infinite `LazyList` reaches element 1,000,000.
 
 <details><summary>Answer</summary>
 
-Verified implementation in [`01-AdtsEnumsAndLazyList.test.scala`](../examples/01-AdtsEnumsAndLazyList.test.scala) (`"LazyList is lazy in BOTH head and tail on construction"` and `"LazyList generated via def avoids head retention across 1,000,000 elements"`). Run `mise run test` inside `languages/scala` to execute the MUnit assertions proving zero evaluations at construction and single memoized evaluation per accessed element.
+**A.** Verified implementation in [`01-AdtsEnumsAndLazyList.test.scala`](../examples/01-AdtsEnumsAndLazyList.test.scala) (`"LazyList is lazy in BOTH head and tail on construction"` and `"LazyList generated via def traverses 1,000,000 elements"`). Run `mise run test` inside `languages/scala` to execute the MUnit assertions proving zero evaluations at construction and single memoized evaluation per accessed element.
 
-- Ref: [modules/02-adts-enums-pattern-matching-and-collections.md](../modules/02-adts-enums-pattern-matching-and-collections.md), https://www.scala-lang.org/api/current/scala/collection/immutable/LazyList.html
+- Verification: [`examples/01-AdtsEnumsAndLazyList.test.scala`](../examples/01-AdtsEnumsAndLazyList.test.scala) › "LazyList is lazy in BOTH head and tail on construction (unlike Scala 2 Stream)"; › "LazyList generated via def traverses 1,000,000 elements"
+- Ref: [modules/02-adts-enums-pattern-matching-and-collections.md](../modules/02-adts-enums-pattern-matching-and-collections.md#then-vs-now-scala-2-stream-memory-leak-vs-scala-3-lazylist), https://www.scala-lang.org/api/current/scala/collection/immutable/LazyList.html
 
 </details>
 
@@ -220,7 +221,7 @@ Why did Scala 3 introduce the `Matchable` trait directly below `Any` in the unif
 - Why not A: `Matchable` defines no arithmetic operators.
 - Why not C: `Matchable` has nothing to do with Java serialization (`scala.Product` / `Serializable`).
 - Why not D: `Null` is a subtype of `AnyRef` (or separate under `-Yexplicit-nulls`), never `Int` (`AnyVal`).
-- Ref: [modules/03-type-system-variance-and-type-inference.md](../modules/03-type-system-variance-and-type-inference.md), https://docs.scala-lang.org/scala3/reference/other-new-features/matchable.html
+- Ref: [modules/03-type-system-variance-and-type-inference.md](../modules/03-type-system-variance-and-type-inference.md#why-scala-3-introduced-matchable), https://docs.scala-lang.org/scala3/reference/other-new-features/matchable.html
 
 </details>
 
@@ -240,7 +241,7 @@ Why does `class Box[+A](value: A) { def put(x: A): Box[A] = Box(x) }` fail to co
 - Why not A: Classes support variance annotations identically to traits when members obey variance positions.
 - Why not C: Upper bounds on `A` do not alter variance position rules.
 - Why not D: `inline` does not bypass variance soundness checks.
-- Ref: [modules/03-type-system-variance-and-type-inference.md](../modules/03-type-system-variance-and-type-inference.md), https://docs.scala-lang.org/tour/variances.html
+- Ref: [modules/03-type-system-variance-and-type-inference.md](../modules/03-type-system-variance-and-type-inference.md#2-declaration-site-variance-polarity-and-negative-compiler-rejections), https://docs.scala-lang.org/tour/variances.html
 
 </details>
 
@@ -260,7 +261,7 @@ How does lower-bound widening (`def prepend[B >: A](elem: B): MyList[B]`) solve 
 - Why not A: No runtime cast occurs; widening is verified statically.
 - Why not C: `MyList` remains purely immutable and returns a new `MyList[B]`.
 - Why not D: Variance checking occurs before erasure; `Object` erasure happens later in bytecode generation.
-- Ref: [modules/03-type-system-variance-and-type-inference.md](../modules/03-type-system-variance-and-type-inference.md), https://docs.scala-lang.org/tour/lower-type-bounds.html
+- Ref: [modules/03-type-system-variance-and-type-inference.md](../modules/03-type-system-variance-and-type-inference.md#lower-bound-widening-b--a-and-variance-escape-hatches), https://docs.scala-lang.org/tour/lower-type-bounds.html
 
 </details>
 
@@ -280,7 +281,7 @@ What are the variances of `A` and `B` in `Function1[-A, +B]` (written `A => B`),
 - Why not A: That reverses both input and output variance, which would pass a `Dog` to a function expecting a `Cat`.
 - Why not C: `Function1` explicitly declares `-T1, +R`.
 - Why not D: Output types must be covariant (`Dog <: Animal`), not contravariant.
-- Ref: [modules/03-type-system-variance-and-type-inference.md](../modules/03-type-system-variance-and-type-inference.md), https://docs.scala-lang.org/tour/variances.html
+- Ref: [modules/03-type-system-variance-and-type-inference.md](../modules/03-type-system-variance-and-type-inference.md#polarity-flipping-across-higher-order-function-arrows), https://docs.scala-lang.org/tour/variances.html
 
 </details>
 
@@ -300,7 +301,7 @@ Consider `trait Sink[-A] { def handle[B](f: A => B): B }`. Does `Sink[-A]` compi
 - Why not B: It ignores the outer contravariant flip from `f` being a method parameter of `handle`, missing the double negation.
 - Why not C: `B`'s variance does not override `A`'s variance position check.
 - Why not D: Contravariant traits can have polymorphic methods as long as `A` respects its variance positions.
-- Ref: [modules/03-type-system-variance-and-type-inference.md](../modules/03-type-system-variance-and-type-inference.md), https://docs.scala-lang.org/scala3/reference/other-new-features/variance-positions.html
+- Ref: [modules/03-type-system-variance-and-type-inference.md](../modules/03-type-system-variance-and-type-inference.md#polarity-flipping-across-higher-order-function-arrows), https://docs.scala-lang.org/scala3/reference/other-new-features/variance-positions.html
 
 </details>
 
@@ -320,7 +321,7 @@ What does a path-dependent type `val a: Box; a.Item` guarantee at compile time c
 - Why not B: Path-dependent types are checked purely statically without `ClassTag`.
 - Why not C: Immutability (`val` path stability) is required for path-dependent types, not mutability.
 - Why not D: Any class or trait instance bound to a stable `val` supports path-dependent types.
-- Ref: [modules/03-type-system-variance-and-type-inference.md](../modules/03-type-system-variance-and-type-inference.md), https://docs.scala-lang.org/scala3/reference/dropped-features/type-projection.html
+- Ref: [modules/03-type-system-variance-and-type-inference.md](../modules/03-type-system-variance-and-type-inference.md#4-path-dependent-types-and-the-dot-soundness-fix-for-tu), https://docs.scala-lang.org/scala3/reference/dropped-features/type-projection.html
 
 </details>
 
@@ -340,7 +341,7 @@ How does Scala's local type inference behave when a generic method has multiple 
 - Why not A: Multi-parameter-list inference remains one of Scala's core ergonomic mechanisms for lambda parameter type inference.
 - Why not C: Scala uses local type inference, not global Hindley-Milner unification, and single lists historically required annotations when `B` appeared in both arguments.
 - Why not D: Multiple parameter lists directly support partial application / currying.
-- Ref: [modules/03-type-system-variance-and-type-inference.md](../modules/03-type-system-variance-and-type-inference.md), https://docs.scala-lang.org/tour/multiple-parameter-lists.html
+- Ref: [modules/03-type-system-variance-and-type-inference.md](../modules/03-type-system-variance-and-type-inference.md#why-multi-parameter-lists-drive-inference), https://docs.scala-lang.org/tour/multiple-parameter-lists.html
 
 </details>
 
@@ -360,7 +361,7 @@ Why is Scala's `Nothing` type useful as the type of `throw new RuntimeException(
 - Why not A: `Nothing` is the bottom type (subtype of both `AnyVal` and `AnyRef`), not a supertype.
 - Why not C: `Nothing` has zero runtime values (`Null` has `null`, `Unit` has `()`); `throw` never produces a value.
 - Why not D: `None` has type `Option[Nothing]`, which is a subtype of `Option[A]`, not an automatic conversion.
-- Ref: [modules/03-type-system-variance-and-type-inference.md](../modules/03-type-system-variance-and-type-inference.md), https://docs.scala-lang.org/tour/unified-types.html
+- Ref: [modules/03-type-system-variance-and-type-inference.md](../modules/03-type-system-variance-and-type-inference.md#1-the-unified-type-lattice-matchable-and-canequal), https://docs.scala-lang.org/tour/unified-types.html
 
 </details>
 
@@ -379,7 +380,7 @@ Which TWO statements about Scala 3's `-Yexplicit-nulls` flag are true?
 
 - Why not C: Java reference return types are typed using flexible types (`T?` / `T | Null` compatibility), not `Nothing`.
 - Why not D: `Null` remains disjoint from `AnyVal` value types (`Int`, `Boolean`).
-- Ref: [modules/03-type-system-variance-and-type-inference.md](../modules/03-type-system-variance-and-type-inference.md), https://docs.scala-lang.org/scala3/reference/experimental/explicit-nulls.html
+- Ref: [modules/03-type-system-variance-and-type-inference.md](../modules/03-type-system-variance-and-type-inference.md#explicit-nulls--yexplicit-nulls-and-flexible-types), https://docs.scala-lang.org/scala3/reference/experimental/explicit-nulls.html
 
 </details>
 
@@ -389,9 +390,10 @@ Demonstrate using `scala.compiletime.testing.typeCheckErrors` that placing a cov
 
 <details><summary>Answer</summary>
 
-Verified in [`02-VarianceGivenOpaqueAndMatch.test.scala`](../examples/02-VarianceGivenOpaqueAndMatch.test.scala) (`"CovariantBox preserves subtyping and widens via lower bound B >: A"` and `"Negative compile-time checks"` assertion `(1)` verifying `"covariant type A occurs in contravariant position"`). Run `mise run test` inside `languages/scala` to verify.
+**A.** Verified in [`02-VarianceGivenOpaqueAndMatch.test.scala`](../examples/02-VarianceGivenOpaqueAndMatch.test.scala) (`"CovariantBox preserves subtyping and widens via lower bound B >: A"` and `"Negative compile-time checks"` assertion `(1)` verifying `"covariant type A occurs in contravariant position"`). Run `mise run test` inside `languages/scala` to verify.
 
-- Ref: [modules/03-type-system-variance-and-type-inference.md](../modules/03-type-system-variance-and-type-inference.md), https://docs.scala-lang.org/scala3/reference/metaprogramming/compiletime-ops.html
+- Verification: [`examples/02-VarianceGivenOpaqueAndMatch.test.scala`](../examples/02-VarianceGivenOpaqueAndMatch.test.scala) › "CovariantBox preserves subtyping and widens via lower bound B >: A"; › "Negative compile-time checks: variance, ambiguous givens, opaque leaks, strictEquality"
+- Ref: [modules/03-type-system-variance-and-type-inference.md](../modules/03-type-system-variance-and-type-inference.md#7-then-vs-now-scala-2-type-quirks-to-scala-3-soundness), https://docs.scala-lang.org/scala3/reference/metaprogramming/compiletime-ops.html
 
 </details>
 
@@ -415,7 +417,7 @@ In Scala 3, if package `codecs` defines `given JsonEncoder[User] = ...`, what ha
 - Why not A: That was Scala 2's behavior (`import pkg._`), which Scala 3 intentionally changed.
 - Why not C: An unused or absent `given` does not create ambiguity on its own.
 - Why not D: `import codecs.*` imports non-given members; `import codecs.given` imports `given` instances.
-- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md), https://docs.scala-lang.org/scala3/reference/contextual/given-imports.html
+- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md#the-wildcard-import-trap-import-foo-vs-import-foogiven), https://docs.scala-lang.org/scala3/reference/contextual/given-imports.html
 
 </details>
 
@@ -435,7 +437,7 @@ Why does Scala 3 replace Scala 2's `implicit class RichInt(val n: Int) extends A
 - Why not B: `extension` methods resolve statically at compile time and compile to direct method calls.
 - Why not C: Extension methods obey normal visibility rules and cannot access private internals of unrelated classes.
 - Why not D: `extension` works on any type, including generic type parameters `extension [A](xs: List[A])`.
-- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md), https://docs.scala-lang.org/scala3/reference/contextual/extension-methods.html
+- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md#2-extension-methods-desugaring-and-allocation-mechanics), https://docs.scala-lang.org/scala3/reference/contextual/extension-methods.html
 
 </details>
 
@@ -455,7 +457,7 @@ What is an **orphan instance** in Scala type-class design, and why should produc
 - Why not A: Defining an instance in the type class's companion object (for stdlib types) or the data type's companion object is the canonical _non-orphan_ placement.
 - Why not C: Base instances like `given Show[Int]` naturally have no `using` parameters.
 - Why not D: Local test instances scoped strictly inside a test do not leak globally (though coherence still matters if passed to shared structures).
-- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md), https://typelevel.org/cats/typeclasses.html
+- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md#4-type-class-coherence-multi-parameter-classes-and-orphan-instances), https://typelevel.org/cats/typeclasses.html
 
 </details>
 
@@ -475,7 +477,7 @@ Where does Scala 3 search for a `given TC[MyType]` when none is in local lexical
 - Why not A: Scanning the entire classpath would destroy modularity and compile performance.
 - Why not C: `given` resolution is completely static at compile time.
 - Why not D: `Predef` is only one part of the default lexical scope; companion objects in the implicit scope are always checked automatically.
-- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md), https://docs.scala-lang.org/scala3/reference/contextual/relationship-implicits.html
+- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md#3-resolution-priority-specificity-and-negative-ambiguity-tests), https://docs.scala-lang.org/scala3/reference/contextual/relationship-implicits.html
 
 </details>
 
@@ -495,7 +497,7 @@ What happens when two `given Codec[Int]` instances exist at the same specificity
 - Why not A: Declaration order does not break ties in implicit resolution.
 - Why not B: Synthesized names have no precedence weight.
 - Why not D: The compiler cannot invent type-class composition semantics.
-- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md), https://docs.scala-lang.org/scala3/reference/changed-features/implicit-resolution.html
+- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md#3-resolution-priority-specificity-and-negative-ambiguity-tests), https://docs.scala-lang.org/scala3/reference/changed-features/implicit-resolution.html
 
 </details>
 
@@ -515,7 +517,7 @@ What does a Scala 3 context function type `type Transactional[A] = DbSession ?=>
 - Why not A: `?=>` passes the argument contextually (`using`), not as an explicit tuple.
 - Why not C: `?=>` has no threading or concurrency semantics on its own.
 - Why not D: Context functions are ordinary runtime function values (`ContextFunction1` / `Function1` after lowering), not macros.
-- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md), https://docs.scala-lang.org/scala3/reference/contextual/context-functions.html
+- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md#context-functions-a--b), https://docs.scala-lang.org/scala3/reference/contextual/context-functions.html
 
 </details>
 
@@ -535,7 +537,7 @@ Under `-language:strictEquality` (or `import scala.language.strictEquality`), wh
 - Why not A: `Any.==` still exists for backward compatibility when `strictEquality` is off.
 - Why not C: `String` is `java.lang.String`, not an opaque type.
 - Why not D: `1` is not widened to `Double` in `1 == "1"`.
-- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md), https://docs.scala-lang.org/scala3/reference/contextual/multiversal-equality.html
+- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md#1-given-using-context-bounds-and-context-functions), https://docs.scala-lang.org/scala3/reference/contextual/multiversal-equality.html
 
 </details>
 
@@ -555,7 +557,7 @@ Given a contravariant type class `trait Show[-A]` with both `given listShow[A](u
 - Why not A: Alphabetical ordering has no role in implicit specificity.
 - Why not C: `Seq` participates normally in implicit search (and `seqShow` is chosen for `Vector[Int]` or `Seq[Int]`).
 - Why not D: Specificity resolution is independent of declaration order inside the file.
-- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md), https://docs.scala-lang.org/scala3/reference/changed-features/implicit-resolution.html
+- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md#3-resolution-priority-specificity-and-negative-ambiguity-tests), https://docs.scala-lang.org/scala3/reference/changed-features/implicit-resolution.html
 
 </details>
 
@@ -575,7 +577,7 @@ In `case class User(name: String, age: Int) derives Show, Eq`, what code does th
 - Why not A: Scala 3 `derives` works purely at compile time via `Mirror` and `inline`, avoiding runtime reflection.
 - Why not C: Type classes are Scala `given` objects, not Java annotations.
 - Why not D: No implicit conversion to `Tuple2` is synthesized.
-- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md), https://docs.scala-lang.org/scala3/reference/contextual/derivation.html
+- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md#automatic-derivation-with-derives-and-scaladerivingmirror), https://docs.scala-lang.org/scala3/reference/contextual/derivation.html
 
 </details>
 
@@ -594,7 +596,7 @@ Which TWO statements accurately contrast Scala 3 `Conversion[A, B]` with Scala 2
 
 - Why not C: `opaque type` boundaries are strictly enforced across modules regardless of `Conversion`.
 - Why not D: `using` parameters handle type classes and context passing; `Conversion` is strictly for value conversions.
-- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md), https://docs.scala-lang.org/scala3/reference/contextual/conversions.html
+- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md#opt-in-conversiona-b-and-export-clauses), https://docs.scala-lang.org/scala3/reference/contextual/conversions.html
 
 </details>
 
@@ -614,10 +616,10 @@ Order the steps Scala 3 performs when resolving a `using` parameter of type `TC[
 
 <details><summary>Answer</summary>
 
-**B (`2 → 1 → 3 → 4`).** The compiler checks lexical scope first, falls back to the implicit scope of the type's parts, ensures a unique most-specific match, and recursively resolves nested `using` prerequisites.
+**B.** (\1) The compiler checks lexical scope first, falls back to the implicit scope of the type's parts, ensures a unique most-specific match, and recursively resolves nested `using` prerequisites.
 
 - Why not A, C, D: Lexical scope always takes precedence over companion implicit scope, and nested `using` prerequisites are resolved only after selecting a candidate.
-- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md), https://docs.scala-lang.org/scala3/reference/changed-features/implicit-resolution.html
+- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md#detailed-precedence-and-specificity-rules), https://docs.scala-lang.org/scala3/reference/changed-features/implicit-resolution.html
 
 </details>
 
@@ -627,9 +629,10 @@ Using `scala.compiletime.testing.typeCheckErrors`, write compile-time negative t
 
 <details><summary>Answer</summary>
 
-Verified in [`02-VarianceGivenOpaqueAndMatch.test.scala`](../examples/02-VarianceGivenOpaqueAndMatch.test.scala) (`"Negative compile-time checks"` assertions `(2)` and `(4)`). Run `mise run test` inside `languages/scala` to execute and confirm both compiler diagnostic assertions.
+**A.** Verified in [`02-VarianceGivenOpaqueAndMatch.test.scala`](../examples/02-VarianceGivenOpaqueAndMatch.test.scala) (`"Negative compile-time checks"` assertions `(2)` and `(4)`). Run `mise run test` inside `languages/scala` to execute and confirm both compiler diagnostic assertions.
 
-- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md), https://docs.scala-lang.org/scala3/reference/contextual/multiversal-equality.html
+- Verification: [`examples/02-VarianceGivenOpaqueAndMatch.test.scala`](../examples/02-VarianceGivenOpaqueAndMatch.test.scala) › "Negative compile-time checks: variance, ambiguous givens, opaque leaks, strictEquality"
+- Ref: [modules/04-contextual-abstractions-given-using-and-typeclasses.md](../modules/04-contextual-abstractions-given-using-and-typeclasses.md#3-resolution-priority-specificity-and-negative-ambiguity-tests), https://docs.scala-lang.org/scala3/reference/contextual/multiversal-equality.html
 
 </details>
 
@@ -653,7 +656,7 @@ Why does `opaque type UserId = String` inside `object Domain` provide stronger z
 - Why not B: Validation still requires a smart constructor inside `object Domain`.
 - Why not C: `AnyVal` value classes can define methods (`def`), though with allocation caveats.
 - Why not D: `opaque type` generates zero wrapper classes on the JVM.
-- Ref: [modules/05-type-level-scala-opaque-match-and-lambdas.md](../modules/05-type-level-scala-opaque-match-and-lambdas.md), https://docs.scala-lang.org/scala3/reference/other-new-features/opaque-types.html
+- Ref: [modules/05-type-level-scala-opaque-match-and-lambdas.md](../modules/05-type-level-scala-opaque-match-and-lambdas.md#1-opaque-type-aliases-zero-allocation-newtypes-on-the-jvm), https://docs.scala-lang.org/scala3/reference/other-new-features/opaque-types.html
 
 </details>
 
@@ -673,7 +676,7 @@ In Scala 3, how do union types (`Int | String`) and intersection types (`Named &
 - Why not A: Unlike Scala 2's linearization-dependent `A with B`, Scala 3's `&` and `|` are commutative.
 - Why not C: `Either` is a tagged disjoint sum (`Left`/`Right`), whereas `A | B` is an untagged union.
 - Why not D: `Named & Logged` requires a single value implementing both types, not a `Tuple2`.
-- Ref: [modules/05-type-level-scala-opaque-match-and-lambdas.md](../modules/05-type-level-scala-opaque-match-and-lambdas.md), https://docs.scala-lang.org/scala3/reference/new-types/union-types.html
+- Ref: [modules/03-type-system-variance-and-type-inference.md](../modules/03-type-system-variance-and-type-inference.md#5-union-types-intersection-types-and-explicit-nulls), https://docs.scala-lang.org/scala3/reference/new-types/union-types.html
 
 </details>
 
@@ -693,7 +696,7 @@ How do native Scala 3 type lambdas (`[X] =>> Either[String, X]`) simplify higher
 - Why not B: Type lambdas are purely type-level currying with zero runtime effect.
 - Why not C: Type lambdas erase on the JVM just like regular type constructors.
 - Why not D: Type lambdas still obey variance and kind-checking rules.
-- Ref: [modules/05-type-level-scala-opaque-match-and-lambdas.md](../modules/05-type-level-scala-opaque-match-and-lambdas.md), https://docs.scala-lang.org/scala3/reference/new-types/type-lambdas.html
+- Ref: [modules/05-type-level-scala-opaque-match-and-lambdas.md](../modules/05-type-level-scala-opaque-match-and-lambdas.md#then-vs-now-structural-refinement-hacks-and-kind-projector-to-x--), https://docs.scala-lang.org/scala3/reference/new-types/type-lambdas.html
 
 </details>
 
@@ -713,7 +716,7 @@ When defining a Scala 3 match type `type Elem[X] = X match { case String => Char
 - Why not A: Match types work on arbitrary class/trait/tuple/singleton types.
 - Why not C: Match-type reduction has no dependency on `-Yexplicit-nulls`.
 - Why not D: Match types are evaluated statically by the type checker during compilation.
-- Ref: [modules/05-type-level-scala-opaque-match-and-lambdas.md](../modules/05-type-level-scala-opaque-match-and-lambdas.md), https://docs.scala-lang.org/scala3/reference/new-types/match-types.html
+- Ref: [modules/05-type-level-scala-opaque-match-and-lambdas.md](../modules/05-type-level-scala-opaque-match-and-lambdas.md#3-match-types-x-match----termination-and-disjointness), https://docs.scala-lang.org/scala3/reference/new-types/match-types.html
 
 </details>
 
@@ -733,7 +736,7 @@ What distinguishes a `transparent inline def` from a plain `inline def` in Scala
 - Why not A: `inline` and `transparent inline` are compile-time expansion mechanisms, not concurrency primitives.
 - Why not C: Compiler warnings and errors still apply to expanded code.
 - Why not D: Java callers cannot expand Scala 3 `inline` definitions without Scala compilation.
-- Ref: [modules/06-metaprogramming-inline-mirrors-and-macros.md](../modules/06-metaprogramming-inline-mirrors-and-macros.md), https://docs.scala-lang.org/scala3/reference/metaprogramming/inline.html
+- Ref: [modules/06-metaprogramming-inline-mirrors-and-macros.md](../modules/06-metaprogramming-inline-mirrors-and-macros.md#transparent-inline-vs-standard-inline-def), https://docs.scala-lang.org/scala3/reference/metaprogramming/inline.html
 
 </details>
 
@@ -753,7 +756,7 @@ How does `Mirror.ProductOf[User]` enable zero-reflection `derives Show` in Scala
 - Why not A: No Java reflection (`getDeclaredFields`) is used during `Mirror` derivation.
 - Why not C: `Mirror` provides structural metadata for arbitrary type classes (`Show`, `Eq`, codecs), not pre-baked JSON strings.
 - Why not D: `Mirror` relies on compiler-synthesized companion metadata and standard `Product` accessors, not `Unsafe`.
-- Ref: [modules/06-metaprogramming-inline-mirrors-and-macros.md](../modules/06-metaprogramming-inline-mirrors-and-macros.md), https://docs.scala-lang.org/scala3/reference/contextual/derivation.html
+- Ref: [modules/06-metaprogramming-inline-mirrors-and-macros.md](../modules/06-metaprogramming-inline-mirrors-and-macros.md#algebraic-structure-of-mirrorproductof-and-mirrorsumof), https://docs.scala-lang.org/scala3/reference/contextual/derivation.html
 
 </details>
 
@@ -773,7 +776,7 @@ In a Scala 3 macro using quotes (`'{ ... }`) and splices (`${ ... }`), what does
 - Why not A: Compile-time logging/reporting (`report.info`, etc.) is valid during macro expansion.
 - Why not C: Multiple macros in the same object are completely normal.
 - Why not D: Delegating AST construction to helper methods returning `Expr[T]` (passing `using Quotes`) is the standard modular macro pattern.
-- Ref: [modules/06-metaprogramming-inline-mirrors-and-macros.md](../modules/06-metaprogramming-inline-mirrors-and-macros.md), https://docs.scala-lang.org/scala3/reference/metaprogramming/macros.html
+- Ref: [modules/06-metaprogramming-inline-mirrors-and-macros.md](../modules/06-metaprogramming-inline-mirrors-and-macros.md#the-phase-consistency-principle-pcp), https://docs.scala-lang.org/scala3/reference/metaprogramming/macros.html
 
 </details>
 
@@ -792,7 +795,7 @@ Which TWO statements about Polymorphic Function Types (`[A] => List[A] => Option
 
 - Why not C: Runtime JVM type erasure still applies to `List[A]`.
 - Why not D: Multiple type parameters (`[A, B] => (A, B) => (B, A)`) are fully supported.
-- Ref: [modules/05-type-level-scala-opaque-match-and-lambdas.md](../modules/05-type-level-scala-opaque-match-and-lambdas.md), https://docs.scala-lang.org/scala3/reference/new-types/polymorphic-function-types.html
+- Ref: [modules/05-type-level-scala-opaque-match-and-lambdas.md](../modules/05-type-level-scala-opaque-match-and-lambdas.md#5-polymorphic-function-types-and-rank-2-polymorphism-st), https://docs.scala-lang.org/scala3/reference/new-types/polymorphic-function-types.html
 
 </details>
 
@@ -812,10 +815,10 @@ Order the compile-time steps `scalac` performs when expanding a `derives Show` c
 
 <details><summary>Answer</summary>
 
-**A (`2 → 3 → 1 → 4`).** The `derives` clause emits the `given` calling `Show.derived`, the compiler supplies `Mirror.ProductOf[User]`, `inline` expansion unrolls `summonInline` for every field type, and the backend emits direct static calls.
+**A.** (\1) The `derives` clause emits the `given` calling `Show.derived`, the compiler supplies `Mirror.ProductOf[User]`, `inline` expansion unrolls `summonInline` for every field type, and the backend emits direct static calls.
 
 - Why not B, C, D: `erasedValue[m.MirroredElemTypes]` cannot be unrolled before `Show.derived` is synthesized and receives `Mirror.ProductOf[User]`, and bytecode emission is always final.
-- Ref: [modules/06-metaprogramming-inline-mirrors-and-macros.md](../modules/06-metaprogramming-inline-mirrors-and-macros.md), https://docs.scala-lang.org/scala3/reference/contextual/derivation.html
+- Ref: [modules/06-metaprogramming-inline-mirrors-and-macros.md](../modules/06-metaprogramming-inline-mirrors-and-macros.md#3-generic-programming-with-scaladerivingmirror), https://docs.scala-lang.org/scala3/reference/contextual/derivation.html
 
 </details>
 
@@ -825,9 +828,10 @@ Implement a `Mirror.ProductOf`-backed `Show` type class with `derives Show`, an 
 
 <details><summary>Answer</summary>
 
-Verified in [`02-VarianceGivenOpaqueAndMatch.test.scala`](../examples/02-VarianceGivenOpaqueAndMatch.test.scala) (sections `2. Opaque types`, `5. Given/using & Mirror type-class derivation`, and `6. Compile-time negative tests` assertion `(3)`). Execute `mise run test` inside `languages/scala` to run all compile-time and runtime assertions.
+**A.** Verified by the derived `Show`/`JsonEncoder` tests, the opaque `PositiveInt` checks, and the compile-time negative assertions in [`02-VarianceGivenOpaqueAndMatch.test.scala`](../examples/02-VarianceGivenOpaqueAndMatch.test.scala) together with the library implementations in `examples/lib/Variance.scala`, `examples/lib/Typeclasses.scala`, and `examples/lib/MirrorDerivation.scala`. Execute `mise run test` inside `languages/scala` to run all compile-time and runtime assertions.
 
-- Ref: [modules/05-type-level-scala-opaque-match-and-lambdas.md](../modules/05-type-level-scala-opaque-match-and-lambdas.md), [modules/06-metaprogramming-inline-mirrors-and-macros.md](../modules/06-metaprogramming-inline-mirrors-and-macros.md)
+- Verification: [`examples/02-VarianceGivenOpaqueAndMatch.test.scala`](../examples/02-VarianceGivenOpaqueAndMatch.test.scala) › "Opaque types enforce nominal abstraction at compile time with zero runtime boxing overhead"; › "given/using and Mirror.ProductOf derive Show cleanly for product types"; › "Negative compile-time checks: variance, ambiguous givens, opaque leaks, strictEquality"
+- Ref: [modules/05-type-level-scala-opaque-match-and-lambdas.md](../modules/05-type-level-scala-opaque-match-and-lambdas.md#1-opaque-type-aliases-zero-allocation-newtypes-on-the-jvm), [modules/06-metaprogramming-inline-mirrors-and-macros.md](../modules/06-metaprogramming-inline-mirrors-and-macros.md#complete-zero-reflection-jsonencodera-derivation), https://docs.scala-lang.org/scala3/reference/contextual/derivation.html
 
 </details>
 
@@ -851,7 +855,7 @@ Why does `scala.concurrent.Future` violate referential transparency compared to 
 - Why not A: `Future` runs on any JVM, including OpenJDK 25.
 - Why not C: `Future` provides `map` and `flatMap` (requiring an implicit/given `ExecutionContext` on every combinator call).
 - Why not D: `Future` executes asynchronously on the supplied `ExecutionContext` unless `Await.result` is called.
-- Ref: [modules/07-concurrency-fibers-virtual-threads-and-capture-checking.md](../modules/07-concurrency-fibers-virtual-threads-and-capture-checking.md), https://typelevel.org/cats-effect/docs/concepts
+- Ref: [modules/07-concurrency-fibers-virtual-threads-and-capture-checking.md](../modules/07-concurrency-fibers-virtual-threads-and-capture-checking.md#3-scalaconcurrentfuture-eager-execution-traps-and-starvation), https://typelevel.org/cats-effect/docs/concepts
 
 </details>
 
@@ -871,7 +875,7 @@ A blocking JDBC call is placed inside `Future { jdbcQuery() }` running on Scala'
 - Why not B: The issue is thread-pool exhaustion, not GC or weak references.
 - Why not C: `-Xmax-inlines` is a compile-time limit.
 - Why not D: `ExecutionContext.global` limits concurrent carrier threads, not total `Future` objects allocated.
-- Ref: [modules/07-concurrency-fibers-virtual-threads-and-capture-checking.md](../modules/07-concurrency-fibers-virtual-threads-and-capture-checking.md), https://typelevel.org/cats-effect/docs/thread-model
+- Ref: [modules/07-concurrency-fibers-virtual-threads-and-capture-checking.md](../modules/07-concurrency-fibers-virtual-threads-and-capture-checking.md#trap-2-executioncontextglobal-thread-starvation), https://typelevel.org/cats-effect/docs/thread-model
 
 </details>
 
@@ -891,7 +895,7 @@ What safety guarantee does Scala 3's experimental **Capture Checking** (`^`) add
 - Why not A: Retry policies are application/library logic, not type-level capability tracking.
 - Why not C: Capture checking is a language-level type system feature orthogonal to `IO`/`ZLayer`.
 - Why not D: Atomic `Ref`s remain necessary for shared concurrent state.
-- Ref: [modules/07-concurrency-fibers-virtual-threads-and-capture-checking.md](../modules/07-concurrency-fibers-virtual-threads-and-capture-checking.md), https://docs.scala-lang.org/scala3/reference/experimental/cc.html
+- Ref: [modules/07-concurrency-fibers-virtual-threads-and-capture-checking.md](../modules/07-concurrency-fibers-virtual-threads-and-capture-checking.md#5-scala-3-experimental-capture-checking), https://docs.scala-lang.org/scala3/reference/experimental/cc.html
 
 </details>
 
@@ -911,7 +915,7 @@ Why is `ValidatedNel[E, A]` not a `Monad` in Cats, and what happens if you attem
 - Why not A: `Validated` is a lawful `Functor` and `Applicative`, so it defines `map` and `ap`.
 - Why not C: The error channel `E` in `ValidatedNel[E, A]` can be any type (usually domain ADTs or `String`).
 - Why not D: `NonEmptyList` forms a lawful `Semigroup`, which is precisely why error accumulation works.
-- Ref: [modules/08-typelevel-ecosystem-cats-and-cats-effect.md](../modules/08-typelevel-ecosystem-cats-and-cats-effect.md), https://typelevel.org/cats/datatypes/validated.html
+- Ref: [modules/08-typelevel-ecosystem-cats-and-cats-effect.md](../modules/08-typelevel-ecosystem-cats-and-cats-effect.md#production-workhorses-beyond-option-and-either), https://typelevel.org/cats/datatypes/validated.html
 
 </details>
 
@@ -931,7 +935,7 @@ How does Cats' `Parallel[M]` (`parMapN`, `parTraverse`) allow `Either[NonEmptyLi
 - Why not A: Type-class instances are immutable compile-time `given`s; `Parallel` uses explicit natural transformations.
 - Why not C: `Parallel` executes in-process via the target `Applicative` (`Validated` / fiber runtime).
 - Why not D: All errors are preserved and combined via `Semigroup` (for `Either`) or structured race/cancellation (for `IO`).
-- Ref: [modules/08-typelevel-ecosystem-cats-and-cats-effect.md](../modules/08-typelevel-ecosystem-cats-and-cats-effect.md), https://typelevel.org/cats/typeclasses/parallel.html
+- Ref: [modules/08-typelevel-ecosystem-cats-and-cats-effect.md](../modules/08-typelevel-ecosystem-cats-and-cats-effect.md#production-workhorses-beyond-option-and-either), https://typelevel.org/cats/typeclasses/parallel.html
 
 </details>
 
@@ -951,7 +955,7 @@ How does Cats Effect 3 `IO` execute 100,000+ chained `flatMap` calls without thr
 - Why not A: Default JVM thread stacks suffice because frames live in the heap continuation stack, not the JVM call stack.
 - Why not C: Dynamic runtime recursion through `flatMap` cannot generally be rewritten into static `@tailrec`.
 - Why not D: Sequential `flatMap` steps execute on the same fiber without spawning new threads or fibers.
-- Ref: [modules/08-typelevel-ecosystem-cats-and-cats-effect.md](../modules/08-typelevel-ecosystem-cats-and-cats-effect.md), https://typelevel.org/cats-effect/docs/core/io
+- Ref: [modules/08-typelevel-ecosystem-cats-and-cats-effect.md](../modules/08-typelevel-ecosystem-cats-and-cats-effect.md#2-cats-effect-371-ioruntime-and-fiber-scheduling), https://typelevel.org/cats-effect/docs/core/io
 
 </details>
 
@@ -971,7 +975,7 @@ Suppose a fiber acquires a database connection using `IO.uncancelable { poll => 
 - Why not A: Once `acquire` succeeds inside an uncancelable region, `release` is guaranteed to run.
 - Why not C: `fiber.cancel` awaits completion of all finalizers rather than returning prematurely with leaked resources.
 - Why not D: `poll(...)` explicitly punches a cancelable window around `use(conn)`.
-- Ref: [modules/08-typelevel-ecosystem-cats-and-cats-effect.md](../modules/08-typelevel-ecosystem-cats-and-cats-effect.md), https://typelevel.org/cats-effect/docs/core/cancellation
+- Ref: [modules/08-typelevel-ecosystem-cats-and-cats-effect.md](../modules/08-typelevel-ecosystem-cats-and-cats-effect.md#masked-vs-unmasked-cancelation-iouncancelable-and-poll), https://typelevel.org/cats-effect/docs/core/cancellation
 
 </details>
 
@@ -991,7 +995,7 @@ Why is `Ref.modify(s => (nextState, result))` preferred over calling `ref.get` f
 - Why not B: `Ref.get` is a non-blocking volatile read wrapped in `F[A]`.
 - Why not C: `Ref` is lock-free via CAS, not global locking.
 - Why not D: `Ref` provides `get`, `set`, `update`, and `modify`.
-- Ref: [modules/08-typelevel-ecosystem-cats-and-cats-effect.md](../modules/08-typelevel-ecosystem-cats-and-cats-effect.md), https://typelevel.org/cats-effect/docs/std/ref
+- Ref: [modules/08-typelevel-ecosystem-cats-and-cats-effect.md](../modules/08-typelevel-ecosystem-cats-and-cats-effect.md#4-purely-functional-concurrency-primitives), https://typelevel.org/cats-effect/docs/std/ref
 
 </details>
 
@@ -1011,7 +1015,7 @@ What happens when a consumer fiber calls `deferred.get` on an empty `Deferred[IO
 - Why not A: Semantic fiber blocking avoids busy-waiting and thread-pool pinning.
 - Why not B: `Deferred.get` waits asynchronously rather than throwing when incomplete.
 - Why not D: `Deferred.get` has no built-in timeout (`IO.timeout` handles timeouts explicitly).
-- Ref: [modules/08-typelevel-ecosystem-cats-and-cats-effect.md](../modules/08-typelevel-ecosystem-cats-and-cats-effect.md), https://typelevel.org/cats-effect/docs/std/deferred
+- Ref: [modules/08-typelevel-ecosystem-cats-and-cats-effect.md](../modules/08-typelevel-ecosystem-cats-and-cats-effect.md#4-purely-functional-concurrency-primitives), https://typelevel.org/cats-effect/docs/std/deferred
 
 </details>
 
@@ -1031,7 +1035,7 @@ How does FS2's `Stream[F, O]` achieve high throughput without per-element monadi
 - Why not A: Eager evaluation would break infinite streams and waste memory/I/O.
 - Why not C: JVM `finalize()` is non-deterministic and deprecated; FS2 `Scope` closes resources deterministically upon pull completion or error.
 - Why not D: Unbounded buffering defeats backpressure and causes `OutOfMemoryError`.
-- Ref: [modules/09-functional-streaming-fs2-and-zio-ecosystem.md](../modules/09-functional-streaming-fs2-and-zio-ecosystem.md), https://fs2.io/#/guide
+- Ref: [modules/09-functional-streaming-fs2-and-zio-ecosystem.md](../modules/09-functional-streaming-fs2-and-zio-ecosystem.md#1-fs2-3160-pull-based-chunked-streaming), https://fs2.io/#/guide
 
 </details>
 
@@ -1050,7 +1054,7 @@ What do the three type parameters in ZIO 2's `ZIO[R, E, A]` represent, and how d
 
 - Why not A, C: Those invent non-existent meanings for `R`, `E`, and `A`.
 - Why not D: Both Cats Effect 3 and ZIO 2 run on multi-threaded fiber work-stealing schedulers.
-- Ref: [modules/09-functional-streaming-fs2-and-zio-ecosystem.md](../modules/09-functional-streaming-fs2-and-zio-ecosystem.md), https://zio.dev/overview/basic-concepts
+- Ref: [modules/09-functional-streaming-fs2-and-zio-ecosystem.md](../modules/09-functional-streaming-fs2-and-zio-ecosystem.md#3-zio-2126-effect-system), https://zio.dev/overview/basic-concepts
 
 </details>
 
@@ -1069,7 +1073,7 @@ Which TWO statements accurately describe Tagless Final (`trait UserRepo[F[_]]`) 
 
 - Why not C: Tagless Final relies heavily on `given`/`using` type-class resolution.
 - Why not D: Runtime execution depends on the instantiated `F` (e.g., `IO` runs asynchronously on fibers).
-- Ref: [modules/08-typelevel-ecosystem-cats-and-cats-effect.md](../modules/08-typelevel-ecosystem-cats-and-cats-effect.md), [modules/09-functional-streaming-fs2-and-zio-ecosystem.md](../modules/09-functional-streaming-fs2-and-zio-ecosystem.md)
+- Ref: [modules/08-typelevel-ecosystem-cats-and-cats-effect.md](../modules/08-typelevel-ecosystem-cats-and-cats-effect.md#5-tagless-final-f_-async-vs-concrete-io), [modules/09-functional-streaming-fs2-and-zio-ecosystem.md](../modules/09-functional-streaming-fs2-and-zio-ecosystem.md#4-architectural-comparison-cats-effect-3--fs2-vs-zio-2-vs-ox--capture-checking), https://typelevel.org/cats-effect/docs/core/io
 
 </details>
 
@@ -1089,7 +1093,7 @@ In FS2, how do `s.mapAsync(n)(f)` and `s.parEvalMapUnordered(n)(f)` differ?
 - Why not B: `mapAsync(n)` executes up to `n` effects concurrently.
 - Why not C: Failures in any concurrent pull cancel remaining in-flight fibers and propagate downstream.
 - Why not D: Both are native `fs2.Stream` combinators parameterized over `F[_]: Concurrent`.
-- Ref: [modules/09-functional-streaming-fs2-and-zio-ecosystem.md](../modules/09-functional-streaming-fs2-and-zio-ecosystem.md), https://fs2.io/#/guide
+- Ref: [modules/09-functional-streaming-fs2-and-zio-ecosystem.md](../modules/09-functional-streaming-fs2-and-zio-ecosystem.md#bounded-concurrency-and-backpressure), https://fs2.io/#/guide
 
 </details>
 
@@ -1109,10 +1113,10 @@ Order the execution lifecycle when `Stream.bracket(open)(close).flatMap(use).tak
 
 <details><summary>Answer</summary>
 
-**A (`2 → 3 → 1 → 4`).** `Stream.bracket` acquires the resource lazily on the first pull, emits up to 3 items, stops pulling on `.take(3)`, and closes the stream scope deterministically before returning the `Vector`.
+**A.** (\1) `Stream.bracket` acquires the resource lazily on the first pull, emits up to 3 items, stops pulling on `.take(3)`, and closes the stream scope deterministically before returning the `Vector`.
 
 - Why not B, C, D: `use` cannot run before `open` acquires the resource, `.take(3)` signals stop only after receiving 3 elements, and `close` executes after downstream stops pulling.
-- Ref: [modules/09-functional-streaming-fs2-and-zio-ecosystem.md](../modules/09-functional-streaming-fs2-and-zio-ecosystem.md), https://fs2.io/#/guide
+- Ref: [modules/09-functional-streaming-fs2-and-zio-ecosystem.md](../modules/09-functional-streaming-fs2-and-zio-ecosystem.md#constant-memory-io-and-lexical-scope-resource-safety), https://fs2.io/#/guide
 
 </details>
 
@@ -1122,9 +1126,10 @@ Prove in MUnit with Cats Effect 3.7.1 and FS2 3.16.0 that (1) 100,000 chained `I
 
 <details><summary>Answer</summary>
 
-Verified in [`04-CatsEffectAndFs2Streams.test.scala`](../examples/04-CatsEffectAndFs2Streams.test.scala) (`"Cats Effect IO is stack-safe across 100,000 chained flatMap operations"`, `"Resource.make executes finalizers deterministically on normal exit, error, and cancelation"`, and `"FS2 Pull-based chunked Stream runs bracket finalizers on early take(3) termination"`). Run `mise run test` inside `languages/scala` to verify.
+**A.** Verified in [`04-CatsEffectAndFs2Streams.test.scala`](../examples/04-CatsEffectAndFs2Streams.test.scala) (`"Cats Effect IO is stack-safe across 100,000 chained flatMap operations"`, `"Resource.make executes finalizers deterministically on normal exit, error, and cancelation"`, and `"FS2 Pull-based chunked Stream runs bracket finalizers on early take(3) termination"`). Run `mise run test` inside `languages/scala` to verify.
 
-- Ref: [modules/08-typelevel-ecosystem-cats-and-cats-effect.md](../modules/08-typelevel-ecosystem-cats-and-cats-effect.md), [modules/09-functional-streaming-fs2-and-zio-ecosystem.md](../modules/09-functional-streaming-fs2-and-zio-ecosystem.md)
+- Verification: [`examples/04-CatsEffectAndFs2Streams.test.scala`](../examples/04-CatsEffectAndFs2Streams.test.scala) › "Cats Effect IO is stack-safe across 100,000 chained flatMap operations"; › "Resource.make executes finalizers deterministically on normal exit, error, and cancelation"; › "FS2 Pull-based chunked Stream runs bracket finalizers on early take(3) termination"
+- Ref: [modules/08-typelevel-ecosystem-cats-and-cats-effect.md](../modules/08-typelevel-ecosystem-cats-and-cats-effect.md#3-structured-concurrency-cancelation-masking-and-resource), [modules/09-functional-streaming-fs2-and-zio-ecosystem.md](../modules/09-functional-streaming-fs2-and-zio-ecosystem.md#1-fs2-3160-pull-based-chunked-streaming), https://fs2.io/#/guide
 
 </details>
 
@@ -1148,7 +1153,7 @@ Why do property-based tests (ScalaCheck `forAll` / Discipline) catch bugs in alg
 - Why not A: ScalaCheck runs in-process on generated test cases, not Kubernetes clusters.
 - Why not C: Property testing is bounded randomized falsification (typically 100 cases by default), not formal deductive proof over infinite domains.
 - Why not D: Property suites are normal compiled Scala test code.
-- Ref: [modules/10-production-scala-testing-interoperability-and-evolution.md](../modules/10-production-scala-testing-interoperability-and-evolution.md), https://scalacheck.org/
+- Ref: [modules/10-production-scala-testing-interoperability-and-evolution.md](../modules/10-production-scala-testing-interoperability-and-evolution.md#1-property-based-and-compile-time-testing-with-munit-136-and-scalacheck-1200), https://scalacheck.org/
 
 </details>
 
@@ -1168,7 +1173,7 @@ When migrating a large Scala 2.13 codebase to Scala 3.10.1, which statement accu
 - Why not A: Scala 3 natively consumes non-macro Scala 2.13 `.jar`s.
 - Why not C: `-Ytasty-reader` is a Scala 2.13 flag for reading Scala 3 `.tasty` files, not a Scala 3 flag.
 - Why not D: Scala 2.13's `-Ytasty-reader` stops at Scala 3.7 and cannot decode Scala 3.10.1 TASTy.
-- Ref: [modules/10-production-scala-testing-interoperability-and-evolution.md](../modules/10-production-scala-testing-interoperability-and-evolution.md), https://docs.scala-lang.org/scala3/guides/migration/compatibility-intro.html
+- Ref: [modules/10-production-scala-testing-interoperability-and-evolution.md](../modules/10-production-scala-testing-interoperability-and-evolution.md#3-binary-compatibility-tasty-guarantees-and-lts-vs-scala-next), https://docs.scala-lang.org/scala3/guides/migration/compatibility-intro.html
 
 </details>
 
@@ -1187,7 +1192,7 @@ What does compiling with `-source:3.0-migration -rewrite` automate when upgradin
 
 - Why not A: Scala 2 `scala.reflect.macros` require manual porting to Scala 3 `inline`/`Mirror`/`Quotes`.
 - Why not C, D: Migration flags operate on language syntax, not effect libraries or test generation.
-- Ref: [modules/10-production-scala-testing-interoperability-and-evolution.md](../modules/10-production-scala-testing-interoperability-and-evolution.md), https://docs.scala-lang.org/scala3/guides/migration/tooling-migration-mode.html
+- Ref: [modules/10-production-scala-testing-interoperability-and-evolution.md](../modules/10-production-scala-testing-interoperability-and-evolution.md#recommended-migration-pipeline), https://docs.scala-lang.org/scala3/guides/migration/tooling-migration-mode.html
 
 </details>
 
@@ -1207,7 +1212,7 @@ How does Scala 3 achieve cleaner Java interoperability for `Function` interfaces
 - Why not B: Scala `String` is a type alias for `java.lang.String`.
 - Why not C: SAM conversion and static `@main`/companion forwarders allow direct Java method invocation.
 - Why not D: `scala.Option` and `java.util.Optional` remain distinct classes (convertible via `scala.jdk.OptionConverters`).
-- Ref: [modules/10-production-scala-testing-interoperability-and-evolution.md](../modules/10-production-scala-testing-interoperability-and-evolution.md), https://docs.scala-lang.org/scala3/reference/enums/enums.html
+- Ref: [modules/10-production-scala-testing-interoperability-and-evolution.md](../modules/10-production-scala-testing-interoperability-and-evolution.md#2-java--scala-3-interoperability-on-the-jvm), https://docs.scala-lang.org/scala3/reference/enums/enums.html
 
 </details>
 
@@ -1227,7 +1232,7 @@ Your team enables `-Werror -Wunused:all` in CI and a developer writes `import co
 - Why not A: `-Wunused:all` flags genuinely unused imports rather than disabling imports.
 - Why not C: Type classes do not require `Serializable`.
 - Why not D: `-Werror` escalates compiler warnings to errors without altering `typer` implicit search.
-- Ref: [modules/10-production-scala-testing-interoperability-and-evolution.md](../modules/10-production-scala-testing-interoperability-and-evolution.md), https://docs.scala-lang.org/scala3/reference/contextual/given-imports.html
+- Ref: [modules/10-production-scala-testing-interoperability-and-evolution.md](../modules/10-production-scala-testing-interoperability-and-evolution.md#pitfalls-of-mixing-old-and-new), https://docs.scala-lang.org/scala3/reference/contextual/given-imports.html
 
 </details>
 
@@ -1245,7 +1250,7 @@ Which TWO Scala 2 features were dropped or replaced in Scala 3?
 **A, B.** Scala 3 dropped procedure syntax (`def f() { ... }`), `DelayedInit`, general abstract type projection (`T#U`), and legacy Scala 2 features like existential `forSome` and XML literals (deprecated/dropped in favor of interpolators).
 
 - Why not C, D: `@tailrec`, `LazyList`, pattern matching, and `Option` are core retained features in Scala 3.
-- Ref: [modules/10-production-scala-testing-interoperability-and-evolution.md](../modules/10-production-scala-testing-interoperability-and-evolution.md), https://docs.scala-lang.org/scala3/reference/dropped-features/index.html
+- Ref: [modules/10-production-scala-testing-interoperability-and-evolution.md](../modules/10-production-scala-testing-interoperability-and-evolution.md#4-comprehensive-scala-version-history-210--3101), https://docs.scala-lang.org/scala3/reference/dropped-features/index.html
 
 </details>
 
@@ -1265,10 +1270,10 @@ Order the recommended migration workflow for moving a multi-module Scala 2.13 co
 
 <details><summary>Answer</summary>
 
-**B (`2 → 1 → 4 → 3`).** Prepare on Scala 2.13.latest (replacing macros and plugins), migrate leaf libraries first (publishing against `3.3`–`3.7` if 2.13 `-Ytasty-reader` consumers remain), roll upward through downstream application modules, and finally drop migration flags and enforce strict Scala 3.10.1 flags.
+**B.** (\1) Prepare on Scala 2.13.latest (replacing macros and plugins), migrate leaf libraries first (publishing against `3.3`–`3.7` if 2.13 `-Ytasty-reader` consumers remain), roll upward through downstream application modules, and finally drop migration flags and enforce strict Scala 3.10.1 flags.
 
 - Why not A, C, D: Macros must be replaced before Scala 3 compilation succeeds, leaf libraries must migrate before downstream modules consume them as Scala 3 artifacts, and strict `-Werror` lockdown completes the migration last.
-- Ref: [modules/10-production-scala-testing-interoperability-and-evolution.md](../modules/10-production-scala-testing-interoperability-and-evolution.md), https://docs.scala-lang.org/scala3/guides/migration/compatibility-intro.html
+- Ref: [modules/10-production-scala-testing-interoperability-and-evolution.md](../modules/10-production-scala-testing-interoperability-and-evolution.md#recommended-migration-pipeline), https://docs.scala-lang.org/scala3/guides/migration/compatibility-intro.html
 
 </details>
 
@@ -1278,17 +1283,92 @@ Write a negative ScalaCheck property test in `munit.ScalaCheckSuite` proving tha
 
 <details><summary>Answer</summary>
 
-Verified in [`03-CatsLawsAndValidation.test.scala`](../examples/03-CatsLawsAndValidation.test.scala) (`"Negative property test: subtraction fails Monoid associativity under ScalaCheck"`). Run `mise run test` inside `languages/scala` to execute both the positive law suites (`Monoid`, `Functor`, `Applicative`, `Monad`, `Traverse`) and the deterministic falsification assertion (`assert(!result.passed)`).
+**A.** Verified in [`03-CatsLawsAndValidation.test.scala`](../examples/03-CatsLawsAndValidation.test.scala) (`"Negative property test: subtraction fails Monoid associativity under ScalaCheck"`). Run `mise run test` inside `languages/scala` to execute both the positive law suites (`Monoid`, `Functor`, `Applicative`, `Monad`, `Traverse`) and the deterministic falsification assertion (`assert(!result.passed)`).
 
-- Ref: [modules/10-production-scala-testing-interoperability-and-evolution.md](../modules/10-production-scala-testing-interoperability-and-evolution.md), https://typelevel.org/cats/typeclasses/lawtesting.html
+- Verification: [`examples/03-CatsLawsAndValidation.test.scala`](../examples/03-CatsLawsAndValidation.test.scala) › "Negative property test: subtraction fails Monoid associativity under ScalaCheck"
+- Ref: [modules/10-production-scala-testing-interoperability-and-evolution.md](../modules/10-production-scala-testing-interoperability-and-evolution.md#1-property-based-and-compile-time-testing-with-munit-136-and-scalacheck-1200), https://typelevel.org/cats/typeclasses/lawtesting.html
 
 </details>
 
 ---
 
+## Complete Scoring Key
+
+Every question in the bank has exactly one row below; hands-on rows use `A` as the verified-solution marker because those question types have no multiple-choice option list, while ordering rows give the letter of the option matching the required sequence.
+
+| Question ID | Domain | Type | Difficulty | Correct Answer | Target Module |
+| --- | --- | --- | --- | --- | --- |
+| Q-SCALA-001 | Toolchain, TASTy & ADTs | single | 1 | B | Module 01 |
+| Q-SCALA-002 | Toolchain, TASTy & ADTs | single | 2 | A | Module 01 |
+| Q-SCALA-003 | Toolchain, TASTy & ADTs | single | 2 | B | Module 01 |
+| Q-SCALA-004 | Toolchain, TASTy & ADTs | scenario | 2 | B | Module 02 |
+| Q-SCALA-005 | Toolchain, TASTy & ADTs | single | 2 | B | Module 02 |
+| Q-SCALA-006 | Toolchain, TASTy & ADTs | single | 2 | B | Module 02 |
+| Q-SCALA-007 | Toolchain, TASTy & ADTs | single | 3 | A | Module 02 |
+| Q-SCALA-008 | Toolchain, TASTy & ADTs | multi | 2 | A, B | Module 02 |
+| Q-SCALA-009 | Toolchain, TASTy & ADTs | ordering | 2 | A | Module 01 |
+| Q-SCALA-010 | Toolchain, TASTy & ADTs | hands-on | 2 | A | Module 02 |
+| Q-SCALA-011 | Type System, Variance & Type Inference | single | 1 | B | Module 03 |
+| Q-SCALA-012 | Type System, Variance & Type Inference | single | 2 | B | Module 03 |
+| Q-SCALA-013 | Type System, Variance & Type Inference | single | 2 | B | Module 03 |
+| Q-SCALA-014 | Type System, Variance & Type Inference | single | 2 | B | Module 03 |
+| Q-SCALA-015 | Type System, Variance & Type Inference | scenario | 3 | A | Module 03 |
+| Q-SCALA-016 | Type System, Variance & Type Inference | single | 2 | A | Module 03 |
+| Q-SCALA-017 | Type System, Variance & Type Inference | single | 2 | B | Module 03 |
+| Q-SCALA-018 | Type System, Variance & Type Inference | single | 2 | B | Module 03 |
+| Q-SCALA-019 | Type System, Variance & Type Inference | multi | 3 | A, B | Module 03 |
+| Q-SCALA-020 | Type System, Variance & Type Inference | hands-on | 2 | A | Module 03 |
+| Q-SCALA-021 | Contextual Abstractions & Type Classes | single | 1 | B | Module 04 |
+| Q-SCALA-022 | Contextual Abstractions & Type Classes | single | 2 | A | Module 04 |
+| Q-SCALA-023 | Contextual Abstractions & Type Classes | single | 2 | B | Module 04 |
+| Q-SCALA-024 | Contextual Abstractions & Type Classes | single | 2 | B | Module 04 |
+| Q-SCALA-025 | Contextual Abstractions & Type Classes | single | 3 | C | Module 04 |
+| Q-SCALA-026 | Contextual Abstractions & Type Classes | single | 2 | B | Module 04 |
+| Q-SCALA-027 | Contextual Abstractions & Type Classes | single | 2 | B | Module 04 |
+| Q-SCALA-028 | Contextual Abstractions & Type Classes | scenario | 3 | B | Module 04 |
+| Q-SCALA-029 | Contextual Abstractions & Type Classes | single | 2 | B | Module 04 |
+| Q-SCALA-030 | Contextual Abstractions & Type Classes | multi | 2 | A, B | Module 04 |
+| Q-SCALA-031 | Contextual Abstractions & Type Classes | ordering | 2 | B | Module 04 |
+| Q-SCALA-032 | Contextual Abstractions & Type Classes | hands-on | 2 | A | Module 04 |
+| Q-SCALA-033 | Type-Level Scala & Metaprogramming | single | 2 | A | Module 05 |
+| Q-SCALA-034 | Type-Level Scala & Metaprogramming | single | 2 | B | Module 03 |
+| Q-SCALA-035 | Type-Level Scala & Metaprogramming | single | 2 | A | Module 05 |
+| Q-SCALA-036 | Type-Level Scala & Metaprogramming | single | 3 | B | Module 05 |
+| Q-SCALA-037 | Type-Level Scala & Metaprogramming | single | 2 | B | Module 06 |
+| Q-SCALA-038 | Type-Level Scala & Metaprogramming | single | 2 | B | Module 06 |
+| Q-SCALA-039 | Type-Level Scala & Metaprogramming | single | 3 | B | Module 06 |
+| Q-SCALA-040 | Type-Level Scala & Metaprogramming | multi | 2 | A, B | Module 05 |
+| Q-SCALA-041 | Type-Level Scala & Metaprogramming | ordering | 3 | A | Module 06 |
+| Q-SCALA-042 | Type-Level Scala & Metaprogramming | hands-on | 3 | A | Module 05 |
+| Q-SCALA-043 | Concurrency, Effect Systems & Streaming | single | 2 | B | Module 07 |
+| Q-SCALA-044 | Concurrency, Effect Systems & Streaming | scenario | 2 | A | Module 07 |
+| Q-SCALA-045 | Concurrency, Effect Systems & Streaming | single | 3 | B | Module 07 |
+| Q-SCALA-046 | Concurrency, Effect Systems & Streaming | single | 2 | B | Module 08 |
+| Q-SCALA-047 | Concurrency, Effect Systems & Streaming | single | 2 | B | Module 08 |
+| Q-SCALA-048 | Concurrency, Effect Systems & Streaming | single | 2 | B | Module 08 |
+| Q-SCALA-049 | Concurrency, Effect Systems & Streaming | scenario | 3 | B | Module 08 |
+| Q-SCALA-050 | Concurrency, Effect Systems & Streaming | single | 2 | A | Module 08 |
+| Q-SCALA-051 | Concurrency, Effect Systems & Streaming | single | 2 | C | Module 08 |
+| Q-SCALA-052 | Concurrency, Effect Systems & Streaming | single | 2 | B | Module 09 |
+| Q-SCALA-053 | Concurrency, Effect Systems & Streaming | single | 2 | B | Module 09 |
+| Q-SCALA-054 | Concurrency, Effect Systems & Streaming | multi | 3 | A, B | Module 08 |
+| Q-SCALA-055 | Concurrency, Effect Systems & Streaming | single | 2 | A | Module 09 |
+| Q-SCALA-056 | Concurrency, Effect Systems & Streaming | ordering | 3 | A | Module 09 |
+| Q-SCALA-057 | Concurrency, Effect Systems & Streaming | hands-on | 3 | A | Module 08 |
+| Q-SCALA-058 | Production Testing, Interop & Scala 2 → 3 Migration | single | 2 | B | Module 10 |
+| Q-SCALA-059 | Production Testing, Interop & Scala 2 → 3 Migration | single | 2 | B | Module 10 |
+| Q-SCALA-060 | Production Testing, Interop & Scala 2 → 3 Migration | single | 2 | B | Module 10 |
+| Q-SCALA-061 | Production Testing, Interop & Scala 2 → 3 Migration | single | 2 | A | Module 10 |
+| Q-SCALA-062 | Production Testing, Interop & Scala 2 → 3 Migration | scenario | 3 | B | Module 10 |
+| Q-SCALA-063 | Production Testing, Interop & Scala 2 → 3 Migration | multi | 2 | A, B | Module 10 |
+| Q-SCALA-064 | Production Testing, Interop & Scala 2 → 3 Migration | ordering | 2 | B | Module 10 |
+| Q-SCALA-065 | Production Testing, Interop & Scala 2 → 3 Migration | hands-on | 2 | A | Module 10 |
+
+---
+
 ## Mock Exam
 
-A full timed simulation matching an EPFL capstone check + Senior Scala & Functional Systems technical assessment: **30 questions in 90 minutes**, closed-book (no reference modules or compiler REPL during the timed block; execute hands-on tasks in a fresh terminal after finishing multiple-choice items).
+A full timed simulation matching an EPFL capstone check + Advanced Scala & Functional Systems technical assessment: **30 questions in 90 minutes**, closed-book (no reference modules or compiler REPL during the timed block; execute hands-on tasks in a fresh terminal after finishing multiple-choice items).
 
 ### Domain Mix (30 Questions)
 
@@ -1306,4 +1386,4 @@ A full timed simulation matching an EPFL capstone check + Senior Scala & Functio
 - **Single / Scenario / Ordering (1 point each):** Full credit only for the exact option or exact sequence.
 - **Multi-select (1 point each):** Full credit only when all correct options and zero incorrect options are selected.
 - **Hands-on (`Q-SCALA-010`, `Q-SCALA-057` — 2 points each, or 1 point per suite verification):** Passing requires all assertions in the corresponding MUnit / ScalaCheck suite (`mise run test`) and zero warnings under `mise run lint` (`-Werror -Wunused:all`).
-- **Passing Threshold:** **>= 24 / 32 points (75%)** for EPFL-equivalent proficiency; **>= 27 / 32 points (84%)** with both hands-on tasks passing cleanly on first compile for Senior Scala readiness.
+- **Passing Threshold:** **>= 24 / 32 points (75%)** for EPFL-equivalent proficiency; **>= 27 / 32 points (84%)** with both hands-on tasks passing cleanly on first compile for advanced Scala readiness.

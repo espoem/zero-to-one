@@ -213,6 +213,83 @@ flowchart TD
 
 ---
 
+<!-- algorithm: TWO_PHASE_COMMIT lib=../examples/lib/09-transactions.ts#TwoPhaseParticipant -->
+
+```text
+TWO_PHASE_COMMIT(participants, resources)
+1  votes <- []
+2  for each (p, r) in zip(participants, resources)           // Phase 1: Prepare
+3      // invariant: every participant that voted YES holds its exclusive lock on r and sits in PREPARED
+4      ok <- p.PREPARE(r)
+5      append ok to votes
+6  if all values in votes are true                           // Phase 2: Decision
+7      for each p in participants
+8          p.COMMIT()                                        // releases lock
+9      return COMMITTED
+10 else
+11     for each p in participants
+12         p.ABORT()                                         // releases lock
+13     return ABORTED
+```
+
+Because Phase 2 executes `COMMIT` only when every participant durably entered `PREPARED` holding its lock, no conflicting transaction can touch those resources during the decision window, and uniform broadcast guarantees every participant reaches the identical final state (or blocks safely holding locks if the coordinator crashes before Phase 2 completes). Time complexity is $O(P)$ messages per round across $P$ participants ($2$ RTTs); space complexity is $O(P)$ coordinator log state.
+
+**Optimizations:** Presumed-abort (Mohan et al. 1986) avoids forcing abort records to disk and forgets aborted transactions immediately after Phase 2, cutting WAL `fsync` overhead on rollback-heavy workloads while preserving recovery correctness (any missing coordinator record defaults to `ABORT`). Co-locating 2PC coordinators on Paxos/Raft leaders (Spanner) removes single-coordinator blocking at the cost of intra-group replication latency.
+
+Runnable TypeScript implementation: [`TwoPhaseParticipant`](../examples/lib/09-transactions.ts).
+
+<!-- algorithm: SAGA_EXECUTE lib=../examples/lib/09-transactions.ts#SagaOrchestrator -->
+
+```text
+SAGA_EXECUTE(state, steps)
+1  executed <- empty stack
+2  for each step in steps
+3      // invariant: executed contains exactly the prefix of steps whose forward effects are currently applied to state, in execution order
+4      ok <- step.forward(state)
+5      if ok
+6          push step onto executed
+7      else
+8          while executed is not empty
+9              compStep <- pop(executed)
+10             compStep.compensate(state)
+11         return (success = false, rolledBack = true)
+12 return (success = true, rolledBack = false)
+```
+
+Pushing each succeeded forward step onto a LIFO stack ensures compensations run in strict reverse order ($C_k, C_{k-1}, \dots, C_1$), unwinding dependent state mutations without holding cross-service locks across steps. Time complexity is $O(S)$ steps (at most $2S - 1$ forward + compensating calls for $S$ steps); space complexity is $O(S)$ for the executed-step stack.
+
+**Optimizations:** Checkpointing the executed-step log in a durable workflow engine (e.g., Temporal) prevents losing compensation state on orchestrator crash, trading durable write latency per step for recoverable execution. Running independent forward steps in parallel cuts total wall-clock latency while requiring DAG-ordered compensation dependencies on failure.
+
+Runnable TypeScript implementation: [`SagaOrchestrator`](../examples/lib/09-transactions.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Non-Idempotent Saga Compensation Retries Double-Refund Customers**
+
+- **Naive assumption / failure mode:** A Saga orchestrator assumes backward compensation steps (`RefundPayment`) always succeed on the first RPC call, issuing unkeyed retries when a payment gateway times out.
+- **Mechanism and observable signal:** The payment provider processed the first refund but dropped the reply packet; an unkeyed retry issues a second refund for the same order, causing ledger imbalances (`sum(refunds) > sum(charges)`) and negative settlement reconciliation alerts hours later.
+- **Production practice and trade-off:** Persist an idempotency key derived from `(sagaId, stepName, 'compensate')` for every forward and compensating call and route dead-lettered compensations to manual review; this adds durable step-state tracking while guaranteeing at-most-once financial side effects.
+
+**Case 2: Outbox Relay Publishes Unordered Duplicates After Restart**
+
+- **Naive assumption / failure mode:** A team adopts the Transactional Outbox pattern with a polling relay and assumes downstream Kafka consumers see each event exactly once in commit order.
+- **Mechanism and observable signal:** The relay crashes after publishing outbox row `42` to Kafka and before marking row `42` as `PROCESSED` in PostgreSQL; upon restart it republishes row `42`, surfacing duplicate `order_created` events (`consumer_dedupe_hits` spikes) and risking out-of-order state regressions if multiple pollers race concurrently.
+- **Production practice and trade-off:** Use log-based CDC (single-reader WAL tailing via Debezium) keyed by aggregate ID, paired with idempotent downstream consumers tracking monotonic event version numbers; this avoids polling load and out-of-order multi-poller races at the cost of operating CDC connector state.
+
+## Expert and Niche Boundary Cases
+
+- **Coordinator crash leaves PREPARED participants holding exclusive locks — Trigger:** Both participants vote `YES` (`PREPARED`) and acquire locks on `row_100` and `row_200`, and the coordinator dies before sending `GLOBAL_COMMIT` or `ABORT`. **Observable signal:** Both participants remain pinned in `state === 'PREPARED'` with non-null `heldLock`, blocking any concurrent transaction touching those rows. **Blast radius:** Cascading connection-pool exhaustion and lock timeouts across all unrelated traffic colliding with the locked keys. **Decision/containment rule:** Replicate the 2PC coordinator state machine on Paxos/Raft (Spanner pattern) or use Percolator primary-lock resolution so peers can finish or roll back without waiting for a single host. Proof: [`../examples/09-distributed-transactions-2pc.test.ts`](../examples/09-distributed-transactions-2pc.test.ts) › `"2PC blocks participants with locks held if coordinator crashes during PREPARED"` — asserts both participants remain in `'PREPARED'` holding `'row_100'` and `'row_200'` (companion bounded spec `09-two-phase-commit.tla.ts` checks lock retention and uniform outcome across both votes).
+- **Saga reverse compensation unwinds committed prefix on mid-workflow failure — Trigger:** Step 1 (`CreateOrder`) and Step 2 (`ChargePayment`) succeed, and Step 3 (`ReserveInventory`) returns `false` (out of stock). **Observable signal:** Order and payment briefly appear committed to external observers (missing Isolation) before reverting to `orderCreated === false` and `paymentCharged === 0`. **Blast radius:** Intermediate uncommitted business states remain visible during the rollback window, allowing concurrent workflows to act on phantom reservations unless guarded by semantic states (`PENDING`). **Decision/containment rule:** Model intermediate states explicitly (e.g., `PENDING` / `RESERVED`) and run pivot/non-compensatable steps last or via forward recovery. Proof: [`../examples/09-distributed-transactions-2pc.test.ts`](../examples/09-distributed-transactions-2pc.test.ts) › `"Saga Orchestrator rolls back already committed steps when later step fails"` — asserts `res.rolledBack === true`, `orderCreated === false`, and `paymentCharged === 0`.
+- **3PC split-brain commit under network partition — Trigger:** A network partition isolates participants after some receive `PRE_COMMIT` while others time out waiting in `CAN_COMMIT`. **Observable signal:** The `PRE_COMMIT` subset advances to `DO_COMMIT` while the timed-out subset unilaterally aborts, producing divergent final states across participants. **Blast radius:** Irrevocable violation of Uniform Agreement in atomic commit. **Decision/containment rule:** Never deploy classic 3PC over asynchronous or partition-prone IP networks; use consensus-backed 2PC (Paxos/Raft coordinator) instead. Proof: non-executable — the local transaction suite implements 2PC and Sagas rather than 3PC network partition simulation; see [§3](#3-three-phase-commit-3pc-and-why-it-is-unused).
+
+## Continuity
+
+- **Previous module:** [Module 08: Distributed Coordination & Locks](08-distributed-coordination-and-locks.md) supplies consensus-backed locks and fencing used by transaction coordinators and lease managers.
+- **Next module:** [Module 10: Messaging, Distributed Logs & Partitioning](10-messaging-logs-and-delivery-semantics.md) covers the append-only commit logs and transactional brokers fed by the Transactional Outbox.
+- **Study path:** Stop 5 of 6 (Transactions, Logs & CRDTs) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-impossibility-to-global-consensus).
+- **Cross-track ownership:** [data-systems · Module 05 §2: The Concurrency Anomaly Hierarchy: Berenson and Adya Frameworks](../../data-systems/modules/05-transactions-acid-and-isolation-levels.md#2-the-concurrency-anomaly-hierarchy-berenson-and-adya-frameworks) owns database isolation anomalies ($G_0, G_1, G_2$); this track owns cross-node atomic commit (2PC/3PC/Percolator/Spanner) and formal Saga/Outbox correctness.
+- **Cross-track ownership:** [system-design · Module 24 §2: Distributed Transaction Evolution: Sharded Redis, 2PC, Try-Confirm/Cancel (TC/C), and Saga](../../system-design/modules/24-digital-wallet.md#2-distributed-transaction-evolution-sharded-redis-2pc-try-confirmcancel-tcc-and-saga) composes TC/C and Sagas in a wallet architecture; this track owns the underlying atomic-commit proofs.
+
 ## Interview Drill
 
 <details><summary>1. Why is Two-Phase Commit considered an anti-pattern across microservice boundaries?</summary>

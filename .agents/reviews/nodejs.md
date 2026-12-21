@@ -197,3 +197,10 @@ Combined Challenger & Verifier audit by Antigravity across `technologies/nodejs`
 - **Module Depth:** All 14 modules verified at 400–435 lines post-`oxfmt` (5,732 lines total), 0 `(unverified)` markers, 21 Mermaid diagrams, 167 tables, and 643 links passing.
 - **Verification:** 345 hermetic tests + 3 Docker PID 1/heap container integration tests passing; 80-question bank + 40-question mock + 6 hands-on reference suites verified.
 - **Findings:** 0 P0, 0 P1. Approved and merged into `main`.
+
+## Mastery revitalization lane (OpenCode delegated lane) · 2026-12-20
+
+- Completed mastery layers in all 14 modules (28 Study Cases, 42 Expert bullets), added `STUDY-PATH.md`, 12 pseudocode markers linked to `examples/lib/`, 9 positive + 9 negative TLA-ts specs with faithful mutants, neutralized tier labels and added complete 80-question scoring key. Track gates and scoped root checks passed (345 tests + `test:tla` 0 issues).
+- Modeled stateful specs: `02-mini-loop`, `04-once-callback`, `05-frame-decoder`, `05-line-splitter`, `07-retry`, `08-token-bucket`, `08-circuit-breaker`, `09-ring`, `09-task-pool`.
+- TLA-ts triage: `04-control-flow.ts` (WithTimeout/handler adapters; `OnceGate` modeled), `05-streams.ts` (IO adapters; buffer machines modeled), `06-fs-utils.ts`, `07-http-utils.ts` (`readBody` adapter; `withRetry` modeled), `08-service.ts`, `09-pool.ts` (`WorkerPool` threads boundary; `TaskPool` modeled), `11-heap-snapshot.ts`, `12-di.ts`, `13-security.ts`, `exam-solutions.ts` wrappers — tla: not applicable — pure predicates/I/O orchestration or host-resource wrappers whose state machines are modeled separately.
+- Adjacent fixes: extracted 12 implementation modules to `examples/lib/` (tests only changed imports); added pure cores `05-framing.ts`, `08-resilience.ts`, `09-task-pool.ts`.

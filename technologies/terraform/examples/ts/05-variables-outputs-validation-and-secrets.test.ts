@@ -5,6 +5,7 @@ import {
   evaluateVariable,
   ValidationError,
   ConditionAssertionError,
+  evaluateConditionBlock,
   renderPlanOutput,
   filterStateAttributes,
   type VariableDefinition,
@@ -38,23 +39,14 @@ test('variable custom validation rules and error formatting', () => {
 });
 
 test('preconditions, postconditions, and non-blocking check blocks', () => {
-  const runCondition = (
-    type: 'precondition' | 'postcondition' | 'check',
-    passed: boolean,
-    errorMsg: string,
-  ) => {
-    if (!passed) {
-      if (type === 'check') {
-        return { warning: `WARNING: Check block assertion failed: ${errorMsg}` };
-      }
-      throw new ConditionAssertionError(type, errorMsg);
-    }
-    return { ok: true };
-  };
-
   // Precondition failure halts execution before resource action
   assert.throws(
-    () => runCondition('precondition', false, 'AMI must be from trusted account 123456789012'),
+    () =>
+      evaluateConditionBlock(
+        'precondition',
+        false,
+        'AMI must be from trusted account 123456789012',
+      ),
     (err: unknown) => {
       assert.ok(err instanceof ConditionAssertionError);
       assert.equal(err.conditionType, 'precondition');
@@ -64,7 +56,12 @@ test('preconditions, postconditions, and non-blocking check blocks', () => {
 
   // Postcondition failure halts execution after reading/applying resource
   assert.throws(
-    () => runCondition('postcondition', false, 'Allocated storage must be encrypted with KMS'),
+    () =>
+      evaluateConditionBlock(
+        'postcondition',
+        false,
+        'Allocated storage must be encrypted with KMS',
+      ),
     (err: unknown) => {
       assert.ok(err instanceof ConditionAssertionError);
       assert.equal(err.conditionType, 'postcondition');
@@ -73,7 +70,11 @@ test('preconditions, postconditions, and non-blocking check blocks', () => {
   );
 
   // Check block is non-blocking (advisory warning only)
-  const checkOutcome = runCondition('check', false, 'Certificate expires in less than 30 days');
+  const checkOutcome = evaluateConditionBlock(
+    'check',
+    false,
+    'Certificate expires in less than 30 days',
+  );
   assert.ok('warning' in checkOutcome && typeof checkOutcome.warning === 'string');
   assert.match(checkOutcome.warning, /Certificate expires in less than 30 days/);
 });

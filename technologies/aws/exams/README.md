@@ -45,4 +45,4 @@ This directory contains the certification and exam coverage matrices, question b
 ## 4. Question Bank Inventory
 
 - **SAA-C03 Question Bank**: [`saa-c03.md`](saa-c03.md) — 65 scenario-based and multiple-choice questions covering all 4 SAA-C03 domains, complete 65-question mock exam with full domain weighting and scoring key, formatted to `AGENTS.md` specifications with full distractor rationales and module citations.
-- **DVA-C03 & SAP-C03 Exam Coverage**: DVA-C03 and SAP-C03 domain objectives are taught comprehensively throughout the 14 core syllabus modules and drilled via 140 scenario-based Interview Drill questions and executable simulation proofs in `examples/`. Dedicated question banks for DVA-C03 and SAP-C03 follow the SAA-C03 question bank schema.
+- **DVA-C03 & SAP-C03 Exam Coverage**: DVA-C03 and SAP-C03 domain objectives are taught comprehensively throughout the 14 core syllabus modules and drilled via 140 scenario-based Interview Drill questions and executable simulation proofs in `examples/`. No dedicated DVA-C03 or SAP-C03 question-bank files exist in this directory; coverage is through the modules, drills, and examples named here.

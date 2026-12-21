@@ -121,6 +121,33 @@ In the diamond above, if class $C$ declares `(A, B)` while class $D$ declares `(
 
 _Step-by-step mechanics:_ `merge(L(B), L(C), [B, C])` scans list heads left-to-right and pops the first candidate absent from every other list's tail (`B`, then `A`), rejects `O` in Step 3 because `O` sits in the tail of `[C, O]`, pops `C`, and finishes with `O` to lock `D.__mro__` as `[D, B, A, C, O]`.
 
+<!-- algorithm: C3_LINEARIZE lib=../examples/lib/c3_mro.py#c3_linearize -->
+
+```text
+C3_LINEARIZE(name, bases)
+1  if name = "object"
+2      return ["object"]
+3  parents ← bases[name] if present else ["object"]
+4  sequences ← [C3_LINEARIZE(parent, bases) for parent in parents] + [parents]
+5  merged ← []
+6  while any sequence in sequences is non-empty
+7      // invariant: merged is a prefix of a valid C3 linearization; every popped candidate is a head absent from every other sequence tail
+8      candidate ← NONE
+9      for each sequence in sequences in order
+10         if head(sequence) is absent from tail(other) for every other sequence
+11             candidate ← head(sequence)
+12             break
+13     if candidate = NONE
+14         raise TypeError("Cannot create a consistent method resolution order")
+15     append candidate to merged
+16     remove candidate from every sequence and drop empty sequences
+17 return [name] + merged
+```
+
+**Complexity:** $O(B \cdot L^2)$ comparisons for $B$ direct bases and total linearization length $L$; memory is $O(B \cdot L)$ for the copied parent sequences.
+
+**Optimizations:** Precomputing parent linearizations via memoization turns repeated base lookups into $O(1)$ cache hits, and scanning sequence heads rather than rebuilding tail sets keeps the inner membership test short; the trade-off is that the worst-case quadratic scan over wide hierarchies is irrelevant in practice because MRO computation runs once per class definition. The pure implementation lives in [examples/lib/c3_mro.py](../examples/lib/c3_mro.py) and raises `InconsistentMROError` on blocked heads.
+
 ### 2.2 Cooperative Multiple Inheritance with `super()`
 
 In Python, `super()` does **not** simply call the immediate parent class! `super(CurrentClass, self)` returns a proxy object that delegates method calls to the **next class in the instance's MRO chain** (`type(self).__mro__`).
@@ -247,6 +274,35 @@ class CustomList:
 assert issubclass(CustomList, SizedIterable)
 assert isinstance(CustomList(), SizedIterable)
 ```
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Reusing one descriptor instance on two class attributes**
+
+- **Naive assumption / failure mode:** A framework creates a single descriptor object and assigns it to several attributes or copies it between classes, assuming `__set_name__` records each attribute independently.
+- **Mechanism and observable signal:** During class creation CPython calls `__set_name__(owner, name)` on the descriptor for each assignment, so a shared instance's stored name is overwritten by the last attribute and both attributes read and write the same backing slot; the observable signal is one field's value appearing in another field's attribute.
+- **Production practice and trade-off:** Instantiate a fresh descriptor per declared attribute or key stored metadata by `(owner, name)`; the trade-off is a small per-field allocation or metadata map in exchange for isolated storage names.
+
+**Case 2: `__subclasshook__` accepting a class by method name alone**
+
+- **Naive assumption / failure mode:** An ABC returns `True` from `__subclasshook__` whenever a candidate defines a method with the expected name, assuming the hook proves usable structural compatibility.
+- **Mechanism and observable signal:** `issubclass` and `isinstance` consult the hook without inspecting signatures or return types, so an unrelated class whose method takes different parameters is reported as a virtual subclass and may bypass registration checks; the observable signal is an accepted object that raises `TypeError` when the protocol method is invoked.
+- **Production practice and trade-off:** Keep hooks conservative, return `NotImplemented` when in doubt, or validate call compatibility at the call site instead of encoding it in name matching; the trade-off is less magic virtualization in exchange for predictable runtime checks.
+
+## Expert and Niche Boundary Cases
+
+- **Descriptor `AttributeError` falls through to `__getattr__` — Trigger:** A property or data descriptor raises `AttributeError` inside its `__get__` implementation while the class also defines `__getattr__`. **Observable signal:** The attribute access silently returns the `__getattr__` fallback instead of propagating the descriptor failure. **Blast radius:** Internal bugs inside computed properties are masked as missing attributes and can produce placeholder data in production. **Decision/containment rule:** Raise a domain-specific exception from descriptor code when failure is not an absence, or avoid pairing catch-all `__getattr__` with computed descriptors. Proof: non-executable — the pytest suite has no descriptor whose `__get__` raises `AttributeError` to observe `__getattr__` fallback; see [§1](#1-the-descriptor-protocol).
+- **Metaclass conflict across composed bases — Trigger:** A class inherits from one base whose metaclass is `ABCMeta` and another base with a custom `type` subclass. **Observable signal:** Class creation fails with `TypeError: metaclass conflict` before any instance exists. **Blast radius:** Library composition breaks when two independently designed base classes cannot be combined. **Decision/containment rule:** Derive one metaclass inheriting both metaclasses when both behaviors are needed, or prefer `__init_subclass__` and class decorators to avoid metaclass duplication. Proof: non-executable — the pytest suite has no class inheriting incompatible metaclasses to trigger `TypeError: metaclass conflict`; `test_metaclass_class_creation_interception` covers the single `ValidatingMeta` path only; see [§3](#3-metaclasses-the-constructors-of-classes).
+- **C3 rejects a blocked head rather than backtracking — Trigger:** A class hierarchy produces two candidate parent linearizations whose next heads appear in another sequence's tail. **Observable signal:** `merge` finds no valid head and CPython raises `TypeError: Cannot create a consistent method resolution order`. **Blast radius:** Mixin composition that appears topologically orderable by intuition fails at import time. **Decision/containment rule:** Order bases from more specific to more general, avoid contradictory base orderings, and prefer composition when a mixin diamond cannot satisfy local precedence. Proof: [`../examples/test_04_descriptors_metaclasses_and_attributes.py`](../examples/test_04_descriptors_metaclasses_and_attributes.py) › `"test_c3_linearization_inconsistency_rejection"` — asserts CPython raises `TypeError` matching `"Cannot create a consistent method resolution"` when combining incompatible base orders.
+
+## Continuity
+
+- **Previous module:** [Module 03: Data Model & Dunder Protocols](03-data-model-and-dunder-protocols.md) introduced the protocols that descriptors and metaclasses invoke during attribute access and object construction.
+- **Next module:** [Module 05: Iteration, Generators & Context Managers](05-iteration-generators-and-context-managers.md) applies protocol-driven dispatch to iteration, suspension, and deterministic resource cleanup.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — this is stop 04 of 15 on the ordered route, covering descriptors, C3 MRO, cooperative `super()`, metaclasses, and ABC hooks.
+- **Cross-track ownership:** Descriptor mechanics, C3 linearization, metaclasses, and ABC structural hooks for Python are owned by `languages/python` (registry: `.agents/OWNERSHIP.md`); no external owning module is required.
 
 ---
 

@@ -205,6 +205,25 @@ def traverse[A, B](as: List[A])(f: A => Option[B]): Option[List[B]] =
   }
 ```
 
+<!-- algorithm: SEQUENCE_OPTION lib=../examples/lib/01-persistent-and-errors.ts#sequenceOption -->
+
+```text
+SEQUENCE_OPTION(xs)
+1 out <- []
+2 for i <- 0 to length(xs) - 1
+3   // invariant: out holds the unwrapped values of xs[0 .. i - 1], all of which were Some
+4   if xs[i] is None
+5     return None
+6   append xs[i].value to out
+7 return Some(out)
+```
+
+If any element `xs[i]` is `None`, `SEQUENCE_OPTION` short-circuits immediately on line 5 without inspecting subsequent entries; otherwise the loop invariant guarantees `out` contains every unwrapped value in original index order when the loop ends.
+
+**Optimizations:** Short-circuiting iteratively replaces recursive `foldRight` with an $O(1)$-stack loop and avoids evaluating or allocating wrappers past the first `None`, trading early-exit fail-fast semantics for the inability to report multiple missing entries at once (use `MAP2_VALIDATED` for error accumulation).
+
+**Complexity:** $O(n)$ worst-case time and space ($O(k)$ when the first `None` appears at index $k$), $O(1)$ stack space. Implementation: [`../examples/lib/01-persistent-and-errors.ts`](../examples/lib/01-persistent-and-errors.ts).
+
 Compare `traverse(as)(f)` against `sequence(as.map(f))`:
 
 1. **Single-pass vs two-pass**: `sequence(as.map(f))` allocates an intermediate `List[Option[B]]` across the entire input even if the _first_ element produces `None`. Using a short-circuiting `traverse` (or tail-recursive loop checking `f(a)` iteratively) aborts immediately upon the first `None` and avoids allocating intermediate wrapper lists!
@@ -322,6 +341,26 @@ def mkPerson(name: String, age: String): Validated[String, Person] =
 
 If `mkPerson` had used monadic `Either.flatMap`, calling `mkPerson("", "-5")` would have reported _only_ `"Name must not be empty"`, forcing users or CI pipelines to fix and resubmit payloads one error at a time.
 
+<!-- algorithm: MAP2_VALIDATED lib=../examples/lib/01-persistent-and-errors.ts#map2Validated -->
+
+```text
+MAP2_VALIDATED(va, vb, f)
+1 // invariant: Invalid always carries a non-empty concatenation of errors from failed branches in left-to-right order
+2 if va is Valid(a) and vb is Valid(b)
+3   return Valid(f(a, b))
+4 if va is Invalid(e1) and vb is Invalid(e2)
+5   return Invalid(e1 ++ e2)
+6 if va is Invalid(e1)
+7   return va
+8 return vb
+```
+
+Exhaustive case analysis covers all four combinations of `(va, vb)`: both valid applies `f`, both invalid concatenates `e1 ++ e2` preserving order, and one invalid propagates that failure unchanged without discarding errors.
+
+**Optimizations:** Returning `va` or `vb` directly in the single-invalid branches avoids copying error arrays unnecessarily; concatenating `[...va.errors, ...vb.errors]` in the dual-invalid branch is simple and immutable but costs $O(|e_1| + |e_2|)$ per merge, turning an $n$-field chain of failures into $O(n^2)$ total copies unless backed by a balanced tree or `NonEmptyChain` rope.
+
+**Complexity:** $O(1)$ on valid/single-invalid pairs, $O(|e_1| + |e_2|)$ when both branches fail. Implementation: [`../examples/lib/01-persistent-and-errors.ts`](../examples/lib/01-persistent-and-errors.ts).
+
 In TypeScript, the exact same error-accumulating `map2Validated` pattern composes cleanly without needing exceptions:
 
 ```typescript
@@ -392,6 +431,36 @@ def parseAllInts(raw: List[String]): Either[String, List[Int]] = boundary:
 ```
 
 Under the hood, `boundary` establishes a scoped `Label` and `break` throws a lightweight, stackless `Break` exception tagged with that exact `Label` identity. As long as the `Label` capability never escapes the `boundary` block (enforced via runtime identity or future Capture Checking), `parseAllInts` remains externally pure and referentially transparent—combining imperative early-exit ergonomics with an algebraic `Either` contract at the signature boundary.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Negative cache lookup ambiguity from nested `T \| null` flattening**
+
+- **Naive assumption / failure mode:** A TypeScript caching layer stores `null` tombstones for known-missing users inside `Map<string, User \| null>`, assuming `cache.get(id) !== null` distinguishes hits from misses and tombstones.
+- **Mechanism and observable signal:** In TypeScript's structural union semantics, `(User \| null) \| undefined` handles missing keys vs `null` tombstones, but serializing through APIs that coerce `undefined` to `null` collapses `(User \| null) \| null` into `User \| null`; hit-rate metrics report inflated misses or callers treat cached tombstones as fresh DB-miss storms.
+- **Production practice and trade-off:** Model lookup outcomes explicitly as `Option<Option<User>>` (`None` = miss, `Some(None)` = cached absence, `Some(Some(user))` = hit) and enforce exhaustive tag matching; this allocates one small wrapper object per lookup, but eliminates tombstone/miss conflation across serialization boundaries.
+
+**Case 2: `catch (Throwable)` swallowing thread interruption during graceful shutdown**
+
+- **Naive assumption / failure mode:** A JVM service wraps JDBC and HTTP client calls in `try Right(call()) catch { case t: Throwable => Left(t) }` to ensure every boundary returns `Either[Throwable, A]`.
+- **Mechanism and observable signal:** When Kubernetes sends `SIGTERM` and interrupts worker threads, `InterruptedException` and `ControlThrowable` (or `OutOfMemoryError`) are silently converted into domain `Left(...)` values; pods fail to drain within `terminationGracePeriodSeconds` and get force-killed with `SIGKILL` (exit 137) while logs show generic request errors.
+- **Production practice and trade-off:** Guard boundary adapters with `scala.util.control.NonFatal(t)` (and rethrow/restore interrupt flags explicitly on `InterruptedException`); fatal JVM errors still crash loudly so orchestrators restart corrupted processes, while recoverable failures stay typed in `Either`.
+
+## Expert and Niche Boundary Cases
+
+- **Strict `getOrElse` fallback triggering unintended side effects or cost — Trigger:** Passing an eagerly computed expression `opt.getOrElse(fetchDefaultFromDb())` instead of a by-name thunk `=> B` (or `() => B` in TypeScript). **Observable signal:** Database query metrics and latency traces record a default-lookup query on every `Some` hit even though the fallback value is immediately discarded. **Blast radius:** Hidden read amplification on hot cache paths and spurious exceptions when the fallback precondition only holds for `None`. **Decision/containment rule:** Require thunked/by-name fallback parameters (`default: => B` / `fallback: () => A`) in every `getOrElse` and `orElse` helper. Proof: non-executable — the suite in `../examples/` checks `getOrElse(res, () => -1)` on a `Some` path without asserting a fallback call counter; see [§3 The `Option` and `Either` Algebras](#3-the-option-and-either-algebras).
+- **Throwing non-`Error` primitives in JavaScript `tryCatch` boundaries — Trigger:** Calling third-party JS code that executes `throw "boom"` or `throw null` inside a boundary that casts `catch (err)` straight to `err as Error` to read `err.message`. **Observable signal:** Accessing `.message` on `null` throws a secondary `TypeError` inside the `catch` handler itself, masking the original failure and crashing the boundary adapter. **Blast radius:** Error-reporting pipelines lose the original error context and emit unhandled rejections at ingress boundaries. **Decision/containment rule:** Always type caught values as `unknown` (`catch (err: unknown)`) and pass them through a total normalizing mapper `onThrow: (cause: unknown) => E`. Proof: non-executable — TypeScript `unknown`-typed error normalization is not exercised by the suite in `../examples/`; see [§6 Wrapping Exception-Throwing Boundaries Safely](#6-wrapping-exception-throwing-boundaries-safely).
+- **Scala 3 `boundary.Label` escaping into a lazy closure — Trigger:** Capturing `break(...)` from `scala.util.boundary` inside a `LazyList` thunk or async callback that executes after the enclosing `boundary` block has already returned. **Observable signal:** Invoking the escaped thunk throws `scala.util.boundary.Break` with no matching handler on the current stack, crashing the consumer thread with an uncaught control exception. **Blast radius:** Referential transparency breaks silently across deferred or asynchronous boundaries. **Decision/containment rule:** Keep `break` calls strictly synchronous and lexically enclosed inside `boundary`, or switch to explicit `Either` values whenever returning thunks or async tasks. Proof: non-executable — Scala 3 `boundary`/`break` runtime escape is not covered by the TypeScript or Scala test suites in `../examples/`; see [§6 Wrapping Exception-Throwing Boundaries Safely](#then-vs-now-local-control-flow-with-scala-3-boundary--break).
+
+## Continuity
+
+- **Previous module:** [Module 02: Persistent Data Structures & Structural Sharing](02-persistent-data-structures-and-structural-sharing.md) introduces the immutable sum/product ADTs and stack-safe fold patterns reused by `Option`, `Either`, and `traverse`.
+- **Next module:** [Module 04: Strictness, Laziness & Corecursion](04-strictness-laziness-and-corecursion.md) separates evaluation timing from description via non-strict thunks and `LazyList`.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-four-parts-twelve-modules) places this module at Part 1, stop 3 (totality, exception RT failure, `Option`, `Either`, and `Validated`).
+- **Cross-track ownership:** [languages/scala · Module 02 §5: Typed Non-Local Control Flow: `boundary` and `break`](../../../languages/scala/modules/02-adts-enums-pattern-matching-and-collections.md#5-typed-non-local-control-flow-boundary-and-break) owns Scala 3 `Label` lowering and compiler rules; this track owns totality theory and `Option`/`Either`/`Validated` error algebra.
+- **Cross-track ownership:** [languages/scala · Module 03 §2: Declaration-Site Variance and Lower-Bound Widening](../../../languages/scala/modules/03-type-system-variance-and-type-inference.md#2-declaration-site-variance-polarity-and-negative-compiler-rejections) owns Scala variance rules explaining `[B >: A]` and `[EE >: E]`; this track owns algebraic error-handling semantics.
 
 ---
 

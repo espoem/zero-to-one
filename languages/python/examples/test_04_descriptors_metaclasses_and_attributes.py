@@ -9,6 +9,7 @@ import types
 from typing import Any
 
 import pytest
+from lib.c3_mro import InconsistentMROError, c3_linearize
 
 
 def test_data_vs_non_data_descriptor_precedence() -> None:
@@ -224,3 +225,34 @@ def test_abc_enforcement_and_subclasshook() -> None:
     # RealDuck did NOT inherit from Quackable, but satisfies structural hook
     assert issubclass(RealDuck, Quackable)
     assert isinstance(RealDuck(), Quackable)
+
+
+def test_c3_library_matches_cpython_mro_and_rejects_inconsistent_hierarchy() -> None:
+    """Library C3 linearization matches CPython and rejects blocked merge candidates."""
+
+    class Root:
+        pass
+
+    class A(Root):
+        pass
+
+    class B(Root):
+        pass
+
+    class C(A, B):
+        pass
+
+    class D(B, A):
+        pass
+
+    bases = {
+        "Root": ("object",),
+        "A": ("Root",),
+        "B": ("Root",),
+        "C": ("A", "B"),
+        "D": ("B", "A"),
+    }
+    assert c3_linearize("C", bases) == [cls.__name__ for cls in C.__mro__]
+    with pytest.raises(InconsistentMROError, match="consistent method resolution order"):
+        _ = D
+        c3_linearize("E", {**bases, "E": ("C", "D")})

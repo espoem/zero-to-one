@@ -354,6 +354,39 @@ Selecting the appropriate compute, storage, and networking cost optimization str
 | **VPC Data Transfer** | Gateway VPC Endpoints for S3/DynamoDB | 100% of NAT Fees | Very Low | Replaces $0.045/GB NAT Gateway charges with free AWS backbone routing. |
 | **FinOps Analytics** | CUR 2.0 with Amazon Athena | 10% to 30% (Waste Elimination) | Medium | Requires SQL analytics queries and active Cost Allocation Tag governance. |
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: S3 Intelligent-Tiering monitoring fees on tiny objects**
+
+- **Naive assumption / failure mode:** Enabling Intelligent-Tiering on a bucket of millions of 5 KB objects automatically lowers storage cost without side effects.
+- **Mechanism and observable signal:** Objects smaller than 128 KB are not eligible for auto-tiering and stay in the Frequent Access tier, while a monthly per-object monitoring fee is still assessed; cost reports show monitoring fees growing faster than any storage savings.
+- **Production practice and trade-off:** Aggregate small objects into larger Parquet or archive files before enabling Intelligent-Tiering, and use lifecycle policies only when object sizes justify transitions; the trade-off is preprocessing work and changed query access.
+
+**Case 2: Unblended cost spikes mislead team chargeback**
+
+- **Naive assumption / failure mode:** Cost dashboards can use unblended cost for internal chargeback because it reflects the amount AWS actually charged.
+- **Mechanism and observable signal:** An upfront Savings Plan or Reserved Instance payment appears as a large spike in the purchase month while later months show near-zero usage charges, so unblended cost distorts team allocation; amortized cost spreads the commitment across the usage period and reflects consumption.
+- **Production practice and trade-off:** Use amortized cost for workload chargeback and unit economics while keeping unblended views for cash-flow reconciliation; the trade-off is explaining two accounting views to stakeholders and maintaining commitment allocation tags.
+
+**Case 3: ARM64 instance migration fails with x86-only container images**
+
+- **Naive assumption / failure mode:** Switching an ECS service or ASG to Graviton ARM64 instances lowers cost immediately because the application is containerized.
+- **Mechanism and observable signal:** The runtime attempts to execute `linux/amd64` image layers on ARM64 and exits with an exec format error or fails health checks, so tasks restart and deployments roll back; the container build pipeline only publishes a single amd64 manifest.
+- **Production practice and trade-off:** Build and publish multi-architecture images for `linux/arm64` and `linux/amd64`, then canary the ARM64 target; the trade-off is more build-pipeline complexity and testing both architectures.
+
+## Expert and Niche Boundary Cases
+
+- **Unused Savings Plan commitment is still billed — Trigger:** A team purchases a 1-year Compute Savings Plan commitment based on a forecast that later drops, leaving unused hourly commitment. **Observable signal:** The Savings Plan utilization metric falls below 100% while the bill continues to include the full hourly commitment; EC2 usage outside the plan is still charged at on-demand rates. **Blast radius:** Over-commitment creates a fixed cost floor independent of workload demand, while under-commitment leaves variable costs exposed. **Decision/containment rule:** Commit only to a conservative steady-state baseline and cover variable or spiky load with On-Demand and Spot, reviewing utilization monthly. Proof: non-executable — Savings Plan billing and utilization are AWS Billing service behaviours.
+- **Lifecycle transition before minimum duration still pays the minimum — Trigger:** An object is moved to S3 Standard-IA after 10 days or deleted from Glacier Deep Archive after 20 days. **Observable signal:** Billing applies the 30-day or 180-day minimum storage charge for the class even though the object was stored for a shorter time; cost reports show early-deletion or minimum-duration charges. **Blast radius:** Aggressive lifecycle rules on short-lived data can cost more than keeping objects in S3 Standard. **Decision/containment rule:** Align lifecycle transition and expiration days with each storage class minimum duration and test with representative objects. Proof: non-executable — minimum-duration billing is applied by AWS Billing for storage-class usage.
+- **Spot interruption warning does not prevent reclamation — Trigger:** A Spot workload receives the two-minute interruption warning but needs more than two minutes to finish a long in-flight job. **Observable signal:** EventBridge and IMDS show the interruption notice, then the instance is terminated at the two-minute boundary; checkpoints written after the window are lost. **Blast radius:** Stateful or long-running work on Spot can lose progress or fail to drain if interruption handling exceeds the notice. **Decision/containment rule:** Keep checkpoint intervals and drain paths shorter than two minutes, diversify instance families and AZs, and mix On-Demand or Savings Plan capacity for work that cannot tolerate interruption. Proof: non-executable — EC2 Spot reclamation timing and interruption notices are controlled by the EC2 service.
+
+## Continuity
+
+- **Previous module:** [Module 13: Resilience, DR, and Migration](13-resilience-dr-and-migration.md) defines the reliability and recovery options whose cost and commitment trade-offs this module quantifies.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at Stage 5, stop 14 of 14, the final stop on the ordered route.
+- **Cross-track ownership:** [cloud-foundations · Module 14 §1: Cloud Pricing Dimensions: The Hidden Network Traps](../../../architecture/cloud-foundations/modules/14-cost-and-finops.md#1-cloud-pricing-dimensions-the-hidden-network-traps) owns cloud pricing dimensions and commitment theory; this track adds CUR 2.0/Athena queries, Compute Optimizer findings, Graviton migration specifics, and the AWS version timeline.
+- **Cross-track ownership:** [cloud-foundations · Module 14 §2: Commitment Discounts: Savings Plans and Reserved Instances](../../../architecture/cloud-foundations/modules/14-cost-and-finops.md#2-commitment-discounts-savings-plans-and-reserved-instances) owns commitment discount concepts; this track adds AWS Compute versus EC2 Instance Savings Plans, Spot allocation strategies, and S3 lifecycle/Intelligent-Tiering cost mechanics.
+
 ---
 
 ## 10. Interview Drill: Cost Optimization, FinOps, and Version History

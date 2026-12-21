@@ -3,7 +3,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
 import { setTimeout as delay } from 'node:timers/promises';
-import { promiseAll, mapWithConcurrency, retry, debounce, throttle } from './07-async-utils.ts';
+import { promiseAll, mapWithConcurrency, retry, debounce, throttle } from './lib/07-async-utils.ts';
 
 describe('Promise basics', () => {
   test('the executor runs synchronously; a throw inside it rejects', async () => {

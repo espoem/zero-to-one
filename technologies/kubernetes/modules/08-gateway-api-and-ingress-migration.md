@@ -447,39 +447,47 @@ Given two competing rules $R_1$ and $R_2$, $R_1$ takes precedence over $R_2$ if 
 
 ### 7.2 Route Evaluation Algorithm
 
+<!-- algorithm: GATEWAY_API_ROUTE_MATCH lib=../examples/ts/lib/kubernetes-model.ts#evaluateGatewayRouteMatch -->
+
 ```text
-Algorithm: GatewayAPI_Route_Match(Request req, Set<HTTPRoute> routes)
+GATEWAY_API_ROUTE_MATCH(Request req, Set<HTTPRoute> routes)
 Input: Incoming HTTP request req (host, path, headers, queryParams)
 Output: Target BackendRef or Error 404
 
-Invariant 1: All candidate rules considered must have parent Gateway and Listener in Accepted state.
-Invariant 2: Path match evaluation must preserve UTF-8 normalized byte-level prefix equality.
+// invariant: All candidate rules considered must have parent Gateway and Listener in Accepted state.
+// invariant: Path match evaluation must preserve UTF-8 normalized byte-level prefix equality.
 
-1:  candidates ← ∅
-2:  for each route in routes do
-3:      if not HostnameMatches(req.host, route.spec.hostnames) then
-4:          continue
-5:      end if
-6:      for each rule in route.spec.rules do
-7:          for each match in rule.matches do
-8:              if MatchCriteriaSatisfied(req, match) then
-9:                  candidates ← candidates ∪ {(route, rule, match)}
-10:             end if
-11:         end for
-12:     end for
-13: end for
-14:
-15: if candidates = ∅ then
-16:     return Response(404, "Not Found")
-17: end if
-18:
-19: // Sort candidates by Gateway API v1.7 Precedence Tuple:
-20: // (HostnameType, PathType, PathLength, HeaderCount, QueryParamCount, CreationTime, ResourceKey)
-21: sortedCandidates ← Sort(candidates, PrecedenceComparator)
-22: winningMatch ← sortedCandidates[0]
-23:
-24: return ExecuteFiltersAndDispatch(req, winningMatch.rule)
+ 1  candidates ← ∅
+ 2  for each route in routes do
+ 3  if not HostnameMatches(req.host, route.spec.hostnames) then
+ 4  continue
+ 5  end if
+ 6  for each rule in route.spec.rules do
+ 7  for each match in rule.matches do
+ 8  if MatchCriteriaSatisfied(req, match) then
+ 9  candidates ← candidates ∪ {(route, rule, match)}
+10  end if
+11  end for
+12  end for
+13  end for
+14
+15  if candidates = ∅ then
+16  return Response(404, "Not Found")
+17  end if
+18
+19  // Sort candidates by Gateway API v1.7 Precedence Tuple:
+20  // (HostnameType, PathType, PathLength, HeaderCount, QueryParamCount, CreationTime, ResourceKey)
+21  sortedCandidates ← Sort(candidates, PrecedenceComparator)
+22  winningMatch ← sortedCandidates[0]
+23
+24  return ExecuteFiltersAndDispatch(req, winningMatch.rule)
 ```
+
+**Optimizations:** Filtering candidates by hostname before expanding rule matches avoids evaluating matches for routes that cannot handle the request. Sorting the surviving candidates once by the Gateway API precedence tuple makes winner selection deterministic instead of controller-order dependent. The trade-off is an $O(C \log C)$ sort per matched request in exchange for stable, spec-conformant routing.
+
+**Complexity:** candidate collection is $O(R \cdot M)$ over routes and matches; sorting $C$ candidates costs $O(C \log C)$, and selecting the winner is $O(1)$.
+
+**Runnable implementation:** [`examples/ts/lib/kubernetes-model.ts`](../examples/ts/lib/kubernetes-model.ts) exports `evaluateGatewayRouteMatch`, which this pseudocode mirrors and which is exercised by the track test suite. `evaluateCrossNamespaceRouting` separately models the cross-namespace `ReferenceGrant` check.
 
 ---
 
@@ -613,6 +621,40 @@ spec:
 ```
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: HTTPRoute retries duplicate non-idempotent requests**
+
+- **Naive assumption / failure mode:** A team applies a standard retry policy on every HTTPRoute, assuming retries only improve availability and that the backend can absorb duplicates.
+- **Mechanism and observable signal:** `retries` with `codes: [500, 502, 503, 504]` and multiple `attempts` re-sends requests after a timeout or gateway error; a payment POST that commits before the response is lost is executed again, visible as duplicate order IDs in backend logs while the Gateway reports successful retries.
+- **Production practice and trade-off:** Restrict retries to idempotent methods or endpoints, make the backend enforce idempotency keys, and use conservative attempt counts and backoff; retries hide transient failures but trade safety for availability on side-effecting routes.
+
+**Case 2: BackendTLSPolicy fails verification on an internal CA or SAN mismatch**
+
+- **Naive assumption / failure mode:** An operator enables backend TLS and assumes any certificate signed by the organization's private CA is accepted for a Service.
+- **Mechanism and observable signal:** The Gateway proxy validates the backend certificate against the referenced CA bundle and the configured hostname SAN; a missing CA entry or SAN mismatch makes the upstream handshake fail and requests return 502/503 even though the backend pod is healthy.
+- **Production practice and trade-off:** Distribute the internal CA bundle through the referenced ConfigMap and issue backend certificates with the exact service DNS name in SANs; end-to-end TLS removes plaintext pod-network hops but couples gateway routing to certificate lifecycle management.
+
+**Case 3: Exact hostname and longest path precedence override creation order**
+
+- **Naive assumption / failure mode:** An engineer expects the first-created or alphabetically first matching HTTPRoute rule to win when multiple routes match a request.
+- **Mechanism and observable signal:** Gateway API orders matches by the precedence tuple starting with hostname specificity, path type, and longest path length, so `/health` exact beats `/` prefix and an exact host beats a wildcard regardless of creation time; logs show the more specific backend receiving traffic.
+- **Production practice and trade-off:** Use explicit exact paths for critical endpoints and audit overlapping route rules before promotion; deterministic precedence prevents controller-dependent routing but overlapping rules still require ownership discipline.
+
+## Expert and Niche Boundary Cases
+
+- **Missing ReferenceGrant blocks cross-namespace backend resolution — Trigger:** An HTTPRoute in one namespace references a Service in another namespace without a permitting ReferenceGrant there. **Observable signal:** The route reports `ResolvedRefs: False` with `RefNotPermitted`, and the Gateway returns 500/404 instead of forwarding to the backend. **Blast radius:** Every request matching that route fails while the backend pods remain healthy and show no errors. **Decision/containment rule:** Create a narrowly scoped ReferenceGrant in the target namespace naming the source namespace and Service, and assert `ResolvedRefs: True` in deployment checks. Proof: [`../examples/ts/08-gateway-api-and-ingress-migration.test.ts`](../examples/ts/08-gateway-api-and-ingress-migration.test.ts) › `"negative test: cross-namespace HTTPRoute backend reference fails without ReferenceGrant"` — asserts the reference is rejected with `ResolvedRefs: False` when no grant exists.
+- **Retired ingress-nginx controller requires migration — Trigger:** A cluster still serves Ingress manifests with class `nginx` and `isIngressNginx=true` after the March 2026 retirement. **Observable signal:** The migration audit reports `NonCompliant` and recommends Gateway API v1.5+ routes; a custom non-nginx controller with a Gateway route audits as compliant. **Blast radius:** Unpatched retired controller code exposes every ingress path to unfixed vulnerabilities and blocks access to Gateway API features such as ReferenceGrant and BackendTLSPolicy. **Decision/containment rule:** Inventory Ingress classes and annotations, convert with `ingress2gateway`, manually port unsupported configuration snippets, and cut traffic to Gateway API during a tested window. Proof: [`../examples/ts/08-gateway-api-and-ingress-migration.test.ts`](../examples/ts/08-gateway-api-and-ingress-migration.test.ts) › `"negative test: retired k8s.io/ingress-nginx post-March 2026 retirement triggers Gateway API migration recommendation (Gotcha #17)"` — asserts retired ingress-nginx audits as NonCompliant and a migrated controller audits as Compliant.
+- **Route precedence tuple is deterministic across controllers — Trigger:** Two matching rules differ in hostname specificity, path type, path length, header count, query parameter count, creation time, or resource key. **Observable signal:** The winner is chosen by the ordered tuple rather than by map iteration order or manifest creation sequence. **Blast radius:** Relying on creation order can route production traffic to an unintended backend after a re-apply changes timestamps. **Decision/containment rule:** Avoid overlapping route matches where possible and document the precedence order in routing tests. Proof: [`../examples/ts/08-gateway-api-and-ingress-migration.test.ts`](../examples/ts/08-gateway-api-and-ingress-migration.test.ts) › `"Gateway API route precedence selects exact hostname, exact path, and earliest route deterministically"` — asserts exact hostname beats wildcard, exact path beats prefix, and earliest `creationTimestamp` breaks equal-match ties.
+
+## Continuity
+
+- **Previous module:** [Module 07: Networking Services and NetworkPolicy](07-networking-services-and-networkpolicy.md) provides the Service backends and cluster DNS that Gateway API routes target.
+- **Next module:** [Module 09: Persistent Storage and CSI Architecture](09-storage-and-csi.md) covers durable volumes used by stateful backends behind these routes.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 8 of 14 in the core route and the CKA/CKAD services-and-networking routes.
+- **Cross-track ownership:** [networking · Module 09 §1: The TLS 1.3 Paradigm Shift (RFC 8446 / RFC 9846)](../../../architecture/networking/modules/09-tls-1-3-and-pki-on-the-wire.md#1-the-tls-13-paradigm-shift-rfc-8446--rfc-9846) owns TLS 1.3 handshake and transport encryption; this track adds Gateway listener TLS termination, passthrough TLSRoute, and HTTPRoute routing.
+- **Cross-track ownership:** [security-identity · Module 04 §5: Mutual TLS (mTLS) & Workload Identity (SPIFFE/SPIRE)](../../../architecture/security-identity/modules/04-pki-x509-and-mtls.md#5-mutual-tls-mtls--workload-identity-spiffespire) owns mutual TLS identity and certificate validation; this track adds BackendTLSPolicy CA/SAN verification and ReferenceGrant trust boundaries.
 
 ## Interview Drill
 

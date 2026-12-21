@@ -102,6 +102,63 @@ Why does the specification mandate XOR masking from client to server?
 
 ---
 
+Implementation: [`../examples/lib/12-websocket-frame.ts`](../examples/lib/12-websocket-frame.ts) exports `computeWebSocketAcceptKey`, `maskWebSocketPayload`, `encodeWebSocketFrame`, and `parseWebSocketFrame`.
+
+<!-- algorithm: WS_ACCEPT_KEY lib=../examples/lib/12-websocket-frame.ts#computeWebSocketAcceptKey -->
+
+```text
+WS_ACCEPT_KEY(client_key)
+  // invariant: the magic GUID is appended verbatim before hashing, and the resulting 20-byte SHA-1 digest is Base64-encoded
+  1 input <- concatenate(client_key, "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+  2 digest <- SHA1(ascii_bytes(input))
+  3 return BASE64_ENCODE(digest)
+```
+
+**Complexity:** $O(1)$ over a fixed 24-byte key plus 36-byte GUID and a fixed-size SHA-1 compression.
+
+**Optimizations:** Computing the accept token on the server side is a single hash update and digest with no key storage; clients compare the returned token exactly. The trade-off is that SHA-1 is used only as a protocol handshake proof of intent, not as a security boundary, so TLS remains the actual confidentiality/authentication control.
+
+<!-- algorithm: WS_XOR_MASK lib=../examples/lib/12-websocket-frame.ts#maskWebSocketPayload -->
+
+```text
+WS_XOR_MASK(payload, mask_key)
+  // invariant: mask_key has exactly 4 bytes and masking is its own inverse because (p XOR m) XOR m = p
+  1 if length(mask_key) != 4 then return ERROR "mask key must be 4 bytes"
+  2 result <- allocate(length(payload))
+  3 for i <- 0 to length(payload) - 1 do
+  4   result[i] <- payload[i] XOR mask_key[i mod 4]
+  5 end for
+  6 return result
+```
+
+**Complexity:** $O(n)$ time and $O(n)$ output space for an $n$-byte payload.
+
+**Optimizations:** Repeating the 4-byte mask with modulo indexing avoids expanding a per-byte key array; in-place implementations are possible since each output byte depends only on its own input byte. The trade-off is that masking is obfuscation against transparent proxy misinterpretation, not cryptographic protection — an observer who sees the mask key or guesses it can recover the frame payload, so TLS is still required.
+
+<!-- algorithm: WS_FRAME_PARSE lib=../examples/lib/12-websocket-frame.ts#parseWebSocketFrame -->
+
+```text
+WS_FRAME_PARSE(buffer)
+  // invariant: extended length, mask key, and payload slices are bounds-checked before reading; masked payload is unmasked once with the frame's own 4-byte key
+  1 if length(buffer) < 2 then return ERROR "truncated frame"
+  2 b0 <- buffer[0]; b1 <- buffer[1]
+  3 fin <- (b0 bitwise_and 0x80) != 0
+  4 opcode <- b0 bitwise_and 0x0f
+  5 masked <- (b1 bitwise_and 0x80) != 0
+  6 payload_len <- b1 bitwise_and 0x7f; offset <- 2
+  7 if payload_len = 126 then payload_len <- read_u16_be(buffer, offset); offset <- offset + 2
+  8 else if payload_len = 127 then payload_len <- read_u64_be(buffer, offset); offset <- offset + 8
+  9 end if
+  10 if masked then mask_key <- buffer[offset .. offset + 3]; offset <- offset + 4
+  11 raw <- buffer[offset .. offset + payload_len - 1]
+  12 payload <- WS_XOR_MASK(raw, mask_key) if masked else raw
+  13 return (fin, opcode, masked, mask_key, payload)
+```
+
+**Complexity:** $O(n)$ time and $O(n)$ output space for an $n$-byte payload due to unmasking; control fields are constant time.
+
+**Optimizations:** Reading the 7-bit length first avoids extended-length reads for the common short frame; unmasking only after the full frame is bounded prevents partial writes from corrupting a frame. The trade-off is that RFC 6455 requires clients to mask frames and servers to reject unmasked client frames, so the parser must enforce masking direction at the connection layer rather than merely decoding bits.
+
 ## 4. WebSockets over HTTP/2 (RFC 8441) & HTTP/3 (RFC 9220)
 
 In standard RFC 6455, every WebSocket consumes a dedicated TCP connection. If an application opens 5 WebSockets (e.g., chat, live notifications, real-time dashboard, presence), it wastes 5 TCP 3-way handshakes and 5 TLS handshakes.
@@ -245,6 +302,39 @@ graph TD
 | **gRPC Load Balancing** | Standard L4 TCP load balancing causing single-pod saturation. | L7 proxying (Envoy) or client-side headless subchannel picking. | Distributes individual RPC streams rather than coarse physical TCP sockets. |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Proxy Idle Timeout Drops gRPC Trailing Status**
+
+- **Naive assumption / failure mode:** A team deploys gRPC behind an L7 proxy with default idle timeouts and treats an initial `200 OK` as success because the HTTP status was already sent.
+- **Mechanism and observable signal:** A long-running server stream keeps the initial headers at `200 OK` but sends no body chunk within the proxy idle window; the proxy closes the TCP/HTTP2 stream before the trailing `grpc-status` frame, so clients observe a missing status, an `UNKNOWN`/transport error, or a retry of a stream that may have partially executed.
+- **Production practice and trade-off:** Configure proxy idle and request timeouts above the maximum expected streaming interval, propagate gRPC deadlines, and send keepalive or periodic metadata when streams are quiet; longer idle timeouts hold connections and memory for stalled clients, while aggressive keepalives add bandwidth and can trip server-side ping-rate limits.
+
+**Case 2: Buffering Proxy Delays or Coalesces SSE Token Events**
+
+- **Naive assumption / failure mode:** An LLM streaming service returns `text/event-stream` through a standard reverse proxy and compression layer, assuming each `data:` line is flushed to users as soon as it is written.
+- **Mechanism and observable signal:** The proxy or gzip filter buffers bytes until a block fills, so clients see no tokens for hundreds of milliseconds or receive several events at once; incrementally generated events lose their low-latency benefit even though server-side generation timestamps show immediate writes.
+- **Production practice and trade-off:** Disable response buffering and compression for `text/event-stream`, set the correct content type and cache policy, and verify flush points end-to-end; disabling compression increases bandwidth and may reduce cross-origin/edge compatibility with proxies that treat SSE differently if headers are wrong.
+
+**Case 3: Unmasked Client Frames Accepted by a Noncompliant WebSocket Server**
+
+- **Naive assumption / failure mode:** A custom WebSocket server accepts frames without enforcing RFC 6455's client-to-server masking rule because its own test client happens to send masked frames correctly.
+- **Mechanism and observable signal:** A noncompliant client or attack tool sends unmasked frames that the server accepts; when such traffic traverses a caching proxy, the raw bytes can resemble plain HTTP requests and poison cache entries or confuse intermediaries, while interoperability tests fail against clients that assume close code 1002 on protocol errors.
+- **Production practice and trade-off:** Enforce masking direction in both client and server frame parsers, close with protocol error `1002` on violations, and keep proxy parsing strict; strict rejection can break embedded or legacy clients that implemented masking incorrectly, so compatibility exceptions must be handled at the edge rather than by weakening frame validation.
+
+## Expert and Niche Boundary Cases
+
+- **RFC 6455 accept key equals Base64(SHA-1(key + GUID)) — Trigger:** The client challenge key `dGhlIHNhbXBsZSBub25jZQ==` is processed by the WebSocket handshake. **Observable signal:** The computed `Sec-WebSocket-Accept` value equals the RFC 6455 example `s3pPLMBiTxaQ9kYGzzhZRbK+xOo=`. **Blast radius:** A wrong GUID, digest algorithm, or Base64 encoding makes every compliant client reject the upgrade with a protocol error. **Decision/containment rule:** Concatenate the exact ASCII key and the fixed magic GUID, hash with SHA-1, and Base64-encode the 20-byte digest. Proof: [`../examples/12-websocket-framing.test.ts`](../examples/12-websocket-framing.test.ts) › `"correctly calculates the Sec-WebSocket-Accept key per RFC 6455 spec example"` — asserts the computed accept value is `s3pPLMBiTxaQ9kYGzzhZRbK+xOo=`.
+- **Masked text frame round-trips FIN, opcode, mask flag, and UTF-8 payload — Trigger:** A client encodes `Hello Zero-to-One WebSockets!` as a final masked text frame and the server parses the wire bytes. **Observable signal:** The parser reports `fin === true`, `opcode === 1`, `masked === true`, and the unmasked UTF-8 payload equals the original message. **Blast radius:** Dropping the mask key, reading the wrong length tier, or applying the mask twice corrupts every client message and breaks proxy poisoning defenses. **Decision/containment rule:** Set FIN and opcode in byte 0, set MASK and length code in byte 1, include the 4-byte mask key before the payload, and XOR the payload with the repeating key on decode. Proof: [`../examples/12-websocket-framing.test.ts`](../examples/12-websocket-framing.test.ts) › `"encodes and decodes masked text frame from client"` — asserts the parsed frame flags and payload equal the original text.
+- **XOR masking is an involution for arbitrary payloads and 4-byte keys — Trigger:** Property-based arbitrary payloads of length 0..500 are masked with an arbitrary 4-byte key and masked again with the same key. **Observable signal:** The second masking restores the exact original byte array for every generated case. **Blast radius:** If the mask index is not taken modulo 4 or if the key length is not exactly 4, unmasking fails and payloads are silently corrupted. **Decision/containment rule:** Require a 4-byte key and compute `output[i] = payload[i] XOR key[i mod 4]` for every byte; symmetry guarantees decode equals encode. Proof: [`../examples/12-websocket-framing.test.ts`](../examples/12-websocket-framing.test.ts) › `"property test: XOR masking is an involution (masking twice yields original bytes)"` — asserts masking an arbitrary payload twice with the same 4-byte mask yields bytes deep-equal to the original.
+
+## Continuity
+
+- **Previous module:** [Module 11: QUIC Transport, HTTP/3 Architecture & Non-Blocking Streams](11-quic-and-http-3.md) establishes independent transport streams and HTTP/3 framing that long-lived and streaming RPC patterns build on.
+- **Next module:** [Module 13: Edge Architecture: L4/L7 Load Balancing, CDNs & NAT Mechanics](13-load-balancing-cdn-nat.md) moves from application protocols to the edge tiers that terminate, balance, and cache them.
+- **Study path:** Stop 5 of 6 (QUIC, Real-Time & Edge) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-packet-foundations-to-linux-operations).
+- **Cross-track ownership:** [architecture/system-design · Module 03 §4: Real-Time Client-Server Transport Composition](../../system-design/modules/03-networking-edge-and-cdn-composition.md#4-real-time-client-server-transport-composition) owns SSE/WebSocket/WebRTC transport-selection composition at the edge; this track owns RFC 6455 wire framing/masking, HTTP/2 WebSocket bootstrapping, gRPC length-prefixed/trailing-status framing, and SSE wire format.
 
 ## Interview Drill
 

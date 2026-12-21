@@ -2,7 +2,7 @@
 
 > **Primary sources:** Fastify 5 documentation ([Lifecycle](https://fastify.dev/docs/latest/Reference/Lifecycle/), [Hooks](https://fastify.dev/docs/latest/Reference/Hooks/), [Encapsulation](https://fastify.dev/docs/latest/Reference/Encapsulation/), [Validation and Serialization](https://fastify.dev/docs/latest/Reference/Validation-and-Serialization/), [Server options](https://fastify.dev/docs/latest/Reference/Server/), [Diagnostics channel](https://fastify.dev/docs/latest/Reference/Hooks/#diagnostics-channel-hooks)); pino documentation (redaction, transports); Node.js API docs [Diagnostics Channel](https://nodejs.org/api/diagnostics_channel.html); Kubernetes documentation on [container probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/) and [pod termination](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination); RFC 6585 §4 (429 Too Many Requests); RFC 9110 §15.6.4 (503 and `Retry-After`).
 >
-> **Executable proof:** [`examples/08-building-services.test.ts`](../examples/08-building-services.test.ts) with the service in [`examples/08-service.ts`](../examples/08-service.ts) and a real process entry point in [`examples/fixtures/08-service/server.ts`](../examples/fixtures/08-service/server.ts). Route tests use `inject()` (no sockets); the shutdown tests start the service as a child process and signal it.
+> **Executable proof:** [`examples/08-building-services.test.ts`](../examples/08-building-services.test.ts) with the service in [`examples/lib/08-service.ts`](../examples/lib/08-service.ts) and a real process entry point in [`examples/fixtures/08-service/server.ts`](../examples/fixtures/08-service/server.ts). Route tests use `inject()` (no sockets); the shutdown tests start the service as a child process and signal it.
 
 This module is the "services" half of the retired JSNSD syllabus (public web servers, RESTful services, consuming other HTTP services, processing user input, attack mitigation) applied to a modern stack: **Fastify 5.12.8** on Node 26. The HTTP mechanics underneath (timeouts, agents, body limits) are in [module 07](07-networking-and-http.md); typing request and response schemas, Standard Schema and Zod are owned by [TypeScript module 11](../../../languages/typescript/modules/11-runtime-boundaries-validation.md); OWASP-level vulnerability classes and authentication/authorisation are owned by the security-identity track. Telemetry pipelines (OpenTelemetry collectors, metrics backends, SLO math) belong to `technologies/observability`; this module covers only the Node-side hooks.
 
@@ -174,15 +174,20 @@ The test flips the example's readiness flag and sees `/readyz` return 503 while 
 
 ### 5.2 Rate limiting
 
-A **token bucket** of capacity _C_ refilled at _r_ tokens/s allows bursts of _C_ and a sustained rate _r_. The example's implementation:
+A **token bucket** of capacity _C_ refilled at _r_ tokens/s allows bursts of _C_ and a sustained rate _r_. The implementation lives in [`examples/lib/08-resilience.ts`](../examples/lib/08-resilience.ts#TokenBucket):
 
+<!-- algorithm: TOKEN-BUCKET-TAKE lib=../examples/lib/08-resilience.ts#TokenBucket -->
+
+```text
+TOKEN-BUCKET-TAKE(bucket, key, now)
+1  // invariant: 0 ≤ tokens ≤ C for every key; tokens refill linearly with elapsed time
+2  b ← bucket[key] or {{tokens: C, at: now}}
+3  b.tokens ← min(C, b.tokens + (now − b.at) · r);  b.at ← now
+4  if b.tokens ≥ 1: b.tokens ← b.tokens − 1; return ALLOW
+5  return DENY with Retry-After = ⌈(1 − b.tokens) / r⌉
 ```
-TAKE(bucket[key], now)
-  ▷ Invariant: 0 ≤ tokens ≤ C
-  tokens ← min(C, tokens + (now − at) · r);  at ← now
-  if tokens ≥ 1: tokens ← tokens − 1; return ALLOW
-  return DENY with Retry-After = ⌈(1 − tokens) / r⌉
-```
+
+Each take is O(1) time and O(1) memory per active key, with lazy refill only when a key is used. **Optimizations:** lazy refill avoids a timer per bucket (no background work, at the cost of per-key state and a clock injection point); capping with `min` prevents a long idle period from accumulating more than one burst of credit.
 
 The test drives it with a **virtual clock** (no sleeping): capacity 2 allows `200, 200`, then `429` with `Retry-After: 1`, and one simulated second later a request passes again. The `onRequest` hook placement means a rate-limited request costs no body parsing.
 
@@ -201,23 +206,26 @@ Load shedding handles too much incoming work; the same discipline applies to out
 - **Circuit breaker**: after a failure-rate threshold, fail calls immediately for a cool-down period, then let a few probes through. This turns a slow dependency into a fast failure and gives it room to recover. Libraries such as `opossum` implement it; the state machine (closed → open → half-open) is short enough to write and test with a virtual clock.
 - **Fallbacks** only where a degraded answer is acceptable (cached data, a default), and visible in metrics.
 
-The breaker in [`examples/08-service.ts`](../examples/08-service.ts), as pseudocode:
+The breaker in [`examples/lib/08-resilience.ts`](../examples/lib/08-resilience.ts#CircuitBreaker), as pseudocode:
 
-```
-CALL(breaker, fn)
-  ▷ States: CLOSED (calls pass), OPEN (calls fail fast), HALF-OPEN (one probe at a time)
-  if state = OPEN:
-     if now − openedAt < coolDown: fail fast with E_CIRCUIT_OPEN       ▷ no load on the dependency
-     state ← HALF-OPEN
-  if state = HALF-OPEN and a probe is in flight: fail fast
-  try result ← fn()
-  on success: failures ← 0; state ← CLOSED; return result
-  on failure: failures ← failures + 1
-              if state = HALF-OPEN or failures ≥ threshold: state ← OPEN; openedAt ← now
-              rethrow
+<!-- algorithm: CIRCUIT-BREAKER-CALL lib=../examples/lib/08-resilience.ts#CircuitBreaker -->
+
+```text
+CIRCUIT-BREAKER-CALL(breaker, fn)
+1  // invariant: calls execute only in CLOSED or as one probe from OPEN after the cool-down
+2  if state = OPEN:
+3     if now − openedAt < coolDown: fail fast with E_CIRCUIT_OPEN       ▷ no load on the dependency
+4     state ← HALF-OPEN
+5  if state = HALF-OPEN and probing: fail fast
+6  probing ← true; try result ← fn()
+7  on success: failures ← 0; state ← CLOSED; return result
+8  on failure: failures ← failures + 1
+9     if state = HALF-OPEN or failures ≥ threshold: state ← OPEN; openedAt ← now
+10    rethrow
+11 finally: probing ← false
 ```
 
-Its test runs on a virtual clock: after `threshold` failures the breaker opens and calls fail without invoking the dependency; after the cool-down one probe goes through, and its success closes the breaker again; a failed probe reopens it.
+Each call is O(1) time and O(1) memory; **Optimizations:** an injectable clock makes the cool-down testable without sleeping, and a single `probing` flag limits a recovering dependency to one probe instead of a thundering herd (trade-off: a slow probe holds that one position until its promise settles). Its test runs on a virtual clock: after `threshold` failures the breaker opens and calls fail without invoking the dependency; after the cool-down one probe goes through, and its success closes the breaker again; a failed probe reopens it.
 
 ---
 
@@ -349,6 +357,33 @@ In practice the checks are a schema (JSON Schema with `env-schema`, or Zod/Valib
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Schema coercion turns a malformed client payload into valid data**
+
+- **Naive assumption / failure mode:** A team expects `type: 'string'` or `integer` schemas to reject values of another JSON type as a 400.
+- **Mechanism and observable signal:** Fastify's default Ajv options include `coerceTypes: 'array'`, so a numeric string becomes a number (and a scalar becomes a one-element array for an array schema); a payload such as `{"name": 123}` is silently accepted and the handler stores coerced data instead of returning 400.
+- **Production practice and trade-off:** For APIs with typed clients, disable coercion for body schemas or keep body types strict while allowing coercion only for query/params strings; the trade-off is separate schema configuration per location or explicit validator settings, which buys predictable input types and cleaner 400 responses.
+
+**Case 2: Reverse proxy forwards hop-by-hop headers and buffers bodies**
+
+- **Naive assumption / failure mode:** A hand-written proxy simply copies all request headers to the upstream and awaits `res.text()` before forwarding.
+- **Mechanism and observable signal:** Copying `Connection`/`Transfer-Encoding` or both `Content-Length` and `Transfer-Encoding` can make the upstream reject the request (400) or desynchronise framing, while buffering breaks backpressure so large responses inflate memory; the client sees 502/400 or RSS spikes and stalled streaming responses.
+- **Production practice and trade-off:** Stream both directions with `pipeline`, strip hop-by-hop headers, set per-upstream deadlines and map failures to 502/504, and pass an abort signal when the client disconnects; the trade-off is more code than a buffered handler, in exchange for bounded memory and correct framing.
+
+## Expert and Niche Boundary Cases
+
+- **Hook order cannot alter the response after `onResponse` — Trigger:** A plugin registers one hook of each lifecycle kind and an `onResponse` hook that logs or mutates state. **Observable signal:** The test observes the exact order `onRequest, preParsing, preValidation, preHandler, handler, preSerialization, onSend, onResponse`; `onResponse` runs after the response has been sent, so changing the reply there affects only later requests, not the current one. **Blast radius:** Metrics or cleanup placed in `onResponse` are safe, but authentication or response-shaping logic placed there silently has no effect on the current request. **Decision/containment rule:** Put request gates early (`onRequest`, `preHandler`), response shaping in `preSerialization`/`onSend`, and only telemetry or post-response effects in `onResponse`. Proof: [`../examples/08-building-services.test.ts`](../examples/08-building-services.test.ts) › `"hooks run in a fixed order around the handler"` — asserts the complete hook order around the route handler.
+- **A failed half-open probe reopens immediately — Trigger:** A circuit breaker with threshold 1 opens after a failure, its cool-down elapses, and the single probe call also fails. **Observable signal:** The breaker returns to `open` immediately after the probe rejection, so the next call rejects with `E_CIRCUIT_OPEN` without invoking the dependency; the test asserts both. **Blast radius:** If a failed probe returned the breaker to closed or left it half-open, retry traffic would keep hitting a failing dependency and prevent recovery. **Decision/containment rule:** Keep one probe at a time and re-arm the cool-down on probe failure; combine with retry budgets so callers do not amplify load while the breaker is open. Proof: [`../examples/08-building-services.test.ts`](../examples/08-building-services.test.ts) › `"a failed probe reopens the circuit immediately"` — asserts the state is `open` after the failed probe and the following call rejects `E_CIRCUIT_OPEN`.
+- **Token-bucket burst and refill boundary on a virtual clock — Trigger:** Capacity 2 with a refill rate of one token per second is hit three times and then once after one second. **Observable signal:** The first two requests are admitted, the third is rejected with `Retry-After: 1`, and the request one simulated second later succeeds; the test drives the clock explicitly and checks the header value. **Blast radius:** Off-by-one refill or per-process state makes limits multiply across replicas or reject legitimate bursts; clock skew between instances worsens it. **Decision/containment rule:** Keep bucket arithmetic in one shared atomic store for multi-replica limits, expose retry guidance, and test with a virtual clock rather than sleeping. Proof: [`../examples/08-building-services.test.ts`](../examples/08-building-services.test.ts) › `"token bucket: capacity, refill and Retry-After (virtual clock)"` — asserts status codes `[200, 200, 429]` and `Retry-After: 1`.
+
+## Continuity
+
+- **Previous module:** [Module 07: Networking and HTTP: Sockets, Server Timeouts, Agents, `fetch`, DNS, TLS and HTTP/2](07-networking-and-http.md) — the HTTP transport defaults this framework layer builds on.
+- **Next module:** [Module 09: Concurrency and Scaling: Worker Threads, Pools, Shared Memory, Cluster and Processes](09-concurrency-and-scaling.md) — how to add cores and parallelism around the single-threaded service built here.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 8 (Fastify lifecycle, schemas, logging, health, load shedding, breakers and graceful shutdown).
+- **Cross-track ownership:** [architecture/system-design · Module 08 §1: Rate Limiting as an Admission-Control Contract](../../../architecture/system-design/modules/08-rate-limiting-load-shedding-and-resilience.md#1-rate-limiting-as-an-admission-control-contract) owns rate-limiting and load-shedding theory; [languages/typescript · Module 11 §4: Standard Schema: a library-neutral contract](../../../languages/typescript/modules/11-runtime-boundaries-validation.md#4-standard-schema-a-library-neutral-contract) owns schema typing theory; this track adds Fastify 5 wiring, Ajv options, pino logging and Node-side shutdown mechanics.
+
 ## Interview Drill
 
 <details><summary>1. Walk through a graceful shutdown of a Node HTTP service in Kubernetes.</summary>
@@ -399,9 +434,4 @@ Fastify sets `keepAliveTimeout` to 72 s (above common load-balancer idle timeout
 <details><summary>10. Why should `buildApp()` and `listen()` be separate, and what do you test with `inject()` versus a real server?</summary>
 
 Separating construction from listening lets tests build the application with test configuration and drive it with `inject()`, which runs the whole Fastify lifecycle in memory: fast, deterministic, no ports. Real servers (in a child process where signals matter) are needed only for socket-level behaviour: timeouts, keep-alive, TLS, and shutdown on signals.
-</details>
-
-<details><summary>11. Explain the circuit-breaker states and why a breaker helps a dependency recover.</summary>
-
-Closed: calls pass and failures are counted. Open: after a threshold of failures, calls fail immediately without touching the dependency, for a cool-down period. Half-open: after the cool-down, a limited number of probe calls go through; success closes the breaker, failure reopens it. It converts a slow, failing dependency into fast local failures, which frees sockets and in-flight requests on the caller and removes load from the dependency so it can recover.
 </details>

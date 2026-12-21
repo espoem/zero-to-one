@@ -146,6 +146,59 @@ flowchart TD
 | **Control Plane API** | AWS Regional Endpoints | Google Cloud Resource Manager | Azure Resource Manager (ARM) | Cloudflare API v4 |
 | **Quota Management** | AWS Service Quotas | Cloud Quotas API | Azure Quotas / Subscriptions | Account Limits |
 
+## 9. Algorithm: Static Stability Assessment
+
+<!-- algorithm: STATIC_STABILITY_CHECK lib=../examples/lib/01-cloud-model.ts#isStaticallyStable -->
+
+```text
+STATIC_STABILITY_CHECK(architecture)
+1  stable := true
+2  for i := 1 to architecture.length do
+3      comp := architecture[i]
+4      // invariant: every DATA-plane component examined so far has availableDuringControlPlaneOutage = true
+5      if comp.plane = DATA and not comp.availableDuringControlPlaneOutage then
+6          stable := false
+7      end if
+8  end for
+9  return stable
+```
+
+**Optimizations:** Filtering to DATA-plane components first makes the predicate ignore administrative control-plane APIs, so a control-plane outage cannot fail the invariant; the trade-off is one temporary array allocation that a single guarded loop would avoid. **Complexity:** $O(n)$ time over $n$ architecture components and $O(n)$ temporary space as implemented, reducible to $O(1)$ auxiliary space with a single pass.
+
+Implementation: [`examples/lib/01-cloud-model.ts`](../examples/lib/01-cloud-model.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Single-AZ NAT gateway hidden behind three-AZ subnets**
+
+- **Naive assumption / failure mode:** Spreading application subnets across three Availability Zones is assumed to keep private-subnet egress alive during any single-AZ failure even though one NAT Gateway lives only in AZ-a.
+- **Mechanism and observable signal:** Route tables in AZ-b and AZ-c still point default egress at the AZ-a NAT Gateway, so an AZ-a outage makes private workloads in healthy AZs unable to reach package mirrors or external APIs; alarms show healthy compute in two AZs with simultaneous egress timeouts and NAT error metrics in the surviving subnets.
+- **Production practice and trade-off:** Deploy a NAT Gateway per AZ with each subnet's default route targeting its local NAT, or bypass NAT entirely with gateway and interface VPC endpoints; the trade-off is duplicated hourly NAT charges and more route-table and endpoint-policy objects to review.
+
+**Case 2: Failover runbook blocked by a primary-region control plane**
+
+- **Naive assumption / failure mode:** A disaster recovery runbook assumes a secondary region can be promoted by calling IAM, Route 53, or certificate APIs at failover time.
+- **Mechanism and observable signal:** Several global service write paths are anchored in a single primary region; when that region's control plane degrades, the failover script stalls on API throttling or timeouts even though the secondary region's data plane is healthy, observed as runbook steps timing out at policy or DNS mutation calls.
+- **Production practice and trade-off:** Pre-create and replicate IAM roles, DNS records, keys, and infrastructure into the secondary region so failover is a data-plane traffic shift and promotion rather than an orchestration API sequence; the trade-off is duplicated configuration and a drift-detection obligation between regions.
+
+**Case 3: Reserved-address exhaustion in a `/28` subnet**
+
+- **Naive assumption / failure mode:** Sizing a `/28` subnet from $2^{32-28} = 16$ addresses and planning 16 workloads assumes every address is assignable.
+- **Mechanism and observable signal:** Each cloud IPv4 subnet reserves five addresses (`.0` network, `.1` router, `.2` DNS resolver, `.3` future provider use, and the broadcast address), leaving only 11 usable addresses; the twelfth elastic network interface allocation fails while the CIDR arithmetic still reports free space.
+- **Production practice and trade-off:** Budget usable addresses as $2^{32-\text{prefix}} - 5$ and allocate prefixes from centralized IPAM with growth headroom; the trade-off is larger subnets and fewer independently routed tiers for the same address plan.
+
+## Expert and Niche Boundary Cases
+
+- **Static stability predicate across control and data planes — Trigger:** A workload claims static stability while one runtime path still calls an autoscaling, IAM, or DNS control-plane API during a provider degradation. **Observable signal:** The stability predicate passes only when every DATA-plane component remains available while CONTROL-plane components report unavailable. **Blast radius:** A single hidden control-plane call turns an AZ outage into a full workload outage under provider throttling. **Decision/containment rule:** Classify each dependency as CONTROL or DATA and require all DATA-plane components to survive a control-plane outage before declaring the architecture statically stable. Proof: [`../examples/01-cloud-model-and-static-stability.test.ts`](../examples/01-cloud-model-and-static-stability.test.ts) › `"differentiates static stability from control-plane runtime dependency"` — asserts three DATA-plane components remain available while three CONTROL-plane components are unavailable during the outage.
+- **Immutable data ownership across provider outages — Trigger:** A SaaS or managed-service outage, or a provider-side account compromise, occurs on data the customer assumed the provider had backed up and encrypted with customer-controlled keys. **Observable signal:** Compliance and restore audits find either no customer-held backup or keys the customer cannot revoke, even though the provider's SLA reports service restoration. **Blast radius:** Regulatory liability, unrecoverable data, and unauthorized access extending beyond the provider's own incident scope. **Decision/containment rule:** Retain customer-side backup validation, classification, and key custody regardless of service model, and test restores outside the provider console. Proof: non-executable — provider-outage custody and regulatory liability are not simulated by the deterministic suite in `../examples/`; see [Shared Responsibility Axioms](#shared-responsibility-axioms).
+- **AZ name remapping across accounts — Trigger:** A blue/green or reorganization plan copies the logical name `us-east-1a` from one account into another and assumes both map to the same physical facility. **Observable signal:** Two supposedly co-located tiers actually land in different physical AZ IDs, so a single-facility failure hits both. **Blast radius:** Correlated failure of tiers believed to be independently placed, or cross-AZ latency and transfer charges where co-location was assumed. **Decision/containment rule:** Map logical AZ names to physical AZ IDs per account before placement decisions and pin critical pairs with explicit AZ IDs. Proof: non-executable — per-account AZ-to-physical-facility metadata is provider-specific and not modeled by the suite in `../examples/`; see [Availability Zone (AZ) Independence](#availability-zone-az-independence).
+
+## Continuity
+
+- **Next module:** [Module 02: Resource Hierarchy and Governance](02-resource-hierarchy-and-governance.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 1 of 14 on the ordered route: establishes the NIST cloud model, failure domains, and the control-plane versus data-plane boundary.
+- **Cross-track ownership:** [system-design · Module 11 §5.2: Static Stability](../../../architecture/system-design/modules/11-reliability-slos-observability-and-dr.md#52-static-stability) owns static stability composition patterns; this track adds the formal NIST cloud model, failure-domain hierarchy, and control-plane versus data-plane boundary.
+
 ---
 
 ## Interview Drill

@@ -81,3 +81,15 @@
   - 13 hermetic PGlite suites: 13/13 passed.
   - Integration suite: passed against live PostgreSQL 18.6 container.
   - Typecheck: clean (`tsc --noEmit`).
+
+## Mastery revitalization lane (Antigravity Helium) · 2026-12-20
+
+- Lane completed Study Cases/Expert/Continuity layers, `STUDY-PATH.md`, 13 pseudocode markers, extracted libraries in `examples/lib/`, 13 `node:test` suites, and TLA-ts specs (6 positive, 6 negative, 6 faithful mutants). One factual correction landed from PGlite 18.6: `VACUUM ONLY` / `ANALYZE ONLY` are unparenthesized (parenthesized forms raise `42601`).
+- Integrator verified scoped gates after the lane: `node tools/tla-check/run.mjs technologies/postgres/examples/tla` 0 issues; `bun tools/check-questions.ts "technologies/postgres/exams/*.md"` 0 issues (underscore anchors accepted by the checker after `[a-z0-9_-]` fix); `proof-check`, `pseudocode-check`, `link-check` clean.
+- TLA-ts triage:
+  - `examples/tla/01-clock-sweep.tla.ts`, `08-lock-queue.tla.ts`, `09-xid-wraparound.tla.ts`, `12-wal-fpi.tla.ts`, `13-slot-wal-guard.tla.ts`, `13-patroni-lease.tla.ts`: modeled state machines with seeded-bug negative specs.
+  - `examples/lib/03-keyset-pagination.ts`: tla: not applicable — pure stateless sort/filter helper with no mutable state machine.
+  - `examples/lib/04-gaps-and-islands.ts`: tla: not applicable — pure deterministic array grouping with no mutable state machine.
+  - `examples/lib/06-btree-skip-scan.ts`: tla: not applicable — read-only search traversals over immutable snapshots; concurrent splits are unmodeled.
+  - `examples/lib/07-cost-model.ts`: tla: not applicable — pure arithmetic Selinger cost estimator with no state machine.
+  - `examples/01..13-*.ts` and `examples/integration-test.ts`: tla: not applicable — PGlite and live PostgreSQL SQL verification scripts without standalone state-machine logic.

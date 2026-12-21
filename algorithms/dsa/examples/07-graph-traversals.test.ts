@@ -1,149 +1,31 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fc from 'fast-check';
+import {
+  topologicalSortKahn,
+  tarjanSCC,
+  zeroOneBFS,
+  isBipartite,
+} from './lib/07-graph-traversals.ts';
+import { bellmanFord } from './lib/08-shortest-paths-and-mst.ts';
 
-// Kahn's Algorithm for Topological Sort & Cycle Detection
-export function topologicalSortKahn(numNodes: number, edges: [number, number][]): number[] | null {
+function hasDirectedCycle(numNodes: number, edges: [number, number][]): boolean {
   const adj: number[][] = Array.from({ length: numNodes }, () => []);
-  const inDegree = new Array(numNodes).fill(0);
-
-  for (const [u, v] of edges) {
-    adj[u]!.push(v);
-    inDegree[v]++;
-  }
-
-  const queue: number[] = [];
-  for (let i = 0; i < numNodes; i++) {
-    if (inDegree[i] === 0) queue.push(i);
-  }
-
-  const result: number[] = [];
-  while (queue.length > 0) {
-    const u = queue.shift()!;
-    result.push(u);
-
+  for (const [u, v] of edges) adj[u]!.push(v);
+  const state = new Array<number>(numNodes).fill(0); // 0 unvisited, 1 active, 2 done
+  const visit = (u: number): boolean => {
+    state[u] = 1;
     for (const v of adj[u]!) {
-      inDegree[v]--;
-      if (inDegree[v] === 0) {
-        queue.push(v);
-      }
+      if (state[v] === 1) return true;
+      if (state[v] === 0 && visit(v)) return true;
     }
-  }
-
-  // Cycle detection: if not all nodes visited, graph is not a DAG
-  return result.length === numNodes ? result : null;
-}
-
-// Tarjan's Strongly Connected Components Algorithm
-export function tarjanSCC(numNodes: number, edges: [number, number][]): number[][] {
-  const adj: number[][] = Array.from({ length: numNodes }, () => []);
-  for (const [u, v] of edges) {
-    adj[u]!.push(v);
-  }
-
-  const discovery = new Array(numNodes).fill(-1);
-  const low = new Array(numNodes).fill(-1);
-  const onStack = new Array(numNodes).fill(false);
-  const stack: number[] = [];
-  const sccs: number[][] = [];
-  let time = 0;
-
-  function dfs(u: number): void {
-    discovery[u] = low[u] = time++;
-    stack.push(u);
-    onStack[u] = true;
-
-    for (const v of adj[u]!) {
-      if (discovery[v] === -1) {
-        dfs(v);
-        low[u] = Math.min(low[u]!, low[v]!);
-      } else if (onStack[v]) {
-        low[u] = Math.min(low[u]!, discovery[v]!);
-      }
-    }
-
-    if (low[u] === discovery[u]) {
-      const component: number[] = [];
-      while (true) {
-        const v = stack.pop()!;
-        onStack[v] = false;
-        component.push(v);
-        if (v === u) break;
-      }
-      sccs.push(component.sort((a, b) => a - b));
-    }
-  }
-
+    state[u] = 2;
+    return false;
+  };
   for (let i = 0; i < numNodes; i++) {
-    if (discovery[i] === -1) dfs(i);
+    if (state[i] === 0 && visit(i)) return true;
   }
-
-  return sccs.sort((a, b) => a[0]! - b[0]!);
-}
-
-// 0-1 BFS Shortest Path using Deque
-export function zeroOneBFS(
-  numNodes: number,
-  edges: [number, number, 0 | 1][],
-  source: number,
-): number[] {
-  const adj: [number, 0 | 1][][] = Array.from({ length: numNodes }, () => []);
-  for (const [u, v, w] of edges) {
-    adj[u]!.push([v, w]);
-  }
-
-  const dist = new Array(numNodes).fill(Infinity);
-  dist[source] = 0;
-
-  const deque: number[] = [source];
-
-  while (deque.length > 0) {
-    const u = deque.shift()!;
-
-    for (const [v, weight] of adj[u]!) {
-      if (dist[u]! + weight < dist[v]!) {
-        dist[v] = dist[u]! + weight;
-        if (weight === 0) {
-          deque.unshift(v); // Push front for weight 0
-        } else {
-          deque.push(v); // Push back for weight 1
-        }
-      }
-    }
-  }
-
-  return dist;
-}
-
-// Bipartite Graph Detection (2-Coloring via BFS)
-export function isBipartite(numNodes: number, edges: [number, number][]): boolean {
-  const adj: number[][] = Array.from({ length: numNodes }, () => []);
-  for (const [u, v] of edges) {
-    adj[u]!.push(v);
-    adj[v]!.push(u); // Undirected
-  }
-
-  const colors = new Array(numNodes).fill(-1); // -1: uncolored, 0: red, 1: blue
-
-  for (let start = 0; start < numNodes; start++) {
-    if (colors[start] !== -1) continue;
-
-    colors[start] = 0;
-    const queue: number[] = [start];
-
-    while (queue.length > 0) {
-      const u = queue.shift()!;
-      for (const v of adj[u]!) {
-        if (colors[v] === -1) {
-          colors[v] = 1 - colors[u]!; // Alternate color
-          queue.push(v);
-        } else if (colors[v] === colors[u]) {
-          return false; // Adjacent nodes have same color -> NOT bipartite!
-        }
-      }
-    }
-  }
-
-  return true;
+  return false;
 }
 
 describe('Module 07: Graph Foundations, Traversals & Topological Sorting', () => {
@@ -204,6 +86,63 @@ describe('Module 07: Graph Foundations, Traversals & Topological Sorting', () =>
     assert.equal(dist[1], 1);
     assert.equal(dist[2], 1);
     assert.equal(dist[3], 0);
+  });
+
+  it('property: Kahn order respects every edge and matches a cycle oracle', () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 8 }),
+        fc.array(fc.tuple(fc.integer({ min: 0, max: 7 }), fc.integer({ min: 0, max: 7 })), {
+          maxLength: 14,
+        }),
+        (n, rawEdges) => {
+          const edges: [number, number][] = rawEdges.map(([u, v]) => [u % n, v % n]);
+          const cyclic = hasDirectedCycle(n, edges);
+          const order = topologicalSortKahn(n, edges);
+          if (cyclic) {
+            assert.equal(order, null);
+            return;
+          }
+          assert.ok(order !== null);
+          assert.equal(order.length, n);
+          assert.equal(new Set(order).size, n);
+          const position = new Map<number, number>();
+          order.forEach((node, i) => position.set(node, i));
+          for (const [u, v] of edges) {
+            assert.ok(position.get(u)! < position.get(v)!);
+          }
+        },
+      ),
+      { seed: 23, numRuns: 120 },
+    );
+  });
+
+  it('property: 0-1 BFS distances agree with Bellman-Ford on random {0,1} graphs', () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 7 }),
+        fc.integer({ min: 0, max: 6 }),
+        fc.array(
+          fc.tuple(
+            fc.integer({ min: 0, max: 6 }),
+            fc.integer({ min: 0, max: 6 }),
+            fc.constantFrom<0 | 1>(0, 1),
+          ),
+          { maxLength: 16 },
+        ),
+        (n, sourceRaw, rawEdges) => {
+          const source = sourceRaw % n;
+          const edges: [number, number, 0 | 1][] = rawEdges.map(([u, v, w]) => [u % n, v % n, w]);
+          const expected = bellmanFord(
+            n,
+            edges.map(([u, v, w]) => [u, v, w]),
+            source,
+          ).dist;
+          assert.deepEqual(zeroOneBFS(n, edges, source), expected);
+        },
+      ),
+      { seed: 29, numRuns: 120 },
+    );
   });
 
   it('Bipartite detection correctly identifies 2-colorable graphs vs odd-cycle graphs', () => {

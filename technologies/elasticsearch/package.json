@@ -5,7 +5,8 @@
   "description": "Executable proofs for the zero-to-one Elasticsearch 9.x / Lucene 10 track",
   "type": "module",
   "scripts": {
-    "test": "node --import ./examples/setup.ts --test --test-reporter=spec \"examples/*.test.ts\"",
+    "test": "node --import ./examples/setup.ts --test --test-reporter=spec \"examples/*.test.ts\" && npm run test:tla",
+    "test:tla": "node ../../tools/tla-check/run.mjs examples/tla",
     "test:integration": "node --test --test-reporter=spec --test-concurrency=1 \"examples/integration/*.itest.ts\"",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "oxlint -c ../../.oxlintrc.json .",

@@ -81,6 +81,28 @@ def parWordCount(paragraphs: List[String]): Par[Int] =
 
 Notice `parFold`'s `threshold` parameter: below `threshold` elements (typically tuned so each leaf task runs for hundreds of microseconds rather than nanoseconds), recursion stays sequential on one worker thread—avoiding task-dispatch overhead from dominating actual work. Note also that `parFold` relies on `f` being **associative** with identity `zero` (a `Monoid`, [Module 09](09-monoids-foldables-and-parallel-reduction.md)) so splitting at arbitrary midpoints produces the exact same result as a sequential fold!
 
+<!-- algorithm: SEQUENCE_PAR lib=../examples/lib/03-par-deadlock-and-nonblocking.ts#sequence -->
+
+```text
+SEQUENCE_PAR(ps)
+1 // invariant: each recursive split partitions ps into disjoint halves, bounding critical-path depth at ceil(log2 |ps|)
+2 n <- length(ps)
+3 if n = 0
+4   return UNIT([])
+5 if n = 1
+6   return MAP(ps[0], a -> [a])
+7 mid <- floor(n / 2)
+8 left <- SEQUENCE_PAR(ps[0 .. mid - 1])
+9 right <- SEQUENCE_PAR(ps[mid .. n - 1])
+10 return MAP2(left, right, (l, r) -> l ++ r)
+```
+
+Induction on `n` guarantees `SEQUENCE_PAR` emits elements in the original input order: base cases handle lengths 0 and 1, and the recursive step concatenates the ordered left and right halves inside `MAP2`, which waits for both asynchronous continuations to arrive without blocking a worker thread.
+
+**Optimizations:** Splitting at `mid` transforms the dependency graph from a linear $O(n)$-span `foldRight` chain into a balanced binary tree of depth $O(\log n)$, enabling parallel execution across workers; note that `l ++ r` allocates fresh arrays at each internal node ($O(n \log n)$ total copied references), so production engines write directly into a pre-allocated indexed output array at leaf offsets once size is known.
+
+**Complexity:** $O(n \log n)$ array-copy work in the reference immutable concatenation, $O(\log n)$ parallel span (critical path), $O(\log n)$ recursion depth. Implementation: [`../examples/lib/03-par-deadlock-and-nonblocking.ts`](../examples/lib/03-par-deadlock-and-nonblocking.ts).
+
 ### Non-Blocking `Actor` Coordination in `map2`
 
 Why does Chiusano & Bjarnason's original `Par` design pair callbacks with a lock-free **Actor** (message-passing state machine)? When two independent computations `p1` and `p2` complete concurrently on different worker threads, mutating shared state (`var ar: Option[A] = None`) under a `synchronized` monitor risks lock contention and violates non-blocking composition. An `Actor[Either[A, B]]` (or the lock-free CAS `PairState` above) serializes arrivals cleanly via a lock-free concurrent queue (`AtomicReference` treiber stack / MPSC queue):
@@ -366,6 +388,36 @@ export const sequencePar =
 Notice how `() => Promise<A>` restores referential transparency: creating `const task = map2Par(a, b, f)` runs nothing; calling `await task()` twice runs the parallel computation twice independently.
 
 Additionally, compare how continuation-passing style translates to JavaScript's single-threaded event loop vs the JVM: in Node.js, CPS callbacks (`Promise.then` / microtask queue) never block the event-loop thread because I/O multiplexes via `libuv` (`epoll`/`kqueue`), whereas CPU-bound parallelism requires dispatching `Par` tasks onto `worker_threads` with a bounded worker pool—where the exact same blocking-wait anti-pattern (`Atomics.wait` inside a worker waiting for a child task on the same pool) reproduces the `ExecutorService` starvation deadlock!
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Nested `parMap` passing unit tests on an 8-core laptop and deadlocking in a 4-vCPU container**
+
+- **Naive assumption / failure mode:** Developers implement `fork` with blocking `pool.submit(() => task(pool).get())` and ship after unit tests pass on an 8-thread local executor or `Executors.newCachedThreadPool()`.
+- **Mechanism and observable signal:** In a container sized to 4 worker threads, depth-4 nested `fork` / `map2` calls park every worker inside `Future.get()` while child tasks sit queued behind them; CPU drops near 0%, request latency hits gateway timeouts, and thread dumps show all pool threads stuck in `WAITING` at `FutureTask.get`.
+- **Production practice and trade-off:** Replace blocking `.get()` inside worker tasks with non-blocking continuation-passing callbacks (`Future` registering `cb`), cooperative fibers (Cats Effect / ZIO), or virtual threads that unmount off carrier OS threads; CPS trades linear synchronous stack traces for starvation-free execution at arbitrary nesting depth even on a single worker.
+
+**Case 2: Swallowed worker exception hanging `CountDownLatch` / `runPar` forever**
+
+- **Naive assumption / failure mode:** A callback-only `Par` implementation passes `cb: A => Unit` into `pool.submit(() => pa()(pool)(cb))` assuming tasks always return a value.
+- **Mechanism and observable signal:** If one branch throws an uncaught exception (such as `choiceN` receiving an out-of-bounds index or a parser throwing inside `parMap`), `cb` is never invoked; downstream `map2` waits forever for the missing branch and the caller's `await runPar(...)` hangs indefinitely with no timeout or error log.
+- **Production practice and trade-off:** Widen callbacks to `Either[Throwable, A] => Unit` (or Promise `resolve`/`reject`), catch `NonFatal` errors inside worker dispatch, and propagate failures to the continuation with timeouts at the boundary; this adds branch checks per callback hop but prevents permanent silent hangs.
+
+## Expert and Niche Boundary Cases
+
+- **Blocking `fork.get()` starvation scaling with pool capacity $N$ — Trigger:** Submitting `depth` nested `blockingFork` calls to a bounded pool of capacity $N$ where $\text{depth} > N$. **Observable signal:** Depth 1 succeeds on capacity 1, depth 2 throws `DeadlockDetectedError` on capacity 1, and depth 3 throws `DeadlockDetectedError` on capacity 2 because all $N$ slots are occupied when the inner task is submitted. **Blast radius:** Complete worker-pool exhaustion stalling unrelated queued requests on the same executor. **Decision/containment rule:** Enforce `inFlight <= capacity` strictly and forbid blocking `.get()` inside submitted tasks; switch to non-blocking CPS `fork` or isolate blocking I/O onto a separate unbounded/virtual-thread executor. Proof: [`../examples/typescript/03-par-deadlock-and-nonblocking.test.ts`](../examples/typescript/03-par-deadlock-and-nonblocking.test.ts) › `"Module 06 negative test: blocking fork.get() deadlocks a bounded 1-worker pool"` — asserts single fork returns `42` on 1 worker while depth-2 on 1 worker and depth-3 on 2 workers both throw `DeadlockDetectedError` (bounded model spec `06-blocking-pool.tla.ts` also checks `inFlightWithinCapacity` and `idleAfterTaskReturn`).
+- **Deeply nested non-blocking CPS `fork` on a single-worker scheduler — Trigger:** Wrapping `unit(42)` in 50 nested `fork(() => inner)` layers and executing on a 1-worker `AsyncPool`. **Observable signal:** Each task enqueues its child onto the microtask queue and immediately releases the worker slot, resolving cleanly to `42` with zero starvation. **Blast radius:** None under cooperative scheduling, though each `fork` pays one queue insertion and closure allocation. **Decision/containment rule:** Keep `fork` explicit (never auto-forking `unit` or trivial leaf work) and rely on CPS trampolining so arbitrary nesting stays starvation-free even on `capacity = 1`. Proof: [`../examples/typescript/03-par-deadlock-and-nonblocking.test.ts`](../examples/typescript/03-par-deadlock-and-nonblocking.test.ts) › `"Module 06: non-blocking continuation Par survives arbitrarily deep nested forks on 1 worker"` — asserts 50 nested `fork` layers resolve to `42` and `pool.drain()` completes cleanly on a 1-worker queue.
+- **Duplicate or out-of-order completion race inside `map2` — Trigger:** Both `pa` and `pb` completing concurrently on distinct worker threads or one branch firing its callback twice in a buggy combinator. **Observable signal:** Without a compare-and-set state transition (`Empty -> LeftOnly | RightOnly -> Done`), both threads observe the peer missing (lost wakeup hanging `cb`) or both invoke `cb` twice (corrupting downstream state). **Blast radius:** Intermittent Heisenbugs that pass single-threaded microtask queues and fail only under true multi-core thread interleaving. **Decision/containment rule:** Guard `map2` joins with a lock-free `AtomicReference` CAS state machine (or single-writer `Actor` mailbox) that fires `cb` strictly once on the transition into `Done`. Proof: non-executable — the TypeScript `AsyncPool` runs on Node's single-threaded microtask loop and does not interleave concurrent OS threads across `map2` callbacks; see [§4 Synchronizing Two Async Branches Without Locks (`map2`)](#synchronizing-two-async-branches-without-locks-map2).
+
+## Continuity
+
+- **Previous module:** [Module 05: Purely Functional State & Combinators](05-purely-functional-state-and-combinators.md) introduces pure description values and explicit combinator algebras before adding concurrency.
+- **Next module:** [Module 07: Property-Based Testing & Shrinking](07-property-based-testing-and-shrinking.md) verifies `Par` algebraic laws automatically across weighted small fixed-size thread-pool topologies.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-four-parts-twelve-modules) places this module at Part 2, stop 6 (algebra-first `Par`, deadlock counterexample, non-blocking CPS, and `choiceN`/`join`).
+- **Cross-track ownership:** [algorithms/dsa · Module 14 §1: The Work-Span Model and Brent's Theorem](../../../algorithms/dsa/modules/14-parallel-algorithms-concurrency-and-interview-execution.md#1-parallel-computation-the-work-span-model-and-brents-theorem) owns general parallel complexity bounds, CAS/ABA, and Coffman deadlock theory; this track owns pure `Par[A]` algebraic design and non-blocking continuation encodings.
+- **Cross-track ownership:** [languages/scala · Module 07 §2: JDK 25 LTS Virtual Threads and §3: `Future` Traps](../../../languages/scala/modules/07-concurrency-fibers-virtual-threads-and-capture-checking.md#2-jdk-25-lts-virtual-threads-project-loom-and-pinning) owns JVM virtual-thread pinning and `ExecutionContext` internals; this track owns the language-neutral `Par` algebra and laws.
 
 ---
 

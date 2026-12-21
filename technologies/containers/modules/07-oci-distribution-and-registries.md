@@ -245,8 +245,13 @@ oras push registry.example.com/platform/configs:v1 \
 
 The following CLRS-style algorithm models the client-side chunked upload routine with cryptographic digest verification.
 
+**Implementation:** [`examples/ts/lib/containers-model.ts`](../examples/ts/lib/containers-model.ts) exports `OciDistributionClient`.
+
+<!-- algorithm: UPLOAD-BLOB-CHUNKED lib=../examples/ts/lib/containers-model.ts#OciDistributionClient -->
+
 ```text
 UPLOAD-BLOB-CHUNKED(registryUrl, repository, payloadStream, totalBytes, chunkSize, credentials)
+// invariant: uploadedBytes always equals the registry-confirmed contiguous offset and the rolling SHA-256 covers exactly those bytes.
 1  sessionUrl, maxOffset = INITIATE-UPLOAD-SESSION(registryUrl, repository, credentials)
 2  uploadedBytes = 0
 3  sha256Context = INITIALIZE-SHA256()
@@ -279,12 +284,21 @@ UPLOAD-BLOB-CHUNKED(registryUrl, repository, payloadStream, totalBytes, chunkSiz
 30 return commitResponse.headers["Location"]
 ```
 
+**Optimizations:** Streaming each chunk through a rolling SHA-256 keeps memory bounded to the chunk size, while the registry-supplied `Location` and offset make interrupted sessions resumable without re-sending prior bytes. Cross-repository mounting is preferred before any upload when the blob already exists. The trade-off is one round trip per chunk, so implementations tune chunk size against latency and retry cost.
+
+**Complexity:** $O(B)$ network time and hashing for payload size $B$, $O(S)$ memory for chunk size $S$, and $O(B/S)$ HTTP PATCH requests.
+
 ### Image Pull and Referrers Traversal
 
 This algorithm formalizes the recursive resolution of an image manifest graph, including platform resolution and supply-chain artifact discovery.
 
+**Implementation:** [`examples/ts/lib/containers-model.ts`](../examples/ts/lib/containers-model.ts) exports `OciReferrersGraph`.
+
+<!-- algorithm: RESOLVE-AND-PULL-IMAGE-GRAPH lib=../examples/ts/lib/containers-model.ts#OciReferrersGraph -->
+
 ```text
 RESOLVE-AND-PULL-IMAGE-GRAPH(registryUrl, repo, reference, targetPlatform, localStore)
+// invariant: every layer downloaded before index i is present in the local content store, and the resolved manifest matches the target platform.
 1  manifestBytes, mediaType = FETCH-MANIFEST(registryUrl, repo, reference)
 2  if mediaType == "application/vnd.oci.image.index.v1+json"
 3      index = PARSE-JSON(manifestBytes)
@@ -311,6 +325,10 @@ RESOLVE-AND-PULL-IMAGE-GRAPH(registryUrl, repo, reference, targetPlatform, local
 24     RECORD-ASSOCIATION(reference, artifact.artifactType, artifact.digest)
 25 return manifest
 ```
+
+**Optimizations:** Resolving the image index first avoids downloading wrong-architecture manifests, and the content-addressed local store skips any blob that already exists instead of re-fetching it. Referrers are traversed only after the manifest graph resolves, keeping security metadata attached to the exact digest. The trade-off is that referrer discovery adds extra API calls per pull, which clients batch or defer until verification.
+
+**Complexity:** $O(L + R)$ store lookups for $L$ layers and $R$ referrer manifests, $O(B)$ transfer for uncached blob bytes $B$, $O(1)$ graph state per descriptor.
 
 ---
 
@@ -380,6 +398,41 @@ spec:
 **Symptom**: The registry's backing object storage capacity grows continuously despite regular garbage collection of untagged manifests. **Root Cause**: Failed or interrupted chunked uploads (`PATCH` requests that never receive a matching `PUT`) leave temporary upload state in `/v2/<name>/blobs/uploads/<uuid>`. Standard registry garbage collection only reaps unreferenced committed blobs, ignoring aborted upload sessions. **Mitigation**: Configure automated lifecycle expiration rules on the registry's upload directory (e.g., S3 lifecycle policy deleting multipart uploads after 7 days) and schedule periodic API cleanup via `DELETE /v2/<name>/blobs/uploads/<uuid>`.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Bearer token expires during a long pull**
+
+- **Naive assumption / failure mode:** A bearer token acquired at the start of an image pull remains valid until every blob finishes downloading.
+- **Mechanism and observable signal:** The token response carries an `expires_in` lifetime; a slow multi-layer pull that outlives it receives `401 Unauthorized` on a later request, observable as a mid-transfer 401 and a fresh auth challenge after hours of transfer or slow network.
+- **Production practice and trade-off:** Track token expiry proactively and re-acquire on 401 before resuming blob requests, trading extra auth round trips for uninterrupted large transfers.
+
+**Case 2: Manifest pushed before its blobs**
+
+- **Naive assumption / failure mode:** Pushing a manifest that references application layers before those layers exist is accepted and repaired by later uploads.
+- **Mechanism and observable signal:** The registry validates that every referenced blob exists when a manifest is uploaded and rejects missing content with `400 Bad Request` and `BLOB_UNKNOWN`, observable as a manifest push failure that disappears once config and layer blobs are uploaded or mounted.
+- **Production practice and trade-off:** Always upload or mount every referenced blob before pushing the manifest, accepting an explicit ordering step in client code instead of retrying failed manifests.
+
+**Case 3: Tag listing is paginated**
+
+- **Naive assumption / failure mode:** The tags endpoint returns every tag in a repository in one response, so cleanup and inventory tools can process the list directly.
+- **Mechanism and observable signal:** Large repositories paginate tag listings using count and last parameters; a single request returns only one page, observable as a truncated tag list or a link header pointing to the next page.
+- **Production practice and trade-off:** Follow pagination until the final page before making deletion or inventory decisions, trading additional API calls for complete and bounded responses.
+
+## Expert and Niche Boundary Cases
+
+- **Chunk offset and digest rejection — Trigger:** a PATCH chunk arrives with a stale offset, or finalize presents the wrong digest. **Observable signal:** out-of-order chunks return HTTP 416 with the expected offset, wrong final digests return HTTP 400 with a mismatch error, and only the correct digest returns 201. **Blast radius:** accepting a misaligned chunk or mismatched digest would corrupt committed content-addressable storage. **Decision/containment rule:** track the confirmed offset client-side, verify digests before finalize, and treat 416 and 400 as non-retryable until the session is reconciled. Proof: [`../examples/ts/07-oci-distribution-and-registries.test.ts`](../examples/ts/07-oci-distribution-and-registries.test.ts) › `"chunked blob upload: streams chunks sequentially and verifies digest on finalize"` — the test asserts sequential 202 responses, 416 on a bad offset, 400 on a wrong digest, and 201 with the correct digest.
+- **Cross-repository mount avoids transfer — Trigger:** a push targets a repository whose layer digest already exists in another repository on the same registry. **Observable signal:** mounting an existing digest returns 201 mounted, while a missing digest returns 202 mounted false to signal a normal upload fallback. **Blast radius:** failed mount detection causes silent full re-uploads and wastes bandwidth across every push. **Decision/containment rule:** request mounts for known shared base layers and fall back to chunked upload only on 202. Proof: [`../examples/ts/07-oci-distribution-and-registries.test.ts`](../examples/ts/07-oci-distribution-and-registries.test.ts) › `"cross-repository blob mounting saves bandwidth when layer already exists in registry"` — the test asserts 201 with mounted true for an existing digest and 202 with mounted false for a missing digest.
+- **Rate-limit boundary returns 429 — Trigger:** an authenticated client issues more requests than its remaining quota allows. **Observable signal:** the first request within quota returns 202 and the next request returns 429 too many requests. **Blast radius:** callers that treat 429 as transient without backoff amplify load on shared registries and fail rollouts. **Decision/containment rule:** honor retry-after and route fleets through a pull-through cache or registry mirror. Proof: [`../examples/ts/07-oci-distribution-and-registries.test.ts`](../examples/ts/07-oci-distribution-and-registries.test.ts) › `"gotcha: rate limiting returns HTTP 429 when client exceeds pull quota"` — the test asserts the first start succeeds with 202 and the second with quota exhausted returns 429.
+
+## Continuity
+
+- **Previous module:** [Module 06: OCI Runtime Specification and Runtimes: Bundles, Lifecycle, runc, crun, and Sandboxes](06-oci-runtime-spec-and-runtimes.md) — builds the prerequisite layer completed before this module.
+- **Next module:** [Module 08: Building Images with Dockerfile and BuildKit: LLB Graph, Caching, Multi-Stage, and Reproducibility](08-building-images-dockerfile-and-buildkit.md) — continues from this module into the next layer of the stack.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — stop 7 of 12 on the ordered core route; see the mastery ladder for this module's checkpoints and shelf position.
+- **Cross-track ownership:** [networking · Module 10 §2: HTTP/1.1 Wire Mechanics: Chunked Transfer & Pipelining](../../../architecture/networking/modules/10-http-1-1-and-http-2.md#2-http11-wire-mechanics-chunked-transfer--pipelining) owns HTTP semantics and transport behavior; this track adds the OCI distribution endpoints and chunked upload wire protocol.
+- **Cross-track ownership:** [security-identity · Module 08 §2: Pathological JWT Vulnerabilities & Exploit Mechanics](../../../architecture/security-identity/modules/08-tokens-jose-and-sender-constraining.md#2-pathological-jwt-vulnerabilities--exploit-mechanics) owns JWT validation pitfalls and token hardening; this track adds the OCI bearer challenge and registry scope enforcement.
+- **Cross-track ownership:** [gitlab-ci · Module 06 §4: Keyless Sigstore Cosign v3 Architecture & OIDC Federation](../../../technologies/gitlab-ci/modules/06-supply-chain-security-sbom-cosign-slsa.md#4-keyless-sigstore-cosign-v3-architecture--oidc-federation) owns registry-side signature publishing workflows; this track adds the referrers API and distribution traversal used to discover signatures.
 
 ## Interview Drill
 

@@ -65,7 +65,28 @@ flowchart TD
 
 ### 1.1 Postings compression
 
-Postings store **deltas** between consecutive doc ids (gaps), grouped in **blocks of 128** deltas; each block is bit-packed with the minimal width that fits its largest delta (frame of reference; Lucene uses a patched variant, PFOR, that stores a few large exceptions separately so that one outlier does not widen the whole block). The remainder of fewer than 128 entries is variable-length encoded. Tests:
+Postings store **deltas** between consecutive doc ids (gaps), grouped in **blocks of 128** deltas; each block is bit-packed with the minimal width that fits its largest delta (frame of reference; Lucene uses a patched variant, PFOR, that stores a few large exceptions separately so that one outlier does not widen the whole block). The remainder of fewer than 128 entries is variable-length encoded. <!-- algorithm: ENCODE_POSTINGS lib=../examples/lib/internals.ts#encodePostings -->
+
+```text
+ENCODE_POSTINGS(docs)
+ 1  // invariant: docs are strictly increasing document ids; unsorted or duplicate ids are rejected before encoding
+ 2  blocks ← empty list; current ← empty list; previous ← 0
+ 3  for each doc d in docs in order:
+ 4      delta ← d − previous
+ 5      append delta to current
+ 6      previous ← d
+ 7      if length(current) = 128 then
+ 8          width ← bitWidth(max(current))
+ 9          append {width, bitPacked(current, width)} to blocks
+10          current ← empty list
+11  if current non-empty then encode current as a variable-length tail
+12  // invariant: decoding every full block and the tail reproduces docs exactly and in ascending order
+13  return {blocks, tail}
+```
+
+**Optimizations:** Delta encoding shrinks gaps, frame-of-reference bit-packing uses only the width of each block's largest gap, a variable-length tail handles the remainder below 128, and patched exceptions (PFOR) store outliers separately so one outlier does not widen the whole block; per-block skip data and impacts let `advance(target)` and block-max WAND skip blocks without decoding. The tested implementation is `encodePostings` in [`../examples/lib/internals.ts`](../examples/lib/internals.ts). Time $O(n)$ to encode or decode $n$ doc ids in a posting list; space $O(n \cdot \text{bits per gap})$ where dense lists approach $O(n)$ bits and rare lists with large gaps approach $O(n \log N)$ bits.
+
+Tests:
 
 - round-trip property `decode(encode(docs)) == docs`;
 - block structure: 300 docs → 2 packed blocks + a 44-entry tail; gaps of 3 need 2 bits;
@@ -366,6 +387,33 @@ When reading a blog post or Stack Overflow answer, date it against this table: a
 6. **PostgreSQL → Elasticsearch sync drift.** Missed deletes; no full rebuild path. Make the index rebuildable and reconcile counts periodically.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Unrated documents in `_rank_eval` depress the baseline and hide a win**
+
+- **Naive assumption / failure mode:** A new analyzer or boost that surfaces previously unjudged relevant documents shows up as a clear nDCG improvement on the existing judgement list.
+- **Mechanism and observable signal:** By default unrated hits count as irrelevant (`precision@k` counts only rated-relevant hits), so new relevant documents that are not yet in the ratings lower or keep the metric flat; the response lists them under `unrated_docs`, which is the signal to extend the judgement list before shipping.
+- **Production practice and trade-off:** Extend ratings for unrated documents in the top $k$, or use `ignore_unlabeled: true` for a labelled-only view alongside the default; labelling costs expert time, while ignoring unrated documents can hide genuinely bad new results that nobody rated.
+
+**Case 2: Migrating to OpenSearch with shared snapshots or mappings fails at restore or mapping time**
+
+- **Naive assumption / failure mode:** OpenSearch 3.x shares the same Lucene 10 core and 7.10-era APIs, so an Elasticsearch 9 snapshot, template or `flattened` mapping can move across directly.
+- **Mechanism and observable signal:** Snapshot formats and newer Elasticsearch mapping types are not interchangeable beyond the shared 7.10 legacy format; `flattened` is `flat_object` in OpenSearch, ES|QL queries have no PPL equivalent, and the official Elasticsearch clients refuse non-Elasticsearch product headers.
+- **Production practice and trade-off:** Plan a reindex-from-remote or dual-write migration through a neutral schema and switch client libraries, validating mappings and queries on a staging OpenSearch cluster; the migration cost buys Apache 2.0 licensing and AWS service integration, while staying put preserves ES|QL, logsdb and BBQ features.
+
+## Expert and Niche Boundary Cases
+
+- **Postings encoding rejects unsorted document ids — Trigger:** Doc ids passed to the postings encoder are not strictly increasing (for example a shard merge concatenates lists without sorting). **Observable signal:** The encoder throws instead of emitting a corrupt delta stream, so `decode(encode(docs))` is only defined for sorted input. **Blast radius:** Skipping validation lets negative gaps wrap into huge unsigned deltas and corrupt every downstream posting list and score. **Decision/containment rule:** Guarantee sorted doc ids at the segment boundary and validate in tests; never relax this invariant for performance. Proof: [`../examples/12-internals-relevance.test.ts`](../examples/12-internals-relevance.test.ts) › `"negative: unsorted doc ids are rejected"` — asserts the encoder throws on a decreasing doc-id list.
+- **Normalised DCG stays bounded in `[0, 1]` and reaches 1 only for an ideal ordering — Trigger:** A ranking evaluation ranks graded-relevance hits in non-ideal order and the metric requests `normalize: true`. **Observable signal:** nDCG lies in `[0, 1]`, equals 1 only when the hits are ordered by descending rating, and drops monotonically as high-rated hits move down. **Blast radius:** A mis-signed or unnormalised DCG makes dashboards incomparable across queries, and a metric that can leave the range hides ranking regressions. **Decision/containment rule:** Report nDCG@k alongside the per-query breakdown and an unrated-doc list; keep raw DCG for debugging individual queries only. Proof: [`../examples/12-internals-relevance.test.ts`](../examples/12-internals-relevance.test.ts) › `"property: nDCG is in [0, 1] and equals 1 for the ideal ordering"` — property-checks the bounds on generated rankings and asserts exactly 1 for the descending order.
+- **Leading with the rarest clause bounds conjunction cost — Trigger:** A conjunction combines a very rare term's postings list with a very common term's list. **Observable signal:** The skip-based intersection makes roughly `rare × log(common)` comparisons instead of merging all `common` postings, and returns the same documents as the naive merge. **Blast radius:** A custom query evaluator that iterates documents in clause order rather than cost order turns an interactive filter-plus-text query into a full scan of the common term. **Decision/containment rule:** Let Lucene's cost model pick the lead iterator and keep selective filters in the same `bool` as expensive full-text clauses; validate equivalence against a brute-force intersection in tests. Proof: [`../examples/12-internals-relevance.test.ts`](../examples/12-internals-relevance.test.ts) › `"a rare term AND a common term costs ~ rare x log(common), not rare + common"` — asserts the skip-based intersection stays below 200 comparisons where naive merge exceeds 50,000 and returns identical ids.
+
+## Continuity
+
+- **Previous module:** [Module 11: Operations, Security, Snapshots and Upgrades](11-operations-security-and-upgrades.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 12 (Lucene internals, relevance engineering and ecosystem), the final module.
+- **Cross-track ownership:** [data-systems · Module 02 §5: Column-Oriented Storage Engines: Vectorized Execution and Compression](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#5-column-oriented-storage-engines-vectorized-execution-and-compression) owns columnar storage and compression theory; this track adds Lucene 10 segment codecs, PFOR postings, doc-values encodings and stored-field blocks.
+- **Cross-track ownership:** [postgres · Module 05 §7: Architectural Seam: PostgreSQL FTS vs. Elasticsearch](../../../technologies/postgres/modules/05-json-jsonb-and-full-text-search.md#7-architectural-seam-postgresql-fts-vs-elasticsearch) owns PostgreSQL full-text search; this track adds the Elasticsearch side of the comparison and the hybrid architecture seam.
 
 ## Interview Drill
 

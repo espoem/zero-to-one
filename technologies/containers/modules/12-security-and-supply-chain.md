@@ -290,8 +290,13 @@ The container runtime and orchestration toolchain has undergone rapid standardiz
 
 This algorithm models the Linux kernel's seccomp-BPF instruction evaluation on every system call issued by a container.
 
+**Implementation:** [`examples/ts/lib/containers-model.ts`](../examples/ts/lib/containers-model.ts) exports `evaluateSeccompBpf`.
+
+<!-- algorithm: EVALUATE-SECCOMP-BPF lib=../examples/ts/lib/containers-model.ts#evaluateSeccompBpf -->
+
 ```text
 EVALUATE-SECCOMP-BPF(SyscallNumber, SyscallArgs, FilterRules)
+// invariant: rules are evaluated in declared priority order and an unmatched syscall falls back to ERRNO(EPERM), never ALLOW.
 1  // Invariant: Rules are evaluated in strict priority order.
 2  // Default fallback verdict is SCMP_ACT_KILL or SCMP_ACT_ERRNO(EPERM).
 3  for each Rule in FilterRules
@@ -312,10 +317,19 @@ EVALUATE-SECCOMP-BPF(SyscallNumber, SyscallArgs, FilterRules)
 18 return SCMP_ACT_ERRNO(EPERM)
 ```
 
+**Optimizations:** Seccomp-BPF evaluates the syscall-number match first and only then walks argument constraints, short-circuiting on the first mismatch. Ordering rules most-specific-first lets a later catch-all allow rule coexist with a constrained deny rule. The trade-off is linear rule evaluation inside the kernel per syscall; compilers mitigate it by sorting or grouping syscall numbers.
+
+**Complexity:** $O(R \cdot C)$ worst-case BPF rule comparisons for $R$ rules with up to $C$ argument constraints, $O(1)$ memory.
+
 ### Cryptographic Signature and Transparency Log Verification
+
+**Implementation:** [`examples/ts/lib/containers-model.ts`](../examples/ts/lib/containers-model.ts) exports `verifyCosignSignature`.
+
+<!-- algorithm: VERIFY-COSIGN-SIGNATURE lib=../examples/ts/lib/containers-model.ts#verifyCosignSignature -->
 
 ```text
 VERIFY-COSIGN-SIGNATURE(ImageDigest, RegistryRef, ExpectedIdentity, RekorServer, FulcioRootCA)
+// invariant: a candidate is accepted only if certificate chain, OIDC identity, digest signature, and Rekor inclusion all pass for one digest.
 1  Manifest = FETCH-OCI-MANIFEST(RegistryRef, ImageDigest)
 2  Referrers = FETCH-REFERRERS-INDEX(RegistryRef, ImageDigest, ArtifactType: "application/vnd.dev.sigstore.cosign.v1")
 3  if LENGTH(Referrers.manifests) == 0
@@ -345,6 +359,10 @@ VERIFY-COSIGN-SIGNATURE(ImageDigest, RegistryRef, ExpectedIdentity, RekorServer,
 27
 28 error "Cosign signature validation failed: signature untrusted or not present in transparency log!"
 ```
+
+**Optimizations:** Verification iterates candidate referrers and short-circuits on the first fully valid signature, checking cheap local certificate, identity, and signature predicates before the network-bound Rekor inclusion proof. Requiring all four predicates prevents a valid transparency entry from masking an identity mismatch. The trade-off is that online Rekor lookups add latency and fail closed in air-gapped clusters unless a private log or offline bundle is available.
+
+**Complexity:** $O(K)$ candidate checks for $K$ referrer signatures, plus one transparency-log lookup per candidate that reaches the inclusion check; $O(1)$ working state.
 
 ---
 
@@ -399,6 +417,40 @@ VERIFY-COSIGN-SIGNATURE(ImageDigest, RegistryRef, ExpectedIdentity, RekorServer,
 **Symptom**: An application crashes and generates a core dump file (`/tmp/core.1234`). An attacker or automated log collector retrieves the file, extracting database passwords and private cryptographic keys from process memory. **Root Cause**: When processes terminate abnormally, the kernel writes the memory footprint to disk. If `core_pattern` is configured to write inside the container or host filesystem, sensitive in-memory secrets are exposed. **Mitigation**: Disable core dumps in production containers by configuring `ulimit -c 0` or dropping `CAP_SYS_PTRACE`.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Capability sets differ across execve**
+
+- **Naive assumption / failure mode:** Adding a capability to a container process once is enough for it to survive every subsequent exec of an unprivileged binary.
+- **Mechanism and observable signal:** Privilege transitions depend on which capability sets hold the bit: bounding limits what can ever be acquired, permitted gates effective, and inheritable plus ambient determine what survives `execve` for unprivileged binaries; a missing ambient or inheritable bit drops the capability at exec, observable as a permission error after process start despite the capability appearing in the initial container spec.
+- **Production practice and trade-off:** Grant the minimum capability across the required sets or avoid privileged ports and file operations altogether, accepting explicit capability plumbing instead of broad privileged mode.
+
+**Case 2: Audit-only seccomp is not enforcement**
+
+- **Naive assumption / failure mode:** Enabling a seccomp profile means disallowed syscalls are blocked, so anomalous behavior stops.
+- **Mechanism and observable signal:** A verdict such as `SCMP_ACT_LOG` allows the call and emits an audit event while only `SCMP_ACT_ERRNO` or kill verdicts block execution; a profile in logging mode shows growing audit events and successful dangerous calls, observable as no application failures alongside audit noise.
+- **Production practice and trade-off:** Use audit mode to characterize syscalls during rollout, then promote rules to errno or kill verdicts for production and alert on remaining log events, trading observability for enforcement.
+
+**Case 3: Distroless reduces userland surface, not kernel surface**
+
+- **Naive assumption / failure mode:** A Distroless image without a shell or package manager makes its container safe from compromise.
+- **Mechanism and observable signal:** Distroless removes userland tools that enable living-off-the-land chains, but the process still shares the host kernel and still loads application libraries such as glibc or TLS stacks; a vulnerable dependency or kernel exploit still succeeds, observable as scanner findings in runtime libraries or a kernel privilege escalation from inside the container.
+- **Production practice and trade-off:** Combine Distroless with capability drops, seccomp, rootless execution, and continuous dependency and kernel patching, accepting more operational discipline for defense in depth.
+
+## Expert and Niche Boundary Cases
+
+- **Hardened baseline clears critical and high findings — Trigger:** a profile drops all capabilities, adds only NET_BIND_SERVICE, sets no-new-privileges, enables read-only rootfs, and uses the default seccomp profile with a non-socket mount. **Observable signal:** the audit returns zero CRITICAL and zero HIGH findings. **Blast radius:** any unaddressed critical configuration such as a socket mount or CAP_SYS_ADMIN turns a workload compromise into host compromise. **Decision/containment rule:** make the hardened baseline the default deployment template and fail admission on any CRITICAL or HIGH finding. Proof: [`../examples/ts/12-security-and-supply-chain.test.ts`](../examples/ts/12-security-and-supply-chain.test.ts) › `"hardened container security baseline: dropped caps, no-new-privileges, and read-only rootfs"` — the test asserts no CRITICAL or HIGH findings for the hardened profile.
+- **Dangerous capability and unconfined seccomp detections — Trigger:** a profile adds CAP_SYS_ADMIN or sets seccomp to unconfined. **Observable signal:** the audit reports a CRITICAL finding for CAP_SYS_ADMIN and a HIGH finding for unconfined seccomp. **Blast radius:** CAP_SYS_ADMIN or unfiltered syscalls expose host mounts, device access, and kernel attack surface. **Decision/containment rule:** remove CAP_SYS_ADMIN and keep a restrictive seccomp profile, replacing privileged helpers with narrow capabilities or sandboxed runtimes. Proof: [`../examples/ts/12-security-and-supply-chain.test.ts`](../examples/ts/12-security-and-supply-chain.test.ts) › `"gotcha: CAP_SYS_ADMIN and seccomp unconfined break isolation boundaries"` — the test asserts the CAP_SYS_ADMIN finding is CRITICAL and the seccomp unconfined finding is HIGH.
+- **Seccomp argument constraints and all-checks cosign verification — Trigger:** a seccomp rule constrains syscall arguments and a signature candidate passes some but not all verification predicates. **Observable signal:** a constrained deny rule fires only when the argument matches, an unmatched syscall falls back to EPERM, and a Cosign candidate with a valid certificate and signature but missing transparency proof is rejected. **Blast radius:** skipping an argument constraint permits syscalls with disallowed flags, and skipping any signature predicate accepts unproven provenance. **Decision/containment rule:** enforce every verification predicate and test both matching and non-matching argument paths. Proof: [`../examples/ts/12-security-and-supply-chain.test.ts`](../examples/ts/12-security-and-supply-chain.test.ts) › `"seccomp evaluator honors argument constraints and cosign verifier requires all checks"` — the test asserts constrained ERRNO and unconstrained ALLOW outcomes, EPERM fallback, successful verification, and rejection when Rekor proof is false.
+
+## Continuity
+
+- **Previous module:** [Module 11: Compose Specification in Depth: Dependency Graphs, Profiles, Merging, and Shared Stack Conventions](11-compose-in-depth.md) — builds the prerequisite layer completed before this module.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — stop 12 of 12 on the ordered core route; see the mastery ladder for this module's checkpoints and shelf position.
+- **Cross-track ownership:** [security-identity · Module 12 §4: Package Provenance, Sigstore & SLSA Framework](../../../architecture/security-identity/modules/12-supply-chain-and-dependency-security.md#4-package-provenance-sigstore--slsa-framework) owns supply-chain threat models and Sigstore trust roots; this track adds the container capability, seccomp, and image verification realization.
+- **Cross-track ownership:** [gitlab-ci · Module 06 §4: Keyless Sigstore Cosign v3 Architecture & OIDC Federation](../../../technologies/gitlab-ci/modules/06-supply-chain-security-sbom-cosign-slsa.md#4-keyless-sigstore-cosign-v3-architecture--oidc-federation) owns CI keyless signing and attestation publishing; this track adds the in-container verification predicates and runtime hardening boundary.
+- **Cross-track ownership:** [kubernetes · Module 11 §4: Pod Security Standards (PSS) and Admission (PSA)](../../../technologies/kubernetes/modules/11-security-hardening-and-cks.md#4-pod-security-standards-pss-and-admission-psa) owns pod security admission controls and policy tiers; this track adds the underlying capabilities, seccomp, and rootfs enforcement mechanics.
 
 ## Interview Drill
 

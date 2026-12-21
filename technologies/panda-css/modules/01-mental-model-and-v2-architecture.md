@@ -275,6 +275,69 @@ Interviewers often ask for the comparison. Keep it to mechanics, not taste. The 
 
 ---
 
+## 1.9 Reference procedure: atom encoding and dedupe
+
+<!-- algorithm: ENCODE_ATOMS lib=../examples/lib/01-static-extraction.ts#encodeAtoms -->
+
+```text
+ENCODE_ATOMS(styleObjects)
+1  out ← empty map from atom key to atom
+2  for each style in styleObjects do
+3    ENCODE_NODE(style, [], out)
+4  return values of out
+
+ENCODE_NODE(style, conditions, out)
+1  for each (key, raw) in style do
+2    if raw is undefined then continue
+3    // invariant: every emitted atom key includes the full condition path built so far
+4    if key is a condition and raw is an object then
+5      ENCODE_NODE(raw, conditions + [conditionName(key)], out)
+6      continue
+7    if raw is an object then continue   // nested_property: dead CSS, nothing emitted
+8    utility ← UTILITIES[key]; if utility is missing then continue
+9    atom ← (utility.property, resolveValue(utility.category, raw), conditions)
+10   if atomKey(atom) ∉ out then out[atomKey(atom)] ← atom
+```
+
+**Complexity:** O(total style entries + total conditions depth) time; O(distinct atoms) space.
+
+**Optimizations:** Keying the output map by `(property, value, conditions)` turns the stylesheet union into O(1) membership checks, so repeated utility atoms are encoded once; the trade-off is that the encoder stores the token and condition list per atom (needed for deterministic class names and for the emitter's later breadth sort) and must normalise whitespace before keying so the compiler and runtime agree.
+
+Implementation: [`examples/lib/01-static-extraction.ts`](../examples/lib/01-static-extraction.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Repeated cards inflate HTML with atomic class names**
+
+- **Naive assumption / failure mode:** Teams assume atomic CSS is free at the HTML layer and use `css()` for every repeated card, badge and list row.
+- **Mechanism and observable signal:** Each element carries one class per surviving atom instead of one component class; compressed transfer stays small, but uncompressed HTML grows linearly with elements × atoms and server response size and DOM serialisation time rise in profiling traces.
+- **Production practice and trade-off:** Use config or slot recipes for repeated component markup and reserve atomic utilities for one-off overrides; this trades a little more CSS per variant for fewer class tokens per element and more readable DevTools.
+
+**Case 2: Hashed class names diverge between cached HTML and a fresh stylesheet**
+
+- **Naive assumption / failure mode:** Operators deploy a new CSS asset with `hash: true` while CDN-cached HTML from the previous build is still served.
+- **Mechanism and observable signal:** The class name is a pure function of the atom and the config; changing the hash setting or the utility set changes every class token, so old HTML references classes absent from the new sheet. The signal is widespread computed-style misses and missing selectors in DevTools immediately after deploy, while the CSS file itself loads successfully.
+- **Production practice and trade-off:** Keep `hash` identical across server, client and test builds and deploy HTML and CSS as one versioned unit with cache keys derived from the same build; this sacrifices harmless readable class names in exchange for cache-safe atomic deploys.
+
+**Case 3: A new source file is scanned after the stylesheet was emitted**
+
+- **Naive assumption / failure mode:** A developer adds a route or component file that calls `css()` and expects the existing generated stylesheet to contain its atoms because the runtime returns class names.
+- **Mechanism and observable signal:** The stylesheet depends on config plus the scanned source set, while `css()` only maps objects to names; if the build's extraction skipped the new file (stale watch process, missing `include`), the DOM contains class tokens with no matching rules and the `panda debug` dump shows an empty `calls` list for that file.
+- **Production practice and trade-off:** Run extraction in the Vite/PostCSS/CLI build path and gate CI with `panda codegen --check` plus a CSS snapshot; this adds a build step and flaky-extraction surface, but catches missing rules before users see unstyled components.
+
+## Expert and Niche Boundary Cases
+
+- **Source transform leaves the runtime alive when one call site is dynamic — Trigger:** An app enables `transform: true` but still passes runtime props to `css()` or a styled factory. **Observable signal:** The transformed bundle still contains the `css()` runtime marker and can be larger than the untransformed build because both literal strings and runtime helpers ship. **Blast radius:** Bundle-size budgets and startup parse cost across the whole app. **Decision/containment rule:** Measure bundle contents with and without the transform and only enable it when every call site in the measured chunk is static. Proof: non-executable — the e2e suite in `../examples/` asserts runtime presence only in a conditionally titled test that the proof checker cannot pair with a static title; see [§1.4](#14-two-outputs-the-stylesheet-and-the-styled-system-package).
+- **All-static vanilla app drops the runtime entirely — Trigger:** Every `css()` call in an application is statically foldable and source transforms are enabled. **Observable signal:** The production JavaScript no longer contains the utility-name map or the runtime helper, static calls are string literals, and bundle size falls sharply. **Blast radius:** Any code relying on runtime-computed style objects loses those styles if the transform is later enabled without auditing dynamic sites. **Decision/containment rule:** Keep an all-static chunk as the transform canary and gate dynamic calls in CI. Proof: non-executable — the bundle-size measurement runs in a Playwright describe block guarded by a runtime skip flag, which the proof checker excludes from active leaf declarations; see [§1.4](#14-two-outputs-the-stylesheet-and-the-styled-system-package).
+- **Shared atoms dedupe by identity, not by component — Trigger:** Two components or one component under a different condition emit the same property/value pair. **Observable signal:** The stylesheet contains one rule per distinct `(property, value, conditions)` triple, while a condition variant creates a distinct prefixed atom. **Blast radius:** Poorly chosen token values can multiply atoms across states, while shared values bound CSS growth. **Decision/containment rule:** Count distinct atoms rather than call sites when budgeting CSS and keep condition-specific overrides small. Proof: [`../examples/tests/procedures.test.ts`](../examples/tests/procedures.test.ts) › `"encodeAtoms dedupes shared atoms and derives condition-prefixed class names"` — asserts duplicate atoms appear once and that `hover:` and `md:` variants derive distinct condition-prefixed class names.
+
+## Continuity
+
+- **Next module:** [Module 02: Installation and Build Integration](02-installation-and-build-integration.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 1 of 12 (mental model foundation).
+- **Cross-track ownership:** [css · Module 14 §1: The Evolution of CSS Architecture](../../../languages/css/modules/14-css-architecture-and-design-tokens.md#1-the-evolution-of-css-architecture) owns the runtime versus zero-runtime CSS-in-JS comparison; this track adds Panda's static extraction model, atom identity and source-transform measurements.
+- **Cross-track ownership:** [css · Module 03 §2: Cascade Layers (`@layer`)](../../../languages/css/modules/03-cascade-layers-and-scope.md#2-cascade-layers-layer) owns cascade layer order and the unlayered hazard; this track adds Panda's five-layer ladder and `utilities.compositions` nesting.
+
 ## Interview Drill
 
 <details><summary>1. What exactly does "zero-runtime" mean for Panda, and where is it not true?</summary>

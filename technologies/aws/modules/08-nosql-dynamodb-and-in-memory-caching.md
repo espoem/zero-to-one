@@ -90,6 +90,29 @@ flowchart TD
     SingleTableLayout --> QueryRes["Returns Order 001 and Order 002 in 1 Millisecond Roundtrip"]
 ```
 
+Verified implementation: [`08-dynamodb-single-table.ts`](../examples/lib/08-dynamodb-single-table.ts) (`DynamoSingleTableStore`).
+
+<!-- algorithm: DYNAMO_QUERY lib=../examples/lib/08-dynamodb-single-table.ts#DynamoSingleTableStore -->
+
+```text
+DYNAMO_QUERY(store, query)
+ 1  // invariant: every returned item has the requested partition key value and satisfies the requested sort-key condition
+ 2  if query.partitionKey.value is empty then return invalid with partition key error
+ 3  if query.sortKeyCondition.operator = "between" and secondValue is empty then return invalid with boundary error
+ 4  pkAttribute ← query.indexName = "GSI1" ? "GSI1PK" : (indexed ? partitionKey.attribute : "PK")
+ 5  skAttribute ← query.indexName = "GSI1" ? "GSI1SK" : (indexed ? sortKeyCondition.attribute : "SK")
+ 6  matched ← empty list
+ 7  for each item in store.items do
+ 8    if item[pkAttribute] ≠ query.partitionKey.value then continue
+ 9    if no sortKeyCondition then append item to matched and continue
+10    evaluate operator (=, begins_with, <, <=, >, >=, between) on item[skAttribute]
+11    if condition holds then append item to matched
+12  totalBytes ← sum of JSON byte sizes of matched items
+13  return valid with matched items, errors empty, consumedRcuEstimate = max(1, ceil(totalBytes / 4096))
+```
+
+**Optimizations:** Evaluating the partition-key equality predicate before any sort-key comparison prunes non-matching partitions in O(1) per item; keeping a single store array trades O(N) scan per query for simple overwrite semantics, while a sorted B-tree index per partition would reduce range-query cost to O(log N + K) at the cost of write-time index maintenance. **Complexity:** O(N·C) time for N stored items and C sort-key comparisons per matched item; O(K) result space for K matches.
+
 ### Overloaded Partition and Sort Keys
 
 Instead of descriptive entity-specific column names (such as `UserId`, `OrderId`), single-table tables utilize generic, overloaded attribute names:
@@ -354,6 +377,40 @@ flowchart TD
 | **Secondary Indexes** | Over-reliance on LSIs with restrictive 10 GB collection ceilings. | Dynamically managed GSIs scaling horizontally across partitions. |
 | **Cache Durability** | ElastiCache Redis risking data loss during primary node crash. | MemoryDB for Redis with Multi-AZ transactional logging and zero data loss. |
 | **In-Memory Engines** | Proprietary or licensing-restricted Redis OSS engines. | Open-source Valkey engines offering 20% higher throughput at 33% lower cost. |
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: TTL-expired items remain readable before background purge**
+
+- **Naive assumption / failure mode:** Once an item's TTL timestamp passes, DynamoDB immediately deletes it and no read can return it.
+- **Mechanism and observable signal:** TTL deletions are performed asynchronously by a background sweeper and can trail expiry by up to roughly 48 hours, so `GetItem` and `Query` can still return expired items alongside active ones; application observers see stale records with `expiresAt` in the past.
+- **Production practice and trade-off:** Filter on the expiry attribute in queries and design access patterns so expired items are excluded, while treating TTL as storage cleanup rather than a hard authorization boundary; the trade-off is extra filter logic or composite keys that encode active status.
+
+**Case 2: GSI read immediately after a base-table write misses the item**
+
+- **Naive assumption / failure mode:** After `PutItem` succeeds on the base table, a query against a Global Secondary Index returns the new item on the next request.
+- **Mechanism and observable signal:** GSIs replicate asynchronously and support only eventually consistent reads, so a newly written item can be absent from the index for a short window; the base-table `GetItem` shows the item while the GSI query returns the previous projection.
+- **Production practice and trade-off:** Read the base table for read-your-writes critical paths and accept GSI eventual consistency for list and search views; the trade-off is duplicate access paths when both consistency and alternate-key queries are required.
+
+**Case 3: Cache-aside serves stale value after a database update**
+
+- **Naive assumption / failure mode:** Updating DynamoDB and deleting or updating the cache entry keeps subsequent reads consistent.
+- **Mechanism and observable signal:** A concurrent reader can repopulate the cache with the old value between the database write and cache invalidation, or an abandoned cache entry lives until TTL; users see stale data while the database already holds the new value.
+- **Production practice and trade-off:** Use short TTLs with jitter, write-through or versioned keys where freshness matters, and delete or update after commit rather than before; the trade-off is more cache misses or write-path latency for stronger freshness.
+
+## Expert and Niche Boundary Cases
+
+- **Inverted GSI query spans heterogeneous base partitions — Trigger:** Orders for multiple customers share `GSI1PK = STATUS#PENDING` while their base-table partition keys differ. **Observable signal:** Querying `indexName: 'GSI1'` with `GSI1PK = STATUS#PENDING` returns both pending orders across customers and excludes the shipped order. **Blast radius:** If the index key is modelled incorrectly, cross-customer status queries miss items or scan unrelated base partitions. **Decision/containment rule:** Project only the attributes needed by the access pattern, provision GSI capacity to match base writes, and monitor throttling on both base and index. Proof: [`../examples/03-dynamodb-single-table.test.ts`](../examples/03-dynamodb-single-table.test.ts) › `"Query inverted Global Secondary Index (GSI1) across heterogeneous entities"` — asserts the GSI1 pending query returns two orders from different customers and excludes the shipped order.
+- **Sort-key `between` requires both bounds — Trigger:** A query uses `operator: 'between'` with only `value` supplied and no `secondValue`. **Observable signal:** Validation returns `valid: false` with an error stating that the `between` condition requires `secondValue`, and no items are returned. **Blast radius:** A malformed range query can fail fast or, if accepted, silently scan the wrong key range; clients that ignore `valid` proceed with misleading empty results. **Decision/containment rule:** Validate the query shape before issuing it and treat invalid results as errors in application code. Proof: [`../examples/03-dynamodb-single-table.test.ts`](../examples/03-dynamodb-single-table.test.ts) › `"Validates sort key between operator requires both boundary bounds"` — asserts `between` without `secondValue` is invalid and reports the missing boundary message.
+- **Composite-key prefix query and RCU estimation — Trigger:** A customer partition contains a profile item plus multiple order items, and the access pattern queries only orders with `begins_with('ORD#')`. **Observable signal:** The query returns two orders for `CUST#1001`, excludes the unrelated customer's order, and reports a consumed RCU estimate of at least one 4 KB read unit. **Blast radius:** Modeling the profile and orders together but querying without a sort-key bound can pull unrelated entity types or inflate read cost. **Decision/containment rule:** Encode entity types into sort-key prefixes and query with the narrowest prefix condition that satisfies the access pattern. Proof: [`../examples/03-dynamodb-single-table.test.ts`](../examples/03-dynamodb-single-table.test.ts) › `"Query orders for a customer using composite key prefix matching"` — asserts only the two matching orders are returned in sort-key order with an RCU estimate of at least one.
+
+## Continuity
+
+- **Previous module:** [Module 07: Relational Databases: RDS, Aurora, and DSQL](07-relational-databases-rds-aurora-and-dsql.md) establishes quorum and transaction storage; this module moves to single-digit-millisecond key-value and in-memory caching.
+- **Next module:** [Module 09: Messaging, Integration, and Streaming](09-messaging-integration-and-streaming.md) adds asynchronous queues, streams, and event routing around these stores.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at Stage 3, stop 8 of 14 on the ordered route.
+- **Cross-track ownership:** [cloud-foundations · Module 08 §4: NoSQL Key Design and the Hot Partition Trap](../../../architecture/cloud-foundations/modules/08-managed-databases.md#4-nosql-key-design-and-the-hot-partition-trap) owns NoSQL partitioning principles; this track adds DynamoDB MD5 partition keys, GSI/LSI trade-offs, capacity modes, and single-table design specifics.
+- **Cross-track ownership:** [data-systems · Module 09 §1: Caching Topologies and Access Patterns](../../../architecture/data-systems/modules/09-caching-theory-and-consistency.md#1-caching-topologies-and-access-patterns) owns cache-aside, write-through, and stampede theory; this track adds ElastiCache/Valkey slot mechanics, MemoryDB durability, and DynamoDB TTL/Streams interactions.
 
 ---
 

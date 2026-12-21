@@ -103,6 +103,33 @@ Robin Hood hashing is an open addressing variant that minimizes the variance of 
 - During insertion, if the incoming element has a larger DIB than the element currently occupying the slot ($\text{DIB}_{\text{new}} > \text{DIB}_{\text{existing}}$), the incoming element **steals the slot** ("robs the rich to give to the poor"), and the displaced element continues probing.
 - **Result**: Guarantees very low maximum probe lengths, making search failures exit early as soon as $\text{DIB}_{\text{probe}} < \text{DIB}_{\text{slot}}$.
 
+<!-- algorithm: ROBIN_HOOD_HASH_TABLE lib=../examples/lib/03-hashing-and-hash-tables.ts#RobinHoodHashTable -->
+
+```text
+ROBIN_HOOD_HASH_TABLE(T, k, v)
+1  if T.size >= T.cap * 0.75
+2      REHASH(T, 2 * T.cap)
+3  slot = HASH(k) mod T.cap
+4  curKey = k; curVal = v; curDib = 0
+5  // invariant: every occupant displaced ahead of its home bucket has DIB >= curDib when left behind
+6  while T[slot] != NIL
+7      if T[slot].key == curKey
+8          T[slot].val = curVal
+9          return
+10     if T[slot].dib < curDib
+11         SWAP((curKey, curVal, curDib), T[slot])
+12     slot = (slot + 1) mod T.cap
+13     curDib = curDib + 1
+14 T[slot] = (curKey, curVal, curDib)
+15 T.size = T.size + 1
+```
+
+**Complexity:** $O(1)$ expected insert/lookup/delete at bounded load factor $\alpha \le 0.75$, $O(n)$ worst case on resize or hash collision flood, and $O(m)$ table space.
+
+**Optimizations:** Swapping on `T[slot].dib < curDib` caps probe-length variance so lookups stop early once `probeDib > T[slot].dib`; backward-shift deletion eliminates tombstones at the cost of shifting subsequent displaced entries until an empty slot or `dib == 0` is reached.
+
+**Implementation:** [`03-hashing-and-hash-tables.ts`](../examples/lib/03-hashing-and-hash-tables.ts) (`RobinHoodHashTable`).
+
 ![Robin Hood Hashing: Distance-to-Initial-Bucket (DIB) Swap & Early-Exit Lookup](../assets/03-robin-hood-hashing-animated.svg)
 
 Animated Robin Hood hashing trace showing $\text{DIB}$ calculation, stealing slot 4 from a lower-$\text{DIB}$ occupant during insertion, and early-exit termination of an unsuccessful search once $\text{DIB}_{\text{probe}} > \text{DIB}_{\text{slot}}$.
@@ -161,11 +188,66 @@ flowchart LR
 
 When sliding a window of length $k$ from $S[i \dots i+k-1]$ to $S[i+1 \dots i+k]$: $$H_{\text{new}} = \left( \left( H_{\text{old}} - S[i] \cdot B^{k-1} \right) \cdot B + S[i+k] \right) \pmod M$$ By precomputing $B^{k-1} \pmod M$, rolling the hash window takes $O(1)$ arithmetic operations, enabling average-case $O(n + m)$ substring search.
 
+<!-- algorithm: RABIN_KARP_SEARCH lib=../examples/lib/03-hashing-and-hash-tables.ts#rabinKarpSearch -->
+
+```text
+RABIN_KARP_SEARCH(T, P, B, M)
+1  n = length(T); m = length(P)
+2  if m == 0 or m > n  return []
+3  hPow = B^(m - 1) mod M
+4  pHash = 0; wHash = 0; matches = []
+5  for j = 0 to m - 1
+6      pHash = (pHash * B + P[j]) mod M
+7      wHash = (wHash * B + T[j]) mod M
+8  for i = 0 to n - m
+9      // invariant: wHash equals the polynomial hash of T[i : i + m - 1] mod M
+10     if wHash == pHash and T[i : i + m - 1] == P
+11         APPEND(matches, i)
+12     if i < n - m
+13         wHash = ((wHash - T[i] * hPow) * B + T[i + m]) mod M
+14         if wHash < 0  wHash = wHash + M
+15 return matches
+```
+
+**Complexity:** $O(n + m)$ expected time, $O(n \cdot m)$ worst case under adversarial collisions, and $O(1)$ auxiliary space excluding output.
+
+**Optimizations:** Precomputing `hPow = B^(m - 1) mod M` updates the window hash in $O(1)$, and choosing a Mersenne prime $M_{31} = 2^{31} - 1$ or double hashing lowers collision rates; exact character verification after hash equality remains mandatory to prevent spurious matches (Las Vegas correctness).
+
+**Implementation:** [`03-hashing-and-hash-tables.ts`](../examples/lib/03-hashing-and-hash-tables.ts) (`rabinKarpSearch`).
+
 ![Carter-Wegman Universal Hashing & Rabin-Karp O(1) Rolling Hash (M_31)](../assets/03-universal-and-rabin-karp-rolling-hash-animated.svg)
 
 Animated overview of Carter-Wegman universal hashing against Hash-Flooding DoS paired with Rabin-Karp's $O(1)$ sliding-window update and division-free Mersenne prime $M_{31} = 2^{31} - 1$ reduction.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Public HTTP parameters exposing unkeyed hash tables to HashDoS amplification**
+
+- **Naive assumption / failure mode:** Using a fixed deterministic string hash (such as unkeyed FNV-1a or polynomial rolling hash) for externally supplied JSON keys or query parameters.
+- **Mechanism and observable signal:** An attacker sends crafted keys sharing the same bucket modulo $m$, turning $n$ insertions into $\Theta(n^2)$ chain/probe walks; CPU pins at 100% on a single event-loop thread while request queue depth and p99 latency spike on modest payload byte counts.
+- **Production practice and trade-off:** Key the hash function with a per-process CSPRNG secret (SipHash-1-3/2-4 or Carter-Wegman random coefficients) and cap parameter/key counts at ingress, trading a few extra CPU cycles per short-key hash for collision resistance against static adversaries.
+
+**Case 2: Missing backward-shift deletion silently hiding displaced Robin Hood entries**
+
+- **Naive assumption / failure mode:** Deleting an entry in a Robin Hood open-addressing table by setting `table[slot] = undefined` instead of shifting displaced neighbors backward (or placing a tombstone).
+- **Mechanism and observable signal:** Because lookup exits early on empty slots or when `probeDib > entry.dib`, clearing a slot breaks the probe chain for every key displaced past it; `has(k)` and `get(k)` suddenly return `false`/`undefined` for keys that were never deleted while `size` still counts them.
+- **Production practice and trade-off:** Perform backward-shift deletion until hitting an empty slot or `dib === 0` (keeping probe chains tombstone-free and preserving early-exit lookup), trading $O(\text{cluster})$ writes on delete for steady lookup speed without tombstone accumulation.
+
+## Expert and Niche Boundary Cases
+
+- **Backward-shift deletion chain integrity across resize boundaries — Trigger:** Interleaving `set`, overwrite, `delete`, and automatic load-factor resize in a Robin Hood table when keys collide and steal slots. **Observable signal:** Lookup misses live entries or `size` drifts away from reachable keys after a deleted slot leaves a gap or stale DIB. **Blast radius:** Silent cache/dictionary data loss and violated `has(k)` / `get(k)` consistency. **Decision/containment rule:** Backward-shift occupants with `dib > 0` left by one slot on every delete and recompute DIBs cleanly from zero during rehash. Proof: [`../examples/03-hashing-and-hash-tables.test.ts`](../examples/03-hashing-and-hash-tables.test.ts) › `"Robin Hood hash table correctly sets, retrieves, and backward-shift deletes keys"` — inserts four keys, overwrites `banana`, deletes `banana`, and asserts `apple`, `cherry`, and `date` remain retrievable while `banana` is absent.
+- **Negative modulo remainder in rolling-hash updates — Trigger:** Subtracting the outgoing high-order term `T[i] * B^(m-1) mod M` in JavaScript without adding `M` back when the difference goes negative. **Observable signal:** Negative `wHash` diverges from the freshly computed `pHash` (`0 <= pHash < M`), silently missing valid matches even when substrings are identical. **Blast radius:** False negatives across Rabin-Karp substring search and content-defined chunking boundaries. **Decision/containment rule:** Normalize with `((x % M) + M) % M` (or add `M` when `< 0`) and cross-check randomized strings against a naive `indexOf` oracle. Proof: [`../examples/03-hashing-and-hash-tables.test.ts`](../examples/03-hashing-and-hash-tables.test.ts) › `"property test: Rabin-Karp matches naive string search across arbitrary strings"` — compares `rabinKarpSearch` against `String.prototype.indexOf` across 150 arbitrary string pairs including Unicode code units.
+- **Structural object-key lookup in JavaScript `Map` — Trigger:** Storing `{ id: 1 }` as a `Map` key and querying `map.get({ id: 1 })` expecting value equality rather than reference identity. **Observable signal:** `map.has` returns `false` and repeated inserts grow `map.size` monotonically with visually identical keys. **Blast radius:** Unbounded cache growth, 0% hit ratios, and memory leaks on composite-key caches. **Decision/containment rule:** Encode composite keys as canonical primitives (strings or packed integers) before inserting into `Map`/`Set`. Proof: non-executable — the executable test suite covers `RobinHoodHashTable` and `rabinKarpSearch` rather than JS `Map` reference identity; see [§4](#4-javascript-map--set-internals).
+
+## Continuity
+
+- **Previous module:** [Module 02: Linear Data Structures & Memory Layout](02-linear-structures-and-memory-layout.md) covers contiguous backing stores, cache lines, and bitwise operations underpinning open-addressing probes.
+- **Next module:** [Module 04: Sorting, Selection & Search Invariants](04-sorting-selection-and-search-invariants.md) transitions from $O(1)$ expected hashing to $\Omega(n \log n)$ comparison bounds, hybrid sorts, and monotone binary search.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places Module 03 at stop 3 of the ordered curriculum route (associative lookup and rolling hashes).
+- **Bounded model check:** `examples/tla/03-robin-hood-hash-table.tla.ts` checks `RobinHoodHashTable` (`lookupMatchesModel`) with initial capacity 2, 3 keys, and 4 operations (paired with `negative/03-robin-hood-hash-table-violates-invariant.tla.ts`).
+- **Cross-track ownership:** [javascript · Module 13 §7: A quick reference of other language-level traps](../../../languages/javascript/modules/13-correctness-security-pitfalls.md#7-a-quick-reference-of-other-language-level-traps) covers JS `Map`/`Set` and object-key language traps; this track owns hashing theory, Robin Hood probing, and rolling hashes.
 
 ## Interview Drill
 

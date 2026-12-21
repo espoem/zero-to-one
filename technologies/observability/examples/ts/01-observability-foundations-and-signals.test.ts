@@ -16,6 +16,7 @@ test('01 - High cardinality label explosion detection (Gotcha #1)', () => {
   assert.throws(() => {
     CardinalityGovernanceEngine.checkSeriesLimit(150000, 100000);
   });
+  assert.strictEqual(CardinalityGovernanceEngine.checkSeriesLimit(100000, 100000), true);
 });
 
 test('01 - W3CTraceContext parsing and validation', () => {
@@ -23,6 +24,10 @@ test('01 - W3CTraceContext parsing and validation', () => {
     '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01',
   );
   assert.strictEqual(tp.traceId, '4bf92f3577b34da6a3ce929d0e0e4736');
+  assert.strictEqual(
+    W3CTraceContextParser.serializeTraceParent(tp),
+    '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01',
+  );
 });
 
 test('01 - Fast-check cardinality property', () => {
@@ -30,11 +35,11 @@ test('01 - Fast-check cardinality property', () => {
     fc.property(
       fc.dictionary(
         fc.string({ minLength: 1, maxLength: 3 }),
-        fc.array(fc.string(), { minLength: 1, maxLength: 5 }),
+        fc.array(fc.string(), { maxLength: 5 }),
       ),
       (dict) => {
-        const card = CardinalityEngine.calculateCardinality(dict);
-        return card >= 1;
+        const oracle = Object.values(dict).reduce((acc, values) => acc * values.length, 1);
+        return CardinalityEngine.calculateCardinality(dict) === oracle;
       },
     ),
   );

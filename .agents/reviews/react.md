@@ -115,3 +115,10 @@ npm test            → Test Files 13 passed (13) · Tests 215 passed (215)
   - Vitest hermetic suite: 13/13 files, 222/222 passed.
   - Playwright integration suite: 20/20 browser tests passed.
   - Typecheck: clean (`tsc --noEmit`).
+
+## Mastery revitalization lane (OpenCode delegated lane) · 2026-12-20
+
+- Completed mastery layers in all 12 modules (36 Study Cases, 36 Expert bullets), added `STUDY-PATH.md`, 6 pseudocode markers linked to `examples/lib/`, 4 positive + 9 negative TLA-ts specs with faithful mutants, repaired 159 exam schema issues (anchors/URLs/rationales/ordering/complete 65-row scoring key). Track tests and scoped root checks passed (225 tests + `test:tla` 0 issues).
+- Modeled stateful specs: `02-keyed-diff` (3 invariants), `03-fetch-machine` (2), `03-update-queue` (2), `05-lanes` (2).
+- TLA-ts triage: `12-virtual-window.ts`, `examples/09-compiler/compile.ts`, `examples/11-dom-platform/fake-view-transitions.ts`, `examples/07-rsc/flight.ts`, `examples/07-rsc/server.ts`, `examples/_shared/{internals,ssr}.ts`, `examples/setup.ts`, `examples/browser/**` — tla: not applicable — pure estimators, build-time transforms, browser/test harnesses with no pure state machine.
+- Residual: `npm run typecheck` reports 50 errors only in pre-existing `examples/browser/*.spec.ts` because `@playwright/test` is pinned but missing from the checkout's `node_modules`; non-browser TS typechecks clean; browser integration not run.

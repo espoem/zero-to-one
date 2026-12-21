@@ -135,6 +135,28 @@ When a BGP router receives multiple paths to the exact same prefix, it evaluates
 | **8** | **IGP Metric to NEXT_HOP** | Internal AS | **Lowest** IGP metric (OSPF/IS-IS) | Hot-potato routing: eject traffic from local AS as quickly as possible. |
 | **9** | **BGP Router ID** | Global tie-breaker | **Lowest** BGP Router ID | Final deterministic tie-breaker (lowest numerical 32-bit IP). |
 
+Implementation: [`../examples/lib/04-bgp-rpki.ts`](../examples/lib/04-bgp-rpki.ts) exports `compareBGPPaths`, `selectBestBGPRoute`, and `validateRPKI`.
+
+<!-- algorithm: BGP_BEST_PATH lib=../examples/lib/04-bgp-rpki.ts#compareBGPPaths -->
+
+```text
+BGP_BEST_PATH(candidate_a, candidate_b)
+  // invariant: the first differing attribute decides deterministically; ties fall through in RFC 4271 order to router_id
+  1 if weight(a) != weight(b) then return weight(b) - weight(a)
+  2 if local_pref(a) != local_pref(b) then return local_pref(b) - local_pref(a)
+  3 if locally_originated(a) != locally_originated(b) then prefer the originated path
+  4 if length(as_path(a)) != length(as_path(b)) then return length(a) - length(b)
+  5 if origin_rank(a) != origin_rank(b) then return origin_rank(a) - origin_rank(b)  // IGP < EGP < INCOMPLETE
+  6 if med(a) != med(b) then return med(a) - med(b)
+  7 if external(a) != external(b) then prefer eBGP over iBGP
+  8 if igp_metric(a) != igp_metric(b) then return igp_metric(a) - igp_metric(b)
+  9 return lexicographic_compare(router_id(a), router_id(b))
+```
+
+**Complexity:** $O(L)$ per comparator call where $L$ is the number of tie-break rules (constant 9); selecting the best of $N$ candidates costs $O(N \log N)$ by sorting or $O(N)$ with a single linear scan.
+
+**Optimizations:** Each attribute is compared only when all earlier attributes tie, so common cases such as differing `LOCAL_PREF` exit after one comparison; defaults (`weight = 0`, `localPref = 100`, `med = 0`) are folded into accessors so callers need not populate optional fields. The trade-off is that sorting all candidates to pick one costs more than a linear minimum scan, which is why production implementations use a single-pass best-so-far comparison.
+
 ---
 
 ## 4. Internet Pathologies: Route Leaks & BGP Hijacking
@@ -210,6 +232,26 @@ BGP border routers receive validated ROA tables from local RPKI validators via t
 2. **Invalid**: A ROA covers the prefix, but either the originating ASN does not match, or the advertised prefix is more specific than the permitted `maxLength`. **Modern production networks (Cloudflare, Telia, AT&T) discard Invalid routes immediately.**
 3. **NotFound (Unknown)**: No ROA exists covering the prefix. The route is accepted under standard BGP rules.
 
+<!-- algorithm: RPKI_ROV lib=../examples/lib/04-bgp-rpki.ts#validateRPKI -->
+
+```text
+RPKI_ROV(advertised_prefix, advertised_asn, roa_database)
+  // invariant: VALID requires a covering ROA whose ASN matches and whose maxLength admits the advertised length
+  1 covering <- empty list
+  2 for each roa in roa_database do
+  3   if roa.prefix covers advertised_prefix then append roa to covering
+  4 end for
+  5 if covering is empty then return NOT_FOUND
+  6 for each roa in covering do
+  7   if roa.asn = advertised_asn and advertised_length <= roa.maxLength then return VALID
+  8 end for
+  9 return INVALID
+```
+
+**Complexity:** $O(R)$ over $R$ ROAs in the local validator cache (a prefix-indexed tree can reduce this to $O(\log R)$).
+
+**Optimizations:** Filtering to covering ROAs first separates "no authority exists" (`NOT_FOUND`) from "authority exists but rejects the origin" (`INVALID`); checking all covering ROAs before returning `INVALID` permits overlapping authorizations for the same block. The trade-off is a linear scan of local ROAs per announcement unless a prefix trie or hash index is maintained.
+
 ![BGP-4 Best-Path Decision Waterfall and RPKI Route Origin Validation Animation](../assets/04-bgp-bestpath-and-rpki-rov-animated.svg)
 
 _Step-by-step mechanics:_ (1) Border routers validate incoming BGP `UPDATE`s via RTR (RFC 8210) against cryptographically signed ROAs, dropping `Invalid` sub-prefix hijacks (such as `/24` from an unauthorized ASN exceeding `maxLength /22`) before RIB installation. (2) Surviving `Valid` and `NotFound` candidates enter the RFC 4271 Best-Path waterfall (`LOCAL_PREF` → `AS_PATH` length → `Origin` → `MED` → `eBGP/iBGP` → `IGP metric` → `Router ID`), allowing economic peering policy (`LOCAL_PREF=200`) to outrank shorter transit paths.
@@ -270,6 +312,39 @@ Time t5: Amsterdam server sends TCP RST (Connection Aborted)!
 | **Interconnects** | Expensive Tier 1 transit provider monopolies. | Dense settlement-free peering at massive IXPs (DE-CIX, AMS-IX) handling $>10\text{ Tbps}$. | Eliminates transit costs and reduces inter-domain latency to direct optical cross-connects. |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Valley-Free Violation Turns One Customer Prefix into a Global Route Leak**
+
+- **Naive assumption / failure mode:** A network exports its full BGP table to all peers, assuming route origination policy on each neighbor will prevent transit traffic from looping back through a third provider.
+- **Mechanism and observable signal:** A customer multi-homed to two providers accidentally advertises routes learned from one provider back to the other; because the path is syntactically valid and often short, the leak propagates globally, and flow telemetry shows traffic entering a peering link for prefixes not owned by that peer.
+- **Production practice and trade-off:** Enforce prefix filters and explicit export policies per session, set maximum-prefix limits, and adopt ASPA or route-server filtering because origin validation alone does not detect a leaked path; strict filters protect the fabric but require accurate prefix registration and can drop legitimate new announcements until policy is updated.
+
+**Case 2: AS_PATH Prepending Fails to Steer Inbound Traffic**
+
+- **Naive assumption / failure mode:** Operators prepend their ASN several times on a backup transit session, assuming every network on the Internet will compare the longer path and prefer the primary link.
+- **Mechanism and observable signal:** Neighboring ASes may strip or normalize prepends, apply their own LOCAL_PREF or peering policy, or see a shorter path through a peer; inbound traffic continues arriving on the supposedly demoted link while outbound traffic uses the primary link, producing asymmetric paths visible in flow and looking-glass inspection.
+- **Production practice and trade-off:** Use provider-supported BGP communities and MED within adjacent ASes where available, verify routing from multiple external vantage points, and accept that inbound traffic engineering is advisory beyond your own AS boundary; communities give precise control only where each upstream supports them.
+
+**Case 3: Anycast BGP Withdrawal Leaves Long-Lived TCP Flows Reset by a Healthy PoP**
+
+- **Naive assumption / failure mode:** A PoP withdraws an Anycast prefix for maintenance and assumes existing connections fail over gracefully to another PoP because the destination IP remains reachable.
+- **Mechanism and observable signal:** The next in-flight TCP segment from an established client is routed to a different PoP whose kernel has no state for that 4-tuple, so it returns a TCP RST and the connection terminates immediately even though the service is healthy there.
+- **Production practice and trade-off:** Keep Anycast for connectionless discovery or short TLS edge sessions and drain long-lived flows with connection tracking or regional unicast addresses; state synchronization across PoPs allows migration but adds per-flow memory, replication, and failure modes of its own.
+
+## Expert and Niche Boundary Cases
+
+- **HIGHER LOCAL_PREF OVERRIDES A SHORTER AS_PATH — Trigger:** A paid transit route has `LOCAL_PREF=100` and a two-AS path while a settlement-free peering route has `LOCAL_PREF=200` and a three-AS path. **Observable signal:** Best-path selection picks the peering route with `localPref === 200`, rejecting the shorter transit path at the LOCAL_PREF step before AS_PATH length is compared. **Blast radius:** Wrong comparator ordering sends traffic onto expensive paid transit or violates peering economics for an entire AS. **Decision/containment rule:** Evaluate weight, then LOCAL_PREF, then local origination before comparing AS_PATH length. Proof: [`../examples/04-bgp-decision-and-rpki.test.ts`](../examples/04-bgp-decision-and-rpki.test.ts) › `"selects route with higher LOCAL_PREF despite longer AS_PATH (Economic Peering Rule)"` — asserts the selected route's `nextHop` is `198.51.100.2` with `localPref === 200`.
+- **Equal LOCAL_PREF falls through to shortest AS_PATH — Trigger:** Two routes have identical `LOCAL_PREF=100` and origin but AS_PATH lengths of three and two ASNs. **Observable signal:** The comparator returns the route with the two-AS path (`nextHop === '10.0.0.2'`). **Blast radius:** Forgetting path-length comparison or comparing lexicographically selects a longer path and wastes an AS hop on every flow to the prefix. **Decision/containment rule:** Compare AS_PATH lengths only after equal weight, LOCAL_PREF, and locally-originated status. Proof: [`../examples/04-bgp-decision-and-rpki.test.ts`](../examples/04-bgp-decision-and-rpki.test.ts) › `"selects shortest AS_PATH when LOCAL_PREF is equal"` — asserts `selectBestBGPRoute` returns the two-hop route at `10.0.0.2`.
+- **RPKI ROV rejects both wrong-ASN and sub-prefix over-length announcements — Trigger:** A ROA authorizes `198.51.100.0/22` for AS 64500 with `maxLength=22`, while an attacker announces the same prefix from AS 64555 or announces a more-specific `/24` from AS 64500. **Observable signal:** The first announcement is `INVALID` on ASN mismatch, the second is `INVALID` because `/24` exceeds `maxLength`, a valid matching announcement is `VALID`, and an uncovered prefix is `NOT_FOUND`. **Blast radius:** Without ROV, a shorter `/24` hijack captures traffic for the covered block regardless of AS_PATH length. **Decision/containment rule:** Treat any covered announcement that fails ASN or maxLength checks as Invalid and drop it at the border while leaving uncovered prefixes NotFound. Proof: [`../examples/04-bgp-decision-and-rpki.test.ts`](../examples/04-bgp-decision-and-rpki.test.ts) › `"detects and invalidates sub-prefix BGP hijack using RPKI ROV"` — asserts `VALID` for the authorized `/22`, `INVALID` for the wrong ASN, `INVALID` for the `/24` exceeding maxLength, and `NOT_FOUND` for an uncovered prefix.
+
+## Continuity
+
+- **Previous module:** [Module 03: IP Addressing, Longest Prefix Match & Internet Routing](03-ip-addressing-and-routing.md) defines prefix matching and ECMP/dual-stack forwarding that BGP populates and steers.
+- **Next module:** [Module 05: UDP Semantics, Sockets API & Kernel Event Multiplexing](05-udp-and-sockets.md) moves from inter-domain routing to transport-layer datagrams and kernel socket queues.
+- **Study path:** Stop 2 of 6 (Addressing & Interdomain Routing) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-packet-foundations-to-linux-operations).
+- **Cross-track ownership:** [architecture/security-identity · Module 04 §2: Certification Path Building & Validation (RFC 5280)](../../security-identity/modules/04-pki-x509-and-mtls.md#2-certification-path-building--validation-rfc-5280) owns general X.509 path validation and PKI trust anchors; this track owns the RPKI ROA/RTR/ROV application to BGP origin validation and Anycast routing mechanics.
 
 ## Interview Drill
 

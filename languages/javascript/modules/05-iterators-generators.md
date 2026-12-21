@@ -227,20 +227,26 @@ Mixing pitfall: attaching a `'data'` listener to a stream that is also consumed 
 
 ### Worked example: lazy in-order traversal of a binary search tree
 
-Recursive generators make tree traversals lazy, but each `yield*` level adds one delegation hop per element, so a tree of height _h_ costs O(_h_) per yielded value. An explicit stack gives O(1) amortised per element and constant-depth suspension:
+Recursive generators make tree traversals lazy, but each `yield*` level adds one delegation hop per element, so a tree of height _h_ costs O(_h_) per yielded value. An explicit stack, implemented in [`examples/lib/05-iterators.js`](../examples/lib/05-iterators.js), gives O(1) amortised per element and constant-depth suspension:
 
-```
-INORDER-ITER(root)
+<!-- algorithm: INORDER_ITER lib=../examples/lib/05-iterators.js#inorderIter -->
+
+```text
+INORDER_ITER(root)
 1  S ← empty stack;  x ← root
 2  while S is not empty or x ≠ NIL
-3      while x ≠ NIL                ▷ descend left, remembering the path
-4          PUSH(S, x);  x ← x.left
-5      x ← POP(S)
-6      YIELD x.key
-7      x ← x.right
+3      // invariant: yielded keys < every key in subtree(x) and every key on S, in ascending order
+4      while x ≠ NIL                // descend left, remembering the path
+5          // invariant: S contains ancestors of x whose left subtrees are being explored
+6          PUSH(S, x);  x ← x.left
+7      x ← POP(S)
+8      YIELD x.key
+9      x ← x.right
 ```
 
-**Loop invariant.** At the top of the outer loop, the keys already yielded are exactly the keys smaller than every key in the subtree rooted at _x_ and smaller than every node on _S_, in ascending order; _S_ holds the ancestors of _x_ whose left subtrees have been fully yielded but which have not been yielded themselves. **Termination:** each node is pushed and popped exactly once, so the loop runs Θ(_n_) times in total; amortised O(1) per `next()`.
+**Loop invariant.** At the top of the outer loop, the keys already yielded are exactly the keys smaller than every key in the subtree rooted at _x_ and smaller than every node on _S_, in ascending order; _S_ holds the ancestors of _x_ whose left subtrees have been fully yielded but which have not been yielded themselves. **Termination:** each node is pushed and popped exactly once, so the loop runs Θ(_n_) times in total; amortised O(1) per `next()`. **Complexity:** Θ(_n_) total time, O(_h_) stack space where _h_ is tree height.
+
+**Optimizations:** Replacing recursive `yield*` generator delegation with an explicit stack drops per-element resumption cost from O(_h_) delegation hops to O(1) amortised time (trading manual stack management for constant suspension depth and zero recursive generator frame allocations). A bounded TLA-ts spec checks this ascending-key invariant up to 3 insertions with keys in `{1, 2, 3}` (plus a seeded-bug mutant that swaps left/right).
 
 The example file implements both versions, checks with fast-check that they yield the sorted keys, and shows that `take(3)` on a 2,000-node left spine visits each spine node once (the initial descent) and yields only three keys: the rest of the traversal is never run.
 
@@ -343,6 +349,33 @@ AsyncFromSyncIterator (§27.1.5.1) wraps a sync iterator for `for await`: it awa
 | A polyfill or test helper patches `Array.prototype[Symbol.iterator]`; unrelated code changes behaviour and every array loop slows down | the iteration protocol is global and honoured everywhere; V8's array-iterator protector is invalidated | never patch built-in iteration; wrap instead |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `for await` over pre-created promises terminates the process on early rejection**
+
+- **Naive assumption / failure mode:** Passing an array of already-started promises `[slow, fails]` to `for await` assumes errors surface cleanly inside the loop's surrounding `try/catch` in array order.
+- **Mechanism and observable signal:** `AsyncFromSyncIterator` (§27.1.5) awaits elements sequentially, attaching a rejection handler to `fails` only after `slow` settles; if `fails` rejects earlier, Node's unhandled-rejection tracker emits an unhandled rejection and exits with code 1 before `slow` is logged.
+- **Production practice and trade-off:** Use `Promise.allSettled` (or `Promise.all`) for eagerly started promises and reserve `for await` for lazy async sources that start work on pull; `Promise.allSettled` attaches handlers synchronously at the cost of collecting all outcomes before processing starts.
+
+**Case 2: Degenerate-tree `yield*` depth vs explicit-stack lazy traversal**
+
+- **Naive assumption / failure mode:** Implementing a lazy tree iterator with nested `yield*` calls assumes laziness automatically gives O(1) cost per yielded element regardless of tree balance.
+- **Mechanism and observable signal:** Each `yield*` wraps a separate suspended generator frame, so pulling the first few keys from a 2,000-node left spine pays O(_h_) delegation hops per element; an explicit-stack generator visits the 2,000 spine nodes once during the initial descent and yields `[1, 2, 3]` with O(1) amortised cost per element.
+- **Production practice and trade-off:** Prefer an explicit stack (`examples/lib/05-iterators.js`) for recursive structures consumed via `take`/`find`, or balance trees (`algorithms/dsa` AVL/Red-Black); explicit stacks avoid frame-allocation overhead at the cost of managing the stack array manually.
+
+## Expert and Niche Boundary Cases
+
+- **`return()` invoked while an async generator is executing queues behind earlier requests — Trigger:** Calling `p1 = it.next()`, `p2 = it.return('done')`, and `p3 = it.next()` synchronously while `g()` is suspended at an internal `await`. **Observable signal:** Requests resolve strictly in FIFO queue order (`{ value: 1, done: false }`, `{ value: 'done', done: true }`, `{ value: undefined, done: true }`) and the generator's `finally` runs only after `p1` settles. **Blast radius:** Callers assuming `it.return()` immediately aborts an in-flight async generator step hang or process an extra yielded item before cleanup completes. **Decision/containment rule:** Pass an `AbortSignal` into the async generator to interrupt pending I/O immediately rather than expecting `return()` to preempt an in-flight `await`. Proof: [`../examples/05-iterators-generators.test.js`](../examples/05-iterators-generators.test.js) › `"return() issued while executing waits behind earlier requests"` — asserts the ordered `[r1, r2, r3]` settlements and `['start', 'finally']` log.
+- **`return()` returning a primitive violates `IteratorClose` only on normal early exit — Trigger:** Breaking out of a `for...of` loop whose iterator defines `return: () => 42`. **Observable signal:** `IteratorClose` (§7.4.11 step 6) throws `TypeError` on `break`, whereas a body exception would win over `return()`'s return value or throw. **Blast radius:** Hand-written cleanup iterators returning `undefined` or booleans from `return()` crash callers on `break`, early `return`, or `take()`. **Decision/containment rule:** Always return `{ value: undefined, done: true }` from custom `return()` methods so early-exit cleanup conforms to the iterator contract. Proof: [`../examples/05-iterators-generators.test.js`](../examples/05-iterators-generators.test.js) › `"NEGATIVE: a return() that yields a primitive is a TypeError on break"` — asserts `for (const _ of it) break` throws `TypeError`.
+- **ES2025 `for await` closes a sync generator when a yielded promise rejects — Trigger:** Iterating a synchronous `function*` that yields `Promise.reject(new Error('r'))` inside `for await`. **Observable signal:** `AsyncFromSyncIterator` awaits the yielded promise, throws `r` into the loop, and calls `return()` so the sync generator's `finally` block records `'closed'`. **Blast radius:** Pre-ES2025 code expecting the generator to remain open or leaking resources on rejected yielded promises behaves differently across runtimes lacking the ES2025 fix. **Decision/containment rule:** Verify target engine conformance when relying on `AsyncFromSyncIterator` auto-close, and wrap external handles with `using` or explicit `try/finally` inside the consumer. Proof: [`../examples/05-iterators-generators.test.js`](../examples/05-iterators-generators.test.js) › `"for await over a sync generator yielding a rejection throws and closes it (ES2025)"` — asserts rejection `/r/` and `log` equal to `['closed']`.
+
+## Continuity
+
+- **Previous module:** [Module 04: Objects, prototypes and classes](04-objects-prototypes-classes.md) defines the object internal methods and well-known symbol lookup underlying iteration.
+- **Next module:** [Module 06: Agents, realms, the job queue and the event loop](06-agents-realms-job-queue.md) specifies the job queue that drives async iterator request settlement and promise reactions.
+- **Study path:** Stop 5 in the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [algorithms/dsa · Module 06: Trees, heaps and priority queues](../../../algorithms/dsa/modules/06-trees-heaps-and-priority-queues.md#1-binary-tree-traversals--the-morris-o1-space-traversal) owns general tree traversal theory and Morris O(1)-space traversal; [technologies/nodejs · Module 05: Buffers, streams and backpressure](../../../technologies/nodejs/modules/05-buffers-streams-backpressure.md) owns stream backpressure mechanics; this track owns ECMA-262 iteration, generator, and async-generator protocols.
 
 ## Interview Drill
 

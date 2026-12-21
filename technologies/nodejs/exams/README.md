@@ -8,9 +8,9 @@
 | --- | --- | --- | --- | --- | --- |
 | OpenJS Node.js Application Developer | JSNAD | OpenJS Foundation / Linux Foundation | **Retired 2025-09-30** ([LF page](https://training.linuxfoundation.org/certification/jsnad), [notice](https://training.linuxfoundation.org/jsnad-cert-inactive/)) | performance-based, online proctored, tasks solved in a terminal and editor | **syllabus source**: its domain outline and weights shape domains D1–D9 |
 | OpenJS Node.js Services Developer | JSNSD | OpenJS Foundation / Linux Foundation | **Retired 2025-09-30** ([LF page](https://training.linuxfoundation.org/certification/jsnsd), [notice](https://training.linuxfoundation.org/jsnsd-cert-inactive/)) | performance-based, online proctored, two hours, tasks solved in a remote Linux desktop | **syllabus source**: its Servers and Services (70%) and Security (30%) domains shape D7, D8 and D11 |
-| **Senior Node.js backend interview** | — | industry format | — | knowledge and output-prediction questions, production scenarios, live coding of async/stream utilities, debugging walkthroughs | **primary target**: [interview.md](interview.md) (80 questions, 6 hands-on tasks, 40-question mock exam) |
+| **Experienced Node.js backend interview** | — | industry format | — | knowledge and output-prediction questions, production scenarios, live coding of async/stream utilities, debugging walkthroughs | **primary target**: [interview.md](interview.md) (80 questions, 6 hands-on tasks, 40-question mock exam) |
 
-**Decision.** Following AGENTS.md's priority order (official certification → recognised third-party exam → recognised interview format), and with both official exams retired, this track targets **the senior Node.js interview** as its primary format and uses the retired JSNAD and JSNSD outlines as a syllabus checklist, so that everything those exams tested is covered.
+**Decision.** Following AGENTS.md's priority order (official certification → recognised third-party exam → recognised interview format), and with both official exams retired, this track targets **the experienced Node.js interview** as its primary format and uses the retired JSNAD and JSNSD outlines as a syllabus checklist, so that everything those exams tested is covered.
 
 > **Exam delta (retired exams).** JSNAD and JSNSD tracked older LTS lines (the retired pages no longer state the exact version; preparation material from 2023–2025 targeted Node 18–20). Expect material written for them to predate: `require(esm)` and the `module-sync` condition, type stripping, the stable permission model (`--permission`, not `--experimental-permission`), `node:test` features added after 20 (snapshots, module mocks, `t.plan`), AsyncContextFrame, `module.registerHooks`, Fastify 5, the 64 KiB stream and Buffer-pool defaults, Temporal, and the removals in Node 26 (`writeHeader`, `_stream_*`). Answers in this track's bank follow Node 26 behaviour; where an older behaviour is still common, the question says so.
 
@@ -52,7 +52,7 @@ Domains and weights are taken from the official Linux Foundation certification p
 
 ### Interview format (primary target)
 
-There is no official weighting. These weights are this track's estimate of how often each area appears in senior Node.js backend interviews, cross-checked against the "Interview hot topics" of the track's research dossier and the retired JSNAD proportions. They define the question counts for `interview.md`.
+There is no official weighting. These weights are this track's estimate of how often each area appears in experienced Node.js backend interviews, cross-checked against the "Interview hot topics" of the track's research dossier and the retired JSNAD proportions. They define the question counts for `interview.md`.
 
 | # | Domain / objectives | Weight | Modules | Examples (verification) | Target questions | Status |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -98,11 +98,11 @@ This section is the drafter's brief. The primary author reviews and corrects the
 
 **Question types.** Each domain mixes `single`, `multi`, `scenario` (a production incident: symptoms, then "what is the most likely cause / best next step"), and `ordering` (put event-loop outputs, lifecycle steps or shutdown steps in order). Output-prediction questions must say whether the snippet runs as CommonJS or as an ES module (the answer differs, [module 02 §3.2](../modules/02-event-loop.md#3-processnexttick-vs-microtasks)).
 
-**Difficulty.** 1 = solid mid-level, 2 = senior, 3 = harder than typical interviews (internals, version-specific behaviour). At least 15 questions at difficulty 3, spread over at least six domains.
+**Difficulty.** 1 = solid mid-level, 2 = experienced practitioner, 3 = harder than typical interviews (internals, version-specific behaviour). At least 15 questions at difficulty 3, spread over at least six domains.
 
 **Answers.** Every question: the correct option(s), a concise explanation grounded in a module, **why each distractor is wrong**, a module link **with an anchor that exists** (the list of valid anchors is in the review file's drafter spec), and one official documentation URL. Every factual claim in an answer must already be stated in a module or proven by a test; the drafter must not introduce new facts.
 
-**Hands-on tasks (H).** Six live-coding tasks, each solvable in 15–30 minutes, each with a verification test in [exam-hands-on.test.ts](../examples/exam-hands-on.test.ts) that imports the candidate's solution from the path in the `SOLUTIONS` environment variable (default: [exam-solutions.ts](../examples/exam-solutions.ts), the reference solutions), following the pattern of `languages/javascript/examples/exam-hands-on.test.js`:
+**Hands-on tasks (H).** Six live-coding tasks, each solvable in 15–30 minutes, each with a verification test in [exam-hands-on.test.ts](../examples/exam-hands-on.test.ts) that imports the candidate's solution from the path in the `SOLUTIONS` environment variable (default: [exam-solutions.ts](../examples/lib/exam-solutions.ts), the reference solutions), following the pattern of `languages/javascript/examples/exam-hands-on.test.js`:
 
 1. `promisifyOnce(fn)`: promisify an error-first function and guard against double callbacks (D4).
 2. `LineSplitter` or a length-prefixed `FrameDecoder` Transform with a maximum frame size (D5).

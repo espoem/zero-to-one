@@ -65,3 +65,10 @@
 ## Resolution of findings (2026-10-30)
 
 All findings resolved before final gate. Track is verified, tested, fully documented, and ready for fast-forward merge into `main`.
+
+## Mastery revitalization lane (OpenCode delegated lane) · 2026-12-20
+
+- Completed mastery layers in all 15 modules (38 Study Cases, 45 Expert bullets), added `STUDY-PATH.md`, 8 pseudocode markers linked to Python `examples/lib/`, 5 TS TLA-ts specs were removed because TLA-ts cannot import Python; stateful Python semantics are covered by pytest/Hypothesis, anchored all exam Refs, and added a complete 80-row scoring key. Track gates and scoped root checks passed (106 pytest + mypy/ruff clean).
+- Removed TLA-ts mirrors: the five former TS mirror specs (`05-generator-state`, `07-import-cache`, `10-queue-shutdown`, `14-orchestrator-drain`, `15-request-lifecycle`) and their mutants were deleted because TLA-ts cannot import Python; pytest/Hypothesis is the proof for those state machines.
+- TLA-ts triage: `c3_mro.py`, `cyclic_gc.py`, `safe_path.py`, `asgi_boundary.py` — tla: not applicable — pure deterministic/stateless helpers; stateful Python modules (`import_machinery.py`, `queue_state.py`, `orchestrator.py`, generator/request lifecycles) are triaged as `tla: not applicable — TLA-ts cannot import Python; stateful semantics covered by pytest/Hypothesis` and tested by pytest.
+- Tooling note: `pseudocode-check` parses Python definitions directly after comment stripping; the former shim comments and TS mirrors were removed.

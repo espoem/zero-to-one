@@ -3,9 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
-import { check, interleavings, run, type Step } from './src/interleave.ts';
-import { NearCache, TrackingServer, type Msg } from './src/nearcache.ts';
-import { SwrCache } from './src/swr.ts';
+import { check, interleavings, run, type Step } from './lib/interleave.ts';
+import { NearCache, TrackingServer, type Msg } from './lib/nearcache.ts';
+import { SwrCache } from './lib/swr.ts';
 
 test('interleavings: C(4,2) = 6 merges that keep program order', () => {
   const all = interleavings(['a1', 'a2'], ['b1', 'b2']);

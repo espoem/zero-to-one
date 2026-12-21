@@ -1,122 +1,11 @@
-import test from 'node:test';
+import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { AbdRegister, ChainReplication, type ReplicaCell } from './lib/05-replication-quorums.ts';
 
-/**
- * Replicated node storing (version, value).
- */
-export interface ReplicaCell {
-  version: number;
-  val: number;
-}
+export { AbdRegister, ChainReplication, type ReplicaCell };
 
-/**
- * ABD Register (Attiya, Bar-Noy, Dolev 1995):
- * Implements a linearizable single-writer multi-reader (SWMR) register over quorums
- * by executing Read-Repair during every read.
- */
-export class AbdRegister {
-  readonly replicas: ReplicaCell[];
-  readonly N: number;
-  readonly R: number;
-  readonly W: number;
-
-  constructor(replicasCount = 3) {
-    this.N = replicasCount;
-    this.R = Math.floor(replicasCount / 2) + 1; // majority
-    this.W = Math.floor(replicasCount / 2) + 1; // majority
-    this.replicas = Array.from({ length: replicasCount }, () => ({ version: 0, val: 0 }));
-  }
-
-  /**
-   * Write Phase:
-   * 1. Query read quorum to discover max version.
-   * 2. Increment version and write to write quorum.
-   */
-  write(newVal: number, quorumIndices: number[]): number {
-    let maxVer = 0;
-    for (const idx of quorumIndices) {
-      if (this.replicas[idx]!.version > maxVer) {
-        maxVer = this.replicas[idx]!.version;
-      }
-    }
-    const nextVer = maxVer + 1;
-    for (const idx of quorumIndices) {
-      this.replicas[idx]!.version = nextVer;
-      this.replicas[idx]!.val = newVal;
-    }
-    return nextVer;
-  }
-
-  /**
-   * Read Phase:
-   * 1. Query read quorum to find highest version.
-   * 2. CRUCIAL STEP (Read-Repair): Write highest value back to a write quorum before returning!
-   */
-  readWithRepair(readQuorum: number[], repairQuorum: number[]): number {
-    let maxVer = -1;
-    let maxVal = 0;
-
-    // Step 1: Read quorum
-    for (const idx of readQuorum) {
-      if (this.replicas[idx]!.version > maxVer) {
-        maxVer = this.replicas[idx]!.version;
-        maxVal = this.replicas[idx]!.val;
-      }
-    }
-
-    // Step 2: Read-Repair write back
-    for (const idx of repairQuorum) {
-      if (this.replicas[idx]!.version < maxVer) {
-        this.replicas[idx]!.version = maxVer;
-        this.replicas[idx]!.val = maxVal;
-      }
-    }
-
-    return maxVal;
-  }
-
-  /**
-   * Naive read without repair (vulnerable to linearizability violation).
-   */
-  readNaive(readQuorum: number[]): number {
-    let maxVer = -1;
-    let maxVal = 0;
-    for (const idx of readQuorum) {
-      if (this.replicas[idx]!.version > maxVer) {
-        maxVer = this.replicas[idx]!.version;
-        maxVal = this.replicas[idx]!.val;
-      }
-    }
-    return maxVal;
-  }
-}
-
-/**
- * Chain Replication implementation.
- */
-export class ChainReplication {
-  private readonly nodes: number[];
-
-  constructor(chainLength = 3) {
-    this.nodes = new Array<number>(chainLength).fill(0);
-  }
-
-  write(val: number): boolean {
-    // Pipelined: Head -> Middle -> Tail
-    for (let i = 0; i < this.nodes.length; i++) {
-      this.nodes[i] = val;
-    }
-    return true; // Tail confirmed
-  }
-
-  readTail(): number {
-    // Reads served strictly by Tail
-    return this.nodes[this.nodes.length - 1]!;
-  }
-}
-
-test('Module 05: Replication Protocols, Quorums & ABD', async (t) => {
-  await t.test('Naive quorum without read-repair demonstrates new-then-old anomaly', () => {
+describe('Module 05: Replication Protocols, Quorums & ABD', () => {
+  test('Naive quorum without read-repair demonstrates new-then-old anomaly', () => {
     const reg = new AbdRegister(3); // nodes 0, 1, 2. Majority = 2
 
     // Writer writes W(1) to node 0 only (interrupted/delayed write)
@@ -132,7 +21,7 @@ test('Module 05: Replication Protocols, Quorums & ABD', async (t) => {
     assert.equal(r2, 0); // VIOLATION: saw old data after new data was observed!
   });
 
-  await t.test('ABD protocol with Read-Repair restores linearizability', () => {
+  test('ABD protocol with Read-Repair restores linearizability', () => {
     const reg = new AbdRegister(3);
 
     // Partial write to node 0
@@ -149,7 +38,7 @@ test('Module 05: Replication Protocols, Quorums & ABD', async (t) => {
     assert.equal(r2, 1); // Fixed!
   });
 
-  await t.test('Chain Replication guarantees linearizable reads at tail', () => {
+  test('Chain Replication guarantees linearizable reads at tail', () => {
     const chain = new ChainReplication(3);
     assert.equal(chain.readTail(), 0);
 

@@ -229,18 +229,19 @@ The root cause class is **unsafe deserialisation**: the reply decoder (the inver
 
 Hardening the decoder surfaced more issues. All are in the same three packages and are fixed per release line:
 
-| CVE | Published | Type | CVSS | Fixed in (19.0 / 19.1 / 19.2) |
+| CVE | Published | Type | CVSS | Fixed in (19.0 / 19.1 / 19.2 / 19.3) |
 | --- | --- | --- | --- | --- |
 | CVE-2025-55182 | 2025-12-03 | **RCE** via Server Function payload decoding | 10.0 | 19.0.1 / 19.1.2 / 19.2.1 |
 | CVE-2025-55184 | 2025-12-11 | DoS: infinite loop on deserialisation | 7.5 | 19.0.2 / 19.1.3 / 19.2.2 (incomplete) |
 | CVE-2025-55183 | 2025-12-11 | Source code exposure: a Server Function's source returned via stringification | 5.3 | 19.0.2 / 19.1.3 / 19.2.2 |
 | CVE-2025-67779 | 2025-12-11/12 | DoS: incomplete fix of 55184 | 7.5 | 19.0.3 / 19.1.4 / 19.2.3 |
 | CVE-2026-23864 | 2026-01-26 | DoS: crashes, OOM, CPU | 7.5 | 19.0.4 / 19.1.5 / 19.2.4 |
-| CVE-2026-23869 | 2026-04-08 | DoS: CPU for up to a minute | 7.5 | 19.0.5 / 19.1.6 / 19.2.5 (unverified, inferred from affected ranges) |
-| CVE-2026-23870 | 2026-05 (unverified) | DoS: OOM / CPU | 7.5 | 19.0.6 / 19.1.7 / 19.2.6 (unverified) |
-| CVE-2026-44907 | 2026-07 (unverified) | DoS: OOM / CPU | 7.5 | 19.0.8 / 19.1.9 / 19.2.8 (unverified) |
+| CVE-2026-23869 | 2026-04-08 | DoS: CPU for up to a minute | 7.5 | 19.0.5 / 19.1.6 / 19.2.5 |
+| CVE-2026-23870 | 2026-05-06 | DoS: OOM / CPU | 7.5 | 19.0.6 / 19.1.7 / 19.2.6 |
+| CVE-2026-44907 | 2026-07-21 | DoS: excessive CPU | 7.5 | 19.0.8 / 19.1.9 / 19.2.8 |
+| CVE-2026-126187 | 2026-11-10 | **Critical RCE** via crafted RSC payloads | Critical | 19.0.9 / 19.1.10 / 19.2.9 / 19.3.1 (19.3.0 affected) |
 
-Sources: the [12-11 React follow-up post](https://react.dev/blog/2025/12/11/denial-of-service-and-source-code-exposure-in-react-server-components) (55183/55184/67779/23864), GitLab and OSV advisory databases for the 2026 IDs. 19.3.0 (2026-09-09) was released after all of them. The 2026-10-14 releases (19.3.1 and 19.0.9/19.1.10/19.2.9 on the same day) had no published advisory at the time of verification (2026-10-29) _(unverified whether they contain security fixes)_ — take the latest patch of your line regardless.
+Sources: the [12-11 React follow-up post](https://react.dev/blog/2025/12/11/denial-of-service-and-source-code-exposure-in-react-server-components) (55183/55184/67779/23864); GitHub advisories GHSA-479c-33wc-g2pg (CVE-2026-23869), GHSA-rv78-f8rc-xrxh (CVE-2026-23870) and GHSA-wx67-qw84-cm4g (CVE-2026-44907) with their OSV records. 19.3.0 (2026-09-09) was released after all of them. The 2026-10-14 releases (19.3.1 and 19.0.9/19.1.10/19.2.9 on the same day) had no published advisory at the time of verification (2026-10-29), but were later published as the fixes for CVE-2026-126187 (GHSA-xqc2-xf4c-x3h3, critical, published 2026-11-10: unauthenticated RCE via crafted RSC payloads in the rare case where responses transport multiple typed arrays and an attacker-controlled value; affects 19.0.0–19.0.8, 19.1.0–19.1.9, 19.2.0–19.2.8 and 19.3.0) — take the latest patch of your line regardless.
 
 The source-exposure CVE is instructive: _"Only secrets in source code may be exposed"_, i.e. hard-coded keys in Server Function bodies; runtime `process.env` values were not. Never hard-code secrets, even in server-only code.
 
@@ -300,6 +301,40 @@ The version-gate tests ("the version gate itself…", "the installed react-serve
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A Client Component imports a Server Component module and pulls the server graph into the browser build**
+
+- **Naive assumption / failure mode:** A `"use client"` component imports a data-loading Server Component directly, assuming the server module stays on the server while its rendered output is used on the client.
+- **Mechanism and observable signal:** Everything imported by a client module is client code in the server-graph boundary rules, so the server module and its database or Node-only imports are pulled into the client bundle or fail to resolve; the observable signal is a bundler error for a server-only package or server source appearing in the browser bundle.
+- **Production practice and trade-off:** Invert the direction: render the Client Component from a Server Component and pass server-rendered content as `children` or serialisable props; the trade-off is explicit composition and prop boundaries instead of direct imports.
+
+**Case 2: `cache(fn)` misses deduplication when called with fresh object arguments**
+
+- **Naive assumption / failure mode:** Two Server Components call a module-level `cache(async (filter) => …)` helper with `{ id: "1" }` object literals and expect one database hit per request.
+- **Mechanism and observable signal:** `cache` memoises per request by `Object.is` per argument, so two freshly allocated objects are different cache keys; the observable signal is two `db hit 1` log entries in one request instead of one.
+- **Production practice and trade-off:** Pass primitive keys, or normalise objects into a stable key before the cached function, and keep `cache` at module scope; the trade-off is a narrower function signature against per-request deduplication working as intended.
+
+**Case 3: Serving a development Flight build exposes source paths and timings**
+
+- **Naive assumption / failure mode:** A staging server that uses a development build for easier debugging is expected to expose only the same row tags as production Flight output.
+- **Mechanism and observable signal:** Flight DEV builds add `D` and `J` debug rows containing component names, timings and absolute source file paths, so the observable stream (and inlined Flight payload) contains internal file paths and server-side structure not present in production rows.
+- **Production practice and trade-off:** Serve only `NODE_ENV=production` builds from any reachable server or staging host, and strip inlined Flight debug payloads from public responses; the trade-off is losing owner stacks and debug metadata outside local development.
+
+## Expert and Niche Boundary Cases
+
+- **Rich Flight values survive except that `undefined`-valued keys disappear — Trigger:** send a props object containing `Date`, `Map`, `Set`, `BigInt`, `undefined`, `NaN`, `-0`, `±Infinity`, bytes, and a Promise from a Server Component to a Client Component. **Observable signal:** the raw rows contain `$D`, `$n`, and `$@` reference tags; after decoding, every value keeps its type and sign except `'undef' in v` is false. **Blast radius:** presence checks, default-parameter merges and object spreads diverge between server and client code, while class instances and plain functions still fail serialisation outright. **Decision/containment rule:** design boundary props as explicit DTOs with nullable fields rather than relying on `undefined` keys, and keep class instances on the server. Proof: [`../examples/07-rsc/rsc.test.tsx`](../examples/07-rsc/rsc.test.tsx) › `"rich values survive the boundary: Date, Map, Set, BigInt, undefined, NaN, -0, ±Infinity, bytes, Promise"` — asserts each encoded form and decoded value, including the absent `undef` key and the resolved Promise.
+- **A Server Component can provide a client Context directly in 19.3 — Trigger:** a Server Component rendered in the `react-server` process imports a client `UserContext` and renders it as a provider around a client consumer. **Observable signal:** the Flight stream decodes and `renderToString` produces `<p>hello <!-- -->ada</p>`. **Blast radius:** on older React versions this pattern needs a `"use client"` wrapper, so a mix of versions fails or silently pulls the layout into the client graph. **Decision/containment rule:** keep context creation in a client module, provide it from Server Components only when the entire runtime is on 19.3+, and verify with a server-graph test. Proof: [`../examples/07-rsc/rsc.test.tsx`](../examples/07-rsc/rsc.test.tsx) › `"19.3: a Server Component renders a client Context as its provider"` — asserts the server-rendered Flight output decodes to the context value `ada`.
+- **Patched-version gates are per release line, not a single floor — Trigger:** run the security version gate over old and new patch versions of every 19.x line. **Observable signal:** the gate rejects `19.2.0`, `19.2.1`, `19.2.5`, `19.2.7`, and `19.0.7`, while accepting `19.2.9`, `19.1.10`, `19.0.9`, and `19.3.1`; and rejects `19.2.8`, `19.1.9`, `19.0.8`, and `19.3.0`; the installed `react-server-dom-webpack` also equals the `react` and `react-dom` versions. **Blast radius:** updating only for CVE-2025-55182 (19.2.1) leaves follow-up DoS and source-exposure fixes missing, while a wrong floor lets a vulnerable patch through CI. **Decision/containment rule:** encode the per-line floor table, bump it with every advisory, and fail CI on any installed version below the floor or any version mismatch across the three packages. Proof: [`../examples/07-rsc/rsc.test.tsx`](../examples/07-rsc/rsc.test.tsx) › `"the version gate itself: vulnerable versions are rejected"` — asserts the vulnerable and patched boundary versions per line.
+
+## Continuity
+
+- **Previous module:** [Module 06: Suspense, Streaming SSR & Hydration](06-suspense-streaming-ssr-and-hydration.md) supplies the streaming shell, Suspense boundaries and hydration model that Flight composes with.
+- **Next module:** [Module 08: Actions, Forms & Optimistic UI](08-actions-forms-and-optimistic-ui.md) builds client-side mutations on top of Server Functions, form actions and optimistic state.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 07 of 12, the server/client boundary after streaming SSR and before actions.
+- **Cross-track ownership:** [languages/javascript · Module 08 §6: Package exports and conditions at runtime](../../../languages/javascript/modules/08-modules.md#6-package-exports-and-conditions-at-runtime) owns export conditions and runtime module resolution; this track adds the `react-server` condition, two module graphs and Flight references.
+- **Cross-track ownership:** [architecture/security-identity · Module 11 §2: A01:2025 — Broken Access Control, SSRF & DNS Rebinding](../../../architecture/security-identity/modules/11-web-and-api-vulnerability-classes.md#2-a012025--broken-access-control-ssrf--dns-rebinding) owns access-control and IDOR taxonomy; this track adds the Server Function authorization/validation checklist and the RSC advisory history.
+
 ## Interview Drill
 
 <details><summary>1. What is a React Server Component and what can't it do?</summary>
@@ -334,5 +369,5 @@ They are public HTTP endpoints with attacker-controlled arguments; hiding a butt
 
 <details><summary>7. Describe CVE-2025-55182 and how you would respond.</summary>
 
-A CVSS 10 unauthenticated RCE in the RSC reply decoder (`react-server-dom-*` 19.0.0–19.2.0), reachable in any RSC app even without Server Functions; fixed in 19.0.1/19.1.2/19.2.1, with follow-up DoS and source-exposure fixes through 2026 (current floors 19.0.8/19.1.9/19.2.8, or any 19.3). Response: upgrade the framework/`react-server-dom-*` in lockstep with react, redeploy, rotate secrets hard-coded in server functions, add a CI version gate and update bot, and treat the endpoint as untrusted input.
+A CVSS 10 unauthenticated RCE in the RSC reply decoder (`react-server-dom-*` 19.0.0–19.2.0), reachable in any RSC app even without Server Functions; fixed in 19.0.1/19.1.2/19.2.1, with follow-up DoS and source-exposure fixes through 2026 (current floors 19.0.9/19.1.10/19.2.9, or 19.3.1+ after CVE-2026-126187). Response: upgrade the framework/`react-server-dom-*` in lockstep with react, redeploy, rotate secrets hard-coded in server functions, add a CI version gate and update bot, and treat the endpoint as untrusted input.
 </details>

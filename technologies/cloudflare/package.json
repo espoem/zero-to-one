@@ -5,9 +5,10 @@
   "description": "Executable proofs, edge isolate simulations, and architectural models for the Zero-to-One Cloudflare track",
   "type": "module",
   "scripts": {
-    "test": "npm run test:unit && npm run test:workerd",
-    "test:unit": "node --experimental-strip-types --test \"examples/0[1-5]*.test.ts\"",
-    "test:workerd": "vitest run examples/06-workerd-bindings.test.ts",
+    "test": "npm run test:unit && npm run test:workerd && npm run test:tla",
+    "test:unit": "node ../../tools/test-glob/run.mjs unit",
+    "test:workerd": "node ../../tools/test-glob/run.mjs workerd",
+    "test:tla": "node ../../tools/tla-check/run.mjs examples/tla",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "oxlint -c ../../.oxlintrc.json .",
     "fmt": "oxfmt -c ../../.oxfmtrc.json .",
@@ -26,5 +27,25 @@
   },
   "engines": {
     "node": ">=22"
+  },
+  "zeroToOneTestGlobs": {
+    "unit": [
+      "examples/**/*.test.ts",
+      "!examples/**/*workerd*.test.ts"
+    ],
+    "workerd": [
+      "examples/**/*workerd*.test.ts"
+    ]
+  },
+  "zeroToOneTestRunners": {
+    "unit": [
+      "node",
+      "--experimental-strip-types",
+      "--test"
+    ],
+    "workerd": [
+      "node_modules/.bin/vitest",
+      "run"
+    ]
   }
 }

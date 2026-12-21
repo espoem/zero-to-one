@@ -241,6 +241,41 @@ except* KeyError as eg:
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Generator cleanup left to garbage collection**
+
+- **Naive assumption / failure mode:** A generator acquires a lock, file, or transaction before a `yield` and relies on code after the `yield` or in `finally` running when the consumer stops iterating.
+- **Mechanism and observable signal:** A suspended generator runs its `finally` block only when resumed to completion, explicitly closed, or finalized by the garbage collector; if a reference survives in a cache or cycle, cleanup is delayed indefinitely, and the observable signal is a held lock, an unclosed-file warning, or a late audit log after the operation supposedly ended.
+- **Production practice and trade-off:** Wrap generators with `contextlib.closing`, close them explicitly in a `finally`, or expose a context manager around the generator lifetime; the trade-off is explicit lifecycle plumbing in exchange for deterministic release.
+
+**Case 2: Manual loop delegation loses bidirectional generator protocol**
+
+- **Naive assumption / failure mode:** A wrapper generator delegates to a subgenerator with `for item in subgenerator: yield item`, assuming the wrapper is equivalent to `yield from`.
+- **Mechanism and observable signal:** The manual loop forwards only yielded values; values sent with `.send()` are not delivered to the subgenerator's suspended `yield` expression, and `.throw()` or `.close()` does not reach the subgenerator directly, so recovery handlers in the child do not run and cleanup can be skipped; the observable signal is a `TypeError` for early non-`None` sends or missing exception recovery in the child.
+- **Production practice and trade-off:** Use `yield from` when forwarding the full protocol or implement explicit forwarding for `send`, `throw`, and `close`; the trade-off is that `yield from` couples the wrapper transparently to the subgenerator's return value and exception semantics.
+
+**Case 3: Suppressing exceptions across a concurrent batch**
+
+- **Naive assumption / failure mode:** Code wraps a concurrent batch in `try/except Exception` and expects all failures to be handled by one handler, or uses a single `except*` clause without checking the unhandled remainder.
+- **Mechanism and observable signal:** Concurrent failures arrive as an `ExceptionGroup`; `except*` splits matching sub-exceptions into a new group and re-raises unmatched sub-exceptions as a residual group, so generic `except Exception` sees the whole group while multiple `except*` clauses can each run; the observable signal is an unhandled `ExceptionGroup` after partial handling or a handler firing more than once for one raise.
+- **Production practice and trade-off:** Handle each expected exception type with `except*` and explicitly handle or log the residual group, and avoid treating an `ExceptionGroup` as a single scalar failure; the trade-off is more structured error-handling code in exchange for not silently dropping sibling failures.
+
+## Expert and Niche Boundary Cases
+
+- **`StopIteration` inside a generator becomes `RuntimeError` — Trigger:** A `next()` call or custom iterator inside a generator body raises `StopIteration` that the generator does not catch. **Observable signal:** PEP 479 converts the escaping `StopIteration` into `RuntimeError: generator raised StopIteration` rather than ending iteration normally. **Blast radius:** Helpers that call `next(inner)` without a default value can crash a streaming pipeline that previously looked like normal completion. **Decision/containment rule:** Use `next(inner, sentinel)` or catch `StopIteration` explicitly inside generator bodies and return a value instead. Proof: non-executable — the pytest suite has no generator raising `StopIteration` inside its body to assert PEP 479 conversion to `RuntimeError`; `test_generator_close_and_ignored_exit_runtime_error` covers ignored `GeneratorExit` instead; see [§2](#2-generators--frame-suspension-mechanics).
+- **`__exit__` suppressing `BaseException` cancellation — Trigger:** A context manager catches a broad exception including `KeyboardInterrupt`, `SystemExit`, or `asyncio.CancelledError` and returns `True` from `__exit__`. **Observable signal:** The `with` block completes normally instead of propagating the cancellation or shutdown signal. **Blast radius:** Shutdown and cancellation can be swallowed deep in a library, hanging graceful termination. **Decision/containment rule:** Return a truthy `__exit__` value only for the specific expected exception types and let `BaseException` cancellation propagate unless cleanup is explicitly shielding it. Proof: non-executable — the pytest suite tests `__exit__` returning `True` for `ValueError` and propagating `KeyError`, but has no `BaseException` cancellation-suppression test; see [§5.1](#51-protocol-specification).
+- **`ExitStack.pop_all()` transfers cleanup ownership — Trigger:** Code enters several resources on an `ExitStack`, then returns the stack to a caller without calling `pop_all()`. **Observable signal:** Leaving the original `with ExitStack()` block closes the resources before the caller can use them; calling `pop_all()` instead returns a new stack that owns the callbacks and leaves the original inert. **Blast radius:** Factory functions returning multi-resource handles either use closed resources or leak them. **Decision/containment rule:** Use `pop_all()` when transferring ownership of dynamically acquired resources and close the returned stack in the receiving scope. Proof: non-executable — the pytest suite has no `ExitStack.pop_all()` ownership-transfer test; `test_exit_stack_dynamic_unwinding` covers LIFO unwinding only; see [§5.2](#52-dynamic-resource-management-contextlibexitstack).
+
+## Continuity
+
+- **Previous module:** [Module 04: Descriptors, Metaclasses & Attribute Machinery](04-descriptors-metaclasses-and-attributes.md) explained how protocols such as `__iter__` and `__enter__` are dispatched through attribute machinery; this module uses those protocols for lazy streams and cleanup.
+- **Next module:** [Module 06: Type System, Generics & Modern Annotations](06-type-system-and-annotations.md) adds static contracts for iterables, generators, callbacks, and context-managed resources.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — this is stop 05 of 15 on the ordered route, covering iteration, generator frame suspension, delegation, context managers, and `except*`.
+- **Cross-track ownership:** [languages/javascript · Module 05 §2: Generators](../../../languages/javascript/modules/05-iterators-generators.md#2-generators) owns the language-neutral iterator and generator protocol theory; this track adds CPython `PyGenObject` frame states, `GeneratorExit` handling, `ExitStack`, and PEP 654 exception groups.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. What is the fundamental difference between an Iterable and an Iterator in Python?</summary>

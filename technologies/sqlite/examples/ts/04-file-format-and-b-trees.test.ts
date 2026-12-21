@@ -2,7 +2,7 @@
 import { test, describe, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, statSync } from 'node:fs';
-import { open, scalar, tempDir } from './helpers.ts';
+import { open, scalar, tempDir } from './lib/helpers.ts';
 import {
   parseHeader,
   decodeVarint,
@@ -12,7 +12,7 @@ import {
   parseTableLeafCell,
   localPayloadSize,
   serialTypeSize,
-} from './file-format.ts';
+} from './lib/file-format.ts';
 
 const tmp = tempDir();
 after(() => tmp.cleanup());

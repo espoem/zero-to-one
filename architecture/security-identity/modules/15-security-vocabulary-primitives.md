@@ -96,6 +96,7 @@ Security vocabulary is where imprecision becomes exploitable. "We use MFA" means
 | **Mandatory Access Control (SELinux / AppArmor / Seatbelt)** | Kernel-enforced per-process policy limiting file/network/syscall access even for root; discretionary permissions alone are bypassable by compromised processes. |
 | **MicroVM Hardware Isolation (Firecracker / Kata)** | Per-workload virtual machines with minimal device models, giving a hardware boundary where shared-kernel containers are not. |
 | **Distroless & Scratch Minimal Images** | Shipping only the runtime and app, no shell or package manager, shrinking the attack surface and CVE inventory. |
+| **Cloud Access Security Broker (CASB)** | Inline or API-based control point between cloud users and SaaS/IaaS that enforces authentication, DLP, shadow-IT discovery and activity logging; complements, rather than replaces, endpoint and network controls. |
 | **Bastion-Free Zero-Trust Access** | Identity-aware proxies replacing jump hosts, so access is per-user/device/workload with audit, not network position. |
 | **Instance Metadata Service Hardening (IMDSv2)** | Requiring session-token (and hop-limit) requests to metadata, mitigating SSRF theft of instance credentials. |
 | **DNSSEC & Encrypted DNS (DoH / DoT)** | Authenticating DNS answers and encrypting queries, closing spoofing and on-path observation gaps. |
@@ -147,8 +148,12 @@ Security vocabulary is where imprecision becomes exploitable. "We use MFA" means
 | **Anomaly-Based Behavioral Detection** | Flagging deviations from learned baselines (impossible travel, unusual volume); high recall but needs triage because false positives dominate. |
 | **Automated Containment & SOAR Playbooks** | Scripted response (isolate host, revoke token, block IP) with human approval gates, compressing the window between detection and containment. |
 | **Forensic Readiness & Chain of Custody** | Pre-positioned logging and evidence handling that survives legal scrutiny; without it, incident findings cannot be used or trusted. |
-| **Purple Teaming & Adversary Emulation** | Attack simulations mapped to real techniques (MITRE ATT&CK) with defenders in the loop, validating detection rather than only offence. |
+| **Purple Teaming & Adversary Emulation** | Attack simulations mapped to real techniques (MITRE ATT&CK) with defenders in the loop; **red teaming** runs no-notice adversary emulation against operational defenders to test response, while purple teaming validates detection rather than only offence. |
 | **Assumption of Breach Mindset** | Designing as if compromise has occurred (segmentation, least privilege, monitoring) instead of betting everything on prevention. |
+| **Service-Level Agreement (SLA)** | A contract specifying measurable service-availability, latency and support commitments plus remedies or financial penalties for breaches; operational SLOs and SLIs are the internal engineering counterparts. |
+| **NIST Cybersecurity Framework (CSF) 2.0** | A voluntary risk-management framework organized around Govern, Identify, Protect, Detect, Respond and Recover functions, used to prioritize security program outcomes rather than prescriptive controls. |
+| **SOC 2 (System and Organization Controls 2)** | An AICPA attestation report over a service organization's controls against the Trust Services Criteria (security, availability, processing integrity, confidentiality, privacy), issued by an independent auditor. |
+| **Plan of Action and Milestones (POA&M)** | A governance register documenting known control weaknesses, planned remediation actions, owners and due dates, used to track risk acceptance and closure under frameworks such as FedRAMP and FISMA. |
 | **Ransomware Immutable Backups (3-2-1-1-0)** | 3 copies, 2 media, 1 offsite, 1 immutable/offline, 0 verified errors, so restoration does not depend on the encrypted production system. |
 | **Timing & Cache Side-Channel Hardening** | Constant-time comparisons and avoiding secret-dependent branches or memory access, because timing leaks defeat mathematically sound crypto. |
 | **Abuse & Anti-Fraud Risk Scoring** | Detecting misuse (account takeover, scraping, fraud) with behavioural and reputation signals, trading friction against loss. |
@@ -156,6 +161,33 @@ Security vocabulary is where imprecision becomes exploitable. "We use MFA" means
 
 | **Tamper-Evident Audit Logging** | Append-only, hash-chained or externally anchored logs where modification is detectable; plain logs are not evidence. |
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: MFA claimed without the phishing-resistance qualifier**
+
+- **Naive assumption / failure mode:** Describing SMS or TOTP code login as "MFA" and treating the presence of a second factor as sufficient against credential phishing.
+- **Mechanism and observable signal:** A reverse-proxy phishing site relays the password and one-time code in real time and captures the session cookie; login logs show a successful MFA event from the proxy's network range while the victim's own browser never completes.
+- **Production practice and trade-off:** Qualify the factor and require origin-bound WebAuthn/passkeys for high-risk actions, reserving TOTP/SMS as interim fallbacks; the trade-off is device enrollment and recovery support versus resistance to real-time proxy phishing.
+
+**Case 2: Pseudonymized identifiers treated as anonymous data**
+
+- **Naive assumption / failure mode:** Replacing direct identifiers with keyed pseudonyms and declaring the dataset anonymous, while keeping the re-identification key in the same store or under weak custody.
+- **Mechanism and observable signal:** A breach exposes both pseudonyms and the mapping key, or auxiliary data links the token back to an individual; a privacy review finds that the key remains recoverable while the data is labeled non-personal.
+- **Production practice and trade-off:** Separate key custody from the analytics store, document re-identification risk, and reserve "anonymous" for data that resists re-identification under plausible auxiliary information; the trade-off is restricted analytics utility against compliance and breach exposure.
+
+## Expert and Niche Boundary Cases
+
+- **Glossary row well-formedness — Trigger:** A new term is added to the track glossary with a missing Czech equivalent, empty definition, or missing source. **Observable signal:** The schema invariant reports the malformed row with its line number instead of accepting it. **Blast radius:** Malformed lexicon rows break bilingual lookup and leave some terms without a primary source. **Decision/containment rule:** Require all four columns (term, Czech equivalent, definition, source) for every glossary row. Proof: [`../examples/15-security-vocabulary-invariants.test.ts`](../examples/15-security-vocabulary-invariants.test.ts) › `"keeps every glossary row a well-formed 4-column table row"` — asserts every glossary row has a non-empty term, Czech equivalent, definition, and source.
+- **Duplicate glossary term — Trigger:** The same control name is added twice under slightly different formatting. **Observable signal:** The uniqueness invariant reports both line numbers. **Blast radius:** Duplicate terms can diverge in definition and create ambiguous cross-references. **Decision/containment rule:** Normalize term keys and reject any duplicate before merging lexicon additions. Proof: [`../examples/15-security-vocabulary-invariants.test.ts`](../examples/15-security-vocabulary-invariants.test.ts) › `"keeps glossary terms unique"` — asserts the duplicate list is empty across the normalized term set.
+- **Glossary term not taught in the module — Trigger:** A glossary row is introduced without a corresponding treatment in the lexicon module. **Observable signal:** The coverage invariant reports the missing glossary rows by line and term. **Blast radius:** A definition exists without the failure it prevents or the mechanism that implements it, making the term easy to misuse. **Decision/containment rule:** Add the term treatment to the module in the same change as the glossary row and verify both directions of the index. Proof: [`../examples/15-security-vocabulary-invariants.test.ts`](../examples/15-security-vocabulary-invariants.test.ts) › `"teaches every glossary term somewhere in the module"` — asserts every glossary term appears in the module text or its parenthetical-stripped name.
+
+## Continuity
+
+- **Previous module:** [Module 14: Expert Security Architecture & Capstone System Design](14-expert-topics.md) — the capstone composition whose controls this module names and bounds.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#2-mastery-ladder) — Stop 5 (Expert Systems & Lexicon); the closing shelf and reference lexicon after the capstone, with no next module in numeric order.
+- **Cross-track ownership:** [nodejs · Module 13 §10: A hardening checklist](../../../technologies/nodejs/modules/13-security.md#10-a-hardening-checklist) owns Node-runtime-specific hardening and permission-model mechanics; this track owns the control-level security vocabulary and shared definitions across tracks.
+- **Cross-track ownership:** [python · Module 13 §5: Security Vulnerability Classes & Hardened Defenses](../../../languages/python/modules/13-production-python-and-security.md#5-security-vulnerability-classes--hardened-defenses) owns Python-specific exploit mechanics such as `pickle` and command injection; this track owns the language-neutral vulnerability class and vocabulary definitions.
 
 ## 7. Interview Drill
 

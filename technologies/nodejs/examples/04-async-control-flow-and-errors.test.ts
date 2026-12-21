@@ -330,7 +330,7 @@ describe('errors as data', () => {
 });
 
 describe('control-flow utilities (04-control-flow.ts)', async () => {
-  const { withTimeout, onceCallback, safeHandler } = await import('./04-control-flow.ts');
+  const { withTimeout, onceCallback, safeHandler } = await import('./lib/04-control-flow.ts');
   const { setTimeout: sleep } = await import('node:timers/promises');
 
   test('withTimeout cancels the work itself: Node APIs reject with AbortError whose cause is the TimeoutError', async () => {
@@ -362,7 +362,7 @@ describe('control-flow utilities (04-control-flow.ts)', async () => {
     const r = runNode([
       '--input-type=module',
       '-e',
-      `import { withTimeout } from ${JSON.stringify(new URL('./04-control-flow.ts', import.meta.url).href)};
+      `import { withTimeout } from ${JSON.stringify(new URL('./lib/04-control-flow.ts', import.meta.url).href)};
        const t0 = Date.now();
        console.log(await withTimeout(async () => 42, 60_000));
        process.on('exit', () => console.log(Date.now() - t0 < 30_000 ? 'exited promptly' : 'held open'));`,

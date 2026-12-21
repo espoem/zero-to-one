@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "vitest run",
+    "test": "vitest run && npm run test:tla",
+    "test:tla": "node ../../tools/tla-check/run.mjs examples/tla",
     "test:client": "vitest run --project client",
     "test:server": "vitest run --project server",
     "test:watch": "vitest",

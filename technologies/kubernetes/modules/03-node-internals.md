@@ -292,62 +292,70 @@ Modern enterprise architectures replace `kube-proxy` entirely with eBPF programs
 
 ## 7. Formal Algorithm: PLEG and Pod Worker Control Loop
 
+<!-- algorithm: PLEG_AND_POD_SYNC_WORKER_LOOP lib=../examples/ts/lib/kubernetes-model.ts#evaluatePlegRelist -->
+
 ```text
-Algorithm: PLEGAndPodSyncWorkerLoop
+PLEG_AND_POD_SYNC_WORKER_LOOP(CRI Client CRI, ConfigChan ConfigChan, PodWorkerQueue WorkerQueue)
 Input: CRIClient CRI, PodChannel ConfigChan, WorkQueue PodWorkerQueue
 
-Invariant 1: PLEG relists container states every RelistPeriod (1000ms),
-             emitting events only when observed state != cached state.
-Invariant 2: Each unique Pod UID is processed by exactly one active PodWorker goroutine,
-             preventing concurrent lifecycle race conditions.
-Invariant 3: If PLEG relist duration exceeds 3 minutes, the kubelet flags itself unhealthy.
+// invariant: PLEG relists container states every RelistPeriod (1000ms),
+// emitting events only when observed state != cached state.
+// invariant: Each unique Pod UID is processed by exactly one active PodWorker goroutine,
+// preventing concurrent lifecycle race conditions.
+// invariant: If PLEG relist duration exceeds 3 minutes, the kubelet flags itself unhealthy.
 
-1.  Function RunPLEG():
-2.      cachedContainers := Map()
-3.      while true do:
-4.          startTime := CurrentTime()
-5.          liveContainers, err := CRI.ListContainers(Filter=All)
-6.          if err != nil then
-7.              RecordMetric("pleg_relist_errors")
-8.              continue
-9.          end if
-10.
-11.         // Compare Live State vs Cached State
-12.         for each c in liveContainers do:
-13.             prev := cachedContainers[c.ID]
-14.             if prev == nil and c.State == "Running" then
-15.                 EmitEvent(EventType="ContainerStarted", PodID=c.PodID, ContainerID=c.ID)
-16.             else if prev != nil and prev.State == "Running" and c.State == "Exited" then
-17.                 EmitEvent(EventType="ContainerDied", PodID=c.PodID, ContainerID=c.ID)
-18.             end if
-19.             cachedContainers[c.ID] = c
-20.         end for
-21.
-22.         relistDuration := CurrentTime() - startTime
-23.         if relistDuration > 180000ms then
-24.             MarkNodeCondition("PLEGUnhealthy", true)
-25.         else
-26.             MarkNodeCondition("PLEGUnhealthy", false)
-27.         end if
-28.
-29.         Sleep(Max(0, 1000ms - relistDuration))
-30.     end while
-31. End Function
+ 1  Function RunPLEG():
+ 2  cachedContainers := Map()
+ 3  while true do:
+ 4  startTime := CurrentTime()
+ 5  liveContainers, err := CRI.ListContainers(Filter=All)
+ 6  if err != nil then
+ 7  RecordMetric("pleg_relist_errors")
+ 8  continue
+ 9  end if
+10
+11  // Compare Live State vs Cached State
+12  for each c in liveContainers do:
+13  prev := cachedContainers[c.ID]
+14  if prev == nil and c.State == "Running" then
+15  EmitEvent(EventType="ContainerStarted", PodID=c.PodID, ContainerID=c.ID)
+16  else if prev != nil and prev.State == "Running" and c.State == "Exited" then
+17  EmitEvent(EventType="ContainerDied", PodID=c.PodID, ContainerID=c.ID)
+18  end if
+19  cachedContainers[c.ID] = c
+20  end for
+21
+22  relistDuration := CurrentTime() - startTime
+23  if relistDuration > 180000ms then
+24  MarkNodeCondition("PLEGUnhealthy", true)
+25  else
+26  MarkNodeCondition("PLEGUnhealthy", false)
+27  end if
+28
+29  Sleep(Max(0, 1000ms - relistDuration))
+30  end while
+31  End Function
 
-32. Function SyncLoop():
-33.     while true do:
-34.         select:
-35.             case event := <-PLEGChan:
-36.                 PodWorkerQueue.Enqueue(event.PodID)
-37.             case config := <-ConfigChan:
-38.                 UpdateDesiredPodSpec(config.PodID, config.Spec)
-39.                 PodWorkerQueue.Enqueue(config.PodID)
-40.             case tick := <-EvictionTicker:
-41.                 CheckPressureThresholdsAndEvict()
-42.         end select
-43.     end while
-44. End Function
+32  Function SyncLoop():
+33  while true do:
+34  select:
+35  case event := <-PLEGChan:
+36  PodWorkerQueue.Enqueue(event.PodID)
+37  case config := <-ConfigChan:
+38  UpdateDesiredPodSpec(config.PodID, config.Spec)
+39  PodWorkerQueue.Enqueue(config.PodID)
+40  case tick := <-EvictionTicker:
+41  CheckPressureThresholdsAndEvict()
+42  end select
+43  end while
+44  End Function
 ```
+
+**Optimizations:** PLEG diffs each relist against its previous in-memory container map, so unchanged containers emit no lifecycle events and the work queue is not thrashed. Deduplicating work per Pod UID guarantees one active worker per pod. The trade-off is that relist interval and cache freshness are coupled: a slow runtime or disk stall delays both events and the PLEG health signal.
+
+**Complexity:** each relist costs $O(C)$ CRI state comparisons over $C$ containers; the steady-state event emission cost is proportional only to changed containers.
+
+**Runnable implementation:** [`examples/ts/lib/kubernetes-model.ts`](../examples/ts/lib/kubernetes-model.ts) exports `evaluatePlegRelist` (relist cache diff, life-cycle event emission, and the three-minute `PLEGUnhealthy` threshold) and `dispatchPodSyncEvents` (deduplicated Pod worker queue fan-in), which this pseudocode mirrors and which are exercised by the track test suite.
 
 ---
 
@@ -399,6 +407,34 @@ Invariant 3: If PLEG relist duration exceeds 3 minutes, the kubelet flags itself
 - **Remediation**: Ensure both containerd (`[plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc.options] SystemdCgroup = true`) and kubelet (`/var/lib/kubelet/config.yaml` `cgroupDriver: systemd`) explicitly use the `systemd` cgroup driver.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Init container resources flip a Guaranteed pod into Burstable**
+
+- **Naive assumption / failure mode:** A team sets matching CPU and memory requests and limits on every application container and expects the Pod to be `Guaranteed`.
+- **Mechanism and observable signal:** QoS classification aggregates all containers including `initContainers`, so an init container with missing or unequal limits makes the Pod `Burstable`; `kubectl get pod` shows `Burstable` and the Pod receives a higher OOM score than expected.
+- **Production practice and trade-off:** Set complete matching requests and limits on init containers and native sidecars too, and verify the QoS class before relying on Guaranteed OOM protection; complete limits preserve protection but can make short init phases schedulable only on sufficiently large nodes.
+
+**Case 2: Burstable pods above requests compete before Guaranteed pods**
+
+- **Naive assumption / failure mode:** An engineer assumes memory-pressure eviction follows only current memory usage, so the pod with the largest absolute footprint is killed first.
+- **Mechanism and observable signal:** Eviction ordering ranks `BestEffort` first, then `Burstable` pods exceeding their requests by the largest excess, and preserves `Guaranteed` pods last; two Burstable pods with similar usage but different requests evict in excess order.
+- **Production practice and trade-off:** Size requests near real working sets so the kernel and kubelet agree on each pod's protection tier, and use PriorityClass or Guaranteed limits for critical neighbors; truthful requests cost reserved capacity but prevent the wrong tenant from being evicted.
+
+## Expert and Niche Boundary Cases
+
+- **Kubelet refuses cgroup v1 hosts at the version gate — Trigger:** A node upgraded to Kubernetes 1.35 or newer still boots a cgroup v1 host with `FailCgroupV1=true`. **Observable signal:** kubelet startup returns an error containing `cgroup v1 is unsupported`, while the same host version on cgroup v2 starts normally. **Blast radius:** The node never registers or renews leases, so its pods become NotReady and must be rescheduled. **Decision/containment rule:** Validate host cgroup version during node image build and upgrade drains, and only relax the fail gate as a temporary migration exception. Proof: [`../examples/ts/03-node-internals.test.ts`](../examples/ts/03-node-internals.test.ts) › `"negative test: kubelet v1.35+ refuses to start on legacy cgroup v1 hosts (FailCgroupV1=true)"` — asserts failure on cgroup v1 for 1.35 and 1.37 and success on cgroup v2.
+- **PSI memory pressure evicts BestEffort before Burstable and Guaranteed — Trigger:** Node memory pressure triggers eviction while pods from all three QoS classes are running. **Observable signal:** `determineEvictionOrder` places the BestEffort crawler before the Burstable API and keeps the Guaranteed database last. **Blast radius:** Wrong ordering can evict stateful or latency-critical workloads before reclaimable batch pods, turning pressure into a service outage. **Decision/containment rule:** Avoid unconfigured BestEffort batch pods via LimitRange defaults, and verify eviction order in staging pressure tests. Proof: [`../examples/ts/03-node-internals.test.ts`](../examples/ts/03-node-internals.test.ts) › `"negative test: under PSI node memory pressure, BestEffort pods are evicted first"` — asserts the full eviction order BestEffort, Burstable, Guaranteed for representative pods.
+- **PLEG relist stall marks the node unhealthy — Trigger:** Runtime or disk stalls keep `ListContainers` from completing beyond the three-minute PLEG health budget. **Observable signal:** The kubelet reports the node condition as unhealthy and stops posting fresh node status, so the node controller transitions the node to NotReady. **Blast radius:** Every pod on the node becomes eligible for eviction and rescheduling even if application processes are still running. **Decision/containment rule:** Separate nodefs/imagefs disks and monitor PLEG latency so container log spikes cannot freeze the runtime. Proof: [`../examples/ts/03-node-internals.test.ts`](../examples/ts/03-node-internals.test.ts) › `"PLEG relist emits only lifecycle transitions and flags an unhealthy node after three minutes"` — asserts `ContainerStarted` then `ContainerDied` delta emission, the `180000ms` `PLEGUnhealthy` threshold, and deduplicated Pod worker queue fan-in.
+
+## Continuity
+
+- **Previous module:** [Module 02: Control Plane Internals](02-control-plane-internals.md) schedules and persists the pod objects whose specs are enforced on this node.
+- **Next module:** [Module 04: Pods and Workloads](04-pods-and-workloads.md) builds on kubelet execution with pod lifecycle, probes, and workload controllers.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 3 of 14 in the core route and the CKA node/Troubleshooting paths.
+- **Cross-track ownership:** [containers · Module 03 §1: Formal Foundations: The cgroups v2 Unified Hierarchy](../../containers/modules/03-cgroups-v2.md#1-formal-foundations-the-cgroups-v2-unified-hierarchy) owns Linux cgroup v2 hierarchy and resource controllers; this track adds the kubelet QoS classification, CFS quota, and eviction realization.
+- **Cross-track ownership:** [containers · Module 03 §3: Pressure Stall Information (PSI)](../../containers/modules/03-cgroups-v2.md#3-pressure-stall-information-psi) owns kernel PSI stall accounting; this track adds kubelet PSI-driven eviction thresholds and QoS eviction ordering.
 
 ## Interview Drill
 

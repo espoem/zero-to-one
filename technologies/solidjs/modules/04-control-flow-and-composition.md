@@ -71,24 +71,33 @@ Avoid a _dynamic_ boolean `keyed` (`keyed={mode()}`): the callback shape is mode
 
 `<For>` is a thin wrapper over `mapArray(list, mapFn, { keyed, fallback })`, exported for custom list components (proved: `mapArray` maps `[1,2] → [10,20]` and re-maps after a change). A keyed mapping is a classic _list reconciliation_ problem. The model below is a simplified version of the algorithm family Solid uses (prefix/suffix trimming plus a key→index map); it is not a transcription of the rc.19 source.
 
+<!-- algorithm: KEYED-MAP lib=../examples/lib/04-keyed-list.ts#KeyedList -->
+
 ```text
-KEYED-MAP(old, new, rows)                 -- old/new: arrays of keys, rows: key → row owner
-  start := 0
-  while start < |old| and start < |new| and old[start] = new[start]:   -- common prefix
-      start := start + 1
-  endO := |old| - 1; endN := |new| - 1
-  while endO ≥ start and endN ≥ start and old[endO] = new[endN]:       -- common suffix
-      endO := endO - 1; endN := endN - 1
-  index := map from key to position for new[start..endN]
-  for j := start to endO:                                               -- leaving rows
-      if old[j] ∉ index: DISPOSE(rows[old[j]])
-  for i := start to endN:                                               -- entering / moving rows
-      if new[i] ∉ rows: rows[new[i]] := CREATE-ROW(new[i])              -- runs your callback
-      else: UPDATE-INDEX(rows[new[i]], i)                               -- index accessor changes
-  return rows ordered as new
+KEYED-MAP(oldKeys, newKeys, rows)
+ 1  start ← 0
+ 2  while start < |oldKeys| and start < |newKeys| and oldKeys[start] = newKeys[start]
+ 3      start ← start + 1                               // common prefix stays in place
+ 4  endOld ← |oldKeys| - 1
+ 5  endNew ← |newKeys| - 1
+ 6  while endOld ≥ start and endNew ≥ start and oldKeys[endOld] = newKeys[endNew]
+ 7      endOld ← endOld - 1; endNew ← endNew - 1       // common suffix stays in place
+ 8  for each old row in the middle window:
+ 9      if its key is not in newKeys[start..endNew]: DISPOSE(row)
+10  for i ← start to endNew
+11      k ← newKeys[i]                                   // invariant: rows[0..i-1] match newKeys with indexes
+12      if k is in the middle old window: r ← matched row; UPDATE-INDEX(r, i)
+13      else: r ← CREATE-ROW(k); rows[newKeys[i]] ← r
+14      if position(r) changed: queue DOM move for r
+15  shift suffix rows to their new indexes
+16  return rows ordered as newKeys
 ```
 
-Loop invariant (middle loop): every key in `new[start..i-1]` has exactly one live row whose index accessor equals its position. Prefix/suffix trimming makes the common cases (append, remove one, swap two) O(n) with few DOM moves; the DOM side then reorders existing nodes (`reconcileArrays` in `@solidjs/web`) instead of re-creating them. That is why the test can assert the _same_ `<li>` node moved.
+The middle-loop invariant (line 11) says every position before $i$ already has exactly one live row whose index accessor equals its position; reusing a matched row before creating new ones is what preserves DOM identity, and disposing only rows absent from the remaining new window prevents stale owners from leaking. The runnable model is `KeyedList` in [examples/lib/04-keyed-list.ts](../examples/lib/04-keyed-list.ts), exercised by the Module 04 model tests and the bounded spec `04-keyed-map`.
+
+**Optimizations:** Prefix and suffix trimming skip the unchanged ends in $O(\text{common boundary})$ time so appends, removals and single swaps avoid building a key map; matched rows are reused and only their index accessor changes, keeping DOM node identity and avoiding `createRow` cost; in the rc.19 fast paths a no-structural-change result keeps the mapped array identity (so downstream consumers do not re-run) and a small-move window bypasses the general map at the cost of an extra probe. **Complexity:** general path $O(n + m)$ time and $O(m)$ auxiliary space for the key map, where $n$ and $m$ are the old and new list lengths; prefix/suffix-trimmed updates are $O(\Delta + 1)$ when only boundaries change; DOM reordering costs $O(\text{moves})$ after reconciliation.
+
+The loop invariant (middle loop): every key in `new[start..i-1]` has exactly one live row whose index accessor equals its position. Prefix/suffix trimming makes the common cases (append, remove one, swap two) O(n) with few DOM moves; the DOM side then reorders existing nodes (`reconcileArrays` in `@solidjs/web`) instead of re-creating them. That is why the test can assert the _same_ `<li>` node moved.
 
 #### The real rc.19 `updateKeyedMap`, annotated
 
@@ -342,6 +351,42 @@ Review checklist for the example: no destructured props; `props.initial` read wi
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: An imperative third-party portal breaks the owner chain**
+
+- **Naive assumption / failure mode:** A team mounts a Solid subtree into a third-party modal or tooltip container with the library's own DOM append helper instead of Solid's `Portal`, assuming DOM nesting decides where context and disposal come from.
+- **Mechanism and observable signal:** Context lookup follows the owner tree, so a subtree created outside the provider's owner receives the default value or throws `ContextNotFoundError`, and navigating away does not dispose its effects; the same component worked when rendered through Solid's `Portal`.
+- **Production practice and trade-off:** Use Solid's `<Portal>` for DOM relocation so ownership stays under the provider, or pass the needed context values explicitly into a new root; explicit passing avoids hidden owner coupling but duplicates provider plumbing and leaves disposal to the caller.
+
+**Case 2: Window shifts in `<Repeat>` with stateful rows**
+
+- **Naive assumption / failure mode:** A virtualised list puts an uncontrolled input or local row signal inside `<Repeat count={visible()} from={first()}>` and assumes the row follows the record at its new index, as a keyed list would.
+- **Mechanism and observable signal:** `<Repeat>` passes a plain numeric index and does not diff identities; when `from` shifts, the slot at index `i` now points at a different record while the row instance and its local state can persist, so typed text or focus appears on the wrong row and the row's parent scroll container jumps.
+- **Production practice and trade-off:** Keep `<Repeat>` rows stateless and read record data from a store by index, or use a keyed `<For>`/`mapArray` when row-local state must follow identity; stateless rows keep windowing cheap, while keyed reconciliation adds diffing cost per scroll step.
+
+**Case 3: Earlier `<Match>` shadows a later condition**
+
+- **Naive assumption / failure mode:** A `<Switch>` lists a broad condition first and a narrower condition later, assuming the more specific match is evaluated first or both contribute.
+- **Mechanism and observable signal:** `<Switch>` renders only the first truthy `<Match>`; when both conditions are true the later branch never mounts, observable as missing UI and no diagnostic, and a fallback only appears when every condition is falsy.
+- **Production practice and trade-off:** Order `<Match>` conditions from most specific to most general and keep an explicit fallback; explicit ordering is predictable and cheap, but reordering branches is a semantic change that needs tests for each overlap.
+
+## Expert and Niche Boundary Cases
+
+- **Duplicate references in a keyed list — Trigger:** A keyed `<For>` or `mapArray` receives the same object reference twice and later shrinks the list to one copy. **Observable signal:** Creation runs twice with indexes `0` and `1`, and after shrinking the surviving duplicate keeps its row while the other is disposed. **Blast radius:** Key-based DOM reconciliation must match duplicates in order rather than collapsing them to one map entry, or row count and DOM nodes diverge. **Decision/containment rule:** Keep duplicate references intentional; if one row is expected, deduplicate before rendering and use unique keys for entities. Proof: [`../examples/typescript/04-control-flow-and-composition.test.tsx`](../examples/typescript/04-control-flow-and-composition.test.tsx) › `"duplicate references in a keyed list get one row each, matched in order"` — asserts indexes `[0, 1]`, then `[0]`, with creation count 2.
+- **`undefined` as an explicit provider value — Trigger:** A component writes `<Ctx value={undefined}>` for a default-less or defaulted context. **Observable signal:** `useContext` treats the value as not provided and throws `ContextNotFoundError`; a provider that passes `undefined` cannot satisfy consumers, and the error surfaces wrapped with the core error as its `cause`. **Blast radius:** Optional-looking props or store reads that resolve to `undefined` silently remove a provider, breaking descendants far from the attribute that produced it. **Decision/containment rule:** Use `null` for optional contexts and only place a provider when the value is defined; explicit `undefined` should be treated as absent by callers. Proof: [`../examples/typescript/04-control-flow-and-composition.test.tsx`](../examples/typescript/04-control-flow-and-composition.test.tsx) › `"undefined means 'not provided'; use null for an optional context"` — asserts the throw and inspects its `ContextNotFoundError` cause.
+- **`dynamic()` with `isStatic` for a literal tag — Trigger:** A polymorphic component writes `<Box as="article">` versus `<Box as={tag()}>` and passes `{ static: isStatic(props, 'as') }` to `dynamic()`. **Observable signal:** `isStatic` reports `[true, false]`; the literal case renders a plain `article` element and the reactive case updates from `ARTICLE` to `ASIDE` after `tag` changes. **Blast radius:** Choosing `static: true` unconditionally freezes a reactive tag, while omitting it creates a memo for every literal instance; the wrong choice either breaks updates or pays per-instance computation. **Decision/containment rule:** Feed `isStatic` from the same prop path passed to `dynamic()` and test both literal and expression call sites. Proof: [`../examples/typescript/04-control-flow-and-composition.test.tsx`](../examples/typescript/04-control-flow-and-composition.test.tsx) › `"dynamic(…, { static: isStatic(props, 'as') }) skips the memo when the tag was written as a literal"` — asserts `isStatic` returns `[true, false]` and the reactive instance updates to `ASIDE`.
+
+## Continuity
+
+- **Previous module:** [Module 03: Components, Props and DOM Templating](03-components-props-and-dom.md) explains compiled components and getter props that control-flow components build on.
+- **Next module:** [Module 05: Stores, Reconcile and Projections](05-stores-and-projections.md) moves from component tree structure to fine-grained application state.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — stop 4 of 10, completing the component and composition layer.
+- **Cross-track ownership:** [languages/typescript · Module 12 §4: Solid 2.0 (release candidate): primitives and components](../../../languages/typescript/modules/12-typing-ui-frameworks.md#4-solid-20-release-candidate-primitives-and-components) owns typing for control-flow components and `dynamic()`; this track adds keying, ownership and context lookup semantics.
+- **Cross-track ownership:** [languages/javascript · Module 03 §4: Closures](../../../languages/javascript/modules/03-execution-contexts-scope-closures.md#4-closures) owns lexical closures; this track adds the rule that a control-flow callback body is an owner rather than a tracking scope.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Why do control-flow components exist at all in Solid?</summary>
@@ -392,19 +437,4 @@ On the server, module scope is shared by every request in the process, so a modu
 <details><summary>10. How does `useContext` find a value, and why does it work through a Portal?</summary>
 
 The provider stores the value on its owner; `useContext` walks up the owner chain. A portal moves DOM, not ownership, so its children still sit under the provider's owner.
-</details>
-
-<details><summary>11. What does the keyed list algorithm do when nothing structurally changed?</summary>
-
-After prefix/suffix matching covers every position at the same length, it keeps the mapped array's identity, so downstream computations (and the DOM reconciliation) don't run at all. That is why `reconcile` into a store plus `<For>` is so cheap on polls.
-</details>
-
-<details><summary>12. What problem does `children()` solve?</summary>
-
-`props.children` is a getter, so each read re-evaluates the children expression and can create DOM twice. `children()` resolves once into a memo with `toArray()`, so a component can inspect, count or place its children safely.
-</details>
-
-<details><summary>13. Build a virtualised list in Solid 2. Which primitive and why?</summary>
-
-`<Repeat count={visible} from={first}>` over store-backed rows: the index is a stable number, scrolling only shifts the window (rows leaving are disposed, entering ones created), and each row reads `store.rows[i]` fields fine-grained. A `<For>` over a sliced array would diff the slice on every scroll step.
 </details>

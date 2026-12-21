@@ -184,7 +184,7 @@ FROM pg_prepared_xacts;
 
 In earlier versions, running `VACUUM` on a partitioned parent table always cascaded down to all child partitions.
 
-- **Clarification**: In PostgreSQL 18, running `VACUUM (ONLY) partitioned_table` or `ANALYZE (ONLY) partitioned_table` vacuums and analyzes **only the parent partitioned table catalog entry** without recursing down through child partitions. This enables rapid statistics updates on partitioned parents without incurring child I/O overhead.
+- **Clarification**: In PostgreSQL 18, running `VACUUM ONLY partitioned_table;` or `ANALYZE ONLY partitioned_table;` vacuums and analyzes **only the parent partitioned table catalog entry** without recursing down through child partitions (note: `ONLY` has no parentheses in PostgreSQL 18 SQL syntax). This enables rapid statistics updates on partitioned parents without incurring child I/O overhead.
 
 ### PostgreSQL 19: The Native `REPACK` Revolution
 
@@ -209,9 +209,75 @@ It rebuilds the relation and its indexes in the background using logical decodin
 | Dimension | PostgreSQL $\le$ 14 | PostgreSQL 15–17 | PostgreSQL 18 & 19 (Current) |
 | :-- | :-- | :-- | :-- |
 | **Online Bloat Rebuild** | Third-party `pg_repack` required | Third-party `pg_repack` required | Native **`REPACK CONCURRENTLY`** (PG19) |
-| **Partition Maintenance** | Parent vacuum always cascaded | Parent vacuum always cascaded | **`VACUUM (ONLY)`** maintenance on parent without child recursion (PG18) |
+| **Partition Maintenance** | Parent vacuum always cascaded | Parent vacuum always cascaded | **`VACUUM ONLY`** maintenance on parent without child recursion (PG18) |
 | **Autovacuum Prioritization** | Round-robin / random order | Basic FIFO scheduling | **Autovacuum priority scoring** (`pg_stat_autovacuum_scores` in PG19) |
 | **Index Vacuuming** | Single-threaded per index | Multi-index parallel vacuuming in manual VACUUM | Parallel index vacuuming in **autovacuum** (PG19) |
+
+---
+
+## XID Comparison and Oldest-Horizon Procedures
+
+<!-- algorithm: XID_PRECEDES lib=../examples/lib/09-vacuum-horizon.ts#xidPrecedes -->
+
+```text
+XID_PRECEDES(a, b)
+1   1. if a = b then return false
+2   2. if a = FROZEN_TRANSACTION_ID (2) and b ≥ 3 then return true
+3   3. if b = FROZEN_TRANSACTION_ID (2) and a ≥ 3 then return false
+4   4. // invariant: signed 32-bit two's-complement difference maps the cyclic 2^32 ring
+5   5. //            into (−2^31, +2^31 − 1] so a precedes b iff (a − b) mod 2^32 is negative
+6   6. diff ← int32(a − b)
+7   7. return diff < 0
+```
+
+The invariant holds strictly as long as all live unfrozen XIDs stay within $2^{31}$ transactions of `nextXid`; `xidStopLimit` halts new allocations before that half-ring bound can be violated. Time and space are $O(1)$. Implemented in [`../examples/lib/09-vacuum-horizon.ts`](../examples/lib/09-vacuum-horizon.ts) and the stop-limit state machine is bounded-checked in `../examples/tla/09-xid-wraparound.tla.ts` (bounds: `maxAge = 4`, `warnLimitAge = 2`, `stopLimitAge = 3`, 5 steps).
+
+**Optimizations:** Replacing `t_xmin` with `FrozenTransactionId = 2` (or setting `HEAP_XMIN_FROZEN` in `t_infomask`) avoids future page re-scans once the Visibility Map records `all-frozen` (trade-off: setting the freeze bit dirties otherwise read-only historical pages once during aggressive vacuum).
+
+<!-- algorithm: OLDEST_XMIN_HORIZON lib=../examples/lib/09-vacuum-horizon.ts#computeOldestXminHorizon -->
+
+```text
+OLDEST_XMIN_HORIZON(nextXid, activeBackends, slots, prepared)
+1   1. oldest ← nextXid
+2   2. for each xid in activeBackends ∪ slots ∪ prepared
+3   3.     // invariant: oldest precedes or equals every xid inspected so far under XID_PRECEDES
+4   4.     if XID_PRECEDES(xid, oldest) then oldest ← xid
+5   5. return oldest
+```
+
+The invariant holds by transitivity of `XID_PRECEDES` over the finite active horizon ($< 2^{31}$ span). Complexity is $O(|B| + |S| + |P|)$ time and $O(1)$ space. Implemented in [`../examples/lib/09-vacuum-horizon.ts`](../examples/lib/09-vacuum-horizon.ts).
+
+**Optimizations:** PostgreSQL caches per-table `relfrozenxid` and per-database `datfrozenxid` plus Visibility Map `all-frozen` bits so normal vacuum skips already-frozen pages entirely (trade-off: a single abandoned slot or prepared xact still pins `oldest` globally across all relations).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Autovacuum worker I/O starvation from shared global cost pool**
+
+- **Naive assumption / failure mode:** Operators raise `autovacuum_max_workers` from `3` to `12` expecting four times faster dead-tuple cleanup across busy tables.
+- **Mechanism and observable signal:** All autovacuum workers share a **single** global `autovacuum_vacuum_cost_limit` budget (default `200`, divided across active workers); quadrupling workers leaves each worker with one quarter of the I/O credits, so `pg_stat_progress_vacuum` crawls while `n_dead_tup` rises across every hot table simultaneously.
+- **Production practice and trade-off:** Raise `autovacuum_vacuum_cost_limit` proportionally (or lower `autovacuum_vacuum_cost_delay`) and give urgent high-churn tables dedicated per-table overrides; higher limits risk brief background read/write pressure on under-provisioned storage volumes in exchange for keeping bloat and wraparound age flat.
+
+**Case 2: MultiXact ID wraparound triggered by heavy `FOR KEY SHARE` / `FOR SHARE` locking**
+
+- **Naive assumption / failure mode:** Monitoring tracks only `age(datfrozenxid)` for 32-bit transaction ID wraparound and ignores MultiXact counters.
+- **Mechanism and observable signal:** Concurrent foreign-key checks or `FOR SHARE` row locks mint 32-bit `MultiXactId` entries inside `pg_multixact`; exhausting `autovacuum_multixact_freeze_max_age` triggers emergency anti-wraparound scans just like XID wraparound, visible via rising `mxid_age(datminmxid)` and `pg_multixact` disk growth.
+- **Production practice and trade-off:** Alert on both `age(datfrozenxid)` and `mxid_age(datminmxid)` and minimize unnecessary `FOR SHARE` locks in application queries; periodic MultiXact freezing trades extra background vacuum I/O for avoiding sudden read-only wraparound outages.
+
+## Expert and Niche Boundary Cases
+
+- **32-bit XID wraparound seam and `FrozenTransactionId` dominance — Trigger:** Transaction IDs cross `0xFFFFFFFF → 0x00000003` while older tuples carry `FrozenTransactionId = 2`. **Observable signal:** Naive unsigned `<` declares `0xFFFFFFF0 > 0x00000010`, inverting visibility; signed 32-bit modular arithmetic yields `xidPrecedes(0xFFFFFFF0, 0x00000010) === true` and `xidPrecedes(2, 3) === true`. **Blast radius:** Total data invisibility if `oldestUnfrozenXid` falls more than $2^{31}$ transactions behind `nextXid`. **Decision/containment rule:** Monitor `age(datfrozenxid)` continuously and trigger manual vacuum/remediation well below `xidStopLimit`. Proof: [`../examples/09-vacuum-horizon.test.ts`](../examples/09-vacuum-horizon.test.ts) › `"xidPrecedes handles 32-bit wraparound seam and treats FrozenTransactionId as older than normal XIDs"` — asserts modular wraparound ordering and `FrozenTransactionId` dominance.
+- **Single horizon blocker pins cluster-wide cleanup — Trigger:** One idle replication slot (`slotXmins = [400]`) or orphaned prepared transaction lingers while active backends advance to `900+`. **Observable signal:** `computeOldestXminHorizon` stays stuck at `400` instead of `900` or `nextXid = 1000`, halting dead-tuple pruning across all tables. **Blast radius:** Unbounded table/index bloat and rising wraparound risk even on unrelated tables with no active readers. **Decision/containment rule:** Enforce `idle_in_transaction_session_timeout`, `max_slot_wal_keep_size`, and alerts on `pg_prepared_xacts` age. Proof: [`../examples/09-vacuum-horizon.test.ts`](../examples/09-vacuum-horizon.test.ts) › `"computeOldestXminHorizon is pinned by the minimum across backends, slots, and prepared xacts"` — asserts horizon returns `400` when slot lags behind backends and prepared xacts, and `1000` once cleared.
+- **`xidStopLimit` halts writes until aggressive freeze advances horizon — Trigger:** Unfrozen transaction age reaches `stopLimitAge` without vacuum freezing older tuples; bounded-checked in `../examples/tla/09-xid-wraparound.tla.ts`. **Observable signal:** `warningActive` turns `true` at `warnLimitAge`, then `allocateWrite()` returns `false` with `writesHalted = true` while `wrappedAround` remains `false`, resuming only after `freezeUpTo` advances `oldestUnfrozenXid`. **Blast radius:** Complete write outage requiring maintenance or single-user `VACUUM FREEZE` recovery. **Decision/containment rule:** Never ignore anti-wraparound alerts; prioritize freezing tables with highest `age(relfrozenxid)` immediately. Proof: [`../examples/09-vacuum-horizon.test.ts`](../examples/09-vacuum-horizon.test.ts) › `"XidWraparoundGuard halts writes at stopLimitAge and resumes after freezeUpTo advances horizon"` — asserts write halt at `stopLimitAge`, `wrappedAround === false`, and resumption after `freezeUpTo(5)`.
+- **PostgreSQL 18 `VACUUM ONLY` rejects parenthesized `(ONLY)` syntax — Trigger:** Maintenance scripts invoke `VACUUM (ONLY) partitioned_table;` instead of `VACUUM ONLY partitioned_table;`. **Observable signal:** PostgreSQL 18 raises `syntax error at or near "ONLY"` (`SQLSTATE 42601`) when wrapped in parentheses, whereas unparenthesized `VACUUM ONLY` succeeds cleanly. **Blast radius:** Failed automated vacuum cron jobs on partitioned tables after copying inaccurate examples. **Decision/containment rule:** Use unparenthesized `VACUUM ONLY` / `ANALYZE ONLY` and test maintenance SQL against the target PostgreSQL 18 runtime. Proof: [`../examples/09-vacuum-horizon.test.ts`](../examples/09-vacuum-horizon.test.ts) › `"VACUUM ONLY on partitioned parent succeeds in PostgreSQL 18 without error"` — asserts `VACUUM ONLY vac_parent;` completes cleanly in PostgreSQL 18.6.
+
+## Continuity
+
+- **Previous module:** [Module 08: Concurrency Control, MVCC Internals, Isolation & Locking](08-concurrency-mvcc-and-isolation.md)
+- **Next module:** [Module 10: Server Programming, Functions, Procedures & Security Architecture](10-server-programming-and-security.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — Ordered route stop 9 (HOT/`fillfactor`, autovacuum math, XID wraparound, horizon blockers, PG18 `VACUUM ONLY`).
+- **Cross-track ownership:** [data-systems · Module 02 §4: The Fundamental Amplification Trilemma (RUM Conjecture)](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#4-the-fundamental-amplification-trilemma-rum-conjecture) owns general write/space amplification theory; this track adds PostgreSQL's HOT updates, autovacuum formulas, 32-bit XID/MultiXact wraparound, and `REPACK`.
 
 ---
 

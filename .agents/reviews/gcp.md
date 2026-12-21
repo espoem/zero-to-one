@@ -90,3 +90,10 @@ Independent verification of primary source claims, platform version currency, li
 ## Final Gate Resolution & Merge Readiness
 
 All companion findings across Challenger and Verifier audits have been addressed and validated through automated mechanical tooling. The track `technologies/gcp` is complete, hermetically tested, fully documented, and ready for fast-forward merge into `main`.
+
+## Mastery revitalization lane (OpenCode delegated lane) · 2026-12-20
+
+- Completed mastery layers in all 10 modules (29 Study Cases, 30 Expert bullets), added `STUDY-PATH.md`, 14 pseudocode markers linked to `examples/lib/`, 4 positive + 8 negative TLA-ts specs with faithful mutants, anchored exam Refs/URLs and added a complete 65-row scoring key. Track gates and scoped root checks passed (48 tests + `test:tla` 0 issues).
+- Modeled stateful specs: `02-iam-policy-evaluation` (deny precedence, PAB boundary), `03-firewall-evaluation` (hierarchy level ordering, default egress), `06-storage-bucket-lock` (retention monotonicity, object survival), `07-pubsub-ordering-dlq` (ordering keys, DLQ threshold).
+- TLA-ts triage: Cloud NAT/TrueTime/BigQuery/Cloud Run simulators and `01-org-policy.ts`, `04-edge-models.ts`, `08-sre-models.ts`, `09-dr-models.ts`, `10-finops-models.ts` — tla: not applicable — pure stateless arithmetic/policy estimators.
+- Adjacent fix: raised track Node pin to 26.13.0 (`module.registerHooks` required by TLA-ts 0.0.23) and corrected firewall evaluation ordering to hierarchy-level-first matching module prose and Q2.

@@ -119,16 +119,20 @@ The **read marks** are a small, fixed set of slots. Readers that share a snapsho
 
 After a crash, or whenever the `-shm` file is missing, stale, or inconsistent with the WAL, the first connection takes the recovery lock and **rebuilds the wal-index by scanning the WAL**:
 
+<!-- algorithm: RECOVER-WAL-INDEX lib=../examples/ts/lib/06-wal-model.ts#recoverWalIndex -->
+
 ```text
 RECOVER-WAL-INDEX(wal)
   1  if the WAL header checksum is invalid: treat the WAL as empty
   2  c ← checksum seed from the header; mxFrame ← 0
-  3  for i ← 1, 2, ... while frame i exists          ▹ invariant: frames 1..i-1 are valid and checksummed
+  3  for i ← 1, 2, ... while frame i exists          ▹ // invariant: frames 1..i-1 are valid and checksummed
   4      if salts(i) ≠ header salts or checksum(i, c) is wrong: break   ▹ torn or leftover frame
   5      c ← checksum(i, c); index page(i) → i
   6      if commit_size(i) ≠ 0: mxFrame ← i           ▹ only whole transactions become visible
   7  publish mxFrame in the wal-index header
 ```
+
+**Optimizations:** a single sequential pass builds the wal-index hash in O(|WAL|) time and O(|WAL|) index space (bounded by the 32 KiB hash blocks), and stopping at the first checksum mismatch makes torn-frame handling O(1) after the tear. The trade-off is that every recovery must scan from frame 1; the wal-index avoids rescanning on later opens. Implemented in [`../examples/ts/lib/06-wal-model.ts`](../examples/ts/lib/06-wal-model.ts); [`WalSnapshotModel`](../examples/ts/lib/06-wal-model.ts) is bounded-checked by `../examples/ts/tla/06-wal-checkpoint.tla.ts`.
 
 Line 6 is why a crash in the middle of appending a transaction's frames leaves no trace: frames after the last commit frame are indexed but never visible, and the next writer overwrites them. This is the redo half of crash recovery. There is no undo half, because uncommitted data never reached the database file.
 
@@ -254,7 +258,7 @@ Consequences: disk usage grows, and **reads slow down** because the wal-index ha
 
 ### 6.4 A checkpoint policy in application code
 
-The helper in [`examples/ts/checkpointer.ts`](../examples/ts/checkpointer.ts) turns the checkpoint results into a health signal and an escalation policy:
+The helper in [`examples/ts/checkpointer.ts`](../examples/ts/lib/checkpointer.ts) turns the checkpoint results into a health signal and an escalation policy:
 
 ```ts
 export function walHealth(db: Database.Database) {
@@ -369,6 +373,39 @@ The production-ready descendant of the idea is **Turso Database's MVCC mode**, w
 8. **Running an affected version** (3.7.0–3.51.2, excluding the backports) with several processes writing.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `journal_size_limit` does not shrink the WAL immediately**
+
+- **Naive assumption / failure mode:** Setting `PRAGMA journal_size_limit = 65536` is assumed to truncate a multi-megabyte `-wal` file at once.
+- **Mechanism and observable signal:** The limit is applied only when a checkpoint resets the WAL and a writer starts reusing it from the beginning; until then `-wal` keeps its high-water size, and the file shrinks only after the next reset cycle.
+- **Production practice and trade-off:** Set the limit before bulk writes and trigger a checkpoint/reset (or let the next write after a completed checkpoint reset the WAL); aggressive truncation adds filesystem work on the write path, so tune against checkpoint frequency.
+
+**Case 2: A read-only WAL database opened from a read-only directory fails**
+
+- **Naive assumption / failure mode:** Setting the database file to read-only (`chmod 444`) is assumed sufficient for a WAL database reader on a read-only medium.
+- **Mechanism and observable signal:** WAL readers need a `-shm` wal-index; unless it already exists and is readable (or the database is opened `immutable=1`), SQLite must create and write it, failing with `SQLITE_READONLY`/`SQLITE_CANTOPEN` despite the main file being readable.
+- **Production practice and trade-off:** Keep `-shm`/`-wal` alongside the database on a writable directory, or ship a checkpointed rollback-journal snapshot (`immutable=1`) for genuinely read-only media; immutable copies skip locking and must never be written by anyone else.
+
+**Case 3: A large single transaction fills the disk with WAL frames**
+
+- **Naive assumption / failure mode:** A bulk load wrapped in one transaction is assumed to use bounded memory and WAL space because only one commit happens.
+- **Mechanism and observable signal:** Every dirty page of the transaction is appended to `-wal` before the commit frame, so a 10 GB load needs roughly 10 GB of WAL space until a checkpoint; disk usage spikes on the volume holding the `-wal` file.
+- **Production practice and trade-off:** Batch the load into smaller transactions so checkpoints can reclaim frames, or switch to `journal_mode=DELETE` for the offline load and back to WAL afterwards; batching adds commits and fsyncs but bounds WAL growth.
+
+## Expert and Niche Boundary Cases
+
+- **`SQLITE_BUSY_SNAPSHOT` cannot be cured by retrying the statement — Trigger:** A deferred transaction reads a snapshot, another connection commits, then the first tries to `UPDATE` with a 3-second busy timeout. **Observable signal:** The write fails immediately with `SQLITE_BUSY_SNAPSHOT`, and retrying the same `UPDATE` inside the same transaction fails identically; only `ROLLBACK` and a fresh `BEGIN IMMEDIATE` succeed. **Blast radius:** Retry loops spin forever or surface spurious failures under concurrent writes. **Decision/containment rule:** Roll back and rerun the whole transaction from `BEGIN IMMEDIATE` so the write lock and snapshot are acquired before any read. Proof: [`../examples/ts/06-wal-mode.test.ts`](../examples/ts/06-wal-mode.test.ts) › `"a read transaction that becomes stale can never write; busy_timeout does not help"` — asserts two consecutive `SQLITE_BUSY_SNAPSHOT` errors in under a second and recovery after rollback.
+- **PASSIVE checkpoint stops at the oldest reader's mark — Trigger:** A reader pins a snapshot, a writer commits newer frames, and a `PASSIVE` checkpoint runs. **Observable signal:** `wal_checkpoint(PASSIVE)` reports `checkpointed < log` while the reader is active, and completes everything only after the reader commits. **Blast radius:** Long-lived readers turn every checkpoint into a partial copy, growing the WAL. **Decision/containment rule:** Monitor `checkpointed` versus `log` and WAL bytes, keep read transactions short, and escalate to `TRUNCATE` only after readers drain. Proof: [`../examples/ts/06-wal-mode.test.ts`](../examples/ts/06-wal-mode.test.ts) › `"PASSIVE copies what it can; an old reader pins frames it may not overwrite"` — asserts partial checkpointing with an active reader and full completion afterwards.
+- **`locking_mode=EXCLUSIVE` in WAL omits `-shm` and locks others out — Trigger:** A connection sets `PRAGMA locking_mode = EXCLUSIVE` before entering WAL mode. **Observable signal:** `-wal` exists but no `-shm` file is created (the wal-index stays in heap), and a second connection's read fails with `SQLITE_BUSY`. **Blast radius:** Any other process or connection, even a reader, is locked out until the owner closes. **Decision/containment rule:** Use exclusive locking only for single-process databases where all access shares one connection, and document the lockout. Proof: [`../examples/ts/06-wal-mode.test.ts`](../examples/ts/06-wal-mode.test.ts) › `"locking_mode=EXCLUSIVE before entering WAL: no shared-memory file at all"` — asserts no `-shm` file and `SQLITE_BUSY` for another connection's read.
+
+## Continuity
+
+- **Previous module:** [Module 05: Transactions, Locking and the Rollback Journal](05-transactions-locking-and-rollback-journal.md)
+- **Next module:** [Module 07: The Query Planner and the VDBE](07-query-planner-and-vdbe.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 6, WAL mode and checkpoint operations.
+- **Cross-track ownership:** [data-systems · Module 06 §2: The Write-Ahead Logging (WAL) Protocol](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md#2-the-write-ahead-logging-wal-protocol) and [data-systems · Module 05 §4: Concurrency Control Mechanisms](../../../architecture/data-systems/modules/05-transactions-acid-and-isolation-levels.md#4-concurrency-control-mechanisms) own WAL and MVCC theory; this track adds SQLite's whole-page WAL frames, wal-index, read marks, checkpoints and the WAL-reset bug.
 
 ## Interview Drill
 

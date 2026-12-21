@@ -16,7 +16,7 @@ import {
   shutdown,
   type Server,
 } from './harness.ts';
-import { parseManifest, loadOrder } from '../src/persistence.ts';
+import { parseManifest, loadOrder } from '../lib/persistence.ts';
 
 after(shutdown);
 

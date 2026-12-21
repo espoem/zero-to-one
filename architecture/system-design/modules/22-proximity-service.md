@@ -483,6 +483,41 @@ All five mathematical and architectural proofs for this module are implemented i
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Nightly reconciliation resurrects a closed venue**
+
+- **Naive assumption / failure mode:** Operations pushes an urgent closure overlay for a venue with a gas leak, but the nightly reconciliation job reloads source-of-truth rows over the overlay and the evacuated venue reappears in nearby search before the next override is applied.
+- **Mechanism and observable signal:** Search results for the venue cell flip back to open on the reconciliation schedule while the override audit log shows the closure still active, and a canary query at the closed coordinate returns the venue again (see §5.2).
+- **Production practice and trade-off:** Make the two-speed pipeline explicit in precedence, with urgent overrides carrying a source flag and TTL that reconciliation is forbidden to clear, plus a post-reconciliation canary on overridden cells; the trade-off is a permanent override store to administer in exchange for closures that survive every batch job.
+
+**Case 2: Relocated merchant lingers in the old cell**
+
+- **Naive assumption / failure mode:** A merchant relocates across town and updates the business record, but Tier-1 cache entries for the old geohash cell still serve the business at its former address while the new cell has no entry until expiry or CDC invalidation reaches it.
+- **Mechanism and observable signal:** Queries at the old pin return a business whose stored coordinates now lie kilometers away, and queries at the new pin miss the Tier-1 cache despite the CDC stream being healthy (see §4.2).
+- **Production practice and trade-off:** Invalidate both the old and new cells in the same CDC transaction as the coordinate change and version business records so stale cell entries detect their own obsolescence; the trade-off is dual-cell invalidation cost on every move in exchange for search results that never point at a vacated address.
+
+**Case 3: Grid enumeration harvests the POI dataset**
+
+- **Naive assumption / failure mode:** A competitor runs emulator devices enumerating nearby queries on a dense grid, and the Two-Tier Geohash Cache makes each successive cell query cheap, so the fleet harvests the full POI dataset at cache speed.
+- **Mechanism and observable signal:** Query coordinates form an unnaturally uniform grid with device-fingerprint churn and per-cell request completeness approaching one hundred percent of cells in a metro (see §5.3).
+- **Production practice and trade-off:** Rate-limit by device attestation rather than IP, add jitter to unauthenticated coarse results, and plant monitored honeypot POIs whose appearance in a rival dataset proves harvesting; the trade-off is friction for legitimate high-volume integrators, handled by authenticated tiers, in exchange for making bulk enumeration attributable.
+
+## Expert and Niche Boundary Cases
+
+- **Antimeridian neighbor wrap — Trigger:** A user stands within the search radius of the antimeridian, where longitude wraps from $+180^\circ$ to $-180^\circ$ and neighbor-cell arithmetic that does not wrap queries empty ocean cells instead of the wrapped city. **Observable signal:** High-latitude recall canaries pass while an antimeridian canary shows near-zero recall for venues meters away across the meridian. **Blast radius:** Nearby search is silently blind in Fiji, eastern Russia, Alaska, and New Zealand fringe zones. **Decision/containment rule:** Wrap neighbor longitude indices modulo the cell count and add antimeridian synthetic canaries beside the $60^\circ$N canary. Proof: non-executable — `examples/` proves the 9-cell lookup and corner filter at temperate latitudes but performs no antimeridian longitude wrap.
+- **Polar convergence — Trigger:** The query point approaches a pole where all longitude cells converge, so a 9-cell neighborhood spans a longitude sliver whose physical width collapses while latitude extent stays constant. **Observable signal:** Candidate counts explode or vanish depending on the precision level chosen, and result sets become unstable between adjacent pings. **Blast radius:** Polar stations and Arctic communities get arbitrarily wrong nearby results. **Decision/containment rule:** Switch to a polar-cap representation such as S2 or H3 cells above $80^\circ$ latitude instead of forcing geohash neighborhoods. Proof: non-executable — the examples model temperate latitudes and the polar cell geometry is not exercised.
+- **Rural precision step-down discard load — Trigger:** A sparse rural query steps precision down from L=6 to L=5 to find any candidates, returning cells roughly 4.9 km wide for a 500 m radius request and flooding the LBS tier with corner false positives. **Observable signal:** Post-filter discard ratio climbs above ninety percent and `p99` latency degrades exactly in low-density regions. **Blast radius:** Rural users pay metro-grade latency for empty results, and cache entries for huge cells serve inconsistent neighborhoods. **Decision/containment rule:** Bound step-down by discard ratio, fall back to a widened-radius exact search, and cache only the post-filtered result. Proof: non-executable — `examples/` proves precision step-down and Haversine post-filtering at bounded radius but measures no rural discard ratio above 90%.
+- **Unbounded-radius $k$-NN — Trigger:** A $k$-NN query asks for an unbounded radius against the in-memory quadtree, defeating branch-and-bound pruning because every leaf must be visited to prove nearness. **Observable signal:** Query CPU grows linearly with POI count and `p99` latency tracks total dataset size rather than result size. **Blast radius:** One malformed client parameter degrades the whole stateless LBS fleet. **Decision/containment rule:** Reject unbounded radii at the API boundary, cap $k$ and radius against the tree depth, and time-box branch-and-bound traversal. Proof: non-executable — `examples/` proves exact $k$-NN against a brute-force oracle at bounded radius but models no unbounded-radius query.
+
+## Continuity
+
+- **Previous module:** [Module 21: Gaming Leaderboard](21-realtime-gaming-leaderboard.md) for read-heavy sorted ranking under broadcast-scale demand.
+- **Next module:** [Module 23: Nearby Friends](23-nearby-friends.md) for moving-target presence where the static index of this module no longer applies.
+- **Study path:** [STUDY-PATH.md — Stop 7 practice shelf](../STUDY-PATH.md#stop-7-practice-shelf-by-archetype) places this module on the **Realtime, geospatial, and streaming** archetype route; its mastery-ladder row is in [§2.2](../STUDY-PATH.md#22-practice-shelf-modules-19).
+- **Cross-track ownership:** [data-systems · Module 03 §3: Multidimensional and Spatial Indexing, R-Trees and BKD-Trees](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#3-multidimensional-and-spatial-indexing-r-trees-and-bkd-trees) owns spatial index theory; this module adds the 200M-POI deployment composition across geohash, quadtree, S2, and H3.
+- **Cross-track ownership:** [postgres · Module 06 §4: Specialized Access Methods, GiST, SP-GiST, BRIN and Bloom](../../../technologies/postgres/modules/06-indexing-in-depth.md#4-specialized-access-methods-gist-sp-gist-brin--bloom) owns the GiST access method; this module adds when to choose PostGIS against Valkey GEOSEARCH and immutable quadtree snapshots.
+
 ## Interview Drill
 
 ### Question 1: Why does a relational database with B-tree indexes on `latitude` and `longitude` fail on `WHERE latitude BETWEEN :lat - :r AND :lat + :r AND longitude BETWEEN :lon - :r AND :lon + :r` — both algorithmically and geometrically?

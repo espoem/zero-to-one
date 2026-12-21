@@ -81,6 +81,27 @@ The ES|QL engine replaces the traditional Volcano iterator model (row-at-a-time 
 | CPU cache efficiency | Lower (frequent pointer dereferencing) | High (sequential cache line prefetching, SIMD-friendly) |
 | Filter evaluation | Bitset caching or scored collector loop | Pushed down directly into Lucene leaf queries |
 
+<!-- algorithm: RUN_ESQL lib=../examples/lib/esql.ts#run -->
+
+```text
+RUN_ESQL(query, catalog)
+ 1  parse query into source command s and processing commands c1 .. cn
+ 2  // invariant: evaluation follows pipeline order, so a column dropped by KEEP is unavailable to every later command
+ 3  table ← SOURCE(s, catalog)
+ 4  for i ← 1 to n:
+ 5      if c_i is WHERE then table ← rows of table where predicate evaluates to TRUE (NULL drops)
+ 6      else if c_i is EVAL then table ← table with computed columns appended or replaced
+ 7      else if c_i is STATS then group by BY keys (NULL forms its own group) and reduce each aggregate over non-NULL values
+ 8      else if c_i is LOOKUP JOIN then left join: emit one output row per matching right-hand row and keep unmatched left rows
+ 9      else if c_i is MV_EXPAND then emit one row per array element of the expanded column
+10      else apply SORT, KEEP, DROP, RENAME or LIMIT to table
+11      // invariant: nullary operators propagate NULL, and STATS sees every input row even though LIMIT truncates only the output
+12  limit ← explicit LIMIT clamped to min(limit, 10000) or 1000 when absent
+13  return first `limit` rows of table
+```
+
+**Optimizations:** Filters on indexed fields are pushed down into Lucene queries before doc values are decoded; projection pushdown reads only columns referenced downstream; constant folding evaluates fixed expressions at planning time; columnar blocks of 1024–2048 values improve cache locality and SIMD friendliness. The test model is `run` in [`../examples/lib/esql.ts`](../examples/lib/esql.ts). Time $O(\sum \text{blocks} \times \text{commands})$ plus grouping $O(rows)$ with hash aggregation; space is bounded by the largest intermediate table and the aggregation hash table, guarded by the ES|QL memory limit.
+
 - The **source operator** reads doc values (columnar) rather than `_source` where it can, so ES|QL is fast on keyword/numeric/date fields with doc values.
 - `WHERE` clauses on indexed fields are **pushed down** into Lucene queries; a `WHERE` on a computed `EVAL` column is evaluated row by row.
 - `STATS` runs as partial aggregation per data node and a final aggregation on the coordinator, like DSL aggregations (module 07), but with an engine designed for vectorised evaluation.
@@ -376,6 +397,34 @@ Migration pitfall: Elasticsearch SQL and ES|QL look similar but differ in NULL o
 7. **String concatenation of user input into queries.** Use `params` with `?` placeholders.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Sequential `MV_EXPAND` multiplies rows and lets `LIMIT` hide groups**
+
+- **Naive assumption / failure mode:** Expanding two multivalued columns with two `MV_EXPAND` commands adds one row per value, so the result size grows linearly with the array lengths.
+- **Mechanism and observable signal:** Each expansion duplicates every current row, so arrays of length 4 and 5 produce $4 \times 5 = 20$ rows per source row; the response hits the 10,000-row cap and `LIMIT` returns only the first groups in scan order, with a truncation warning or silently missing groups.
+- **Production practice and trade-off:** Expand at most one multivalued column and use `MV_COUNT`/`MV_CONCAT`/`MV_DEDUPE` for the others, or pre-aggregate before expansion; keeping arrays collapsed loses per-value grouping but avoids Cartesian row explosion and biased truncation.
+
+**Case 2: Full-text `MATCH` after `STATS` cannot be pushed down**
+
+- **Naive assumption / failure mode:** `WHERE MATCH(message, "timeout")` can be placed after `EVAL` or `STATS` like any other predicate, because ES|QL reads top to bottom.
+- **Mechanism and observable signal:** Full-text functions are rewritten into Lucene queries on the document source operator and therefore must appear before commands that change the row set or drop the indexed field; placing `MATCH` after `STATS` fails at analysis or planning instead of filtering rows.
+- **Production practice and trade-off:** Put full-text predicates, `KEEP` of indexed fields and Lucene-pushed filters at the top of the pipeline, then compute `EVAL` and `STATS`; this trades clean late-stage filtering for pushdown efficiency and makes the query fail fast rather than scanning whole tables.
+
+## Expert and Niche Boundary Cases
+
+- **Three-valued logic breaks `p OR NOT p` exactly on NULL rows — Trigger:** A `WHERE` predicate `p OR NOT p` runs over a column containing NULL values. **Observable signal:** Rows where `p` is NULL evaluate to NULL and are dropped, so the result keeps only rows where `p` is non-NULL; the law of the excluded middle does not hold. **Blast radius:** Reports that assume a tautological predicate returns all rows silently omit every document with a missing field. **Decision/containment rule:** Pair negations with `OR field IS NULL` whenever NULLs mean "unknown but keep", and treat NULL as a distinct value in every filter design. Proof: [`../examples/06-esql.test.ts`](../examples/06-esql.test.ts) › `"property: WHERE p OR NOT p keeps exactly the rows where p is not NULL"` — property-checks that the tautology filters out only NULL rows.
+- **`COUNT(field)` skips NULLs while `COUNT(*)` counts rows — Trigger:** A `STATS` aggregation counts a nullable column and the total rows in the same query. **Observable signal:** `COUNT(field)` returns fewer rows than `COUNT(*)` whenever the column has NULL or missing values, and an average over the same column divides by the non-NULL count rather than `COUNT(*)`. **Blast radius:** Ratios such as null rate or average computed with `COUNT(*)` as denominator are biased, and dashboards disagree with the SQL mental model. **Decision/containment rule:** Decide explicitly whether missing values mean zero or absence; use `COUNT(*)` for denominators of all rows and `COUNT(field)` only for populated values. Proof: [`../examples/06-esql.test.ts`](../examples/06-esql.test.ts) › `"COUNT(field) skips NULLs while COUNT(*) counts rows"` — asserts the two counts differ on the dataset's NULL rows.
+- **ES|QL requires a source command before any pipe — Trigger:** A query starts with a processing command such as `WHERE x > 1` or `LIMIT 5` without `FROM`, `ROW`, `SHOW` or `TS`. **Observable signal:** Parsing fails with an error naming the expected source command rather than treating the query as a filter over a default index. **Blast radius:** Migrated SQL fragments that omit a table reference fail at parse time; a runaway alternative would be worse, an accidental search over all indices. **Decision/containment rule:** Always state an explicit `FROM` index pattern, alias or `ROW` literal; never rely on an implicit default index. Proof: [`../examples/06-esql.test.ts`](../examples/06-esql.test.ts) › `"a query must start with a source command"` — asserts `WHERE` alone throws an `EsqlError`.
+
+## Continuity
+
+- **Previous module:** [Module 05: The Query DSL](05-query-dsl.md)
+- **Next module:** [Module 07: Aggregations](07-aggregations.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 6 (piped query language and columnar execution).
+- **Cross-track ownership:** [data-systems · Module 01 §1: Formal Foundations: Relational Algebra and Relational Calculus](../../../architecture/data-systems/modules/01-data-models-and-query-languages.md#1-formal-foundations-relational-algebra-and-relational-calculus) and [data-systems · Module 01 §3: Data Model Paradigms: Relational, Document, Graph, and Columnar](../../../architecture/data-systems/modules/01-data-models-and-query-languages.md#3-data-model-paradigms-relational-document-graph-and-columnar) own relational algebra and columnar modelling; this track adds ES|QL pipeline semantics, NULL rules, LOOKUP JOIN and the concrete command set.
+- **Cross-track ownership:** [data-systems · Module 11 §3: The Stream-Table Duality and Log Compaction](../../../architecture/data-systems/modules/11-stream-processing-and-event-logs.md#3-the-stream-table-duality-and-log-compaction) owns stream processing; this track adds ES|QL execution over indices and views.
 
 ## Interview Drill
 

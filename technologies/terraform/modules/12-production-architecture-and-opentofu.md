@@ -140,27 +140,28 @@ This layout guarantees that an operator or CI runner targeting `dev` physically 
 
 To guarantee safety in distributed systems, state backends must enforce mutual exclusion:
 
-```
-Algorithm: AcquireStateLockWithFencing
-Input: StateStorageHandle Backend, LockTimeoutDuration Timeout
-Output: LockLease LeaseToken
+<!-- algorithm: ACQUIRE_STATE_LOCK_WITH_FENCING lib=../examples/ts/lib/terraform-model.ts#S3BackendLockManager -->
 
-1. StartTime = System.CurrentTime()
-2. LockID = Crypto.GenerateUUIDv4()
-3. while (System.CurrentTime() - StartTime) < Timeout do:
-4.     AttemptToken = Backend.ExecuteConditionalWrite(
-           Key = "state.lock",
-           ExpectedVersion = 0, // Invariant: Write succeeds ONLY if key does not exist
-           Payload = { LockID: LockID, CreatedAt: System.CurrentTime(), Owner: Process.User }
-       )
-5.     if AttemptToken.Success then:
-6.         FencingToken = Backend.IncrementMonotonicCounter("state.lock.fencing_sequence")
-7.         return LockLease(LockID, FencingToken)
-8.     end if
-9.     Sleep(ExponentialBackoffJitter())
-10. end while
-11. raise StateLockTimeoutError("Unable to acquire state lock after " + Timeout + " seconds.")
+```text
+ACQUIRE_STATE_LOCK_WITH_FENCING(Backend, Timeout)
+1  start = now()
+2  lockId = generateUuidV4()
+3  while now() - start < Timeout
+4      // invariant: the conditional lock write succeeds only when no unexpired lock object exists
+5      attempt = Backend.conditionalWrite(key = "state.lock", expectedVersion = 0, payload = {lockId, createdAt: now(), owner: process.user})
+6      if attempt.success
+7          token = Backend.incrementMonotonicCounter("state.lock.fencing_sequence")
+8          return Lease(lockId, token)
+9      sleep(exponentialBackoffWithJitter())
+10 raise StateLockTimeoutError
+11 // at commit, storage rejects any write whose fencing token is lower than the highest token observed
 ```
+
+**Complexity:** $O(1)$ conditional storage attempt per backoff round; expected $O(1)$ rounds under low contention, with exponential capped wait time under contention.
+
+**Optimizations:** exponential backoff with jitter avoids synchronized retry storms across CI runners; fencing tokens let storage reject delayed writes from a paused lock holder, trading an extra monotonic counter or conditional ETag check for protection against split-brain commits; client-side state encryption adds AES-256-GCM confidentiality to every backend payload.
+
+**Implementation:** [terraform-model.ts](../examples/ts/lib/terraform-model.ts) (`S3BackendLockManager`, `encryptOpenTofuState`, `decryptOpenTofuState`).
 
 ---
 
@@ -345,7 +346,7 @@ tofu plan -exclude=module.datadog_monitors
 
 ### Failure Mode 3: OpenTofu State Encryption Key Loss
 
-- **Root Cause**: An enterprise adopts OpenTofu client-side state encryption using an AWS KMS key. A junior cloud administrator cleans up "unused" KMS keys and deletes the key material.
+- **Root Cause**: An enterprise adopts OpenTofu client-side state encryption using an AWS KMS key. A cloud administrator cleans up "unused" KMS keys and deletes the key material.
 - **Failure Mechanics**: Because OpenTofu encrypts state payloads using AES-GCM with keys managed by that specific KMS Key ID, the state file stored in S3 becomes permanently undecryptable gibberish. Neither OpenTofu nor human operators can decrypt the infrastructure state, requiring painful manual reconstruction of thousands of cloud assets.
 - **Remediation**: Enforce AWS KMS Key Deletion Protection, configure multi-key encryption fallbacks in OpenTofu (`method.aes_gcm.keys = [key_provider.aws_kms.primary, key_provider.aws_kms.backup]`), and replicate encrypted state snapshots across secondary accounts.
 
@@ -362,6 +363,33 @@ tofu plan -exclude=module.datadog_monitors
 - **Remediation**: Replace `terraform_remote_state` with decoupled SSM Parameter Store or HashiCorp Vault key-value contracts, treating infrastructure parameters as versioned public APIs.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Removing an old key provider before state ciphertext is rewritten**
+
+- **Naive assumption / failure mode:** After rotating to a new KMS key, the old key provider can be removed from the encryption block immediately because new state writes will use the new key.
+- **Mechanism and observable signal:** Existing backend ciphertext was encrypted with the old key, and decryption tries only the configured key providers, so removing the old provider before a successful rewrite makes the next plan fail to decrypt state with an authentication or key-provider error.
+- **Production practice and trade-off:** Keep both old and new key providers configured during rotation until an apply writes encrypted state with the new method, verify decryption, then remove the old provider; retaining the old key longer widens access scope slightly but prevents state lockout.
+
+**Case 2: Excluding a shared upstream module leaves downstream contracts stale**
+
+- **Naive assumption / failure mode:** OpenTofu `-exclude=module.shared_network` safely skips one failing module while the rest of the plan proceeds independently.
+- **Mechanism and observable signal:** `-exclude` removes the selected resource or module from the holistic plan, so downstream resources that consume its outputs plan against the previous state contract and may fail or produce inconsistent attributes when the excluded change was required.
+- **Production practice and trade-off:** Exclude only independent leaf modules whose output contracts are unchanged, and review the downstream plan for stale references; waiting for the upstream fix is slower, but partial application with a stale contract risks broken consumers.
+
+## Expert and Niche Boundary Cases
+
+- **OpenTofu AES-256-GCM state encryption — Trigger:** A state JSON containing a database password is encrypted with a passphrase and then decrypted with the correct and incorrect passphrases. **Observable signal:** The envelope reports `aes-256-gcm` and `pbkdf2`, ciphertext omits the plaintext password, correct decryption restores the state, and wrong passphrase fails the GCM authentication check. **Blast radius:** Compromised backend storage exposes only ciphertext while still permitting full state recovery with the key. **Decision/containment rule:** Enforce client-side state encryption with key backup and multi-key recovery configured. Proof: [`../examples/ts/12-production-architecture-and-opentofu.test.ts`](../examples/ts/12-production-architecture-and-opentofu.test.ts) › `"OpenTofu 1.13 native state encryption with AES-256-GCM and PBKDF2"` — asserts envelope metadata, plaintext absence, round-trip equality, and wrong-passphrase rejection.
+- **Dynamic prevent_destroy evaluation parity — Trigger:** A lifecycle expression evaluates `prevent_destroy` from an environment condition in OpenTofu and in static-only Terraform. **Observable signal:** OpenTofu returns true in production and false in development, while the Terraform path rejects the non-literal expression with a `prevent_destroy must be a literal boolean` error. **Blast radius:** Terraform configurations must duplicate or branch environment files to vary lifecycle protection. **Decision/containment rule:** Do not share dynamic lifecycle expressions across engines without a compatibility layer. Proof: [`../examples/ts/12-production-architecture-and-opentofu.test.ts`](../examples/ts/12-production-architecture-and-opentofu.test.ts) › `"OpenTofu dynamic prevent_destroy evaluation vs Terraform static constraint"` — asserts OpenTofu environment-dependent evaluation and Terraform rejection.
+- **State divergence when mixing Terraform and OpenTofu — Trigger:** An OpenTofu-encrypted state envelope is read by a standard Terraform binary against the same backend key. **Observable signal:** Terraform rejects the envelope because it is encrypted in the OpenTofu state-encryption format rather than plain state JSON. **Blast radius:** A repository or bucket shared by both engines cannot safely alternate apply tools. **Decision/containment rule:** Standardize one engine per state key and treat engine migration as a formal cutover. Proof: [`../examples/ts/12-production-architecture-and-opentofu.test.ts`](../examples/ts/12-production-architecture-and-opentofu.test.ts) › `"production gotcha: state divergence when mixing Terraform >= 1.6 and OpenTofu"` — asserts Terraform refuses to parse the encrypted state envelope.
+
+## Continuity
+
+- **Previous module:** [Module 11: Provider Internals and the Plugin Framework: gRPC Protocol, Schemas, Plan Modifiers, and CRUD](11-provider-internals-and-plugin-framework.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Ordered route stop 12 of 12, the capstone production state architecture, licensing, and OpenTofu parity shelf.
+- **Cross-track ownership:** [distributed-systems · Module 08 §4: Fencing Tokens: Storage-Level Mutual Exclusion](../../../architecture/distributed-systems/modules/08-distributed-coordination-and-locks.md#4-fencing-tokens-storage-level-mutual-exclusion) owns lease and fencing-token theory; this track adds backend state locking and OpenTofu lifecycle controls.
+- **Cross-track ownership:** [security-identity · Module 03 §5: Enterprise Secrets Management Architecture](../../../architecture/security-identity/modules/03-passwords-and-secrets-at-rest.md#5-enterprise-secrets-management-architecture) owns secrets-at-rest architecture; this track adds OpenTofu client-side AES-256-GCM state encryption.
 
 ## Interview Drill
 
@@ -454,7 +482,7 @@ tofu plan -exclude=module.datadog_monitors
 Every theoretical assertion and design pattern in this module is verified deterministically in the local test suite:
 
 - **Hermetic Test File**: [`../examples/ts/12-production-architecture-and-opentofu.test.ts`](../examples/ts/12-production-architecture-and-opentofu.test.ts)
-  - `testBlastRadiusOrdering()`: Simulates tiered micro-state dependency resolution and validates cycle-free DAG execution ordering.
-  - `testDistributedLockingFencing()`: Validates distributed lock acquisition with monotonically increasing fencing tokens to prevent stale writes.
-  - `testClientSideEncryption()`: Proves AES-GCM client-side state payload encryption and decryption mechanics.
-  - `testVersionMatrixParity()`: Asserts version compatibility rules across Terraform and OpenTofu releases.
+  - `blast radius comparison: monolithic state vs segmented per-environment state`: Compares blast-radius percentages for monolithic and segmented state.
+  - `OpenTofu 1.13 native state encryption with AES-256-GCM and PBKDF2`: Verifies envelope metadata, ciphertext opacity, decrypt round-trip, and wrong-passphrase rejection.
+  - `OpenTofu dynamic prevent_destroy evaluation vs Terraform static constraint`: Verifies OpenTofu dynamic evaluation and Terraform literal-only rejection.
+  - `production gotcha: state divergence when mixing Terraform >= 1.6 and OpenTofu`: Proves Terraform rejects the OpenTofu encrypted state envelope.

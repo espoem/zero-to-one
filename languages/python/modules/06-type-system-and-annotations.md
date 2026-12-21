@@ -271,6 +271,35 @@ raw: bytes = read_data(True)
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Runtime protocol checks that ignore method signatures**
+
+- **Naive assumption / failure mode:** Code marks a `typing.Protocol` as `@runtime_checkable` and assumes `isinstance(obj, Renderable)` proves the object accepts the protocol's argument list and return type.
+- **Mechanism and observable signal:** Runtime protocol checks inspect attribute presence only; a class defining `render(self, width)` still satisfies a protocol declaring `render(self) -> str`, so the object passes validation and then raises `TypeError` or returns the wrong shape at the first call; the observable signal is an accepted dependency failing only during execution.
+- **Production practice and trade-off:** Keep `Protocol` for static checks and validate runtime boundaries through explicit adapters, Pydantic models, or `TypeIs` helpers that inspect callables and arguments; the trade-off is more runtime code in exchange for checks that match the contract actually enforced.
+
+**Case 2: `ParamSpec` types that outrun runtime decorators**
+
+- **Naive assumption / failure mode:** A decorator is annotated with `ParamSpec` to preserve its function signature for type checkers, but the wrapper is written generically as `def wrapper(*args, **kwargs)` without `functools.wraps`.
+- **Mechanism and observable signal:** Static analysis sees the original parameter list, while runtime introspection through `inspect.signature` sees the wrapper's `*args, **kwargs` unless the wrapper sets `__wrapped__` or copies metadata; frameworks that bind dependencies from signatures then treat every parameter as untyped variadic input; the observable signal is misclassified parameters or missing validation at integration time.
+- **Production practice and trade-off:** Always apply `functools.wraps(func)` to wrappers, or expose an explicit typed callable object when runtime signature discovery is required; the trade-off is relying on wrapper metadata conventions in exchange for keeping static and runtime signatures aligned.
+
+## Expert and Niche Boundary Cases
+
+- **Erased generics reject subscripted `isinstance` — Trigger:** Runtime validation calls `isinstance(value, list[int])` or another subscripted generic alias. **Observable signal:** CPython raises `TypeError: Subscripted generics cannot be used with class and instance checks` because `list[int]` is a typing alias, not a runtime class. **Blast radius:** Generic validators that try to recover element types from annotations and pass them directly to `isinstance`. **Decision/containment rule:** Check only the origin type with `isinstance(value, list)` and validate elements with a dedicated element predicate or `TypeIs` helper. Proof: non-executable — the pytest suite has no test asserting `isinstance(value, list[int])` raises `TypeError` for a subscripted generic alias; see [§1](#1-modern-generics-pep-695--pep-696).
+- **`TypeIs` trusts the predicate body — Trigger:** A function annotated `TypeIs[T]` returns `True` for values outside `T` through a sloppy condition or missing guard. **Observable signal:** Type checkers accept the annotation because the return is boolean, narrow the positive branch to `T`, and the program fails at runtime when it uses attributes guaranteed only by the false promise. **Blast radius:** Shared narrowing predicates whose logic drifts from their type annotation. **Decision/containment rule:** Restrict `TypeIs` functions to small, auditable `isinstance`/attribute predicates and property-test that every accepted value belongs to `T`. Proof: non-executable — the pytest suite has no negative mypy fixture for an unsound `TypeIs` predicate; `test_type_is_bidirectional_narrowing` covers honest runtime branches only; see [§5](#5-type-narrowing-typeguard-vs-typeis-pep-742).
+- **`@overload` declarations vanish at runtime — Trigger:** A caller invokes an overloaded function with input not covered by any overload or inspects the callable at runtime. **Observable signal:** Only the final implementation exists at runtime, so dispatch is whatever `if`/`elif` logic it contains; `typing.get_overloads()` is needed to inspect the discarded stubs. **Blast radius:** Runtime literals or flag values outside static overload declarations reach implementation branches and bypass expected validation. **Decision/containment rule:** Validate runtime discriminators explicitly in the implementation and test every overload branch, rather than relying on type declarations for dispatch. Proof: non-executable — the pytest suite has no test inspecting `typing.get_overloads()` or calling an uncovered overload branch; see [§7](#7-function-overloading-typingoverload).
+
+## Continuity
+
+- **Previous module:** [Module 05: Iteration, Generators & Context Managers](05-iteration-generators-and-context-managers.md) used protocol objects and context managers at runtime; this module adds static contracts and variance rules for those protocols.
+- **Next module:** [Module 07: Imports, Modules & Packaging](07-imports-modules-and-packaging.md) moves from type-time declarations to how modules are located, cached, and distributed.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — this is stop 06 of 15 on the ordered route, covering PEP 695/696 generics, variance, Protocols, `ParamSpec`, `TypeIs`, and overloads.
+- **Cross-track ownership:** Python's type system, generics, variance inference, and `TypeIs` narrowing are owned by `languages/python` end to end (registry: `.agents/OWNERSHIP.md`); no external owning module is required.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Why is `list[Dog]` not a subtype of `list[Animal]` in Python's type system?</summary>

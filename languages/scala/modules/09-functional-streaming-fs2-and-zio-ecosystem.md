@@ -357,6 +357,59 @@ def unsafeTransferLog(a: TRef[Int], b: TRef[Int]): UIO[Unit] =
 
 Keep `STM` blocks strictly limited to `TRef`, `TMap`, and `TQueue` operations, and run logging or network I/O **after** `.commit` returns.
 
+## Chunk-Aware Pull Take
+
+<!-- algorithm: PULL_TAKE_FIRST_N lib=../examples/lib/PullTake.scala#takeFirst -->
+
+The runnable implementation lives in [`PullTake.scala`](../examples/lib/PullTake.scala) and is exercised by the MUnit suite in `../examples/`.
+
+```text
+PULL_TAKE_FIRST_N(n, stream)
+1  rem = n
+2  if rem <= 0 then return empty stream
+3  // invariant: rem is the exact number of elements still owed to downstream
+4  pull next chunk from stream
+5  if stream ended then return done
+6  if chunk.size <= rem then
+7      output the whole chunk
+8      rem = rem - chunk.size
+9      continue with the remaining stream
+10 else
+11     output slice chunk[0 .. rem-1]
+12     return done without pulling upstream again
+```
+
+**Complexity:** $O(\lceil n / c \rceil + 1)$ pull transitions for chunk size $c$ and $O(1)$ extra state beyond the stream's own buffer; the final `take(rem)` slice is zero-copy on chunk-backed data.
+
+**Optimizations:** Operating on whole `Chunk`s amortizes `Pull` interpreter overhead across all elements in a chunk, and returning `Pull.done` immediately on the final partial chunk stops upstream pulls and runs bracket finalizers as early as possible. The trade-off is that chunk batching can evaluate or emit up to one chunk beyond `n` elements before the slice is taken, so element-level side effects in upstream `evalTap` may exceed `n`.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Slow `auditTopic` subscriber backpressures ingestion**
+
+- **Naive assumption / failure mode:** Publishing each event to a bounded `Topic` subscriber with `maxQueued = 128` isolates audit latency from the main ingestion stream.
+- **Mechanism and observable signal:** `publish1` waits when a subscriber's bounded queue fills, so a paused audit consumer stops the ingest fiber at the `evalTap(auditTopic.publish1)` stage; ingest throughput drops to zero while databases and CPUs look idle and subscriber lag grows.
+- **Production practice and trade-off:** Choose an explicit slow-consumer policy: bounded drop or sampling, a durable separate sink, or alerting on queue fill, trading audit completeness guarantees for ingest liveness; rollback by pausing non-critical subscribers and replaying from durable source offsets.
+
+**Case 2: Retry `Schedule.exponential` without `recurs` never terminates**
+
+- **Naive assumption / failure mode:** Adding `Schedule.exponential(50.millis)` to a ZIO call retries a transient failure a reasonable number of times and then returns the error.
+- **Mechanism and observable signal:** A pure `Schedule` describes an unbounded policy unless composed with a bound such as `Schedule.recurs(5)` or `whileInput`; a persistent downstream failure causes retries forever, piling up requests and log volume while the caller never receives the failure.
+- **Production practice and trade-off:** Always bound retry schedules with a max attempt count, per-attempt timeout, and jitter, then surface the final error, trading some transient-failure recovery for bounded load amplification and predictable caller latency; rollback by disabling retries behind a feature flag.
+
+## Expert and Niche Boundary Cases
+
+- **`interruptWhen` blocked by an uninterruptible element effect — Trigger:** A stream polls `interruptWhen(shutdown)` but an `evalMap` element is stuck in an uninterruptible wait or long CPU loop. **Observable signal:** Shutdown signal flips to true yet the stream does not terminate because interruption is checked only at pull or chunk boundaries; shutdown timeout logs show the fiber still inside the element effect. **Blast radius:** Any resource attached to the stream scope remains open and the graceful shutdown sequence stalls. **Decision/containment rule:** Make per-element effects interruptible where applicable, attach per-element timeouts, and keep blocking work off compute fibers; rollback by cancelling the scope or fiber explicitly and retrying after deploy. Proof: non-executable — the suite in `../examples/` verifies early `take` finalization and mid-stream error cleanup in FS2 but has no `interruptWhen` blocked-element shutdown test.
+- **`STM.check` waiting on a condition no transaction can change — Trigger:** A ZIO `STM` transaction reads `TRef`s and retries via `STM.check` on a condition that depends only on unchanged or externally mutated state. **Observable signal:** The fiber suspends and registers as a waiter on every read `TRef`; if no other transaction commits a change to those refs, it never wakes, so queue depth grows and callers time out without any failure logged. **Blast radius:** Any waiting transaction involving an external condition such as HTTP input or a clock stalls forever and leaks a fiber and watchers. **Decision/containment rule:** Retry only on conditions backed by `TRef`/`TMap` mutations another transaction commits, model external signals with ZIO promises or queues outside STM, and wrap waits in timeouts; rollback by interrupting waiting fibers and fixing the condition source. Proof: non-executable — the ZIO STM snippets are not compiled in this track's Cats Effect/FS2 test suite, so no runtime STM wakeup behavior is asserted.
+- **Inner streams saturating every `parJoin(maxOpen)` slot — Trigger:** An outer stream of inner streams uses `parJoin(maxOpen)` with long-lived or stuck inner streams while new inner streams arrive. **Observable signal:** Outer pull pauses and output for new streams stops even though other work is ready; memory stays bounded, but latency and starvation metrics for newly discovered sources climb. **Blast radius:** Network servers flattening per-connection streams with a fixed `maxOpen` stop accepting new connections until a slot frees. **Decision/containment rule:** Bound each inner stream's duration with an idle timeout and size `maxOpen` from downstream connection limits, or use `merge`/priority scheduling where appropriate; rollback by terminating stuck inner streams and restarting the merge stage. Proof: non-executable — the suite in `../examples/` tests single-stream `Pull` termination and bracket release, not concurrent `parJoin` slot starvation.
+
+## Continuity
+
+- **Previous module:** [Module 08: Typelevel Ecosystem: Cats & Cats Effect 3](08-typelevel-ecosystem-cats-and-cats-effect.md) supplies `Monad`, `Concurrent`, `Resource`, and `Ref`/`Deferred` foundations that FS2 and ZIO 2 streaming rely on.
+- **Next module:** [Module 10: Production Scala: Testing, Interop & Evolution](10-production-scala-testing-interoperability-and-evolution.md) applies property testing, Java interop, and version migration to the effect and stream systems built in Modules 07–09.
+- **Study path:** [STUDY-PATH.md › Core Route](../STUDY-PATH.md#core-route) — stop 09 of 10; prerequisites: Module 08 and Module 07.
+- **Cross-track ownership:** [functional-programming · Module 12 §5: Stream Processing and Incremental I/O](../../../architecture/functional-programming/modules/12-effects-io-trampolining-st-and-streaming.md#5-stream-processing-and-incremental-io-process) owns pull-based stream transducer theory and resource-safe bracketing; this track adds FS2 `Chunk[O]` batching, `Pull` pipes, FS2 `Scope`, and ZIO 2 `ZStream`/`STM`.
+
 ---
 
 ## Interview Drill

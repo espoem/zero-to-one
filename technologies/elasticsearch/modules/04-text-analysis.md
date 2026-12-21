@@ -49,6 +49,27 @@ Under the hood, Lucene's analysis pipeline uses the `AttributeSource` pattern fo
   4. `tokenStream.end()`: updates trailing offsets and records trailing position increments.
   5. `tokenStream.close()`: releases file handles and buffers.
 
+<!-- algorithm: ANALYZE lib=../examples/lib/analysis.ts#analyze -->
+
+```text
+ANALYZE(analyzer, text)
+ 1  mapped ← text; corrections ← []
+ 2  for each char filter C in analyzer.charFilters in declared order:
+ 3      mapped ← C(mapped, corrections)
+ 4  // invariant: every offset recorded after char filtering still maps back into the original text
+ 5  stream ← analyzer.tokenizer(mapped)
+ 6  pos ← -1
+ 7  for each token t in stream in order:
+ 8      pos ← pos + t.posInc
+ 9      t.position ← pos
+10  for each token filter F in analyzer.tokenFilters in declared order:
+11      stream ← F(stream)
+12  // invariant: positions are non-decreasing and every token satisfies 0 ≤ startOffset ≤ endOffset ≤ len(text)
+13  return stream projected to {token, position, startOffset, endOffset, type}
+```
+
+**Optimizations:** Lucene reuses a single `AttributeSource` and mutable token buffers instead of allocating an object per token, and token filters stream incrementally so the whole token list is never materialised on the heap; `asciifolding` with `preserve_original: false` keeps one term per position (fewer postings), while `synonym_graph` applied only at search time avoids baking synonym lists into segments. The tested implementation is `analyze` in [`../examples/lib/analysis.ts`](../examples/lib/analysis.ts). Time: $O(\text{characters} + \text{tokens} \times \text{filters})$ per analysed string; space $O(\text{tokens})$ in the teaching model and $O(1)$ streaming in Lucene.
+
 ### 1.1 Where analyzers apply
 
 | Moment | Analyzer used (first that is set) |
@@ -393,6 +414,40 @@ Migration pitfall: switching a field from index-time to search-time synonyms req
 7. **Normalizer changes aggregation output.** Buckets show folded lowercase values; keep a raw sub-field for display.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Folding diacritics everywhere erases the exact-match signal**
+
+- **Naive assumption / failure mode:** Running `asciifolding` on every text and keyword field is strictly better because users type without diacritics.
+- **Mechanism and observable signal:** `Příbor` and `Pribor` collapse to one term, so term filters, sorting and aggregation buckets all return `pribor` and the engine can no longer rank the correctly accented document above the misfolded one; `_analyze` shows the folded token and a terms aggregation returns folded keys.
+- **Production practice and trade-off:** Keep a folded field for recall and an unfolded or diacritic-preserving multi-field for exact and high-precision ranking, boosting the unfolded field in `multi_match`; two fields cost extra index space and query clauses but preserve precision and display-ready bucket keys.
+
+**Case 2: Decomposed Unicode input bypasses terms built from precomposed text**
+
+- **Naive assumption / failure mode:** `asciifolding` makes all accented variants equivalent, so clients sending NFC from one system and NFD from a macOS-style form both match.
+- **Mechanism and observable signal:** The standard tokenizer does not perform Unicode normalisation; a decomposed `e` + combining acute is a different code-point sequence from `é`, so an exact `term` or normalizer-keyed keyword misses even though the glyph looks identical and `_analyze` exposes differing byte sequences.
+- **Production practice and trade-off:** Add `icu_normalizer` with NFC or `nfkc_cf` before folding (an `analysis-icu` plugin dependency), or normalise the input in the ingest pipeline; canonicalising at both index and search time removes the variant space at the cost of an extra character filter and plugin deployment.
+
+**Case 3: Multi-valued text arrays match or miss phrases across value boundaries**
+
+- **Naive assumption / failure mode:** Indexing `"tags": ["John Smith", "Alice White"]` behaves like concatenating the two values, so phrase queries either match across values or ignore array boundaries.
+- **Mechanism and observable signal:** Lucene concatenates token streams with `position_increment_gap` (default 100) between values; `match_phrase: "smith alice"` does not match because the gap exceeds the phrase slop, and lowering the gap to 1 makes cross-value phrases match falsely.
+- **Production practice and trade-off:** Keep the default gap and query separate fields or `nested` objects when element boundaries are meaningful; tuning the gap down trades fewer indexed positions for cross-element false positives, while raising it isolates values more strongly.
+
+## Expert and Niche Boundary Cases
+
+- **Char-filter offset correction keeps highlights anchored to the original text — Trigger:** A char filter such as `html_strip` or `mapping` rewrites the character stream before tokenisation. **Observable signal:** Token offsets still index into the original string, so slicing the original text by `startOffset`/`endOffset` returns the token, and highlighting cut from `_source` lines up. **Blast radius:** A custom char filter that forgets `correctOffset` produces garbled highlights or out-of-range slices without any analysis error. **Decision/containment rule:** Always feed rewritten text through offset correction and verify offsets with the `_analyze` API before shipping a custom char filter. Proof: [`../examples/04-text-analysis.test.ts`](../examples/04-text-analysis.test.ts) › `"offsets always point into the ORIGINAL text, even after a char filter rewrote it"` — slices the original HTML with each token's offsets and asserts the recovered token matches.
+- **Normalizers reject token-producing filters — Trigger:** A keyword field's normalizer is configured with a stemmer, synonym or n-gram filter. **Observable signal:** Index creation fails with an `illegal_argument_exception`; only character-level filters such as `lowercase` and `asciifolding` are accepted. **Blast radius:** A shared analysis settings block copied from a text analyzer prevents every index using the template from opening. **Decision/containment rule:** Keep normalizers strictly one-value-to-one-term; move stemming or synonym expansion to a `text` field and a separate multi-field. Proof: [`../examples/04-text-analysis.test.ts`](../examples/04-text-analysis.test.ts) › `"negative: a normalizer may not contain token-producing filters such as a stemmer"` — asserts the constructor rejects a normalizer containing `minimalEnglish`.
+- **`index.max_ngram_diff` rejects wide n-gram windows at index creation — Trigger:** An `ngram` tokenizer or filter is configured with `min_gram: 1, max_gram: 3` under the default `index.max_ngram_diff` of 1. **Observable signal:** Index creation or analyzer update fails rather than silently producing an enormous term dictionary; the error names the n-gram difference limit. **Blast radius:** A template rollout blocks creation of every new index matching the pattern until the settings are corrected. **Decision/containment rule:** Prefer `edge_ngram` (the diff guard still applies to its range) or the `wildcard` field for infix matching, and raise `index.max_ngram_diff` explicitly at index creation only when the cardinality budget is understood. Proof: [`../examples/04-text-analysis.test.ts`](../examples/04-text-analysis.test.ts) › `"negative: ngram with max_gram - min_gram > index.max_ngram_diff is rejected"` — asserts the tokenizer throws when `maxGram - minGram` exceeds the allowed diff.
+
+## Continuity
+
+- **Previous module:** [Module 03: Mappings, Field Types, Index Templates and Runtime Fields](03-mappings-field-types-and-templates.md)
+- **Next module:** [Module 05: The Query DSL](05-query-dsl.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 4 (analysis chains and matching semantics).
+- **Cross-track ownership:** [data-systems · Module 03 §2: Inverted Indexes and Text Retrieval: TF-IDF and BM25](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#2-inverted-indexes-and-text-retrieval-tf-idf-and-bm25) owns tokenisation and retrieval theory; this track adds the concrete Lucene analysis chain, position gaps, synonym graphs, normalizers and folding behaviour.
+- **Cross-track ownership:** pending owning-module gap (see `.agents/OWNERSHIP.md`) for Unicode normalisation forms and collation; this track adds Elasticsearch's `asciifolding` versus `analysis-icu` filter boundaries.
 
 ## Interview Drill
 

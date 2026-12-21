@@ -296,13 +296,15 @@ export class FirewallEvaluationEngine {
     const sorted = [...this.rules]
       .filter((r) => !r.disabled && r.direction === packet.direction)
       .sort((a, b) => {
-        if (a.priority !== b.priority) return a.priority - b.priority;
         const levelWeight: Record<FirewallLevel, number> = {
           ORGANIZATION: 1,
           FOLDER: 2,
           VPC: 3,
         };
-        return levelWeight[a.level] - levelWeight[b.level];
+        if (levelWeight[a.level] !== levelWeight[b.level]) {
+          return levelWeight[a.level] - levelWeight[b.level];
+        }
+        return a.priority - b.priority;
       });
 
     for (const rule of sorted) {

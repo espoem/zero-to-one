@@ -179,6 +179,30 @@ flowchart TD
     end
 ```
 
+Verified implementation: [`13-shuffle-sharding.ts`](../examples/lib/13-shuffle-sharding.ts) (`ShuffleShardingRouter`).
+
+<!-- algorithm: SHUFFLE_SHARD_ASSIGN lib=../examples/lib/13-shuffle-sharding.ts#ShuffleShardingRouter -->
+
+```text
+SHUFFLE_SHARD_ASSIGN(totalNodes, nodesPerShard, tenantId)
+ 1  // invariant: the tenant receives exactly nodesPerShard distinct nodes chosen from 0..totalNodes-1
+ 2  hash ← sha256(tenantId)
+ 3  candidates ← [0, 1, ..., totalNodes - 1]
+ 4  selected ← empty list
+ 5  offset ← 0
+ 6  for step from 1 to nodesPerShard do
+ 7    randomValue ← next 16 bits of hash starting at offset mod 30
+ 8    offset ← offset + 2
+ 9    index ← randomValue mod candidates.length
+10    append candidates[index] to selected
+11    remove candidates[index] from candidates
+12  // invariant: sorting selected indices yields a canonical shard identifier; any two tenants share at most nodesPerShard nodes
+13  sort selected ascending
+14  return selected mapped to node names
+```
+
+**Optimizations:** Draws consume at most 2·nodesPerShard bytes of a single SHA-256 digest, avoiding repeated hashing per step; removing selected candidates guarantees no duplicate nodes without a retry loop, and sorting the chosen indices makes shard comparison and overlap computation canonical at O(k log k) cost for shard width k. **Complexity:** O(N) time and O(N) space to initialize the candidate array for fleet size N, plus O(k log k) to sort k selected nodes; combinatorial shard count is C(N,k).
+
 ### The Math of Shuffle Sharding
 
 Instead of assigning a tenant to 1 node or all nodes, shuffle sharding assigns each tenant to a **unique combination of $k$ nodes out of a total fleet of $N$ nodes**. The number of unique virtual shards is given by the combination formula:
@@ -363,6 +387,40 @@ Selecting the proper resilience, disaster recovery, and migration pattern requir
 | **AWS MGN** | Physical/VM lift-and-shift migration | Downtime limited to final reboot window | Low to Medium | Low during replication phase |
 | **AWS DMS (CDC)** | Zero-downtime database migration | Continuous real-time transactional sync | Medium (Requires CDC engine tuning) | Medium (DMS replication instance cost) |
 | **AWS FIS** | Chaos engineering validation | Validates resilience hypotheses safely | Medium (Requires GameDay planning) | Low (Pay per experiment minute) |
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Warm standby capacity depends on control-plane scaling during an outage**
+
+- **Naive assumption / failure mode:** A warm standby region running at 10% capacity meets a multi-minute RTO because Auto Scaling will scale it to 100% when the primary region fails.
+- **Mechanism and observable signal:** Scaling from 10% to 100% requires control-plane APIs and capacity availability in the standby region, so a broad control-plane degradation leaves the standby short of capacity even though data replication is healthy; scale-out API errors and insufficient running capacity show the RTO gap.
+- **Production practice and trade-off:** Size statically stable standby capacity for the accepted failure scenario or pre-provision enough headroom to absorb traffic without control-plane calls, and test failover with control-plane impairment; the trade-off is higher steady-state cost for idle capacity.
+
+**Case 2: Backup and restore copies stored inside the same failure domain**
+
+- **Naive assumption / failure mode:** Nightly snapshots stored in the same account and region as production are sufficient because the backup service replicates storage internally.
+- **Mechanism and observable signal:** A regional outage, account compromise, or ransomware event that deletes or encrypts snapshots in the same trust boundary also removes the recovery point; restore tests fail with no snapshot available in the target region or account.
+- **Production practice and trade-off:** Copy backups cross-account and cross-region, use vault lock or S3 Object Lock immutability, and run scheduled restore validation; the trade-off is cross-region storage and transfer cost plus restore-test operational effort.
+
+**Case 3: Circuit breaker flaps through Half-Open without a success threshold**
+
+- **Naive assumption / failure mode:** After the cooldown expires, sending normal traffic volume through the Half-Open state quickly restores service once the downstream recovers.
+- **Mechanism and observable signal:** If Half-Open admits probes and the downstream is still failing, every failed probe reopens the circuit and resets the cooldown; logs show repeated Open to Half-Open transitions and synchronous callers still receive fail-fast errors, while overloaded retries prolong the outage.
+- **Production practice and trade-off:** Allow only a bounded number of probe requests in Half-Open, trip back to Open on any failure, and close only after a success threshold with timeouts and backoff; the trade-off is slower recovery detection versus protecting the recovering dependency.
+
+## Expert and Niche Boundary Cases
+
+- **Deterministic sorted shard assignment per tenant — Trigger:** The same tenant requests routing repeatedly, or two tenants request routing in a 4-node, 2-node-per-shard fleet. **Observable signal:** Repeated assignment returns an identical sorted shard of two unique nodes, and poison-pill simulation reports only tenants sharing the identical shard as fully downed while others are degraded or unaffected. **Blast radius:** Unsorted or duplicate assignments break uniqueness assumptions and inflate overlap between tenants. **Decision/containment rule:** Hash the tenant ID deterministically, remove selected nodes from the candidate pool, sort the result, and test overlap bounds. Proof: [`../examples/10-shuffle-sharding.test.ts`](../examples/10-shuffle-sharding.test.ts) › `"Deterministic Assignment: Consistent, sorted node allocation per tenant"` — asserts repeated calls return identical arrays, length equals shard size, and node IDs are unique.
+- **Poison-pill blast radius containment in a large fleet — Trigger:** A tenant crashes all four nodes of its assigned shard in a 100-node fleet with 1,000 candidate tenants. **Observable signal:** `crashedNodes` has length 4, zero other tenants are fully downed, blast radius is 0%, more than 80% of other tenants are unaffected, and every degraded tenant retains at least one operational node. **Blast radius:** Without shuffle sharding, a cascading poison pill crashes every worker and takes down all tenants; with it, damage is confined to overlapping shards. **Decision/containment rule:** Size the fleet and shard width so combination count makes full-shard overlap negligible, and isolate crashed nodes for the affected tenants. Proof: [`../examples/10-shuffle-sharding.test.ts`](../examples/10-shuffle-sharding.test.ts) › `"Blast Radius Simulation: Containment of poison-pill tenant failure in a 100-node fleet"` — asserts zero fully downed other tenants and more than 80% unaffected tenants.
+- **Pairwise overlap bounds between tenants — Trigger:** Computing overlap for a tenant against itself and against another tenant in a 20-node, 3-node-per-shard fleet. **Observable signal:** Self-overlap equals the shard size 3, and overlap with another tenant stays between 0 and 3. **Blast radius:** If overlap can exceed shard size or self-overlap is wrong, containment probability calculations are invalid and capacity assumptions are unsound. **Decision/containment rule:** Treat overlap as set intersection cardinality bounded by shard size and use it to validate recovery and capacity models. Proof: [`../examples/10-shuffle-sharding.test.ts`](../examples/10-shuffle-sharding.test.ts) › `"Overlap Bounds: Validates node intersection math between tenants"` — asserts self-overlap is 3 and cross-tenant overlap stays within [0, 3].
+
+## Continuity
+
+- **Previous module:** [Module 12: Infrastructure as Code and CI/CD](12-infrastructure-as-code-and-cicd.md) provides the automated deployment and rollback machinery that executes DR and migration cutovers.
+- **Next module:** [Module 14: Cost Optimization, FinOps, and Version History](14-cost-optimization-finops-and-version-history.md) evaluates the financial trade-offs of resilience capacity, backups, and multi-region architectures.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at Stage 5, stop 13 of 14 on the ordered route.
+- **Cross-track ownership:** [cloud-foundations · Module 11 §4: Shuffle Sharding: Mathematical Blast Radius Containment](../../../architecture/cloud-foundations/modules/11-resilience-dr-and-multi-region.md#4-shuffle-sharding-mathematical-blast-radius-containment) owns resilience, DR, and shuffle-sharding theory; this track adds AWS DRS, MGN, DMS, FIS, and shuffle-sharding assignment realisations.
+- **Cross-track ownership:** [system-design · Module 11 §5: Graceful Degradation, Load Shedding, and Static Stability](../../../architecture/system-design/modules/11-reliability-slos-observability-and-dr.md#5-graceful-degradation-load-shedding-and-static-stability) owns SLO and production reliability composition; this track adds control-plane versus data-plane static stability and AWS-specific failover mechanics.
 
 ---
 

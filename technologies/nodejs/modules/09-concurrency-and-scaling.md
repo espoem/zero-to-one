@@ -2,7 +2,7 @@
 
 > **Primary sources:** Node.js API docs: [Worker threads](https://nodejs.org/api/worker_threads.html) (`resourceLimits`, `transferList`, `SHARE_ENV`, "Considerations when transferring TypedArrays and Buffers"), [Cluster](https://nodejs.org/api/cluster.html) ("How it works", `schedulingPolicy`), [Net: `server.listen` options](https://nodejs.org/api/net.html#serverlistenoptions-callback), [SQLite](https://nodejs.org/api/sqlite.html); HTML Standard §2.7 (structured serialisation); ECMA-262 §29 (memory model); the piscina documentation; Linux `socket(7)` (`SO_REUSEPORT`).
 >
-> **Executable proof:** [`examples/09-concurrency-and-scaling.test.ts`](../examples/09-concurrency-and-scaling.test.ts), the pool in [`examples/09-pool.ts`](../examples/09-pool.ts) and worker entry points in [`examples/fixtures/09-workers/`](../examples/fixtures/09-workers/).
+> **Executable proof:** [`examples/09-concurrency-and-scaling.test.ts`](../examples/09-concurrency-and-scaling.test.ts), the pool in [`examples/lib/09-pool.ts`](../examples/lib/09-pool.ts) and worker entry points in [`examples/fixtures/09-workers/`](../examples/fixtures/09-workers/).
 
 Language-neutral concurrency theory (races, locks, lock-free structures) is assigned to `algorithms/dsa`; the JavaScript memory model, `SharedArrayBuffer` and `Atomics` semantics are owned by [JavaScript module 11](../../../languages/javascript/modules/11-binary-data-memory-model.md#6-the-memory-model), and agents and realms by [JavaScript module 06](../../../languages/javascript/modules/06-agents-realms-job-queue.md#1-agents-and-agent-clusters). This module owns the Node mechanisms for using more than one core and more than one process, and the decision of which to use.
 
@@ -118,27 +118,22 @@ Each `Worker` exposes the same diagnostics as the main thread, from the parent's
 
 **Definition.** A worker pool keeps a fixed set of long-lived workers and a queue of tasks, dispatching each task to an idle worker. It amortises worker start-up (milliseconds and megabytes each) over many tasks and bounds CPU parallelism.
 
-[`examples/09-pool.ts`](../examples/09-pool.ts) is a minimal implementation (piscina adds cancellation, task-level `AbortSignal`, idle timeouts, histograms and transfer helpers):
+[`examples/lib/09-pool.ts`](../examples/lib/09-pool.ts) is a minimal implementation (piscina adds cancellation, task-level `AbortSignal`, idle timeouts, histograms and transfer helpers):
 
-```
-RUN(pool, task)
-  ▷ I1: |busy| ≤ size                 (one task per worker)
-  ▷ I2: every task settles exactly once (resolve on reply; reject if its worker dies)
-  ▷ I3: |idle| + |busy| = size after any worker death (the dead worker is replaced)
-  if idle ≠ ∅: w ← POP(idle); START(w, task)
-  else: ENQUEUE(queue, task)                    ▷ production pools bound this queue
+<!-- algorithm: WORKER-POOL-RUN lib=../examples/lib/09-pool.ts#WorkerPool -->
 
-ON-REPLY(w, result)
-  RESOLVE(busy[w], result); remove busy[w]
-  if queue ≠ ∅: START(w, DEQUEUE(queue)) else PUSH(idle, w)
-
-ON-WORKER-ERROR(w, err)
-  REJECT(busy[w], err); remove busy[w]
-ON-WORKER-EXIT(w)
-  if not closed: RELEASE(SPAWN())               ▷ restores I3, then serves the queue
+```text
+WORKER-POOL-RUN(pool, task)
+1  // invariant: |busy| ≤ size; every task settles exactly once; |idle| + |busy| = size after worker death
+2  if idle ≠ ∅: w ← POP(idle); START(w, task)
+3  else: ENQUEUE(queue, task)                    ▷ production pools bound this queue
+4  ON-REPLY(w, result): RESOLVE(busy[w], result); remove busy[w]
+5  if queue ≠ ∅: START(w, DEQUEUE(queue)) else PUSH(idle, w)
+6  ON-WORKER-ERROR(w, err): REJECT(busy[w], err); remove busy[w]
+7  ON-WORKER-EXIT(w): if not closed: RELEASE(SPAWN())   ▷ restores capacity, then serves the queue
 ```
 
-The tests check each invariant: six Fibonacci tasks on a 2-worker pool return the right values with a measured peak concurrency of exactly 2 (I1); a task that crashes its worker rejects alone, and the next task succeeds on a replacement worker (I2, I3); and while a worker computes `fib(30)`, the main thread keeps iterating its event loop (the test counts `setImmediate` turns), which is the whole point.
+Each dispatch is O(1) queue work plus a structured clone of the task message (or O(1) transfer for an owned `ArrayBuffer`), with O(size + queued) bookkeeping; **Optimizations:** keeping workers alive amortises thread and isolate startup across tasks, and transferring buffers avoids copying large inputs (trade-off: one task per worker and a message round trip per call, so tiny tasks lose more than they gain). The tests check each invariant: six Fibonacci tasks on a 2-worker pool return the right values with a measured peak concurrency of exactly 2 (I1); a task that crashes its worker rejects alone, and the next task succeeds on a replacement worker (I2, I3); and while a worker computes `fib(30)`, the main thread keeps iterating its event loop (the test counts `setImmediate` turns), which is the whole point.
 
 ### 3.1 Sizing and granularity
 
@@ -185,23 +180,28 @@ Semantics are in [JavaScript module 11](../../../languages/javascript/modules/11
 
 ### 4.1 A lock-free single-producer, single-consumer ring buffer
 
-[`examples/09-ring.ts`](../examples/09-ring.ts) passes `Int32` values from a producer worker to a consumer through a `SharedArrayBuffer` laid out as `[head, tail, slot₀ … slotₙ₋₁]`, with no locks:
+[`examples/lib/09-ring.ts`](../examples/lib/09-ring.ts) passes `Int32` values from a producer worker to a consumer through a `SharedArrayBuffer` laid out as `[head, tail, slot₀ … slotₙ₋₁]`, with no locks:
 
-```
-PUSH(v)                                        ▷ producer only; writes tail and slots
-  t ← ATOMIC-LOAD(tail); h ← ATOMIC-LOAD(head)
-  if t − h = n: return FULL                    ▷ backpressure
-  slot[t mod n] ← v
-  ATOMIC-STORE(tail, t + 1)                    ▷ publish AFTER the slot write
-  ATOMIC-NOTIFY(tail)                          ▷ wake a consumer blocked in Atomics.wait
+<!-- algorithm: RING-PUSH lib=../examples/lib/09-ring.ts#Ring -->
 
-POP()                                          ▷ consumer only; writes head
-  h ← ATOMIC-LOAD(head); t ← ATOMIC-LOAD(tail)
-  if h = t: return EMPTY
-  v ← slot[h mod n]
-  ATOMIC-STORE(head, h + 1)                    ▷ free the slot AFTER reading it
-  return v
+```text
+RING-PUSH(ring, v)
+1  // invariant: 0 ≤ tail − head ≤ n, and slots in [head, tail) hold published, unconsumed values
+2  t ← ATOMIC-LOAD(tail); h ← ATOMIC-LOAD(head)
+3  if t − h = n: return FULL                    ▷ backpressure
+4  slot[t mod n] ← v
+5  ATOMIC-STORE(tail, t + 1)                    ▷ publish AFTER the slot write
+6  ATOMIC-NOTIFY(tail)                          ▷ wake a consumer blocked in Atomics.wait
+
+RING-POP(ring)
+1  h ← ATOMIC-LOAD(head); t ← ATOMIC-LOAD(tail)
+2  if h = t: return EMPTY
+3  v ← slot[h mod n]
+4  ATOMIC-STORE(head, h + 1)                    ▷ free the slot AFTER reading it
+5  return v
 ```
+
+Each push or pop is O(1) time and memory O(n) in the shared buffer; **Optimizations:** single-writer head and tail indices remove locks entirely, and a circular slot array reuses n slots for an unbounded stream (trade-off: a bounded n creates backpressure, and the protocol is only safe for one producer and one consumer; multiple producers would need a CAS loop or a lock).
 
 **Invariant:** 0 ≤ tail − head ≤ n, and slots in [head, tail) hold published, unconsumed values. Correctness rests on two facts: each index has exactly one writer, so there are no write–write races on `head` or `tail`; and JavaScript `Atomics` operations are sequentially consistent, so a consumer that observes the new `tail` also observes the slot written before it ([JavaScript module 11](../../../languages/javascript/modules/11-binary-data-memory-model.md#what-you-are-guaranteed)). Using plain `a[TAIL] = t + 1` instead would allow the consumer to read a stale slot. The test streams 20 000 values through an 8-slot ring (forcing thousands of wrap-arounds and full-buffer back-offs) and checks every value arrives once, in order. The consumer on the main thread yields with `setImmediate` when the ring is empty instead of `Atomics.wait`, which would block the event loop; the producer, being a worker, may block.
 
@@ -331,6 +331,33 @@ Prepared statements with `?` parameters are also the SQL-injection defence; neve
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Worker pool starves the shared libuv thread pool**
+
+- **Naive assumption / failure mode:** A team adds a pool of worker threads to offload CPU work and also performs async `fs`/DNS work inside those workers, assuming the extra threads give the whole process more I/O capacity.
+- **Mechanism and observable signal:** All workers share the process-wide libuv thread pool (four threads by default) for async `fs`, `dns.lookup`, crypto and zlib; a pool of workers issuing slow async file operations fills those threads, so the main thread's file reads and DNS lookups queue behind worker work and latency spikes across unrelated routes.
+- **Production practice and trade-off:** Keep worker pools purely CPU-bound (pass data in and out) and perform async I/O on the main thread's event loop, or size `UV_THREADPOOL_SIZE` deliberately and measure; the trade-off is more message passing to feed CPU workers, in exchange for preserving predictable I/O latency for the service.
+
+**Case 2: Terminating a worker to cancel a task loses in-flight work and capacity**
+
+- **Naive assumption / failure mode:** A timeout path cancels a running pooled task by calling `worker.terminate()` and assumes only that task is affected and a replacement is immediately available.
+- **Mechanism and observable signal:** Termination stops synchronous JavaScript abruptly, pending messages on the worker are lost, and a replacement worker must start a new isolate (milliseconds and megabytes); concurrent tasks queued for that worker see a latency spike and any partially written external state is left for cleanup.
+- **Production practice and trade-off:** For long computations, use cooperative cancellation with an `Atomics` flag in shared memory and check it between chunks, reserving termination for hung or untrusted tasks; the trade-off is designing tasks as interruptible chunks in exchange for predictable teardown without worker restart storms.
+
+## Expert and Niche Boundary Cases
+
+- **Crashed worker rejects one task and pool restores capacity — Trigger:** A pooled task throws inside its worker while another task waits in the pool queue. **Observable signal:** Only that task's promise rejects with the worker error, the pool spawns a replacement worker on exit, and the next task completes normally; the test asserts the rejection then a correct Fibonacci result from the same pool. **Blast radius:** A pool that does not replace workers loses capacity permanently after crashes, and a promise that never settles leaks request slots. **Decision/containment rule:** Attach `'error'` and `'exit'` handlers to every worker, reject the task bound to a dead worker exactly once, and spawn a replacement when the pool is not closed. Proof: [`../examples/09-concurrency-and-scaling.test.ts`](../examples/09-concurrency-and-scaling.test.ts) › `"a crashing task rejects only itself; the pool replaces the worker and continues"` — asserts the crash rejects with `/crashed the worker/` and a later task resolves to `55`.
+- **Cluster spreads new connections, not requests — Trigger:** A cluster with two workers serves a sequence of fresh connections to one shared port. **Observable signal:** On Linux the default `SCHED_RR` primary accepts connections and hands them round-robin, so the test sees both worker PIDs answer among ten requests with new agents; keep-alive clients would stay pinned to one worker per connection. **Blast radius:** Long-lived connections and WebSocket sessions bypass round-robin distribution, causing uneven load and per-process state divergence; in-process caches/session maps are not shared. **Decision/containment rule:** Use `SCHED_RR` on Linux, bound `maxRequestsPerSocket` so clients reconnect periodically, and move shared state to a store or sticky-aware design; on orchestrators prefer one process per pod with replicas. Proof: [`../examples/09-concurrency-and-scaling.test.ts`](../examples/09-concurrency-and-scaling.test.ts) › `"two workers share one port; round-robin spreads connections across both"` — asserts responses came from two distinct worker PIDs among ten fresh connections.
+- **Worker isolates copy globals and clone messages — Trigger:** A worker mutates `globalThis` and receives a `Map` containing nested objects via `postMessage`. **Observable signal:** The parent's global remains untouched, the worker receives a structured clone equal in content but not reference identity, and the `Date` inside remains a `Date`; the test asserts the clone and isolation. **Blast radius:** Passing class instances loses prototypes, and sharing state by mutating a module-level object does not work across isolates; functions throw `DataCloneError`. **Decision/containment rule:** Treat worker messages as plain data contracts, transfer owned `ArrayBuffer`s when copying is expensive, and use `SharedArrayBuffer` plus `Atomics` only for deliberately shared state. Proof: [`../examples/09-concurrency-and-scaling.test.ts`](../examples/09-concurrency-and-scaling.test.ts) › `"a worker is a separate isolate with its own globals; messages are structured clones"` — asserts `Map` cloning, `Date` preservation, distinct reference identity and untouched main-thread global.
+
+## Continuity
+
+- **Previous module:** [Module 08: Building Services: Fastify 5, Validation, Logging, Health, Rate Limits and Graceful Shutdown](08-building-services.md) — the single-threaded service whose CPU or scale limits motivate parallelism.
+- **Next module:** [Module 10: V8 Memory and Garbage Collection in Node: Heap Spaces, Limits, Leaks and Containers](10-v8-memory-and-gc.md) — the separate heaps and memory budgets that workers and the main isolate create.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 9 (worker threads, pools, shared memory, cluster, `SO_REUSEPORT` and `node:sqlite`).
+- **Cross-track ownership:** [languages/javascript · Module 11 §6: The memory model](../../../languages/javascript/modules/11-binary-data-memory-model.md#6-the-memory-model) owns `SharedArrayBuffer`, `Atomics` and the JavaScript memory model; this track adds Node's `worker_threads`, pool/queue patterns, cluster distribution and the shared libuv thread pool.
+
 ## Interview Drill
 
 <details><summary>1. When would you use `worker_threads`, `child_process` and `cluster`?</summary>
@@ -381,24 +408,4 @@ It is synchronous: each query blocks the event loop until it finishes. Short ind
 <details><summary>10. Implement a single-producer, single-consumer queue between two threads without locks. What makes it correct?</summary>
 
 A ring buffer in a `SharedArrayBuffer` with a head index written only by the consumer and a tail index written only by the producer. The producer writes the slot, then publishes with `Atomics.store` on the tail; the consumer reads the tail with `Atomics.load`, reads the slot, then advances the head with `Atomics.store`. Single writers per index avoid write races, and sequentially consistent atomics guarantee the slot write is visible before the new tail. Full and empty are `tail − head = n` and `head = tail`. Blocking waits (`Atomics.wait`) belong in workers only.
-</details>
-
-<details><summary>11. How do you cancel a task that is already running in a worker thread?</summary>
-
-Synchronous JavaScript cannot be interrupted from outside except by terminating the thread, so either terminate the worker (and replace it, which costs start-up) or design the task for cooperative cancellation: check a shared flag (`Atomics.load` on a `SharedArrayBuffer`) between chunks of work. Queued tasks are cancelled by removing them from the queue.
-</details>
-
-<details><summary>12. Adding workers stopped improving throughput at 4 workers on an 8-core machine. Give two explanations.</summary>
-
-Amdahl's law: the serial part on the main thread (parsing, routing, serialising, message passing) bounds the speed-up regardless of worker count. Shared resources: workers compete for the 4-thread libuv pool (async `fs`, crypto, zlib), for memory bandwidth, or for a container CPU quota smaller than the core count. Measure main-thread ELU and per-worker ELU to tell them apart.
-</details>
-
-<details><summary>13. How do you restart a `cluster` of Node workers on one VM without dropping connections?</summary>
-
-Roll through the workers: fork a replacement, wait until it emits `'listening'`, then call `disconnect()` on the old worker so it stops accepting and finishes in-flight requests, wait for its exit, and continue with the next. Alternatively run independent processes with `reusePort` and overlap old and new, or let a supervisor own the listening socket and hand it to new processes.
-</details>
-
-<details><summary>14. Why does a CPU-bound worker pool not make a Node service faster when its container has a CPU limit of 1?</summary>
-
-All threads of the process share the quota: the main thread, every worker, GC and JIT helper threads. With one CPU of quota, workers compete with the main thread instead of running in parallel, and throttling adds latency. Size the pool from the CPU quota (not the host's core count) and raise the limit or scale out horizontally.
 </details>

@@ -10,7 +10,7 @@ import {
   encodeListpack,
   parseDump,
   type Overflow,
-} from '../src/listpack.ts';
+} from '../lib/listpack.ts';
 
 after(shutdown);
 

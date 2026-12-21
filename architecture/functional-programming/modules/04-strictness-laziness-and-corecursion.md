@@ -263,6 +263,23 @@ Recursive data _consumption_ and _production_ are formal mathematical duals (Mei
 | Termination Criterion | **Structural recursion**: input strictly shrinks on each step | **Productivity (guarded corecursion)**: next constructor emitted in finite steps |
 | Signature | `(z: => B)(f: (A, => B) => B): B` | `unfold[A, S](z: S)(f: S => Option[(A, S)]): LazyList[A]` |
 
+<!-- algorithm: UNFOLD_STREAM lib=../examples/lib/02-laziness-and-state.ts#unfold -->
+
+```text
+UNFOLD_STREAM(z, f)
+1 step <- f(z)
+2 // invariant: each emitted Cons defers recursive expansion behind a memoized tail thunk
+3 if step is undefined
+4   return Empty
+5 return LAZY_CONS(thunk -> step.value, thunk -> UNFOLD_STREAM(step.next, f))
+```
+
+By guarded corecursion (productivity), `UNFOLD_STREAM` calls `f(z)` once to decide between `Empty` and `Cons`, then suspends the recursive call `UNFOLD_STREAM(step.next, f)` inside a memoized thunk, guaranteeing every finite prefix of length $k$ is produced after exactly $k$ steps of `f`.
+
+**Optimizations:** Memoizing both `head` and `tail` via `lazyCons` ensures repeated inspections of the same stream node evaluate `f` at most once (call-by-need); note that `step <- f(z)` runs strictly one step ahead (eager on construction of the next node), so a producer whose `f(z)` diverges will block when the previous cell's tail is forced. Deferring `f(z)` inside the cell thunk itself avoids even that one-step lookahead, at the cost of extra closure allocation per cell.
+
+**Complexity:** $O(1)$ per demanded element (assuming $O(1)$ step function `f`), $O(k)$ heap only if a prefix reference is retained; $O(1)$ live heap when consumed without head retention. Implementation: [`../examples/lib/02-laziness-and-state.ts`](../examples/lib/02-laziness-and-state.ts).
+
 Here is `unfold` in Scala 3 and TypeScript, along with the core combinators derived directly from it:
 
 ```scala
@@ -389,6 +406,36 @@ While `LazyList` eliminates intermediate _collections_ (achieving deforestation 
 
 1. **Coutts-Leshchinskiy-Stewart Stream Fusion** (2007) replaces recursive `Cons` thunks with a non-recursive state machine `Step[S, A] = Yield(a, s) | Skip(s) | Done`, allowing optimizing compilers (GHC, Scala 3 inline/macros) to compile `map`/`filter` loops into unboxed register loops with **zero heap allocation**.
 2. **Chunked Pull Streams** (such as FS2 `Stream[F, O]` covered in [Module 12](12-effects-io-trampolining-st-and-streaming.md)) amortize effect and thunk overhead across contiguous `Chunk[A]` arrays (typically 1,024–4,096 elements per pull step) while preserving constant-memory streaming and interruption safety.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Singleton `object` CAF retaining an infinite `LazyList` across a service lifetime**
+
+- **Naive assumption / failure mode:** A service declares `val primes: LazyList[Int] = ...` on a top-level Scala `object` (or module-level `const` in TypeScript) so helpers can query `primes.drop(n).head` without recomputing early primes.
+- **Mechanism and observable signal:** Because the module/object field is a permanent GC root (Constant Applicative Form / CAF), every element forced by any caller remains reachable along the `tail` chain forever; heap-used metrics climb monotonically across uptime with full-GC pauses growing until `OutOfMemoryError`.
+- **Production practice and trade-off:** Construct lazy streams inside `def` factories or pull-based chunked streams (`Process` / FS2) with no long-lived head binding, caching only bounded prefixes when reuse is measured; this trades repeated computation of early elements for bounded, flat heap usage.
+
+**Case 2: Recursive `lazy val` / thunk exception memoization poison**
+
+- **Naive assumption / failure mode:** Wrapping a transient HTTP call inside a memoized `LazyList.cons` or `lazyCons` assumes a failed attempt can simply be retried by re-forcing `stream.head()`.
+- **Mechanism and observable signal:** In Scala 3 `lazy val`, throwing an exception exits initialization without setting the initialized bit so the next read retries (potentially hammering a failing dependency); in naive manual JS `memo` helpers that set `evaluated = true` before `thunk()` returns, or cache a rejected promise/error object, every subsequent caller permanently observes `undefined` or the stale failure until process restart.
+- **Production practice and trade-off:** Keep memoized pure thunks strictly for pure, total, deterministic computations, and execute fallible or transient I/O inside retryable effect values (`IO` / lazy `() => Promise<A>`); this separates caching policy from evaluation mechanics and eliminates poisoned thunks.
+
+## Expert and Niche Boundary Cases
+
+- **Unmemoized `Cons` thunk causing exponential re-evaluation in `scanRight` or branching readers — Trigger:** Constructing lazy nodes with raw `Cons(() => hd, () => tl)` (call-by-name) instead of the memoizing smart constructor `lazyCons`, or omitting `lazy val p1 = p0` inside `scanRight`. **Observable signal:** Calling `stream.head()` or `stream.tail()` multiple times increments evaluation counters linearly per call (and `scanRight` explodes to $O(2^n)$ CPU time on short streams of length ~30). **Blast radius:** Silent CPU exhaustion and duplicate side effects if thunks close over expensive computations. **Decision/containment rule:** Always construct lazy sequences exclusively through memoizing smart constructors (`lazyCons` / `LazyList.cons`) and bind reused non-strict parameters to a local `lazy val`. Proof: [`../examples/typescript/02-laziness-and-state.test.ts`](../examples/typescript/02-laziness-and-state.test.ts) › `"Module 04: smart constructor memoizes head and tail thunks (call-by-need proof)"` — asserts `headEvalCount === 1` after three `stream.head()` reads and exact object identity `tl1 === tl2` with `tailEvalCount === 1` after two `stream.tail()` calls (bounded model spec `04-lazy-memo.tla.ts` also checks both invariants across 3-op force sequences).
+- **Stream fusion short-circuiting before downstream elements are evaluated — Trigger:** Chaining `mapStream` → `filterStream` → `findStream` over an infinite `unfold` source. **Observable signal:** Only elements up to the matching value (`n = 1..4`) execute `map` and `filter`, interleaved one element at a time, with zero evaluation of `n >= 5`. **Blast radius:** If any upstream predicate assumes the entire stream was validated before returning the first match, side effects or validation errors on later elements never fire. **Decision/containment rule:** Place total input validation outside lazy short-circuiting pipelines when whole-input rejection is required, and reserve lazy fusion for demand-driven prefix/search consumers. Proof: [`../examples/typescript/02-laziness-and-state.test.ts`](../examples/typescript/02-laziness-and-state.test.ts) › `"Module 04: infinite Fibonacci via unfold and single-pass stream fusion"` — asserts `findStream` returns `16` with exact interleaved trace `['map(1)', 'filter(1)', ..., 'map(4)', 'filter(16)']` and never evaluates `n = 5`.
+- **Cyclic `lazy val` initialization deadlock on the JVM — Trigger:** Two Scala `lazy val` definitions (or a `LazyList` tying the knot through a companion `object` initializer) mutually reference each other's initialization across threads. **Observable signal:** Thread dumps show both threads blocked inside Scala 3 `LazyVals` state-wait loops (or `StackOverflowError` on single-threaded self-reference) with zero CPU progress. **Blast radius:** Permanent process hang requiring restart because initialization locks never time out. **Decision/containment rule:** Keep `lazy val` graphs strictly acyclic and isolate self-referential knot-tying (`lazy val single = LazyList.cons(a, single)`) behind a non-strict tail closure that never forces itself during initialization. Proof: non-executable — JVM `LazyVals` cyclic initialization deadlock is not exercised by the TypeScript suite in `../examples/`; see [§1 By-Name Parameters vs `lazy val` in Scala](#by-name-parameters-vs-lazy-val-in-scala).
+
+## Continuity
+
+- **Previous module:** [Module 03: Algebraic Error Handling & Totality](03-algebraic-error-handling-and-totality.md) introduces total `Option`/`Either` results used as `unfold`'s termination signal.
+- **Next module:** [Module 05: Purely Functional State & Combinators](05-purely-functional-state-and-combinators.md) pairs pure state transitions $S \to (A, S)$ with `unfold` to produce reproducible random and FSM streams.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-four-parts-twelve-modules) places this module at Part 1, stop 4 (CBV/CBN/call-by-need, memoized `LazyList`, `unfold`, and head retention).
+- **Cross-track ownership:** [languages/scala · Module 02 §6: Then vs now: `sealed trait` to `enum` & `Stream` to `LazyList`](../../../languages/scala/modules/02-adts-enums-pattern-matching-and-collections.md#6-then-vs-now-sealed-trait-to-enum--stream-to-lazylist) owns Scala standard-library `LazyList` implementation internals; this track owns call-by-need semantics, deforestation, and catamorphism/anamorphism duality.
+- **Cross-track ownership:** [languages/scala · Module 07 §1: The JVM Memory Model (JMM) and Scala Execution Semantics](../../../languages/scala/modules/07-concurrency-fibers-virtual-threads-and-capture-checking.md#1-the-jvm-memory-model-jmm-and-scala-execution-semantics) owns JVM memory-model initialization mechanics for `lazy val`; this track owns pure evaluation strategies and corecursion.
 
 ---
 

@@ -111,6 +111,30 @@ DNS Packet Wire Structure:
   - `3`: **`NXDOMAIN`** (Non-Existent Domain; authoritative confirmation that domain does not exist).
   - `5`: **`REFUSED`** (Server refused to answer, e.g., open recursion denied).
 
+Implementation: [`../examples/lib/08-dns-wire.ts`](../examples/lib/08-dns-wire.ts) exports `parseDNSHeader`, `encodeQName`, and `decodeQName`.
+
+<!-- algorithm: DNS_HEADER_PARSE lib=../examples/lib/08-dns-wire.ts#parseDNSHeader -->
+
+```text
+DNS_HEADER_PARSE(buffer)
+  // invariant: exactly bytes 0..11 are read and flag bits are decoded by fixed masks without overlap
+  1 if length(buffer) < 12 then return ERROR "truncated DNS header"
+  2 id <- read_u16_be(buffer, 0)
+  3 flags <- read_u16_be(buffer, 2)
+  4 qr <- (flags bitwise_and 0x8000) != 0
+  5 opcode <- (flags >> 11) bitwise_and 0x0f
+  6 aa <- (flags bitwise_and 0x0400) != 0
+  7 tc <- (flags bitwise_and 0x0200) != 0
+  8 rd <- (flags bitwise_and 0x0100) != 0
+  9 ra <- (flags bitwise_and 0x0080) != 0
+  10 rcode <- flags bitwise_and 0x000f
+  11 return (id, qr, opcode, aa, tc, rd, ra, rcode, read_u16_be(4), read_u16_be(6), read_u16_be(8), read_u16_be(10))
+```
+
+**Complexity:** $O(1)$ time and $O(1)$ space (six 16-bit reads and fixed masks).
+
+**Optimizations:** Reading the flags word once and extracting each named bit by mask avoids byte-level branching and keeps bit positions explicit against RFC 1035. The trade-off is that the packed header fields must be kept in sync with wire bit layout when new header semantics are added (for example EDNS extended RCODE lives in the OPT record, not this fixed header).
+
 ### QNAME Encoding & Pointer Compression (`0xC000`)
 
 Hostnames are encoded as a series of **length-prefixed labels** ending in a null byte (`0x00`). For example, `api.example.com`:
@@ -133,6 +157,36 @@ Offset 0x30: [ 0x03 ] "api" [ 0xC0 ] [ 0x0C ]  <-- Points to "example.com" at of
 _Step-by-step mechanics:_ (1) On cache miss, the Recursive Resolver (`1.1.1.1`) walks Root (`.`) → `.com` TLD → `example.com` Authoritative NS using returned `NS` + Glue records and caches `203.0.113.10` for `TTL=300s`. (2) On the wire (RFC 1035 §4.1.4), any label length byte starting with bits `11` (`0xC0`) encodes a 14-bit byte offset pointer (`0xC010` → offset `0x10`) to reuse previously serialized domain suffixes inside compact UDP datagrams.
 
 ---
+
+<!-- algorithm: DNS_QNAME_DECODE lib=../examples/lib/08-dns-wire.ts#decodeQName -->
+
+```text
+DNS_QNAME_DECODE(buffer, offset)
+  // invariant: a 0xC0 pointer is followed at most once toward an earlier wire offset; nextOffset is the position after the first pointer or terminal zero byte
+  1 labels <- empty list, curr <- offset, jumped <- false, next_offset <- 0
+  2 while curr < length(buffer) do
+  3   len <- buffer[curr]
+  4   if len = 0 then
+  5     if not jumped then next_offset <- curr + 1
+  6     break
+  7   end if
+  8   if (len bitwise_and 0xc0) = 0xc0 then
+  9     pointer <- read_u16_be(buffer, curr) bitwise_and 0x3fff
+  10    if not jumped then next_offset <- curr + 2
+  11    jumped <- true
+  12    curr <- pointer
+  13    continue
+  14   end if
+  15   curr <- curr + 1
+  16   append buffer[curr .. curr + len - 1] to labels
+  17   curr <- curr + len
+  18 end while
+  19 return (join(labels, "."), next_offset)
+```
+
+**Complexity:** $O(L)$ for $L$ decoded label octets plus one pointer dereference, independent of packet length.
+
+**Optimizations:** Stopping at the first compression pointer keeps `nextOffset` anchored to the original field location while still reading the suffix elsewhere in the packet; returning the next parse offset lets a single packet walk all questions and resource records without rescanning. The trade-off is that maliciously crafted pointer loops or forward pointers must be rejected by the caller (RFC 1035 restricts pointers to prior occurrences), which this compact decoder does not enforce.
 
 ## 4. EDNS(0): Extension Mechanisms for DNS (RFC 6891)
 
@@ -288,6 +342,39 @@ graph TD
 | **Resilience** | Strict TTL expiration dropping into SERVFAIL on server down. | Serve-Stale (RFC 8767) serving expired cache during outages. | Prevents cascading global outages during transient authoritative nameserver failures. |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Negative Cache Locks Out a Canary Deployment**
+
+- **Naive assumption / failure mode:** A deployment pipeline creates a new service hostname and immediately routes canary traffic assuming DNS availability follows once the authoritative record is created.
+- **Mechanism and observable signal:** An early probe hits a recursive resolver before the authoritative record propagates, receives `NXDOMAIN`, and caches the negative answer for `min(SOA.TTL, SOA.Minimum)`—often hours—so clients continue getting `NXDOMAIN` even after the record is globally live.
+- **Production practice and trade-off:** Pre-create records with short negative TTLs or lower the zone's SOA minimum before releases, and validate from fresh resolvers or by direct authoritative query; short negative caching speeds failure recovery but increases query load on authoritative servers during normal invalid-name traffic.
+
+**Case 2: DNSSEC Key Rollover Leaves a Stale Parent DS**
+
+- **Naive assumption / failure mode:** An operator rotates the zone's Key Signing Key and publishes the new DNSKEY, assuming validating resolvers will accept the new signatures immediately.
+- **Mechanism and observable signal:** The parent zone still publishes the old DS hash, so validators cannot authenticate the new KSK chain and return `SERVFAIL` for the entire zone; queries from non-validating resolvers succeed while validating resolvers fail, splitting reachability by resolver configuration.
+- **Production practice and trade-off:** Use a multi-stage KSK rollover that publishes the new DS and keeps the old DNSKEY during overlap, and monitor RRSIG expiry and DS digest state; overlap windows keep validation unbroken but extend the time an old key remains trusted.
+
+**Case 3: Oversized EDNS Buffer Triggers Fragmentation Black Hole**
+
+- **Naive assumption / failure mode:** A resolver advertises a 4096-byte UDP payload size in EDNS(0), assuming larger buffer advertisements always reduce truncation and avoid TCP fallback.
+- **Mechanism and observable signal:** Large DNSSEC or multi-AAAA responses are sent as fragmented UDP datagrams over an IPv6 or tunnel path whose MTU is below the response size; if fragments are dropped and the client waits rather than retrying TCP, queries time out and authoritative logs show no follow-up TCP connection.
+- **Production practice and trade-off:** Advertise a conservative UDP size such as 1232 bytes to fit typical IPv6 minimum MTU without fragmentation, and keep TCP fallback healthy; smaller UDP responses trigger more TCP fallbacks (extra round trips and connection state) but avoid fragile IP fragmentation.
+
+## Expert and Niche Boundary Cases
+
+- **Length-prefixed QNAME encode/decode round-trips with terminal zero — Trigger:** A domain such as `api.zero-to-one.internal` is encoded to wire labels and decoded from offset 0. **Observable signal:** Every label is prefixed by its octet length, the name ends with `0x00`, and decoding returns the identical dotted name with `nextOffset === encoded.length`. **Blast radius:** Missing terminal zero or off-by-one label lengths causes parsers to consume the next question or record header as name bytes. **Decision/containment rule:** Prefix each non-empty label with its byte length and terminate with a zero octet; decoder returns the offset immediately after that terminator. Proof: [`../examples/08-dns-wire-format.test.ts`](../examples/08-dns-wire-format.test.ts) › `"correctly encodes and decodes length-prefixed QNAME strings"` — asserts decoded `name === 'api.zero-to-one.internal'` and `nextOffset === encoded.length`.
+- **Compression pointer `0xC0` resolves a previously encoded suffix — Trigger:** A packet encodes `api.example.com` at offset 0 and later encodes `cdn` followed by a pointer to the `example.com` suffix at offset 4. **Observable signal:** Decoding from offset 0 returns `api.example.com`, while decoding the second name returns `cdn.example.com` and advances past the two-byte pointer in the original field. **Blast radius:** Ignoring the pointer bits or returning the pointer target as `nextOffset` desynchronizes every later section parse. **Decision/containment rule:** Treat a length octet with top bits `11` as a 14-bit offset pointer, follow it only after recording the post-pointer offset, and limit pointer traversal to earlier message positions. Proof: [`../examples/08-dns-wire-format.test.ts`](../examples/08-dns-wire-format.test.ts) › `"correctly resolves RFC 1035 DNS compression offset pointers (0xC000)"` — asserts the first name decodes to `api.example.com` and the second to `cdn.example.com`.
+- **Header flag word decodes QR/AA/TC/RD/RA/RCODE and counts at fixed positions — Trigger:** A 12-byte DNS response carries flags `0x8580` with `QDCOUNT=1`, `ANCOUNT=2`, and `ARCOUNT=1`. **Observable signal:** The parser reports `qr=true`, `aa=true`, `rd=true`, `ra=true`, `rcode=0`, and the matching section counts without flag bleed between fields. **Blast radius:** Mis-shifted flag masks invert recursion or authoritative bits and corrupt section counts, causing resolvers to reject valid responses or loop on spoofed answers. **Decision/containment rule:** Extract bitfields with fixed masks from the 16-bit flags word and read the four 16-bit counts at offsets 4, 6, 8, and 10. Proof: [`../examples/08-dns-wire-format.test.ts`](../examples/08-dns-wire-format.test.ts) › `"correctly parses DNS response header flags"` — asserts `id === 0x1234`, `qr/aa/rd/ra === true`, `rcode === 0`, `qdCount === 1`, `anCount === 2`, and `arCount === 1`.
+
+## Continuity
+
+- **Previous module:** [Module 07: Congestion Control, Loss Recovery & Modern Pacing Engines](07-congestion-control.md) frames transport capacity and pacing constraints that DNS transports and resolver traffic must respect.
+- **Next module:** [Module 09: TLS 1.3 Wire Architecture, Handshake Mechanics & Post-Quantum Cryptography](09-tls-1-3-and-pki-on-the-wire.md) protects connections that begin with the naming and discovery resolutions taught here.
+- **Study path:** Stop 4 of 6 (Naming, TLS & HTTP Framing) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-packet-foundations-to-linux-operations).
+- **Cross-track ownership:** [technologies/nodejs · Module 02 §5.1: Thread-pool starvation](../../../technologies/nodejs/modules/02-event-loop.md#51-thread-pool-starvation) owns libuv worker-pool behavior and its impact on asynchronous APIs; this track owns DNS wire framing, compression, EDNS(0), caching, DNSSEC validation mechanics, and the DNS-specific blocking pitfall.
 
 ## Interview Drill
 

@@ -6,6 +6,8 @@ Verified against AWS, Google Cloud, Microsoft Azure, Cloudflare, Terraform 1.17.
 
 ## Curriculum Syllabus
 
+Follow the ordered route, per-module mastery ladder, job routes, and ownership boundaries in **[STUDY-PATH.md](./STUDY-PATH.md)**.
+
 The curriculum spans 14 self-contained modules in [`modules/`](./modules/):
 
 1. **[01. Cloud Model & Shared Responsibility](./modules/01-cloud-model-and-shared-responsibility.md)**: NIST SP 800-145 essential characteristics; IaaS, PaaS, FaaS, SaaS boundaries; failure domains (regions, AZs, edge); static stability mechanics; control plane vs data plane separation.
@@ -63,6 +65,8 @@ Run all test suites locally:
 ```bash
 mise exec -- npm test
 ```
+
+This runs all 14 deterministic `node:test` suites (30 tests) and then the 20 bounded TLA-ts specs (7 positive, 13 seeded-bug negative) through `tools/tla-check/run.mjs`.
 
 Run static type checking and linters:
 

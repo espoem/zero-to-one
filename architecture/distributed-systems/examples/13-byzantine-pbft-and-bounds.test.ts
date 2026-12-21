@@ -1,86 +1,26 @@
-import test from 'node:test';
+import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { PbftNode, canTolerateByzantine } from './lib/13-byzantine-pbft.ts';
 
-/**
- * Byzantine Fault Tolerance mathematical bound verification:
- * Checks whether N nodes can tolerate f Byzantine failures and f crash failures.
- */
-export function canTolerateByzantine(N: number, f: number): boolean {
-  // Liveness requires acting on N - f responses.
-  // Within those N - f responses, at most f could be Byzantine liars.
-  // For honest nodes to strictly outvote traitors: (N - 2f) > f => N >= 3f + 1
-  const honestRespondents = N - 2 * f;
-  return honestRespondents > f;
-}
+export { PbftNode, canTolerateByzantine };
 
-/**
- * PBFT 3-Phase State Machine Simulator.
- */
-export class PbftNode {
-  readonly id: number;
-  readonly N: number;
-  readonly f: number;
+describe('Module 13: Byzantine Fault Tolerance & the 3f + 1 Bound', () => {
+  test('Mathematical 3f + 1 bound: 2f + 1 fails, 3f + 1 succeeds for Byzantine tolerance', () => {
+    // For f = 1 traitor:
+    // 2f + 1 = 3 nodes: FAILS (1 crash + 1 traitor leaves 1 honest node, tied 1 vs 1)
+    assert.equal(canTolerateByzantine(3, 1), false);
 
-  prepared = false;
-  committed = false;
+    // 3f + 1 = 4 nodes: SUCCEEDS ((4 - 2) = 2 honest nodes > 1 traitor)
+    assert.equal(canTolerateByzantine(4, 1), true);
 
-  private readonly prepareVotes = new Set<number>();
-  private readonly commitVotes = new Set<number>();
+    // For f = 2 traitors:
+    // 2f + 1 = 5 nodes: FAILS
+    assert.equal(canTolerateByzantine(5, 2), false);
+    // 3f + 1 = 7 nodes: SUCCEEDS
+    assert.equal(canTolerateByzantine(7, 2), true);
+  });
 
-  constructor(id: number, totalNodes = 4) {
-    this.id = id;
-    this.N = totalNodes;
-    this.f = Math.floor((totalNodes - 1) / 3);
-  }
-
-  // Phase 1: Pre-Prepare from primary
-  handlePrePrepare(view: number, seq: number, digest: string): boolean {
-    return view >= 0 && seq >= 0 && digest.length > 0;
-  }
-
-  // Phase 2: Prepare from backups
-  handlePrepare(fromNode: number, digest: string, expectedDigest: string): boolean {
-    if (digest !== expectedDigest) return false;
-    this.prepareVotes.add(fromNode);
-    // Requires 2f prepare messages from distinct backups
-    if (this.prepareVotes.size >= 2 * this.f) {
-      this.prepared = true;
-    }
-    return this.prepared;
-  }
-
-  // Phase 3: Commit
-  handleCommit(fromNode: number, digest: string, expectedDigest: string): boolean {
-    if (digest !== expectedDigest) return false;
-    this.commitVotes.add(fromNode);
-    // Requires 2f + 1 commit messages
-    if (this.commitVotes.size >= 2 * this.f + 1) {
-      this.committed = true;
-    }
-    return this.committed;
-  }
-}
-
-test('Module 13: Byzantine Fault Tolerance & the 3f + 1 Bound', async (t) => {
-  await t.test(
-    'Mathematical 3f + 1 bound: 2f + 1 fails, 3f + 1 succeeds for Byzantine tolerance',
-    () => {
-      // For f = 1 traitor:
-      // 2f + 1 = 3 nodes: FAILS (1 crash + 1 traitor leaves 1 honest node, tied 1 vs 1)
-      assert.equal(canTolerateByzantine(3, 1), false);
-
-      // 3f + 1 = 4 nodes: SUCCEEDS ((4 - 2) = 2 honest nodes > 1 traitor)
-      assert.equal(canTolerateByzantine(4, 1), true);
-
-      // For f = 2 traitors:
-      // 2f + 1 = 5 nodes: FAILS
-      assert.equal(canTolerateByzantine(5, 2), false);
-      // 3f + 1 = 7 nodes: SUCCEEDS
-      assert.equal(canTolerateByzantine(7, 2), true);
-    },
-  );
-
-  await t.test('PBFT reaches Prepared state on 2f prepares and Committed on 2f + 1 commits', () => {
+  test('PBFT reaches Prepared state on 2f prepares and Committed on 2f + 1 commits', () => {
     // N = 4 nodes, f = 1
     const node = new PbftNode(1, 4);
 

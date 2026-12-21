@@ -372,6 +372,40 @@ Modern serverless architectures address long-running stateful workflows and high
 | **Serverless Cold Starts** | Heavy language runtimes suffering 10-second JVM cold starts; provisioned concurrency cost penalties. | Lambda SnapStart snapshot restoration (<200ms) and Firecracker microVM optimization. | Slashes cold-start latency by up to 90% without paying for continuous provisioned concurrency. |
 | **Long-Running Serverless** | Chaining complex Step Functions state machines for simple delays or multi-day waits. | Native Lambda Durable Functions with automated checkpointing, sleep semantics, and replay. | Simplifies developer DX; eliminates Step Functions state transition billing overhead for simple workflows. |
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: IMDSv2 hop limit 1 blocks credentials inside containers**
+
+- **Naive assumption / failure mode:** A container running on an EC2 host with IMDSv2 enforced can fetch the host's instance profile credentials through `169.254.169.254` like host processes do.
+- **Mechanism and observable signal:** The metadata response TTL starts at the configured hop limit (default 1), and crossing the container bridge decrements it to zero, so SDK credential attempts time out or fail; application logs show credential-provider timeouts while the same host role works outside the container.
+- **Production practice and trade-off:** Prefer ECS task roles or IRSA for container workloads, and raise IMDSv2 hop limit to 2 only for containers that genuinely need host metadata; the trade-off is exposing the metadata endpoint one hop further into the container network namespace.
+
+**Case 2: SnapStart restores identical pseudo-random state**
+
+- **Naive assumption / failure mode:** A random seed or UUID generated in global initialization code is unique per execution environment because each invocation runs in its own Firecracker microVM.
+- **Mechanism and observable signal:** SnapStart snapshots the initialized memory and restores multiple microVMs from the same image, so global PRNG state or initialized nonces repeat across concurrent invocations; logs show duplicate IDs, authentication failures, or encrypted payload collisions.
+- **Production practice and trade-off:** Generate randomness and reinitialize connections inside the handler or register CRaC runtime hooks to reseed after restore; the trade-off is per-invocation initialization work and more careful handler state design.
+
+**Case 3: Lambda in a private subnet has no internet path**
+
+- **Naive assumption / failure mode:** Placing a Lambda function in private subnets lets it reach public AWS APIs and the internet automatically because AWS manages the networking.
+- **Mechanism and observable signal:** Hyperplane ENIs have only private IPv4 addresses and route according to subnet route tables, so traffic to public endpoints times out unless a NAT Gateway or VPC endpoint exists; subnet IP consumption and timeout logs expose the missing egress design.
+- **Production practice and trade-off:** Provision a NAT Gateway for general internet egress or Gateway/Interface VPC endpoints for AWS services, and monitor subnet IP headroom for Hyperplane ENIs; the trade-off is hourly and per-GB NAT cost versus endpoint policy and maintenance overhead.
+
+## Expert and Niche Boundary Cases
+
+- **Reserved versus provisioned concurrency ceiling — Trigger:** A function sets provisioned concurrency without reserving enough of the account's concurrency, or sets reserved concurrency intending it as a pre-warmed pool. **Observable signal:** Provisioned environments count against unreserved concurrency and can be throttled during account-wide surges, while reserved concurrency carves out a ceiling and does not pre-initialize microVMs. **Blast radius:** Either the function loses burst capacity or other functions in the same region starve because reserved capacity is removed from the shared pool. **Decision/containment rule:** Size reserved concurrency as a ceiling and provisioned concurrency for latency-critical warm capacity, and verify account quotas before deployment. Proof: non-executable — Lambda concurrency accounting is enforced by the regional Lambda control plane.
+- **ASG lifecycle hook heartbeat expiry default action — Trigger:** A launch or termination hook script hangs and never calls `CompleteLifecycleAction` before the heartbeat timeout. **Observable signal:** The Auto Scaling Group executes the configured default result (`ABANDON` or `CONTINUE`) and transitions the instance without the hook's validation completing. **Blast radius:** Unconfigured instances can enter service, or terminating instances can be abandoned and left running with stale roles. **Decision/containment rule:** Choose `ABANDON` for launch hooks that must fail closed, emit an alarm on heartbeat timeouts, and keep hook timeouts shorter than the instance warm-up budget. Proof: non-executable — ASG lifecycle hook timeout behaviour is driven by the EC2 Auto Scaling service.
+- **ECS `awsvpc` task consumes a dedicated ENI and subnet IP — Trigger:** A service scales to hundreds of Fargate tasks in small subnets while assuming tasks share host networking. **Observable signal:** Task placement fails with subnet IP or ENI exhaustion even though the subnet appears lightly used by EC2 instances; ECS service events report resource initialization failures. **Blast radius:** New tasks cannot start and rolling deployments stall across the cluster. **Decision/containment rule:** Size subnets for maximum task count plus replacement headroom and use larger CIDR blocks for `awsvpc` services. Proof: non-executable — ENI allocation and subnet IP accounting are AWS VPC and ECS service-plane behaviours.
+
+## Continuity
+
+- **Previous module:** [Module 03: Networking, VPC, and Hybrid Connectivity](03-networking-vpc-and-hybrid-connectivity.md) provides the VPC fabric, endpoints, and firewall boundaries these compute runtimes execute inside.
+- **Next module:** [Module 05: Serverless Event-Driven Architecture](05-serverless-event-driven-architecture.md) builds event sources, retries, and workflow orchestration on Lambda execution semantics.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at Stage 2, stop 4 of 14 on the ordered route.
+- **Cross-track ownership:** [cloud-foundations · Module 06 §3: FaaS Lifecycle: Cold Starts, Init Phases, and Concurrency](../../../architecture/cloud-foundations/modules/06-compute-models.md#3-faas-lifecycle-cold-starts-init-phases-and-concurrency) owns serverless compute theory; this track adds Firecracker microVM isolation, Hyperplane ENIs, SnapStart, and Lambda concurrency limits.
+- **Cross-track ownership:** [cloud-foundations · Module 06 §4: Spot and Preemptible Interruption Handling](../../../architecture/cloud-foundations/modules/06-compute-models.md#4-spot-and-preemptible-interruption-handling) owns interruption-tolerant capacity patterns; this track adds EC2 Spot allocation strategies, ASG lifecycle hooks, and warm pools.
+
 ---
 
 ## Interview Drill

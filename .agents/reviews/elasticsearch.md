@@ -327,3 +327,9 @@ Ran the integration suites on macOS (Darwin arm64) against live Elasticsearch se
 - **Module Depth:** All 12 modules deepened to 402–461 lines post-`oxfmt` (5,079 lines total), 0 `(unverified)` markers, 19 Mermaid diagrams, 132 tables, and 463 links passing.
 - **Verification:** 253 hermetic tests + 52 live Elasticsearch 9.5.6 integration tests passing; 70-question ECE 9.3 bank + 12-task mock exam verified.
 - **Findings:** 0 P0, 0 P1. Approved and merged into `main`.
+
+## Mastery revitalization lane (OpenCode delegated lane) · 2026-12-20
+
+- Completed mastery layers in all 12 modules (26 Study Cases, 36 Expert bullets), added `STUDY-PATH.md`, 12 pseudocode markers linked to `examples/lib/`, 4 positive + 8 negative TLA-ts specs with faithful mutants, rewrote ordering exam questions, added complete 82-row scoring key. Track gates and scoped root checks passed (253 tests + `test:tla` 0 issues).
+- Modeled stateful specs: `07-hll-merge` (2 invariants), `08-aliases` (2), `08-data-stream` (2), `11-snapshots` (2).
+- TLA-ts triage: `aggs.ts`, `analysis.ts`, `dsl-validate.ts`, `esql.ts`, `internals.ts`, `vector.ts`, `lifecycle.ts` (pure helpers; AliasRegistry/DataStream modeled), `ops.ts` (pure helpers; Repository modeled) — tla: not applicable — pure deterministic evaluators/estimators. `lucene.ts`, `mapping.ts`, `routing.ts`, `search.ts` rely on host `structuredClone`/`Buffer` unsupported by TLA-ts 0.0.23 and are covered by node:test suites (noted as residual modeling gap; TLA-safe deep-clone/encoding refactor would be required for specs).

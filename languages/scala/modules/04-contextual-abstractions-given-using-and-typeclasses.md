@@ -366,6 +366,55 @@ val explicitGivenWorks = typeChecks("""
 
 This separation keeps ordinary namespace imports clean and forces contextual dependencies to be visible at the top of the file.
 
+## Left-Associative Type-Class Folding
+
+<!-- algorithm: COMBINE_ALL lib=../examples/lib/Typeclasses.scala#combineAll -->
+
+The runnable implementation lives in [`Typeclasses.scala`](../examples/lib/Typeclasses.scala) and is exercised by the MUnit suite in `../examples/`.
+
+```text
+COMBINE_ALL(xs, monoid)
+1  acc = monoid.empty
+2  rest = xs
+3  while rest != Nil
+4      // invariant: acc is the left-associative combine of monoid.empty with the prefix of xs already consumed
+5      acc = monoid.combine(acc, rest.head)
+6      rest = rest.tail
+7  return acc
+```
+
+**Complexity:** $O(n)$ `combine` calls and $O(1)$ additional stack via tail recursion; time per combine is the instance's own cost.
+
+**Optimizations:** Folding from `monoid.empty` with tail recursion removes intermediate list allocation and stack growth, and hoisting the summoned `Monoid[A]` dictionary once per call eliminates repeated implicit search; the trade-off is that a left fold only parallelizes when `combine` is associative, so non-associative instances must never be labeled `Monoid`.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Parameterized `given` identity breaks instance-keyed caches**
+
+- **Naive assumption / failure mode:** Two calls to `summon[Monoid[Option[List[Int]]]]` return the same instance, so a registry can key cached services or deduplication sets by reference identity (`eq`, `IdentityHashMap`).
+- **Mechanism and observable signal:** A parameterized `given [A](using Monoid[A]): Monoid[Option[A]]` lowers to a factory method that allocates a fresh wrapper on every summon, so identity-keyed registries grow with each request and cache hits stay near zero even though the types and laws are identical.
+- **Production practice and trade-off:** Key registries by `ClassTag`/`Type` or hoist one summoned dictionary in a companion `val` and pass it explicitly, trading a small bootstrapping indirection for stable identity and bounded memory; rollback by clearing the identity-keyed registry and falling back to type-keyed lookup.
+
+**Case 2: A library's `Conversion` silently coerces downstream arguments**
+
+- **Naive assumption / failure mode:** Defining a `given Conversion[RawEmail, Domain]` inside a library only enables the conversion when callers explicitly import or invoke it.
+- **Mechanism and observable signal:** Once `scala.language.implicitConversions` is enabled where the `Conversion` is defined, imported `given` instances are applied automatically during overload resolution; a downstream call intended for `Domain` can accept a `RawEmail` and run with an unvalidated host, or select an unexpected overload with no compiler warning.
+- **Production practice and trade-off:** Do not publish implicit `Conversion` instances from shared libraries; expose explicit `RawEmail.toDomain` or validated smart constructors instead, trading call-site verbosity for predictable overload resolution and validation guarantees; rollback by removing the given import and adding explicit conversions.
+
+## Expert and Niche Boundary Cases
+
+- **Member method silently shadowing a type-class extension — Trigger:** A case class adds or inherits a concrete method named `combine` or `show` while callers rely on an extension method supplied by a `given` type class. **Observable signal:** Calls resolve to the member at compile time with no warning, so the law-abiding instance is bypassed and output or combination order changes after a dependency upgrade. **Blast radius:** Every call site that imports the extension still compiles, so semantic regressions pass type checking and unit tests that only exercise the member. **Decision/containment rule:** Keep type-class extension names disjoint from domain members, test laws through the type-class path, and use explicit `TypeClass[F].method(x)` at integration seams; rollback by renaming the member or pinning the dependency. Proof: non-executable — the suite in `../examples/` exercises derived `Show` and type-class laws but has no member-versus-extension shadowing test.
+- **Broad `import Foo.given` colliding with a local instance — Trigger:** A module writes `import Foo.given` to obtain one codec while also defining a local `given` for the same type. **Observable signal:** Compilation fails only in that file with `Ambiguous given instances`, or picks a broader imported instance when the local one is not more specific, changing serialization format at runtime. **Blast radius:** Any file importing a namespace of givens can fail or change semantics after a new given is added to `Foo`. **Decision/containment rule:** Import givens by exact type (`import Foo.given Codec[Int]`), keep canonical instances in the companion, and use explicit `(using ...)` overrides; rollback by narrowing the import. Proof: non-executable — the compile-time negative tests in `../examples/` check ambiguity between two local givens, not ambiguity induced by a broad `Foo.given` import.
+- **Lexical `given Ordering` shadowing companion order — Trigger:** A method imports a local `given Ordering[User]` while a `TreeSet[User]` was constructed under the companion ordering and is later unioned or queried in that scope. **Observable signal:** `TreeSet` operations built under different orderings return inconsistent membership or miss entries, because each tree captures the ordering active at construction time. **Blast radius:** Persistent sorted indexes crossing method or module boundaries can silently lose entries. **Decision/containment rule:** Keep one canonical `Ordering` in the data type's companion, pass alternative orderings explicitly with named `using` evidence, and never mix sets built under different orderings; rollback by rebuilding affected indexes. Proof: non-executable — the suite in `../examples/` verifies Monoid/Monad laws and `Show` derivation but has no `TreeSet` mixed-ordering scenario.
+
+## Continuity
+
+- **Previous module:** [Module 03: Type System, Variance, and Type Inference](03-type-system-variance-and-type-inference.md) provides subtyping, variance, and `<:<`/`=:=` evidence that contextual resolution builds on.
+- **Next module:** [Module 05: Type-Level Scala: Opaque, Match & Type Lambdas](05-type-level-scala-opaque-match-and-lambdas.md) turns type classes into higher-kinded abstractions, opaque newtypes, and match types.
+- **Study path:** [STUDY-PATH.md › Core Route](../STUDY-PATH.md#core-route) — stop 04 of 10; prerequisite: Module 03.
+- **Cross-track ownership:** [functional-programming · Module 09 §1: Semigroups and Monoids](../../../architecture/functional-programming/modules/09-monoids-foldables-and-parallel-reduction.md#1-semigroups-and-monoids-formal-axioms) owns algebraic monoid laws and folding theory; this track adds `given`/`using` resolution, extension methods, and `derives`.
+- **Cross-track ownership:** [functional-programming · Module 10 §4: Formal Proofs of the Monad Laws](../../../architecture/functional-programming/modules/10-functors-monads-and-kleisli-composition.md#4-formal-proofs-of-the-monad-laws-kleisli-and-flatmap-forms) owns monad law proofs; this track adds Scala 3 contextual abstractions and context functions.
+
 ---
 
 ## Interview Drill

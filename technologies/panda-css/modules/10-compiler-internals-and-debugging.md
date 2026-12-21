@@ -1,6 +1,6 @@
 # Module 10 · Compiler Internals and Static-Analysis Debugging
 
-> **Verified against** `@pandacss/dev` 2.4.0 and the [chakra-ui/panda](https://github.com/chakra-ui/panda) `main` branch design notes (`design-notes/*.md`, read on 2026-10-29). **Executable proof:** [`compiler.test.ts`](../examples/tests/compiler.test.ts) (conditional folding, parse-error recovery, plugins, `--splitting`, `--profile` spans); [`negative-extraction.test.ts`](../examples/tests/negative-extraction.test.ts) (default/namespace imports, shadowing, unsupported helpers, dynamic values); [`cli.test.ts`](../examples/tests/cli.test.ts) (`panda debug` extract dumps); fixtures [`10-cross-file.ts`](../examples/fixtures/positive/10-cross-file.ts), [`10-conditional-values.ts`](../examples/fixtures/positive/10-conditional-values.ts), [`negative/`](../examples/fixtures/negative/); configs [`plugins.config.ts`](../examples/fixtures/configs/plugins.config.ts), [`hooks-removed.config.ts`](../examples/fixtures/configs/hooks-removed.config.ts).
+> **Verified against** `@pandacss/dev` 2.4.0 and the [chakra-ui/panda](https://github.com/chakra-ui/panda) `v2` branch design notes (`design-notes/*.md`, read on 2026-10-29). **Executable proof:** [`compiler.test.ts`](../examples/tests/compiler.test.ts) (conditional folding, parse-error recovery, plugins, `--splitting`, `--profile` spans); [`negative-extraction.test.ts`](../examples/tests/negative-extraction.test.ts) (default/namespace imports, shadowing, unsupported helpers, dynamic values); [`cli.test.ts`](../examples/tests/cli.test.ts) (`panda debug` extract dumps); fixtures [`10-cross-file.ts`](../examples/fixtures/positive/10-cross-file.ts), [`10-conditional-values.ts`](../examples/fixtures/positive/10-conditional-values.ts), [`negative/`](../examples/fixtures/negative/); configs [`plugins.config.ts`](../examples/fixtures/configs/plugins.config.ts), [`hooks-removed.config.ts`](../examples/fixtures/configs/hooks-removed.config.ts).
 
 Every "my styles are missing" bug is a question about what the compiler can see. This module describes the v2 Rust compiler stage by stage, gives the exact folding rules, and shows how to inspect each stage. The JavaScript semantics it emulates (scopes, bindings, `ToString`/`ToNumber`) are owned by [`languages/javascript`](../../../languages/javascript/README.md).
 
@@ -205,6 +205,96 @@ flowchart TD
 
 ---
 
+## 10.7 Reference procedures: literal fold and atom registry
+
+### 10.7.1 The literal-fold procedure
+
+<!-- algorithm: FOLD_LITERAL lib=../examples/lib/10-literal-fold.ts#foldLiteral -->
+
+```text
+FOLD_LITERAL(expr, env)
+1  // invariant: every recursive call receives a strict sub-expression, so folding terminates
+2  if expr is literal v then return Value(v)
+3  if expr is identifier x then return env[x] if present else Unknown
+4  if expr is object then
+5    members ← empty map
+6    for each (key, member) in expr do
+7      folded ← FOLD_LITERAL(member, env)
+8      if folded is known then members[key] ← folded
+9    return Object(members)
+10 if expr is ternary(test, consequent, alternate) then
+11   t ← FOLD_LITERAL(test, env)
+12   if t is Value(v) then return FOLD_LITERAL(if v then consequent else alternate, env)
+13   return Conditional([FOLD_LITERAL(consequent, env), FOLD_LITERAL(alternate, env)])
+14 if expr is logical(op, left, right) then
+15   l ← FOLD_LITERAL(left, env)
+16   if op = "&&" and l is known truthy then return FOLD_LITERAL(right, env)
+17   if op = "||" and l is known falsy then return FOLD_LITERAL(right, env)
+18   if l is unknown then return FOLD_LITERAL(right, env)
+19   return l or FOLD_LITERAL(right, env) according to op
+20 if expr is call then return Unknown   // unknown helpers are skipped silently
+```
+
+**Complexity:** O(size of expression AST) time and O(depth) recursion space; open branches create at most one `Conditional` node per unknown ternary.
+
+**Optimizations:** Short-circuiting ternary and logical nodes avoids folding dead branches, and lenient per-member object folding keeps known style properties when one member is runtime data; the trade-off is that dropped members leave no diagnostic (since 2.2.0 removed the helper warning), so silent omission is expected behaviour.
+
+### 10.7.2 The per-file refcounted atom registry
+
+<!-- algorithm: REPLACE_FILE_ATOMS lib=../examples/lib/10-atom-registry.ts#ProjectAtomRegistry -->
+
+```text
+REPLACE_FILE_ATOMS(registry, file, nextAtoms)
+1  previous ← registry.fileAtoms[file] or the empty set
+2  // invariant: each refCount equals the number of files whose current atom set contains the atom
+3  for each atom in previous do
+4    decrement registry.refCounts[atom] and delete the entry when the count reaches zero
+5  registry.fileAtoms[file] ← set(nextAtoms)
+6  for each atom in nextAtoms do increment registry.refCounts[atom]
+7  return registry
+```
+
+**Complexity:** O(|previous| + |nextAtoms|) time per replaced file; O(total file-contribution entries + distinct active atoms) space.
+
+**Optimizations:** Per-file sets plus a reference-count map make a watch-mode replacement proportional to one changed file instead of re-scanning the project or recomputing the whole sheet; the trade-off is a reverse contribution index held in memory and the obligation to treat file replacement as one atomic decrement-then-increment operation, which the bounded TLA-ts model in [`examples/tla/10-atom-registry.tla.ts`](../examples/tla/10-atom-registry.tla.ts) checks over a two-file, three-atom domain.
+
+Implementation: [`examples/lib/10-literal-fold.ts`](../examples/lib/10-literal-fold.ts) and [`examples/lib/10-atom-registry.ts`](../examples/lib/10-atom-registry.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A refactor turns a named style import into a default import**
+
+- **Naive assumption / failure mode:** While moving style constants into a barrel file, a developer switches `import { surface } from './styles'` to `import surface from './styles'` and expects the build to fail or warn when CSS disappears.
+- **Mechanism and observable signal:** The resolver only follows named imports unless the import is a default or namespace binding; `css(surface)` folds to nothing with no diagnostic (the helper warning was removed in 2.2.0), so extraction emits no atoms, `panda debug` shows `"calls": []`, and TypeScript still compiles because the default export has a valid type.
+- **Production practice and trade-off:** Enforce named exports for style values with lint rules or an import convention, keep CSS snapshots for style-heavy modules, and review `panda debug` dumps when a file unexpectedly yields no atoms; the convention adds lint friction in exchange for catching silent extraction loss.
+
+**Case 2: Watch-mode replacement leaks stale atoms or drops shared ones**
+
+- **Naive assumption / failure mode:** A custom watch wrapper replaces a changed file's atoms by clearing the whole sheet or by deleting its old atoms without decrementing reference counts, assuming one file owns each atom.
+- **Mechanism and observable signal:** Shared atoms such as `p_4` belong to multiple files; a naive replace either keeps atoms from a deleted file (stale rules grow the sheet, `refCount = 0` yet active) or removes an atom another file still uses (a styled element loses its rule). The observable signal is a stylesheet whose active atoms no longer match the current per-file contributions, reproduced by the bounded model in `../examples/tla/10-atom-registry.tla.ts` and exercised by the refcount registry tests.
+- **Production practice and trade-off:** Keep per-file contributions and reference counts with atomic decrement-then-increment replacement, and validate replacement with unit tests plus bounded invariants; this uses more in-memory bookkeeping than a monolithic rebuild in exchange for correct incremental watch builds.
+
+**Case 3: A v1 `cssgen:done` hook silently stops rewriting CSS**
+
+- **Naive assumption / failure mode:** During migration a team moves a v1 root hook that post-processed final CSS (for example stripping rules or adding custom prefixes) into `plugins: [{ hooks: { 'cssgen:done': ... } }]`, assuming the returned string is written.
+- **Mechanism and observable signal:** In v2 `cssgen:done` is observe-only: the hook receives the final CSS but its return value is ignored, so the build succeeds with no error while the expected post-processing is absent from the emitted file. The signal is output CSS identical to an unprocessed build despite the hook running.
+- **Production practice and trade-off:** Replace v1 CSS-rewriting hooks with `optimize` options, plugin hooks that run before emission (`parser:before`/`codegen:prepare`), or the bundler's CSS minifier; this uses supported extension points instead of imperative CSS rewriting, trading arbitrary post-processing power for deterministic output.
+
+## Expert and Niche Boundary Cases
+
+- **Named cross-file imports fold into extracted style literals — Trigger:** A call site consumes a named import re-exported through a barrel, a pure helper and a `css.raw` object from other files. **Observable signal:** `panda debug` shows the call's folded literal (for example `{ p: '8' }` from the helper) and the stylesheet contains atoms for all imported values. **Blast radius:** v1 projects often duplicated values into `staticCss` or local literals because imported values were invisible; those duplicates can be removed only if the import is named. **Decision/containment rule:** Prefer named exports and imports for style values and verify with `panda debug` extraction dumps. Proof: [`../examples/tests/cli.test.ts`](../examples/tests/cli.test.ts) › `"cross-file values are folded into the extracted literal"` — asserts the debug dump's call data contains `{ p: '8' }` folded from the imported helper.
+- **Unsupported helper calls fail silently with zero diagnostics — Trigger:** A helper body calls an unknown function such as `String(n)` or uses statements that are not lowered. **Observable signal:** The expected atom (for example `m_9`) is absent from the stylesheet while the CLI reports `diagnostics: 0`; no `pure_helper_unevaluated` warning appears because that diagnostic was removed in 2.2.0. **Blast radius:** Helper abstractions that look pure but hide unsupported calls drop styles across every call site. **Decision/containment rule:** Keep helpers to one expression or declarations plus one return, and assert their atoms in fixtures rather than relying on diagnostics. Proof: [`../examples/tests/negative-extraction.test.ts`](../examples/tests/negative-extraction.test.ts) › `"helpers whose body calls an unknown function are skipped silently"` — asserts `m_9` is absent and the log matches `diagnostics: 0`.
+- **Parse errors lose valid calls earlier in the same file — Trigger:** A source file has a syntax error such as an unclosed object at end of file. **Observable signal:** The CLI warns `warning js_parse_error` and still exits successfully, but extraction from the partial AST loses even an earlier valid `css()` call (`cyan` is absent from the CSS). **Blast radius:** The entire file's styles silently disappear from the build while CI stays green unless warnings are promoted to failures. **Decision/containment rule:** Treat `js_parse_error` as fatal in CI via `panda --max-warnings 0` and fail fast in editors. Proof: [`../examples/tests/compiler.test.ts`](../examples/tests/compiler.test.ts) › `"parse errors are diagnostics, not failures; this one loses the whole file"` — asserts the `js_parse_error` warning and that the earlier valid `cyan` call is gone from the stylesheet.
+
+## Continuity
+
+- **Previous module:** [Module 09: The JSX Factory and Style Props (React and Solid)](09-jsx-factory-and-style-props.md)
+- **Next module:** [Module 11: Monorepos and Shipping a Design-System Library](11-monorepos-and-design-system-libraries.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 10 of 12 (compiler internals and debugging).
+- **Cross-track ownership:** [javascript · Module 03 §2: Environment Records](../../../languages/javascript/modules/03-execution-contexts-scope-closures.md#2-environment-records) owns lexical environments, bindings and shadows; this track adds resolver-gated shadow detection and the closed literal-fold rules.
+- **Cross-track ownership:** [javascript · Module 08 §6: Package `exports` and conditions at runtime](../../../languages/javascript/modules/08-modules.md#6-package-exports-and-conditions-at-runtime) owns ESM resolution and export conditions; this track adds the import-map substring matcher and cross-file named-import following.
+- **Cross-track ownership:** [distributed-systems · Module 12 §4: Formal Methods: TLA+ and PlusCal](../../../architecture/distributed-systems/modules/12-verification-testing-and-fault-injection.md#4-formal-methods-tla-and-pluscal) owns bounded model checking theory; this track adds the TLA-ts model of the per-file refcounted atom registry.
+
 ## Interview Drill
 
 <details><summary>1. Describe the v2 extraction pipeline for one file.</summary>
@@ -254,5 +344,5 @@ The default import map is derived from `outdir`. Imports must contain `<outdir>/
 - Plugins reference: https://panda-css.com/docs/reference/plugins
 - Debugging: https://panda-css.com/docs/reference/debugging
 - Diagnostics: https://panda-css.com/docs/reference/diagnostics
-- Design notes (crate layering, extraction pipeline, literal evaluator, cross-file resolution, hooks, stylesheet): https://github.com/chakra-ui/panda/tree/main/design-notes
+- Design notes (crate layering, extraction pipeline, literal evaluator, cross-file resolution, hooks, stylesheet): https://github.com/chakra-ui/panda/tree/v2/design-notes
 - Oxc: https://oxc.rs/

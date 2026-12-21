@@ -30,6 +30,7 @@ import { Portal, dynamic, Dynamic } from '@solidjs/web';
 import { ContextNotFoundError } from '@solidjs/signals'; // the class is exported by the core package
 import { render, cleanup } from '@solidjs/testing-library';
 import { captureDiagnostics } from './support/diagnostics.ts';
+import { KeyedList } from '../lib/04-keyed-list.ts';
 
 afterEach(() => {
   cleanup();
@@ -522,5 +523,41 @@ describe('04 · list internals and lifetimes', () => {
     const ids = [...container.querySelectorAll('input')].map((i) => i.id);
     expect(ids[0]).not.toBe(ids[1]);
     expect(container.querySelector('label')!.getAttribute('for')).toBe(ids[0]);
+  });
+});
+
+describe('04 · keyed list model (examples/lib/04-keyed-list.ts)', () => {
+  it('model: keyed update keeps surviving row identity across reorder and updates indexes', () => {
+    const list = new KeyedList();
+    list.update(['a', 'b', 'c']);
+    const before = list.rows.map((r) => r.rowId);
+    const result = list.update(['c', 'a', 'b']);
+    expect(result.created).toEqual([]);
+    expect(result.disposed).toEqual([]);
+    expect(list.rows.map((r) => r.rowId)).toEqual([before[2], before[0], before[1]]);
+    expect(list.rows.map((r) => r.index)).toEqual([0, 1, 2]);
+  });
+
+  it('model: removed keys are disposed and newly added keys receive fresh row ids', () => {
+    const list = new KeyedList();
+    list.update(['a', 'b']);
+    const idA = list.rows[0]!.rowId;
+    const grow = list.update(['b', 'a', 'c']);
+    expect(grow.disposed).toEqual([]);
+    expect(grow.created).toEqual(['c']);
+    expect(list.rows.map((r) => r.key)).toEqual(['b', 'a', 'c']);
+    expect(list.rows[1]!.rowId).toBe(idA);
+    const shrink = list.update(['b', 'c']);
+    expect(shrink.disposed).toEqual(['a']);
+    expect(list.disposedCount).toBe(1);
+  });
+
+  it('model: an unchanged list keeps identity and reports no moves', () => {
+    const list = new KeyedList();
+    list.update(['a', 'b', 'c']);
+    const before = list.rows.map((r) => r.rowId);
+    const result = list.update(['a', 'b', 'c']);
+    expect(result).toEqual({ created: [], disposed: [], moved: [] });
+    expect(list.rows.map((r) => r.rowId)).toEqual(before);
   });
 });

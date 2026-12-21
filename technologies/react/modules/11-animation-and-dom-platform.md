@@ -213,6 +213,40 @@ const policy = trustedTypes.createPolicy('app', { createHTML: (s) => DOMPurify.s
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: FragmentInstance listener cleanup must mirror capture options**
+
+- **Naive assumption / failure mode:** A listener is added with `inst.addEventListener("click", fn, true)` and later removed with `removeEventListener("click", fn, { capture: true })` or an omitted options object, expecting the group to clean up all first-level children.
+- **Mechanism and observable signal:** A `FragmentInstance` forwards listener registration to every first-level host child, and React 19.3 normalised the `capture` option as the DOM spec does so matching forms pair correctly; mismatched options leave listeners on children and repeated toggles produce duplicate invocations for each child.
+- **Production practice and trade-off:** Pass the same capture setting and listener reference to both calls, and pair `observeUsing` with `unobserveUsing`; the trade-off is manual option bookkeeping against the alternative of a wrapper `<div>` that breaks grid and semantics.
+
+**Case 2: A hidden pre-rendered `<Activity>` no longer updates `<title>` while hidden**
+
+- **Naive assumption / failure mode:** A pre-rendered hidden route contains its own `<title>` and is expected to take over `document.title` as soon as its subtree is mounted in the background.
+- **Mechanism and observable signal:** React 19.3 stopped hoisting a `<title>` inside a hidden `<Activity>` (and portals inside hidden Activity are hidden too), so `document.title` keeps the visible route's value while the hidden route's state and DOM are already present.
+- **Production practice and trade-off:** Keep one metadata owner per visible route and do not rely on hidden Activity trees for document metadata, accepting explicit metadata management at the route shell rather than per-component side effects.
+
+**Case 3: Deduplicating stylesheet links by href freezes the first precedence it saw**
+
+- **Naive assumption / failure mode:** Two independently authored widgets render the same `<link rel="stylesheet" href="/base.css">` with different `precedence` values, and each expects its preferred cascade order to win.
+- **Mechanism and observable signal:** React deduplicates stylesheets by `href` and orders by precedence in first-encounter order; only one `base.css` link is emitted, carrying the precedence of the first encountered render, so the head order does not match the second widget's expectation.
+- **Production practice and trade-off:** Give each stylesheet one canonical precedence constant and let a shared module own its link element; the trade-off is centralised dependency metadata against per-component flexibility.
+
+## Expert and Niche Boundary Cases
+
+- **FragmentInstance listeners reach every first-level host child and can be removed as a group — Trigger:** attach a click listener through a `FragmentInstance` ref containing a button, a span, and a second button, then remove it and click again. **Observable signal:** the first pass records hits `BUTTON`, `SPAN`, `BUTTON`, and after `removeEventListener` a further click adds no hit. **Blast radius:** code treating the fragment ref as a single node misses children or leaks listeners, and relying on a wrapper div for delegation breaks layout expectations. **Decision/containment rule:** treat `FragmentInstance` methods as group operations over first-level host children, keep a stable listener reference, and pair add/remove calls exactly. Proof: [`../examples/11-dom-platform/dom-platform.test.tsx`](../examples/11-dom-platform/dom-platform.test.tsx) › `"addEventListener attaches to every first-level child"` — asserts clicks on all three first-level children hit the listener and removal stops further hits.
+- **Server-rendered precedence stylesheets are deduplicated by href and ordered by precedence — Trigger:** render two widgets that each emit `base.css` twice at default precedence and `theme.css` at high precedence during `renderToString`. **Observable signal:** the `<head>` contains `base.css` exactly once, before `theme.css`, with `data-precedence="default"`. **Blast radius:** authors expecting duplicate links or source-order cascade can get a different effective order, and omitting `precedence` opts out of deduplication and head hoisting. **Decision/containment rule:** assign a precedence to every hoisted stylesheet and rely on href deduplication instead of repeating link tags. Proof: [`../examples/11-dom-platform/dom-platform.test.tsx`](../examples/11-dom-platform/dom-platform.test.tsx) › `"SSR: stylesheets with precedence are deduplicated and ordered by precedence in <head>"` — asserts one base link, precedence ordering, and the emitted precedence attribute.
+- **Repeated client `preload()` calls insert one hint per resource — Trigger:** two components both call `preload("/hero.jpg", { as: "image" })` during client render. **Observable signal:** `document.head` contains exactly one `link[rel="preload"][href="/hero.jpg"]`. **Blast radius:** repeated preload calls from many components do not duplicate head hints, but hoisting resource calls from render still requires stable URLs and correct `as` types to avoid wrong fetch priorities. **Decision/containment rule:** call React's resource preload APIs where the resource is known, relying on built-in deduplication rather than hand-managed `<link>` tags and feature detection. Proof: [`../examples/11-dom-platform/dom-platform.test.tsx`](../examples/11-dom-platform/dom-platform.test.tsx) › `"client: preload() inserts a single hint even when called repeatedly"` — asserts exactly one matching preload link in the document head.
+
+## Continuity
+
+- **Previous module:** [Module 10: Errors & Resilience](10-errors-and-resilience.md) defines error containment that boundaries around view transitions and lazy DOM content rely on.
+- **Next module:** [Module 12: Performance, Testing, Upgrades & Production Operations](12-performance-testing-and-production.md) turns the platform mechanics into measurement, testing, upgrade and patch-hygiene practice.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 11 of 12, the DOM-platform integration layer before production operations.
+- **Cross-track ownership:** [languages/css · Module 11 §3: The View Transitions API: Seamless DOM Morphing](../../../languages/css/modules/11-motion-transitions-animations-and-view-transitions.md#3-the-view-transitions-api-seamless-dom-morphing) owns the View Transitions API, pseudo-elements and CSS motion; this track adds `<ViewTransition>` triggers, `addTransitionType` and generated `view-transition-name` integration.
+- **Cross-track ownership:** [architecture/security-identity · Module 05 §6: Content Security Policy (CSP Level 3) & Fetch Metadata](../../../architecture/security-identity/modules/05-sessions-cookies-and-browser-security.md#6-content-security-policy-csp-level-3--fetch-metadata) owns CSP and browser defence architecture; this track adds React 19.3 Trusted Types pass-through and the `javascript:` URL sanitisation delta.
+
 ## Interview Drill
 
 <details><summary>1. Why does <code>&lt;ViewTransition&gt;</code> only animate Transition updates?</summary>

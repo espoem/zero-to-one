@@ -128,6 +128,58 @@ The storage tiering early deletion penalties and WORM object lock durability pro
 | **Immutability Lock** | S3 Object Lock (Compliance) | Bucket Lock (Retention) | Immutable Blob Storage | Not Applicable |
 | **KMS Service** | AWS KMS | Cloud KMS | Azure Key Vault | Secrets Store |
 
+## 9. Algorithm: Storage Tier Cost and Early Deletion Fee
+
+<!-- algorithm: STORAGE_TIER_COST lib=../examples/lib/cloud-models.ts#StorageEconomics -->
+
+```text
+STORAGE_TIER_COST(tier, sizeGb, heldDays, retrievedGb)
+1  baseStorageCost := sizeGb * (heldDays / 30) * tier.monthlyPerGb
+2  earlyDeletionDays := max(0, tier.minimumRetentionDays - heldDays)
+3  // invariant: earlyDeletionDays becomes zero once heldDays reaches the tier minimum, so earlyDeletionFee is zero and total equals base storage plus retrieval
+4  earlyDeletionFee := sizeGb * (earlyDeletionDays / 30) * tier.monthlyPerGb
+5  retrievalCost := retrievedGb * tier.retrievalPerGb
+6  totalCost := baseStorageCost + earlyDeletionFee + retrievalCost
+7  return rounded components of the five values
+```
+
+**Optimizations:** Closed-form arithmetic computes the fee in $O(1)$ without simulating daily billing, and rounding only the returned components avoids floating-point drift in intermediate sums; the trade-off is that request charges, tier retrieval latency, and partial-day billing conventions are not modeled. **Complexity:** $O(1)$ time and $O(1)$ space.
+
+Implementation: [`examples/lib/cloud-models.ts`](../examples/lib/cloud-models.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Lifecycle transition of transient build artifacts into an archive tier**
+
+- **Naive assumption / failure mode:** Moving every object older than seven days into a deeply discounted cold tier is assumed to reduce storage cost regardless of the object's lifetime.
+- **Mechanism and observable signal:** Cold tiers enforce minimum retention durations, and deleting or transitioning earlier bills the remaining days as an early deletion fee; the signal is a line item containing early deletion charges that cancels the nominal rate reduction for transient artifacts.
+- **Production practice and trade-off:** Apply archive lifecycle rules only to data with predictable long retention and keep short-lived build artifacts in a tier without a minimum duration; the trade-off is separate buckets or prefixes and tag-based lifecycle rules to maintain.
+
+**Case 2: Treating eleven-nines durability as deletion protection**
+
+- **Naive assumption / failure mode:** An organization assumes the advertised durability guarantee protects objects from accidental deletion or a compromised credential issuing delete calls.
+- **Mechanism and observable signal:** Durability measures physical loss probability, while the storage API faithfully executes authorized `DeleteObject` requests; the signal is permanently missing objects after a rogue script or credential compromise with no physical hardware incident.
+- **Production practice and trade-off:** Enable versioning and Object Lock in Compliance Mode for compliance-critical prefixes, and restrict delete permissions at the identity boundary; the trade-off is extra storage for versions and restricted administrative cleanup.
+
+**Case 3: Two-AZ correlated failure exceeding erasure parity budget**
+
+- **Naive assumption / failure mode:** A storage layout with 8 data and 4 parity fragments across three Availability Zones is assumed to tolerate any two Availability Zones failing because the system survives one AZ.
+- **Mechanism and observable signal:** Any four fragments may be lost, but a two-AZ outage can remove eight fragments, exceeding the parity budget and making objects unreadable; the signal is a multi-AZ event producing unrecoverable object errors despite single-AZ failover history.
+- **Production practice and trade-off:** Design for the correlated failure domain your recovery objective names by replicating across regions or selecting a higher redundancy encoding; the trade-off is higher storage cost and cross-region latency or egress.
+
+## Expert and Niche Boundary Cases
+
+- **Early deletion fee restores the minimum-retention charge — Trigger:** A 1000 GB object is stored for 10 days in a 90-day minimum-retention tier at $0.004/GB-month and then deleted. **Observable signal:** Base storage is $1.3333, the 80-day early deletion fee is $10.6667, and the total equals the full 90-day charge of $12. **Blast radius:** Deliberately short-lived data in an archive tier silently pays the full minimum duration and can exceed the cost of a hot tier. **Decision/containment rule:** Compute the effective minimum billable duration before choosing a tier and block archive lifecycle transitions for data with shorter retention expectations. Proof: [`../examples/07-storage-lifecycle-and-durability.test.ts`](../examples/07-storage-lifecycle-and-durability.test.ts) › `"proves early deletion fee applies when object is deleted before minimum retention days"` — asserts the base cost, early deletion fee, and total equal 12.
+- **Versioning and Object Lock requirement for delete protection — Trigger:** A bucket is configured with some combination of versioning, Object Lock, and replication, and an authorized delete is issued. **Observable signal:** The protection predicate returns true only when both versioning and Object Lock are enabled; versioning plus replication without Object Lock returns false. **Blast radius:** Relying on replication or durability alone leaves locked compliance records and backups deletable by a compromised principal. **Decision/containment rule:** Require versioning and Object Lock in Compliance Mode on regulated buckets and test the configuration in policy-as-code. Proof: [`../examples/07-storage-lifecycle-and-durability.test.ts`](../examples/07-storage-lifecycle-and-durability.test.ts) › `"differentiates 11 9s durability from availability and accidental deletion"` — asserts protection is true with versioning and Object Lock and false when Object Lock is absent.
+- **Plaintext data key lifecycle inside the storage engine — Trigger:** An envelope-encrypted object is written or read while the data key exists briefly in application memory between KMS decrypt and ciphertext processing. **Observable signal:** Decryption requires a fresh KMS call for the encrypted data key while the customer master key remains inside the HSM boundary. **Blast radius:** Leaked plaintext data keys or mishandled key rotation can expose objects across many storage volumes. **Decision/containment rule:** Use per-object data keys from KMS, wipe plaintext key material after use, and keep CMK rotations compatible with historical ciphertext. Proof: non-executable — in-memory key zeroization and HSM boundaries are not modeled by the deterministic suite in `../examples/`; see [Envelope Encryption and KMS Key Hierarchies](#5-envelope-encryption-and-kms-key-hierarchies).
+
+## Continuity
+
+- **Previous module:** [Module 06: Compute Models and Elasticity](06-compute-models.md)
+- **Next module:** [Module 08: Managed Databases](08-managed-databases.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 7 of 14 on the ordered route: covers object, block, and file durability before stateful managed databases.
+- **Cross-track ownership:** [security-identity · Module 02 §7: Key Derivation (HKDF) & Envelope Encryption](../../../architecture/security-identity/modules/02-crypto-primitives-for-engineers.md#7-key-derivation-hkdf--envelope-encryption) owns envelope encryption primitives; this track adds cloud KMS key hierarchies, Object Lock WORM semantics, and storage tiering economics.
+
 ---
 
 ## Interview Drill

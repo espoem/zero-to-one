@@ -135,6 +135,27 @@ sequenceDiagram
    - `doc_count_error_upper_bound`: $\sum_s c_s$ where $c_s$ is the count of the **last** term shard $s$ returned (0 if the shard returned all its terms): the largest count any term the shard did not return could have had there;
    - with `show_term_doc_count_error: true`, a per-bucket bound: the sum of $c_s$ over the shards that did **not** return that term.
 
+<!-- algorithm: TERMS_AGG lib=../examples/lib/aggs.ts#termsAgg -->
+
+```text
+TERMS_AGG(shards, size, shardSize)
+ 1  if shardSize < size then shardSize ← size
+ 2  // invariant: each shard returns at most shardSize terms and records last_s = 0 only when it returned every distinct local term
+ 3  for each shard s:
+ 4      counts_s ← term frequencies over documents of s
+ 5      top_s ← top shardSize terms of counts_s ordered by count desc then key asc
+ 6      last_s ← 0 if top_s covers all distinct terms of s else count of the last term in top_s
+ 7  merged ← sum of counts from top_s per term across shards
+ 8  chosen ← top size terms of merged ordered by count desc then key asc
+ 9  // invariant: reported count(b) ≤ true count(b) ≤ reported count(b) + Σ_{s missing b} last_s, so the error bounds never underestimate the gap
+10  doc_count_error_upper_bound ← Σ_s last_s
+11  for each chosen bucket b: bucket_error(b) ← Σ_{s: b not in top_s} last_s
+12  sum_other_doc_count ← total docs − Σ chosen doc_count
+13  return {buckets: chosen with bucket_error, doc_count_error_upper_bound, sum_other_doc_count}
+```
+
+**Optimizations:** The default `shard_size = size × 1.5 + 10` gives each shard headroom so coordinator re-ranking is usually exact, at the cost of extra network bytes and coordinator memory proportional to shards × `shard_size`; `execution_hint: map` skips global-ordinal construction for very selective queries, and `composite` replaces huge `terms` requests when every bucket is needed. The tested implementation is `termsAgg` in [`../examples/lib/aggs.ts`](../examples/lib/aggs.ts). Time $O(\sum_s d_s + s \cdot \text{shardSize} \log \text{shardSize})$ over $d_s$ matching documents per shard; space $O(\text{shards} \times \text{shardSize})$ at the coordinator.
+
 ### 3.2 The counterexample
 
 Three shards, `size: 1`, `shard_size: 1`:
@@ -363,6 +384,34 @@ Breadth-first versus depth-first collection: deep `terms` trees with high cardin
 8. **Parent circuit breaker trips on nested terms trees.** Running multi-level terms aggregations without `breadth_first` allocates excessive BigArrays pages on high-cardinality keys. Set `collect_mode: breadth_first` or paginate with `composite`.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Averaging shard percentiles collapses the tail**
+
+- **Naive assumption / failure mode:** The p95 latency of an index is the average (or max) of the per-shard p95 values returned by a distributed percentiles aggregation.
+- **Mechanism and observable signal:** Percentiles are not composable functions of other percentiles; averaging shard quantiles lets a small slow shard disappear behind many fast ones, so the reported p95 lies far below the true union p95 and disagrees with a single-shard query or raw histogram.
+- **Production practice and trade-off:** Let the coordinator merge TDigest/HDR sketches in one `percentiles` aggregation, and persist `histogram` or `exponential_histogram` fields if percentiles must be recomputed later; storing raw histograms costs disk and merge work but keeps re-aggregation valid.
+
+**Case 2: `gap_policy` defaults make cumulative pipelines skip empty buckets**
+
+- **Naive assumption / failure mode:** A `cumulative_sum` or `derivative` pipeline over a `date_histogram` treats an empty bucket as zero automatically, so time series stay continuous.
+- **Mechanism and observable signal:** With the default `gap_policy: skip`, buckets whose metric is missing are omitted from the pipeline chain, so the cumulative total never advances through empty periods and `derivative` jumps across a gap from a prior non-empty bucket; `insert_zeros` is required to keep continuity.
+- **Production practice and trade-off:** Set `insert_zeros` explicitly for cumulative, derivative and moving-window pipelines, and document whether an empty bucket means zero traffic or missing data; inserting zeros can hide telemetry gaps if the source data should be treated as unknown.
+
+## Expert and Niche Boundary Cases
+
+- **Distinct counts cannot be summed across shards — Trigger:** A dashboard totals per-shard or per-index `cardinality` results (or exact distinct counts) to estimate a global unique count. **Observable signal:** Values present on several shards are counted once per shard, inflating the total; on the test split six values become a naive sum of per-shard distinct counts instead of four unique values. **Blast radius:** Billing, MAU and capacity dashboards overcount entities by a factor that grows with shard count. **Decision/containment rule:** Merge sketches (or use a single `cardinality` aggregation over all shards) and never add distinct counts from independent responses. Proof: [`../examples/07-aggregations.test.ts`](../examples/07-aggregations.test.ts) › `"negative: summing per-shard distinct counts double-counts shared values"` — asserts the naive sum exceeds the true distinct count on overlapping shard sets.
+- **Fixed 30-day intervals drift against calendar months — Trigger:** A `date_histogram` uses `fixed_interval: 30d` for monthly reporting. **Observable signal:** Bucket boundaries walk backwards or forwards through the month because 30 days is shorter than 28–31-day calendar months, so month labels no longer align with local month starts. **Blast radius:** Monthly aggregations, billing periods and retention windows computed with fixed intervals produce overlapping or mislabelled periods. **Decision/containment rule:** Use `calendar_interval: 1M` with an explicit `time_zone` for calendar periods; reserve `fixed_interval` for durations that truly have fixed length such as hours or seconds. Proof: [`../examples/07-aggregations.test.ts`](../examples/07-aggregations.test.ts) › `"calendar months have different lengths; fixed 30d intervals drift"` — asserts month bucketing divides at calendar boundaries while fixed 30-day buckets drift across them.
+- **`composite` pagination visits every bucket exactly once under a stable snapshot — Trigger:** A client pages a `composite` aggregation by passing the previous `after_key` repeatedly. **Observable signal:** Every source bucket appears exactly once in key order, and the final page omits `after_key`; no bucket is duplicated or skipped between pages. **Blast radius:** A client that ignores `after_key` or restarts from the first page duplicates data in exports, while changing the source data between pages yields a new snapshot and may shift buckets. **Decision/containment rule:** Loop until `after_key` is absent, keep the query and sort sources unchanged across pages, and run long exports against a stable index view. Proof: [`../examples/07-aggregations.test.ts`](../examples/07-aggregations.test.ts) › `"pages through every bucket exactly once using after_key"` — asserts the concatenated pages equal the exact bucket set in sorted order.
+
+## Continuity
+
+- **Previous module:** [Module 06: ES|QL, the Piped Query Language](06-esql.md)
+- **Next module:** [Module 08: Ingest Pipelines, Reindexing and the Data Lifecycle](08-ingest-pipelines-and-data-lifecycle.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 7 (distributed aggregation algebra and sketches).
+- **Cross-track ownership:** [algorithms/dsa · Module 13 §3: HyperLogLog: Cardinality Estimation](../../../algorithms/dsa/modules/13-probabilistic-data-structures-and-randomized-algorithms.md#3-hyperloglog-cardinality-estimation) owns HyperLogLog and probabilistic data-structure theory; this track adds Elasticsearch's `precision_threshold`, sparse-to-dense representation and shard reduction.
+- **Cross-track ownership:** [data-systems · Module 11 §3: The Stream-Table Duality and Log Compaction](../../../architecture/data-systems/modules/11-stream-processing-and-event-logs.md#3-the-stream-table-duality-and-log-compaction) owns stream aggregation theory; this track adds concrete metric, bucket and pipeline aggregation behaviour.
 
 ## Interview Drill
 

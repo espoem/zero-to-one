@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { z } from 'zod';
 import type { StandardSchemaV1 } from '@standard-schema/spec';
 import { expectTypeOf } from 'expect-type';
+import { parseWith } from '../lib/11-standard-schema.ts';
 
 // ---------------------------------------------------------------------------
 // 1. The boundary: JSON.parse returns any; treat it as unknown and parse
@@ -169,19 +170,6 @@ test('superRefine reports several issues with paths', () => {
 // ---------------------------------------------------------------------------
 // 6. Standard Schema: a library-neutral contract
 // ---------------------------------------------------------------------------
-
-/** A consumer that accepts *any* Standard Schema (Zod, Valibot, ArkType, or hand-written). */
-async function parseWith<S extends StandardSchemaV1>(
-  schema: S,
-  value: unknown,
-): Promise<StandardSchemaV1.InferOutput<S>> {
-  let result = schema['~standard'].validate(value);
-  if (result instanceof Promise) result = await result;
-  if (result.issues) {
-    throw new Error(result.issues.map((i) => i.message).join('; '));
-  }
-  return result.value;
-}
 
 /** A hand-written Standard Schema, to show the contract has no library dependency. */
 const PositiveInt: StandardSchemaV1<unknown, number> = {

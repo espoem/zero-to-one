@@ -1,14 +1,14 @@
 # Elastic Certified Engineer: Question Bank (`elastic-certified-engineer`)
 
-Seventy original practice questions for the Elastic Certified Engineer exam (Elasticsearch 9.3 on the exam cluster) and for senior Elasticsearch interviews. The real exam is performance-based, so 33 of the 70 questions are `hands-on` tasks and the rest test the understanding behind them. Counts per domain follow [`README.md`](README.md) §1.2: D1 10, D2 13, D3 10, D4 11, D5 7, D6 9, D7 10. A 12-task mock exam follows the bank.
+Seventy original practice questions for the Elastic Certified Engineer exam (Elasticsearch 9.3 on the exam cluster) and for experienced Elasticsearch interviews. The real exam is performance-based, so 33 of the 70 questions are `hands-on` tasks and the rest test the understanding behind them. Counts per domain follow [`README.md`](README.md) §1.2: D1 10, D2 13, D3 10, D4 11, D5 7, D6 9, D7 10. A 12-task mock exam follows the bank.
 
 **How to use.**
 
-- Question IDs are `Q-ECE-001` to `Q-ECE-070`; mock tasks are `Q-ECE-101` to `Q-ECE-112`.
+- Question IDs are `Q-ECE-001` to `Q-ECE-070`; mock tasks are `Q-ECE-071` to `Q-ECE-082`.
 - Hands-on tasks name their starting state. Unless a task says otherwise, the _products_ dataset means the index `products` created with the mapping and the seven documents `p1`..`p7` of [`fixtures/products.json`](../examples/fixtures/products.json), one primary shard, no replicas. The _employees_ and _logs-web_ datasets are those of [`fixtures/esql/dataset.json`](../examples/fixtures/esql/dataset.json) (`host` and `status` mapped as `keyword` and `short`, `@timestamp` as `date`).
 - Every answer sits in a collapsible block with the explanation, a "why not" line for each distractor, a module reference and an official documentation link. Lines marked **Exam delta** state where the 9.3 exam cluster and the 9.5 track differ ([`README.md`](README.md) §1.1).
 - Expected results of hands-on tasks come from the hermetic fixtures and the module text. Items that only a live cluster can prove are listed in the review file; run them on `docker compose up -d --wait` before trusting an exact value.
-- Every hands-on task links its verification test under `examples/integration/` (`exam-d1-…` to `exam-d7-…` per domain, `exam-mock` for the mock exam). Each test performs the reference answer and asserts the stated success criteria; they skip cleanly without a cluster. Q-ECE-061 needs `path.repo` (set in `docker-compose.yml`), Q-ECE-063 and Q-ECE-111 need `compose.secure.yml` with `ES_PASSWORD`, Q-ECE-066 needs `compose.3node.yml` with `ES_NODES=3`, and Q-ECE-065 and Q-ECE-112 need the single-node lab. Offline proofs of deterministic criteria sit in `examples/13-exam-reference-answers.test.ts`.
+- Every hands-on task links its verification test under `examples/integration/` (`exam-d1-…` to `exam-d7-…` per domain, `exam-mock` for the mock exam). Each test performs the reference answer and asserts the stated success criteria; they skip cleanly without a cluster. Q-ECE-061 needs `path.repo` (set in `docker-compose.yml`), Q-ECE-063 and Q-ECE-081 need `compose.secure.yml` with `ES_PASSWORD`, Q-ECE-066 needs `compose.3node.yml` with `ES_NODES=3`, and Q-ECE-065 and Q-ECE-082 need the single-node lab. Offline proofs of deterministic criteria sit in `examples/13-exam-reference-answers.test.ts`.
 - Difficulty: 1 foundational, 2 exam level, 3 harder than the exam (combined objectives, failure diagnosis).
 
 ---
@@ -272,23 +272,26 @@ Verification script: [`examples/integration/exam-d1-data-modeling.itest.ts`](../
 
 ### Q-ECE-010 · Data Modeling · difficulty 2 · ordering
 
-`price` was mapped as `float` in `products-v1`, which is served through the alias `products`, and must become `scaled_float` while writes continue. Put the steps in order.
+`price` was mapped as `float` in `products-v1`, which is served through the alias `products`, and must become `scaled_float` while writes continue. Put these steps in the correct order:
 
-- A) Create `products-v2` with the new mapping
-- B) Atomically swap the alias with `POST _aliases` (remove `products-v1`, add `products-v2`)
-- C) `_reindex` from `products-v1` into `products-v2`
-- D) Delete `products-v1` after verification
-- E) Catch up documents written to `products-v1` during the reindex
+1. Create `products-v2` with the new mapping
+2. Atomically swap the alias with `POST _aliases` (remove `products-v1`, add `products-v2`)
+3. `_reindex` from `products-v1` into `products-v2`
+4. Delete `products-v1` after verification
+5. Catch up documents written to `products-v1` during the reindex
+
+- A) 1 $\rightarrow$ 3 $\rightarrow$ 5 $\rightarrow$ 2 $\rightarrow$ 4
+- B) 3 $\rightarrow$ 1 $\rightarrow$ 5 $\rightarrow$ 2 $\rightarrow$ 4
+- C) 1 $\rightarrow$ 3 $\rightarrow$ 2 $\rightarrow$ 5 $\rightarrow$ 4
+- D) 1 $\rightarrow$ 5 $\rightarrow$ 3 $\rightarrow$ 2 $\rightarrow$ 4
 
 <details><summary>Answer</summary>
 
-**A, C, E, B, D.**
+**A.** A field type cannot change in place, so the destination must exist with its mapping before `_reindex`; otherwise it would be created by dynamic mapping. The catch-up (dual writes, or a second reindex of documents with a recent `updated_at`) must finish before the swap, otherwise writes are lost. The alias swap is atomic, so readers never see a missing alias; the old index is deleted last.
 
-- A field type cannot change in place, so the destination must exist with its mapping before `_reindex`; otherwise it would be created by dynamic mapping.
-- The catch-up (dual writes, or a second reindex of documents with a recent `updated_at`) must finish before the swap, otherwise writes are lost.
-- The alias swap is atomic, so readers never see a missing alias; the old index is deleted last.
-- Why not B before E: swapping first would send readers to an index that lacks the late writes.
-- Why not C before A: the destination would be dynamically mapped, defeating the purpose.
+- Why not B: reindexing before creating `products-v2` lets dynamic mapping choose the destination types.
+- Why not C: swapping before catch-up sends readers to an index that lacks the late writes.
+- Why not D: catching up before the first reindex cannot account for writes that happened before the catch-up began.
 - Ref: [modules/03-mappings-field-types-and-templates.md](../modules/03-mappings-field-types-and-templates.md#8-changing-a-mapping-reindex-behind-an-alias), [zero-downtime changes](../modules/08-ingest-pipelines-and-data-lifecycle.md#33-zero-downtime-mapping-changes-with-aliases), https://www.elastic.co/docs/manage-data/data-store/aliases
 
 </details>
@@ -1389,19 +1392,26 @@ A one-off backfill of 200 million documents into a new index should finish fast.
 
 ### Q-ECE-051 · Distributed Datastore · difficulty 2 · ordering
 
-Order the phases of a distributed search with the default `query_then_fetch`.
+Order these phases of a distributed search with the default `query_then_fetch`:
 
-- A) The coordinating node picks one copy per shard (adaptive replica selection)
-- B) Each shard returns its top `from + size` entries (doc id, score, sort values) and partial aggregations
-- C) The coordinating node merges the shard lists and keeps the global top `size`
-- D) The coordinating node fetches `_source` and highlights for the chosen documents only
-- E) The coordinating node returns the hits to the client
+1. The coordinating node picks one copy per shard (adaptive replica selection)
+2. Each shard returns its top `from + size` entries (doc id, score, sort values) and partial aggregations
+3. The coordinating node merges the shard lists and keeps the global top `size`
+4. The coordinating node fetches `_source` and highlights for the chosen documents only
+5. The coordinating node returns the hits to the client
+
+- A) 1 $\rightarrow$ 2 $\rightarrow$ 3 $\rightarrow$ 4 $\rightarrow$ 5
+- B) 1 $\rightarrow$ 2 $\rightarrow$ 4 $\rightarrow$ 3 $\rightarrow$ 5
+- C) 2 $\rightarrow$ 1 $\rightarrow$ 3 $\rightarrow$ 4 $\rightarrow$ 5
+- D) 1 $\rightarrow$ 3 $\rightarrow$ 2 $\rightarrow$ 4 $\rightarrow$ 5
 
 <details><summary>Answer</summary>
 
-**A, B, C, D, E.** The query phase returns only identifiers and scores; the fetch phase touches just the final `size` documents, which keeps deep pagination expensive only in phase B and C.
+**A.** The query phase returns only identifiers and scores; the fetch phase touches just the final `size` documents, which keeps deep pagination expensive only in phases 2 and 3.
 
-- Why not D before C: it would fetch documents that are then discarded.
+- Why not B: fetching before the merge would fetch documents that are then discarded.
+- Why not C: shards cannot return results before a replica copy is selected.
+- Why not D: the coordinator merges after the shards have returned their top hits, not before.
 - **Exam delta:** 9.5 sends one query-phase request per data node and partially reduces there (`search.batched_query_phase`), while a 9.3 cluster sends one request per shard. The phase order and results are the same, because top-k merge is associative and commutative.
 - Ref: [modules/02-cluster-architecture-and-near-real-time-search.md](../modules/02-cluster-architecture-and-near-real-time-search.md#5-the-read-path-query-then-fetch), https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-search
 
@@ -1814,20 +1824,26 @@ Verification script: [`examples/integration/exam-d7-cluster-management.itest.ts`
 
 ### Q-ECE-067 · Cluster Management · difficulty 2 · ordering
 
-Put the steps of decommissioning the data node `es-data-07` (which is also master-eligible) in order.
+Put these steps of decommissioning the data node `es-data-07` (which is also master-eligible) in the correct order:
 
-- A) Set `cluster.routing.allocation.exclude._name` to `es-data-07` in the persistent cluster settings
-- B) Wait until `_cat/shards` shows no shard on the node and the cluster is green
-- C) Add a voting configuration exclusion with `POST _cluster/voting_config_exclusions`
-- D) Stop the node
-- E) Remove the allocation exclusion from the cluster settings
+1. Set `cluster.routing.allocation.exclude._name` to `es-data-07` in the persistent cluster settings
+2. Wait until `_cat/shards` shows no shard on the node and the cluster is green
+3. Add a voting configuration exclusion with `POST _cluster/voting_config_exclusions`
+4. Stop the node
+5. Remove the allocation exclusion from the cluster settings
+
+- A) 1 $\rightarrow$ 2 $\rightarrow$ 3 $\rightarrow$ 4 $\rightarrow$ 5
+- B) 4 $\rightarrow$ 1 $\rightarrow$ 2 $\rightarrow$ 3 $\rightarrow$ 5
+- C) 1 $\rightarrow$ 3 $\rightarrow$ 4 $\rightarrow$ 2 $\rightarrow$ 5
+- D) 1 $\rightarrow$ 2 $\rightarrow$ 4 $\rightarrow$ 3 $\rightarrow$ 5
 
 <details><summary>Answer</summary>
 
-**A, B, C, D, E.** Draining first moves all shards off the node; the voting exclusion is needed only because the node is master-eligible, and must be in place before it is stopped; the exclusion setting is cleaned up at the end.
+**A.** Draining first moves all shards off the node; the voting exclusion is needed only because the node is master-eligible, and must be in place before it is stopped; the exclusion setting is cleaned up at the end.
 
-- Why not D earlier: stopping first would leave shard copies unassigned instead of relocated.
-- Why not E before D: removing the filter would let shards flow back.
+- Why not B: stopping first leaves shard copies unassigned instead of relocated.
+- Why not C: stopping before draining would leave unassigned shards that still need relocation.
+- Why not D: stopping a master-eligible node before excluding it from the voting configuration can trigger unnecessary elections.
 - Ref: [modules/10-scaling-sharding-and-multi-cluster.md](../modules/10-scaling-sharding-and-multi-cluster.md#42-allocation-filtering), https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/cluster-level-shard-allocation-routing-settings
 
 </details>
@@ -1877,21 +1893,27 @@ Which THREE statements about cross-cluster replication (CCR) are correct?
 
 ### Q-ECE-070 · Cluster Management · difficulty 3 · ordering
 
-Put the steps of upgrading a cluster from 8.15 to 9.5 in order.
+Put these steps of upgrading a cluster from 8.15 to 9.5 in the correct order:
 
-- A) Take a snapshot
-- B) Rolling upgrade to the latest 8.19.x patch
-- C) Run the Upgrade Assistant or `GET /_migration/deprecations`, fix the findings, and reindex or archive indices created in 7.x
-- D) Take another snapshot
-- E) Rolling upgrade to 9.5.x node by node (allocation restricted to primaries, wait for green), tiers from frozen to hot and master-eligible nodes last
-- F) Upgrade the clients
+1. Take a snapshot
+2. Rolling upgrade to the latest 8.19.x patch
+3. Run the Upgrade Assistant or `GET /_migration/deprecations`, fix the findings, and reindex or archive indices created in 7.x
+4. Take another snapshot
+5. Rolling upgrade to 9.5.x node by node (allocation restricted to primaries, wait for green), tiers from frozen to hot and master-eligible nodes last
+6. Upgrade the clients
+
+- A) 1 $\rightarrow$ 2 $\rightarrow$ 3 $\rightarrow$ 4 $\rightarrow$ 5 $\rightarrow$ 6
+- B) 1 $\rightarrow$ 3 $\rightarrow$ 2 $\rightarrow$ 4 $\rightarrow$ 5 $\rightarrow$ 6
+- C) 2 $\rightarrow$ 1 $\rightarrow$ 3 $\rightarrow$ 4 $\rightarrow$ 5 $\rightarrow$ 6
+- D) 1 $\rightarrow$ 2 $\rightarrow$ 4 $\rightarrow$ 3 $\rightarrow$ 5 $\rightarrow$ 6
 
 <details><summary>Answer</summary>
 
-**A, B, C, D, E, F.** 9.1 and later require 8.19.x as the starting point, 7.x-created indices block the upgrade, nodes cannot be downgraded, and newer nodes can join an older master but not vice versa. Clients are upgraded after the cluster.
+**A.** 9.1 and later require 8.19.x as the starting point, 7.x-created indices block the upgrade, nodes cannot be downgraded, and newer nodes can join an older master but not vice versa. Clients are upgraded after the cluster.
 
-- Why not C after E: nodes refuse to start on 7.x-created indices.
-- Why not E before B: a direct 8.15 → 9.5 jump is not supported.
+- Why not B: a direct 8.15 → 9.5 jump is not supported; the cluster must reach 8.19.x before 9.5.
+- Why not C: a snapshot should be taken before changing the cluster version.
+- Why not D: nodes refuse to start on 7.x-created indices, so the audit must happen before the second snapshot and the 9.x upgrade.
 - **Exam delta:** the exam cluster is 9.3; the same paths apply (9.1+ needs 8.19.x).
 - Ref: [modules/11-operations-security-and-upgrades.md](../modules/11-operations-security-and-upgrades.md#7-rolling-upgrades-from-8x-to-9x), https://www.elastic.co/docs/deploy-manage/upgrade/deployment-or-cluster/elasticsearch
 
@@ -1901,11 +1923,11 @@ Put the steps of upgrading a cluster from 8.15 to 9.5 in order.
 
 ## Mock Exam
 
-**Format.** 12 hands-on tasks, 180 minutes (about 15 minutes each), all seven domains in proportion to [`README.md`](README.md) §1.2. Work on a live cluster, with only the Elasticsearch documentation open. The real exam does not publish its duration, task count or passing score, so the numbers here are a practice standard. The tasks are not part of the 70 counted questions and are numbered `Q-ECE-101` to `Q-ECE-112`. Starting states use the same datasets as the bank (products, employees, logs-web); task 111 needs a cluster with security enabled, and task 112 runs on the single-node lab.
+**Format.** 12 hands-on tasks, 180 minutes (about 15 minutes each), all seven domains in proportion to [`README.md`](README.md) §1.2. Work on a live cluster, with only the Elasticsearch documentation open. The real exam does not publish its duration, task count or passing score, so the numbers here are a practice standard. The tasks are not part of the 70 counted questions and are numbered `Q-ECE-071` to `Q-ECE-082`. Starting states use the same datasets as the bank (products, employees, logs-web); task 081 needs a cluster with security enabled, and task 082 runs on the single-node lab.
 
-Solutions and checks are in the collapsible blocks. Do not open them before you have attempted the task. Score with the [scoring key](#scoring-key).
+Solutions and checks are in the collapsible blocks. Do not open them before you have attempted the task. Score with the [mock exam scoring key](#mock-exam-scoring-key).
 
-### Q-ECE-101 · Data Modeling · difficulty 2 · hands-on
+### Q-ECE-071 · Data Modeling · difficulty 2 · hands-on
 
 **Starting state:** an empty cluster.
 
@@ -1927,13 +1949,13 @@ PUT /library
 2. (2) With authors `{ "name": "Ada", "born": 1815 }` and `{ "name": "Alan", "born": 1912 }`, a `nested` query on `name: Ada` and `born: 1912` returns 0 hits, and `name: Ada` with `born: 1815` returns 1.
 3. (2) Indexing `{ "isbn": "1", "colour": "red" }` is rejected with `strict_dynamic_mapping_exception`.
 
-Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-101`.
+Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-071`.
 
 - Ref: [modules/03-mappings-field-types-and-templates.md](../modules/03-mappings-field-types-and-templates.md#42-nested), https://www.elastic.co/docs/manage-data/data-store/mapping
 
 </details>
 
-### Q-ECE-102 · Data Modeling · difficulty 2 · hands-on
+### Q-ECE-072 · Data Modeling · difficulty 2 · hands-on
 
 **Starting state:** an empty cluster.
 
@@ -1957,13 +1979,13 @@ PUT _index_template/app-metrics
 2. (3) `POST _index_template/_simulate_index/app-metrics-test` shows 1 shard, 0 replicas and both dynamic templates.
 3. (3) After indexing `{ "country_code": "CZ", "labels": { "env": "prod" }, "note": "x" }` into `app-metrics-2026.11`, the mapping has `country_code: keyword`, `labels.env: keyword` with `ignore_above: 1024`, and `note: text` plus `note.keyword`.
 
-Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-102`.
+Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-072`.
 
 - Ref: [modules/03-mappings-field-types-and-templates.md](../modules/03-mappings-field-types-and-templates.md#72-dynamic-templates), https://www.elastic.co/docs/manage-data/data-store/mapping/dynamic-templates
 
 </details>
 
-### Q-ECE-103 · Search · difficulty 2 · hands-on
+### Q-ECE-073 · Search · difficulty 2 · hands-on
 
 **Starting state:** the products dataset.
 
@@ -1987,13 +2009,13 @@ GET /products/_search
 2. (3) Filter returns `p2`, `p3`, `p5` (any order); `p6` has no tags and `p7` was released in 2025.
 3. (3) Phrase returns `p5` only: `and` is removed by the `english` analyzer but leaves a position gap that the slop covers.
 
-Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-103`. Offline proof of the deterministic criteria: [`examples/13-exam-reference-answers.test.ts`](../examples/13-exam-reference-answers.test.ts).
+Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-073`. Offline proof of the deterministic criteria: [`examples/13-exam-reference-answers.test.ts`](../examples/13-exam-reference-answers.test.ts).
 
 - Ref: [modules/05-query-dsl.md](../modules/05-query-dsl.md#23-multi_match-types), [phrase and slop](../modules/05-query-dsl.md#22-match_phrase-and-slop), https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-multi-match-query
 
 </details>
 
-### Q-ECE-104 · Search · difficulty 3 · hands-on
+### Q-ECE-074 · Search · difficulty 3 · hands-on
 
 **Starting state:** the employees dataset.
 
@@ -2019,13 +2041,13 @@ FROM employees
 2. (4) The join returns 7 rows: `[1,2,Czech]`, `[1,2,Slovak]`, `[2,3,German]`, `[3,1,English]`, `[4,null,null]`, `[5,2,Czech]`, `[5,2,Slovak]`. It is a left join: Tomas (NULL key) is kept; language 2 matches two lookup rows, so Jana and Lucie appear twice.
 3. (3) The second query returns `[3,"java"]` and `[1,"k8s"]`.
 
-Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-104`. Offline proof of the deterministic criteria: [`examples/13-exam-reference-answers.test.ts`](../examples/13-exam-reference-answers.test.ts).
+Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-074`. Offline proof of the deterministic criteria: [`examples/13-exam-reference-answers.test.ts`](../examples/13-exam-reference-answers.test.ts).
 
 - Ref: [modules/06-esql.md](../modules/06-esql.md#46-lookup-join), [multi-valued fields](../modules/06-esql.md#34-multi-valued-fields), https://www.elastic.co/docs/reference/query-languages/esql
 
 </details>
 
-### Q-ECE-105 · Aggregations · difficulty 2 · hands-on
+### Q-ECE-075 · Aggregations · difficulty 2 · hands-on
 
 **Starting state:** the products dataset.
 
@@ -2045,13 +2067,13 @@ GET /products/_search
 2. (2) `tag_count.value` is 4 (`usb`, `rgb`, `bluetooth`, `ergonomic`).
 3. (1) `hits.hits` is empty because of `size: 0`.
 
-Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-105`.
+Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-075`.
 
 - Ref: [modules/07-aggregations.md](../modules/07-aggregations.md#1-families-and-the-request-shape), https://www.elastic.co/docs/reference/aggregations/search-aggregations-metrics-cardinality-aggregation
 
 </details>
 
-### Q-ECE-106 · Aggregations · difficulty 3 · hands-on
+### Q-ECE-076 · Aggregations · difficulty 3 · hands-on
 
 **Starting state:** the logs-web dataset.
 
@@ -2073,13 +2095,13 @@ GET /logs-web-*/_search
 2. (2) `web-2`: `doc_count` 1, `errors.doc_count` 1, `bytes.value` 0.0.
 3. (2) `total_bytes.value` is 2000.0; the `buckets_path` addresses the metric through the parent bucket aggregation with `>`.
 
-Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-106`.
+Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-076`.
 
 - Ref: [modules/07-aggregations.md](../modules/07-aggregations.md#7-structural-aggregations), https://www.elastic.co/docs/reference/aggregations/search-aggregations-pipeline-sum-bucket-aggregation
 
 </details>
 
-### Q-ECE-107 · Data Processing · difficulty 2 · hands-on
+### Q-ECE-077 · Data Processing · difficulty 2 · hands-on
 
 **Starting state:** the products dataset.
 
@@ -2102,13 +2124,13 @@ POST _reindex
 3. (2) The reindex response reports `total` 7, `created` 7 and no failures.
 4. (2) In `products-v3`, `p4` has `price_czk` 375 and `p6` has 1125; all seven documents carry `schema: "v3"`.
 
-Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-107`.
+Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-077`.
 
 - Ref: [modules/08-ingest-pipelines-and-data-lifecycle.md](../modules/08-ingest-pipelines-and-data-lifecycle.md#14-painless-essentials), [reindex](../modules/08-ingest-pipelines-and-data-lifecycle.md#31-_reindex), https://www.elastic.co/docs/reference/elasticsearch/rest-apis/reindex-indices
 
 </details>
 
-### Q-ECE-108 · Data Processing · difficulty 3 · hands-on
+### Q-ECE-078 · Data Processing · difficulty 3 · hands-on
 
 **Starting state:** `products-copy`, a reindexed copy of the products dataset.
 
@@ -2130,13 +2152,13 @@ POST /products-copy/_delete_by_query?conflicts=proceed&refresh=true
 2. (3) The second response has `deleted` 2 (`p3` and `p7`, which are out of stock); `GET /products-copy/_count` returns 5.
 3. (2) The script uses `params`, not a literal `10` in the source.
 
-Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-108`.
+Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-078`.
 
 - Ref: [modules/08-ingest-pipelines-and-data-lifecycle.md](../modules/08-ingest-pipelines-and-data-lifecycle.md#32-_update_by_query-and-_delete_by_query), https://www.elastic.co/docs/reference/elasticsearch/rest-apis/update-by-query-api
 
 </details>
 
-### Q-ECE-109 · Distributed Datastore · difficulty 3 · hands-on
+### Q-ECE-079 · Distributed Datastore · difficulty 3 · hands-on
 
 **Starting state:** an empty cluster.
 
@@ -2174,13 +2196,13 @@ PUT /events/_settings { "refresh_interval": null, "number_of_replicas": 1 }
 3. (3) Before `_refresh` a search returns 0 hits; after it, the routed search returns 3 hits and `_shards.total` is 1.
 4. (2) After restoring, `refresh_interval` is no longer set (default 1s) and `number_of_replicas` is 1 (cluster health is yellow on a single node, green with two or more nodes).
 
-Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-109`. Offline proof of the deterministic criteria: [`examples/13-exam-reference-answers.test.ts`](../examples/13-exam-reference-answers.test.ts).
+Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-079`. Offline proof of the deterministic criteria: [`examples/13-exam-reference-answers.test.ts`](../examples/13-exam-reference-answers.test.ts).
 
 - Ref: [modules/02-cluster-architecture-and-near-real-time-search.md](../modules/02-cluster-architecture-and-near-real-time-search.md#7-production-failure-modes), [custom routing](../modules/10-scaling-sharding-and-multi-cluster.md#2-custom-routing), https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/indexing-speed
 
 </details>
 
-### Q-ECE-110 · Data Management · difficulty 3 · hands-on
+### Q-ECE-080 · Data Management · difficulty 3 · hands-on
 
 **Starting state:** an empty single-node cluster.
 
@@ -2210,13 +2232,13 @@ POST /logs-shop-prod/_rollover
 4. (2) After `_rollover` there are two backing indices; the response shows `rolled_over: true` and `new_index` ending in `-000002`.
 5. (3) `GET .ds-logs-shop-prod-*-000002/_ilm/explain` reports `managed: true`, `policy: "shop-policy"` and `phase: "hot"`.
 
-Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-110`.
+Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-080`.
 
 - Ref: [modules/08-ingest-pipelines-and-data-lifecycle.md](../modules/08-ingest-pipelines-and-data-lifecycle.md#5-index-lifecycle-management-ilm), [data streams](../modules/08-ingest-pipelines-and-data-lifecycle.md#4-data-streams), https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management/configure-lifecycle-policy
 
 </details>
 
-### Q-ECE-111 · Cluster Management · difficulty 3 · hands-on
+### Q-ECE-081 · Cluster Management · difficulty 3 · hands-on
 
 **Starting state:** a cluster with security enabled.
 
@@ -2242,13 +2264,13 @@ Use the returned `encoded` value as `Authorization: ApiKey <encoded>`.
 3. (2) `GET /logs-app-default/_search` and `DELETE /logs-app-default/_doc/<id>` with the key return 403 `security_exception`.
 4. (1) After the revocation, the key returns 401.
 
-Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-111`.
+Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-081`.
 
 - Ref: [modules/11-operations-security-and-upgrades.md](../modules/11-operations-security-and-upgrades.md#52-roles-users-and-api-keys), https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-create-api-key
 
 </details>
 
-### Q-ECE-112 · Cluster Management · difficulty 3 · hands-on
+### Q-ECE-082 · Cluster Management · difficulty 3 · hands-on
 
 **Starting state:** a single-node cluster without any custom node attribute.
 
@@ -2271,28 +2293,117 @@ PUT /stuck/_settings
 2. (3) The explanation shows the decision `NO` from the `filter` decider (the node does not match the `require` filter `box_type: warm`).
 3. (2) After removing the setting, `GET _cluster/health/stuck?wait_for_status=green` returns `green`.
 
-Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-112`. Offline proof of the deterministic criteria: [`examples/13-exam-reference-answers.test.ts`](../examples/13-exam-reference-answers.test.ts).
+Verification script: [`examples/integration/exam-mock.itest.ts`](../examples/integration/exam-mock.itest.ts), test `Q-ECE-082`. Offline proof of the deterministic criteria: [`examples/13-exam-reference-answers.test.ts`](../examples/13-exam-reference-answers.test.ts).
 
 - Ref: [modules/10-scaling-sharding-and-multi-cluster.md](../modules/10-scaling-sharding-and-multi-cluster.md#42-allocation-filtering), [diagnosis loop](../modules/11-operations-security-and-upgrades.md#11-the-diagnosis-loop), https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cluster-allocation-explain
 
 </details>
 
-### Scoring Key
+### Complete Question Bank Scoring Key
+
+One row per question (the 70 bank questions and the 12 mock tasks), with the target module of the answer rationale. Hands-on tasks are graded by the checks listed inside each task rather than by an option letter.
+
+| Question ID | Domain                | Type     | Difficulty | Target module |
+| :---------- | :-------------------- | :------- | :--------: | :------------ |
+| Q-ECE-001   | Data Modeling         | hands-on |     1      | Module 03     |
+| Q-ECE-002   | Data Modeling         | single   |     1      | Module 03     |
+| Q-ECE-003   | Data Modeling         | hands-on |     2      | Module 03     |
+| Q-ECE-004   | Data Modeling         | multi    |     2      | Module 03     |
+| Q-ECE-005   | Data Modeling         | hands-on |     2      | Module 04     |
+| Q-ECE-006   | Data Modeling         | hands-on |     2      | Module 03     |
+| Q-ECE-007   | Data Modeling         | scenario |     3      | Module 03     |
+| Q-ECE-008   | Data Modeling         | scenario |     2      | Module 03     |
+| Q-ECE-009   | Data Modeling         | hands-on |     3      | Module 03     |
+| Q-ECE-010   | Data Modeling         | ordering |     2      | Module 03     |
+| Q-ECE-011   | Search                | single   |     1      | Module 01     |
+| Q-ECE-012   | Search                | hands-on |     2      | Module 05     |
+| Q-ECE-013   | Search                | single   |     2      | Module 05     |
+| Q-ECE-014   | Search                | hands-on |     2      | Module 05     |
+| Q-ECE-015   | Search                | hands-on |     2      | Module 05     |
+| Q-ECE-016   | Search                | multi    |     3      | Module 05     |
+| Q-ECE-017   | Search                | hands-on |     3      | Module 05     |
+| Q-ECE-018   | Search                | multi    |     2      | Module 05     |
+| Q-ECE-019   | Search                | hands-on |     2      | Module 05     |
+| Q-ECE-020   | Search                | hands-on |     3      | Module 05     |
+| Q-ECE-021   | Search                | scenario |     2      | Module 10     |
+| Q-ECE-022   | Search                | hands-on |     2      | Module 06     |
+| Q-ECE-023   | Search                | scenario |     3      | Module 06     |
+| Q-ECE-024   | Aggregations          | single   |     1      | Module 07     |
+| Q-ECE-025   | Aggregations          | hands-on |     2      | Module 07     |
+| Q-ECE-026   | Aggregations          | hands-on |     3      | Module 07     |
+| Q-ECE-027   | Aggregations          | hands-on |     3      | Module 07     |
+| Q-ECE-028   | Aggregations          | multi    |     2      | Module 07     |
+| Q-ECE-029   | Aggregations          | single   |     2      | Module 07     |
+| Q-ECE-030   | Aggregations          | hands-on |     2      | Module 07     |
+| Q-ECE-031   | Aggregations          | hands-on |     3      | Module 07     |
+| Q-ECE-032   | Aggregations          | scenario |     3      | Module 07     |
+| Q-ECE-033   | Aggregations          | single   |     3      | Module 07     |
+| Q-ECE-034   | Data Processing       | hands-on |     2      | Module 08     |
+| Q-ECE-035   | Data Processing       | hands-on |     2      | Module 08     |
+| Q-ECE-036   | Data Processing       | single   |     1      | Module 08     |
+| Q-ECE-037   | Data Processing       | hands-on |     2      | Module 08     |
+| Q-ECE-038   | Data Processing       | scenario |     2      | Module 08     |
+| Q-ECE-039   | Data Processing       | scenario |     3      | Module 08     |
+| Q-ECE-040   | Data Processing       | hands-on |     2      | Module 02     |
+| Q-ECE-041   | Data Processing       | hands-on |     3      | Module 04     |
+| Q-ECE-042   | Data Processing       | multi    |     3      | Module 04     |
+| Q-ECE-043   | Data Processing       | hands-on |     2      | Module 04     |
+| Q-ECE-044   | Data Processing       | hands-on |     2      | Module 03     |
+| Q-ECE-045   | Distributed Datastore | hands-on |     2      | Module 02     |
+| Q-ECE-046   | Distributed Datastore | single   |     1      | Module 02     |
+| Q-ECE-047   | Distributed Datastore | hands-on |     3      | Module 10     |
+| Q-ECE-048   | Distributed Datastore | single   |     2      | Module 02     |
+| Q-ECE-049   | Distributed Datastore | scenario |     3      | Module 02     |
+| Q-ECE-050   | Distributed Datastore | single   |     2      | Module 02     |
+| Q-ECE-051   | Distributed Datastore | ordering |     2      | Module 02     |
+| Q-ECE-052   | Data Management       | hands-on |     2      | Module 08     |
+| Q-ECE-053   | Data Management       | scenario |     2      | Module 10     |
+| Q-ECE-054   | Data Management       | hands-on |     2      | Module 08     |
+| Q-ECE-055   | Data Management       | hands-on |     3      | Module 08     |
+| Q-ECE-056   | Data Management       | scenario |     3      | Module 08     |
+| Q-ECE-057   | Data Management       | multi    |     2      | Module 08     |
+| Q-ECE-058   | Data Management       | single   |     2      | Module 08     |
+| Q-ECE-059   | Data Management       | single   |     2      | Module 08     |
+| Q-ECE-060   | Data Management       | single   |     2      | Module 08     |
+| Q-ECE-061   | Cluster Management    | hands-on |     2      | Module 11     |
+| Q-ECE-062   | Cluster Management    | single   |     2      | Module 11     |
+| Q-ECE-063   | Cluster Management    | hands-on |     3      | Module 11     |
+| Q-ECE-064   | Cluster Management    | single   |     2      | Module 11     |
+| Q-ECE-065   | Cluster Management    | hands-on |     2      | Module 11     |
+| Q-ECE-066   | Cluster Management    | hands-on |     3      | Module 10     |
+| Q-ECE-067   | Cluster Management    | ordering |     2      | Module 10     |
+| Q-ECE-068   | Cluster Management    | scenario |     2      | Module 11     |
+| Q-ECE-069   | Cluster Management    | multi    |     3      | Module 10     |
+| Q-ECE-070   | Cluster Management    | ordering |     3      | Module 11     |
+| Q-ECE-071   | Data Modeling         | hands-on |     2      | Module 03     |
+| Q-ECE-072   | Data Modeling         | hands-on |     2      | Module 03     |
+| Q-ECE-073   | Search                | hands-on |     2      | Module 05     |
+| Q-ECE-074   | Search                | hands-on |     3      | Module 06     |
+| Q-ECE-075   | Aggregations          | hands-on |     2      | Module 07     |
+| Q-ECE-076   | Aggregations          | hands-on |     3      | Module 07     |
+| Q-ECE-077   | Data Processing       | hands-on |     2      | Module 08     |
+| Q-ECE-078   | Data Processing       | hands-on |     3      | Module 08     |
+| Q-ECE-079   | Distributed Datastore | hands-on |     3      | Module 02     |
+| Q-ECE-080   | Data Management       | hands-on |     3      | Module 08     |
+| Q-ECE-081   | Cluster Management    | hands-on |     3      | Module 11     |
+| Q-ECE-082   | Cluster Management    | hands-on |     3      | Module 10     |
+
+### Mock Exam Scoring Key
 
 | Task      | Domain                   | Points  | Time budget |
 | --------- | ------------------------ | ------- | ----------- |
-| Q-ECE-101 | D1 Data Modeling         | 7       | 15 min      |
-| Q-ECE-102 | D1 Data Modeling         | 8       | 15 min      |
-| Q-ECE-103 | D2 Search                | 9       | 15 min      |
-| Q-ECE-104 | D2 Search                | 9       | 15 min      |
-| Q-ECE-105 | D3 Aggregations          | 7       | 15 min      |
-| Q-ECE-106 | D3 Aggregations          | 7       | 15 min      |
-| Q-ECE-107 | D4 Data Processing       | 8       | 15 min      |
-| Q-ECE-108 | D4 Data Processing       | 8       | 15 min      |
-| Q-ECE-109 | D5 Distributed Datastore | 10      | 15 min      |
-| Q-ECE-110 | D6 Data Management       | 13      | 15 min      |
-| Q-ECE-111 | D7 Cluster Management    | 7       | 15 min      |
-| Q-ECE-112 | D7 Cluster Management    | 7       | 15 min      |
+| Q-ECE-071 | D1 Data Modeling         | 7       | 15 min      |
+| Q-ECE-072 | D1 Data Modeling         | 8       | 15 min      |
+| Q-ECE-073 | D2 Search                | 9       | 15 min      |
+| Q-ECE-074 | D2 Search                | 9       | 15 min      |
+| Q-ECE-075 | D3 Aggregations          | 7       | 15 min      |
+| Q-ECE-076 | D3 Aggregations          | 7       | 15 min      |
+| Q-ECE-077 | D4 Data Processing       | 8       | 15 min      |
+| Q-ECE-078 | D4 Data Processing       | 8       | 15 min      |
+| Q-ECE-079 | D5 Distributed Datastore | 10      | 15 min      |
+| Q-ECE-080 | D6 Data Management       | 13      | 15 min      |
+| Q-ECE-081 | D7 Cluster Management    | 7       | 15 min      |
+| Q-ECE-082 | D7 Cluster Management    | 7       | 15 min      |
 | **Total** |                          | **100** | **180 min** |
 
 **Rules.**

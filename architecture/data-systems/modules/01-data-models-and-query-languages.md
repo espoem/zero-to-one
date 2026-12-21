@@ -301,6 +301,35 @@ sequenceDiagram
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: BCNF decomposition dropping cross-column functional dependencies**
+
+- **Naive assumption / failure mode:** Decomposing an address table `(street, city, zip)` strictly into BCNF `(street, zip)` and `(zip, city)` assumes uniqueness on `(street, city) -> zip` remains automatically enforced after the split.
+- **Mechanism and observable signal:** Because the determinant `(street, city)` spans two tables, concurrent inserts can commit conflicting zip codes for the same street and city; reconciliation audits detect duplicate `(street, city)` pairs mapped to distinct `zip` rows even though both tables pass single-table unique constraints.
+- **Production practice and trade-off:** Retain a dependency-preserving 3NF schema when cross-attribute enforcement is cheaper than multi-table triggers or serializable checks, accepting controlled redundancy in exchange for single-table constraint validation without cross-table join locks.
+
+**Case 2: Non-stratified recursive query rules with cyclic graph rows**
+
+- **Naive assumption / failure mode:** Writing a recursive SQL `WITH RECURSIVE` query or Datalog rule over a hierarchical parent-child table assumes the input graph is a strict DAG and uses `UNION ALL` without visited-path tracking or cycle detection.
+- **Mechanism and observable signal:** A single cycle `A -> B -> A` causes non-terminating delta growth; worker memory climbs monotonically, temporary spill files fill disk, and statements abort only when hitting `statement_timeout` or OOM limits.
+- **Production practice and trade-off:** Use set-deduplicating `UNION` (or explicit `CYCLE` / path arrays in SQL) and keep negation stratified outside recursive cycles, trading per-row deduplication hash-set memory for guaranteed termination on finite domains.
+
+## Expert and Niche Boundary Cases
+
+- **Lossless-join failure via non-superkey intersection — Trigger:** Splitting relation `R` into `R1` and `R2` whose shared attributes neither functionally determine `R1` nor `R2`. **Observable signal:** Re-joining `R1` and `R2` yields strictly more tuples than the original relation (spurious phantom combinations in row-count reconciliation). **Blast radius:** Silent analytical inflation and false foreign-key associations across downstream reports. **Decision/containment rule:** Verify `A(R1) ∩ A(R2) -> A(R1)` or `A(R1) ∩ A(R2) -> A(R2)` before cutting over any vertical table split, and assert row-count equality on shadow joins. Proof: non-executable — the `examples/` suite contains no relational-decomposition verifier; see [Lossless-Join Decomposition](#lossless-join-decomposition-and-dependency-preservation).
+- **Three-valued NULL logic inverting anti-joins — Trigger:** Executing `WHERE id NOT IN (SELECT fk FROM child)` when even a single `child.fk` row contains SQL `NULL`. **Observable signal:** Query returns zero rows instead of unmatched parents with no runtime error or planner warning. **Blast radius:** Silent omission of cleanup jobs, billing audits, or access revocations relying on negative filters. **Decision/containment rule:** Rewrite anti-joins with `NOT EXISTS` or explicit `IS NOT NULL` guards, and enforce `NOT NULL` on foreign-key columns participating in exclusions. Proof: non-executable — SQL three-valued logic is not modeled in the TypeScript suite in `../examples/`; see [Relational Calculus and Codd's Equivalence Theorem](#relational-calculus-and-codds-equivalence-theorem).
+- **Non-stratified negation breaking fixed-point determinism — Trigger:** Defining mutually recursive rules where a predicate depends negatively on itself through an odd cycle in the rule dependency graph. **Observable signal:** Query planner rejects the statement as non-stratifiable or produces order-dependent results under iterative evaluation engines. **Blast radius:** Divergent derived permissions or billing states across query rewrites and engine upgrades. **Decision/containment rule:** Require an acyclic negative-edge dependency graph before materializing recursive rules, partitioning evaluations strictly into ordered strata. Proof: non-executable — no Datalog evaluator lives in `../examples/`; see [Stratified Negation](#stratified-negation).
+
+## Continuity
+
+- **Next module:** [Module 02: Storage Engines: Slotted Pages, B-Trees, and LSM-Trees](02-storage-engines-b-trees-and-lsm.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 1 of 12 on the ordered route; establishes relational theory before physical page layouts.
+- **Cross-track ownership:** [postgres · Module 03 §2: Three-Valued Logic (3VL) & The NULL Pitfall](../../../technologies/postgres/modules/03-sql-querying-filtering-and-joins.md#2-three-valued-logic-3vl--the-null-pitfall) owns SQL query composition and 3VL pitfalls; this track owns formal relational algebra, calculus, and normal forms.
+- **Cross-track ownership:** [system-design · Module 11 §7.2: Expand-and-Contract Schema Migration Sequence](../../../architecture/system-design/modules/11-reliability-slos-observability-and-dr.md#72-expand-and-contract-schema-migration-sequence) owns relational expand-and-contract DDL sequencing; this track owns logical schema modeling and schema-on-write versus schema-on-read.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Why is BCNF strictly stronger than 3NF, and what trade-off occurs when decomposing into BCNF?</summary>

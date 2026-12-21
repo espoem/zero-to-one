@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
-import { mulberry32 } from './src/zset.ts';
+import { mulberry32 } from './lib/zset.ts';
 import {
   activeExpireCycle,
   LazyExpireStore,
@@ -17,7 +17,7 @@ import {
   nextCursor,
   rev,
   type VolatileKey,
-} from './src/keyspace.ts';
+} from './lib/keyspace.ts';
 
 test('lazy expiry: an expired key is invisible to GET but still counted by DBSIZE until touched', () => {
   const s = new LazyExpireStore();

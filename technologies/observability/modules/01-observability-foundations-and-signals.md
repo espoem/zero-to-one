@@ -121,31 +121,31 @@ Derived from the Site Reliability Engineering (SRE) book, Google defines four cr
 
 ## Algorithmic Mechanics and CLRS Pseudocode
 
-Below is the formal CLRS-style pseudocode and loop invariant proof for the telemetry processing mechanics covered in this module.
+<!-- algorithm: CARDINALITY_PRODUCT lib=../examples/ts/lib/observability-model.ts#CardinalityEngine -->
 
 ```text
-PROCEDURE ProcessTelemetryStream(Stream S, Integer MaxCardinality)
-    Let C be an empty Hash Set
-    Let MetricsBuffer be an empty Queue
-    FOR each telemetry record r IN S DO
-        IF Length(C) >= MaxCardinality AND r.key NOT IN C THEN
-            DISCARD r -- Cardinality limit exceeded
-            CONTINUE
-        END IF
-        INSERT r.key INTO C
-        ENQUEUE(MetricsBuffer, r)
-    END FOR
-    RETURN MetricsBuffer
-END PROCEDURE
+CARDINALITY_PRODUCT(labelSets)
+ 1  total = 1
+ 2  for each dimension d in labelSets do
+ 3      // invariant: total equals the product of the value counts of every dimension processed so far
+ 4      total = total * count(distinct values of d)
+ 5  end for
+ 6  return total
 ```
+
+**Optimizations:** A single pass over the dimensions keeps time at $O(k)$ for $k$ label keys and extra space at $O(1)$; pre-aggregating distinct label values in a hash set costs $O(n)$ memory but avoids recounting raw samples, and a sketch trades exactness for bounded memory at extreme cardinality.
 
 ### Loop Invariant and Formal Proof
 
-**Initialization**: Prior to the first iteration of the loop, the cardinality set $C$ is empty, and no telemetry records have been processed, satisfying the cardinality bound $0 \le |C| \le \text{MaxCardinality}$.
+**Initialization**: Before the first iteration `total = 1`, which is the empty product over zero dimensions.
 
-**Maintenance**: At the start of each iteration, if an incoming record contains a label key already present in $C$ or if $|C| < \text{MaxCardinality}$, the record is safely buffered and $C$ is updated. If the cardinality threshold is reached and a novel key arrives, the record is dropped, preserving the invariant $|C| \le \text{MaxCardinality}$.
+**Maintenance**: Each iteration multiplies `total` by the number of distinct values of the next dimension, so after processing dimensions $1 \dots i$, `total` equals $\prod_{j=1}^{i} |L_j|$.
 
-**Termination**: When the stream $S$ is fully consumed, the algorithm terminates with all retained metrics strictly bounded within the permitted cardinality ceiling.
+**Termination**: After all $k$ dimensions are processed, the returned value is the Cartesian product $\prod_{j=1}^{k} |L_j|$, which is the metric's time-series cardinality.
+
+**Complexity:** $O(k)$ arithmetic on dimension cardinalities, $O(1)$ extra space; counting distinct values per dimension costs $O(n)$ for $n$ raw samples.
+
+Canonical runnable implementation: [`examples/ts/lib/observability-model.ts`](../examples/ts/lib/observability-model.ts) (`CardinalityEngine.calculateCardinality`).
 
 ## Production Configuration and Implementation
 
@@ -201,6 +201,39 @@ For candidates preparing for the **Prometheus Certified Associate (PCA)** and **
 3. **Confusing Saturation with Utilization**: Assuming a CPU utilization of 100% indicates a failure. In batch processing systems, 100% utilization is desired; saturation (run queue length > CPU count) is the true indicator of distress.
 4. **Sampling Rate Mismatch Across Tiers**: Configuring upstream gateways to sample at 10% and downstream services at 50%, producing broken trace graphs with orphaned child spans.
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Head sampling arithmetic silently erases a rare failure class**
+
+- **Naive assumption / failure mode:** A 1% head-sampling rate is assumed to keep enough failing traces because the service handles thousands of requests per second.
+- **Mechanism and observable signal:** Head sampling makes its keep-or-drop decision at the root before the outcome is known, so retained failing traces scale as $R \cdot p \cdot s$; at $R = 2000$ requests/s and a $0.01\%$ failure fraction, 1% head sampling keeps only one failing trace every 500 seconds, so trace search shows healthy traces while the 5xx counter climbs.
+- **Production practice and trade-off:** Keep the head budget low for successful traffic and add error-biased tail sampling for failures, accepting collector buffering memory and trace-ID affinity routing as the cost of retaining diagnostic traces.
+
+**Case 2: A mean latency panel hides a bimodal request distribution**
+
+- **Naive assumption / failure mode:** A single average `Duration` panel is treated as sufficient evidence that the RED latency signal is healthy.
+- **Mechanism and observable signal:** A mean blends a fast majority with a slow minority, so a service whose requests are mostly tens of milliseconds but whose slow tail takes seconds can look healthy on the mean while users experience timeouts; the observable signal is a flat mean paired with a rising p99 and timeout counter.
+- **Production practice and trade-off:** Record latency as a distribution with histogram or native-histogram buckets and alert on tail quantiles plus error rates, accepting extra series and bucket-resolution tuning in exchange for visible multimodality.
+
+**Case 3: Per-node saturation is averaged away in a fleet rollup**
+
+- **Naive assumption / failure mode:** A cluster-wide average CPU utilization below a comfortable threshold is read as proof that no node is saturated.
+- **Mechanism and observable signal:** USE defines saturation as work queued at a resource boundary, and averaging utilization across many nodes blends one saturated node with idle peers; the observable signal is a calm fleet mean while one node's run queue or wait latency rises and the requests routed to that node slow down.
+- **Production practice and trade-off:** Evaluate saturation per resource and per instance with max or quantile aggregations and alert on the worst node, accepting more alert surface and per-instance dashboards than a single cluster average.
+
+## Expert and Niche Boundary Cases
+
+- **Dimension product grows multiplicatively — Trigger:** adding two individually bounded labels such as 50 HTTP methods and 2,000 normalized URL paths to one request counter. **Observable signal:** the series count becomes the product of distinct label values rather than their sum, so one metric name owns $50 \times 2000 = 100{,}000$ series. **Blast radius:** TSDB head-block memory, scrape duration, and ingestion limits for every rule touching that metric. **Decision/containment rule:** budget the product of label cardinalities before adding a dimension and drop or hash high-cardinality dimensions at the edge. Proof: [`../examples/ts/01-observability-foundations-and-signals.test.ts`](../examples/ts/01-observability-foundations-and-signals.test.ts) › "01 - Cardinality calculation and label explosion" — asserts `CardinalityEngine.calculateCardinality` returns 4 for a 2×2 label set, confirming the helper multiplies label-value counts.
+- **Tail-sampling decision window cuts off late spans — Trigger:** a trace whose slow or retried downstream span arrives after the collector has already evaluated the trace's `decision_wait` window. **Observable signal:** the stored trace is incomplete or missing the failing span even though the root was retained, while later span buffers for the same trace ID are discarded. **Blast radius:** root-cause evidence disappears for the exact slow or error paths tail sampling was meant to preserve. **Decision/containment rule:** size `decision_wait` above the maximum expected span-arrival skew, route every span of a trace ID to one collector, and emit metrics for traces closed before all spans arrive. Proof: non-executable — span arrival timing and collector buffering are runtime behaviours not exercised by the hermetic examples.
+- **Series guard trips with no headroom warning — Trigger:** a metric sits just below the enforcement limit and a routine deployment or label change adds one new label value. **Observable signal:** the guard throws only after the count exceeds its threshold, so scrape or ingestion failures begin abruptly at the boundary instead of degrading gradually. **Blast radius:** all series from the affected scrape or pipeline fail together even though only one metric exceeded the budget. **Decision/containment rule:** alert on projected headroom per metric, reserve a safety margin below the hard limit, and relabel volatile labels before they reach the guard. Proof: [`../examples/ts/01-observability-foundations-and-signals.test.ts`](../examples/ts/01-observability-foundations-and-signals.test.ts) › "01 - High cardinality label explosion detection (Gotcha #1)" — asserts `CardinalityGovernanceEngine.checkSeriesLimit` throws at 150,000 series against a 100,000 limit; the exact boundary and headroom behaviour are not asserted.
+
+## Continuity
+
+- **Next module:** [Module 02: The OpenTelemetry Model](02-opentelemetry-model-and-propagation.md) turns these telemetry pillars and sampling rules into the API/SDK boundary, W3C propagation, and OTLP transport.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at ordered route stop 1 of 13 and anchors the first checkpoint in the mastery ladder.
+- **Cross-track ownership:** [system-design · Module 11 §1: SLIs, SLOs, SLAs, and Error Budgets](../../../architecture/system-design/modules/11-reliability-slos-observability-and-dr.md#1-slis-slos-slas-and-error-budgets) owns system-level reliability math and error-budget governance; this track adds the telemetry signals, cardinality economics, and sampling theory used to measure them.
+- **Cross-track ownership:** [distributed-systems · Module 12 §4: Formal Methods: TLA+ and PlusCal](../../../architecture/distributed-systems/modules/12-verification-testing-and-fault-injection.md#4-formal-methods-tla-and-pluscal) owns formal specification and model-checking theory; this track adds bounded TLA-ts models for its stateful telemetry helpers.
+
 ## Interview Drill
 
 <details><summary><strong>Q1. What is the mathematical definition of time series cardinality, and how does a cardinality explosion manifest in a TSDB? Can you provide a concrete example?</strong></summary>
@@ -237,6 +270,9 @@ Retaining 100% of traces at petabyte scale requires immense storage clusters, hi
 
 | Claim in Module | Verified in Test File | Test Case Description |
 | --- | --- | --- |
-| Cardinality calculation and label explosion governance | `../examples/ts/01-observability-foundations-and-signals.test.ts` | `asserts metric cardinality bounds and detects high-cardinality label violations` |
-| Head vs. tail sampling retention logic | `../examples/ts/01-observability-foundations-and-signals.test.ts` | `simulates head vs tail sampling and verifies error trace retention under tail policies` |
-| RED and USE metric classification | `../examples/ts/01-observability-foundations-and-signals.test.ts` | `validates RED method rate/error/duration calculations and USE resource saturation metrics` |
+| Metric cardinality product over label value sets | `../examples/ts/01-observability-foundations-and-signals.test.ts` | `"01 - Cardinality calculation and label explosion"` — asserts a 2×2 label set produces 4 series |
+| Series-limit governance rejects over-limit cardinality | `../examples/ts/01-observability-foundations-and-signals.test.ts` | `"01 - High cardinality label explosion detection (Gotcha #1)"` — asserts 150,000 series throw against a 100,000 limit while 100,000 is admitted |
+| W3C traceparent parsing and validation | `../examples/ts/01-observability-foundations-and-signals.test.ts` | `"01 - W3CTraceContext parsing and validation"` — asserts traceId extraction and exact header round-trip |
+| Cardinality product property | `../examples/ts/01-observability-foundations-and-signals.test.ts` | `"01 - Fast-check cardinality property"` — compares the engine against an independent product oracle over arbitrary dictionaries |
+
+Head-vs-tail sampling retention and RED/USE classification are descriptive operational guidance; no hermetic model is claimed for them.

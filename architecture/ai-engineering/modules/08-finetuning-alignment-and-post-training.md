@@ -125,7 +125,9 @@ A core engineering principle: **fine-tuning reliably changes _form_ (style, tone
 
 ---
 
-## 6. Case Study: Replacing a $14k/mo Frontier Extractor with a Distilled QLoRA 8B Model
+## 6. Illustrative Composite Case Study: Replacing a $14k/mo Frontier Extractor with a Distilled QLoRA 8B Model
+
+_All figures and incident details in this scenario are synthetic teaching values, not benchmark results from a published deployment._
 
 A legal-ops team spent `\$14,200/month` calling a frontier API with a `6,500`-token few-shot prompt to extract `22` structured contract clauses. They first tried naive fine-tuning on `200` unverified synthetic examples and saw general JSON compliance drop and clause hallucinations rise (`catastrophic forgetting` + noisy synthetic labels). Switching to a disciplined post-training loop — (1) curating `4,200` human-verified + schema-checked teacher traces mixed with `15%` general instruction replay data, (2) training a rank-`16` `QLoRA` adapter on an `8B` open-weight model (`~9 GB` VRAM on a single GPU), (3) running `DPO` on `600` hard-negative preference pairs where the SFT model missed subtle negation clauses, and (4) gating deployment on both the `22`-clause golden F1 set and general safety regressions — matched frontier accuracy (`96.4%` vs `96.1%`) while cutting monthly serving spend by `79%` and p95 latency from `4.8 s` to `0.65 s`.
 
@@ -137,6 +139,37 @@ A legal-ops team spent `\$14,200/month` calling a frontier API with a `6,500`-to
 | :-- | :-- | :-- | :-- |
 | **2020–2022** | Full fine-tuning (`FP32`/`FP16`), Kaplan parameter-heavy scaling, manual PPO RLHF | **Chinchilla + inference-optimal over-training**, **LoRA/QLoRA (`NF4`)**, **DPO**, and **RLVR (`GRPO`)** | Full FT VRAM (`16 B/param`) and PPO 4-model instability made post-training inaccessible; inference-optimal scaling and verifiable RL unlocked smaller, sharper models |
 | **2023–2024** | Fine-tuning LLMs to memorize company wikis | **RAG for mutable knowledge + Fine-tuning for behavior/distillation** | Parametric weights cannot enforce document ACLs, drift stale immediately, and hallucinate citations |
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Off-policy DPO distribution shift degrading negation and format fidelity**
+
+- **Naive assumption / failure mode:** Teams run DPO using a static archive of preference pairs sampled months earlier from a different base checkpoint, assuming offline Bradley–Terry optimization transfers cleanly after SFT updates.
+- **Mechanism and observable signal:** Because vanilla DPO never draws fresh on-policy completions, it assigns gradient mass to stale dispreferred mistakes while leaving the new SFT model's real negation/formatting errors unpenalized; validation DPO loss falls even as held-out task F1 regresses and output verbosity climbs.
+- **Production practice and trade-off:** Generate fresh candidate pairs from the current SFT policy (iterative/on-policy DPO) and evaluate on a frozen hard-negative negation slice plus general capability benchmarks; trade extra rollout and labeling compute for aligned policy-matched updates.
+
+**Case 2: OOM crashes from sizing MoE serving nodes on active parameters**
+
+- **Naive assumption / failure mode:** Capacity planners reserve GPU HBM for a `235B`-total / `22B`-active MoE model using `22B` dense memory calculators because per-token latency resembles a `22B` model.
+- **Mechanism and observable signal:** Every token in a batch routes to different subsets of experts, so serving engines must load all `235B` expert weights into GPU HBM; containers crash immediately at model load with CUDA OOM despite low predicted FLOP utilization.
+- **Production practice and trade-off:** Size VRAM strictly on _total_ parameters (plus KV cache and activations) across tensor/expert-parallel GPUs, and reserve _active_ parameters strictly for per-token FLOP/latency estimates; trade larger multi-GPU VRAM pools for lower decode compute per token.
+
+## Expert and Niche Boundary Cases
+
+- **Degenerate LoRA rank boundary `rank <= 0` or `rank >= hiddenDim` — Trigger:** Passing `rank: 0` or a rank equal to/exceeding `hiddenDim` into adapter configuration or VRAM estimation. **Observable signal:** `estimateLoraAndVram` throws `Error('LoRA rank r must satisfy 0 < r < hiddenDim')`; full-rank adapters eliminate parameter savings (`2 * r * d >= d^2`). **Blast radius:** Misconfigured training jobs either crash at initialization or allocate more trainable parameters than full fine-tuning while keeping adapter indirection. **Decision/containment rule:** Enforce `0 < r < hiddenDim` before allocating training memory and verify `qloraVramGb < loraVramGb < fullFtVramGb` alongside trainable ratio targets. Proof: [`../examples/04-finetuning-a2a-routing-and-sql.test.ts`](../examples/04-finetuning-a2a-routing-and-sql.test.ts) › `"proves LoRA parameter reduction and QLoRA NF4 VRAM savings vs full fine-tuning"` — asserts `trainableRatio < 0.002`, `fullFtVramGb > 1000`, `qloraVramGb < 45`, monotonic VRAM ordering, and throws `/LoRA rank/` on `rank: 0`.
+- **DPO logistic-loss overflow at large negative reward margins — Trigger:** Evaluating $-\log \sigma(z)$ naively via `Math.log(1 + Math.exp(-z))` when an inverted policy produces a strongly negative implicit reward margin $z \ll 0$. **Observable signal:** `Math.exp(-z)` overflows to `Infinity` and corrupts gradients, whereas the piecewise stable branch `-z + Math.log1p(Math.exp(z))` remains finite and strictly exceeds $\ln 2$ for inverted policies. **Blast radius:** NaN loss spikes abort alignment runs mid-epoch during off-policy or high-$\beta$ updates. **Decision/containment rule:** Always implement log-sigmoid stably in piecewise form, verify `beta > 0`, and check margin direction on unit fixtures before launching training. Proof: [`../examples/04-finetuning-a2a-routing-and-sql.test.ts`](../examples/04-finetuning-a2a-routing-and-sql.test.ts) › `"proves DPO loss strictly decreases as preferred log-ratio rises above rejected"` — asserts `inverted.implicitRewardMargin < 0`, `aligned.implicitRewardMargin > 0`, `aligned.loss < inverted.loss`, and `aligned.loss < Math.log(2)`.
+- **QLoRA activation-memory spikes exceeding weight-only VRAM estimates — Trigger:** Training long sequences (`8k–32k` tokens) on a `48–80 GB` GPU sized solely from frozen `NF4` base weight + adapter state formulas. **Observable signal:** GPU OOM hits during the forward/backward pass on long batches even though static weight memory sits comfortably below capacity. **Blast radius:** Unstable mid-epoch crashes and lost checkpoint compute hours. **Decision/containment rule:** Add activation, gradient-checkpointing, and on-the-fly dequantization buffer headroom on top of static VRAM estimates and enable paged optimizers; see [§3.2](#32-qlora-quantized-lora). Proof: non-executable — transient training activation footprints depend on CUDA allocator and batch sequence length profiles outside `../examples/`.
+
+## Continuity
+
+- **Previous module:** [Module 07: AI Security Stack & Responsible AI](07-ai-security-stack-and-responsible-ai.md)
+- **Next module:** [Module 09: AI Engineering Vocabulary](09-ai-engineering-vocabulary.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-seven-stages-nine-modules) — Stage 6 (Adaptation & model selection).
+- **Cross-track ownership:** [ml-foundations · Module 06 §1: Weight & Activation Quantization](../../../algorithms/ml-foundations/modules/06-quantization-and-ml-monitoring.md#1-weight--activation-quantization) owns PTQ/QAT/GPTQ/AWQ quantization math; this track adds QLoRA `NF4` fine-tuning economics and RAG-vs-FT selection criteria.
+- **Cross-track ownership:** [ml-foundations · Module 06 §1.5: Compression Siblings: Pruning and Distillation](../../../algorithms/ml-foundations/modules/06-quantization-and-ml-monitoring.md#15-compression-siblings-pruning-and-distillation) owns temperature-scaled distillation compression math; this track adds LLM post-training distillation workflows and Model Collapse mitigations.
+- **Cross-track ownership:** [ml-foundations · Module 05 §2: The 8 KV-Cache Compression Methods](../../../algorithms/ml-foundations/modules/05-kv-cache-compression-and-inference-math.md#2-the-8-kv-cache-compression-methods) owns KV-cache compression math; this track adds MoE total-vs-active VRAM planning for post-trained models.
 
 ---
 

@@ -350,8 +350,13 @@ This hides host hierarchy layouts and prevents container escapes from discoverin
 
 The following CLRS-style algorithm models the operational mechanics required of an init system (`tini`, `dumb-init`, or a runtime supervisor) managing child lifecycles, signal dispatching, and zombie eradication.
 
+**Implementation:** [`examples/ts/lib/containers-model.ts`](../examples/ts/lib/containers-model.ts) exports `ContainerProcessTree`.
+
+<!-- algorithm: PID1-SUPERVISOR lib=../examples/ts/lib/containers-model.ts#ContainerProcessTree -->
+
 ```text
 PID1-SUPERVISOR(targetCmd, targetArgs, targetEnv)
+// invariant: every terminated child is reaped by waitpid(-1, WNOHANG) before the supervisor sleeps in SigWaitInfo.
 1  // Step 1: Block all incoming signals prior to fork to eliminate race conditions
 2  maskAllSignals = BlockAllSignals()
 3  applicationPid = fork()
@@ -401,6 +406,10 @@ PID1-SUPERVISOR(targetCmd, targetArgs, targetEnv)
 47
 48 return applicationExitCode
 ```
+
+**Optimizations:** Blocking all signals before `fork` removes the handler-installation race, and draining `waitpid(-1, WNOHANG)` in an inner loop batches all pending deaths into one wakeup. A synchronous `sigwaitinfo` loop replaces an asynchronous self-pipe, avoiding extra file descriptors and signal handlers. The trade-off is that a buggy supervisor loop stalls both reaping and forwarding, so a tiny dedicated init binary stays preferable to application code.
+
+**Complexity:** $O(1)$ per signal or `SIGCHLD` wakeup, $O(k)$ for $k$ zombies drained in one pass, and $O(1)$ extra memory.
 
 ### Invariants and Correctness
 
@@ -468,6 +477,40 @@ PID1-SUPERVISOR(targetCmd, targetArgs, targetEnv)
 - **Remediation**: Always execute `mount --make-rprivate /` before performing custom mount operations inside a container mount namespace.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Nested PID namespace cannot signal its parent**
+
+- **Naive assumption / failure mode:** A root process inside a container PID namespace can send signals to any host process it learns about, including the host init.
+- **Mechanism and observable signal:** The kernel translates PIDs per namespace; a child PID namespace cannot see or signal processes in its parent or sibling namespaces, so `kill` against an unknown host PID returns `ESRCH` and even `SIGKILL` to PID 1 works only from an ancestor namespace, observable as failed lookups in `/proc` and permission-denied or absent-PID errors.
+- **Production practice and trade-off:** Treat the host or ancestor namespace as the only administrative signal source and debug containers by entering from the host with `nsenter`, accepting that in-container tools cannot manage host processes.
+
+**Case 2: Unshare creates a child namespace, not a new identity**
+
+- **Naive assumption / failure mode:** Calling `unshare(CLONE_NEWPID)` turns the calling shell into PID 1 of the new namespace immediately.
+- **Mechanism and observable signal:** `unshare` with `CLONE_NEWPID` changes only the namespace used by future children; the caller keeps its existing PID namespace, so `echo $$` still shows the old PID while the first forked child reports PID 1, observable as a mismatch between the shell prompt PID and the child process tree.
+- **Production practice and trade-off:** Fork a child immediately after unshare and make that child the init or supervisor, accepting one extra process boundary in exchange for a correct PID namespace.
+
+**Case 3: Time namespace leaves wall-clock time untouched**
+
+- **Naive assumption / failure mode:** With a time namespace, restoring a checkpointed container also restores its wall-clock expiry checks.
+- **Mechanism and observable signal:** `CLONE_NEWTIME` offsets only `CLOCK_MONOTONIC` and `CLOCK_BOOTTIME`; `CLOCK_REALTIME` still follows the host, so TLS certificates and JWT expiry still fail after a long pause even though monotonic timers look consistent.
+- **Production practice and trade-off:** Pair time-namespace restore with explicit wall-clock validation or fresh token minting during restore, accepting two clocks to reason about instead of pretending time is fully virtualized.
+
+## Expert and Niche Boundary Cases
+
+- **keep-id maps one host identity — Trigger:** a rootless container writes to a host bind mount as a non-root container UID. **Observable signal:** the default mapping sends container UID 1000 to host subuid 100999, while `--userns=keep-id` maps container UID 1000 to host UID 1000. **Blast radius:** host files become owned by a subuid the developer cannot edit, breaking checkout and permission workflows. **Decision/containment rule:** enable keep-id or idmapped mounts for bind mounts that must stay owned by the invoking developer, accepting that only the pinned identity is translated. Proof: [`../examples/ts/02-linux-namespaces.test.ts`](../examples/ts/02-linux-namespaces.test.ts) › `"gotcha: rootless bind mount UID mismatch without --userns=keep-id"` — the test asserts 100999 for the default map and 1000 when keep-id is active.
+- **Unmapped host IDs collapse to overflow — Trigger:** a host UID outside every `uid_map` range is translated back into the container. **Observable signal:** inverse mapping returns 65534, the overflow ID commonly rendered as `nobody`. **Blast radius:** host files outside the allocated subuid range appear as nobody and fail permission checks rather than being exposed. **Decision/containment rule:** keep bind-mount ownership inside the mapped subuid range and treat overflow IDs as a configuration defect rather than an access grant. Proof: [`../examples/ts/02-linux-namespaces.test.ts`](../examples/ts/02-linux-namespaces.test.ts) › `"user namespace uid_map parsing maps container UIDs to host UIDs"` — the test asserts inverse mapping of 999999 yields overflow ID 65534.
+- **Mapped range round-trip bijection — Trigger:** an arbitrary container UID inside an allocated mapping is converted to a host UID and back. **Observable signal:** the inverse mapping must return the exact original container UID for every value in the range. **Blast radius:** a non-bijective or overlapping map corrupts file ownership on bind mounts and confuses audit logs. **Decision/containment rule:** validate maps as monotone non-overlapping ranges and rely on the shared mapper instead of hand-computed offsets. Proof: [`../examples/ts/02-linux-namespaces.test.ts`](../examples/ts/02-linux-namespaces.test.ts) › `"property-based test: user ID mappings within allocation range are bijective and monotonic"` — the property test asserts every mapped container UID round-trips back to itself.
+
+## Continuity
+
+- **Previous module:** [Module 01: What a Container Is (and Isn't): Isolation Primitives, VMs, and the OCI Stack](01-what-a-container-is.md) — builds the prerequisite layer completed before this module.
+- **Next module:** [Module 03: Control Groups v2: Unified Hierarchy, Resource Controllers, PSI, and OOM Mechanics](03-cgroups-v2.md) — continues from this module into the next layer of the stack.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — stop 2 of 12 on the ordered core route; see the mastery ladder for this module's checkpoints and shelf position.
+- **Cross-track ownership:** [nodejs · Module 14 §2: Node as PID 1 and signal handling](../../../technologies/nodejs/modules/14-production-operations.md#2-node-as-pid-1-and-signal-handling) owns Node signal-listener lifecycle and PID 1 hazards; this track adds kernel namespace signal semantics and init-process containment.
+- **Cross-track ownership:** [kubernetes · Module 11 §5: User Namespaces: Kernel-Level Privilege Decoupling (GA in v1.36)](../../../technologies/kubernetes/modules/11-security-hardening-and-cks.md#5-user-namespaces-kernel-level-privilege-decoupling-ga-in-v136) owns Kubernetes pod-level user namespace admission; this track adds the underlying uid_map, subuid, and namespace mechanics.
 
 ## Interview Drill
 

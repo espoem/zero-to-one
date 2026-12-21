@@ -361,6 +361,53 @@ val captureEscapeRejected: Boolean = !typeChecks("""
 
 In standard Scala without capture checking, `leaked` compiles cleanly and crashes with `IOException: Stream Closed` when invoked later; capture checking turns that runtime use-after-free into an immediate compile error.
 
+## Lock-Free CAS Counter Increment
+
+<!-- algorithm: CAS_COUNTER_INCREMENT lib=../examples/lib/ConcurrencyPrimitives.scala#CasCounter -->
+
+The runnable implementation lives in [`ConcurrencyPrimitives.scala`](../examples/lib/ConcurrencyPrimitives.scala) and is exercised by the MUnit suite in `../examples/`.
+
+```text
+CAS_COUNTER_INCREMENT(counter)
+1  loop forever
+2      observed = counter.value.load()
+3      // invariant: observed is a value read from counter; if compareAndSet succeeds it installs observed + 1
+4      if counter.value.compareAndSet(observed, observed + 1) then
+5          return observed + 1
+6      // CAS failed because another thread changed value; retry with a fresh read
+```
+
+**Complexity:** Expected $O(1)$ successful updates and $O(1)$ retries per contention level; the loop is lock-free because at least one competing thread makes progress while others retry.
+
+**Optimizations:** Replacing `@volatile var` read-modify-write with an `AtomicLong` CAS loop eliminates lost updates without a monitor lock; JDK 25 `incrementAndGet` can lower to a hardware `LOCK XADD` when retry contention matters. The trade-off is busy retry under heavy contention versus a blocking lock that parks losers.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Runtime downgraded to JDK 21 restores `synchronized` pinning**
+
+- **Naive assumption / failure mode:** Code compiled and tested on JDK 25 with `synchronized` blocks around virtual-thread work behaves identically when a deployment image falls back to JDK 21.
+- **Mechanism and observable signal:** Before JEP 491 in JDK 24/25, blocking inside `synchronized` or `Object.wait()` pinned the carrier thread; under thousands of virtual threads, JFR `jdk.VirtualThreadPinned` events spike, carrier threads stall, and request latency climbs although code and tests are unchanged.
+- **Production practice and trade-off:** Pin the base image and CI runtime to JDK 25 LTS and alert on `jdk.VirtualThreadPinned` events, trading image standardization for carrier availability; rollback by redeploying the JDK 25 image or switching legacy synchronized sections to `ReentrantLock` for older runtimes.
+
+**Case 2: CPU-bound `fork` ignores Ox interruption during shutdown**
+
+- **Naive assumption / failure mode:** Because Ox `supervised` cancels sibling forks with JVM interruption, every fork inside the scope terminates promptly when another fork fails or the scope exits.
+- **Mechanism and observable signal:** A tight CPU loop that never checks `Thread.currentThread().isInterrupted` never reaches an interruptible blocking point, so `supervised` waits on join while readiness shutdown exceeds its grace period and the orchestrator sends SIGKILL; thread dumps show the fork still running.
+- **Production practice and trade-off:** Keep fork bodies short and check interruption or wrap CPU work with cooperative cancellation and timeouts, trading explicit checkpoints for bounded shutdown latency; rollback by moving heavy CPU work to a bounded executor outside the supervised scope.
+
+## Expert and Niche Boundary Cases
+
+- **Blocking burst exhausts `ExecutionContext.global` compensation cap — Trigger:** A service runs hundreds of concurrent JDBC calls inside `Future` with `blocking` on the global execution context during a traffic spike. **Observable signal:** `ForkJoinPool.managedBlock` compensation threads hit `scala.concurrent.context.maxExtraThreads` (default 256), after which blocking tasks queue behind stalled workers or reject with `RejectedExecutionException` and `Await` calls time out. **Blast radius:** All futures sharing `ExecutionContext.global` in the JVM, including unrelated services, degrade even though the slow subsystem is isolated. **Decision/containment rule:** Give blocking I/O a dedicated bounded pool, Cats Effect `IO.blocking`, or JDK 25 virtual threads behind a semaphore, and never share the global pool for blocking calls; rollback by shedding load and draining the blocking pool. Proof: non-executable — the suite in `../examples/` exercises Cats Effect fibers on a small counter but does not saturate the global `ForkJoinPool` compensation limit.
+- **Daemon `fork` cancelled at scope exit before its side effect completes — Trigger:** A service launches a background audit write with `fork` instead of `forkUser` inside a short `supervised` block and returns immediately. **Observable signal:** The audit write intermittently or consistently fails to commit because `supervised` interrupts and joins remaining daemon forks when its body finishes; requests return success while audit logs show gaps. **Blast radius:** Fire-and-forget side effects from short scopes are dropped whenever they outlive the scope body. **Decision/containment rule:** Use `forkUser` when the scope must await completion, or move background work to a dedicated supervised service with an explicit lifecycle, and never assume `fork` outlives its lexical supervisor; rollback by replaying missing audit events from request logs. Proof: non-executable — Ox is not compiled in this track's suite and no test asserts `supervised` daemon-fork lifetime.
+
+## Continuity
+
+- **Previous module:** [Module 06: Metaprogramming: `inline`, Mirrors & Macros](06-metaprogramming-inline-mirrors-and-macros.md) supplies compile-time specialization and capability types that underpin capture checking here.
+- **Next module:** [Module 08: Typelevel Ecosystem: Cats & Cats Effect 3](08-typelevel-ecosystem-cats-and-cats-effect.md) realizes fiber scheduling, structured concurrency, and cancelation in the Cats Effect runtime.
+- **Study path:** [STUDY-PATH.md › Core Route](../STUDY-PATH.md#core-route) — stop 07 of 10; prerequisite: Module 03 (variance and union/intersection types).
+- **Cross-track ownership:** [dsa · Module 14 §2: Concurrency Primitives and Lock-Free Data Structures](../../../algorithms/dsa/modules/14-parallel-algorithms-concurrency-and-interview-execution.md#2-concurrency-primitives-and-lock-free-data-structures) owns lock-free algorithms, hardware CAS, and JMM theory; this track adds JVM 25 virtual threads, Ox structured scopes, and Scala 3 capture checking.
+- **Cross-track ownership:** [functional-programming · Module 12 §4: Local Effects](../../../architecture/functional-programming/modules/12-effects-io-trampolining-st-and-streaming.md#4-local-effects-sts-a-and-rank-2-polymorphism) owns scoped `ST` and rank-2 purity theory; this track adds experimental capture checking as a general capability-escape discipline.
+
 ---
 
 ## Interview Drill

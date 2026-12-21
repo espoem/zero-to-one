@@ -1,6 +1,6 @@
-# CSS & Web Platform: Senior Technical Interview & Examination Question Bank
+# CSS & Web Platform: Technical Interview & Examination Question Bank
 
-This question bank contains 75 original examination and senior technical interview questions covering modern CSS specifications, rendering engine mechanics, cascade layers, layout algorithms, and design system architecture.
+This question bank contains 75 original examination and staff-level technical interview questions covering modern CSS specifications, rendering engine mechanics, cascade layers, layout algorithms, and design system architecture.
 
 ---
 
@@ -22,7 +22,7 @@ Which organization is the official standards body responsible for standardizing 
 - Why not A: TC39 standardizes ECMAScript (JavaScript), not CSS.
 - Why not C: IETF standardizes internet networking protocols (TCP, IP, HTTP, TLS).
 - Why not D: OSI governs open-source software licensing, not web standards.
-- Ref: [modules/01-css-platform-specs-baseline-and-tooling.md](../modules/01-css-platform-specs-baseline-and-tooling.md#1-the-w3c-specification-process--the-snapshot-model)
+- Ref: [modules/01-css-platform-specs-baseline-and-tooling.md](../modules/01-css-platform-specs-baseline-and-tooling.md#1-the-w3c-specification-process--the-snapshot-model), https://www.w3.org/TR/css-2026/
 
 </details>
 
@@ -42,7 +42,7 @@ What defines a feature as "Baseline: Widely Available" under the web-features co
 - Why not A: Baseline requires all four core engines: Chrome, Edge, Firefox, and Safari (desktop and mobile).
 - Why not C: W3C REC status is a formal process stage; many Widely Available features are in Candidate Recommendation.
 - Why not D: Polyfills are independent JavaScript libraries, not browser baseline metrics.
-- Ref: [modules/01-css-platform-specs-baseline-and-tooling.md](../modules/01-css-platform-specs-baseline-and-tooling.md#2-the-baseline-compatibility-standard--web-features)
+- Ref: [modules/01-css-platform-specs-baseline-and-tooling.md](../modules/01-css-platform-specs-baseline-and-tooling.md#2-the-baseline-compatibility-standard--web-features), https://www.w3.org/TR/css-2026/
 
 </details>
 
@@ -62,7 +62,7 @@ An engineer wants to use the `:has()` relational selector in production. How sho
 - Why not A: Testing properties requires property-value syntax (e.g. `display: grid`); `:has()` is a selector, so testing it as a property is invalid syntax.
 - Why not C: `@media` queries evaluate media environment characteristics (viewport width, color scheme), not language syntax.
 - Why not D: `try/catch` is JavaScript syntax, invalid in CSS.
-- Ref: [modules/01-css-platform-specs-baseline-and-tooling.md](../modules/01-css-platform-specs-baseline-and-tooling.md#3-progressive-enhancement-with-supports)
+- Ref: [modules/01-css-platform-specs-baseline-and-tooling.md](../modules/01-css-platform-specs-baseline-and-tooling.md#3-progressive-enhancement-with-supports), https://www.w3.org/TR/css-2026/
 
 </details>
 
@@ -83,7 +83,7 @@ Which of the following statements are correct regarding modern CSS build tooling
 - C is correct: Lightning CSS contains a built-in compatibility database (driven by browserslist) and down-levels nesting, colors, and prefixes automatically.
 - Why not B: Lightning CSS has first-class native support for CSS nesting.
 - Why not D: Autoprefixer is obsolete when using Lightning CSS, as prefix generation is built directly into its core engine.
-- Ref: [modules/01-css-platform-specs-baseline-and-tooling.md](../modules/01-css-platform-specs-baseline-and-tooling.md#4-modern-build-tooling-lightning-css--stylelint-17)
+- Ref: [modules/01-css-platform-specs-baseline-and-tooling.md](../modules/01-css-platform-specs-baseline-and-tooling.md#4-modern-build-tooling-lightning-css--stylelint-17), https://www.w3.org/TR/css-2026/
 
 </details>
 
@@ -103,7 +103,7 @@ In a formal W3C CSS specification property definition table, what does the "Comp
 - Why not A: That is the Declared Value.
 - Why not C: That is the Actual Value.
 - Why not D: CSS property definitions specify browser engine algorithms, not JavaScript variable names.
-- Ref: [modules/01-css-platform-specs-baseline-and-tooling.md](../modules/01-css-platform-specs-baseline-and-tooling.md#anatomy-of-a-specification-property-definition)
+- Ref: [modules/01-css-platform-specs-baseline-and-tooling.md](../modules/01-css-platform-specs-baseline-and-tooling.md#anatomy-of-a-specification-property-definition), https://www.w3.org/TR/css-2026/
 
 </details>
 
@@ -133,7 +133,7 @@ What is the exact specificity 3-tuple $(A, B, C)$ of the selector `:is(.nav, #he
 - Why not A: `(1, 2, 2)` erroneously counted `.nav` alongside `#header`, but `:is()` only takes the maximum argument, not the sum.
 - Why not B: `(0, 2, 2)` missed the ID in `:is()`.
 - Why not D: `(1, 0, 2)` missed `.active`.
-- Ref: [modules/02-syntax-selectors-and-specificity.md](../modules/02-syntax-selectors-and-specificity.md#3-specificity-mathematics-the-a-b-c-tuple)
+- Ref: [modules/02-syntax-selectors-and-specificity.md](../modules/02-syntax-selectors-and-specificity.md#3-specificity-mathematics-the-a-b-c-tuple), https://www.w3.org/TR/selectors-4/
 
 </details>
 
@@ -153,7 +153,7 @@ Why is `:where()` considered the ideal selector primitive for CSS resets and com
 - Why not A: It does the opposite: it makes overriding as easy as possible.
 - Why not C: Minification is done by build tools, not pseudo-classes.
 - Why not D: `:where()` works across standard light DOM and shadow DOM.
-- Ref: [modules/02-syntax-selectors-and-specificity.md](../modules/02-syntax-selectors-and-specificity.md#functional-grouping-is-and-where)
+- Ref: [modules/02-syntax-selectors-and-specificity.md](../modules/02-syntax-selectors-and-specificity.md#functional-grouping-is-and-where), https://www.w3.org/TR/selectors-4/
 
 </details>
 
@@ -173,7 +173,7 @@ A web page contains the rule `h1, h2, :-webkit-broken-pseudo { color: red; }`. I
 - Why not A: Firefox cannot parse `:-webkit-broken-pseudo`, so the entire rule block fails.
 - Why not C: Blue would only apply if defined elsewhere.
 - Why not D: CSS error recovery silently drops invalid blocks; it never halts page rendering.
-- Ref: [modules/02-syntax-selectors-and-specificity.md](../modules/02-syntax-selectors-and-specificity.md#the-error-recovery-invariant)
+- Ref: [modules/02-syntax-selectors-and-specificity.md](../modules/02-syntax-selectors-and-specificity.md#the-error-recovery-invariant), https://www.w3.org/TR/selectors-4/
 
 </details>
 
@@ -205,7 +205,7 @@ In modern browser engines implementing CSS Cascading and Inheritance Level 6, wh
 - Why not A: Declarations after nested rules are fully valid in modern CSS.
 - Why not B: Hoisting was an early implementation defect resolved by the `CSSNestedDeclarations` standard.
 - Why not D: The CSSOM represents stylesheet objects; it does not inject inline attributes into HTML.
-- Ref: [modules/02-syntax-selectors-and-specificity.md](../modules/02-syntax-selectors-and-specificity.md#the-cssnesteddeclarations-object-model-fix)
+- Ref: [modules/02-syntax-selectors-and-specificity.md](../modules/02-syntax-selectors-and-specificity.md#the-cssnesteddeclarations-object-model-fix), https://www.w3.org/TR/selectors-4/
 
 </details>
 
@@ -225,7 +225,7 @@ Which of the following pseudo-classes contribute to the **$B$ category** (Classe
 - A and C are correct: Standard pseudo-classes like `:hover`, `:focus-visible`, `:checked`, and `:disabled` contribute $1$ to the $B$ tuple column.
 - Why not B: `:is()` itself contributes zero to $B$; it adopts the specificity of its highest internal argument (which could be an ID $A$, class $B$, or element $C$).
 - Why not D: `::before` is a pseudo-element, which contributes to the $C$ category.
-- Ref: [modules/02-syntax-selectors-and-specificity.md](../modules/02-syntax-selectors-and-specificity.md#3-specificity-mathematics-the-a-b-c-tuple)
+- Ref: [modules/02-syntax-selectors-and-specificity.md](../modules/02-syntax-selectors-and-specificity.md#3-specificity-mathematics-the-a-b-c-tuple), https://www.w3.org/TR/selectors-4/
 
 </details>
 
@@ -249,7 +249,7 @@ Given an unlayered author style with selector `p` (specificity `(0, 0, 1)`) and 
 - Why not A: Specificity is only evaluated to break ties within the _same_ layer.
 - Why not C: The cascade is deterministic; deadlocks do not exist.
 - Why not D: Order of appearance is the final tie-breaker (Step 7).
-- Ref: [modules/03-cascade-layers-and-scope.md](../modules/03-cascade-layers-and-scope.md#the-unlayered-styles-hazard)
+- Ref: [modules/03-cascade-layers-and-scope.md](../modules/03-cascade-layers-and-scope.md#the-unlayered-styles-hazard), https://www.w3.org/TR/css-cascade-5/
 
 </details>
 
@@ -271,7 +271,7 @@ Two cascade layers are declared: `@layer reset, overrides;`.
 - Why not A: Later layers only win for _normal_ declarations.
 - Why not C: `!important` rules never cancel each other out.
 - Why not D: Author styles override User-Agent styles.
-- Ref: [modules/03-cascade-layers-and-scope.md](../modules/03-cascade-layers-and-scope.md#the-important-layer-inversion-rule)
+- Ref: [modules/03-cascade-layers-and-scope.md](../modules/03-cascade-layers-and-scope.md#the-important-layer-inversion-rule), https://www.w3.org/TR/css-cascade-5/
 
 </details>
 
@@ -291,7 +291,7 @@ In the `@scope (.card) to (.content-slot)` rule, what does the selector `.conten
 - Why not A: Rules apply between the root and the limit, not inside the limit.
 - Why not C: Fallbacks are handled with `@supports`, not scope limits.
 - Why not D: Media queries use `@media`.
-- Ref: [modules/03-cascade-layers-and-scope.md](../modules/03-cascade-layers-and-scope.md#scope-root-and-limits)
+- Ref: [modules/03-cascade-layers-and-scope.md](../modules/03-cascade-layers-and-scope.md#scope-root-and-limits), https://www.w3.org/TR/css-cascade-5/
 
 </details>
 
@@ -311,7 +311,7 @@ What is the effect of setting `background-color: revert-layer;` on an element?
 - Why not A: Resetting to specification default is achieved with `initial`.
 - Why not B: Forcing inheritance is achieved with `inherit`.
 - Why not D: It affects only the element's cascade evaluation, not the stylesheet definitions.
-- Ref: [modules/03-cascade-layers-and-scope.md](../modules/03-cascade-layers-and-scope.md#4-resetting-values-initial-inherit-unset-revert-and-revert-layer)
+- Ref: [modules/03-cascade-layers-and-scope.md](../modules/03-cascade-layers-and-scope.md#4-resetting-values-initial-inherit-unset-revert-and-revert-layer), https://www.w3.org/TR/css-cascade-5/
 
 </details>
 
@@ -341,7 +341,7 @@ Order the cascade evaluation criteria from highest precedence (evaluated first) 
 5. Order of appearance (Step 7)
 
 - Why not B, C, D: Inline styles precede layers; layers precede specificity; specificity precedes scope proximity; order of appearance is strictly the final tie-breaker.
-- Ref: [modules/03-cascade-layers-and-scope.md](../modules/03-cascade-layers-and-scope.md#1-the-formal-cascade-sort-order)
+- Ref: [modules/03-cascade-layers-and-scope.md](../modules/03-cascade-layers-and-scope.md#1-the-formal-cascade-sort-order), https://www.w3.org/TR/css-cascade-5/
 
 </details>
 
@@ -380,7 +380,7 @@ Under the Invalid at Computed-Value Time (IACVT) rule, what color will `.child` 
 - Why not A: Custom property substitution happens after the cascade; earlier declarations are already discarded.
 - Why not C: `unset` inherits rather than defaulting to black (unless root is reached).
 - Why not D: Text color does not default to transparent.
-- Ref: [modules/04-value-processing-and-units.md](../modules/04-value-processing-and-units.md#1-the-six-stages-of-value-processing), [modules/09-custom-properties-registered-and-functions.md](../modules/09-custom-properties-registered-and-functions.md#the-invalid-at-computed-value-time-iacvt-trap)
+- Ref: [modules/04-value-processing-and-units.md](../modules/04-value-processing-and-units.md#1-the-six-stages-of-value-processing), [modules/09-custom-properties-registered-and-functions.md](../modules/09-custom-properties-registered-and-functions.md#the-invalid-at-computed-value-time-iacvt-trap), https://www.w3.org/TR/css-values-4/
 
 </details>
 
@@ -400,7 +400,7 @@ What does `window.getComputedStyle(element).width` return for an element styled 
 - Why not A: The raw percentage is only available on the element's style attribute (`element.style.width`).
 - Why not C: `getComputedStyle()` always returns strings for valid CSS properties.
 - Why not D: Values are returned as CSS string tokens with unit suffixes.
-- Ref: [modules/04-value-processing-and-units.md](../modules/04-value-processing-and-units.md#2-the-windowgetcomputedstyle-resolved-value-ambiguity)
+- Ref: [modules/04-value-processing-and-units.md](../modules/04-value-processing-and-units.md#2-the-windowgetcomputedstyle-resolved-value-ambiguity), https://www.w3.org/TR/css-values-4/
 
 </details>
 
@@ -420,7 +420,7 @@ What is the primary difference between the mobile viewport units `100vh` and `10
 - Why not A: Both units function across all devices.
 - Why not C: Screen brightness has no relation to CSS length units.
 - Why not D: `svh`, `lvh`, and `dvh` are all standard active units with distinct use cases.
-- Ref: [modules/04-value-processing-and-units.md](../modules/04-value-processing-and-units.md#2-viewport-variants-small-svh-large-lvh-and-dynamic-dvh)
+- Ref: [modules/04-value-processing-and-units.md](../modules/04-value-processing-and-units.md#2-viewport-variants-small-svh-large-lvh-and-dynamic-dvh), https://www.w3.org/TR/css-values-4/
 
 </details>
 
@@ -440,7 +440,7 @@ What does the typographic unit `1ch` represent?
 - Why not A: That is `1cqb` or `1vh`.
 - Why not C: That is `1ex`.
 - Why not D: It is a fixed typographic metric, not an element character counter.
-- Ref: [modules/04-value-processing-and-units.md](../modules/04-value-processing-and-units.md#1-font-relative-units)
+- Ref: [modules/04-value-processing-and-units.md](../modules/04-value-processing-and-units.md#1-font-relative-units), https://www.w3.org/TR/css-values-4/
 
 </details>
 
@@ -461,7 +461,7 @@ Which of the following are valid native mathematical functions standardized in C
 - C is correct: `clamp(min, val, max)` clamps a fluid value between boundary thresholds.
 - Why not B: `eval()` is a JavaScript security hazard; CSS uses `calc()`.
 - Why not D: `compute()` is not a valid CSS function.
-- Ref: [modules/04-value-processing-and-units.md](../modules/04-value-processing-and-units.md#3-mathematical-functions-values-level-4--5)
+- Ref: [modules/04-value-processing-and-units.md](../modules/04-value-processing-and-units.md#3-mathematical-functions-values-level-4--5), https://www.w3.org/TR/css-values-4/
 
 </details>
 
@@ -485,7 +485,7 @@ What is the modern, specification-standard property used to establish a new Bloc
 - Why not A: `overflow: hidden` creates a BFC, but clips absolute dropdowns and shadows.
 - Why not C: `float` takes the element out of normal flow.
 - Why not D: `clear` clears floats; it does not create a BFC on the container.
-- Ref: [modules/05-box-model-and-visual-formatting-model.md](../modules/05-box-model-and-visual-formatting-model.md#what-triggers-a-block-formatting-context)
+- Ref: [modules/05-box-model-and-visual-formatting-model.md](../modules/05-box-model-and-visual-formatting-model.md#what-triggers-a-block-formatting-context), https://www.w3.org/TR/css-box-3/
 
 </details>
 
@@ -505,7 +505,7 @@ Under what condition do vertical margins collapse between a parent element and i
 - Why not A: Flex containers prevent margin collapsing between their flex items.
 - Why not C: `box-sizing` governs width/height calculation, not margin collapsing.
 - Why not D: Absolutely positioned elements never participate in margin collapsing.
-- Ref: [modules/05-box-model-and-visual-formatting-model.md](../modules/05-box-model-and-visual-formatting-model.md#margin-collapsing-rules)
+- Ref: [modules/05-box-model-and-visual-formatting-model.md](../modules/05-box-model-and-visual-formatting-model.md#margin-collapsing-rules), https://www.w3.org/TR/css-box-3/
 
 </details>
 
@@ -525,7 +525,7 @@ What does `display: block flow-root` declare under the modern two-value display 
 - Why not B: Inline-block has an outer type of `inline` (`inline flow-root`).
 - Why not C: That would be `inline flex`.
 - Why not D: Two-value syntax is standard in modern CSS.
-- Ref: [modules/05-box-model-and-visual-formatting-model.md](../modules/05-box-model-and-visual-formatting-model.md#the-modern-two-value-display-grammar)
+- Ref: [modules/05-box-model-and-visual-formatting-model.md](../modules/05-box-model-and-visual-formatting-model.md#the-modern-two-value-display-grammar), https://www.w3.org/TR/css-box-3/
 
 </details>
 
@@ -545,7 +545,7 @@ Why is `overflow: clip` preferred over `overflow: hidden` when you want to preve
 - Why not A: Text wrapping is controlled by `text-wrap` and `white-space`.
 - Why not C: `overflow: clip` is widely supported across desktop and mobile browsers.
 - Why not D: It reduces compositor memory overhead.
-- Ref: [modules/05-box-model-and-visual-formatting-model.md](../modules/05-box-model-and-visual-formatting-model.md#6-overflow-control-clip-vs-hidden)
+- Ref: [modules/05-box-model-and-visual-formatting-model.md](../modules/05-box-model-and-visual-formatting-model.md#6-overflow-control-clip-vs-hidden), https://www.w3.org/TR/css-box-3/
 
 </details>
 
@@ -565,7 +565,7 @@ Which of the following properties establish a new Block Formatting Context (BFC)
 - A and B are correct: `display: flow-root` and `contain: paint` explicitly establish a new BFC according to the CSS Display and Containment specifications.
 - Why not C: `display: inline` participates in an Inline Formatting Context (IFC).
 - Why not D: `color` is a typographic property that has zero impact on formatting contexts.
-- Ref: [modules/05-box-model-and-visual-formatting-model.md](../modules/05-box-model-and-visual-formatting-model.md#what-triggers-a-block-formatting-context)
+- Ref: [modules/05-box-model-and-visual-formatting-model.md](../modules/05-box-model-and-visual-formatting-model.md#what-triggers-a-block-formatting-context), https://www.w3.org/TR/css-box-3/
 
 </details>
 
@@ -589,7 +589,7 @@ In CSS Flexbox, what default behavior causes a flex item with `flex: 1` to refus
 - Why not A: Default overflow is `visible`.
 - Why not C: Even with nowrap, items shrink unless clamped by minimum sizing.
 - Why not D: `flex: 1` sets `flex-shrink: 1`.
-- Ref: [modules/06-layout-flexbox-grid-subgrid-and-lanes.md](../modules/06-layout-flexbox-grid-subgrid-and-lanes.md#the-number-one-flexbox-bug-min-width-auto)
+- Ref: [modules/06-layout-flexbox-grid-subgrid-and-lanes.md](../modules/06-layout-flexbox-grid-subgrid-and-lanes.md#the-number-one-flexbox-bug-min-width-auto), https://www.w3.org/TR/css-grid-2/
 
 </details>
 
@@ -609,7 +609,7 @@ An engineer defines a two-column grid with `grid-template-columns: 1fr 1fr;`. A 
 - Why not A: Using `50%` ignores gaps; with `gap: 20px`, `50% + 50% + 20px` causes horizontal overflow.
 - Why not C: `auto` sizes entirely based on content, worsening the imbalance.
 - Why not D: `fit-content` does not guarantee equal distribution.
-- Ref: [modules/06-layout-flexbox-grid-subgrid-and-lanes.md](../modules/06-layout-flexbox-grid-subgrid-and-lanes.md#track-sizing-the-fractional-unit-fr-and-minmax)
+- Ref: [modules/06-layout-flexbox-grid-subgrid-and-lanes.md](../modules/06-layout-flexbox-grid-subgrid-and-lanes.md#track-sizing-the-fractional-unit-fr-and-minmax), https://www.w3.org/TR/css-grid-2/
 
 </details>
 
@@ -629,7 +629,7 @@ What capability does Subgrid (`grid-template-rows: subgrid`) provide that nested
 - Why not A: Frame rates depend on GPU compositing, not subgrid.
 - Why not C: Subgrid operates within modern CSS Grid, not HTML tables.
 - Why not D: Subgrid is an advanced feature of CSS Grid Level 2.
-- Ref: [modules/06-layout-flexbox-grid-subgrid-and-lanes.md](../modules/06-layout-flexbox-grid-subgrid-and-lanes.md#3-subgrid-nested-two-dimensional-alignment)
+- Ref: [modules/06-layout-flexbox-grid-subgrid-and-lanes.md](../modules/06-layout-flexbox-grid-subgrid-and-lanes.md#3-subgrid-nested-two-dimensional-alignment), https://www.w3.org/TR/css-grid-2/
 
 </details>
 
@@ -648,7 +648,7 @@ What is the standardized CSS property and value for native waterfall Masonry lay
 
 - Why not A: `display: masonry` was an experimental proposal replaced by `grid-lanes`.
 - Why not C and D: These are non-existent properties.
-- Ref: [modules/06-layout-flexbox-grid-subgrid-and-lanes.md](../modules/06-layout-flexbox-grid-subgrid-and-lanes.md#4-masonry-status-the-display-grid-lanes-architecture)
+- Ref: [modules/06-layout-flexbox-grid-subgrid-and-lanes.md](../modules/06-layout-flexbox-grid-subgrid-and-lanes.md#4-masonry-status-the-display-grid-lanes-architecture), https://www.w3.org/TR/css-grid-2/
 
 </details>
 
@@ -668,7 +668,7 @@ Which of the following alignment properties operate along the **Cross Axis** in 
 - B and C are correct: In Flexbox, `align-items` (on the container) and `align-self` (on individual items) control alignment along the cross axis (vertical axis when `flex-direction: row`).
 - Why not A: `justify-content` aligns items along the main axis (horizontal axis in row direction).
 - Why not D: `justify-items` has no effect in Flexbox containers (it applies to Grid).
-- Ref: [modules/06-layout-flexbox-grid-subgrid-and-lanes.md](../modules/06-layout-flexbox-grid-subgrid-and-lanes.md#1-the-flexbox-algorithm--the-min-width-auto-overflow-trap)
+- Ref: [modules/06-layout-flexbox-grid-subgrid-and-lanes.md](../modules/06-layout-flexbox-grid-subgrid-and-lanes.md#1-the-flexbox-algorithm--the-min-width-auto-overflow-trap), https://www.w3.org/TR/css-grid-2/
 
 </details>
 
@@ -690,7 +690,7 @@ An element is styled with `position: fixed; top: 0; left: 0;`. However, instead 
 **B.** According to the CSS Transforms specification, any element with a `transform` other than `none` acts as the containing block for all descendants, including `position: fixed` elements. Other properties that cause this include `filter`, `perspective`, `contain: paint`, and `will-change: transform`.
 
 - Why not A, C, D: Flexbox, color, and margins do not alter containing block resolution for fixed elements.
-- Ref: [modules/07-positioning-stacking-and-top-layer.md](../modules/07-positioning-stacking-and-top-layer.md#the-transformed-ancestor-trap)
+- Ref: [modules/07-positioning-stacking-and-top-layer.md](../modules/07-positioning-stacking-and-top-layer.md#the-transformed-ancestor-trap), https://www.w3.org/TR/css-position-3/
 
 </details>
 
@@ -710,7 +710,7 @@ Why is `isolation: isolate` preferred over hacks like `transform: translateZ(0)`
 - Why not A: Semantic safety is the goal, not typing speed.
 - Why not C: Alignment is handled by flex/grid/margin.
 - Why not D: Stacking contexts do not alter the accessibility tree.
-- Ref: [modules/07-positioning-stacking-and-top-layer.md](../modules/07-positioning-stacking-and-top-layer.md#what-establishes-a-stacking-context)
+- Ref: [modules/07-positioning-stacking-and-top-layer.md](../modules/07-positioning-stacking-and-top-layer.md#what-establishes-a-stacking-context), https://www.w3.org/TR/css-position-3/
 
 </details>
 
@@ -729,7 +729,7 @@ How does the browser's "Top Layer" differ from high z-index stacking layers (`z-
 
 - Why not B: The Top Layer is an interoperable web standard supported across all major engines.
 - Why not C and D: It is an internal layout and compositing mechanism; it does not reload pages or use WebGL.
-- Ref: [modules/07-positioning-stacking-and-top-layer.md](../modules/07-positioning-stacking-and-top-layer.md#3-the-top-layer-escaping-the-stacking-context)
+- Ref: [modules/07-positioning-stacking-and-top-layer.md](../modules/07-positioning-stacking-and-top-layer.md#3-the-top-layer-escaping-the-stacking-context), https://www.w3.org/TR/css-position-3/
 
 </details>
 
@@ -749,7 +749,7 @@ In CSS Anchor Positioning, what does the `@position-try` at-rule accomplish?
 - Why not A: Network retries are handled in service workers or fetch logic.
 - Why not C: Preprocessing is handled by build tools.
 - Why not D: Animations are defined using `@keyframes`.
-- Ref: [modules/07-positioning-stacking-and-top-layer.md](../modules/07-positioning-stacking-and-top-layer.md#4-css-anchor-positioning-declarative-tethering)
+- Ref: [modules/07-positioning-stacking-and-top-layer.md](../modules/07-positioning-stacking-and-top-layer.md#4-css-anchor-positioning-declarative-tethering), https://www.w3.org/TR/css-position-3/
 
 </details>
 
@@ -768,7 +768,7 @@ Which of the following conditions trigger the creation of a new Stacking Context
 
 - A and B are correct: `opacity < 1` and `isolation: isolate` both establish a new stacking context according to the CSS Compositing and Blending specification.
 - Why not C and D: Standard block display and text colors do not alter 3D depth layering.
-- Ref: [modules/07-positioning-stacking-and-top-layer.md](../modules/07-positioning-stacking-and-top-layer.md#what-establishes-a-stacking-context)
+- Ref: [modules/07-positioning-stacking-and-top-layer.md](../modules/07-positioning-stacking-and-top-layer.md#what-establishes-a-stacking-context), https://www.w3.org/TR/css-position-3/
 
 </details>
 
@@ -792,7 +792,7 @@ Why is an element prohibited from evaluating container queries against itself (e
 - Why not A: It is an intentional, permanent architectural design constraint.
 - Why not C: Both inline-size (width) and block-size (height) queries are supported.
 - Why not D: Width is computed during the layout phase before painting.
-- Ref: [modules/08-containment-and-container-queries.md](../modules/08-containment-and-container-queries.md#the-self-sizing-paradox)
+- Ref: [modules/08-containment-and-container-queries.md](../modules/08-containment-and-container-queries.md#the-self-sizing-paradox), https://www.w3.org/TR/css-contain-3/
 
 </details>
 
@@ -812,7 +812,7 @@ What happens when you declare `container-type: inline-size` on an element placed
 - Why not A: Sizing to 100vw only occurs if explicitly styled.
 - Why not C: CSS never throws fatal runtime layout exceptions.
 - Why not D: Display formatting is unchanged.
-- Ref: [modules/08-containment-and-container-queries.md](../modules/08-containment-and-container-queries.md#the-self-sizing-paradox)
+- Ref: [modules/08-containment-and-container-queries.md](../modules/08-containment-and-container-queries.md#the-self-sizing-paradox), https://www.w3.org/TR/css-contain-3/
 
 </details>
 
@@ -832,7 +832,7 @@ How do Style Container Queries (`@container style(...)`) differ from Size Contai
 - Why not A: Style queries operate on all elements.
 - Why not C: They are pure CSS primitives evaluated by the browser style engine.
 - Why not D: Style queries run during style recalculation with high performance.
-- Ref: [modules/08-containment-and-container-queries.md](../modules/08-containment-and-container-queries.md#3-style-container-queries)
+- Ref: [modules/08-containment-and-container-queries.md](../modules/08-containment-and-container-queries.md#3-style-container-queries), https://www.w3.org/TR/css-contain-3/
 
 </details>
 
@@ -852,7 +852,7 @@ An e-commerce site uses `content-visibility: auto` on product cards in an infini
 - Why not A: `overflow: hidden` clips content and does not fix scroll height.
 - Why not C: `scroll-behavior` affects programmatic scroll animation, not layout height.
 - Why not D: `will-change` promotes layers; it does not assign geometry.
-- Ref: [modules/08-containment-and-container-queries.md](../modules/08-containment-and-container-queries.md#5-rendering-optimization-content-visibility--contain-intrinsic-size)
+- Ref: [modules/08-containment-and-container-queries.md](../modules/08-containment-and-container-queries.md#5-rendering-optimization-content-visibility--contain-intrinsic-size), https://www.w3.org/TR/css-contain-3/
 
 </details>
 
@@ -873,7 +873,7 @@ Which container query units represent $1\%$ of the query container's inline size
 - B is correct: `cqb` represents $1\%$ of the container's block size (height in horizontal writing modes).
 - Why not C: `rem` is relative to the root font size.
 - Why not D: `vw` is relative to the global viewport width.
-- Ref: [modules/08-containment-and-container-queries.md](../modules/08-containment-and-container-queries.md#2-size-container-queries)
+- Ref: [modules/08-containment-and-container-queries.md](../modules/08-containment-and-container-queries.md#2-size-container-queries), https://www.w3.org/TR/css-contain-3/
 
 </details>
 
@@ -896,7 +896,7 @@ What capability does registering a custom property with the `@property` API prov
 
 - Why not A: CSS custom properties are not encryption mechanisms.
 - Why not C and D: Registered properties remain fully accessible in the CSSOM and DevTools.
-- Ref: [modules/09-custom-properties-registered-and-functions.md](../modules/09-custom-properties-registered-and-functions.md#2-strongly-typed-variables-the-property-api)
+- Ref: [modules/09-custom-properties-registered-and-functions.md](../modules/09-custom-properties-registered-and-functions.md#2-strongly-typed-variables-the-property-api), https://www.w3.org/TR/css-properties-values-api-1/
 
 </details>
 
@@ -915,7 +915,7 @@ An author registers a custom property using `@property --theme-spacing { syntax:
 
 - Why not A: It would only resolve to `24px` if `inherits: true` was set.
 - Why not C and D: Registered properties always evaluate to their valid initial value when not inherited.
-- Ref: [modules/09-custom-properties-registered-and-functions.md](../modules/09-custom-properties-registered-and-functions.md#critical-property-gotchas)
+- Ref: [modules/09-custom-properties-registered-and-functions.md](../modules/09-custom-properties-registered-and-functions.md#critical-property-gotchas), https://www.w3.org/TR/css-properties-values-api-1/
 
 </details>
 
@@ -934,7 +934,7 @@ In standard CSS, what is the default inheritance behavior of an un-registered cu
 
 - Why not A: Non-inheritance only occurs if explicitly registered with `@property { inherits: false; }`.
 - Why not C and D: Normal inheritance cascades down arbitrary tree depths regardless of media queries.
-- Ref: [modules/09-custom-properties-registered-and-functions.md](../modules/09-custom-properties-registered-and-functions.md#1-custom-property-mechanics--the-iacvt-trap)
+- Ref: [modules/09-custom-properties-registered-and-functions.md](../modules/09-custom-properties-registered-and-functions.md#1-custom-property-mechanics--the-iacvt-trap), https://www.w3.org/TR/css-properties-values-api-1/
 
 </details>
 
@@ -954,7 +954,7 @@ What resolution rule applies when two separate stylesheets define `@property --a
 - Why not A: CSS property types do not merge into dynamic arrays.
 - Why not C: Unlike normal cascade rules, registered properties do not follow last-write-wins.
 - Why not D: Browser parsers silently ignore duplicate registrations without throwing exceptions.
-- Ref: [modules/09-custom-properties-registered-and-functions.md](../modules/09-custom-properties-registered-and-functions.md#critical-property-gotchas)
+- Ref: [modules/09-custom-properties-registered-and-functions.md](../modules/09-custom-properties-registered-and-functions.md#critical-property-gotchas), https://www.w3.org/TR/css-properties-values-api-1/
 
 </details>
 
@@ -973,7 +973,7 @@ Which of the following descriptors are mandatory in a valid `@property` rule? (S
 
 - A and B are correct: In CSS Properties and Values Level 1, both the `syntax` descriptor (e.g. `"<color>"`) and the `inherits` descriptor (`true` or `false`) are strictly required. (`initial-value` is also required unless syntax is `"*"`).
 - Why not C and D: `transition` and `scope` are not `@property` descriptors.
-- Ref: [modules/09-custom-properties-registered-and-functions.md](../modules/09-custom-properties-registered-and-functions.md#defining-registered-custom-properties)
+- Ref: [modules/09-custom-properties-registered-and-functions.md](../modules/09-custom-properties-registered-and-functions.md#defining-registered-custom-properties), https://www.w3.org/TR/css-properties-values-api-1/
 
 </details>
 
@@ -997,7 +997,7 @@ Why is the OKLCH color space preferred over HSL for designing accessible design 
 - Why not A: CSS color strings have negligible difference in byte size.
 - Why not C: OKLCH covers the entire visible human color spectrum (wide gamut).
 - Why not D: It is a native CSS color model evaluated by standard 2D color engines.
-- Ref: [modules/10-color-theming-and-typography.md](../modules/10-color-theming-and-typography.md#1-color-science-srgb-vs-wide-gamut--the-oklch-breakthrough)
+- Ref: [modules/10-color-theming-and-typography.md](../modules/10-color-theming-and-typography.md#1-color-science-srgb-vs-wide-gamut--the-oklch-breakthrough), https://www.w3.org/TR/css-color-4/
 
 </details>
 
@@ -1017,7 +1017,7 @@ What does the Relative Color Syntax expression `oklch(from var(--brand) l c h / 
 - Why not B: Chroma would have to be multiplied (`calc(c * 0.5)`) to alter saturation.
 - Why not C: Grayscale requires setting Chroma $c$ to $0$.
 - Why not D: Relative Color Syntax is standard in Baseline.
-- Ref: [modules/10-color-theming-and-typography.md](../modules/10-color-theming-and-typography.md#relative-color-syntax-rcs)
+- Ref: [modules/10-color-theming-and-typography.md](../modules/10-color-theming-and-typography.md#relative-color-syntax-rcs), https://www.w3.org/TR/css-color-4/
 
 </details>
 
@@ -1035,7 +1035,7 @@ An application loads a custom web font via `@font-face`. When the page loads, te
 **B.** Font Metric Overrides (`size-adjust`, `ascent-override`, `descent-override`) allow authors to mathematically stretch and adjust the advance widths and baselines of a local fallback font (like `Arial`) to match the exact physical proportions of the incoming web font, eliminating layout shifts when the font swaps in.
 
 - Why not A, C, D: Italicizing, casing, and inheritance do not adjust typographic font metrics or eliminate layout shifts.
-- Ref: [modules/10-color-theming-and-typography.md](../modules/10-color-theming-and-typography.md#font-metric-overrides-eliminating-font-swap-cls)
+- Ref: [modules/10-color-theming-and-typography.md](../modules/10-color-theming-and-typography.md#font-metric-overrides-eliminating-font-swap-cls), https://www.w3.org/TR/css-color-4/
 
 </details>
 
@@ -1055,7 +1055,7 @@ Why must font preloads (`<link rel="preload" as="font" href="...">`) always spec
 - Why not A: HTTPS works with or without CORS.
 - Why not C: CORS governs cross-origin access control, not file encryption.
 - Why not D: Preload is already asynchronous.
-- Ref: [modules/10-color-theming-and-typography.md](../modules/10-color-theming-and-typography.md#the-font-preload--trap)
+- Ref: [modules/10-color-theming-and-typography.md](../modules/10-color-theming-and-typography.md#the-font-preload--trap), https://www.w3.org/TR/css-color-4/
 
 </details>
 
@@ -1075,7 +1075,7 @@ Which typographic wrapping properties are standardized in CSS Text Module Level 
 - A is correct: `text-wrap: balance` balances line lengths across headlines to prevent orphan words.
 - B is correct: `text-wrap: pretty` optimizes paragraph breaks to eliminate trailing single-word widows.
 - Why not C and D: These are fictitious property names.
-- Ref: [modules/10-color-theming-and-typography.md](../modules/10-color-theming-and-typography.md#5-modern-typographic-formatting-text-wrap)
+- Ref: [modules/10-color-theming-and-typography.md](../modules/10-color-theming-and-typography.md#5-modern-typographic-formatting-text-wrap), https://www.w3.org/TR/css-color-4/
 
 </details>
 
@@ -1099,7 +1099,7 @@ Why did animating `opacity` from $0$ to $1$ historically fail when an element tr
 - Why not A: `opacity` interpolates numbers between 0 and 1.
 - Why not C: Hardware acceleration is unrelated to box tree presence.
 - Why not D: Transitions work once the element is in the box tree.
-- Ref: [modules/11-motion-transitions-animations-and-view-transitions.md](../modules/11-motion-transitions-animations-and-view-transitions.md#1-animating-the-unanimatable-starting-style--discrete-transitions)
+- Ref: [modules/11-motion-transitions-animations-and-view-transitions.md](../modules/11-motion-transitions-animations-and-view-transitions.md#1-animating-the-unanimatable-starting-style--discrete-transitions), https://www.w3.org/TR/css-view-transitions-1/
 
 </details>
 
@@ -1119,7 +1119,7 @@ What does `@starting-style` accomplish in modern CSS transitions?
 - Why not A: Page-load styling is handled by standard rules.
 - Why not C: Property resets are handled by `all: revert` or `unset`.
 - Why not D: Stylesheet loading is handled by `<link>` or `@import`.
-- Ref: [modules/11-motion-transitions-animations-and-view-transitions.md](../modules/11-motion-transitions-animations-and-view-transitions.md#1-animating-the-unanimatable-starting-style--discrete-transitions)
+- Ref: [modules/11-motion-transitions-animations-and-view-transitions.md](../modules/11-motion-transitions-animations-and-view-transitions.md#1-animating-the-unanimatable-starting-style--discrete-transitions), https://www.w3.org/TR/css-view-transitions-1/
 
 </details>
 
@@ -1139,7 +1139,7 @@ When animating the closing exit transition of a modal `<dialog>`, the dialog fad
 - Why not A: `z-index` does not control Top Layer membership.
 - Why not C: `transform` does not hold Top Layer presence.
 - Why not D: Transitions are governed by `transition-behavior`, not keyframe fill modes.
-- Ref: [modules/11-motion-transitions-animations-and-view-transitions.md](../modules/11-motion-transitions-animations-and-view-transitions.md#full-fledged-dialog-entry-and-exit-animations)
+- Ref: [modules/11-motion-transitions-animations-and-view-transitions.md](../modules/11-motion-transitions-animations-and-view-transitions.md#full-fledged-dialog-entry-and-exit-animations), https://www.w3.org/TR/css-view-transitions-1/
 
 </details>
 
@@ -1159,7 +1159,7 @@ How do CSS Scroll-Driven Animations maintain 60fps/120fps motion even when the J
 - Why not A: Web Workers manage data processing and have no direct access to the DOM or CSSOM.
 - Why not C: They maintain full hardware refresh rates (60–120fps).
 - Why not D: They render vector graphics, not video streams.
-- Ref: [modules/11-motion-transitions-animations-and-view-transitions.md](../modules/11-motion-transitions-animations-and-view-transitions.md#2-scroll-driven-animations-declarative-scroller-timelines)
+- Ref: [modules/11-motion-transitions-animations-and-view-transitions.md](../modules/11-motion-transitions-animations-and-view-transitions.md#2-scroll-driven-animations-declarative-scroller-timelines), https://www.w3.org/TR/css-view-transitions-1/
 
 </details>
 
@@ -1179,7 +1179,7 @@ What happens if two visible elements on the same page are assigned the exact sam
 - B and C are correct: The View Transitions specification mandates that every `view-transition-name` must be globally unique per frame. When duplicates are encountered, the transition is aborted and the DOM state update executes immediately without animation.
 - Why not A: Duplicate names create an ambiguous state graph; the engine cannot determine which element to morph.
 - Why not D: The transition promise rejects, but page execution continues normally.
-- Ref: [modules/11-motion-transitions-animations-and-view-transitions.md](../modules/11-motion-transitions-animations-and-view-transitions.md#custom-element-morphing-with-view-transition-name)
+- Ref: [modules/11-motion-transitions-animations-and-view-transitions.md](../modules/11-motion-transitions-animations-and-view-transitions.md#custom-element-morphing-with-view-transition-name), https://www.w3.org/TR/css-view-transitions-1/
 
 </details>
 
@@ -1202,7 +1202,7 @@ In Windows High Contrast Mode (Forced Colors Mode), what happens to elements sty
 
 - Why not A: `box-shadow` is not recolored; it is discarded entirely.
 - Why not C and D: Shadows are stripped; pages render normally.
-- Ref: [modules/12-responsive-and-accessible-css.md](../modules/12-responsive-and-accessible-css.md#the-three-critical-forced-colors-gotchas)
+- Ref: [modules/12-responsive-and-accessible-css.md](../modules/12-responsive-and-accessible-css.md#the-three-critical-forced-colors-gotchas), https://www.w3.org/TR/css-color-adjust-1/
 
 </details>
 
@@ -1221,7 +1221,7 @@ What UX defect is eliminated by using `:focus-visible` instead of `:focus`?
 
 - Why not A: Screen reader announcements are unaffected.
 - Why not C and D: It is a focus styling selector; it does not replace buttons or inputs.
-- Ref: [modules/12-responsive-and-accessible-css.md](../modules/12-responsive-and-accessible-css.md#3-focus-indicator-architecture-focus-vs-focus-visible)
+- Ref: [modules/12-responsive-and-accessible-css.md](../modules/12-responsive-and-accessible-css.md#3-focus-indicator-architecture-focus-vs-focus-visible), https://www.w3.org/TR/css-color-adjust-1/
 
 </details>
 
@@ -1240,7 +1240,7 @@ What does setting `field-sizing: content;` on a `<textarea>` accomplish?
 
 - Why not A: Character limits are governed by `maxlength`.
 - Why not C and D: Form control sizing has no relation to encryption or spellcheck.
-- Ref: [modules/12-responsive-and-accessible-css.md](../modules/12-responsive-and-accessible-css.md#auto-sizing-form-inputs-field-sizing-content)
+- Ref: [modules/12-responsive-and-accessible-css.md](../modules/12-responsive-and-accessible-css.md#auto-sizing-form-inputs-field-sizing-content), https://www.w3.org/TR/css-color-adjust-1/
 
 </details>
 
@@ -1260,7 +1260,7 @@ An icon button is implemented as `<button class="btn icon-trash"></button>` with
 - Why not A: PNG backgrounds are also stripped.
 - Why not C: High contrast mode fully supports buttons.
 - Why not D: Width is not the issue; the background image was discarded by the engine.
-- Ref: [modules/12-responsive-and-accessible-css.md](../modules/12-responsive-and-accessible-css.md#the-three-critical-forced-colors-gotchas)
+- Ref: [modules/12-responsive-and-accessible-css.md](../modules/12-responsive-and-accessible-css.md#the-three-critical-forced-colors-gotchas), https://www.w3.org/TR/css-color-adjust-1/
 
 </details>
 
@@ -1279,7 +1279,7 @@ Which of the following user preference media queries are standardized in CSS Med
 
 - A and B are correct: `prefers-reduced-motion` (motion sensitivities) and `prefers-contrast` (high-contrast accessibility) are standardized in Media Queries Level 5.
 - Why not C and D: These are fictitious media feature names (dark mode uses `prefers-color-scheme`).
-- Ref: [modules/12-responsive-and-accessible-css.md](../modules/12-responsive-and-accessible-css.md#system-user-preference-queries)
+- Ref: [modules/12-responsive-and-accessible-css.md](../modules/12-responsive-and-accessible-css.md#system-user-preference-queries), https://www.w3.org/TR/css-color-adjust-1/
 
 </details>
 
@@ -1303,7 +1303,7 @@ What is "Layout Thrashing" (Forced Synchronous Layout) in web performance engine
 - Why not A: Layout thrashing occurs inside the browser process, not an OS kernel crash.
 - Why not C: High refresh rate displays are supported natively.
 - Why not D: Minification occurs at build time.
-- Ref: [modules/13-rendering-pipeline-and-performance.md](../modules/13-rendering-pipeline-and-performance.md#3-layout-thrashing-forced-synchronous-layout)
+- Ref: [modules/13-rendering-pipeline-and-performance.md](../modules/13-rendering-pipeline-and-performance.md#3-layout-thrashing-forced-synchronous-layout), https://web.dev/articles/rendering-performance
 
 </details>
 
@@ -1321,7 +1321,7 @@ Which pair of CSS properties can be animated strictly on the GPU compositor thre
 **C.** `transform` and `opacity` are compositor-only properties in modern rendering engines. Modifying them alters only the compositor layer's transformation matrix or alpha channel, completely bypassing CPU layout (Reflow) and display list recording (Repaint) and running at 120fps on the GPU.
 
 - Why not A, B, D: Sizing and positioning properties alter box geometry and trigger expensive layout reflows on the main thread.
-- Ref: [modules/13-rendering-pipeline-and-performance.md](../modules/13-rendering-pipeline-and-performance.md#2-invalidation-scopes-layout-vs-paint-vs-composite)
+- Ref: [modules/13-rendering-pipeline-and-performance.md](../modules/13-rendering-pipeline-and-performance.md#2-invalidation-scopes-layout-vs-paint-vs-composite), https://web.dev/articles/rendering-performance
 
 </details>
 
@@ -1341,7 +1341,7 @@ An audit reveals that an application's Interaction to Next Paint (INP) metric de
 - Why not A: It is syntactically valid on `body`, but architecturally catastrophic at scale.
 - Why not C: Memory is not exhausted; CPU time is consumed by style recalcs.
 - Why not D: `pointer-events` is an active standard property.
-- Ref: [modules/13-rendering-pipeline-and-performance.md](../modules/13-rendering-pipeline-and-performance.md#interaction-to-next-paint-inp)
+- Ref: [modules/13-rendering-pipeline-and-performance.md](../modules/13-rendering-pipeline-and-performance.md#interaction-to-next-paint-inp), https://web.dev/articles/rendering-performance
 
 </details>
 
@@ -1361,7 +1361,7 @@ What is "Critical CSS" in frontend loading optimization?
 - Why not A: Critical refers to loading priority, not error states.
 - Why not C: Critical CSS covers whatever viewport size is initially rendered.
 - Why not D: `!important` is an origin priority marker, unrelated to network loading.
-- Ref: [modules/13-rendering-pipeline-and-performance.md](../modules/13-rendering-pipeline-and-performance.md#critical-css-inlining)
+- Ref: [modules/13-rendering-pipeline-and-performance.md](../modules/13-rendering-pipeline-and-performance.md#critical-css-inlining), https://web.dev/articles/rendering-performance
 
 </details>
 
@@ -1382,7 +1382,7 @@ Which of the following actions can trigger Cumulative Layout Shift (CLS)? (Selec
 - C is correct: Unsized images render at 0px initially, then push content downward when loaded.
 - Why not B: `transform` does not alter layout geometry in normal flow; it has 0 CLS impact.
 - Why not D: Color calculations do not affect box sizing or geometric positions.
-- Ref: [modules/13-rendering-pipeline-and-performance.md](../modules/13-rendering-pipeline-and-performance.md#cumulative-layout-shift-cls)
+- Ref: [modules/13-rendering-pipeline-and-performance.md](../modules/13-rendering-pipeline-and-performance.md#cumulative-layout-shift-cls), https://web.dev/articles/rendering-performance
 
 </details>
 
@@ -1405,7 +1405,7 @@ What major performance drawback led modern frontend architectures to migrate awa
 
 - Why not A: They support SSR on Node.js.
 - Why not C and D: They support arbitrary HTML tags and full dynamic colors.
-- Ref: [modules/14-css-architecture-and-design-tokens.md](../modules/14-css-architecture-and-design-tokens.md#3-the-rise-and-fall-of-runtime-css-in-js)
+- Ref: [modules/14-css-architecture-and-design-tokens.md](../modules/14-css-architecture-and-design-tokens.md#3-the-rise-and-fall-of-runtime-css-in-js), https://tr.designtokens.org/format/
 
 </details>
 
@@ -1424,7 +1424,7 @@ In the W3C Design Tokens Community Group (DTCG 2025.10) specification, how are t
 
 - Why not A and C: These do not conform to the DTCG standard syntax.
 - Why not D: `var(--color)` is CSS syntax; design token JSON is platform-agnostic (used by iOS, Android, and Figma).
-- Ref: [modules/14-css-architecture-and-design-tokens.md](../modules/14-css-architecture-and-design-tokens.md#anatomy-of-a-tokensjson-file)
+- Ref: [modules/14-css-architecture-and-design-tokens.md](../modules/14-css-architecture-and-design-tokens.md#anatomy-of-a-tokensjson-file), https://tr.designtokens.org/format/
 
 </details>
 
@@ -1443,7 +1443,7 @@ How does a zero-runtime CSS compiler like Panda CSS or StyleX differ from legacy
 
 - Why not B: Compilers run on Node.js / Rust, not PHP.
 - Why not C and D: They output standard CSS supporting all native animations and layout.
-- Ref: [modules/14-css-architecture-and-design-tokens.md](../modules/14-css-architecture-and-design-tokens.md#4-the-zero-runtime--atomic-paradigm)
+- Ref: [modules/14-css-architecture-and-design-tokens.md](../modules/14-css-architecture-and-design-tokens.md#4-the-zero-runtime--atomic-paradigm), https://tr.designtokens.org/format/
 
 </details>
 
@@ -1463,7 +1463,7 @@ A Web Component encapsulates its internal DOM inside a shadow root. An author wa
 - Why not B: Shadow DOM mode cannot be disabled once attached.
 - Why not C: External `!important` rules cannot penetrate shadow boundaries without exposed parts or custom properties.
 - Why not D: `::part()` and custom properties explicitly allow controlled styling.
-- Ref: [modules/14-css-architecture-and-design-tokens.md](../modules/14-css-architecture-and-design-tokens.md#penetrating-the-shadow-boundary-accurately)
+- Ref: [modules/14-css-architecture-and-design-tokens.md](../modules/14-css-architecture-and-design-tokens.md#penetrating-the-shadow-boundary-accurately), https://tr.designtokens.org/format/
 
 </details>
 
@@ -1482,7 +1482,7 @@ Which standardized metadata fields are defined on individual tokens in the W3C D
 
 - A and B are correct: `$value` (the data value) and `$type` (the data type, e.g. `color`, `dimension`) are formal top-level token properties in the DTCG 2025.10 standard.
 - Why not C and D: These are not recognized DTCG token metadata keys.
-- Ref: [modules/14-css-architecture-and-design-tokens.md](../modules/14-css-architecture-and-design-tokens.md#anatomy-of-a-tokensjson-file)
+- Ref: [modules/14-css-architecture-and-design-tokens.md](../modules/14-css-architecture-and-design-tokens.md#anatomy-of-a-tokensjson-file), https://tr.designtokens.org/format/
 
 </details>
 
@@ -1506,11 +1506,11 @@ An enterprise application establishes the following layer order: `@layer reset, 
 - Why not A: Specificity is only evaluated to break ties between declarations in the exact same layer.
 - Why not C: Order of appearance is evaluated only if layers and specificity are tied.
 - Why not D: Tie-breaking falls back to order of appearance, not user-agent styles.
-- Ref: [modules/03-cascade-layers-and-scope.md](../modules/03-cascade-layers-and-scope.md#layer-declaration--order-of-precedence)
+- Ref: [modules/03-cascade-layers-and-scope.md](../modules/03-cascade-layers-and-scope.md#layer-declaration--order-of-precedence), https://www.w3.org/TR/css-cascade-5/
 
 </details>
 
-### Q-CSS-072 · Layout · difficulty 3 · hands-on
+### Q-CSS-072 · Layout · difficulty 3 · scenario
 
 In a three-column CSS Grid defined as `grid-template-columns: repeat(3, minmax(0, 1fr))`, three card components use `grid-template-rows: subgrid` across 3 row tracks. Card 1 has a short title and 1-line body; Card 2 has a 4-line title and 10-line body. What happens to the action buttons placed in Row 3 of Card 1 and Card 2?
 
@@ -1525,7 +1525,7 @@ In a three-column CSS Grid defined as `grid-template-columns: repeat(3, minmax(0
 
 - Why not A: That would occur with standard independent nested grids, which Subgrid explicitly fixes.
 - Why not C and D: Subgrid tracks expand smoothly to accommodate the largest item across all subgrids.
-- Ref: [modules/06-layout-flexbox-grid-subgrid-and-lanes.md](../modules/06-layout-flexbox-grid-subgrid-and-lanes.md#3-subgrid-nested-two-dimensional-alignment)
+- Ref: [modules/06-layout-flexbox-grid-subgrid-and-lanes.md](../modules/06-layout-flexbox-grid-subgrid-and-lanes.md#3-subgrid-nested-two-dimensional-alignment), https://www.w3.org/TR/css-grid-2/
 
 </details>
 
@@ -1545,7 +1545,7 @@ A dropdown menu component inside a navigation bar has `position: absolute; z-ind
 - Why not A: `z-index` values can exceed millions.
 - Why not C: Flexbox alone does not override stacking context priorities.
 - Why not D: `z-index` is supported in all browsers.
-- Ref: [modules/07-positioning-stacking-and-top-layer.md](../modules/07-positioning-stacking-and-top-layer.md#why-z-index-999999-fails)
+- Ref: [modules/07-positioning-stacking-and-top-layer.md](../modules/07-positioning-stacking-and-top-layer.md#why-z-index-999999-fails), https://www.w3.org/TR/css-position-3/
 
 </details>
 
@@ -1565,7 +1565,7 @@ A design token is registered via `@property --accent-color { syntax: "<color>"; 
 - Why not B: A length cannot be assigned to a `<color>` property.
 - Why not C: Transparent is only the default for un-registered properties that reset to initial.
 - Why not D: Blue is completely unrelated.
-- Ref: [modules/09-custom-properties-registered-and-functions.md](../modules/09-custom-properties-registered-and-functions.md#2-strongly-typed-variables-the-property-api)
+- Ref: [modules/09-custom-properties-registered-and-functions.md](../modules/09-custom-properties-registered-and-functions.md#2-strongly-typed-variables-the-property-api), https://www.w3.org/TR/css-properties-values-api-1/
 
 </details>
 
@@ -1585,7 +1585,7 @@ In a W3C DTCG design token file, Token A defines `$value: "{color.b}"` and Token
 - Why not A: Silently guessing fallback colors masks design system bugs.
 - Why not C: Conforming compilers track visited nodes in a Set to detect cycles before looping.
 - Why not D: Resolving aliases occurs before color formatting.
-- Ref: [modules/14-css-architecture-and-design-tokens.md](../modules/14-css-architecture-and-design-tokens.md#3-the-w3c-design-tokens-standard-dtcg-202510), [13-design-tokens-dtcg.test.ts](../examples/14-design-tokens-dtcg.test.ts)
+- Ref: [modules/14-css-architecture-and-design-tokens.md](../modules/14-css-architecture-and-design-tokens.md#3-the-w3c-design-tokens-standard-dtcg-202510), [13-design-tokens-dtcg.test.ts](../examples/14-design-tokens-dtcg.test.ts), https://tr.designtokens.org/format/
 
 </details>
 
@@ -1593,7 +1593,7 @@ In a W3C DTCG design token file, Token A defines `$value: "{color.b}"` and Token
 
 ## 60-Minute Mock Technical Examination
 
-This mock examination simulates a senior/staff frontend systems engineering interview round.
+This mock examination simulates a staff frontend systems engineering interview round.
 
 - **Time Limit**: 60 minutes
 - **Total Questions**: 20
@@ -1627,6 +1627,90 @@ This mock examination simulates a senior/staff frontend systems engineering inte
 ### Scoring Key & Competency Evaluation
 
 - **19–20 Correct (95–100%)**: **Staff / Principal Web Platform Architect**. Flawless mastery of browser rendering engines, cascade priorities, containment isolation, and modern web specifications.
-- **16–18 Correct (80–90%)**: **Senior Frontend Systems Engineer**. Comprehensive operational knowledge; ready to architect large-scale design systems and diagnose complex layout and performance issues.
+- **16–18 Correct (80–90%)**: **Frontend Systems Engineer**. Comprehensive operational knowledge; ready to architect large-scale design systems and diagnose complex layout and performance issues.
 - **12–15 Correct (60–75%)**: **Frontend Practitioner**. Solid grasp of day-to-day CSS syntax, but exhibits conceptual gaps in deep browser mechanics (e.g. IACVT behavior, containing block resolution, or layer inversion).
 - **$< 12$ Correct ($< 60\%$)**: **Foundational Gap**. Review the 14 curriculum modules and run the interactive browser verification test suites in `examples/`.
+
+---
+
+## Complete Question Bank Scoring Key
+
+This complete scoring key covers all 75 questions in the bank, including the non-mock questions; the mock-examination sections above reference their own subset.
+
+| Question ID | Domain                 | Type     | Difficulty | Answer | Target Module |
+| ----------- | ---------------------- | -------- | :--------: | :----: | ------------- |
+| Q-CSS-001   | Platform Specs         | single   |     1      |   B    | Module 01     |
+| Q-CSS-002   | Platform Specs         | single   |     2      |   B    | Module 01     |
+| Q-CSS-003   | Platform Specs         | scenario |     2      |   B    | Module 01     |
+| Q-CSS-004   | Platform Specs         | multi    |     2      |  A, C  | Module 01     |
+| Q-CSS-005   | Platform Specs         | single   |     3      |   B    | Module 01     |
+| Q-CSS-006   | Selectors              | single   |     2      |   C    | Module 02     |
+| Q-CSS-007   | Selectors              | single   |     2      |   B    | Module 02     |
+| Q-CSS-008   | Selectors              | scenario |     2      |   B    | Module 02     |
+| Q-CSS-009   | Selectors              | scenario |     3      |   C    | Module 02     |
+| Q-CSS-010   | Selectors              | multi    |     2      |  A, C  | Module 02     |
+| Q-CSS-011   | Cascade & Layers       | single   |     2      |   B    | Module 03     |
+| Q-CSS-012   | Cascade & Layers       | scenario |     3      |   B    | Module 03     |
+| Q-CSS-013   | Cascade & Layers       | single   |     2      |   B    | Module 03     |
+| Q-CSS-014   | Cascade & Layers       | single   |     3      |   C    | Module 03     |
+| Q-CSS-015   | Cascade & Layers       | ordering |     2      |   A    | Module 03     |
+| Q-CSS-016   | Value Processing       | scenario |     3      |   B    | Module 04     |
+| Q-CSS-017   | Value Processing       | single   |     2      |   B    | Module 04     |
+| Q-CSS-018   | Value Processing       | single   |     2      |   B    | Module 04     |
+| Q-CSS-019   | Value Processing       | single   |     2      |   B    | Module 04     |
+| Q-CSS-020   | Value Processing       | multi    |     2      |  A, C  | Module 04     |
+| Q-CSS-021   | Box Model & BFC        | single   |     2      |   B    | Module 05     |
+| Q-CSS-022   | Box Model & BFC        | scenario |     2      |   B    | Module 05     |
+| Q-CSS-023   | Box Model & BFC        | single   |     2      |   A    | Module 05     |
+| Q-CSS-024   | Box Model & BFC        | single   |     2      |   B    | Module 05     |
+| Q-CSS-025   | Box Model & BFC        | multi    |     2      |  A, B  | Module 05     |
+| Q-CSS-026   | Layout                 | single   |     2      |   B    | Module 06     |
+| Q-CSS-027   | Layout                 | scenario |     2      |   B    | Module 06     |
+| Q-CSS-028   | Layout                 | single   |     2      |   B    | Module 06     |
+| Q-CSS-029   | Layout                 | single   |     3      |   B    | Module 06     |
+| Q-CSS-030   | Layout                 | multi    |     2      |  B, C  | Module 06     |
+| Q-CSS-031   | Positioning & Stacking | single   |     2      |   B    | Module 07     |
+| Q-CSS-032   | Positioning & Stacking | single   |     2      |   B    | Module 07     |
+| Q-CSS-033   | Positioning & Stacking | single   |     2      |   A    | Module 07     |
+| Q-CSS-034   | Positioning & Stacking | scenario |     3      |   B    | Module 07     |
+| Q-CSS-035   | Positioning & Stacking | multi    |     2      |  A, B  | Module 07     |
+| Q-CSS-036   | Containment            | single   |     2      |   B    | Module 08     |
+| Q-CSS-037   | Containment            | single   |     2      |   B    | Module 08     |
+| Q-CSS-038   | Containment            | single   |     2      |   B    | Module 08     |
+| Q-CSS-039   | Containment            | scenario |     3      |   B    | Module 08     |
+| Q-CSS-040   | Containment            | multi    |     2      |  A, B  | Module 08     |
+| Q-CSS-041   | Custom Properties      | single   |     2      |   B    | Module 09     |
+| Q-CSS-042   | Custom Properties      | scenario |     3      |   B    | Module 09     |
+| Q-CSS-043   | Custom Properties      | single   |     2      |   B    | Module 09     |
+| Q-CSS-044   | Custom Properties      | single   |     3      |   B    | Module 09     |
+| Q-CSS-045   | Custom Properties      | multi    |     2      |  A, B  | Module 09     |
+| Q-CSS-046   | Color & Typography     | single   |     2      |   B    | Module 10     |
+| Q-CSS-047   | Color & Typography     | single   |     2      |   A    | Module 10     |
+| Q-CSS-048   | Color & Typography     | scenario |     3      |   B    | Module 10     |
+| Q-CSS-049   | Color & Typography     | single   |     2      |   B    | Module 10     |
+| Q-CSS-050   | Color & Typography     | multi    |     2      |  A, B  | Module 10     |
+| Q-CSS-051   | Motion                 | single   |     2      |   B    | Module 11     |
+| Q-CSS-052   | Motion                 | single   |     2      |   B    | Module 11     |
+| Q-CSS-053   | Motion                 | scenario |     3      |   B    | Module 11     |
+| Q-CSS-054   | Motion                 | single   |     2      |   B    | Module 11     |
+| Q-CSS-055   | Motion                 | multi    |     2      |  B, C  | Module 11     |
+| Q-CSS-056   | Accessibility          | single   |     2      |   B    | Module 12     |
+| Q-CSS-057   | Accessibility          | single   |     2      |   B    | Module 12     |
+| Q-CSS-058   | Accessibility          | single   |     2      |   B    | Module 12     |
+| Q-CSS-059   | Accessibility          | scenario |     3      |   B    | Module 12     |
+| Q-CSS-060   | Accessibility          | multi    |     2      |  A, B  | Module 12     |
+| Q-CSS-061   | Performance            | single   |     3      |   B    | Module 13     |
+| Q-CSS-062   | Performance            | single   |     2      |   C    | Module 13     |
+| Q-CSS-063   | Performance            | scenario |     3      |   B    | Module 13     |
+| Q-CSS-064   | Performance            | single   |     2      |   B    | Module 13     |
+| Q-CSS-065   | Performance            | multi    |     2      |  A, C  | Module 13     |
+| Q-CSS-066   | Architecture & Tokens  | single   |     2      |   B    | Module 14     |
+| Q-CSS-067   | Architecture & Tokens  | single   |     2      |   B    | Module 14     |
+| Q-CSS-068   | Architecture & Tokens  | single   |     2      |   A    | Module 14     |
+| Q-CSS-069   | Architecture & Tokens  | scenario |     3      |   A    | Module 14     |
+| Q-CSS-070   | Architecture & Tokens  | multi    |     2      |  A, B  | Module 14     |
+| Q-CSS-071   | Architecture           | scenario |     3      |   B    | Module 03     |
+| Q-CSS-072   | Layout                 | scenario |     3      |   B    | Module 06     |
+| Q-CSS-073   | Stacking               | scenario |     3      |   B    | Module 07     |
+| Q-CSS-074   | Custom Properties      | scenario |     3      |   A    | Module 09     |
+| Q-CSS-075   | Tokens                 | scenario |     3      |   B    | Module 14     |

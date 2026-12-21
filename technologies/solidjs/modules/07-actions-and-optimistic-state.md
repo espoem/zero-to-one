@@ -48,23 +48,29 @@ The rc.19 `action` docs draw the line precisely: **navigation-shaped updates do 
 
 ### 2.2 How an action runs
 
+<!-- algorithm: RUN-TRANSACTION lib=../examples/lib/07-transaction.ts#TransactionRunner -->
+
 ```text
-ACTION(gen)(args)
-  τ ← new transaction; push τ as the ambient transaction
-  it ← gen(args)
-  loop:
-      step ← it.next(resumeValue)            ▷ runs synchronously inside τ
-      ▷ every setter call here stages into τ (held: not committed to the frame)
-      if step.done: break
-      v ← step.value                          ▷ a promise (or nothing for a bare `yield`)
-      pop τ; resumeValue ← await v            ▷ outside τ while waiting
-      push τ                                  ▷ re-enter before resuming the generator
-      on rejection: it.throw(error)           ▷ catchable at the yield; else fail τ
-  τ.done ← true
-  when every action in τ's entanglement group is done and τ's async settled:
-      commit τ's held writes atomically; discard τ's optimistic overlay
-  resolve(step.value)  |  on failure: discard held writes + overlay, reject(error)
+RUN-TRANSACTION(gen, args)
+ 1  τ ← open transaction; current-staged ← none; current-overlay ← none
+ 2  it ← gen(args)
+ 3  loop
+ 4      step ← it.next(resumeValue)                    // runs synchronously inside τ
+ 5      if step.done: break                            // invariant: writes so far are staged, not committed
+ 6      pop τ; resumeValue ← await step.value          // wait outside τ while the transaction holds writes
+ 7      push τ                                         // re-enter before resuming the generator
+ 8      on rejection: it.throw(error)                  // catchable at the yield; otherwise fail τ
+ 9  if failed
+10      discard staged writes and overlay; reject(error)
+11  else
+12      commit staged writes to the committed frame    // invariant: overlay is never committed directly
+13      discard overlay
+14      resolve(step.value)
 ```
+
+The two invariants line up with the transaction model: while the action is open its plain writes are staged and its optimistic writes live in an overlay, so display reads may show the overlay while the committed frame stays frozen (line 6 and Module 07 §3.0); after settlement only plain staged writes commit, and the overlay is always discarded, which is exactly the rollback on failure and the no-flicker handoff on success. The runnable transition model is `TransactionRunner` in [examples/lib/07-transaction.ts](../examples/lib/07-transaction.ts), covered by the Module 07 model tests and the bounded spec `07-transaction-overlay`.
+
+**Optimizations:** Generators avoid a global AsyncContext by re-entering the transaction only at explicit `yield` boundaries, so normal synchronous code pays no async-local storage lookup; holding writes in per-transaction staged/overlay bags makes success commit $O(\text{written keys})$ and failure discard $O(1)$ (the bag is dropped, no inverse writes); overlays reconcile with refreshed truth by key so a guessed row is replaced rather than duplicated. **Complexity:** each generator step is $O(1)$ plus the synchronous user work inside it; awaiting a yielded promise is $O(1)$ state machine overhead; commit is $O(\text{number of writes in the transaction})$ and rollback is $O(1)$ for the bag plus garbage collection of the discarded overlay.
 
 Properties proved in the suite:
 
@@ -330,6 +336,42 @@ Design notes: the optimistic values are writable derived values over props, so w
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Refreshing a nested record instead of the root store**
+
+- **Naive assumption / failure mode:** An action calls `refresh(store.row)` on a nested record, expecting the root projection or async store to re-run and fetch fresh data.
+- **Mechanism and observable signal:** Refresh granularity is the derive function's, so only a refreshable root source re-runs; the nested record is not a refreshable target or does not trigger the derive, leaving the list unchanged after the server accepted the mutation.
+- **Production practice and trade-off:** Pass the root store or derived source to `refresh` from the generator itself, not from a yielded helper; refreshing the root may re-run more subscriber work, but it is the only way to re-ask the server through a derived store.
+
+**Case 2: Treating `until` as a one-shot event listener**
+
+- **Naive assumption / failure mode:** An action arms `until` only to observe a future socket event, assuming the confirmation cannot have arrived before the wait starts.
+- **Mechanism and observable signal:** `until` is level-triggered over live state, so a confirmation already present in the source resolves immediately, while a predicate that watches for a transient event that was not recorded may never become truthy and hits the timeout; the observable difference is an immediate resolve versus a timeout rejection.
+- **Production practice and trade-off:** Express the confirmation as a condition over state that the live channel maintains, and always pass a timeout; condition-based waiting removes subscribe/deliver races at the cost of storing the confirmation in state.
+
+**Case 3: A write after native `await` in an async-generator action**
+
+- **Naive assumption / failure mode:** An `action(async function* () { await send(); setRow(confirmed); })` looks like a transaction around the write, so the author expects a failure to revert it.
+- **Mechanism and observable signal:** Code between a native `await` and the next `yield` runs outside the transaction; the write commits immediately rather than being held, and a later rejection leaves the optimistic or plain change on screen with no rollback.
+- **Production practice and trade-off:** Insert a bare `yield;` after every `await` that precedes a write or reader so the runtime re-enters the transaction, or use the plain `function*` form with `yield promise`; the explicit generator discipline adds syntax but keeps commit and revert boundaries intact.
+
+## Expert and Niche Boundary Cases
+
+- **Derived optimistic value replaces its guess at commit — Trigger:** `createOptimistic(() => src() * 10)` receives a guess of `99` inside an open action, then the action changes `src` to `5` before settling. **Observable signal:** The value reads `99` while the action is open and `50` after settlement, without reverting to `10` in between. **Blast radius:** A derived optimistic value must keep showing the guess until commit and then recompute from the new source; reading the source eagerly breaks the overlay or shows a stale truth. **Decision/containment rule:** Use the derived optimistic form when the guess is a transformation of source state, and keep process flags as plain `createOptimistic(false)`. Proof: [`../examples/typescript/07-actions-and-optimistic-state.test.tsx`](../examples/typescript/07-actions-and-optimistic-state.test.tsx) › `"createOptimistic(fn): the guess shows, then the recomputed truth replaces it at commit"` — asserts `99` while open and `50` after the action completes.
+- **An action's own overlay cannot confirm `until` — Trigger:** Inside an action, an optimistic write adds the awaited row to the client store and `until` checks whether that row exists. **Observable signal:** The action stays open after the optimistic write as `until` reads the authoritative view; only live truth from outside the action satisfies the predicate. **Blast radius:** If acknowledgement reads the overlay, an action confirms itself instantly and drops its guess before the server echoes it, causing flicker or accepting writes that were never persisted. **Decision/containment rule:** Keep `until` predicates over live server-fed sources and treat optimistic overlays as display-only; use `yield refresh(x)` when confirmation should come from the request's own re-ask. Proof: [`../examples/typescript/07-actions-and-optimistic-state.test.tsx`](../examples/typescript/07-actions-and-optimistic-state.test.tsx) › `"inside an action, your own optimistic override cannot satisfy your own ack"` — asserts the action remains open until authoritative data arrives.
+- **Single-slot `affects` pending — Trigger:** An action calls `affects(todo, 'updatedAt')` on one record and yields a gate, while a row reads both `updatedAt` and `text`. **Observable signal:** `isPending(() => todo.updatedAt)` is true while `isPending(() => todo.text)` stays false, and the pending flag clears when the action settles. **Blast radius:** Passing the store root or record instead of a single key marks every derived field and sibling busy for the whole hold, disabling unrelated controls and showing page-wide pending affordances. **Decision/containment rule:** Scope `affects` to the exact record slot that will change and keep longer holds narrow; finer scope means more calls per mutation but avoids whole-panel pending states. Proof: [`../examples/typescript/07-actions-and-optimistic-state.test.tsx`](../examples/typescript/07-actions-and-optimistic-state.test.tsx) › `"affects(record, key) pends exactly one slot; siblings stay settled"` — asserts `updatedAt` is pending while `text` is not, then clears.
+
+## Continuity
+
+- **Previous module:** [Module 06: Colorless Async: Computations, Loading and Suspense](06-colorless-async.md) introduced holds and async computations that actions extend into mutations.
+- **Next module:** [Module 08: Full Stack: SSR, Start Mode, Request Isolation and Server Functions](08-ssr-and-start-mode.md) moves the same primitives to server rendering and server-function calls.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — stop 7 of 10, the transaction half of the client data model.
+- **Cross-track ownership:** [languages/javascript · Module 05 §2: Generators](../../../languages/javascript/modules/05-iterators-generators.md#2-generators) owns generator and iterator protocol semantics; this track uses generators as transaction re-entry points for `action`.
+- **Cross-track ownership:** [technologies/react · Module 08 §4: useOptimistic](../../../technologies/react/modules/08-actions-forms-and-optimistic-ui.md#4-useoptimistic) owns the React optimistic-UI realisation; this track owns Solid's transaction holds, overlays and acknowledgement primitives.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Why does Solid use generator functions for actions?</summary>
@@ -380,24 +422,4 @@ The action's writes are held in its transaction until it settles; a flush cannot
 <details><summary>10. How would you design optimistic edits confirmed over a WebSocket?</summary>
 
 Client-generated ids used as keys and echoed by the server; an optimistic store derived from a keyed live projection; the action sends the op and `yield until(echo, { timeout })`; `affects(row, key)` for the edited field; server-side conflict resolution. Truth only ever comes from the live channel.
-</details>
-
-<details><summary>11. What are the three layers of state during a mutation, and who reads which?</summary>
-
-Committed (what the frame was built from), staged (held writes and truth that landed inside the open transaction), and the overlay (optimistic guesses). Render effects and untracked reads show the overlay; `until` inside an action reads the authoritative staged/committed value; everything commits or is discarded when the transaction settles.
-</details>
-
-<details><summary>12. A rename shows the whole list as "pending" for seconds. What do you change?</summary>
-
-The action probably calls `affects(store)` on the list root, which pends everything reachable. Use `affects(todo, "title")` (one slot per call) so only the edited field reads as pending; keep the process affordance as an optimistic flag on the row.
-</details>
-
-<details><summary>13. Inside an action, a plain `setPage("b")` before a `yield`: when does `page()` return `"b"`?</summary>
-
-When the action's transaction settles. Plain writes inside an open action are held (staged); until then readers see the committed value and `isPending(() => page())` is true. All writes on both sides of the yields commit together.
-</details>
-
-<details><summary>14. Why does a temporary client id cause a "double row" flash after a successful create?</summary>
-
-The confirmed row arrives under the server's id, a different key from the guess; the guess only disappears when its overlay drops at the end of the transaction. Use client-generated ids that the server keeps, so reconciliation lands the truth on the same record.
 </details>

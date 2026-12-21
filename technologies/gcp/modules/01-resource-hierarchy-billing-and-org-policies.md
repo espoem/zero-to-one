@@ -241,6 +241,32 @@ displayName: 'Disallow legacy machine types and N1 series'
 description: 'All new workloads must utilize modern N2, C3, or T2A compute families.'
 ```
 
+### List-Constraint Inheritance Procedure
+
+The EffectivePolicy resolution in §3 is implemented in [`../examples/lib/01-org-policy.ts`](../examples/lib/01-org-policy.ts) as `effectiveListConstraint` and pinned by the suite in `../examples/06-org-policy.test.ts`.
+
+<!-- algorithm: ORG_POLICY_LIST_CONSTRAINT lib=../examples/lib/01-org-policy.ts#effectiveListConstraint -->
+
+```text
+ORG_POLICY_LIST_CONSTRAINT(parentValues, explicitValues, inheritFromParent, mode)
+ 1  explicit <- SORT_UNIQUE(explicitValues)
+ 2  if inheritFromParent = FALSE
+ 3      return explicit                        // child replaces the inherited list
+ 4  parent <- SORT_UNIQUE(parentValues)
+ 5  if mode = ALLOW
+ 6      return SORT_UNIQUE(parent U explicit)   // invariant: every inherited parent value stays effective under allowlist union
+ 7  // DENY mode: ParentPolicy(P(u)) \ ExplicitRules(u)
+ 8  result <- empty list
+ 9  for each value in parent                  // invariant: each surviving value is a parent value not named by an explicit deny rule
+10      if value not in explicit
+11          result <- APPEND(result, value)
+12  return result
+```
+
+**Complexity:** $O((p + e) \log(p + e))$ time for sorting and de-duplication of $p$ parent values and $e$ explicit values; $O(p + e)$ space for the effective list.
+
+**Optimizations:** Sorting after the union avoids repeated set rebuilds and gives deterministic output for policy diffs; the early `inheritFromParent = false` return skips parent sorting entirely, trading away parent-policy validation for cheap child overrides that must be audited separately.
+
 ---
 
 ## 4. Resource Labels vs Resource Tags
@@ -365,6 +391,39 @@ mise exec -- npm test
 5. **Conditional Access Evaluation**: Verifies that Common Expression Language (CEL) conditions evaluate resource tags to grant or withhold access dynamically.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Child-folder list-constraint override bypasses the EU location allowlist**
+
+- **Naive assumption / failure mode:** a parent folder's `constraints/gcp.resourceLocations` allowlist automatically constrains every descendant because organization policies inherit down the resource hierarchy.
+- **Mechanism and observable signal:** a child folder sets `inheritFromParent` to false and supplies its own explicit allowlist, taking the first branch of the EffectivePolicy formula, so the parent's EU-only values disappear from `EffectivePolicy(child)`; the observable signal is a successful resource creation in `us-central1` under the child folder while the parent policy still lists `in:eu-locations`, confirmed by reading the effective policy on the child node.
+- **Production practice and trade-off:** treat `inheritFromParent = false` on location constraints as a privileged, reviewable exception in policy-as-code and block it through plan review or an effective-policy audit; the trade-off is slower child-folder onboarding for a provable residency boundary.
+
+**Case 2: Re-linking a project to another billing account silences its budgets**
+
+- **Naive assumption / failure mode:** budgets created on a billing account keep guarding a project even after the project is linked to a different billing account.
+- **Mechanism and observable signal:** a project links to at most one billing account, and budget notifications and exports are scoped to the account that owns the spend, so unlinking or relinking the project stops the old account's Pub/Sub budget messages for that project while spend on the new account keeps growing; the signal is a flat old-account budget chart with a live `SetBillingInfo` event in Admin Activity audit logs.
+- **Production practice and trade-off:** alert on project billing-account changes from Admin Activity logs and scope budgets plus Essential Contacts `BILLING` recipients per billing account; the added governance alerting closes a silent cost-attribution gap at the cost of extra audit monitoring.
+
+**Case 3: Missing SECURITY contact category leaves incident notices with Project Owners only**
+
+- **Naive assumption / failure mode:** registering a SOC contact on one project or only for `BILLING` covers all automated Google Cloud notifications for every project in the organization.
+- **Mechanism and observable signal:** notifications are filtered by category (`SECURITY`, `BILLING`, `LEGAL`, `TECHNICAL`, `SUSPENSION`) and by hierarchy node, so a project without an inherited `SECURITY` contact falls back to Project Owners; the signal is a security notice delivered to a stale or contractor owner address and discovered late by incident response.
+- **Production practice and trade-off:** register category-specific Essential Contacts at the Organization or folder root and verify them periodically through the API; maintaining distribution lists and handling multi-recipient events costs administrative effort but prevents missed suspension and security notices.
+
+## Expert and Niche Boundary Cases
+
+- **Inherited allowlist union is monotonic across folders — Trigger:** a child folder adds region values with `inheritFromParent = true` and allowlist mode while the parent holds its own regions; **Observable signal:** the effective policy contains the sorted, de-duplicated union of parent and explicit values and never drops an inherited region; **Blast radius:** every project under the child folder whose resources are created in any listed region; **Decision/containment rule:** treat the union as additive and verify region removal is done only through explicit deny rules or replacement, not by expecting a child allowlist to subtract; Proof: [`../examples/06-org-policy.test.ts`](../examples/06-org-policy.test.ts) › `"List constraint inheritance: allowlist unions parent and explicit values"` — asserts the sorted union `europe-west1`, `europe-west3`, `europe-west4` with duplicates removed.
+- **Denylist subtraction removes only explicitly named parent values — Trigger:** a child folder switches a list constraint to deny mode with `inheritFromParent = true` and names specific regions to remove; **Observable signal:** the effective denied set is the parent denylist minus the explicit values, leaving unnamed values intact; **Blast radius:** only the explicitly removed regions change state, while every other parent-denied region remains blocked; **Decision/containment rule:** compute and test the effective denylist before rollout because a mistyped region silently leaves an unwanted region blocked or unblocked; Proof: [`../examples/06-org-policy.test.ts`](../examples/06-org-policy.test.ts) › `"List constraint inheritance: denylist subtracts explicit values from parent"` — asserts `us-central1` and `asia-east1` are subtracted while `us-east1` remains in the effective denylist.
+- **Custom constraint CEL methodTypes omitting UPDATE lets in-place edits bypass creation rules — Trigger:** an administrator deploys a custom constraint with `methodTypes` listing only `CREATE` while the CEL condition rejects legacy machine types; **Observable signal:** new instances are rejected but `instances.update` changing an existing instance to a legacy machine type succeeds, leaving a non-compliant resource with no creation failure; **Blast radius:** every project under the constraint scope with existing instances that can be updated; **Decision/containment rule:** include both `CREATE` and `UPDATE` in `methodTypes` and test rejection for both verbs before rollout; Proof: non-executable — no hermetic suite exercises the Organization Policy API; see [§3 Organization Policies Architecture & Constraints Engine](#3-organization-policies-architecture--constraints-engine).
+
+## Continuity
+
+- **Next module:** [Module 02: IAM, Service Accounts, and Workload Identity](02-iam-service-accounts-and-workload-identity.md) adds Allow/Deny evaluation order, Principal Access Boundaries, service account credential hardening, and Workload Identity Federation over the hierarchy defined here.
+- **Study path:** [STUDY-PATH.md § Ordered Route](../STUDY-PATH.md#ordered-route) — stop 1 of 10; start here before IAM, networking, storage, and FinOps governance paths.
+- **Cross-track ownership:** [cloud-foundations · Module 02 §3: Preventive vs. Detective Guardrails](../../../architecture/cloud-foundations/modules/02-resource-hierarchy-and-governance.md#3-preventive-vs-detective-guardrails) owns the provider-neutral preventive/detective guardrail model; this track adds GCP Organization/Folder/Project hierarchy, billing budgets, Essential Contacts, and Org Policy constraints.
+- **Cross-track ownership:** [cloud-foundations · Module 14 §4: Tagging Governance: Showback vs. Chargeback](../../../architecture/cloud-foundations/modules/14-cost-and-finops.md#4-tagging-governance-showback-vs-chargeback) owns cost-allocation tagging theory; this track adds the GCP Resource Labels versus Resource Tags distinction, inheritance, and IAM CEL evaluation.
 
 ## 7. Interview Drill: Architectural Questions & Scenarios
 

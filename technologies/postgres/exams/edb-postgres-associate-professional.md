@@ -28,7 +28,7 @@ What process model does PostgreSQL utilize to handle concurrent client connectio
 
 ### Q-EDB-002 · Architecture · difficulty 2 · scenario
 
-A database administrator provisions a dedicated PostgreSQL 18 server with 128GB of physical RAM on an NVMe SSD storage array. A junior engineer recommends setting `shared_buffers = 115GB` (90% of RAM) to "maximize cache hits". What operational consequence will occur under heavy concurrent workload?
+A database administrator provisions a dedicated PostgreSQL 18 server with 128GB of physical RAM on an NVMe SSD storage array. An engineer recommends setting `shared_buffers = 115GB` (90% of RAM) to "maximize cache hits". What operational consequence will occur under heavy concurrent workload?
 
 - A) Memory utilization will be optimized because PostgreSQL bypasses the operating system page cache entirely using Direct I/O
 - B) System performance degrades due to double-buffering cache waste, and the server risks kernel Out-Of-Memory (OOM) killer terminating backend processes
@@ -548,7 +548,7 @@ How does PostgreSQL's Lehman-Yao B-link tree implementation maintain high concur
 - Why not A: Locking the whole table would destroy concurrency.
 - Why not C: Nodes remain B-tree pages; they are not converted to hash tables.
 - Why not D: Page splits must occur synchronously during insertion.
-- Ref: [modules/06-indexing-in-depth.md](../modules/06-indexing-in-depth.md#2-b-tree-internals-the-lehman-yao-concurrency-architecture), Lehman & Yao (1981)
+- Ref: [modules/06-indexing-in-depth.md](../modules/06-indexing-in-depth.md#2-b-tree-internals-the-lehman-yao-concurrency-architecture), Lehman & Yao (1981), https://www.postgresql.org/docs/18/btree.html
 
 </details>
 
@@ -817,7 +817,7 @@ What anomaly is prevented by `SERIALIZABLE` isolation in PostgreSQL that is perm
 
 - Why not A & B: Both Dirty Reads and Non-Repeatable Reads are already prevented by Repeatable Read.
 - Why not D: Lost Updates are prevented under Repeatable Read via first-updater-wins row locking.
-- Ref: [modules/08-concurrency-mvcc-and-isolation.md](../modules/08-concurrency-mvcc-and-isolation.md#3-snapshot-isolation--ansi-isolation-levels), Berenson et al. (1995)
+- Ref: [modules/08-concurrency-mvcc-and-isolation.md](../modules/08-concurrency-mvcc-and-isolation.md#3-snapshot-isolation--ansi-isolation-levels), Berenson et al. (1995), https://www.postgresql.org/docs/18/transaction-iso.html
 
 </details>
 
@@ -1125,7 +1125,7 @@ What formula defines the optimal number of active PostgreSQL backend server conn
 
 - Why not A & D: Creating thousands of backend processes exhausts RAM and stalls CPUs in context switches.
 - Why not C: Connection count should scale with CPU processing cores, not raw RAM capacity.
-- Ref: [modules/11-partitioning-connections-and-application-integration.md](../modules/11-partitioning-connections-and-application-integration.md#3-connection-architecture--scaling-the-pgbouncer-tier), PostgreSQL Wiki
+- Ref: [modules/11-partitioning-connections-and-application-integration.md](../modules/11-partitioning-connections-and-application-integration.md#3-connection-architecture--scaling-the-pgbouncer-tier), https://wiki.postgresql.org/wiki/Number_Of_Database_Connections
 
 </details>
 
@@ -1342,7 +1342,7 @@ In an automated high-availability PostgreSQL cluster managed by Patroni and `etc
 - Why not A: Failover occurs in seconds, not 24 hours.
 - Why not C: Dual-writing to partitioned primaries is the exact definition of split-brain corruption.
 - Why not D: Split-brain is a classic distributed systems failure mode that requires explicit consensus and fencing defenses.
-- Ref: [modules/13-high-availability-replication-and-extensions.md](../modules/13-high-availability-replication-and-extensions.md#5-automated-high-availability-with-patroni--raft-consensus), Patroni Documentation
+- Ref: [modules/13-high-availability-replication-and-extensions.md](../modules/13-high-availability-replication-and-extensions.md#5-automated-high-availability-with-patroni--raft-consensus), https://patroni.readthedocs.io/en/latest/
 
 </details>
 
@@ -1396,16 +1396,70 @@ Which PostgreSQL system catalogs or views are primary tools for diagnosing query
 
 ### Mock Exam Scoring Key
 
-1. **C** | 2. **B** | 3. **A, C, D** | 4. **C** | 5. **B**
-2. **C** | 7. **A** | 8. **B** | 9. **B, C** | 10. **B**
-3. **B** | 12. **C** | 13. **B** | 14. **B** | 15. **A**
-4. **B** | 17. **B** | 18. **B** | 19. **A** | 20. **B**
-5. **B** | 22. **C** | 23. **A, C** | 24. **B** | 25. **C**
-6. **B** | 27. **A** | 28. **B** | 29. **B** | 30. **B**
-7. **B** | 32. **B** | 33. **B** | 34. **B** | 35. **A, C**
-8. **B** | 37. **B** | 38. **B** | 39. **C** | 40. **B, C, D**
-9. **B** | 42. **B** | 43. **A, B, C** | 44. **B** | 45. **B**
-10. **B** | 47. **B** | 48. **B** | 49. **A** | 50. **A**
-11. **B** | 52. **B** | 53. **B** | 54. **B** | 55. **A, C**
-12. **B** | 57. **B** | 58. **B** | 59. **A** | 60. **B**
-13. **B** | 62. **B** | 63. **B** | 64. **B** | 65. **A, B**
+| Question ID | Domain              | Type     | Difficulty | Answer  | Module    |
+| :---------- | :------------------ | :------- | :--------: | :------ | :-------- |
+| Q-EDB-001   | Architecture        | single   |     1      | C       | Module 01 |
+| Q-EDB-002   | Architecture        | scenario |     2      | B       | Module 01 |
+| Q-EDB-003   | Architecture        | multi    |     2      | A, C, D | Module 01 |
+| Q-EDB-004   | Architecture        | single   |     3      | C       | Module 01 |
+| Q-EDB-005   | Architecture        | single   |     2      | B       | Module 01 |
+| Q-EDB-006   | Data Types          | single   |     1      | C       | Module 02 |
+| Q-EDB-007   | Constraints         | scenario |     3      | A       | Module 02 |
+| Q-EDB-008   | Types               | single   |     2      | B       | Module 02 |
+| Q-EDB-009   | TOAST               | multi    |     2      | B, C    | Module 02 |
+| Q-EDB-010   | Constraints         | single   |     3      | B       | Module 02 |
+| Q-EDB-011   | Querying            | single   |     2      | B       | Module 03 |
+| Q-EDB-012   | Joins               | single   |     2      | C       | Module 03 |
+| Q-EDB-013   | Pagination          | scenario |     2      | B       | Module 03 |
+| Q-EDB-014   | Mutations           | single   |     3      | B       | Module 03 |
+| Q-EDB-015   | Querying            | single   |     2      | A       | Module 03 |
+| Q-EDB-016   | Advanced SQL        | single   |     2      | B       | Module 04 |
+| Q-EDB-017   | Advanced SQL        | single   |     3      | B       | Module 04 |
+| Q-EDB-018   | Window Functions    | scenario |     2      | B       | Module 04 |
+| Q-EDB-019   | Aggregation         | single   |     2      | A       | Module 04 |
+| Q-EDB-020   | Advanced SQL        | single   |     1      | B       | Module 04 |
+| Q-EDB-021   | JSONB               | single   |     2      | B       | Module 05 |
+| Q-EDB-022   | SQL/JSON            | single   |     2      | C       | Module 05 |
+| Q-EDB-023   | Search              | multi    |     2      | A, C    | Module 05 |
+| Q-EDB-024   | Search              | scenario |     3      | B       | Module 05 |
+| Q-EDB-025   | Architecture        | single   |     2      | C       | Module 05 |
+| Q-EDB-026   | Indexing            | single   |     3      | B       | Module 06 |
+| Q-EDB-027   | Indexing            | scenario |     2      | A       | Module 06 |
+| Q-EDB-028   | Indexing            | single   |     2      | B       | Module 06 |
+| Q-EDB-029   | Indexing            | scenario |     3      | B       | Module 06 |
+| Q-EDB-030   | Indexing            | single   |     2      | B       | Module 06 |
+| Q-EDB-031   | Cost Model          | single   |     2      | B       | Module 07 |
+| Q-EDB-032   | Extended Statistics | scenario |     3      | B       | Module 07 |
+| Q-EDB-033   | Prepared Statements | single   |     2      | B       | Module 07 |
+| Q-EDB-034   | JIT                 | single   |     2      | B       | Module 07 |
+| Q-EDB-035   | EXPLAIN             | multi    |     2      | A, C    | Module 07 |
+| Q-EDB-036   | Locking             | scenario |     3      | B       | Module 08 |
+| Q-EDB-037   | MVCC                | single   |     2      | B       | Module 08 |
+| Q-EDB-038   | Work Queues         | single   |     2      | B       | Module 08 |
+| Q-EDB-039   | Isolation           | single   |     3      | C       | Module 08 |
+| Q-EDB-040   | Locks               | multi    |     2      | B, C, D | Module 08 |
+| Q-EDB-041   | Vacuum              | single   |     2      | B       | Module 09 |
+| Q-EDB-042   | Wraparound          | scenario |     3      | B       | Module 09 |
+| Q-EDB-043   | Horizon Blockers    | multi    |     2      | A, B, C | Module 09 |
+| Q-EDB-044   | Vacuum              | single   |     2      | B       | Module 09 |
+| Q-EDB-045   | Upgrades            | single   |     3      | B       | Module 09 |
+| Q-EDB-046   | Security            | scenario |     3      | B       | Module 10 |
+| Q-EDB-047   | Volatility          | single   |     2      | B       | Module 10 |
+| Q-EDB-048   | RLS                 | single   |     2      | B       | Module 10 |
+| Q-EDB-049   | Routines            | single   |     2      | A       | Module 10 |
+| Q-EDB-050   | Authentication      | single   |     2      | A       | Module 10 |
+| Q-EDB-051   | Partitioning        | single   |     3      | B       | Module 11 |
+| Q-EDB-052   | Pooling             | scenario |     2      | B       | Module 11 |
+| Q-EDB-053   | Partitioning        | single   |     2      | B       | Module 11 |
+| Q-EDB-054   | Connection Tuning   | single   |     2      | B       | Module 11 |
+| Q-EDB-055   | Migration           | multi    |     2      | A, C    | Module 11 |
+| Q-EDB-056   | WAL                 | single   |     2      | B       | Module 12 |
+| Q-EDB-057   | Checkpoints         | single   |     2      | B       | Module 12 |
+| Q-EDB-058   | Backups             | single   |     2      | B       | Module 12 |
+| Q-EDB-059   | PITR                | ordering |     3      | A       | Module 12 |
+| Q-EDB-060   | Upgrades            | single   |     2      | B       | Module 12 |
+| Q-EDB-061   | CDC                 | single   |     3      | B       | Module 13 |
+| Q-EDB-062   | Replication         | scenario |     2      | B       | Module 13 |
+| Q-EDB-063   | Vector Search       | single   |     2      | B       | Module 13 |
+| Q-EDB-064   | High Availability   | single   |     2      | B       | Module 13 |
+| Q-EDB-065   | Telemetry           | multi    |     2      | A, B    | Module 13 |

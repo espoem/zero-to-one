@@ -107,6 +107,27 @@ graph TD
   - If a frame has $\text{usage-bit} = 1$, the clock hand flips it to $0$ and advances.
   - If a frame has $\text{usage-bit} = 0$ and $\text{pin-count} = 0$, this frame is selected as the **eviction victim**.
 
+<!-- algorithm: CLOCK_EVICT lib=../examples/lib/04-buffer-pool.ts#BufferPoolManager -->
+
+```text
+CLOCK_EVICT(frames, clockHand)
+1  poolSize <- length(frames)
+2  for attempts <- 0 to (2 * poolSize) - 1
+3      // invariant: every unpinned frame passed once before wrapping has usageBit cleared to 0
+4      frame <- frames[clockHand]
+5      clockHand <- (clockHand + 1) mod poolSize
+6      if frame.pinCount = 0
+7          if frame.usageBit = 0
+8              return frame
+9          else
+10             frame.usageBit <- 0
+11 return NIL
+```
+
+**Complexity:** $O(P)$ worst-case sweep time and $O(1)$ auxiliary space for pool size $P$ (amortized $O(1)$ per eviction on mixed workloads). Two full rotations guarantee selecting an unpinned frame if any exists because the first pass clears `usageBit = 1` to `0` and the second finds it ready to evict; returning `NIL` signals all frames are pinned.
+
+**Optimizations:** Production buffer managers shard the frame table into partitioned pools, use atomic `usage_count` counters (PostgreSQL max 5) instead of a single bit, and throttle sequential scans to a tiny ring buffer, trading slight global recency imperfection for eliminating global LRU mutex contention and scan pollution. See [`../examples/lib/04-buffer-pool.ts`](../examples/lib/04-buffer-pool.ts).
+
 ### 3. Advanced Scan-Resistant Policies: 2Q and LIRS
 
 - **2Q (Two Queue)**: Divides memory into two distinct queues: an $A1_{\text{in}}$ FIFO queue for newly loaded pages, and an $Am$ LRU queue for recurrent pages. When a page is first read, it enters $A1_{\text{in}}$. Only if it is referenced _again_ while in the queue is it promoted to the main LRU queue $Am$. Single-pass sequential scans sweep through $A1_{\text{in}}$ without evicting hot pages in $Am$.
@@ -235,6 +256,36 @@ graph LR
 - **Symptom**: P99.9 latency spikes by three orders of magnitude in an engine utilizing `mmap` (e.g. LMDB, early MongoDB).
 - **Root Cause**: An application worker thread dereferences an unmapped memory address. The OS halts the thread in kernel space to handle a major page fault, blocking the thread for $20\text{ ms}$ while retrieving the page from disk, stalling all downstream transactions multiplexed on that thread.
 - **Mitigation**: Migrate from `mmap` to explicit user-space Buffer Pool Managers using `io_uring` or asynchronous prefetching (`madvise(MADV_WILLNEED)`).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Pinned-frame leak exhausting the buffer pool**
+
+- **Naive assumption / failure mode:** A query operator calls `fetchPage(id)` and assumes garbage collection or request completion automatically releases the pin when an exception unwinds early.
+- **Mechanism and observable signal:** Leaked `pinCount > 0` values accumulate until all frames remain pinned; CLOCK completes two full sweeps returning `NIL`, throwing pool-exhaustion errors while OS free RAM remains plentiful.
+- **Production practice and trade-off:** Tie pin acquisition to deterministic RAII/`try...finally`/`using` scopes with leak assertions at statement exit, trading tiny scope-guard boilerplate for guaranteed frame reclaimability under error paths.
+
+**Case 2: Container cgroup double-buffering OOM kills**
+
+- **Naive assumption / failure mode:** Sizing a DBMS buffer pool to 80% of container memory limit assumes the remaining 20% leaves generous headroom under standard buffered POSIX `read()`/`write()` I/O.
+- **Mechanism and observable signal:** The OS kernel caches the exact same pages inside the cgroup page cache alongside the DBMS pool, driving cgroup memory usage to 100%, thrashing anonymous reclaim, and triggering abrupt `OOMKilled` restarts during bulk scans.
+- **Production practice and trade-off:** Either bypass the OS page cache with `O_DIRECT` (paired with a larger DBMS pool) or cap the DBMS pool conservatively when relying on buffered I/O, trading kernel prefetch heuristics for predictable memory accounting.
+
+## Expert and Niche Boundary Cases
+
+- **Dirty-page flush rejected while `flushedLsn < pageLsn` — Trigger:** Attempting to flush or evict a dirty frame modified under transaction LSN `500n` when the WAL on disk has only been synced through `400n`. **Observable signal:** `flushPage` throws `WAL Invariant Violation` and refuses to overwrite disk storage; after `flushedLsn` advances to `500n`, `isDirty` clears and byte `42` persists. **Blast radius:** Allowing the flush would leave uncommitted changes on disk with no durable undo record after a crash. **Decision/containment rule:** Flush and `fsync` the WAL through `frame.pageLsn` before scheduling any dirty page writeback (or let the background WAL writer advance `flushedLsn` ahead of evictions). Proof: [`../examples/04-buffer-pool.test.ts`](../examples/04-buffer-pool.test.ts) › `"strictly enforces the Write-Ahead Log invariant before dirty page flush"` — asserts throwing `/WAL Invariant Violation.*Cannot flush dirty page before WAL/` at `flushedLsn = 400n` and successful dirty-page persistence once `flushedLsn = 500n`.
+- **CLOCK second-chance sweep bounds residency to pool capacity — Trigger:** Fetching a third unpinned page into a full 2-frame buffer pool after re-referencing frame 0 so both frames have `usageBit = 1`. **Observable signal:** The sweep clears `usageBit` on both frames during rotation 1, evicts an unpinned frame on rotation 2, keeps `pageTable.size === 2`, and installs page `30`. **Blast radius:** A sweep limited to one rotation would fail to locate a victim and falsely report pool exhaustion despite zero pinned frames. **Decision/containment rule:** Allow up to `2 * poolSize` steps (and skip only `pinCount > 0` frames) before declaring exhaustion. Proof: [`../examples/04-buffer-pool.test.ts`](../examples/04-buffer-pool.test.ts) › `"evicts unpinned pages using CLOCK second-chance sweep"` — asserts fetching page `30` after two unpinned residents keeps `pageTable.size === 2` with `pageTable.has(30) === true`.
+- **Unaligned `O_DIRECT` buffers failing with `EINVAL` — Trigger:** Issuing `O_DIRECT` reads or writes from a user-space buffer whose memory address, file offset, or byte length is not aligned to the filesystem/device logical block size (commonly 512B or 4KB). **Observable signal:** Kernel syscalls fail deterministically with `EINVAL` before touching storage hardware. **Blast radius:** Hard startup or writeback failures on newly provisioned NVMe namespaces using 4K native sectors. **Decision/containment rule:** Allocate buffer-pool frames via page-aligned memory (`posix_memalign` / mmap anonymous) and enforce block-size multiples on every I/O descriptor. Proof: non-executable — the in-memory `BufferPoolManager` models disk via a JS `Map` instead of OS `O_DIRECT` file descriptors; see [Operating System Page Cache versus DBMS Buffer Pool](#1-operating-system-page-cache-versus-dbms-buffer-pool-the-double-buffering-dilemma).
+
+## Continuity
+
+- **Previous module:** [Module 03: Indexing Theory, Inverted Indexes, and Vector Search](03-indexing-theory-and-vector-search.md)
+- **Next module:** [Module 05: Transactions, Formal ACID, and the Concurrency Anomaly Spectrum](05-transactions-acid-and-isolation-levels.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 4 of 12 on the ordered route; governs memory/disk caching and WAL flush ordering beneath transaction isolation.
+- **Cross-track ownership:** [postgres · Module 01 §6: PostgreSQL 18 & 19 I/O Evolution](../../../technologies/postgres/modules/01-architecture-process-memory-and-storage.md#6-postgresql-18--19-io-evolution) owns PostgreSQL's `shared_buffers` and AIO configuration; this track owns general buffer-pool replacement, double buffering, and OS I/O mechanics.
+- **Cross-track ownership:** [sqlite · Module 06 §5: Durability: synchronous=NORMAL versus FULL](../../../technologies/sqlite/modules/06-wal-mode.md#5-durability-synchronousnormal-versus-full) owns SQLite's `fsync` trade-offs in WAL mode.
 
 ---
 

@@ -1,6 +1,6 @@
 # Python Certification & Technical Interview Question Bank
 
-Comprehensive preparation question bank covering the **Python Institute PCAP™ (PCAP-31-03)**, **PCPP1™ (PCPP-32-101)**, and **Senior / Staff Python Engineering Technical Interview Loops**.
+Comprehensive preparation question bank covering the **Python Institute PCAP™ (PCAP-31-03)**, **PCPP1™ (PCPP-32-101)**, and **Staff Python Engineering Technical Interview Loops**.
 
 ---
 
@@ -42,7 +42,7 @@ An engineer notices that a test script executing `python -X dev -X faulthandler 
 - Why not A: Free-threading is enabled via `--disable-gil` at build time or `python3.15t`, not `-X dev`.
 - Why not C: CPython never compiles Python files to native `.so` libraries automatically.
 - Why not D: `-X dev` does not launch `pdb`.
-- Ref: [modules/01-execution-model-and-tooling.md](../modules/01-execution-model-and-tooling.md), https://docs.python.org/3/using/cmdline.html#cmdoption-X
+- Ref: [modules/01-execution-model-and-tooling.md](../modules/01-execution-model-and-tooling.md#51-critical-command-line---x-options), https://docs.python.org/3/using/cmdline.html#cmdoption-X
 
 </details>
 
@@ -77,7 +77,7 @@ Which of the following statements regarding the CPython bytecode evaluation loop
 
 <details><summary>Answer</summary>
 
-**A and B.**
+**A, B.**
 
 - A is TRUE: Since Python 3.11, CPython uses 16-bit wordcode instructions (1 byte opcode, 1 byte oparg).
 - B is TRUE: Under PEP 659 (Adaptive Specializing Interpreter), frequently executed instructions are replaced in-memory with specialized opcodes (e.g. `BINARY_OP_ADD_INT`).
@@ -105,7 +105,7 @@ Order the following phases of a standard Python import resolution:
 
 **A.** Python first checks if the module already exists in `sys.modules`. If not, it queries `sys.meta_path` finders to obtain a `ModuleSpec`, constructs an uninitialized module object and adds it to `sys.modules` (to handle circular imports), and finally calls `loader.exec_module()` to execute module code.
 
-- Ref: [modules/07-imports-modules-and-packaging.md](../modules/07-imports-modules-and-packaging.md), https://docs.python.org/3/reference/import.html
+- Ref: [modules/07-imports-modules-and-packaging.md](../modules/07-imports-modules-and-packaging.md#11-the-critical-steps), https://docs.python.org/3/reference/import.html
 
 </details>
 
@@ -249,7 +249,7 @@ What fundamental invariant must hold between `__eq__` and `__hash__` in Python?
 - Why not B: Hash collisions allow unequal objects to produce identical hashes.
 - Why not C: Unequal objects can collide on the same hash value.
 - Why not D: `id(a)` is a memory address and changes between runs; hash is based on value content.
-- Ref: [modules/03-data-model-and-dunder-protocols.md](../modules/03-data-model-and-dunder-protocols.md), https://docs.python.org/3/reference/datamodel.html#object.__hash__
+- Ref: [modules/03-data-model-and-dunder-protocols.md](../modules/03-data-model-and-dunder-protocols.md#2-equality-identity--the-hashing-invariant), https://docs.python.org/3/reference/datamodel.html#object.__hash__
 
 </details>
 
@@ -269,7 +269,7 @@ If a custom class defines `__eq__` but does NOT define `__hash__`, what does Pyt
 - Why not A: Inheriting `object.__hash__` while defining value equality would violate the hash invariant.
 - Why not C: Dictionaries are mutable and unhashable.
 - Why not D: Overriding `__eq__` without `__hash__` is valid syntax; error occurs only when hashed.
-- Ref: [modules/03-data-model-and-dunder-protocols.md](../modules/03-data-model-and-dunder-protocols.md), https://docs.python.org/3/reference/datamodel.html#object.__hash__
+- Ref: [modules/03-data-model-and-dunder-protocols.md](../modules/03-data-model-and-dunder-protocols.md#22-the-automatic-__hash__--none-rule), https://docs.python.org/3/reference/datamodel.html#object.__hash__
 
 </details>
 
@@ -371,7 +371,7 @@ An instance `obj` has an attribute `'x'` in its `obj.__dict__`. Its class has a 
 - Why not A: Instance `__dict__` only overrides non-data descriptors, not data descriptors.
 - Why not C: `__getattr__` is called only if attribute lookup fails everywhere else.
 - Why not D: The small int cache has no relation to descriptor precedence.
-- Ref: [modules/04-descriptors-metaclasses-and-attributes.md](../modules/04-descriptors-metaclasses-and-attributes.md), https://docs.python.org/3/reference/datamodel.html#invoking-descriptors
+- Ref: [modules/04-descriptors-metaclasses-and-attributes.md](../modules/04-descriptors-metaclasses-and-attributes.md#11-data-descriptors-vs-non-data-descriptors), https://docs.python.org/3/reference/datamodel.html#invoking-descriptors
 
 </details>
 
@@ -615,7 +615,7 @@ How do you type a decorator that adds an argument to a function signature while 
 - Why not A: `Any` loses all static type safety and autocompletion.
 - Why not C: `TypeVarTuple` is designed for variadic type generics (e.g. multi-dimensional tensor shapes), not callable parameter insertion.
 - Why not D: Modern Python static typing cleanly types signature transformations.
-- Ref: [modules/06-type-system-and-annotations.md](../modules/06-type-system-and-annotations.md), https://peps.python.org/pep-0612/
+- Ref: [modules/06-type-system-and-annotations.md](../modules/06-type-system-and-annotations.md#4-advanced-decorator-typing-paramspec--concatenate), https://peps.python.org/pep-0612/
 
 </details>
 
@@ -657,7 +657,7 @@ What is the purpose of `sys.modules`?
 - Why not A: Search paths are stored in `sys.path`.
 - Why not C: `sys.modules` stores module objects, not AST nodes.
 - Why not D: Built-in C modules are listed in `sys.builtin_module_names`.
-- Ref: [modules/07-imports-modules-and-packaging.md](../modules/07-imports-modules-and-packaging.md), https://docs.python.org/3/library/sys.html#sys.modules
+- Ref: [modules/07-imports-modules-and-packaging.md](../modules/07-imports-modules-and-packaging.md#11-the-critical-steps), https://docs.python.org/3/library/sys.html#sys.modules
 
 </details>
 
@@ -943,7 +943,7 @@ What capability do subinterpreters with per-interpreter GILs (PEP 684 / PEP 734)
 - Why not A: Both run the same Python 3.15 runtime.
 - Why not C: OS threads schedule the subinterpreters.
 - Why not D: Subinterpreters have isolated namespaces and do not share global variables.
-- Ref: [modules/09-concurrency-gil-threads-and-subinterpreters.md](../modules/09-concurrency-gil-threads-and-subinterpreters.md), https://peps.python.org/pep-0684/
+- Ref: [modules/09-concurrency-gil-threads-and-subinterpreters.md](../modules/09-concurrency-gil-threads-and-subinterpreters.md#4-subinterpreters--concurrentinterpreters-pep-734), https://peps.python.org/pep-0684/
 
 </details>
 
@@ -1025,7 +1025,7 @@ How should a synchronous, CPU-bound or blocking I/O function be invoked from wit
 - Why not A: Direct invocation blocks the event loop thread for the duration of the call.
 - Why not C: `create_task()` expects a coroutine, not a regular blocking function.
 - Why not D: Raw threads are not awaited by the event loop and do not integrate results into the async workflow.
-- Ref: [modules/10-asyncio-internals-and-structured-concurrency.md](../modules/10-asyncio-internals-and-structured-concurrency.md), https://docs.python.org/3/library/asyncio-task.html#asyncio.to_thread
+- Ref: [modules/10-asyncio-internals-and-structured-concurrency.md](../modules/10-asyncio-internals-and-structured-concurrency.md#6-running-blocking-code-asyncioto_thread), https://docs.python.org/3/library/asyncio-task.html#asyncio.to_thread
 
 </details>
 
@@ -1107,7 +1107,7 @@ Why is `unittest.mock.create_autospec` preferred over standard `Mock()` or `Magi
 - Why not A: Mocks run in the test thread.
 - Why not C: Mock histories are kept in memory.
 - Why not D: Mocks are used alongside dependency injection.
-- Ref: [modules/11-testing-pytest-and-hypothesis.md](../modules/11-testing-pytest-and-hypothesis.md), https://docs.python.org/3/library/unittest.mock.html#auto-speccing
+- Ref: [modules/11-testing-pytest-and-hypothesis.md](../modules/11-testing-pytest-and-hypothesis.md#42-the-solution-autospectrue), https://docs.python.org/3/library/unittest.mock.html#auto-speccing
 
 </details>
 
@@ -1475,7 +1475,7 @@ In a high-throughput streaming service, why is using `asyncio.Queue(maxsize=1000
 - Why not A: Memory exhaustion is the fatal issue, not queue CPU speed.
 - Why not C: Async queues operate in standard memory on the CPU.
 - Why not D: Both queue variants implement `get()`.
-- Ref: [modules/10-asyncio-internals-and-structured-concurrency.md](../modules/10-asyncio-internals-and-structured-concurrency.md), https://docs.python.org/3/library/asyncio-queue.html
+- Ref: [modules/10-asyncio-internals-and-structured-concurrency.md](../modules/10-asyncio-internals-and-structured-concurrency.md#7-streaming-backpressure-asyncioqueue--queueshutdown), https://docs.python.org/3/library/asyncio-queue.html
 
 </details>
 
@@ -1515,7 +1515,7 @@ What is the effect of setting `sys.set_int_max_str_digits(4300)` in Python 3.11+
 - Why not A: Pure integer arithmetic in memory remains arbitrarily large.
 - Why not C: Floats follow IEEE 754 64-bit precision.
 - Why not D: It is an interpreter-level DoS protection setting.
-- Ref: [modules/01-execution-model-and-tooling.md](../modules/01-execution-model-and-tooling.md), https://docs.python.org/3/library/sys.html#sys.set_int_max_str_digits
+- Ref: [modules/01-execution-model-and-tooling.md](../modules/01-execution-model-and-tooling.md#5-cpython-interpreter-startup--key--x-flags), https://docs.python.org/3/library/sys.html#sys.set_int_max_str_digits
 
 </details>
 
@@ -1630,7 +1630,7 @@ Which statements about FastAPI execution boundaries and CORS on the pinned Starl
 
 <details><summary>Answer</summary>
 
-**A and B.** The event loop is single-threaded; blocking inside `async def` starves all tasks on that worker, while plain `def` handlers are dispatched to the AnyIO threadpool. On Starlette `1.11.2`, wildcard origins with credentials reflect the request `Origin` and set `Access-Control-Allow-Credentials: true`, which browsers accept from any origin (so C is false), and `UploadFile` routes require `python-multipart` installed (D is false).
+**A, B.** The event loop is single-threaded; blocking inside `async def` starves all tasks on that worker, while plain `def` handlers are dispatched to the AnyIO threadpool. On Starlette `1.11.2`, wildcard origins with credentials reflect the request `Origin` and set `Access-Control-Allow-Credentials: true`, which browsers accept from any origin (so C is false), and `UploadFile` routes require `python-multipart` installed (D is false).
 
 - Why not C: Starlette reflects the origin rather than emitting `*` when credentials are allowed; the resulting configuration permits credentialed any-origin reads.
 - Why not D: `python-multipart` is required at route-definition time for form/upload parsing.
@@ -1658,7 +1658,92 @@ A security review finds a FastAPI service configured with `CORSMiddleware(allow_
 
 </details>
 
-## Timed Mock Examination: Senior / Staff Python Engineer Loop
+## Complete Question Bank Scoring Key
+
+| Question ID | Domain | Type | Difficulty | Answer | Module |
+| --- | --- | --- | --- | --- | --- |
+| Q-PYTHON-001 | Execution Model & Tooling | single | 1 | B | Module 01 |
+| Q-PYTHON-002 | Execution Model & Tooling | scenario | 2 | B | Module 01 |
+| Q-PYTHON-003 | Execution Model & Tooling | single | 2 | B | Module 01 |
+| Q-PYTHON-004 | Execution Model & Tooling | multi | 3 | A, B | Module 01 |
+| Q-PYTHON-005 | Execution Model & Tooling | ordering | 2 | A | Module 07 |
+| Q-PYTHON-006 | Names, Scopes & Objects | single | 1 | A | Module 02 |
+| Q-PYTHON-007 | Names, Scopes & Objects | single | 2 | B | Module 02 |
+| Q-PYTHON-008 | Names, Scopes & Objects | scenario | 2 | B | Module 02 |
+| Q-PYTHON-009 | Names, Scopes & Objects | single | 2 | B | Module 02 |
+| Q-PYTHON-010 | Names, Scopes & Objects | scenario | 3 | B | Module 02 |
+| Q-PYTHON-011 | Data Model & Dunder Protocols | single | 1 | A | Module 03 |
+| Q-PYTHON-012 | Data Model & Dunder Protocols | single | 2 | B | Module 03 |
+| Q-PYTHON-013 | Data Model & Dunder Protocols | single | 2 | C | Module 03 |
+| Q-PYTHON-014 | Data Model & Dunder Protocols | scenario | 2 | B | Module 03 |
+| Q-PYTHON-015 | Data Model & Dunder Protocols | single | 3 | B | Module 03 |
+| Q-PYTHON-016 | Descriptors, Metaclasses & Attributes | single | 1 | A | Module 04 |
+| Q-PYTHON-017 | Descriptors, Metaclasses & Attributes | scenario | 2 | B | Module 04 |
+| Q-PYTHON-018 | Descriptors, Metaclasses & Attributes | single | 3 | C | Module 04 |
+| Q-PYTHON-019 | Descriptors, Metaclasses & Attributes | scenario | 2 | B | Module 04 |
+| Q-PYTHON-020 | Descriptors, Metaclasses & Attributes | single | 3 | A | Module 04 |
+| Q-PYTHON-021 | Iteration, Generators & Context Managers | single | 1 | C | Module 05 |
+| Q-PYTHON-022 | Iteration, Generators & Context Managers | single | 2 | C | Module 05 |
+| Q-PYTHON-023 | Iteration, Generators & Context Managers | scenario | 2 | B | Module 05 |
+| Q-PYTHON-024 | Iteration, Generators & Context Managers | single | 2 | A | Module 05 |
+| Q-PYTHON-025 | Iteration, Generators & Context Managers | scenario | 3 | B | Module 05 |
+| Q-PYTHON-026 | Type System & Annotations | single | 1 | B | Module 06 |
+| Q-PYTHON-027 | Type System & Annotations | single | 2 | B | Module 06 |
+| Q-PYTHON-028 | Type System & Annotations | single | 2 | B | Module 06 |
+| Q-PYTHON-029 | Type System & Annotations | scenario | 3 | B | Module 06 |
+| Q-PYTHON-030 | Type System & Annotations | single | 2 | B | Module 06 |
+| Q-PYTHON-031 | Imports, Modules & Packaging | single | 1 | B | Module 07 |
+| Q-PYTHON-032 | Imports, Modules & Packaging | scenario | 2 | B | Module 07 |
+| Q-PYTHON-033 | Imports, Modules & Packaging | single | 2 | B | Module 07 |
+| Q-PYTHON-034 | Imports, Modules & Packaging | single | 3 | B | Module 07 |
+| Q-PYTHON-035 | Imports, Modules & Packaging | single | 2 | B | Module 07 |
+| Q-PYTHON-036 | CPython Internals & Bytecode | single | 1 | B | Module 08 |
+| Q-PYTHON-037 | CPython Internals & Bytecode | scenario | 2 | B | Module 08 |
+| Q-PYTHON-038 | CPython Internals & Bytecode | single | 2 | B | Module 08 |
+| Q-PYTHON-039 | CPython Internals & Bytecode | single | 3 | B | Module 08 |
+| Q-PYTHON-040 | CPython Internals & Bytecode | single | 2 | B | Module 08 |
+| Q-PYTHON-041 | Concurrency: GIL, Threads & Subinterpreters | single | 1 | B | Module 09 |
+| Q-PYTHON-042 | Concurrency: GIL, Threads & Subinterpreters | scenario | 2 | B | Module 09 |
+| Q-PYTHON-043 | Concurrency: GIL, Threads & Subinterpreters | single | 3 | B | Module 09 |
+| Q-PYTHON-044 | Concurrency: GIL, Threads & Subinterpreters | single | 2 | B | Module 09 |
+| Q-PYTHON-045 | Concurrency: GIL, Threads & Subinterpreters | single | 3 | B | Module 09 |
+| Q-PYTHON-046 | Asyncio & Structured Concurrency | single | 1 | B | Module 10 |
+| Q-PYTHON-047 | Asyncio & Structured Concurrency | scenario | 2 | A | Module 10 |
+| Q-PYTHON-048 | Asyncio & Structured Concurrency | single | 2 | B | Module 10 |
+| Q-PYTHON-049 | Asyncio & Structured Concurrency | scenario | 2 | B | Module 10 |
+| Q-PYTHON-050 | Asyncio & Structured Concurrency | single | 3 | B | Module 10 |
+| Q-PYTHON-051 | Testing Practice: Pytest & Hypothesis | single | 1 | C | Module 11 |
+| Q-PYTHON-052 | Testing Practice: Pytest & Hypothesis | single | 2 | B | Module 11 |
+| Q-PYTHON-053 | Testing Practice: Pytest & Hypothesis | scenario | 2 | B | Module 11 |
+| Q-PYTHON-054 | Testing Practice: Pytest & Hypothesis | single | 2 | B | Module 11 |
+| Q-PYTHON-055 | Testing Practice: Pytest & Hypothesis | single | 3 | B | Module 11 |
+| Q-PYTHON-056 | Performance Profiling & Optimization | single | 1 | B | Module 12 |
+| Q-PYTHON-057 | Performance Profiling & Optimization | scenario | 2 | A | Module 12 |
+| Q-PYTHON-058 | Performance Profiling & Optimization | single | 2 | B | Module 12 |
+| Q-PYTHON-059 | Performance Profiling & Optimization | single | 2 | B | Module 12 |
+| Q-PYTHON-060 | Performance Profiling & Optimization | single | 3 | B | Module 12 |
+| Q-PYTHON-061 | Production Python & Security | single | 1 | B | Module 13 |
+| Q-PYTHON-062 | Production Python & Security | scenario | 2 | B | Module 13 |
+| Q-PYTHON-063 | Production Python & Security | single | 2 | B | Module 13 |
+| Q-PYTHON-064 | Production Python & Security | single | 2 | B | Module 13 |
+| Q-PYTHON-065 | Production Python & Security | scenario | 3 | B | Module 13 |
+| Q-PYTHON-066 | Then vs Now & Evolution | single | 1 | C | Module 14 |
+| Q-PYTHON-067 | Then vs Now & Evolution | single | 2 | B | Module 14 |
+| Q-PYTHON-068 | Then vs Now & Evolution | scenario | 2 | A | Module 14 |
+| Q-PYTHON-069 | Then vs Now & Evolution | single | 3 | B | Module 14 |
+| Q-PYTHON-070 | Then vs Now & Evolution | single | 2 | A | Module 14 |
+| Q-PYTHON-071 | Cross-Cutting Architecture | single | 3 | B | Module 10 |
+| Q-PYTHON-072 | Cross-Cutting Architecture | single | 3 | B | Module 10 |
+| Q-PYTHON-073 | Cross-Cutting Architecture | single | 3 | B | Module 01 |
+| Q-PYTHON-074 | Cross-Cutting Architecture | scenario | 3 | B | Module 08 |
+| Q-PYTHON-075 | Cross-Cutting Architecture | single | 3 | B | Module 13 |
+| Q-PYTHON-076 | FastAPI & ASGI | single | 1 | C | Module 15 |
+| Q-PYTHON-077 | FastAPI & ASGI | scenario | 2 | B | Module 15 |
+| Q-PYTHON-078 | FastAPI & ASGI | single | 1 | B | Module 15 |
+| Q-PYTHON-079 | FastAPI & ASGI | multi | 2 | A, B | Module 15 |
+| Q-PYTHON-080 | FastAPI & ASGI | scenario | 2 | B | Module 15 |
+
+## Timed Mock Examination: Staff Python Engineer Loop
 
 **Duration:** 90 Minutes  
 **Passing Threshold:** 80% (32 / 40 Points)  
@@ -1726,7 +1811,7 @@ class EventNode:
         child._parent_ref = weakref.ref(self)
 ```
 
-- Ref: [modules/03-data-model-and-dunder-protocols.md](../modules/03-data-model-and-dunder-protocols.md#5-memory-optimization-with-__slots__), [modules/08-cpython-internals-and-bytecode.md](../modules/08-cpython-internals-and-bytecode.md#4-the-cyclic-garbage-collector)
+- Ref: [modules/03-data-model-and-dunder-protocols.md](../modules/03-data-model-and-dunder-protocols.md#5-memory-optimization-with-__slots__), [modules/08-cpython-internals-and-bytecode.md](../modules/08-cpython-internals-and-bytecode.md#4-the-cyclic-garbage-collector), https://docs.python.org/3/reference/datamodel.html#slots, https://docs.python.org/3/library/gc.html
 
 </details>
 
@@ -1788,7 +1873,7 @@ async def ingest_pipeline(ws, db_pool, max_concurrency: int = 20, max_queue: int
             w.cancel()
 ```
 
-- Ref: [modules/10-asyncio-internals-and-structured-concurrency.md](../modules/10-asyncio-internals-and-structured-concurrency.md#2-structured-concurrency-asynciotaskgroup), [modules/10-asyncio-internals-and-structured-concurrency.md](../modules/10-asyncio-internals-and-structured-concurrency.md)
+- Ref: [modules/10-asyncio-internals-and-structured-concurrency.md](../modules/10-asyncio-internals-and-structured-concurrency.md#2-structured-concurrency-asynciotaskgroup), [modules/10-asyncio-internals-and-structured-concurrency.md](../modules/10-asyncio-internals-and-structured-concurrency.md), https://docs.python.org/3/library/asyncio-task.html#asyncio.TaskGroup, https://docs.python.org/3/library/asyncio-queue.html#asyncio.Queue.shutdown
 
 </details>
 
@@ -1838,7 +1923,7 @@ class ValidatedField[T]:
         setattr(instance, self.private_name, value)
 ```
 
-- Ref: [modules/04-descriptors-metaclasses-and-attributes.md](../modules/04-descriptors-metaclasses-and-attributes.md#13-automatic-identifier-binding-__set_name__-pep-487), [modules/06-type-system-and-annotations.md](../modules/06-type-system-and-annotations.md#11-type-parameter-defaults-pep-696)
+- Ref: [modules/04-descriptors-metaclasses-and-attributes.md](../modules/04-descriptors-metaclasses-and-attributes.md#13-automatic-identifier-binding-__set_name__-pep-487), [modules/06-type-system-and-annotations.md](../modules/06-type-system-and-annotations.md#11-type-parameter-defaults-pep-696), https://docs.python.org/3/reference/datamodel.html#object.__set_name__, https://peps.python.org/pep-0696/
 
 </details>
 
@@ -1876,6 +1961,6 @@ You are designing a high-compute fraud detection engine that evaluates complex m
    - **Rationale**: For sub-10ms latency, the serialization overhead of `multiprocessing` IPC exceeds the budget. Shared memory access to fraud feature graphs in `python3.15t` allows 64 cores to process feature calculations with sub-millisecond thread handoffs.
    - **Migration**: Guard shared cache writes with reader-writer locks (`threading.Lock`), run test suites under ThreadSanitizer (`-X dev`), and ensure all native C/Rust dependencies publish free-threaded wheels.
 
-- Ref: [modules/09-concurrency-gil-threads-and-subinterpreters.md](../modules/09-concurrency-gil-threads-and-subinterpreters.md#2-free-threaded-cpython-pep-703--pep-779), [modules/09-concurrency-gil-threads-and-subinterpreters.md](../modules/09-concurrency-gil-threads-and-subinterpreters.md)
+- Ref: [modules/09-concurrency-gil-threads-and-subinterpreters.md](../modules/09-concurrency-gil-threads-and-subinterpreters.md#2-free-threaded-cpython-pep-703--pep-779), [modules/09-concurrency-gil-threads-and-subinterpreters.md](../modules/09-concurrency-gil-threads-and-subinterpreters.md), https://docs.python.org/3/howto/free-threading-python.html, https://docs.python.org/3/library/concurrent.interpreters.html
 
 </details>

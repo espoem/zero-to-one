@@ -288,6 +288,36 @@ PostgreSQL sequences allocate numbers via lock-free shared memory atomic increme
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `ALTER TABLE ... ADD CONSTRAINT ... NOT VALID` failing later during `VALIDATE CONSTRAINT` after backfill drift**
+
+- **Naive assumption / failure mode:** A migration adds a `CHECK` or foreign-key constraint `NOT VALID`, assumes new writes cover all cases, and schedules `VALIDATE CONSTRAINT` inside an automated deploy gate without auditing legacy rows first.
+- **Mechanism and observable signal:** New writes are enforced immediately, while historical violating rows stay hidden until `VALIDATE CONSTRAINT` runs its `SHARE UPDATE EXCLUSIVE` scan and aborts with `ERROR: check constraint ... is violated by some row` (or foreign-key violation), leaving `pg_constraint.convalidated = false` and keeping the planner from trusting the constraint for predicate pruning.
+- **Production practice and trade-off:** Query for offending historical rows and repair them before invoking `VALIDATE CONSTRAINT`, and monitor `pg_constraint` for `convalidated = false`; two-phase validation avoids prolonged `ACCESS EXCLUSIVE` locks at the cost of a brief window where legacy data does not yet satisfy the invariant.
+
+**Case 2: `TOAST` amplification on wide `jsonb` or `text` columns updated repeatedly**
+
+- **Naive assumption / failure mode:** Engineers store large blobs inside a row updated on unrelated metadata columns (such as `updated_at`), expecting PostgreSQL to compress and store the unchanged value only once.
+- **Mechanism and observable signal:** Any non-HOT update or modification to a toasted column writes a fresh row version referencing old or new `pg_toast_<oid>` chunks; updating a toasted column directly duplicates 2 KB chunks in `pg_toast_<oid>`, inflating table total size (`pg_total_relation_size`) far past `pg_relation_size`, while `pglz` compression burns backend CPU on already compressed binaries.
+- **Production practice and trade-off:** Split frequently mutated status fields into a narrow table, switch pre-compressed payloads to `SET STORAGE EXTERNAL`, and use `COMPRESSION lz4` for fast variable text; extra joins trade minor read complexity for dramatically lower WAL volume and CPU overhead.
+
+## Expert and Niche Boundary Cases
+
+- **NaN and floating-point drift in financial columns — Trigger:** Binary `float8` stores base-10 decimals such as `0.1` and `0.2`, or `numeric` accepts `'NaN'::numeric` when unchecked. **Observable signal:** Equality assertions like `(0.1::float8 + 0.2::float8) = 0.3::float8` evaluate `false`; `'NaN'` silently sorts higher than all finite `numeric` values and breaks aggregates unless filtered. **Blast radius:** Silent ledger penny drift and misordered financial reports. **Decision/containment rule:** Store monetary amounts as `numeric(p, s)` with explicit `CHECK (amount <> 'NaN'::numeric AND amount >= 0)` constraints where appropriate. Proof: [`../examples/02-modeling-constraints.test.ts`](../examples/02-modeling-constraints.test.ts) › `"float8 0.1 + 0.2 diverges from 0.3 while numeric evaluates exact equality"` — asserts `(0.1::float8 + 0.2::float8) = 0.3::float8` is `false` while the `numeric` expression is `true`.
+- **Unvalidated constraint blocks planner optimization — Trigger:** A constraint remains `NOT VALID` (`convalidated = false`) after creation because historical rows were not cleaned before validation. **Observable signal:** New violating inserts fail immediately, `pg_constraint.convalidated` reports `false`, and `VALIDATE CONSTRAINT` raises `violated by some row`. **Blast radius:** Constraint exclusion/pruning cannot rely on the rule, and legacy invalid data stays live in queries and replicas. **Decision/containment rule:** Treat `convalidated = false` as an incomplete migration alert and run cleanup + `VALIDATE CONSTRAINT` under `lock_timeout`. Proof: [`../examples/02-modeling-constraints.test.ts`](../examples/02-modeling-constraints.test.ts) › `"NOT VALID check constraint allows pre-existing violation while blocking new violating inserts"` — asserts `convalidated` is `false`, new negative inserts fail, and `VALIDATE CONSTRAINT` rejects the pre-existing violating row.
+- **PostgreSQL 18 `VIRTUAL` generated column direct write rejection — Trigger:** Application ORMs send explicit values for columns declared `GENERATED ALWAYS AS (...) VIRTUAL` (or attempt to treat them as stored defaults). **Observable signal:** Writes fail with `cannot insert a non-DEFAULT value into column` and `pg_attribute.attgenerated = 'v'` reports virtual generation. **Blast radius:** Failed bulk inserts or migrations when mixed with ORM schemas that enumerate all table columns. **Decision/containment rule:** Explicitly project non-generated column lists on `INSERT`/`UPDATE` and use expression indexes when querying virtual columns selectively. Proof: [`../examples/02-modeling-constraints.test.ts`](../examples/02-modeling-constraints.test.ts) › `"PostgreSQL 18 virtual generated column computes on read and rejects direct inserts"` — asserts read-time calculation returns `50` and inserting an explicit value into `total` rejects with `/cannot insert a non-DEFAULT value/i`.
+- **Rolled-back transactions leave permanent identity gaps — Trigger:** Concurrent or failing transactions call `nextval()` / insert into `GENERATED ALWAYS AS IDENTITY` and abort before commit. **Observable signal:** Subsequent committed rows skip numeric IDs (for example `1` followed by `3`) with no catalog error. **Blast radius:** Breaks legal invoice or audit regulations that erroneously assume contiguous database primary keys. **Decision/containment rule:** Use identity columns for surrogate uniqueness only; implement gapless numbering via a serialized counter table (`FOR UPDATE`) scoped to a narrow document-issuance transaction. Proof: [`../examples/02-modeling-constraints.test.ts`](../examples/02-modeling-constraints.test.ts) › `"aborted transaction does not recycle allocated sequence values leaving a permanent gap"` — asserts row IDs are `[1, 3]` after an aborted transaction between two committed inserts.
+
+## Continuity
+
+- **Previous module:** [Module 01: Architecture, Process Model, Memory & Storage Anatomy](01-architecture-process-memory-and-storage.md)
+- **Next module:** [Module 03: SQL Querying, Filtering, Joins & Mutations](03-sql-querying-filtering-and-joins.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — Ordered route stop 2 (physical data types, TOAST, and integrity constraints).
+- **Cross-track ownership:** [data-systems · Module 01 §2: Normalization Theory: Functional Dependencies to BCNF](../../../architecture/data-systems/modules/01-data-models-and-query-languages.md#2-normalization-theory-functional-dependencies-to-bcnf) owns relational normalization theory; this track adds PostgreSQL's `numeric`, `timestamptz`, `uuidv7()`, TOAST, `VIRTUAL` generated columns, and `WITHOUT OVERLAPS`.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Why does an unindexed foreign key column represent a severe availability risk on high-throughput database clusters?</summary>

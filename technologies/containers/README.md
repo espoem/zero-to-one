@@ -15,6 +15,8 @@ Before diving into this track, you should be familiar with foundational concepts
 - [`../../architecture/data-systems/README.md`](../../architecture/data-systems/README.md) (Storage engines, page caches, write-ahead logs, and file system mechanics)
 - [`../nodejs/README.md`](../nodejs/README.md) (Runtime memory management, garbage collection, and signal handling)
 
+Follow the ordered route and per-module mastery ladder in [`STUDY-PATH.md`](STUDY-PATH.md).
+
 ## Syllabus
 
 | Module | Title | Core Topics |
@@ -59,7 +61,7 @@ This track prepares engineers for professional cloud-native certifications and r
 3. **Mirantis Docker Certified Associate (DCA)**:
    - **Status**: Legacy / superseded by modern CNCF cloud-native certifications (CKAD/CKS). Legacy Docker daemon-centric concepts are retained in Then vs Now comparisons.
 
-4. **Senior Infrastructure & Platform Engineering Interview Loop**:
+4. **Infrastructure & Platform Engineering Interview Loop**:
    - **Format**: Multi-round system design, Linux systems debugging, and container runtime architecture deep-dives.
    - **Coverage**: OCI runtime specifications, Linux kernel isolation primitives (namespaces, cgroups v2, OverlayFS), rootless networking (pasta), daemonless engines (Podman), and secure software supply chains (SLSA).
 

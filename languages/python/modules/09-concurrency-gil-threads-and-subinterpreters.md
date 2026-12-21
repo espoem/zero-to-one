@@ -164,6 +164,35 @@ flowchart TD
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `spawn` workers re-import the entry module and repeat side effects**
+
+- **Naive assumption / failure mode:** Moving to the `spawn` start method is expected to isolate only worker computation, while top-level module code is assumed to run once in the parent.
+- **Mechanism and observable signal:** Each spawned child starts a fresh interpreter and imports the main module under `__mp_main__`; unguarded top-level setup such as migrations, metric registration, or file creation runs once per worker, producing duplicate records or races; the observable signal is duplicated log lines or initialization counts multiplied by worker count.
+- **Production practice and trade-off:** Guard the process entry point with `if __name__ == "__main__":` and move setup into explicit worker initializer functions; the trade-off is a small amount of initialization plumbing in exchange for predictable startup side effects across platforms.
+
+**Case 2: Importing a non-free-threaded extension silently re-enables the GIL**
+
+- **Naive assumption / failure mode:** A service runs on a free-threaded build and assumes CPU-bound Python threads will scale because the interpreter binary was built without the GIL.
+- **Mechanism and observable signal:** Importing a C extension that does not declare free-threading support causes CPython to re-enable the GIL at runtime with a warning, so from that import onward threads serialize on bytecode execution even though the build flag is enabled; the observable signal is a runtime warning plus `sys._is_gil_enabled()` flipping to `True` and missing multi-core scaling.
+- **Production practice and trade-off:** Verify every extension wheel's free-threading support, assert GIL state after all imports in a startup check, and keep a GIL-enabled fallback deployment until the dependency set is complete; the trade-off is a larger compatibility matrix in exchange for real parallelism.
+
+## Expert and Niche Boundary Cases
+
+- **Switch interval is a hint, not a preemption guarantee — Trigger:** A thread enters a long-running C call that does not release the GIL, or a high-priority thread competes with CPU-bound Python loops while `sys.setswitchinterval` is tuned. **Observable signal:** Other Python threads wait far longer than the configured interval before acquiring the GIL because the interval only controls when the eval loop offers to drop it. **Blast radius:** Latency-sensitive request threads starve behind extension code or tight bytecode loops. **Decision/containment rule:** Release the GIL in native extensions, move blocking or CPU-heavy work to native code, processes, or subinterpreters, and treat the switch interval as a tuning knob rather than a scheduler guarantee. Proof: non-executable — the pytest suite has no test showing a long-running C call or busy loop ignores `sys.setswitchinterval`; `test_gil_switch_interval_inspection` covers get/set only; see [§1.2](#12-the-switch-interval--when-the-gil-is-released).
+- **Non-daemon threads keep the process alive after main returns — Trigger:** A service creates worker threads without joining them or marking them as daemon threads, then receives a shutdown signal. **Observable signal:** The main function returns but the interpreter waits for non-daemon threads to exit, so the container exceeds its grace period and receives `SIGKILL`; the observable signal is truncated logs and dropped in-flight work. **Blast radius:** Graceful shutdown and rolling deployments for multi-threaded services. **Decision/containment rule:** Track every thread explicitly, signal a shutdown event, and join threads within the grace budget; use daemon threads only for disposable work that can be abandoned. Proof: non-executable — the pytest suite has no test observing a non-daemon worker thread keep the interpreter alive after main returns; see [§1](#1-the-global-interpreter-lock-gil).
+- **Executor workers and arguments must be picklable — Trigger:** `ProcessPoolExecutor.submit` receives a lambda, nested function, or unpicklable object argument. **Observable signal:** The future fails with `PicklingError` or `AttributeError` while the parent process continues running; the observable signal is a worker pool that appears alive but never completes tasks. **Blast radius:** Process pools wrapping request handlers or closure-built callbacks. **Decision/containment rule:** Submit module-level functions and explicitly serializable payloads, and validate worker payloads in preflight before accepting production traffic. Proof: non-executable — the pytest suite runs a picklable top-level worker through `ProcessPoolExecutor` (`test_process_pool_executor_parallel_computation`) but has no unpicklable lambda/nested-function failure test; see [§3](#3-multiprocessing--os-process-start-methods).
+
+## Continuity
+
+- **Previous module:** [Module 08: CPython Internals, Bytecode & Garbage Collection](08-cpython-internals-and-bytecode.md) explained reference counts and memory safety under the interpreter; this module covers what happens when multiple threads share that runtime.
+- **Next module:** [Module 10: Asyncio Internals & Structured Concurrency](10-asyncio-internals-and-structured-concurrency.md) focuses on cooperative single-threaded concurrency and its cancellation and context-propagation contracts.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — this is stop 09 of 15 on the ordered route, covering the GIL, free-threaded CPython, process start methods, and PEP 734 subinterpreters.
+- **Cross-track ownership:** [algorithms/dsa · Module 14 §2: Concurrency Primitives and Lock-Free Data Structures](../../../algorithms/dsa/modules/14-parallel-algorithms-concurrency-and-interview-execution.md#2-concurrency-primitives-and-lock-free-data-structures) owns language-neutral locks, data-race theory, and lock-free structures; this track adds the GIL, biased reference counting, free-threaded builds, process start methods, and subinterpreters.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Why does multi-threading in standard CPython fail to speed up CPU-bound programs?</summary>

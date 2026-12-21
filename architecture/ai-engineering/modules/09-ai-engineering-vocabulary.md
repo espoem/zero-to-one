@@ -281,6 +281,35 @@ The hard part is the key: derive it from a persisted operation identity (`tenant
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Ambiguous vocabulary masking missing enforcement boundaries in design review**
+
+- **Naive assumption / failure mode:** A team labels regex input filtering as "capability-tracking isolation" and reports `pass@5` scores in release memos as "reliability," assuming shared buzzwords mean equivalent controls.
+- **Mechanism and observable signal:** Reviewers assume deterministic authorization and single-run consistency exist when neither is implemented; post-launch audits uncover prompt-injection tool misuse and flaky single-attempt failures that contradicted optimistic design docs.
+- **Production practice and trade-off:** Standardize terms against this lexicon and `GLOSSARY.md` in RFC templates, requiring concrete failure-mode assertions (`pass^k` vs `pass@k`, harness allow-list vs input filter); trade stricter PR terminology checks for unambiguous architectural reviews.
+
+**Case 2: Arguments-only idempotency keys collapsing two intentional identical actions**
+
+- **Naive assumption / failure mode:** An engineer derives a tool's idempotency key solely from `hash(canonicalArgs)` (`${tenant}:${tool}:${hash(args)}`), assuming identical arguments always represent retries of the same call.
+- **Mechanism and observable signal:** Two distinct legitimate actions with matching payloads (such as two separate `$25` credits for one customer in the same billing window) collide on the same `settled` cache entry; the second write silently returns the first receipt without executing.
+- **Production practice and trade-off:** Derive idempotency keys from persisted operation identity `(tenant, runId, stepId, tool)` and store the canonical args hash separately to reject mismatched payload reuse; trade passing explicit run/step IDs through the harness for exact retry safety without dropping valid duplicate requests.
+
+## Expert and Niche Boundary Cases
+
+- **Lexicon-to-glossary bijection drift on term additions — Trigger:** Adding a new concept row in Module 09's vocabulary tables without adding the matching bilingual entry in `GLOSSARY.md`. **Observable signal:** Automated terminology verification fails listing the exact unindexed table term. **Blast radius:** Track docs and exam explanations diverge on canonical English ↔ Czech terms across modules. **Decision/containment rule:** Update Module 09 and `GLOSSARY.md` in the same change and keep the vocabulary invariant suite green. Proof: [`../examples/05-ai-engineering-vocabulary-invariants.test.ts`](../examples/05-ai-engineering-vocabulary-invariants.test.ts) › `"indexes every term the module teaches"` — asserts every bolded vocabulary table term in Module 09 resolves to a normalized entry in `GLOSSARY.md`.
+- **Duplicate glossary terms hiding conflicting definitions — Trigger:** Appending a synonym or duplicate row to `GLOSSARY.md` during a multi-module edit without deduplicating normalized keys. **Observable signal:** The vocabulary suite reports colliding normalized term names with both line numbers. **Blast radius:** Conflicting definitions and translations propagate into downstream cheatsheets and reviews. **Decision/containment rule:** Keep one canonical entry per normalized term in `GLOSSARY.md` and cross-reference aliases inside prose. Proof: [`../examples/05-ai-engineering-vocabulary-invariants.test.ts`](../examples/05-ai-engineering-vocabulary-invariants.test.ts) › `"keeps glossary terms unique"` — asserts zero duplicate normalized terms across the `GLOSSARY.md` lexicon section.
+- **Treating irreversible external actions as undoable saga steps — Trigger:** Placing an outbound email or third-party webhook notification early in a multi-step agent workflow that relies on compensating rollback on downstream failure. **Observable signal:** Downstream failure invokes compensation on database records, yet external recipients still receive the already-sent notification with no technical undo path. **Blast radius:** Permanent user confusion, compliance exposure, or unrecoverable external notifications. **Decision/containment rule:** Order irreversible side effects last or gate them behind explicit HITL approval tiers; see [§4](#4-tool-use-protocols-and-side-effects). Proof: non-executable — compensating external notifications requires live third-party integrations outside `../examples/`.
+
+## Continuity
+
+- **Previous module:** [Module 08: Fine-Tuning, Alignment & Post-Training](08-finetuning-alignment-and-post-training.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-seven-stages-nine-modules) — Stage 7 (Shared language & capstone).
+- **Cross-track ownership:** [system-design · Module 25 §4.4: Bounded Agent Loops, Tool-Boundary Authorization, and OWASP LLM Top 10:2025 Mapping](../../system-design/modules/25-reliable-ai-systems.md#44-bounded-agent-loops-tool-boundary-authorization-and-owasp-llm-top-102025-mapping) owns distributed bounded-loop composition; this track owns the AI engineering vocabulary lexicon itself.
+- **Cross-track ownership:** [system-design · Module 14 §6: LLM Serving & ChatGPT Architecture](../../system-design/modules/14-canonical-designs-transactional-and-staff.md#6-llm-serving--chatgpt-architecture-modern-2026-staff-design) owns KV-cache, PagedAttention, and serving internals summarized in §5; this track owns the shared glossary terms and failure-mode definitions.
+
+---
+
 ## 9. Interview Drill
 
 **Q1. Why is `pass^k` the right metric for a tool-using agent, while `pass@k` is right for code generation with a test oracle?**

@@ -228,6 +228,162 @@ mise exec -- npm run build     # Vite 8 production bundle
 
 ---
 
+## Pseudocode and Reference Implementations
+
+<!-- algorithm: DEBOUNCE_FSM lib=../examples/lib/14-debounce-machine.ts#DebounceMachine -->
+
+The debounce machine from §3 is a pure five-state transition table in [`examples/lib/14-debounce-machine.ts`](../examples/lib/14-debounce-machine.ts), modelled by the bounded TLA-ts spec [`examples/tla/14-debounce-fsm.tla.ts`](../examples/tla/14-debounce-fsm.tla.ts).
+
+```text
+DEBOUNCE_FSM(event, state, edge)
+ 1  if state.status = disposed then return (state, none)
+ 2  case event of INVOKE(payload):
+ 3      if state.status = idle and edge = trailing then return (waitingTrailing(payload, timer), setTimer)
+ 4      if state.status = idle then return (coolingLeading(timer), fire payload)    // leading | both
+ 5      if state.status = waitingTrailing then return (waitingTrailing(payload, timer), resetTimer)
+        // invariant: timer is active in every waitingTrailing/coolingLeading/coolingWithPending state and pending exists only in *Trailing/*WithPending states
+ 6      if state.status = coolingLeading and edge = leading then return (coolingLeading(timer), resetTimer)
+ 7      if state.status = coolingLeading and edge = trailing then return (waitingTrailing(payload, timer), resetTimer)
+ 8      if state.status = coolingLeading then return (coolingWithPending(payload, timer), resetTimer)  // both
+ 9      return (coolingWithPending(payload, timer), resetTimer)
+10  case event of TIMER:
+11      if state.status = coolingLeading then return (idle, none)
+12      if state.status ∈ {waitingTrailing, coolingWithPending} then return (idle, fire state.pending)
+13      return (state, none)
+14  case event of FLUSH:
+15      if state.status ∈ {waitingTrailing, coolingWithPending} then return (idle, fire state.pending)
+16      if state.status = coolingLeading then return (idle, none)
+17      return (state, none)
+18  case event of CANCEL: return (idle, none)
+19  case event of DISPOSE: return (disposed, cancelTimer)
+```
+
+**Invariants and correctness.** Each branch constructs a state whose `timerActive` and `pending` fields match its status, so `debounceStateShape` holds inductively from the initial idle state; `disposed` is absorbing and returns no effect, so no callback can fire after disposal. `flush` and `timerFires` deliver the stored pending payload exactly once and clear it.
+
+**Complexity.** $O(1)$ time and space per event, $O(1)$ memory.
+
+**Optimizations:** Store the state as a single tagged union instead of independent booleans and nullable fields, trading a few more union cases for eliminating impossible flag combinations; clear the timer eagerly in `cancel`/`dispose`, trading one host call for preventing late callbacks.
+
+<!-- algorithm: THROTTLE_FSM lib=../examples/lib/14-throttle-machine.ts#ThrottleMachine -->
+
+The throttle machine from §3 keeps the latest call made during a cooldown in [`examples/lib/14-throttle-machine.ts`](../examples/lib/14-throttle-machine.ts), modelled by [`examples/tla/14-throttle-fsm.tla.ts`](../examples/tla/14-throttle-fsm.tla.ts).
+
+```text
+THROTTLE_FSM(event, state)
+ 1  if state.status = disposed then return (state, none)
+ 2  case event of INVOKE(payload):
+ 3      if state.status = idle then return (cooling(timer), fire payload)
+ 4      return (coolingWithQueued(payload, timer), none)    // latest call wins; existing timer kept
+        // invariant: queued is non-null exactly in coolingWithQueued, while timerActive holds in both cooling states
+ 5  case event of TIMER:
+ 6      if state.status = cooling then return (idle, none)
+ 7      if state.status = coolingWithQueued then return (cooling(timer), fire state.queued)
+ 8      return (state, none)
+ 9  case event of CANCEL: return (idle, cancelTimer)
+10  case event of DISPOSE: return (disposed, cancelTimer)
+```
+
+**Invariants and correctness.** `queued` is non-null only in `coolingWithQueued` and `timerActive` is true exactly in the cooling states, so `throttleStateShape` is preserved by every transition. When the interval ends with a queued call, the machine immediately starts the next cooldown and fires the latest queued payload once, so a burst collapses to the first and last calls rather than dropping the tail.
+
+**Complexity.** $O(1)$ per event and $O(1)$ memory.
+
+**Optimizations:** Overwrite the single `queued` slot in place instead of storing a queue, trading intermediate calls for constant space and matching throttle's trailing-edge semantics; keep the existing timer id on queued invokes, trading cooldown reset semantics for fewer timer operations.
+
+<!-- algorithm: COMPOSE_TRANSDUCERS lib=../examples/14-strict-fp-es2024-vs-es6/lib/es2024/collection.ts#composeTransducers -->
+
+The fused transducer pipeline from §4.1 lives in [`examples/14-strict-fp-es2024-vs-es6/lib/es2024/collection.ts`](../examples/14-strict-fp-es2024-vs-es6/lib/es2024/collection.ts).
+
+```text
+COMPOSE_TRANSDUCERS(transducers)
+ 1  return reducingFunction => (accumulator, input) =>
+ 2      step ← reducingFunction
+ 3      for index from last transducer down to first do
+            // invariant: step is the reducer transformed by every transducer to the right of the current index
+ 4          step ← transducer[index](step)
+ 5      return step(accumulator, input)
+```
+
+**Invariants and correctness.** Composing reducers right to left wraps the base reducer in every stage before the first element is processed; each stage sees the value produced by stages to its left, so the single pass equals chaining the eager operations. A `takeT` stage returning a reduced sentinel halts the outer loop immediately.
+
+**Complexity.** $O(k)$ setup time for $k$ stages and $O(n)$ total element visits with $O(1)$ intermediate arrays.
+
+**Optimizations:** Fuse filter/map/take into one loop instead of allocating one array per stage, trading one less readable reducer for $O(n)$ allocation savings; short-circuit on the reduced status, trading a status branch per element for stopping as soon as enough elements are emitted.
+
+<!-- algorithm: LENS_COMPOSE lib=../examples/14-strict-fp-es2024-vs-es6/lib/es2024/object.ts#composeLens -->
+
+The lens composition from §4.2 is implemented in [`examples/14-strict-fp-es2024-vs-es6/lib/es2024/object.ts`](../examples/14-strict-fp-es2024-vs-es6/lib/es2024/object.ts).
+
+```text
+LENS_COMPOSE(outer, inner)
+ 1  return {
+ 2      get: source => inner.get(outer.get(source)),
+ 3      // invariant: set writes through a copy-on-write outer update, leaving the source value unchanged
+ 4      set: (value, source) => outer.set(inner.set(value, outer.get(source)), source)
+ 5  }
+```
+
+**Invariants and correctness.** GetPut, PutGet, and PutPut follow compositionally from the two component lenses: reading composed getters applies the inner getter to the outer getter; writing first updates the inner focus (copy-on-write through `inner.set`) and then replaces the outer focus. Preserving source immutability keeps the three lens laws observable with structural sharing.
+
+**Complexity.** $O(d)$ time and space for a path of depth $d$ touched by copy-on-write; reading is $O(d)$.
+
+**Optimizations:** Compose lenses once at module load rather than rebuilding per call, trading shared state for fewer allocations; use structural sharing for untouched siblings, trading shallow copies along the path for reduced memory.
+
+<!-- algorithm: TRAMPOLINE lib=../examples/14-strict-fp-es2024-vs-es6/lib/es2024/function.ts#trampoline -->
+
+The stack-safe evaluator from §3.2 is implemented in [`examples/14-strict-fp-es2024-vs-es6/lib/es2024/function.ts`](../examples/14-strict-fp-es2024-vs-es6/lib/es2024/function.ts).
+
+```text
+TRAMPOLINE(initial)
+ 1  step ← initial
+ 2  while true do
+        // invariant: every step is either done(value) or more(thunk); the loop owns the only active frame
+ 3      if step.tag = done then return step.value
+ 4      step ← step.thunk()      // tail call becomes an ordinary loop iteration
+ 5  end
+```
+
+**Invariants and correctness.** Each `more` thunk is forced on the heap in the loop rather than through a recursive call, so call-stack depth stays constant while the sequence of steps is identical to the recursive definition. The first `done` carries the final accumulated value.
+
+**Complexity.** $O(n)$ time for $n$ thunks and $O(1)$ call-stack space, plus $O(n)$ heap for the chain if eagerly built.
+
+**Optimizations:** Represent deferred work as `more(thunk)` closures instead of recursive calls, trading heap allocations for constant stack; evaluate thunks lazily inside the loop so unforced tails cost nothing, trading a small dispatch branch per bounce.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A disposed debounce timer still fires after component unmount**
+
+- **Naive assumption / failure mode:** A component or request scope creates a debounced handler and relies on the returned wrapper being garbage-collected or on an optional `cancel` call, so teardown is skipped when the view unmounts.
+- **Mechanism and observable signal:** The five-state machine holds a host timer until `cancel`, `flush`, or `dispose` runs; without disposal the timer callback fires after teardown and invokes the wrapped callback, observable as a late network request or a state update against a destroyed scope.
+- **Production practice and trade-off:** Bind the wrapper with `using` in ES2024 (or `usingResource` in ES6) so `Symbol.dispose` clears the timer at scope exit; automatic cleanup costs a disposable binding per component and forces the wrapper's lifetime to match the scope.
+
+**Case 2: ES2024 and ES6 editions tokenize non-Latin text differently**
+
+- **Naive assumption / failure mode:** A product ships the ES2024 bundle to modern browsers and the ES6 fallback to older ones while assuming both produce identical slugs and search tokens for every locale.
+- **Mechanism and observable signal:** The ES2024 `words` implementation relies on Unicode property escapes and splits non-Latin scripts such as `ΑλφαΒητα 42`, whereas the ES6 edition uses ASCII regexes after `deburr` and only matches Latin text; the same title produces different slugs and cache keys, observable as 404s or cache misses for non-Latin routes.
+- **Production practice and trade-off:** Declare the tokenization delta a contract boundary: either route all locales through one canonicalisation service or restrict the ES6 fallback to Latin content; pinning one tokenizer removes duplicate code paths at the cost of shipping modern regex support or a polyfill to legacy clients.
+
+**Case 3: A custom loop ignores a transducer's reduced sentinel**
+
+- **Naive assumption / failure mode:** A hand-written consumption loop feeds elements through a composed transducer built with `takeT(4)` and assumes it stops exactly when four outputs have been produced.
+- **Mechanism and observable signal:** `takeT` only asks the outer loop to stop by returning a reduced status sentinel; the shared `transduce`/`transduceAdt` loop checks that status, while a custom eager loop that ignores it walks the entire input, observable as predicate visit counts far above the eight elements needed for four even squares from `1..100`.
+- **Production practice and trade-off:** Consume transducers only through the library's `transduce`/`intoArray` driver or check the reduced status in every loop step; adding status plumbing to custom loops keeps early termination correct at the cost of a branch per element.
+
+## Expert and Niche Boundary Cases
+
+- **Debounce and throttle FSMs make disposal deterministic — Trigger:** Driving a `debounce` with `{ edge: 'both' }` through leading fire, queued trailing call, `flush`, then `dispose`, alongside a throttled wrapper with a queued call. **Observable signal:** Debounce reports `idle → coolingLeading → coolingWithPending → idle → disposed`, `flush()` returns the pending length, a call after `dispose()` returns none, and throttle reports `cooling` then `coolingWithQueued` before disposal stops further output. **Blast radius:** Timer-driven wrappers with independent boolean flags allow impossible states and post-disposal firing; explicit status unions remove those states. **Decision/containment rule:** Treat the wrapper as a disposable finite-state machine, use `getState()` in tests to assert transitions, and cancel on teardown. Proof: [`../examples/14-strict-fp-es2024-vs-es6/strict-fp-parity.test.ts`](../examples/14-strict-fp-es2024-vs-es6/strict-fp-parity.test.ts) › `"enforces explicit debounce/throttle FSM states and deterministic disposal"` — asserts every state transition, the flushed pending value, post-dispose silence, and throttle's queued-then-disposed sequence.
+- **Fused transducers match eager pipelines and stop at `takeT` — Trigger:** Composing filter, map, and `takeT(4)` over `range(1, 100)` and comparing with an eager `filter().map().slice(0, 4)` pipeline. **Observable signal:** Both produce the same four squares, the predicate runs exactly `8` times, an ADT reducer stops after emitting `[10, 20, 30]`, and the lazy sequence inspects `9` elements to yield `[4, 7, 10]`. **Blast radius:** A transducer or driver that ignores the reduced status allocates and traverses the whole input, re-introducing the cost transducers exist to remove. **Decision/containment rule:** Drive transducers through `transduce`, `intoArray`, or `transduceAdt`, and treat reduced status as part of the reducer contract. Proof: [`../examples/14-strict-fp-es2024-vs-es6/strict-fp-parity.test.ts`](../examples/14-strict-fp-es2024-vs-es6/strict-fp-parity.test.ts) › `"proves transducer fusion matches eager pipelines and short-circuits lazily"` — asserts equality with the eager result, `visits === 8`, the ADT result `[10, 20, 30]`, and `lazyVisits === 9`.
+- **Composed lenses satisfy GetPut, PutGet, and PutPut on nested arrays — Trigger:** Composing `lensProp('scores')` with `lensIndex(0)` and applying `view`, `set`, and `over` to an immutable profile. **Observable signal:** Writing back the viewed value leaves the profile equal, reading after setting returns the written `Option`, the last of two writes wins identically to the second write alone, and an `over` bump updates only index `0` while the original array stays `[10, 20, 30]`. **Blast radius:** A composed lens that mutates the source or mishandles out-of-bounds indices breaks referential transparency and corrupts snapshots shared across calls. **Decision/containment rule:** Implement setters as pure copy-on-write functions, represent missing array slots as `Option`, and prove the three laws for every composed lens used by public update helpers. Proof: [`../examples/14-strict-fp-es2024-vs-es6/strict-fp-parity.test.ts`](../examples/14-strict-fp-es2024-vs-es6/strict-fp-parity.test.ts) › `"satisfies the three Lens laws (GetPut, PutGet, PutPut) on prop, index, and composed lenses"` — asserts all three laws for prop, composed, and index lenses plus source immutability under `over`.
+
+## Continuity
+
+- **Previous module:** [Module 13: Library Authoring, Type Performance, Type Tests & Migration](13-library-authoring-performance-and-type-tests.md) covered declaration emit, packaging checks, and type-test discipline; this module applies those rules to a full dual-profile strict FP library and its verification suite.
+- **Study path:** Final stop, 14 of 14, in the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route); branch into the exam bank or job-oriented routes from [STUDY-PATH.md](../STUDY-PATH.md#job-to-be-done-routes).
+- **Cross-track ownership:** [functional-programming · Module 12 §2: Trampolining (TailRec) and Heap-Reified Control Flow](../../../architecture/functional-programming/modules/12-effects-io-trampolining-st-and-streaming.md#2-trampolining-tailrec-and-heap-reified-control-flow) owns trampoline theory and stack-safety limits; this track adds the TypeScript `Bounce<T>` union, `trampoline` implementation, and 50,000-step parity test.
+- **Cross-track ownership:** [functional-programming · Module 03 §3: The Option and Either Algebras](../../../architecture/functional-programming/modules/03-algebraic-error-handling-and-totality.md#3-the-option-and-either-algebras) owns the `Option`/`Either` algebra and laws; this track adds erased TypeScript sum-type encodings, facade parity, and JSON derivation boundaries.
+- **Cross-track ownership:** [javascript · Module 10 §2: using and await using](../../../languages/javascript/modules/10-resource-management-temporal.md#2-using-and-await-using) owns explicit resource management runtime semantics; this track adds the parallel ES2024 `Symbol.dispose` and ES6 `usingResource` API typing and tests.
+
 ## Interview Drill
 
 ### 1. Why does `DotPath<T>` silently evaluate to `never` for an `interface` when constrained with `T extends Record<string, unknown>`?

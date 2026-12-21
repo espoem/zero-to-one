@@ -1,52 +1,15 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { chmodSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-
-interface FailedLogin {
-  user: string;
-  sourceIp: string;
-}
-
-function extractFailedLogins(lines: readonly string[]): FailedLogin[] {
-  const failures: FailedLogin[] = [];
-  const pattern = /Failed password for (?:invalid user )?(\S+) from (\S+)/;
-  for (const line of lines) {
-    const match = pattern.exec(line);
-    if (match) failures.push({ user: match[1]!, sourceIp: match[2]! });
-  }
-  return failures;
-}
-
-function sha256(content: Buffer | string): string {
-  return createHash('sha256').update(content).digest('hex');
-}
-
-function verifyDownload(content: Buffer | string, expectedDigest: string): boolean {
-  return sha256(content) === expectedDigest;
-}
-
-function isPrivateKeyModeSafe(mode: number): boolean {
-  return (mode & 0o077) === 0;
-}
-
-function exposedListeners(
-  ssLines: readonly string[],
-): Array<{ localAddress: string; port: string; pid: string }> {
-  const exposed: Array<{ localAddress: string; port: string; pid: string }> = [];
-  for (const line of ssLines) {
-    if (!/LISTEN/.test(line)) continue;
-    const match = /LISTEN\s+\d+\s+\d+\s+(\S+):(\d+)\s+.*?pid=(\d+)/.exec(line);
-    if (!match) continue;
-    const address = match[1]!;
-    if (address === '0.0.0.0' || address === '[::]' || address === '*') {
-      exposed.push({ localAddress: address, port: match[2]!, pid: match[3]! });
-    }
-  }
-  return exposed;
-}
+import {
+  exposedListeners,
+  extractFailedLogins,
+  isPrivateKeyModeSafe,
+  sha256,
+  verifyDownload,
+} from './lib/16-defender-linux-triage.ts';
 
 describe('Defender Linux triage helpers', () => {
   it('extracts only failed-password lines and groups by user/source IP', () => {

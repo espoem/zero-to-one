@@ -1,9 +1,9 @@
-# Senior Node.js Backend Interview: Question Bank (`interview`)
+# Experienced Node.js Backend Interview: Question Bank (`interview`)
 
-Original questions for the senior Node.js technical interview format described in [README.md](README.md). Content is derived from the official Node.js documentation and this track's modules; nothing reproduces or paraphrases real exam content or NDA material.
+Original questions for the experienced Node.js technical interview format described in [README.md](README.md). Content is derived from the official Node.js documentation and this track's modules; nothing reproduces or paraphrases real exam content or NDA material.
 
 - **Question types:** `single` (one correct answer), `multi` (select all that apply), `scenario` (production debugging and incident response), `ordering` (chronological or lifecycle sequence), `hands-on` (live coding verified with deterministic tests).
-- **Difficulty:** 1 = solid mid-level, 2 = senior engineer, 3 = deep internals and subtle edge cases.
+- **Difficulty:** 1 = solid mid-level, 2 = experienced engineer, 3 = deep internals and subtle edge cases.
 - **Answers** are collapsed in `<details>` blocks. Each provides the rationale, explains why every distractor is incorrect, and cites the teaching module anchor and official documentation URL.
 - Code snippets state explicitly whether execution occurs in CommonJS (`.cjs` / default `type`) or ECMAScript module (`.mjs` / `"type": "module"`) format.
 
@@ -1596,7 +1596,7 @@ In Node 26, how can sourcemaps be automatically parsed and applied to production
 
 Implement `promisifyOnce(fn)`: convert an asynchronous function `fn` that accepts an error-first callback `(err, result) => void` as its final argument into a function returning a Promise. Guard against double-callback invocations: if `fn` invokes its callback more than once (e.g. once with an error and later with a result), only the first settlement must apply; subsequent callback invocations must be ignored without raising unhandled rejections. Additionally, synchronous exceptions thrown inside `fn` must reject the Promise.
 
-- A) Implement in `examples/exam-solutions.ts` and verify with `examples/exam-hands-on.test.ts` suite `H1 · promisifyOnce`.
+- A) Implement in `examples/lib/exam-solutions.ts` and verify with `examples/exam-hands-on.test.ts` suite `H1 · promisifyOnce`.
 
 <details><summary>Answer</summary>
 
@@ -1626,6 +1626,7 @@ export function promisifyOnce<T = unknown>(
 }
 ```
 
+- Verification: [`examples/exam-hands-on.test.ts`](../examples/exam-hands-on.test.ts) › "guards against double callbacks: only first settlement applies"
 - Ref: [modules/04-async-control-flow-and-errors.md](../modules/04-async-control-flow-and-errors.md#1-three-generations-of-asynchronous-apis), https://nodejs.org/api/util.html
 
 </details>
@@ -1639,7 +1640,7 @@ Implement a length-prefixed `FrameDecoder` class extending `stream.Transform` in
 3. When emitting frames via `this.push()`, copy the payload slice to avoid pinning the upstream buffer slab in memory.
 4. On stream end (`_flush`), if unconsumed trailing bytes remain that do not form a complete frame, emit an error with `.code = 'E_TRUNCATED'`.
 
-- A) Implement in `examples/exam-solutions.ts` and verify with `examples/exam-hands-on.test.ts` suite `H2 · FrameDecoder`.
+- A) Implement in `examples/lib/exam-solutions.ts` and verify with `examples/exam-hands-on.test.ts` suite `H2 · FrameDecoder`.
 
 <details><summary>Answer</summary>
 
@@ -1687,6 +1688,7 @@ export class FrameDecoder extends Transform {
 }
 ```
 
+- Verification: [`examples/exam-hands-on.test.ts`](../examples/exam-hands-on.test.ts) › "reassembles frames split across arbitrary byte boundaries"
 - Ref: [modules/05-buffers-streams-backpressure.md](../modules/05-buffers-streams-backpressure.md#7-binary-protocols-framing-over-a-byte-stream), https://nodejs.org/api/stream.html
 
 </details>
@@ -1699,7 +1701,7 @@ Implement `writeWithBackpressure(writable, chunks)`: an asynchronous utility tha
 2. If `writable` emits an `'error'` or closes prematurely at any point during writing or waiting for drain, the function must reject immediately with that error.
 3. Event listeners attached to `writable` must be cleaned up on both completion and rejection to prevent listener leaks.
 
-- A) Implement in `examples/exam-solutions.ts` and verify with `examples/exam-hands-on.test.ts` suite `H3 · writeWithBackpressure`.
+- A) Implement in `examples/lib/exam-solutions.ts` and verify with `examples/exam-hands-on.test.ts` suite `H3 · writeWithBackpressure`.
 
 <details><summary>Answer</summary>
 
@@ -1757,6 +1759,7 @@ export async function writeWithBackpressure(
 }
 ```
 
+- Verification: [`examples/exam-hands-on.test.ts`](../examples/exam-hands-on.test.ts) › "pauses on write() false and waits for drain"
 - Ref: [modules/05-buffers-streams-backpressure.md](../modules/05-buffers-streams-backpressure.md#4-backpressure), https://nodejs.org/api/stream.html
 
 </details>
@@ -1770,7 +1773,7 @@ Implement `withTimeout(work, ms, parentSignal)`: an asynchronous control-flow fu
 3. If `parentSignal` was already aborted or aborts during execution, cancel immediately with `parentSignal.reason`.
 4. Timers and signal listeners must be cleaned up on settlement so no handles outlive the call.
 
-- A) Implement in `examples/exam-solutions.ts` and verify with `examples/exam-hands-on.test.ts` suite `H4 · withTimeout`.
+- A) Implement in `examples/lib/exam-solutions.ts` and verify with `examples/exam-hands-on.test.ts` suite `H4 · withTimeout`.
 
 <details><summary>Answer</summary>
 
@@ -1813,6 +1816,7 @@ export async function withTimeout<T>(
 }
 ```
 
+- Verification: [`examples/exam-hands-on.test.ts`](../examples/exam-hands-on.test.ts) › "rejects with TimeoutError when deadline is exceeded and aborts signal"
 - Ref: [modules/04-async-control-flow-and-errors.md](../modules/04-async-control-flow-and-errors.md#4-cancellation-in-node-apis), https://nodejs.org/api/globals.html
 
 </details>
@@ -1827,7 +1831,7 @@ Implement a fixed-size `WorkerPool` using `node:worker_threads` with a bounded t
 4. If a worker crashes or errors, only that worker's active task is rejected; the pool automatically spawns a replacement worker to restore capacity.
 5. `close()`: terminates all workers and rejects any pending queued tasks.
 
-- A) Implement in `examples/exam-solutions.ts` and verify with `examples/exam-hands-on.test.ts` suite `H5 · WorkerPool`.
+- A) Implement in `examples/lib/exam-solutions.ts` and verify with `examples/exam-hands-on.test.ts` suite `H5 · WorkerPool`.
 
 <details><summary>Answer</summary>
 
@@ -1911,6 +1915,7 @@ export class WorkerPool {
 }
 ```
 
+- Verification: [`examples/exam-hands-on.test.ts`](../examples/exam-hands-on.test.ts) › "rejects with queue full when capacity is exceeded"
 - Ref: [modules/09-concurrency-and-scaling.md](../modules/09-concurrency-and-scaling.md#3-worker-pools), https://nodejs.org/api/worker_threads.html
 
 </details>
@@ -1925,7 +1930,7 @@ Implement a graceful shutdown function `gracefulShutdown(server, deadlineMs)` fo
 4. As active requests complete, close their keep-alive connections so the server can terminate cleanly.
 5. If in-flight requests do not finish within `deadlineMs`, force termination of all remaining sockets via `server.closeAllConnections()` and resolve `{ forced: true }`; otherwise resolve `{ forced: false }`.
 
-- A) Implement in `examples/exam-solutions.ts` and verify with `examples/exam-hands-on.test.ts` suite `H6 · gracefulShutdown`.
+- A) Implement in `examples/lib/exam-solutions.ts` and verify with `examples/exam-hands-on.test.ts` suite `H6 · gracefulShutdown`.
 
 <details><summary>Answer</summary>
 
@@ -1967,9 +1972,99 @@ export function gracefulShutdown(server: Server, deadlineMs = 5000): Promise<{ f
 }
 ```
 
+- Verification: [`examples/exam-hands-on.test.ts`](../examples/exam-hands-on.test.ts) › "graceful shutdown waits for in-flight request to finish (forced === false)"
 - Ref: [modules/08-building-services.md](../modules/08-building-services.md#6-graceful-shutdown), https://nodejs.org/api/http.html
 
 </details>
+
+---
+
+## Scoring Key
+
+Complete answer key for all questions in this bank (the mock exam below samples 40 of them).
+
+| Question ID | Domain                           | Type     | Difficulty | Answer  | Target Module |
+| ----------- | -------------------------------- | -------- | ---------- | ------- | ------------- |
+| Q-NODE-001  | Runtime architecture             | single   | 1          | B       | Module 01     |
+| Q-NODE-002  | Runtime architecture             | scenario | 2          | B       | Module 01     |
+| Q-NODE-003  | Runtime architecture             | single   | 3          | C       | Module 01     |
+| Q-NODE-004  | Runtime architecture             | multi    | 1          | A, B, D | Module 01     |
+| Q-NODE-005  | Runtime architecture             | ordering | 2          | A       | Module 01     |
+| Q-NODE-006  | Event loop                       | single   | 1          | D       | Module 02     |
+| Q-NODE-007  | Event loop                       | single   | 2          | C       | Module 02     |
+| Q-NODE-008  | Event loop                       | single   | 3          | B       | Module 02     |
+| Q-NODE-009  | Event loop                       | ordering | 2          | B       | Module 02     |
+| Q-NODE-010  | Event loop                       | ordering | 3          | A       | Module 02     |
+| Q-NODE-011  | Event loop                       | scenario | 3          | B       | Module 02     |
+| Q-NODE-012  | Event loop                       | multi    | 2          | A, B, D | Module 02     |
+| Q-NODE-013  | Event loop                       | single   | 1          | C       | Module 02     |
+| Q-NODE-014  | Event loop                       | single   | 2          | B       | Module 02     |
+| Q-NODE-015  | Event loop                       | single   | 3          | B       | Module 02     |
+| Q-NODE-016  | Modules and packages             | single   | 1          | B       | Module 03     |
+| Q-NODE-017  | Modules and packages             | single   | 2          | B       | Module 03     |
+| Q-NODE-018  | Modules and packages             | single   | 3          | B       | Module 03     |
+| Q-NODE-019  | Modules and packages             | scenario | 2          | B       | Module 03     |
+| Q-NODE-020  | Modules and packages             | single   | 1          | B       | Module 03     |
+| Q-NODE-021  | Modules and packages             | multi    | 3          | A, B, C | Module 03     |
+| Q-NODE-022  | Modules and packages             | single   | 2          | B       | Module 03     |
+| Q-NODE-023  | Async control flow and errors    | single   | 1          | B       | Module 04     |
+| Q-NODE-024  | Async control flow and errors    | single   | 2          | C       | Module 04     |
+| Q-NODE-025  | Async control flow and errors    | multi    | 2          | A, B, C | Module 04     |
+| Q-NODE-026  | Async control flow and errors    | scenario | 3          | C       | Module 04     |
+| Q-NODE-027  | Async control flow and errors    | single   | 2          | B       | Module 04     |
+| Q-NODE-028  | Async control flow and errors    | ordering | 2          | A       | Module 04     |
+| Q-NODE-029  | Async control flow and errors    | single   | 3          | B       | Module 04     |
+| Q-NODE-030  | Buffers and streams              | single   | 1          | B       | Module 05     |
+| Q-NODE-031  | Buffers and streams              | single   | 2          | C       | Module 05     |
+| Q-NODE-032  | Buffers and streams              | single   | 2          | C       | Module 05     |
+| Q-NODE-033  | Buffers and streams              | scenario | 3          | B       | Module 05     |
+| Q-NODE-034  | Buffers and streams              | single   | 2          | B       | Module 05     |
+| Q-NODE-035  | Buffers and streams              | multi    | 2          | A, B, C | Module 05     |
+| Q-NODE-036  | Buffers and streams              | single   | 3          | B       | Module 05     |
+| Q-NODE-037  | Buffers and streams              | single   | 1          | A       | Module 05     |
+| Q-NODE-038  | Buffers and streams              | ordering | 2          | A       | Module 05     |
+| Q-NODE-039  | File system, processes and OS    | single   | 1          | B       | Module 06     |
+| Q-NODE-040  | File system, processes and OS    | scenario | 2          | B       | Module 06     |
+| Q-NODE-041  | File system, processes and OS    | single   | 3          | B       | Module 06     |
+| Q-NODE-042  | File system, processes and OS    | multi    | 2          | A, B    | Module 06     |
+| Q-NODE-043  | File system, processes and OS    | single   | 2          | B       | Module 06     |
+| Q-NODE-044  | File system, processes and OS    | single   | 3          | B       | Module 06     |
+| Q-NODE-045  | Networking and HTTP              | single   | 1          | B       | Module 07     |
+| Q-NODE-046  | Networking and HTTP              | scenario | 2          | B       | Module 07     |
+| Q-NODE-047  | Networking and HTTP              | single   | 2          | B       | Module 07     |
+| Q-NODE-048  | Networking and HTTP              | single   | 3          | C       | Module 07     |
+| Q-NODE-049  | Networking and HTTP              | multi    | 2          | A, B, C | Module 07     |
+| Q-NODE-050  | Networking and HTTP              | ordering | 2          | B       | Module 07     |
+| Q-NODE-051  | Networking and HTTP              | scenario | 3          | B       | Module 07     |
+| Q-NODE-052  | Building services                | single   | 1          | B       | Module 08     |
+| Q-NODE-053  | Building services                | scenario | 2          | B       | Module 08     |
+| Q-NODE-054  | Building services                | ordering | 2          | A       | Module 08     |
+| Q-NODE-055  | Building services                | single   | 3          | B       | Module 08     |
+| Q-NODE-056  | Building services                | multi    | 2          | A, B, C | Module 08     |
+| Q-NODE-057  | Building services                | scenario | 3          | B       | Module 08     |
+| Q-NODE-058  | Concurrency and scaling          | single   | 1          | B       | Module 09     |
+| Q-NODE-059  | Concurrency and scaling          | single   | 2          | B       | Module 09     |
+| Q-NODE-060  | Concurrency and scaling          | multi    | 2          | A, B, D | Module 09     |
+| Q-NODE-061  | Concurrency and scaling          | scenario | 3          | B       | Module 09     |
+| Q-NODE-062  | Concurrency and scaling          | single   | 2          | B       | Module 09     |
+| Q-NODE-063  | Concurrency and scaling          | single   | 3          | B       | Module 09     |
+| Q-NODE-064  | Memory and performance           | single   | 1          | B       | Module 10     |
+| Q-NODE-065  | Memory and performance           | single   | 2          | B       | Module 10     |
+| Q-NODE-066  | Memory and performance           | scenario | 3          | A       | Module 10     |
+| Q-NODE-067  | Memory and performance           | multi    | 2          | A, B, C | Module 10     |
+| Q-NODE-068  | Memory and performance           | single   | 3          | B       | Module 11     |
+| Q-NODE-069  | Memory and performance           | single   | 2          | B       | Module 11     |
+| Q-NODE-070  | Testing, security and operations | single   | 1          | B       | Module 12     |
+| Q-NODE-071  | Testing, security and operations | single   | 2          | B       | Module 13     |
+| Q-NODE-072  | Testing, security and operations | scenario | 3          | B       | Module 13     |
+| Q-NODE-073  | Testing, security and operations | scenario | 2          | B       | Module 14     |
+| Q-NODE-074  | Testing, security and operations | single   | 3          | B       | Module 14     |
+| Q-NODE-075  | Hands-on                         | hands-on | 2          | A       | Module 04     |
+| Q-NODE-076  | Hands-on                         | hands-on | 2          | A       | Module 05     |
+| Q-NODE-077  | Hands-on                         | hands-on | 2          | A       | Module 05     |
+| Q-NODE-078  | Hands-on                         | hands-on | 2          | A       | Module 04     |
+| Q-NODE-079  | Hands-on                         | hands-on | 3          | A       | Module 09     |
+| Q-NODE-080  | Hands-on                         | hands-on | 3          | A       | Module 08     |
 
 ---
 

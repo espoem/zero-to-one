@@ -2,39 +2,13 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fc from 'fast-check';
+import { decryptAESGCM, deriveHKDF, encryptAESGCM } from './lib/02-crypto-primitives.ts';
 
 /**
  * Module 02: Cryptographic Primitives for Software Engineers
  * Demonstrates AEAD encryption, tamper detection, GCM nonce-reuse catastrophe,
  * length extension attack mechanics, and constant-time comparison.
  */
-
-// Encrypt using AES-256-GCM (AEAD)
-function encryptAESGCM(plaintext: Buffer, key: Buffer, nonce: Buffer, aad?: Buffer) {
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, nonce);
-  if (aad) {
-    cipher.setAAD(aad);
-  }
-  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-  const authTag = cipher.getAuthTag();
-  return { ciphertext, authTag };
-}
-
-// Decrypt using AES-256-GCM (AEAD)
-function decryptAESGCM(
-  ciphertext: Buffer,
-  key: Buffer,
-  nonce: Buffer,
-  authTag: Buffer,
-  aad?: Buffer,
-): Buffer {
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key, nonce);
-  decipher.setAuthTag(authTag);
-  if (aad) {
-    decipher.setAAD(aad);
-  }
-  return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-}
 
 describe('Module 02: Cryptographic Primitives & Side-Channel Defenses', () => {
   const key = crypto.randomBytes(32);
@@ -126,11 +100,11 @@ describe('Module 02: Cryptographic Primitives & Side-Channel Defenses', () => {
     const salt = Buffer.from('salt_entropy_1234');
     const info = 'app-v1-encryption-key';
 
-    const derivedKey = crypto.hkdfSync('sha256', ikm, salt, info, 32);
+    const derivedKey = deriveHKDF(ikm, salt, info, 32);
     assert.equal(derivedKey.byteLength, 32);
 
     // Changing info context generates an orthogonal, completely independent key
-    const differentKey = crypto.hkdfSync('sha256', ikm, salt, 'app-v1-mac-key', 32);
+    const differentKey = deriveHKDF(ikm, salt, 'app-v1-mac-key', 32);
     assert.notDeepEqual(Buffer.from(derivedKey), Buffer.from(differentKey));
   });
 

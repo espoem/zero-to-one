@@ -142,6 +142,25 @@ Elasticsearch uses a **primary-backup** model (PacificA-style), not quorum write
 
 ---
 
+<!-- algorithm: SHARD_INDEX lib=../examples/lib/lucene.ts#Shard -->
+
+```text
+SHARD_INDEX(id, source, mapping, durability)
+ 1  validate source against mapping; on failure reject before taking a sequence number
+ 2  seqNo ← nextSeqNo
+ 3  nextSeqNo ← nextSeqNo + 1
+ 4  // invariant: seqNo = localCheckpoint + 1, so sequence numbers remain dense even for deletes and no-op updates
+ 5  if id is live in versions then mark its old copy deleted in searchable segments
+ 6  buffer.append(id, seqNo, source)
+ 7  versions.set(id, {seqNo, primaryTerm, source})
+ 8  translog.append(INDEX, id, seqNo, source)
+ 9  // invariant: under request durability every acknowledged write is fsynced in the translog prefix that crash recovery replays
+10  if durability = request then fsync(translog)
+11  return {_id: id, _seq_no: seqNo, result: created or updated}
+```
+
+**Optimizations:** The in-memory buffer defers segment construction until the next refresh instead of writing a segment per document; the translog is appends-only and one fsync amortises an entire `_bulk` batch (at the cost of scanning a longer replay prefix until flush trims it); mapping validation runs before sequence-number assignment so rejected documents never create gaps. The tested implementation is the `Shard` class in [`../examples/lib/lucene.ts`](../examples/lib/lucene.ts). Time: $O(\text{fields})$ validation and amortised $O(1)$ append per operation; refresh is $O(\text{buffer})$ segment construction; crash recovery replays $O(\text{fsynced translog ops})$.
+
 ## 3. From Buffer to Durable Segment: Refresh, Translog, Flush
 
 Lucene can only search **segments**. Writing a segment per document would be catastrophically slow, and fsyncing one per second would be too. Elasticsearch decouples three properties:
@@ -358,6 +377,34 @@ This matters in interviews because it inverts some classic advice: on serverless
    - _Fix:_ Check queues with `GET /_cat/thread_pool/write?v&h=node_name,name,active,queue,rejected`. Scale bulk batch sizes (5–15 MB per batch), introduce client-side backoff, or add data nodes to distribute shard write load.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Primary-term fencing rejects a retried write after failover**
+
+- **Naive assumption / failure mode:** A client that receives a timeout retries the same update with the last `_seq_no` it saw, and any live cluster node accepts it once the write succeeds elsewhere.
+- **Mechanism and observable signal:** The promoted primary has a higher `_primary_term`, so a request carrying the old `_primary_term` fails with HTTP 409 `version_conflict_engine_exception` showing required versus current primary term; replicas likewise reject replication requests from an outdated term.
+- **Production practice and trade-off:** Read the document or conflict response to refresh both `_seq_no` and `_primary_term`, then retry idempotently with a bounded retry budget; accepting the stale term without fencing would risk two primaries mutating the shard, while retrying too aggressively amplifies load during a failover.
+
+**Case 2: Dynamic mapping during a write-heavy pipeline serialises on the master**
+
+- **Naive assumption / failure mode:** A new JSON field in an indexed document is a local shard concern, so adding fields to a live pipeline does not affect write latency or availability.
+- **Mechanism and observable signal:** On an unmapped field the primary proposes a cluster-state update to the elected master and waits for it to be published and committed before indexing proceeds (§2); cluster-state version numbers increment per new field, indexing latency spikes, and a master outage or rejected publication returns errors to the write even though the shard is healthy.
+- **Production practice and trade-off:** Ship an explicit mapping or template with `dynamic: strict` before backfilling, and route user-controlled keys into `flattened`; the upfront mapping work trades flexibility for predictable write latency and bounded cluster state.
+
+## Expert and Niche Boundary Cases
+
+- **Deletes consume sequence numbers despite leaving no live document — Trigger:** A delete or a no-op update is accepted on a shard and a replica later compares local checkpoints. **Observable signal:** `_seq_no` advances by one for the delete, so the next write is not contiguous with the last live document's sequence number. **Blast radius:** Tooling that infers gaps from deleted ids misdiagnoses replica lag, and recovery leases advance over deleted operations too. **Decision/containment rule:** Treat sequence numbers as an operation stream, not a document version count; compute lag from local checkpoints only. Proof: [`../examples/02-architecture-nrt.test.ts`](../examples/02-architecture-nrt.test.ts) › `"sequence numbers are dense and monotonic per shard (deletes consume one too)"` — asserts every assigned `_seq_no` is contiguous and that a delete advances it.
+- **Open point-in-time readers pin segments across deletes and refreshes — Trigger:** A PIT or scroll reader is opened, then documents are deleted and refreshed while the reader remains open. **Observable signal:** The old reader still returns the deleted document, and the superseded segment files cannot be removed until the reader closes or expires. **Blast radius:** Long-lived PITs and forgotten scrolls hold disk space after merges and can starve a data node even when the live index is small. **Decision/containment rule:** Bound `keep_alive` to the export duration, monitor open search contexts, and close PITs explicitly; consistency for exports trades against segment retention. Proof: [`../examples/02-architecture-nrt.test.ts`](../examples/02-architecture-nrt.test.ts) › `"an open point-in-time reader keeps seeing the old view after deletes and refreshes"` — asserts the PIT still sees the deleted document after a refresh while a fresh search sees only the replacement.
+- **Batched query phase relies on associative top-k reduction — Trigger:** A search runs with the 9.5 batched query phase, where each data node partially reduces its local shards before the coordinator merges. **Observable signal:** The final hit list and scores match per-shard reduce only when the sort includes deterministic tiebreakers; ties are resolved identically by the shared comparator. **Blast radius:** A custom collector, non-deterministic scoring script or unstable tie order could produce different top-k groupings than a per-shard reduce. **Decision/containment rule:** Always add a unique tiebreaker such as `_id` or `_shard_doc` to ordered queries; treat the batching as a transport optimisation, not a semantic change. Proof: [`../examples/02-architecture-nrt.test.ts`](../examples/02-architecture-nrt.test.ts) › `"batched query phase (partial reduce per data node) returns the same top-k as per-shard reduce"` — property-checks that grouped and per-shard reductions return the identical top-k.
+
+## Continuity
+
+- **Previous module:** [Module 01: Search Fundamentals and the Lucene Realisation of IR Theory](01-search-fundamentals-and-ir-theory.md)
+- **Next module:** [Module 03: Mappings, Field Types, Index Templates and Runtime Fields](03-mappings-field-types-and-templates.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 2 (write path, NRT and read path).
+- **Cross-track ownership:** [data-systems · Module 02 §3: Append-Only Storage Engines: Log-Structured Merge-Trees (LSM)](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#3-append-only-storage-engines-log-structured-merge-trees-lsm) owns log-structured storage and compaction theory; this track adds Elasticsearch's refresh/translog/flush decoupling, merge policy defaults and segment lifecycle.
+- **Cross-track ownership:** [data-systems · Module 07 §1: Replication Architectures: Single-Leader, Multi-Leader, and Leaderless](../../../architecture/data-systems/modules/07-replication-mechanics-and-consensus.md#1-replication-architectures-single-leader-multi-leader-and-leaderless) and [distributed-systems · Module 07 §1: Raft Roles and State Transition Machine](../../../architecture/distributed-systems/modules/07-raft-consensus-deep-dive.md#1-raft-roles-and-state-transition-machine) own replication and consensus theory; this track adds primary-backup, sequence numbers, checkpoints, primary terms and Zen2's voting configuration.
 
 ## Interview Drill
 

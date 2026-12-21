@@ -209,6 +209,61 @@ export const layerStyles = defineLayerStyles({
 
 ---
 
+## 6.6 Reference procedure: theme config merge
+
+<!-- algorithm: MERGE_THEME_CONFIG lib=../examples/lib/06-theme-selectors.ts#mergeThemeConfig -->
+
+```text
+MERGE_THEME_CONFIG(presetTheme, userTheme)
+1  out ← shallow copy of presetTheme
+2  if userTheme has extend then out.extend ← recursive merge of presetTheme.extend and userTheme.extend
+3  // invariant: each non-extend tokens entry replaces only the same named preset entry
+4  for each (category, entries) in userTheme.tokens do out.tokens[category] ← entries
+5  if userTheme has breakpoints then out.breakpoints ← userTheme.breakpoints
+6  for each (key, value) in userTheme except extend, tokens, breakpoints do out[key] ← value
+7  return out
+```
+
+**Complexity:** O(number of top-level tokens categories + size of `extend`) time; shallow copies leave untouched preset categories shared by reference.
+
+**Optimizations:** Only the named token categories and the `extend` subtree are merged, so adding one color entry does not deep-copy every preset token; the trade-off is that consumers must not mutate shared preset subtrees after resolution.
+
+Implementation: [`examples/lib/06-theme-selectors.ts`](../examples/lib/06-theme-selectors.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: On-demand theme injection paints the default palette first**
+
+- **Naive assumption / failure mode:** A team applies a user-chosen theme on the client after hydration by calling `injectTheme` in an effect because the theme list is too large to ship statically.
+- **Mechanism and observable signal:** The server renders the default theme attribute and CSS; the first paint uses default colors, then the client appends the theme `<style>` and changes `data-panda-theme`, producing a visible color flash and layout/repaint work after hydration. The signal is a recorded paint sequence or screenshot showing default colors before the selected palette.
+- **Production practice and trade-off:** Read the theme choice from a cookie on the server, inline the selected `theme.css` in `<head>` and set the attribute before first paint; this costs an HTML head read and a per-request theme lookup in exchange for a flash-free first paint.
+
+**Case 2: `theme.tokens.colors` without `extend` drops preset palettes**
+
+- **Naive assumption / failure mode:** An app adds one brand color with `theme: { tokens: { colors: { brand: … } } }`, expecting the preset color palettes to remain and only `colors` to merge.
+- **Mechanism and observable signal:** In v2 a non-`extend` token category replaces only that named entry (`colors`), so preset colors such as `red`, `ink` or `white` disappear while spacing and radii stay; utility values that referenced those tokens no longer resolve and CSS snapshots lose the corresponding variables. The signal is missing palette tokens and unresolved token paths after adding a single brand scale.
+- **Production practice and trade-off:** Use `theme.extend.tokens.colors` (or `extend` at the appropriate level) and test resolved tokens; `extend` adds indirection in the config but preserves the preset vocabulary and upgrade path.
+
+**Case 3: A structural theme condition is defined for only one theme**
+
+- **Naive assumption / failure mode:** A team styles a brand-specific structural difference with `_themeForest` in shared component code and assumes a later theme inherits a sensible fallback.
+- **Mechanism and observable signal:** `_themeForest` compiles to a selector scoped to `[data-panda-theme=forest]`, so it applies only under forest; a newly added theme keeps the default structural layout and diverges visually (for example text-transform or spacing) even though its token palette is correct. The signal is a visual regression only in themes missing the structural rule.
+- **Production practice and trade-off:** Prefer token overrides for theme differences and reserve theme conditions for genuinely structural, explicitly documented exceptions; documenting exceptions costs maintenance and review effort but keeps new themes predictable.
+
+## Expert and Niche Boundary Cases
+
+- **On-demand theme CSS fails closed when its primitives were pruned — Trigger:** A theme is shipped on demand (`injectTheme`) while `optimize.removeUnusedTokens` prunes primitives that only the theme references. **Observable signal:** Injecting the theme CSS leaves the background computed as `rgba(0, 0, 0, 0)` because `var(--colors-black)` is undefined at computed-value time; adding the missing variable restores `rgb(0, 0, 0)`. **Blast radius:** Any on-demand theme that references primitives not used by statically scanned code. **Decision/containment rule:** Keep needed primitives or list themes in `staticCss.themes`, or disable `removeUnusedTokens` while shipping on-demand themes. Proof: non-executable — the injected-theme observation needs Playwright and sits inside a describe block guarded by a runtime skip flag, which the proof checker excludes from active leaf declarations; see [§6.3](#63-multi-brand-themes) and its e2e proof note.
+- **Dark mode switches semantic variables without new classes — Trigger:** A root container toggles the `.dark` class over semantic tokens. **Observable signal:** The recipe button background settles from `rgb(79, 70, 229)` (brand.600) to `rgb(99, 102, 241)` (brand.500) and back, while the element's class list stays unchanged. **Blast radius:** A hard-coded primitive color (or folded `token()` call) on a component bypasses this switch and stays light. **Decision/containment rule:** Read semantic tokens in components and toggle mode at a shared ancestor; poll computed styles in tests because recipe transitions settle asynchronously. Proof: non-executable — computed colors after a transition require Chromium and the React/Solid e2e builds inside a runtime-skipped describe block, not an active leaf test; see [§6.2](#62-color-mode).
+- **Plain utilities beat compositions in the nested layer — Trigger:** One element carries `textStyle: 'heading'` and a plain `fontSize` utility. **Observable signal:** `font-size` resolves to the utility value while other composition properties (for example `font-weight: 700`) still apply; declarations directly in `utilities` beat `utilities.compositions`. **Blast radius:** Teams expecting a `textStyle` utility to override individual typography properties get the opposite precedence. **Decision/containment rule:** Override individual properties only when intended and keep composition overrides deliberate; verify with computed styles. Proof: non-executable — the nested-layer computed-style assertion runs in the Playwright fixture describe block guarded by a runtime skip flag; see [§6.4](#64-compositions-text-styles-layer-styles-animation-styles).
+
+## Continuity
+
+- **Previous module:** [Module 05: Design Tokens and Semantic Tokens](05-design-tokens.md)
+- **Next module:** [Module 07: Recipes (`cva`) and Config Recipes](07-recipes-and-config-recipes.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 6 of 12 (modes, themes and compositions).
+- **Cross-track ownership:** [css · Module 10 §3: Automated Theming: `light-dark()` & `contrast-color()`](../../../languages/css/modules/10-color-theming-and-typography.md#3-automated-theming-light-dark--contrast-color) owns color-scheme and `light-dark()` theming; this track adds Panda's `_dark`/`_osDark` conditions, theme selector composition and FOUC notes.
+- **Cross-track ownership:** [css · Module 09 §1: Custom Property Mechanics & The IACVT Trap](../../../languages/css/modules/09-custom-properties-registered-and-functions.md#1-custom-property-mechanics--the-iacvt-trap) owns custom-property substitution and IACVT; this track adds semantic-token redeclarations and why pruned primitives turn into invalid computed values.
+
 ## Interview Drill
 
 <details><summary>1. How does Panda implement dark mode without JavaScript at runtime?</summary>

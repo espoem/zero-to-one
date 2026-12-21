@@ -402,6 +402,41 @@ All five mathematical and architectural proofs for this module are implemented i
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Two payers collide on one idempotency key**
+
+- **Naive assumption / failure mode:** After a client crash-retry bug, two different payers reuse the same idempotency key value for different transfers, and the coordinator deduplicates the second, legitimate payment as a replay of the first and silently drops it.
+- **Mechanism and observable signal:** Dedupe-hit telemetry shows hits whose authenticated sender or amount hash differs from the stored key record, and affected users hold authorizations with no corresponding ledger leg (see §2.3).
+- **Production practice and trade-off:** Scope every idempotency key by the authenticated account identity and bind it to a payload hash at first use, rejecting collisions with a distinct mismatch error instead of a replay acknowledgement; the trade-off is key-namespace bookkeeping at the coordinator in exchange for a client bug that can never eat a stranger's payment.
+
+**Case 2: Snapshot and phase table restored at different sequences**
+
+- **Naive assumption / failure mode:** A shard is restored from an object-storage snapshot taken at log sequence N, but its TC/C Phase Status Table lives in a store snapshotted at a different sequence, so restored balances include sender debits whose pending-hold records were lost in the gap.
+- **Mechanism and observable signal:** Post-restore rehearsal shows money vanishing exactly by the in-flight hold total at snapshot time, and the conservation invariant breaks only in restored shards, never in continuously running ones (see §4).
+- **Production practice and trade-off:** Capture snapshot and phase-status state under one LSN manifest and refuse restoration unless both components attest the same sequence, replaying the event tail to convergence before serving reads; the trade-off is coordinated multi-store snapshot barriers in exchange for restores that preserve every cent.
+
+**Case 3: Payroll fan-in bottlenecks one destination shard**
+
+- **Naive assumption / failure mode:** A payroll batch fires one million transfers into a single destination account on one shard, so that shard's Raft log becomes the bottleneck for every unrelated transfer routed to the same shard while other shards idle.
+- **Mechanism and observable signal:** Per-shard replication lag and commit latency concentrate on the payroll destination shard, and fleet-wide transfer `p99` degrades even though aggregate throughput math says the cluster is at a fraction of capacity (see §5.1).
+- **Production practice and trade-off:** Net batch payouts through a temporary fan-in account shard, split hot destinations across sub-accounts with periodic settlement merges, and shape batch admission against per-shard lag; the trade-off is extra settlement legs and delayed finality for bulk payees in exchange for removing single-account head-of-line blocking.
+
+## Expert and Niche Boundary Cases
+
+- **Currency-exponent mismatch (JPY/KWD) — Trigger:** The portfolio expands to currencies with different minor-unit exponents, such as zero-decimal JPY and three-decimal KWD fils, while the wire contract hardcodes a factor of 100 minor units per major unit. **Observable signal:** Cross-currency amounts are off by exactly 100x or 1000x with no conservation break inside a single currency. **Blast radius:** Every transfer in the new currency misprices by orders of magnitude from the first day. **Decision/containment rule:** Carry the currency exponent in the transfer contract and derive the minor-unit factor per currency at the parsing edge. Proof: non-executable — `examples/` proves USD two-decimal string-to-BigInt parsing but models no zero-decimal JPY or three-decimal KWD exponent.
+- **Signed `int64` ceiling in custom ledger schemas — Trigger:** Cumulative balances in a custom ledger schema that stores minor units in a signed 64-bit integer approach the ceiling near $9.22 \times 10^{18}$, where wrapping would silently invert a balance sign — a boundary TigerBeetle's unsigned 128-bit (`u128`) fields (16-byte slots in 128-byte structs) exist to avoid. **Observable signal:** High-value account balances wrap negative in shadow replay while transfer amounts individually look sane. **Blast radius:** One treasury-scale account corrupts conservation for its entire shard. **Decision/containment rule:** In custom signed-64-bit schemas, reject postings that would cross a guard band below the ceiling and alert long before wrap is reachable; prefer an unsigned 128-bit field where the schema allows it. Proof: non-executable — `examples/` uses arbitrary-precision `BigInt` bounded at `600_00n` and proves conservation under fast-check workloads that never approach a fixed-width ceiling.
+- **Tombstone TTL resurrection — Trigger:** The Phase Status Table retention job garbage-collects an `out_of_order` tombstone after its TTL, and a client retry of the original Try arrives days later against a now-stateless shard. **Observable signal:** Late Try executions succeed against shards whose tombstone rate metrics show the corresponding rows were recently collected. **Blast radius:** A cancelled transfer resurrects as a permanent debit long after the user was refunded. **Decision/containment rule:** Retain tombstones at least as long as the maximum client retry horizon and include tombstone expiry in the conservation audit. Proof: non-executable — `examples/` proves a surviving Cancel tombstone blocks a delayed Try but models no tombstone TTL expiry or post-expiry retry.
+- **Replay canonicalization divergence — Trigger:** Deterministic replay diverges because amount strings such as `"1,00"` parse differently under replica locales, or map-state serialization emits keys in insertion order that differs between leader and follower runtimes. **Observable signal:** Shadow replay state-hash mismatches localize to the first record carrying that formatting or map shape. **Blast radius:** Replicas silently diverge and Raft commits one history while audits replay another. **Decision/containment rule:** Canonicalize decimal parsing and state serialization in the state-machine contract and block releases on shadow-replay hash equality. Proof: non-executable — `examples/` proves snapshot-plus-tail replay equivalence within one runtime but models no locale-dependent parse of `"1,00"` or cross-runtime map-order divergence.
+
+## Continuity
+
+- **Previous module:** [Module 23: Nearby Friends](23-nearby-friends.md) for stateful gateway composition over ephemeral presence state.
+- **Next module:** [Module 25: Reliable AI Systems](25-reliable-ai-systems.md) for admission control and durable workflow composition around model serving.
+- **Study path:** [STUDY-PATH.md — Stop 7 practice shelf](../STUDY-PATH.md#stop-7-practice-shelf-by-archetype) places this module on the **Transactional, inventory, and infrastructure** archetype route; its mastery-ladder row is in [§2.2](../STUDY-PATH.md#22-practice-shelf-modules-19).
+- **Cross-track ownership:** [distributed-systems · Module 09 §2: Two-Phase Commit, Protocol and the Blocking Flaw](../../../architecture/distributed-systems/modules/09-distributed-transactions-and-atomic-commit.md#2-two-phase-commit-2pc-protocol-and-the-blocking-flaw) owns atomic-commit theory; this module adds the TC/C deduct-first invariant and Phase Status Table tombstones for ledger transfers.
+- **Cross-track ownership:** [data-systems · Module 02 §3: Append-Only Storage Engines, Log-Structured Merge-Trees](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#3-append-only-storage-engines-log-structured-merge-trees-lsm) owns LSM internals; this module adds mmap event logs, RocksDB derived state, and multi-Raft sharded event sourcing on top of them.
+
 ## Interview Drill
 
 ### Question 1: Why does `1,000,000` wallet transfer TPS require `2,000,000` database operations per second, and why are IEEE-754 floating-point numbers prohibited in the transfer payload?

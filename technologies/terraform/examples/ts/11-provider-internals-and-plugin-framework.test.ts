@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PluginFrameworkSimulator,
+  SimulatedProviderCrud,
   createUnknown,
   isUnknown,
   type ProviderSchema,
@@ -84,54 +85,21 @@ test('plan modifiers: UseStateForUnknown retains prior state when config is unch
 });
 
 test('CRUD lifecycle simulation: Create, Read, Update, Delete', () => {
-  interface SimulatedCloudResource {
-    id: string;
-    name: string;
-    sizeGb: number;
-    status: 'ACTIVE' | 'DELETED';
-  }
-
-  const cloudApi = new Map<string, SimulatedCloudResource>();
-
-  // Provider CRUD implementations
-  const createResource = (name: string, sizeGb: number): SimulatedCloudResource => {
-    const id = `res-${Math.floor(Math.random() * 100000)}`;
-    const obj: SimulatedCloudResource = { id, name, sizeGb, status: 'ACTIVE' };
-    cloudApi.set(id, obj);
-    return obj;
-  };
-
-  const readResource = (id: string): SimulatedCloudResource | null => {
-    const res = cloudApi.get(id);
-    return res && res.status === 'ACTIVE' ? res : null;
-  };
-
-  const updateResource = (id: string, newSize: number): SimulatedCloudResource => {
-    const existing = readResource(id);
-    if (!existing) throw new Error('Resource not found');
-    existing.sizeGb = newSize;
-    return existing;
-  };
-
-  const deleteResource = (id: string): void => {
-    const existing = readResource(id);
-    if (!existing) throw new Error('Resource not found');
-    existing.status = 'DELETED';
-  };
+  const providerCrud = new SimulatedProviderCrud();
 
   // 1. Create
-  const created = createResource('disk-01', 50);
+  const created = providerCrud.create('disk-01', 50);
   assert.equal(created.status, 'ACTIVE');
 
   // 2. Read
-  const read = readResource(created.id);
+  const read = providerCrud.read(created.id);
   assert.deepEqual(read, created);
 
   // 3. Update
-  const updated = updateResource(created.id, 100);
+  const updated = providerCrud.update(created.id, 100);
   assert.equal(updated.sizeGb, 100);
 
   // 4. Delete
-  deleteResource(created.id);
-  assert.equal(readResource(created.id), null);
+  providerCrud.delete(created.id);
+  assert.equal(providerCrud.read(created.id), null);
 });

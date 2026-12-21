@@ -12,8 +12,8 @@ import {
   gcPauseScenario,
   IdempotencyStore,
   type Counter,
-} from './src/coordination.ts';
-import { MiniRedis, evalScript, loadScript } from './src/lua.ts';
+} from './lib/coordination.ts';
+import { MiniRedis, evalScript, loadScript } from './lib/lua.ts';
 
 test('negative: a fixed window admits 2x the limit across a window boundary', () => {
   const fw = new FixedWindow(10, 60_000);

@@ -2,7 +2,7 @@
 
 Python's dynamic nature, rich object model, and automatic memory management provide unmatched developer productivity. However, in production microservices, data pipelines, and streaming systems, unoptimized Python code can suffer from high CPU utilization, memory bloat, and cache thrashing.
 
-Optimizing Python requires a rigorous, measurement-driven engineering approach. Senior engineers never optimize based on intuition or guesswork; they apply **Profiling Taxonomy** to locate true bottlenecks, distinguish between **Deterministic Tracing** and **Statistical Sampling**, optimize critical hot paths using CPython runtime mechanics (local variable caching, `__slots__`, string builders), and know when to vectorize with SIMD or drop down to native extensions via **Rust (PyO3)**.
+Optimizing Python requires a rigorous, measurement-driven engineering approach. Experienced engineers never optimize based on intuition or guesswork; they apply **Profiling Taxonomy** to locate true bottlenecks, distinguish between **Deterministic Tracing** and **Statistical Sampling**, optimize critical hot paths using CPython runtime mechanics (local variable caching, `__slots__`, string builders), and know when to vectorize with SIMD or drop down to native extensions via **Rust (PyO3)**.
 
 ---
 
@@ -109,7 +109,7 @@ s = ""
 for chunk in string_list:
     s += chunk
 
-# SENIOR IDIOM: O(N) single allocation
+# PRODUCTION IDIOM: O(N) single allocation
 s = "".join(string_list)
 ```
 
@@ -136,6 +136,41 @@ When an algorithm cannot be vectorized cleanly (such as custom graph traversals,
 - Zero Python interpreter overhead.
 - True multi-core execution (releasing the GIL with `py.allow_threads`).
 - Memory safety guaranteed by the Rust compiler.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Comparing cold and warmed benchmarks**
+
+- **Naive assumption / failure mode:** A microbenchmark times one call on a freshly constructed function and compares it with a warmed alternative, assuming both measurements reflect steady-state speed.
+- **Mechanism and observable signal:** PEP 659 specializes bytecode after repeated executions with stable operand types, so the first calls of one path include quickening and specialization cost while the other path may already be warmed; the observable signal is a benchmark ranking that flips when the measurement order is reversed or when the loop runs longer.
+- **Production practice and trade-off:** Warm up each candidate, run repeated trials, and compare stable distributions such as minimum or median timings; the trade-off is longer benchmark runtime in exchange for measurements that match long-running production loops.
+
+**Case 2: `cProfile` attributes async latency to the event loop**
+
+- **Naive assumption / failure mode:** A team profiles an asyncio service with `cProfile` and optimizes whichever framework function shows the largest cumulative time, assuming that identifies the application bottleneck.
+- **Mechanism and observable signal:** Deterministic tracing records every function entry and exit, so coroutine scheduling and event-loop dispatch frames accumulate large `cumtime` while the actual blocking call may appear as a leaf with a modest share, and the observer effect slows tiny callbacks disproportionately; the observable signal is that optimizing the top `cumtime` framework function changes production latency very little.
+- **Production practice and trade-off:** Use a sampling profiler or event-loop lag metrics for production-like async load, and reserve `cProfile` for single-thread deterministic call counting and local micro-optimization; the trade-off is losing exact call counts in exchange for realistic overhead and flamegraph attribution.
+
+**Case 3: `__slots__` optimization breaks weak references and injection**
+
+- **Naive assumption / failure mode:** Adding `__slots__` to a hot class is assumed to preserve all existing behavior while reducing memory, without checking frameworks that set attributes dynamically or create weak references to instances.
+- **Mechanism and observable signal:** A slotted class without `__dict__` rejects undeclared attributes with `AttributeError`, and without a `__weakref__` slot weak references raise `TypeError: cannot create weak reference to ... object`; the observable signal is test or plugin failures after a memory optimization that looked behavior-preserving.
+- **Production practice and trade-off:** Include `__weakref__` when caches or observers use weak references, decide explicitly whether `__dict__` is needed, and measure the real allocation savings; the trade-off is retaining some flexibility and memory overhead versus strict fixed-layout objects.
+
+## Expert and Niche Boundary Cases
+
+- **`cProfile` covers only the thread that enabled it — Trigger:** A multi-threaded service profile enables `cProfile` on the main thread while request handling runs in worker threads. **Observable signal:** The profile contains main-thread startup and scheduling frames but none of the worker functions that dominate production CPU time. **Blast radius:** Optimizations aimed at the wrong thread while worker hotspots remain invisible. **Decision/containment rule:** Profile the specific worker entry with per-thread profiling hooks or use a process-wide sampling profiler. Proof: non-executable — the pytest suite profiles the main thread only (`test_cprofile_deterministic_tracing_and_pstats`) and has no worker-thread visibility test; see [§2](#2-profiling-cpu-time-with-cprofile--pstats).
+- **Inlined comprehensions change profile shape on Python 3.12+ — Trigger:** Comparing `cProfile` call counts or frame stacks captured on Python 3.11 with the same code on Python 3.12+ that uses list comprehensions. **Observable signal:** Comprehension helper frames disappear from the profile because PEP 709 inlines list, set, and dict comprehensions into the enclosing function, changing `ncalls` and `tottime` attribution without changing algorithm behavior. **Blast radius:** Performance dashboards and regression thresholds pinned to frame names or call counts across interpreter upgrades. **Decision/containment rule:** Normalize or re-baseline profiles per interpreter minor version and assert on end-to-end workload metrics rather than internal frame counts. Proof: non-executable — the pytest suite has no cross-version comparison of `cProfile` frame counts for inlined comprehensions; see [§2.1](#21-reading-pstats-metrics).
+- **Native and vectorized work vanishes from Python profiles — Trigger:** A hot loop is moved into NumPy or a PyO3 extension and profiled only with `cProfile` or `py-spy` Python stacks. **Observable signal:** Python-level frames shrink or disappear while wall-clock time remains dominated by opaque C or Rust frames that Python profilers cannot attribute to source lines. **Blast radius:** Optimization efforts misattribute remaining latency or assume the native call is free. **Decision/containment rule:** Measure native paths with native symbols and frame pointers (`perf`, platform profilers), and keep end-to-end latency measurements alongside Python-profile data. Proof: non-executable — the pytest suite has no native extension or vectorized workload to show Python profilers omitting C/Rust frames; see [§4](#4-vectorization--native-extensions-simd--pyo3).
+
+## Continuity
+
+- **Previous module:** [Module 11: Testing with Pytest & Hypothesis](11-testing-pytest-and-hypothesis.md) proved behavioral invariants; this module keeps those invariants intact while measuring and optimizing hot paths.
+- **Next module:** [Module 13: Production Python & Security](13-production-python-and-security.md) applies these performance and runtime decisions to signals, telemetry, containers, and hardened input handling.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — this is stop 12 of 15 on the ordered route, covering tracing versus sampling, `cProfile`/`pstats`, CPython micro-optimizations, and native extension boundaries.
+- **Cross-track ownership:** Profiling taxonomy and CPython-specific optimization mechanics are owned by `languages/python` (registry: `.agents/OWNERSHIP.md`); general hardware microarchitecture tuning remains out of scope for this track.
 
 ---
 

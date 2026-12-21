@@ -319,6 +319,60 @@ Offline gates that belong in the same pipeline: PSRule for Azure against the Bic
 
 ---
 
+## Algorithmic Core: Commitment Cost Evaluation
+
+<!-- algorithm: EVALUATE-FINOPS-COMMITMENT lib=../examples/lib/azure-models.ts#evaluateFinOpsCommitment -->
+
+```text
+EVALUATE-FINOPS-COMMITMENT(model, baseComputeHourly, licenseHourly, termHours, usedHours, commitmentDiscount, committedHours, azureHybridBenefit)
+1  ahb = azureHybridBenefit or false
+2  licenseCost = ahb ? 0 : usedHours * licenseHourly
+3  onDemandBaseline = usedHours * baseComputeHourly + licenseCost
+4  if model == OnDemand then return (total = onDemandBaseline, breakEven = 0)
+5  // invariant: breakEven = 1 - commitmentDiscount and committed-time cost never includes negative usage
+6  breakEven = 1 - commitmentDiscount
+7  committed = committedHours if provided else termHours; overage = max(0, usedHours - committed)
+8  total = committed * baseComputeHourly * (1 - commitmentDiscount) + overage * baseComputeHourly + licenseCost
+9  return (total, effectiveHourlyRate = usedHours > 0 ? total / usedHours : 0, beatsOnDemand = total < onDemandBaseline)
+```
+
+Implementation: `evaluateFinOpsCommitment` in [`../examples/lib/azure-models.ts`](../examples/lib/azure-models.ts).
+
+**Optimizations:** The closed-form break-even `1 - discount` avoids simulating hourly usage across a multi-year term; the trade-off is that one blended hourly rate and discount approximates a pricing sheet that can vary by meter, so pricing must be re-verified. **Complexity:** O(1) time and O(1) space.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Cross-zone synchronous chatter inflates network cost and tail latency**
+
+- **Naive assumption / failure mode:** Spreading every replica across Availability Zones adds only resilience and no meaningful cost.
+- **Mechanism and observable signal:** Traffic between Availability Zones is billed and adds cross-zone round-trip latency; when every replica synchronously calls every other replica, the data-transfer line grows with request rate and p99 latency rises.
+- **Production practice and trade-off:** Keep synchronous chatter zone-local and use asynchronous fan-out across zones, crossing zones for replicas that need HA; this trades immediate cross-zone consistency for lower cost and latency.
+
+**Case 2: Orphaned managed disks and unattached public IPs survive VM cleanup**
+
+- **Naive assumption / failure mode:** Deleting a VM or scaling in releases every resource and charge it used.
+- **Mechanism and observable signal:** Separately created managed disks and Standard public IPs remain allocated after the VM is gone, so disk hours and IP charges continue while Advisor reports orphans and tags show no attached owner.
+- **Production practice and trade-off:** Make IaC own the disk/IP lifecycle, set delete-on-termination where appropriate, and run scheduled orphan cleanup with review; this risks accidental deletion but stops permanent waste.
+
+**Case 3: Reservation committed to a shape or scope that the replatform abandons**
+
+- **Naive assumption / failure mode:** A three-year reservation bought for today's VM fleet at maximum discount remains optimal when the fleet moves to containers or another region.
+- **Mechanism and observable signal:** A reservation matches resource type, region, size group, and scope; after migration its utilisation falls below break-even while amortised cost continues, visible as low reservation utilisation and an unapplied commitment.
+- **Production practice and trade-off:** Commit only to the measured floor, use shared scope, and prefer a Savings Plan when shape or region will change; this accepts a lower headline discount for portability.
+
+## Expert and Niche Boundary Cases
+
+- **Break-even and AHB stacking are exact cost boundaries — Trigger:** A 72% discount reservation is evaluated at 280 and 200 of 1,000 hours, then full-utilisation RI/Savings Plan/On-Demand models with and without Azure Hybrid Benefit. **Observable signal:** Break-even is 0.28 for 72% and 0.35 for 65%; 280 hours ties On-Demand while 200 hours costs more; full utilisation orders RI3 < SP3 < RI1 < On-Demand and AHB lowers total further. **Blast radius:** Committing below break-even wastes budget; forgetting AHB overstates licence cost. **Decision/containment rule:** Commit to the measured steady-state floor, apply AHB after the compute commitment, and verify the applied discount in billing. Proof: [`../examples/08-keyvault-monitor-and-bcdr.test.ts`](../examples/08-keyvault-monitor-and-bcdr.test.ts) › `"FinOps commitment break-even calculator and Azure Hybrid Benefit stacking"` — asserts break-even values, under-utilisation loss, the commitment ordering, and AHB cost reduction.
+- **Log table-plan choice can invert cost dominance — Trigger:** One workload ingests 1,000 GB with rare queries; another ingests 100 GB while scanning 60,000 GB. **Observable signal:** Auxiliary is cheapest for the verbose archive with Basic next and Analytics highest; Analytics is cheapest for heavy querying. **Blast radius:** A single default plan overpays for one of the two workloads. **Decision/containment rule:** Choose table plans per access pattern before tuning ingestion volume and re-check alerting/retention feature loss. Proof: [`../examples/08-keyvault-monitor-and-bcdr.test.ts`](../examples/08-keyvault-monitor-and-bcdr.test.ts) › `"Log Analytics table-plan cost comparator: Auxiliary wins for verbose archive; Analytics wins for heavy querying"` — asserts the cheapest plan for both opposite workloads and the plan ordering.
+- **Series SLA arithmetic defeats multi-region claims — Trigger:** A three-tier series chain (0.999 × 0.9995 × 0.999) is compared with a two-region active-active parallel pair. **Observable signal:** Series stays below 0.999 and the parallel pair reaches 0.999999; adding regions behind a single-write database still leaves the write path in series. **Blast radius:** A stated 99.99%/99.999% target is unmet and the gap is hidden in an optimistic diagram. **Decision/containment rule:** Derive the availability expression from the actual dependency graph and only count parallel regions where every layer can serve writes there. Proof: [`../examples/08-keyvault-monitor-and-bcdr.test.ts`](../examples/08-keyvault-monitor-and-bcdr.test.ts) › `"Composite SLA: series multiplies, active-active takes the parallel complement"` — asserts series multiplication, the three-tier drop below 0.999, and the parallel complement.
+
+## Continuity
+
+- **Previous module:** [Module 09: Security, Key Vault, Monitoring, and Business Continuity](09-security-monitoring-and-bcdr.md) — operational security, telemetry, and continuity controls synthesised in the design review.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 10 of 10; synthesis shelf for Well-Architected trade-offs, FinOps, and migrations.
+- **Cross-track ownership:** [cloud-foundations · Module 14 §2: Commitment Discounts: Savings Plans and Reserved Instances](../../../architecture/cloud-foundations/modules/14-cost-and-finops.md#2-commitment-discounts-savings-plans-and-reserved-instances) owns commitment-discount theory; this track adds Azure Reservations, Savings Plans for Compute, AHB stacking, cancellation fees, and the FinOps tooling data path.
+- **Cross-track ownership:** [cloud-foundations · Module 11 §3: Cell-Based Architecture](../../../architecture/cloud-foundations/modules/11-resilience-dr-and-multi-region.md#3-cell-based-architecture) owns cell-based blast-radius theory; this track adds Azure multi-region stamp composition, Front Door health probes, and immutable backup vaults.
+
 ## Interview Drill
 
 These questions are written for an experienced interviewer. Each model answer names the mechanism, the failure it prevents, and the check you would run.

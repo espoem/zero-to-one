@@ -300,37 +300,31 @@ moved {
 
 During the compilation of the planning graph, Terraform evaluates all declared `moved` statements and resolves transitive chains ($A \to B \to C$) using topological sorting and cycle detection:
 
-```
-Algorithm: ResolveMovedBlockChains
-Input: StateAddressSet A_state, MovedStatementList M
-Output: StateMigrationMap MigrationMap
+<!-- algorithm: RESOLVE_MOVED_BLOCK_CHAINS lib=../examples/ts/lib/terraform-model.ts#StateRefactorEngine -->
 
-1. Initialize MigrationMap as empty map
-2. Initialize DirectedGraph G = (V, E) where V = {}, E = {}
-3. for each statement m in M do:
-4.     Add vertex m.from to V if not present
-5.     Add vertex m.to to V if not present
-6.     if edge (m.from, m.to) creates a cycle in G then:
-7.         raise DiagnosticError("Cyclic moved block chain detected between " + m.from + " and " + m.to)
-8.     Add directed edge (m.from, m.to) to E
-9. end for
-10. // Invariant: G is a Directed Acyclic Graph (DAG) of address transformations
-11. for each address a in A_state do:
-12.     current = a
-13.     visited = { current }
-14.     while exists edge (current, next) in E do:
-15.         if next in visited then:
-16.             raise DiagnosticError("Cycle detected during address traversal: " + next)
-17.         end if
-18.         visited = visited union { next }
-19.         current = next
-20.     end while
-21.     if current != a then:
-22.         MigrationMap[a] = current
-23.     end if
-24. end for
-25. return MigrationMap
+```text
+RESOLVE_MOVED_BLOCK_CHAINS(StateAddresses, MovedStatements)
+1  build directed graph G = (V, E) with edge from -> to for each moved statement
+2  if G contains a directed cycle then raise DiagnosticError("cyclic moved chain")
+3  MigrationMap = empty
+4  for each address a in StateAddresses
+5      // invariant: MigrationMap holds only cycle-free resolved mappings for addresses inspected so far
+6      current = a
+7      visited = {a}
+8      while exists outgoing edge (current, next) in E
+9          if next in visited then raise DiagnosticError("cycle during traversal")
+10         visited = visited union {next}
+11         current = next
+12     if current != a then MigrationMap[a] = current
+13 apply renames in StateRefactorEngine.applyMovedBlocks: rewrite module/type/name; keep instance attributes; serial = serial + 1
+14 return MigrationMap
 ```
+
+**Complexity:** $O(|M| + |A| \cdot |M|)$ for $A$ state addresses and $M$ moved statements, with $O(|M|)$ graph space; a memoised topological map reduces repeated chain walks to $O(|A| + |M|)$.
+
+**Optimizations:** caching each sink for already-resolved addresses turns repeated $A \to B \to C$ chain walks into one DAG traversal; keeping the `moved` block declaration in source control for a full release avoids a destroy-and-create plan for consumers upgrading from older tags, at the cost of carrying historical migration metadata.
+
+**Implementation:** [terraform-model.ts](../examples/ts/lib/terraform-model.ts) (`StateRefactorEngine.applyMovedBlocks`).
 
 The algorithm guarantees:
 
@@ -473,6 +467,33 @@ variable "certificate_arn" {
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Broad module output leaks a secret across the module boundary**
+
+- **Naive assumption / failure mode:** Keeping a database password inside a child module's private locals prevents it from escaping to the parent or remote state.
+- **Mechanism and observable signal:** Lexical isolation hides undeclared internals, but a single broad `output "connection"` object containing the password crosses the boundary and is persisted in the root state and remote-state consumers; the plan or state inspection shows the secret under `module.database.connection`.
+- **Production practice and trade-off:** Export only IDs, ARNs, and non-secret endpoints, mark genuinely sensitive outputs with `sensitive = true` plus encrypted remote state, and pass secrets through ephemeral values; explicit narrow outputs add wiring work but shrink the state secret surface.
+
+**Case 2: Cross-variable validation accepts an empty certificate ARN**
+
+- **Naive assumption / failure mode:** The cross-variable rule `!var.enable_tls || var.certificate_arn != null` guarantees TLS cannot be enabled without a certificate.
+- **Mechanism and observable signal:** The condition checks only against `null`, so `certificate_arn = ""` satisfies `!= null` and reaches the module resource, producing a provider validation error or an empty ARN in the plan.
+- **Production practice and trade-off:** Validate a non-empty expected format with `can(regex(...))` or a trimmed-length check in addition to nullability; format validation adds coupling to the ARN shape but fails at plan time instead of mid-apply.
+
+## Expert and Niche Boundary Cases
+
+- **Renaming without a moved block — Trigger:** A database resource is renamed in HCL from `legacy_db` to `postgres_primary` with no `moved` declaration. **Observable signal:** The plan contains `destroy` for `aws_db_instance.legacy_db` and `create` for `aws_db_instance.postgres_primary`. **Blast radius:** The live production database is destroyed and recreated empty. **Decision/containment rule:** Commit a `moved { from, to }` block alongside every address rename and keep it for at least one release. Proof: [`../examples/ts/07-module-design-and-composition.test.ts`](../examples/ts/07-module-design-and-composition.test.ts) › `"production gotcha: renaming without moved block causes catastrophic destroy-and-create"` — asserts the rename without `moved` plans destroy plus create, while the `moved` path preserves the instance ID and increments serial.
+- **Moving a resource into a child module — Trigger:** A root-level `aws_s3_bucket.access_logs` is refactored into `module.logging` with a `moved` block. **Observable signal:** The migrated state resource has `module = module.logging` while retaining type `aws_s3_bucket` and name `access_logs`. **Blast radius:** The bucket stays managed under the same physical identity instead of being replaced. **Decision/containment rule:** Use `moved` for module extraction and verify the resulting address in plan output. Proof: [`../examples/ts/07-module-design-and-composition.test.ts`](../examples/ts/07-module-design-and-composition.test.ts) › `"moving resources across module boundaries with moved blocks"` — asserts the migrated resource carries the new module address with unchanged type and name.
+- **Mutable OCI tag resolution — Trigger:** A module source pins an OCI tag such as `oci://.../vpc:1.5.0` instead of an immutable digest. **Observable signal:** A later `init` resolves the same tag to a different manifest and changes module behavior without a Git commit. **Blast radius:** Unreviewed module code reaches every workspace that resolves the mutable tag. **Decision/containment rule:** Pin OCI modules by digest and promote new digests through review. Proof: non-executable — OCI registry resolution and digest verification require a registry and OpenTofu CLI not executed by the hermetic harness; see [§3](#3-module-distribution-protocols-and-source-addressing).
+
+## Continuity
+
+- **Previous module:** [Module 06: State Internals, Lineage, Remote Backends, S3 Lockfiles, and State Surgery](06-state-internals-and-backends.md)
+- **Next module:** [Module 08: Testing and Policy-as-Code: terraform test, Mock Providers, OPA/Rego, CEL, Kyverno, and Terraform Policy](08-testing-and-policy-as-code.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Ordered route stop 07 of 12, covering module contracts, distribution, and declarative state refactoring.
+- **Cross-track ownership:** [security-identity · Module 12 §1: Supply-Chain Threat Vectors & Attack Topologies](../../../architecture/security-identity/modules/12-supply-chain-and-dependency-security.md#1-supply-chain-threat-vectors--attack-topologies) owns supply-chain threat taxonomy; this track adds Terraform module pinning across registry, Git, and OCI distribution protocols.
+
 ## Interview Drill
 
 <details><summary>1. Why does placing a `provider` block inside a child module prevent the use of `count` or `for_each` on the `module` call?</summary>
@@ -568,7 +589,7 @@ variable "certificate_arn" {
 Every theoretical assertion and design pattern in this module is verified deterministically in the local test suite:
 
 - **Hermetic Test File**: [`../examples/ts/07-module-design-and-composition.test.ts`](../examples/ts/07-module-design-and-composition.test.ts)
-  - `testResolveMovedBlockChains()`: Proves the DAG resolution algorithm for transitive `moved` blocks, including cycle detection and map transformation.
-  - `testLexicalScopeIsolation()`: Verifies parameter ingress/egress validation, asserting that child modules cannot access unpassed parent variables.
-  - `testModuleCompositionGraph()`: Validates dependency injection topology and ensures cyclic sibling dependencies are rejected.
-  - `testOciSourceParsing()`: Verifies OCI and Git URI parsing with subdirectory and tag constraints.
+  - `module scoping: inputs, outputs, and internal encapsulation`: Verifies declared module outputs and internal scope values.
+  - `production gotcha: renaming without moved block causes catastrophic destroy-and-create`: Proves that renaming without `moved` plans destroy plus create, while `moved` preserves the instance ID and increments serial.
+  - `moving resources across module boundaries with moved blocks`: Verifies module address migration preserves resource type and name.
+  - Bounded TLA-ts spec `examples/ts/tla/07-state-refactor.tla.ts` models moved/removed/import transitions; OCI registry resolution remains a non-executable prose boundary.

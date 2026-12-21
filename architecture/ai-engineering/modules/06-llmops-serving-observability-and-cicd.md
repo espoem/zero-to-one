@@ -107,9 +107,42 @@ flowchart LR
 
 ---
 
-## 5. Case Study: Solving Decode Tail Latency & Invisible Alias Drift
+## 5.. Illustrative Composite Case Study: Solving Decode Tail Latency & Invisible Alias Drift
+
+_All figures and incident details in this scenario are synthetic teaching values, not benchmark results from a published deployment._
 
 A coding-assistant platform self-hosted a `70B` model on a unified `8× H100` vLLM cluster alongside a multi-provider cloud fallback. During peak hours, users reported choppy `3-second` streaming pauses mid-sentence (`p99 TPOT > 450 ms`), while accuracy unexpectedly shifted on Monday mornings. OTel GenAI traces (`NO_CONTENT` mode) isolated both issues in one afternoon: (1) `64k`-token repository prefill jobs on the shared GPU pool stalled active decode streams, resolved by separating **Prefill** and **Decode** worker pools with RadixAttention prefix caching; and (2) `gen_ai.response.model` revealed the fallback provider had silently rolled a floating alias to a newer snapshot, fixed by pinning dated snapshots and adding an automated `gen_ai.response.model !== gen_ai.request.model` alert.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Shadow traffic triggering live side effects and starving shared rate limits**
+
+- **Naive assumption / failure mode:** Release engineers mirror live production traffic asynchronously to a candidate agent version, assuming "0% user-facing impact" makes shadow mode automatically side-effect-free.
+- **Mechanism and observable signal:** Without read-only tool stubs and isolated quota pools, shadow agents invoke real mutating APIs (creating duplicate tickets or emails) and drain the primary tenant's TPM/RPM buckets; production error logs record `429` spikes and unattributed mutations matching shadowed trace IDs.
+- **Production practice and trade-off:** Gate shadow deployments behind a read-only sandbox adapter that records intended writes without committing them, and allocate separate shadow quota keys and USD budgets; trade stub maintenance and extra shadow inference cost for zero user blast radius.
+
+**Case 2: Partial rollback causing prompt–schema–index skew**
+
+- **Naive assumption / failure mode:** During a canary regression, on-call rolls back only `prompt_template_sha` via a feature flag while leaving `output_schema_hash` or `retriever_index_version` on the candidate release.
+- **Mechanism and observable signal:** Old prompt instructions omit newly required schema fields or reference retired metadata labels; Bottom-Bun validator rejections surge, `finish_reason` handling diverges, and cached responses serve incompatible shapes.
+- **Production practice and trade-off:** Deploy and roll back the entire versioned quadruple `(model_snapshot_id, prompt_template_sha, output_schema_hash, retriever_index_version)` atomically as one immutable release artifact; trade slightly larger warm standby footprint for deterministic instant rollbacks.
+
+## Expert and Niche Boundary Cases
+
+- **Cascading cost exceeding direct single-call blend under low easy-slice share — Trigger:** Routing traffic through a cheap screening model before escalating failures to a frontier model when the routed easy share drops below forecast. **Observable signal:** `cascadingBlendedCost` is strictly never lower than `blendedModelCost` for equal `easyShare` and non-negative costs, because every hard request pays both models; out-of-range shares (`< 0` or `> 1`) or negative costs throw `RangeError`. **Blast radius:** Budgets projected from the single-call blend underestimate spend once escalation rates climb on complex cohorts. **Decision/containment rule:** Model cascading spend using `s_easy * c_c + (1 - s_easy) * (c_c + c_f)` and validate the actual easy share on a held-out eval slice before enabling routing. Proof: [`../examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts) › `"property: in-range routing never exceeds frontier cost and stays above the cheap slice cost"` — asserts over 200 randomized inputs that `blendedModelCost` stays within `[cheapCost, frontier]` and `cascadingBlendedCost >= blended - 1e-12`.
+- **Dynamic tool-catalog bloat inflating prefill spend and selection errors — Trigger:** Injecting a registry of `60+` tool definitions into every prompt turn instead of selecting only task-relevant schemas via deferred search. **Observable signal:** Every turn pays repeated prefill overhead across dozens of unused tool schemas while tool-selection accuracy drops on overlapping descriptions. **Blast radius:** Inflated `CPT` and elevated wrong-tool rates across multi-step agent runs. **Decision/containment rule:** Keep core tools static and load specialized tools through bounded top-$K$ `dynamicToolSearch`, evaluating search recall independently of the agent loop. Proof: [`../examples/04-finetuning-a2a-routing-and-sql.test.ts`](../examples/04-finetuning-a2a-routing-and-sql.test.ts) › `"proves model cascading reduces expected cost and dynamic tool search bounds prompt tool count"` — asserts `cascadeTotal < frontierOnlyTotal * 0.3` across a 10-call mix and `dynamicToolSearch` caps output at `5` tools with `stripe_refund_invoice` ranked `#1` out of `60`.
+- **Enabling `SPAN_AND_EVENT` content capture in production observability backends — Trigger:** Temporarily flipping `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` from `NO_CONTENT` to `SPAN_AND_EVENT` during an incident and leaving it active. **Observable signal:** Full prompt and completion bodies (including customer PII, tokens, and retrieved confidential documents) appear in shared trace stores and SIEM exports. **Blast radius:** Broad internal read access turns routine telemetry into a sensitive-data exposure incident (`LLM02`). **Decision/containment rule:** Default production collectors to `NO_CONTENT`, offload approved debug payloads to KMS-encrypted buckets referenced via `gen_ai.*_ref`, and expire debug overrides automatically; see [§3.2](#32-privacy-safe-content-capture-governance). Proof: non-executable — collector attribute scrubbing and storage RBAC are deployment infrastructure behaviors outside `../examples/`.
+
+## Continuity
+
+- **Previous module:** [Module 05: Agent Metrics, Evaluations & Benchmarking](05-agent-metrics-evaluations-and-benchmarking.md)
+- **Next module:** [Module 07: AI Security Stack & Responsible AI](07-ai-security-stack-and-responsible-ai.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-seven-stages-nine-modules) — Stage 4 (Measurement & release).
+- **Cross-track ownership:** [system-design · Module 14 §6: LLM Serving & ChatGPT Architecture](../../system-design/modules/14-canonical-designs-transactional-and-staff.md#6-llm-serving--chatgpt-architecture-modern-2026-staff-design) owns KV-cache VRAM sizing, PagedAttention, and continuous batching internals; this track adds serving-engine selection, disaggregated prefill/decode ops, and LLM-gateway routing taxonomy.
+- **Cross-track ownership:** [observability · Module 02: OpenTelemetry Model and Propagation](../../../technologies/observability/modules/02-opentelemetry-model-and-propagation.md#semantic-conventions-and-resource-models) owns core OTel API/SDK, W3C trace propagation, and collector pipelines; this track adds GenAI semantic conventions and `NO_CONTENT` capture governance.
+- **Cross-track ownership:** [system-design · Module 25 §4.2: Exact Caching, Provider Prefix Caching, and the Semantic Cache False-Hit / Poisoning Trap](../../system-design/modules/25-reliable-ai-systems.md#42-exact-caching-provider-prefix-caching-and-the-semantic-cache-false-hit--poisoning-trap) owns guarded semantic-cache predicates and atomic admission control; this track adds gateway capability taxonomy and blended routing arithmetic.
 
 ---
 

@@ -5,7 +5,7 @@ Redis serves from memory, but it can persist to disk in two ways: **RDB** point-
 > [!NOTE]
 > Write-ahead logging, fsync policies and crash recovery in general (ARIES, group commit, torn pages) are owned by [data-systems M06](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md). Redis's AOF is a _redo log of commands_ applied after the fact, not a WAL in the ARIES sense: the command is executed in memory first and logged afterwards.
 
-**Executable proofs:** [`examples/ts/09-persistence.test.ts`](../examples/ts/09-persistence.test.ts) with [`src/persistence.ts`](../examples/ts/src/persistence.ts) (AOF replay with torn tails and unfinished transactions, manifest parsing, loss windows, copy-on-write cost) and [`examples/ts/integration/09-persistence.test.ts`](../examples/ts/integration/09-persistence.test.ts) (BGSAVE, multi-part AOF on disk, `kill -9` recovery).
+**Executable proofs:** [`examples/ts/09-persistence.test.ts`](../examples/ts/09-persistence.test.ts) with [`lib/persistence.ts`](../examples/ts/lib/persistence.ts) (AOF replay with torn tails and unfinished transactions, manifest parsing, loss windows, copy-on-write cost) and [`examples/ts/integration/09-persistence.test.ts`](../examples/ts/integration/09-persistence.test.ts) (BGSAVE, multi-part AOF on disk, `kill -9` recovery).
 
 ---
 
@@ -432,6 +432,99 @@ tail -f /var/log/redis/redis-server.log | grep -E "DB loaded from append only fi
 | Loss windows per policy | `data-loss windows …` | `kill -9 with appendfsync always …`, `negative: kill -9 with RDB only …` (**need `REDIS_SERVER_BIN`**) |
 | COW cost and THP amplification | `copy-on-write …` | `BGSAVE forks a child …` (fork time only; COW at scale is **not provable locally**) |
 | `WAITAOF` | — | `WAITAOF (7.2+) …` (**7.2+, not executed while authoring**) |
+
+---
+
+## Key Algorithms in Code
+
+### AOF replay and truncation handling
+
+<!-- algorithm: LOAD_AOF lib=../examples/ts/lib/persistence.ts#loadAof -->
+
+```text
+LOAD_AOF(bytes, loadTruncated)
+1   parser ← RESP_PARSER(); values ← parser.push(bytes)   ▷ mid-file corruption throws
+2   tail ← parser.pending
+3   // invariant: only an incomplete trailing command can be discarded, and only when loadTruncated = true
+4   if tail > 0 AND loadTruncated = false then error 'truncated AOF'
+5   out ← empty list; pendingTx ← null
+6   for each RESP value in values do
+7       argv ← ARGV(value)
+8       // invariant: commands between MULTI and EXEC are buffered and applied only if that EXEC is reached
+9       if argv[0] = 'MULTI' then pendingTx ← empty list
+10      else if argv[0] = 'EXEC' then append pendingTx to out; pendingTx ← null
+11      else if pendingTx ≠ null then append argv to pendingTx
+12      else append argv to out
+13  return (out, truncatedBytes = tail)
+```
+
+The invariant holds because parsing completes before replay, corruption throws inside the parser, and a trailing unfinished transaction is dropped rather than half-applied. Time is $O(B)$ over AOF bytes $B$; space is $O(\text{commands})$ for the parsed command list. Implemented in [`../examples/ts/lib/persistence.ts`](../examples/ts/lib/persistence.ts).
+
+**Optimizations:** loading the whole file before applying prevents partial startup after corruption (trade-off: memory for large AOFs), and multi-part AOF avoids rewriting one huge file (trade-off: manifest validation); logging TTLs as absolute `PEXPIREAT` keeps expiry correct across replay (trade-off: larger command args).
+
+### Multi-part AOF manifest ordering
+
+<!-- algorithm: LOAD_ORDER lib=../examples/ts/lib/persistence.ts#loadOrder -->
+
+```text
+LOAD_ORDER(entries)
+1   bases ← entries where type = 'b'; incr ← entries where type = 'i'
+2   // invariant: exactly one base file exists and incremental seq numbers are strictly increasing
+3   if |bases| ≠ 1 then error 'manifest must have exactly one base'
+4   sort incr by seq ascending
+5   for i ← 1 to |incr| − 1 do if incr[i].seq ≤ incr[i−1].seq then error 'duplicate incremental sequence'
+6   return [bases[0].file] followed by files(incr in sorted order)
+```
+
+The invariant holds because the single-base check rejects missing or ambiguous bases and the strict-increase check rejects duplicate sequence numbers, yielding one deterministic replay order. Sorting dominates at $O(E \log E)$ for $E$ manifest entries. Implemented in [`../examples/ts/lib/persistence.ts`](../examples/ts/lib/persistence.ts).
+
+**Optimizations:** separating base and incremental files lets `BGREWRITEAOF` produce a new base without copying history (trade-off: manifest must be updated atomically); history entries are ignored during load while retained for replicas (trade-off: disk space until cleanup).
+
+### Copy-on-write expectation
+
+<!-- algorithm: EXPECTED_COW_BYTES lib=../examples/ts/lib/persistence.ts#expectedCowBytes -->
+
+```text
+EXPECTED_COW_BYTES(datasetBytes, writes, pageBytes)
+1   pages ← ceil(datasetBytes / pageBytes)
+2   // invariant: expected distinct pages touched by writes is pages · (1 − (1 − 1/pages)^writes)
+3   touched ← pages · (1 − (1 − 1/pages)^writes)
+4   return touched · pageBytes
+```
+
+The invariant follows from each write independently touching a uniformly random page and the complement probability that a page is never touched. It is $O(1)$ arithmetic. Implemented in [`../examples/ts/lib/persistence.ts`](../examples/ts/lib/persistence.ts).
+
+**Optimizations:** the formula shows why transparent huge pages multiply COW cost ~100x for the same write count (trade-off: disabling THP may reduce TLB coverage); snapshotting on a replica moves fork/COW memory pressure off the primary (trade-off: replica capacity and sync cost).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A malformed manifest after upgrade blocks startup or replays the wrong base**
+
+- **Naive assumption / failure mode:** After changing multi-part AOF configuration, operators assume Redis will pick the newest base file and ignore extra manifest lines.
+- **Mechanism and observable signal:** `LOAD_ORDER` requires exactly one base entry and strictly increasing incremental `seq` numbers; a duplicate sequence, missing base, or unreadable line throws during startup instead of guessing, and the signal is a failed Redis start with a manifest error while the files still exist on disk.
+- **Production practice and trade-off:** Validate the manifest and back up the whole `appendonlydir/` before configuration changes, and test restores; the trade-off is strict startup failure versus silently replaying a partial or wrong history.
+
+**Case 2: A restored RDB is silently ignored when AOF is enabled**
+
+- **Naive assumption / failure mode:** An operator stops Redis, drops the backup `dump.rdb` into the data directory, starts the server, and assumes the restored data is live because no error appeared.
+- **Mechanism and observable signal:** When `appendonly yes` and `appendonlydir/` exists, startup loads the AOF and ignores the RDB, so the service starts healthy with the old AOF state; the signal is `DBSIZE` and spot checks not matching the backup while `INFO persistence` reports AOF loaded.
+- **Production practice and trade-off:** Restore by replacing the matching artifact set (remove or replace `appendonlydir/` when restoring an RDB) and verify `DBSIZE`/spot checks after every restore; the trade-off is an explicit restore runbook step against silent stale data.
+
+## Expert and Niche Boundary Cases
+
+- **Torn tail is truncated by default and fatal when truncation is disabled — Trigger:** A crash stops the AOF mid-command, leaving an incomplete final RESP frame. **Observable signal:** With `loadTruncated: true` the incomplete tail is dropped and applied commands stop at the last complete one; with `loadTruncated: false` loading throws and the server refuses to start. **Blast radius:** The default bounds loss to the torn tail, while disabling truncation turns any partial write into a startup outage. **Decision/containment rule:** Keep truncation enabled only with an alert on truncated bytes; otherwise fix or truncate the AOF with `redis-check-aof` before restart. Proof: [`../examples/ts/09-persistence.test.ts`](../examples/ts/09-persistence.test.ts) › `"a truncated last command (crash mid-write) is dropped when aof-load-truncated is yes"` — asserts only the complete prefix commands survive and `truncatedBytes` is positive.
+- **Unfinished MULTI block at EOF is not applied — Trigger:** The AOF ends with `MULTI` and one or more queued commands but no `EXEC`. **Observable signal:** Replay emits only commands before the unfinished block; a complete `MULTI … EXEC` block emits its inner commands. **Blast radius:** Applying half a transaction would break the all-or-nothing boundary between DB updates that must move together. **Decision/containment rule:** Never write transactions without `EXEC` to the AOF; the loader's all-or-nothing drop is the last line of defence. Proof: [`../examples/ts/09-persistence.test.ts`](../examples/ts/09-persistence.test.ts) › `"a MULTI block without EXEC at the end of the file is not applied (all or nothing on load)"` — asserts commands after an unterminated `MULTI` are omitted while a terminated block replays.
+- **Mid-file corruption is always fatal — Trigger:** Garbage bytes appear between valid command frames in the middle of an AOF. **Observable signal:** `loadAof` throws `RespProtocolError` rather than skipping the bad frame and replaying later commands. **Blast radius:** Skipping corruption would produce a silently inconsistent dataset; the server must refuse to start until repaired. **Decision/containment rule:** Treat any mid-file parse error as a restore/recovery incident and repair with `redis-check-aof` from backups; do not run a loader that skips frames. Proof: [`../examples/ts/09-persistence.test.ts`](../examples/ts/09-persistence.test.ts) › `"negative: corruption in the middle of the AOF is a hard error (redis-check-aof territory)"` — asserts malformed bytes between valid commands throw `RespProtocolError`.
+
+## Continuity
+
+- **Previous module:** [Module 08: Query Engine, JSON, Vectors and Probabilistic Structures](08-query-engine-json-vectors-and-probabilistic.md)
+- **Next module:** [Module 10: Replication and Sentinel](10-replication-and-sentinel.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 9 (RDB fork/COW, AOF/multi-part manifests, fsync policies, loss windows, backups).
+- **Cross-track ownership:** [data-systems · Module 06 §2: The Write-Ahead Logging (WAL) Protocol](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md#2-the-write-ahead-logging-wal-protocol) owns WAL and durability theory; this track adds Redis AOF formats, fsync policies and RDB fork/COW costs.
+- **Cross-track ownership:** [data-systems · Module 06 §3: The ARIES Recovery Algorithm](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md#3-the-aries-recovery-algorithm) owns crash-recovery algorithms; this track adds Redis AOF truncation/loading rules and RDB restore boundaries.
 
 ---
 

@@ -245,6 +245,62 @@ async function revalidateCache(cacheKey: Request, cache: Cache): Promise<void> {
 
 ---
 
+## 9. Executable Model: Cache Freshness Classification
+
+<!-- algorithm: EDGE_CACHE_FRESHNESS lib=../examples/lib/edge-models.ts#classifyEdgeCacheFreshness -->
+
+```text
+EDGE_CACHE_FRESHNESS(ageSeconds, maxAgeSeconds, staleWhileRevalidateSeconds)
+1   // invariant: freshness is a pure function of age against inclusive max-age and grace thresholds
+2   if ageSeconds <= maxAgeSeconds
+3       return FRESH
+4   if ageSeconds <= maxAgeSeconds + staleWhileRevalidateSeconds
+5       return STALE_WHILE_REVALIDATE
+6   return EXPIRED
+```
+
+The inclusive thresholds mirror the module's `max-age=60, stale-while-revalidate=300` example: ages 0–60 are fresh, 61–360 are servable with background revalidation, and 361 or later blocks on origin. Implemented in [`../examples/lib/edge-models.ts`](../examples/lib/edge-models.ts) (`classifyEdgeCacheFreshness`) and exercised by the boundary test in the unit suite. Complexity is O(1) time and O(1) space per lookup.
+
+**Optimizations:** parse response freshness directives once into two scalar thresholds and compare ages arithmetically instead of scanning header strings per request (trade-off: directive parsing still needs care for non-integer or malformed values before calling this predicate).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Zone purge leaves Worker Cache API entries serving older variants**
+
+- **Naive assumption / failure mode:** a cache-tag purge after a content release invalidates every edge copy of the changed asset.
+- **Mechanism and observable signal:** tag purges target the zone cache, while responses stored through `caches.default.put()` persist until their own TTL or an explicit Worker `cache.delete()`; clients receive mixed versions while responses show `HIT-EDGE` and an older ETag from one PoP.
+- **Production practice and trade-off:** version asset URLs by content hash, keep Worker cache TTL short, and delete Worker cache keys in the release path; the trade-off is cache churn and occasional extra origin fetches for harder invalidation guarantees.
+
+**Case 2: Normalized cache key drops a representation-selecting query parameter**
+
+- **Naive assumption / failure mode:** building the cache key from `url.pathname` only is safe when query strings are considered tracking noise.
+- **Mechanism and observable signal:** requests for `?lang=en` and `?lang=cs` collapse onto one key, so the first cached representation is served to every locale; users see the wrong translation with a normal 200 and one cache key accumulates hits.
+- **Production practice and trade-off:** include every query parameter that selects the representation in the cache key and mirror it in `Vary` for the zone cache; the trade-off is a lower hit ratio in exchange for representing each variant correctly.
+
+**Case 3: Emergency rollback updates one cache header but not CDN precedence**
+
+- **Naive assumption / failure mode:** shortening `Cache-Control: max-age` on the origin immediately reduces how long the edge serves a broken asset.
+- **Mechanism and observable signal:** `CDN-Cache-Control` or `Cloudflare-CDN-Cache-Control` takes precedence at the edge, so browsers honor the short TTL while PoPs keep serving the previous object for the longer CDN TTL; the signal is stale content at the edge after the header change.
+- **Production practice and trade-off:** emit CDN-specific headers explicitly and purge affected tags or URLs when rolling back an asset, accepting the cost of purge operations to avoid relying on short global TTLs.
+
+## Expert and Niche Boundary Cases
+
+- **PoP-local eviction leaves other data centers stale — Trigger:** one PoP evicts a cached key after an origin update while another PoP still holds a valid TTL copy. **Observable signal:** the evicted PoP returns the fresh value with a `central` read while a distant PoP returns the previous value with an `edge-cache` hit. **Blast radius:** regional readers observe different versions of the same resource until TTL expiry or global propagation. **Decision/containment rule:** make invalidations global or version cache keys, and keep TTLs within the acceptable staleness window. Proof: [`../examples/02-kv-consistency.test.ts`](../examples/02-kv-consistency.test.ts) › `"demonstrates eventual consistency lag and stale reads across geographically separated PoPs"` — asserts Frankfurt reads the updated `true` value after eviction while Tokyo continues returning stale `false` from its edge cache.
+- **CDN-specific header precedence overrides browser TTL — Trigger:** an origin returns both `Cache-Control` and a CDN-specific max-age for the same response. **Observable signal:** browsers revalidate on the shorter interval while edge caches retain the object for the longer CDN interval. **Blast radius:** edge clients see stale content after an origin rollback that changed only browser headers. **Decision/containment rule:** set the most specific CDN header deliberately and include it in release rollback checks. Proof: non-executable — the hermetic suite models key-value cache entries and freshness arithmetic, not HTTP `Cache-Control` header parsing in a reverse proxy; see [§2 Header Precedence: `Cache-Control`, `CDN-Cache-Control`, and `Cloudflare-CDN-Cache-Control`](#2-header-precedence-cache-control-cdn-cache-control-and-cloudflare-cdn-cache-control).
+- **Custom cache keys can silently collapse distinct resources — Trigger:** a Worker normalizes the URL or constructs a cache key from a subset of request fields. **Observable signal:** two distinct client requests produce the same cache key and one receives the other's cached response. **Blast radius:** cross-variant or cross-tenant content leakage from edge cache. **Decision/containment rule:** derive keys from all content-negotiating inputs and never override authorization-related bypasses without isolating the key. Proof: non-executable — the suite has no Worker Cache API reimplementation and cannot observe key collisions in `caches.default`; see [§4 Custom Cache Keys and `cf` Fetch Options](#4-custom-cache-keys-and-cf-fetch-options).
+
+## Continuity
+
+- **Previous module:** [Module 03: Tooling, Configuration, and Deployments](03-tooling-configuration-and-deployments.md) covers deploying and rolling back the Workers that sit inside the cache pipeline.
+- **Next module:** [Module 05: Workers KV and Eventual Consistency](05-workers-kv-and-eventual-consistency.md) moves from HTTP cache objects to a globally replicated key-value store with explicit staleness bounds.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Module 04 is route stop 4 of 12.
+- **Cross-track ownership:** [networking · Module 13 §5: Content Delivery Networks (CDNs) & RFC 9111 Caching](../../../architecture/networking/modules/13-load-balancing-cdn-nat.md#5-content-delivery-networks-cdns--rfc-9111-caching) owns RFC 9111 HTTP caching, `Vary`, and CDN topology theory; this track adds Cloudflare Tiered Cache, cache rules, and `caches.default` scope.
+- **Cross-track ownership:** [data-systems · Module 09 §1: Caching Topologies and Access Patterns](../../../architecture/data-systems/modules/09-caching-theory-and-consistency.md#1-caching-topologies-and-access-patterns) owns cache-aside, write-through, and invalidation patterns; this track adds edge PoP realization and purge propagation semantics.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. What is the operational difference between the zone CDN cache and `caches.default` in a Worker?</summary>

@@ -2,7 +2,7 @@
 
 > **Primary sources:** Node.js API docs: [Buffer](https://nodejs.org/api/buffer.html), [Stream](https://nodejs.org/api/stream.html) (including "API for stream implementers" and "Three states"), [String decoder](https://nodejs.org/api/string_decoder.html), [Web Streams API](https://nodejs.org/api/webstreams.html), [Zlib](https://nodejs.org/api/zlib.html); Node.js Learn: [Backpressuring in Streams](https://nodejs.org/en/learn/modules/backpressuring-in-streams); WHATWG [Streams Standard](https://streams.spec.whatwg.org/); release notes for v22.0.0 (default high-water mark) and v26.3.0 (`Buffer.poolSize`).
 >
-> **Executable proof:** [`examples/05-buffers-streams-backpressure.test.ts`](../examples/05-buffers-streams-backpressure.test.ts) with the building blocks in [`examples/05-streams.ts`](../examples/05-streams.ts)
+> **Executable proof:** [`examples/05-buffers-streams-backpressure.test.ts`](../examples/05-buffers-streams-backpressure.test.ts) with the building blocks in [`examples/lib/05-streams.ts`](../examples/lib/05-streams.ts)
 
 `ArrayBuffer`, typed arrays, `DataView`, resizable and transferable buffers, base64/hex built-ins and `structuredClone` are language features owned by [JavaScript module 11](../../../languages/javascript/modules/11-binary-data-memory-model.md). Async iteration (`for await`, async generators), which streams build on, is owned by [JavaScript module 05](../../../languages/javascript/modules/05-iterators-generators.md#4-async-iteration). This module owns Node's `Buffer`, the `node:stream` state machines, and **backpressure**, the mechanism that keeps a Node process's memory bounded when producers are faster than consumers.
 
@@ -251,30 +251,43 @@ Mixing old and new is safe: `pipeline` accepts any stream implementing the class
 
 ## 6. Implementing a Transform correctly
 
-A line splitter is the canonical exercise, and the canonical bugs are dropping the partial line at a chunk boundary, splitting a multi-byte character, and forgetting the final line in `_flush`. From [`examples/05-streams.ts`](../examples/05-streams.ts):
+A line splitter is the canonical exercise, and the canonical bugs are dropping the partial line at a chunk boundary, splitting a multi-byte character, and forgetting the final line in `_flush`. The pure buffer lives in [`examples/lib/05-framing.ts`](../examples/lib/05-framing.ts#LineBuffer) and the stream wrapper in [`examples/lib/05-streams.ts`](../examples/lib/05-streams.ts):
+
+<!-- algorithm: LINE-SPLIT lib=../examples/lib/05-framing.ts#LineBuffer -->
+
+```text
+LINE-SPLIT(buffer, text)
+1  // invariant: buffer.tail = text after the last '\n' consumed; complete lines leave in input order
+2  parts ← SPLIT(buffer.tail ‖ text, '\n')
+3  buffer.tail ← POP-LAST(parts) ?? ''
+4  return parts
+```
+
+The split is O(|input|) time and O(longest partial line) space; **Optimizations:** keeping only the unterminated tail avoids re-scanning earlier chunks (O(n) instead of O(n²) over a stream), at the cost of one copy when a long line spans many chunks (a production splitter buffers chunk fragments until a delimiter and joins once).
 
 ```ts
 export class LineSplitter extends Transform {
-  private tail = '';
+  private readonly buffer = new LineBuffer();
   private readonly decoder = new StringDecoder('utf8');
   constructor() {
     super({ readableObjectMode: true });
   } // bytes in, line strings out
 
   override _transform(chunk: Buffer | string, _enc: BufferEncoding, cb: TransformCallback): void {
-    const text = this.tail + (typeof chunk === 'string' ? chunk : this.decoder.write(chunk));
-    const parts = text.split('\n');
-    this.tail = parts.pop() ?? ''; // invariant: tail = text after the last '\n'
-    for (const line of parts) this.push(line);
+    const text = typeof chunk === 'string' ? chunk : this.decoder.write(chunk);
+    for (const line of this.buffer.feed(text)) this.push(line);
     cb();
   }
   override _flush(cb: TransformCallback): void {
-    const rest = this.tail + this.decoder.end();
+    const rest = this.buffer.tail + this.decoder.end();
     if (rest.length > 0) this.push(rest);
+    this.buffer.tail = '';
     cb();
   }
 }
 ```
+
+A multi-byte character is split across chunks inside `StringDecoder`, whose incomplete tail is appended in `_flush`; the property test below proves the tail invariant.
 
 Correctness argument. Let _T_ be the concatenation of all input chunks. **Invariant:** after each `_transform`, the lines pushed so far are exactly the `'\n'`-terminated lines of the input consumed so far, and `tail` is the unterminated suffix. Base case: nothing consumed, nothing pushed, `tail = ''`. Step: prepending `tail` to the decoded chunk reconstructs the unterminated suffix plus the new text; splitting and keeping the last part re-establishes the invariant. At `_flush`, a non-empty `tail` is the final unterminated line. Hence the output depends only on _T_, not on its chunking. The fast-check property test generates random line sets and random cut points and checks exactly that statement; it found the edge case of a trailing newline during development (it ends the last line; it does not start an empty one).
 
@@ -289,20 +302,24 @@ Other rules for implementers:
 
 ## 7. Binary protocols: framing over a byte stream
 
-TCP, pipes and TLS deliver a **byte stream**, not messages: one `'data'` chunk can contain half a message, or three and a half. Every binary protocol on top of a stream therefore needs **framing**. The most common scheme is a length prefix: a 4-byte big-endian length followed by that many payload bytes. [`examples/05-streams.ts`](../examples/05-streams.ts) implements the decoder as a Transform:
+TCP, pipes and TLS deliver a **byte stream**, not messages: one `'data'` chunk can contain half a message, or three and a half. Every binary protocol on top of a stream therefore needs **framing**. The most common scheme is a length prefix: a 4-byte big-endian length followed by that many payload bytes. [`examples/lib/05-streams.ts`](../examples/lib/05-streams.ts) implements the decoder as a Transform:
 
+<!-- algorithm: FRAME-DECODE lib=../examples/lib/05-framing.ts#FrameBuffer -->
+
+```text
+FRAME-DECODE(buffer, chunk)
+1  APPEND(buffer.pending, chunk)
+2  while |buffer.pending| ≥ 4:
+3     // invariant: pending holds no complete frame on loop exit; emitted frames preserve input order
+4     len ← UINT32BE(buffer.pending[0..4))
+5     if len > buffer.maxFrame: return ERROR E_FRAME_TOO_LARGE   ▷ checked BEFORE buffering the payload
+6     if |buffer.pending| < 4 + len: break                       ▷ wait for more bytes
+7     EMIT COPY(buffer.pending[4 .. 4+len))
+8     buffer.pending ← buffer.pending[4+len ..)
+9  return EMITTED FRAMES
 ```
-FRAME-DECODE(chunk)
-  pending ← pending ‖ chunk
-  ▷ Invariant: pending holds no complete frame on loop exit; frames are pushed in input order
-  while |pending| ≥ 4:
-     len ← UINT32BE(pending[0..4))
-     if len > maxFrame: fail E_FRAME_TOO_LARGE           ▷ checked BEFORE buffering the payload
-     if |pending| < 4 + len: break                       ▷ wait for more bytes
-     push COPY(pending[4 .. 4+len))
-     pending ← pending[4+len ..)
-FLUSH: if |pending| > 0: fail E_TRUNCATED                 ▷ never silently drop a partial frame
-```
+
+The decoder is O(total bytes) time and O(maximum pending frame) space; **Optimizations:** copying each emitted payload instead of slicing the upstream chunk prevents a small frame from pinning a large upstream slab (space trade-off: one copy per frame), and a production decoder keeps a list of pending chunks joined once per frame instead of concatenating on every feed (avoids O(n²) behaviour when a frame arrives in many tiny chunks, at the cost of bookkeeping). Flushing with a non-empty pending buffer returns `E_TRUNCATED` rather than dropping bytes.
 
 The tests prove three properties: (1) a fast-check property that the decoded messages are identical under **any** re-chunking of the byte stream (including one-byte chunks and cuts inside the header); (2) a declared length above the limit fails immediately, so an attacker cannot make the server buffer 10 MB by sending a 4-byte header; (3) a stream that ends mid-frame is an error rather than silent loss.
 
@@ -352,6 +369,33 @@ Engineering notes:
 | Hanging `await` for completion | waited on `'end'` of a stream nobody consumed, or on `'finish'` of a Readable | `finished()` |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Upgraded stream high-water mark multiplies proxy memory**
+
+- **Naive assumption / failure mode:** After upgrading Node, operators assume per-stream buffering is unchanged because no stream code changed and the heap looks healthy.
+- **Mechanism and observable signal:** Byte-stream high-water marks default to 64 KiB instead of 16 KiB and small Buffers sit outside the V8 heap, so each slow proxied connection can buffer up to several high-water marks in `arrayBuffers` while `heapUsed` stays flat; RSS climbs with concurrent slow clients until the container limit is hit.
+- **Production practice and trade-off:** Size per-stream `highWaterMark` for high-fan-out proxies and monitor `process.memoryUsage().arrayBuffers`/RSS alongside heap; lowering the mark bounds memory per connection but adds more read/write syscalls and round trips.
+
+**Case 2: `Buffer.from(arrayBuffer)` shares caller memory**
+
+- **Naive assumption / failure mode:** A parser stores a Buffer created with `Buffer.from(arrayBuffer)` for a frame and assumes the cached value is insulated from later reuse of the source buffer.
+- **Mechanism and observable signal:** `Buffer.from(arrayBuffer)` creates a view over the same memory without copying, unlike `Buffer.from(string)`; a subsequent read into the source buffer mutates cached data or corrupts an indexed message, and the original backing store stays retained.
+- **Production practice and trade-off:** Copy at the ownership boundary with `Buffer.from(view)` or allocate a dedicated Buffer for anything cached; the trade-off is one copy per retained message in exchange for isolation from reused I/O buffers.
+
+## Expert and Niche Boundary Cases
+
+- **Async iteration bounds read-ahead to the high-water mark — Trigger:** A slow `for await` loop body awaits real I/O while consuming a Readable with a small high-water mark. **Observable signal:** The producer can run only a bounded number of chunks ahead (the test requires at most 3 ahead with high-water mark 2) because the stream does not read beyond the mark until the consumer asks for more. **Blast radius:** Substituting a `'data'` listener or `toArray()` removes that bound and lets a fast producer buffer unboundedly in memory. **Decision/containment rule:** Use `for await` or `pipeline` with a per-stream mark sized to chunk memory; never use `arrayBuffer`/`toArray` consumers on unbounded input. Proof: [`../examples/05-buffers-streams-backpressure.test.ts`](../examples/05-buffers-streams-backpressure.test.ts) › `"for await over a Readable applies backpressure automatically"` — asserts the producer runs at most three chunks ahead while the loop body awaits.
+- **String chunk with `'buffer'` encoding now throws — Trigger:** A generic helper writes a string chunk while passing `'buffer'` as the encoding, a pattern that worked when Buffer-only internals accepted it. **Observable signal:** On Node 26.3+ `writable.write('x', 'buffer')` throws `ERR_UNKNOWN_ENCODING` before buffering, and the test asserts that exact code. **Blast radius:** Shared logging/stream helpers that forward a computed encoding fail at runtime only on the new runtime version. **Decision/containment rule:** Convert to `Buffer.from(str)` explicitly or pass a valid text encoding; audit generic write wrappers when upgrading via `--throw-deprecation` and tests on the target Node. Proof: [`../examples/05-buffers-streams-backpressure.test.ts`](../examples/05-buffers-streams-backpressure.test.ts) › `"writing a string with the 'buffer' encoding is rejected (Node 26.3+)"` — asserts `ERR_UNKNOWN_ENCODING` is thrown synchronously.
+- **Aborting `pipeline` stops generator stages before later inputs — Trigger:** A `pipeline` contains an async generator transform and an `AbortSignal` is aborted mid-stream after the second item. **Observable signal:** The pipeline rejects with `AbortError` and the final input `'c'` is never yielded to the downstream writable; the test checks both. **Blast radius:** Generators that hold locks or open per-item resources must release them on abort via `finally`, or resources leak until GC. **Decision/containment rule:** Pass `signal` in pipeline options, place cleanup in `try/finally` inside generator stages, and treat `AbortError` as an expected cancellation rather than a failure log. Proof: [`../examples/05-buffers-streams-backpressure.test.ts`](../examples/05-buffers-streams-backpressure.test.ts) › `"pipeline() accepts an AbortSignal and async generator stages"` — asserts the pipeline rejects with `AbortError` and `'C'` was not consumed.
+
+## Continuity
+
+- **Previous module:** [Module 04: Async Control Flow and Errors: Callbacks, EventEmitter, AbortSignal and Process-Level Policy](04-async-control-flow-and-errors.md) — the event and cancellation primitives streams are built on.
+- **Next module:** [Module 06: File System, Child Processes, Paths and the OS](06-filesystem-process-os.md) — the OS-backed sources and sinks that feed these streams.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 5 (Buffer semantics, stream state machines, backpressure, framing and compression bounds).
+- **Cross-track ownership:** [languages/javascript · Module 05 §4: Async iteration](../../../languages/javascript/modules/05-iterators-generators.md#4-async-iteration) owns the async iteration protocols and generators; this track adds `node:stream` state machines, high-water marks, `pipeline`/`finished` and Buffer memory layout.
 
 ## Interview Drill
 

@@ -4,7 +4,7 @@
 
 Welcome to the **Data Systems Architecture Complete Learning Track**. This curriculum delivers an end-to-end, zero-to-one systems engineering reference synthesized from seminal computer science literature (Codd, Gray, Mohan, Haerder & Reuter, Lehman & Yao, O'Neil), foundational university curricula (CMU 15-445/645 _Database Systems_, MIT 6.5840 _Distributed Systems_, UC Berkeley CS 286), Martin Kleppmann's _Designing Data-Intensive Applications_ (DDIA), and production storage engine architectures (PostgreSQL, RocksDB, Cassandra, Kafka, ClickHouse, Google Spanner, Snowflake).
 
-Every concept is backed by a numerically ordered module in [modules/](./modules/) with formal definitions, state machines, Mermaid architecture blueprints, and fully runnable, deterministic verification test suites in [examples/](./examples/).
+Every concept is backed by a numerically ordered module in [modules/](./modules/), guided by the navigation and mastery ladder in [STUDY-PATH.md](./STUDY-PATH.md), with formal definitions, state machines, Mermaid architecture blueprints, CLRS-style pseudocode backed by library modules in [examples/lib/](./examples/lib/), bounded TLA-ts specs in [examples/tla/](./examples/tla/), and runnable deterministic test suites in [examples/](./examples/).
 
 ---
 
@@ -55,7 +55,7 @@ The curriculum is structured into 12 self-contained, progressive modules:
 ### [Module 09 — Caching Theory, Cache Stampedes & Invalidation](./modules/09-caching-theory-and-consistency.md)
 
 - **Concepts**: Cache topologies (Cache-Aside, Read-Through, Write-Through, Write-Back), cache invalidation dual-write race conditions, the Cache Stampede (Thundering Herd) failure mode, probabilistic early expiration via the XFetch algorithm, and Window TinyLFU (W-TinyLFU) frequency admission filtering.
-- **Runnable Example**: [`examples/09-cache-xfetch.test.ts`](./examples/09-cache-xfetch.test.ts)
+- **Runnable Examples**: [`examples/09-cache-xfetch.test.ts`](./examples/09-cache-xfetch.test.ts), [`examples/13-caching-and-deadlocks.test.ts`](./examples/13-caching-and-deadlocks.test.ts)
 
 ### [Module 10 — Encoding, Binary Serialization & Schema Evolution](./modules/10-encoding-serialization-and-schema-evolution.md)
 
@@ -70,7 +70,7 @@ The curriculum is structured into 12 self-contained, progressive modules:
 ### [Module 12 — Architectural Decision Matrix, CAP/PACELC & Polyglot Persistence](./modules/12-architectural-decision-matrix-and-polyglot-persistence.md)
 
 - **Concepts**: Workload taxonomy (OLTP vs. OLAP vs. HTAP), Brewer's CAP Theorem formal bounds, Abadi's PACELC classification (Spanner PC/EC vs. Cassandra/Dynamo PA/EL), the comprehensive architectural decision matrix, and polyglot persistence design patterns.
-- **Runnable Examples**: All test suites (01–12)
+- **Runnable Examples**: All test suites (01–13)
 
 ---
 
@@ -103,6 +103,7 @@ Full certification domain mappings and question banks:
 
 ## 3. Fast-Lookup References & Glossaries
 
+- **[STUDY-PATH.md](./STUDY-PATH.md)**: Ordered learning route, per-module mastery ladder linking every Study Case and Expert boundary case, job-to-be-done routes, ownership boundaries, and verification hygiene.
 - **[GLOSSARY.md](./GLOSSARY.md)**: Authoritative English ↔ Czech bilingual glossary indexing core data systems concepts, formal definitions, and primary literature citations across all 12 domains.
 - **[CHEATSHEET.md](./CHEATSHEET.md)**: High-density quick-reference sheet containing mathematical formulas, normal form checklists, ARIES recovery flowcharts, quorum inequalities, XFetch equations, and PACELC trade-off tables.
 
@@ -117,8 +118,11 @@ All concepts in this track are accompanied by deterministic TypeScript verificat
 cd architecture/data-systems
 mise install
 
-# Run all 12 test suites (31 unit, scenario, and property tests)
+# Run all 13 test suites (34 unit, scenario, and property tests) and 20 TLA-ts specs
 mise exec -- npm test
+
+# Run bounded TLA-ts specs only
+mise exec -- npm run test:tla
 
 # Run static type verification
 mise exec -- npm run typecheck

@@ -4,6 +4,8 @@ A rigorous engineering curriculum covering AWS multi-account governance, IAM pol
 
 Verified against AWS CLI v2, AWS SDK for JS v3 (`@aws-sdk/client-s3 3.1164.0`), Terraform AWS provider `6.72.0`, and moto `5.2.5` on 2026-11-08.
 
+Start with [STUDY-PATH.md](STUDY-PATH.md) for the ordered fourteen-module route, per-module mastery ladder, job-to-be-done routes, ownership boundaries, and navigation guidance.
+
 ---
 
 ## Curriculum Overview & Syllabus

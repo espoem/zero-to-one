@@ -1,107 +1,19 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-
-interface ModelGeometry {
-  layers: number;
-  queryHeads: number;
-  kvHeads: number;
-  headDim: number;
-  bytesPerElem: number;
-}
-
-function kvBytesPerToken(g: ModelGeometry): number {
-  if (g.layers <= 0 || g.kvHeads <= 0 || g.headDim <= 0 || g.bytesPerElem <= 0) {
-    throw new RangeError('Model geometry dimensions and byte width must be positive');
-  }
-  return 2 * g.layers * g.kvHeads * g.headDim * g.bytesPerElem;
-}
-
-function mhaBytes(g: ModelGeometry, seqLen: number, batchSize: number): number {
-  return kvBytesPerToken(g) * seqLen * batchSize;
-}
-
-function mqaBytes(g: ModelGeometry, seqLen: number, batchSize: number): number {
-  return kvBytesPerToken({ ...g, kvHeads: 1 }) * seqLen * batchSize;
-}
-
-function gqaBytes(g: ModelGeometry, groupSize: number, seqLen: number, batchSize: number): number {
-  if (groupSize <= 0 || g.queryHeads % groupSize !== 0) {
-    throw new RangeError('groupSize must positively divide queryHeads');
-  }
-  const kvHeads = g.queryHeads / groupSize;
-  return kvBytesPerToken({ ...g, kvHeads }) * seqLen * batchSize;
-}
-
-function mlaBytes(
-  layers: number,
-  dc: number,
-  dhRope: number,
-  bytesPerElem: number,
-  seqLen: number,
-  batchSize: number,
-): number {
-  return layers * (dc + dhRope) * bytesPerElem * seqLen * batchSize;
-}
-
-function slidingWindowBytes(
-  g: ModelGeometry,
-  seqLen: number,
-  windowSize: number,
-  batchSize: number,
-): number {
-  return kvBytesPerToken(g) * Math.min(seqLen, windowSize) * batchSize;
-}
-
-function streamingLlmBytes(
-  g: ModelGeometry,
-  sinkTokens: number,
-  windowSize: number,
-  batchSize: number,
-): number {
-  return kvBytesPerToken(g) * (sinkTokens + windowSize) * batchSize;
-}
-
-function pagedAttentionBytes(
-  g: ModelGeometry,
-  seqLen: number,
-  blockSize: number,
-  batchSize: number,
-): { allocatedBytes: number; wasteRatio: number } {
-  const blocks = Math.ceil(seqLen / blockSize);
-  const allocatedTokens = blocks * blockSize;
-  const allocatedBytes = kvBytesPerToken(g) * allocatedTokens * batchSize;
-  const wasteRatio = (allocatedTokens - seqLen) / allocatedTokens;
-  return { allocatedBytes, wasteRatio };
-}
-
-function radixAttentionBytes(
-  g: ModelGeometry,
-  sharedPrefixLen: number,
-  suffixLens: readonly number[],
-): number {
-  const uniqueTokens = sharedPrefixLen + suffixLens.reduce((acc, n) => acc + n, 0);
-  return kvBytesPerToken(g) * uniqueTokens;
-}
-
-function kiviQuantizedBytes(
-  g: ModelGeometry,
-  seqLen: number,
-  batchSize: number,
-  bits: number,
-  groupSize: number,
-  residualFp16Len: number,
-): number {
-  const quantizedTokens = Math.max(0, seqLen - residualFp16Len);
-  const residualTokens = Math.min(seqLen, residualFp16Len);
-  const elemsPerToken = 2 * g.layers * g.kvHeads * g.headDim;
-  const numGroupsPerToken = elemsPerToken / groupSize;
-  const payloadBytesPerToken = (elemsPerToken * bits) / 8;
-  // Scale + zero-point stored in FP16 (4 bytes total per group)
-  const metaBytesPerToken = numGroupsPerToken * 4;
-  const quantTotal = quantizedTokens * (payloadBytesPerToken + metaBytesPerToken);
-  const residualTotal = residualTokens * elemsPerToken * 2;
-  return (quantTotal + residualTotal) * batchSize;
-}
+import fc from 'fast-check';
+import {
+  gqaBytes,
+  kiviQuantizedBytes,
+  kvBytesPerToken,
+  mhaBytes,
+  mlaBytes,
+  mqaBytes,
+  pagedAttentionBytes,
+  radixAttentionBytes,
+  slidingWindowBytes,
+  streamingLlmBytes,
+  type ModelGeometry,
+} from './lib/01-kv-cache-compression.ts';
 
 const KIB = 1024;
 const GIB = 1024 ** 3;
@@ -201,6 +113,52 @@ describe('KV-Cache Compression (All 8 Methods)', () => {
 
     const kivi2 = kiviQuantizedBytes(llama3_8b, 4096, 1, 2, 64, 128);
     assert.ok(bf16 / kivi2 > 5);
+  });
+
+  it('property: KV byte formulas are linear and monotone in geometry, sequence, and batch dimensions', () => {
+    fc.assert(
+      fc.property(
+        fc.record({
+          layers: fc.integer({ min: 1, max: 64 }),
+          queryHeads: fc.integer({ min: 1, max: 64 }),
+          kvHeads: fc.integer({ min: 1, max: 64 }),
+          headDim: fc.integer({ min: 1, max: 256 }),
+          bytesPerElem: fc.integer({ min: 1, max: 4 }),
+        }),
+        fc.integer({ min: 1, max: 4096 }),
+        fc.integer({ min: 1, max: 16 }),
+        fc.integer({ min: 0, max: 64 }),
+        fc.integer({ min: 1, max: 64 }),
+        (geometry, seqLen, batchSize, sinkTokens, blockSize) => {
+          const perToken =
+            2 * geometry.layers * geometry.kvHeads * geometry.headDim * geometry.bytesPerElem;
+          assert.equal(kvBytesPerToken(geometry), perToken);
+          assert.equal(mhaBytes(geometry, seqLen, batchSize), perToken * seqLen * batchSize);
+          assert.ok(
+            mhaBytes(geometry, seqLen + 1, batchSize) > mhaBytes(geometry, seqLen, batchSize),
+          );
+          assert.equal(
+            mhaBytes({ ...geometry, layers: geometry.layers + 1 }, seqLen, batchSize) -
+              mhaBytes(geometry, seqLen, batchSize),
+            (perToken / geometry.layers) * seqLen * batchSize,
+          );
+          assert.equal(
+            slidingWindowBytes(geometry, seqLen, blockSize, batchSize),
+            perToken * Math.min(seqLen, blockSize) * batchSize,
+          );
+          assert.equal(
+            streamingLlmBytes(geometry, sinkTokens, blockSize, batchSize),
+            perToken * (sinkTokens + blockSize) * batchSize,
+          );
+          const paged = pagedAttentionBytes(geometry, seqLen, blockSize, batchSize);
+          assert.equal(
+            paged.allocatedBytes,
+            perToken * Math.ceil(seqLen / blockSize) * blockSize * batchSize,
+          );
+        },
+      ),
+      { seed: 3, numRuns: 100 },
+    );
   });
 
   it('rejects invalid zero or negative geometry parameters', () => {

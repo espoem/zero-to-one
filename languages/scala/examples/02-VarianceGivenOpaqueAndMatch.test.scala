@@ -1,23 +1,22 @@
 package scalafp.examples
 
-import scala.compiletime.{constValue, erasedValue, summonInline}
 import scala.compiletime.testing.{typeCheckErrors, typeChecks}
-import scala.deriving.Mirror
+import scalafp.lib.{
+  Animal,
+  Cat,
+  CovariantBox,
+  Dog,
+  DomainIds,
+  EitherError,
+  Elem,
+  Show,
+  Sink,
+  User,
+  firstElemOrSelf,
+  headPoly
+}
 
 class VarianceGivenOpaqueAndMatchSuite extends munit.FunSuite:
-
-  // 1. Declaration-site variance (+A / -A) and lower-bound widening
-  sealed trait Animal:
-    def name: String
-  final case class Dog(name: String) extends Animal
-  final case class Cat(name: String) extends Animal
-
-  final case class CovariantBox[+A](value: A):
-    def map[B](f: A => B): CovariantBox[B] = CovariantBox(f(value))
-    def replaceWith[B >: A](other: B): CovariantBox[B] = CovariantBox(other)
-
-  trait Sink[-A]:
-    def consume(a: A): String
 
   test("CovariantBox preserves subtyping and widens via lower bound B >: A") {
     val dogBox: CovariantBox[Dog] = CovariantBox(Dog("Rex"))
@@ -27,24 +26,10 @@ class VarianceGivenOpaqueAndMatchSuite extends munit.FunSuite:
     assertEquals(widened.value.name, "Mittens")
 
     val animalSink: Sink[Animal] = (a: Animal) => s"logged:${a.name}"
-    val dogSink: Sink[Dog] = animalSink // contravariance: Sink[Animal] <: Sink[Dog]
+    val dogSink: Sink[Dog] =
+      animalSink // contravariance: Sink[Animal] <: Sink[Dog]
     assertEquals(dogSink.consume(Dog("Rex")), "logged:Rex")
   }
-
-  // 2. Opaque types: zero-overhead newtypes with strict representation encapsulation
-  object DomainIds:
-    opaque type UserId = String
-    object UserId:
-      def fromString(raw: String): Either[String, UserId] =
-        if raw.nonEmpty && raw.forall(_.isLetterOrDigit) then Right(raw)
-        else Left(s"Invalid UserId: $raw")
-      extension (id: UserId) def value: String = id
-
-    opaque type PositiveInt = Int
-    object PositiveInt:
-      def fromInt(n: Int): Either[String, PositiveInt] =
-        if n > 0 then Right(n) else Left(s"Expected positive int, got $n")
-      extension (p: PositiveInt) def toInt: Int = p
 
   test(
     "Opaque types enforce nominal abstraction at compile time with zero runtime boxing overhead"
@@ -81,10 +66,9 @@ class VarianceGivenOpaqueAndMatchSuite extends munit.FunSuite:
     )
   }
 
-  // 3. Native type lambdas and polymorphic function types
-  type EitherError = [A] =>> Either[String, A]
-
-  test("Native type lambdas and polymorphic function types compile without compiler plugins") {
+  test(
+    "Native type lambdas and polymorphic function types compile without compiler plugins"
+  ) {
     val ok: EitherError[Int] = Right(10)
     assertEquals(ok.map(_ + 5), Right(15))
 
@@ -92,17 +76,6 @@ class VarianceGivenOpaqueAndMatchSuite extends munit.FunSuite:
     assertEquals(headPoly[Int](List(1, 2, 3)), Some(1))
     assertEquals(headPoly[String](Nil), None)
   }
-
-  // 4. Match types
-  type Elem[X] = X match
-    case String      => Char
-    case Iterable[t] => t
-    case Any         => X
-
-  transparent inline def firstElemOrSelf[X](inline x: X) = inline x match
-    case s: String       => s.charAt(0)
-    case it: Iterable[t] => it.head
-    case other           => other
 
   test("Match types compute return types recursively from scrutinized types") {
     summon[Elem[String] =:= Char]
@@ -117,44 +90,17 @@ class VarianceGivenOpaqueAndMatchSuite extends munit.FunSuite:
     assertEquals(b, true)
   }
 
-  // 5. Given/using & Mirror type-class derivation
-  trait Show[A]:
-    def show(a: A): String
-
-  object Show:
-    given Show[Int] = (a: Int) => a.toString
-    given Show[String] = (a: String) => s"\"$a\""
-    given Show[Boolean] = (a: Boolean) => a.toString
-
-    inline def showElems[T <: Tuple](p: Product, idx: Int): List[String] =
-      inline erasedValue[T] match
-        case _: EmptyTuple => Nil
-        case _: (h *: t) =>
-          summonInline[Show[h]].show(p.productElement(idx).asInstanceOf[h]) ::
-            showElems[t](p, idx + 1)
-
-    inline def derived[A](using m: Mirror.ProductOf[A]): Show[A] =
-      (a: A) =>
-        val prod = a.asInstanceOf[Product]
-        val labels = constValueList[m.MirroredElemLabels]
-        val values = showElems[m.MirroredElemTypes](prod, 0)
-        val fields = labels.zip(values).map((k, v) => s"$k=$v").mkString(", ")
-        s"${prod.productPrefix}($fields)"
-
-    private inline def constValueList[T <: Tuple]: List[String] =
-      inline erasedValue[T] match
-        case _: EmptyTuple => Nil
-        case _: (h *: t)   => constValue[h].toString :: constValueList[t]
-
-  final case class User(name: String, age: Int, active: Boolean) derives Show
-
-  test("given/using and Mirror.ProductOf derive Show cleanly for product types") {
+  test(
+    "given/using and Mirror.ProductOf derive Show cleanly for product types"
+  ) {
     val rendered = summon[Show[User]].show(User("Ada", 36, true))
     assertEquals(rendered, "User(name=\"Ada\", age=36, active=true)")
   }
 
   // 6. Compile-time negative tests proving type-system rejections
-  test("Negative compile-time checks: variance, ambiguous givens, opaque leaks, strictEquality") {
+  test(
+    "Negative compile-time checks: variance, ambiguous givens, opaque leaks, strictEquality"
+  ) {
     // (1) Covariant +A in contravariant method parameter position is rejected
     val varianceErrors = typeCheckErrors("""
       class BadBox[+A](value: A):
@@ -190,7 +136,9 @@ class VarianceGivenOpaqueAndMatchSuite extends munit.FunSuite:
       val len: Int = s.length
     """)
     assert(
-      opaqueErrors.exists(_.message.contains("value length is not a member of Tokens.Secret")),
+      opaqueErrors.exists(
+        _.message.contains("value length is not a member of Tokens.Secret")
+      ),
       opaqueErrors.map(_.message).mkString("\n")
     )
 
@@ -200,7 +148,9 @@ class VarianceGivenOpaqueAndMatchSuite extends munit.FunSuite:
       val bad = (1 == "1")
     """)
     assert(
-      eqErrors.exists(_.message.contains("Values of types Int and String cannot be compared")),
+      eqErrors.exists(
+        _.message.contains("Values of types Int and String cannot be compared")
+      ),
       eqErrors.map(_.message).mkString("\n")
     )
   }

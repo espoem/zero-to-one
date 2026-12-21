@@ -2,8 +2,8 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { open, scalar, plan, errorCode, type Db } from './helpers.ts';
-import { referenceBm25, fts5Structure, segmentCount, rowLengths } from './fts5-internals.ts';
+import { open, scalar, plan, errorCode, type Db } from './lib/helpers.ts';
+import { referenceBm25, fts5Structure, segmentCount, rowLengths } from './lib/fts5-internals.ts';
 
 const col = (db: Db, sql: string, ...p: unknown[]) =>
   db

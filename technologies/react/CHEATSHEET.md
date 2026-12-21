@@ -89,7 +89,7 @@ const deferred = useDeferredValue(query, /* initialValue */ '');
 | `"use server"` | Server Function = public endpoint: authN, authZ, validate |
 | `cache(fn)` / `cacheSignal()` | per-request memo / abort when render ends (19.2) |
 | Serialisable props | primitives incl. undefined/BigInt, plain objects, Map, Set, Date, typed arrays, Promise, JSX, Server Functions — **not** functions, class instances |
-| Patched floor | `react-server-dom-*` ≥ 19.0.8 / 19.1.9 / 19.2.8, or any 19.3 (CVE-2025-55182 + follow-ups) |
+| Patched floor | `react-server-dom-*` ≥ 19.0.9 / 19.1.10 / 19.2.9 / 19.3.1+ (CVE-2025-55182 + follow-ups incl. CVE-2026-126187) |
 
 ## Actions & forms (M08)
 

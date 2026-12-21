@@ -215,6 +215,35 @@ graph TD
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Executing OLTP row-level updates on a columnar OLAP engine**
+
+- **Naive assumption / failure mode:** Running high-frequency single-row `INSERT`/`UPDATE` statements directly against a columnar analytical engine (such as ClickHouse MergeTree or object-store Parquet tables) assumes SQL compatibility implies OLTP suitability.
+- **Mechanism and observable signal:** Each tiny mutation writes a new immutable column part or rewrite file; background merge threads saturate CPU/I/O, part-count errors throttle writes, and point lookups stall behind dozens of unmerged parts with no row-level ACID isolation.
+- **Production practice and trade-off:** Commit point transactions in an OLTP System of Record (PostgreSQL/SQLite/Spanner) and stream batched micro-inserts into the columnar OLAP tier via CDC/Kafka, trading sub-second analytical staleness for clean append-only columnar efficiency.
+
+**Case 2: Assuming CAP trade-offs apply only during rare network outages**
+
+- **Naive assumption / failure mode:** Selecting a globally replicated `PC/EC` database for low-latency regional user profiles assumes strong consistency carries zero penalty while networks stay healthy.
+- **Mechanism and observable signal:** Under steady-state normal operation (the `E` branch of PACELC), every write still waits for synchronous cross-region quorum round-trips (plus TrueTime/HLC uncertainty waits), inflating baseline commit p99 latency directly to inter-region RTT.
+- **Production practice and trade-off:** Place leader replicas close to each tenant's write region (geo-partitioning) or accept asynchronous/local `PA/EL` replication for latency-sensitive non-financial state, trading cross-region strong linearizability for single-digit millisecond local writes.
+
+## Expert and Niche Boundary Cases
+
+- **End-to-end polyglot consistency degrades to the weakest CDC hop — Trigger:** A checkout flow writes synchronously to PostgreSQL (`PC/EC`) while projecting inventory visibility through Debezium → Kafka → Elasticsearch (`near real-time` refresh). **Observable signal:** Commits succeed strongly in PostgreSQL while search queries lag behind commit offsets by refresh interval plus consumer lag. **Blast radius:** Users see freshly updated items missing or stale facets during spikes, causing duplicate retries or confused oversell errors. **Decision/containment rule:** Bind authoritative validations (inventory checks, balance debits) strictly to the System of Record and treat derived search/cache tiers as explicitly stale read projections. Proof: non-executable — cross-engine deployment topology requires multi-service fault injection beyond the hermetic suite in `../examples/`; see [The Production Remedy: CDC-Driven Pipelines](#the-production-remedy-cdc-driven-pipelines).
+- **Non-atomic dual-write failures compound across heterogeneous stores — Trigger:** Process crash or network timeout occurs after committing `database.update()` and before completing `redis.set()` or `elasticsearch.index()`. **Observable signal:** Primary rows advance while Redis and Elasticsearch remain stuck on old versions with no shared transaction coordinator or automatic rollback. **Blast radius:** Silent cross-store divergence persisting indefinitely until periodic reconciliation repairs or evicts entries. **Decision/containment rule:** Eliminate application-level dual writes in favor of transactional outbox + WAL-based CDC pipelines paired with scheduled drift checksums. Proof: non-executable — requires multi-process crash injection across separate database, cache, and search engines; see [The Fatal Anti-Pattern: Application-Level Dual Writes](#the-fatal-anti-pattern-application-level-dual-writes).
+- **Multi-engine lakehouse writers colliding on optimistic metadata commits — Trigger:** Concurrent Spark, Trino, and DuckDB jobs append or compact snapshots against the same Apache Iceberg table without coordinated retry limits. **Observable signal:** REST catalog commit conflicts reject late writers with optimistic concurrency retries, driving wasted object-storage writes and tail-latency spikes. **Blast radius:** Backfilled pipelines fail mid-schedule or leave orphaned unreferenced Parquet files until snapshot expiration runs. **Decision/containment rule:** Serialize heavy compaction jobs separately from streaming appends, configure bounded jittered commit retries, and schedule regular orphan-file cleanup. Proof: non-executable — Iceberg REST catalog protocols are outside the hermetic TypeScript harness in `../examples/`; see [Version History & Architectural Evolution](#version-history--architectural-evolution).
+
+## Continuity
+
+- **Previous module:** [Module 11: Stream Processing, Event Logs, and Stream-Table Duality](11-stream-processing-and-event-logs.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 12 of 12 (capstone) on the ordered route; synthesizes workload profiles, CAP/PACELC, and polyglot persistence across the entire track.
+- **Cross-track ownership:** [distributed-systems · Module 01 §5: CAP Theorem: Formal Gilbert-Lynch Statement and PACELC](../../../architecture/distributed-systems/modules/01-system-models-and-impossibility.md#5-cap-theorem-formal-gilbert-lynch-statement-and-pacelc) owns formal Gilbert-Lynch CAP and FLP proofs; this track owns storage-engine selection and PACELC trade-off classification.
+- **Cross-track ownership:** [distributed-systems · Module 09 §2: Two-Phase Commit (2PC): Protocol and the Blocking Flaw](../../../architecture/distributed-systems/modules/09-distributed-transactions-and-atomic-commit.md#2-two-phase-commit-2pc-protocol-and-the-blocking-flaw) owns 2PC blocking and saga correctness; [distributed-systems · Module 12 §4: Formal Methods: TLA+ and PlusCal](../../../architecture/distributed-systems/modules/12-verification-testing-and-fault-injection.md#4-formal-methods-tla-and-pluscal) owns formal specification and bounded model checking (TLA+/TLA-ts).
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Contrast OLTP and OLAP workloads across access patterns, transaction requirements, and physical storage engine layout.</summary>

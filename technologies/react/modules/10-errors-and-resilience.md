@@ -165,6 +165,40 @@ Practical consequences: put an error boundary **inside** pre-rendered `<Activity
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A lazy route whose chunk disappears after a deploy fails repeatedly in its boundary**
+
+- **Naive assumption / failure mode:** A boundary around a lazy route catches a chunk load failure, and pressing the fallback's retry button is expected to load the module once the network is healthy.
+- **Mechanism and observable signal:** After a deploy removes old hashed chunks, `lazy(() => import("./Chart"))` rejects and the boundary catches the error; retrying the same route can fail again until a fresh document fetches the current manifest, so the observable signal is repeated chunk-load errors in the boundary callback and a fallback that never clears.
+- **Production practice and trade-off:** Wrap lazy routes in a boundary and reload the page once on a chunk-load error with a guard against loops, while keeping old assets available briefly after deploy; the trade-off is losing client state on reload against escaping a stuck error fallback.
+
+**Case 2: A Server Component error reaches the client only as a digest**
+
+- **Naive assumption / failure mode:** When a Server Component throws in production, the client fallback is expected to show the same message and stack visible in server logs.
+- **Mechanism and observable signal:** Production Flight transports an `E` row with a digest rather than the message; the client throws an error carrying the digest at that position, the nearest client error boundary renders its fallback, and the server log holds the real stack. Without a boundary, the error unmounts the root through `onUncaughtError`.
+- **Production practice and trade-off:** Place boundaries around server-rendered slots, return stable digests from server `onError`, and correlate client fallback digests with server logs; the trade-off is hiding internal details from users against harder debugging without correlation.
+
+**Case 3: Forwarding an event-handler failure through a throwing updater discards child state**
+
+- **Naive assumption / failure mode:** A component forwards a failed click handler to its error boundary with `setState(() => { throw error; })` and expects the boundary fallback to appear while the rest of the component's local state stays available for retry.
+- **Mechanism and observable signal:** The throwing updater runs during the next render, the nearest boundary catches it and unmounts its child subtree, so the observable signal is the boundary fallback plus reset child state and effects cleaned up; if the cause is not fixed, resetting the boundary throws again immediately.
+- **Production practice and trade-off:** Render local error state for expected handler failures and forward only unexpected failures to a boundary whose reset is paired with cache invalidation or a fresh key; the trade-off is losing local state on forwarded errors against centralised fallback presentation.
+
+## Expert and Niche Boundary Cases
+
+- **A boundary cannot catch an error thrown by its own render — Trigger:** an error boundary component throws while rendering inside a second parent boundary. **Observable signal:** the outer boundary renders `parent: boundary itself failed`; the inner boundary never catches its own error. **Blast radius:** a buggy fallback or boundary render propagates to the next boundary up or, with no ancestor, unmounts the whole root. **Decision/containment rule:** keep fallback UI trivial and side-effect free, place boundaries around risky widgets rather than inside themselves, and test fallbacks as components. Proof: [`../examples/10-errors/errors.test.tsx`](../examples/10-errors/errors.test.tsx) › `"NEGATIVE: a boundary cannot catch its own render error (it propagates to the parent)"` — asserts the parent boundary, not the throwing boundary, catches the error.
+- **A transient render error recovered by a synchronous retry reports only `onRecoverableError` — Trigger:** a component throws on the first concurrent render attempt and succeeds on the synchronous retry. **Observable signal:** the DOM shows `recovered`, `onRecoverableError` is called once, and neither `onCaughtError` nor a boundary fallback runs. **Blast radius:** transient errors caused by reading inconsistent external state are invisible to boundary-based dashboards unless recoverable callbacks are monitored. **Decision/containment rule:** wire `onRecoverableError` into reporting, alert on recurring recoverable errors, and fix the unstable data source rather than suppressing the retry. Proof: [`../examples/10-errors/errors.test.tsx`](../examples/10-errors/errors.test.tsx) › `"an error thrown once and recovered by a synchronous retry → onRecoverableError"` — asserts the recovered DOM, one recoverable report, and no caught-error report.
+- **`resetKey` clears an error on a prop change without a key remount — Trigger:** a boundary is in its error state, the failing cause is fixed, and a new `resetKey` prop is rendered instead of a new `key`. **Observable signal:** the recovered child renders `page ok` after `resetKey` changes from `/a` to `/b`. **Blast radius:** `resetKey` clears error state through `getDerivedStateFromProps` while keeping the boundary in place, so a cause that is not actually fixed immediately re-throws; unlike a key change, the boundary is not remounted by the new prop. **Decision/containment rule:** pair `resetKey` with the navigation or data fix that resolves the cause, and use a key change when boundary-local state must be discarded. Proof: [`../examples/10-errors/errors.test.tsx`](../examples/10-errors/errors.test.tsx) › `"reset by resetKey prop (getDerivedStateFromProps) keeps the boundary instance"` — asserts the changed `resetKey` clears the error and renders the recovered child.
+
+## Continuity
+
+- **Previous module:** [Module 09: React Compiler 1.0](09-react-compiler.md) explains compile-time memoisation assumptions whose violations surface as render errors or stale output.
+- **Next module:** [Module 11: Animation & DOM Platform Integration](11-animation-and-dom-platform.md) integrates view transitions, fragment refs, portals, metadata and Trusted Types with the render and commit phases.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 10 of 12, the failure-containment layer before DOM platform integration and production testing.
+- **Cross-track ownership:** [languages/javascript · Module 07 §5: Error handling patterns](../../../languages/javascript/modules/07-async-in-depth.md#5-error-handling-patterns) owns promise rejection, async error handling and `AggregateError` patterns; this track adds render/effect error boundaries, root callbacks and recovery strategies.
+- **Cross-track ownership:** [architecture/security-identity · Module 11 §5: A10:2025 — Mishandling of Exceptional Conditions (Fail-Open)](../../../architecture/security-identity/modules/11-web-and-api-vulnerability-classes.md#5-a102025--mishandling-of-exceptional-conditions-fail-open) owns fail-open versus fail-closed exception handling; this track adds React's unmount-on-uncaught-error policy and boundary containment granularity.
+
 ## Interview Drill
 
 <details><summary>1. What do error boundaries catch, and what don't they catch?</summary>

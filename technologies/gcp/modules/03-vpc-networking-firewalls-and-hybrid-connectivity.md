@@ -108,6 +108,39 @@ flowchart TD
    - **Network Tags** are arbitrary strings attached to VMs (e.g., `web-server`). Because any user with `compute.instances.setTags` can re-tag an instance, tags present an internal security escalation risk.
    - **Service Accounts** represent cryptographic identities (e.g., `orders-sa@prod.iam.gserviceaccount.com`). Controlling service account assignment requires the privileged `roles/iam.serviceAccountUser` role, making service-account-targeted firewall rules substantially more secure.
 
+### Firewall Rule Evaluation Procedure
+
+The packet-matching procedure is implemented as `FirewallEvaluationEngine.evaluatePacket` in [`../examples/lib/gcp-models.ts`](../examples/lib/gcp-models.ts), checked by the suite in `../examples/02-vpc-firewall-and-nat.test.ts` and the bounded TLA-ts spec in [`../examples/tla/03-firewall-evaluation.tla.ts`](../examples/tla/03-firewall-evaluation.tla.ts).
+
+<!-- algorithm: FIREWALL_EVALUATE_PACKET lib=../examples/lib/gcp-models.ts#FirewallEvaluationEngine -->
+
+```text
+FIREWALL_EVALUATE_PACKET(packet)
+ 1  candidates <- [rule in rules : rule.disabled = FALSE and rule.direction = packet.direction]
+ 2  SORT candidates by (levelWeight ASC, priority ASC)   // invariant: Organization evaluates before Folder before VPC, and lower priority number wins within a level
+ 3  for each rule in candidates                 // invariant: the first matching rule terminates evaluation, so no later rule can override it
+ 4      if rule.protocol != 'all' and rule.protocol != packet.protocol
+ 5          continue
+ 6      if rule.ports is non-empty and packet.port is defined and packet.port not in rule.ports
+ 7          continue
+ 8      if packet.direction = INGRESS and rule.sourceRanges is non-empty and packet.sourceIp not in any rule.sourceRanges
+ 9          continue
+10      if packet.direction = EGRESS and rule.destinationRanges is non-empty and packet.destinationIp not in any rule.destinationRanges
+11          continue
+12      if rule.targetTags is non-empty and no packet.vmTags intersects rule.targetTags
+13          continue
+14      if rule.targetServiceAccounts is non-empty and packet.vmServiceAccount not in rule.targetServiceAccounts
+15          continue
+16      return (rule.action, rule.name, rule.priority, rule.level, isDefaultRule = FALSE)
+17  if packet.direction = INGRESS                   // invariant: unmatched ingress always reaches the implied deny at priority 65535
+18      return (DENY, 'default-implied-deny-ingress', 65535, VPC, isDefaultRule = TRUE)
+19  return (ALLOW, 'default-implied-allow-egress', 65535, VPC, isDefaultRule = TRUE)
+```
+
+**Complexity:** $O(r \log r)$ time to sort $r$ candidate rules plus $O(r)$ matching with $O(c)$ CIDR checks per rule; $O(r)$ space for the sorted copy.
+
+**Optimizations:** Sorting only rules matching the packet direction and skipping disabled rules before the sort reduces the candidate set; the linear scan stops at the first match, so placing high-precedence deny rules in the lowest priority numbers avoids work and closes holes without changing rule count.
+
 ---
 
 ## 3. Shared VPC Multi-Tenant Architecture
@@ -253,6 +286,35 @@ $$N_{\text{vm}} \le \left\lfloor \frac{64{,}512}{64} \right\rfloor = 1{,}008 \te
 
 If an autoscaling GKE cluster attempts to scale to 1,200 nodes, nodes beyond the 1,008th will fail to obtain outbound NAT ports, resulting in total external communication failure.
 
+### Cloud NAT Port Allocation Procedure
+
+The static and dynamic port allocator is implemented as `CloudNatSimulator.simulateVmLoad` in [`../examples/lib/gcp-models.ts`](../examples/lib/gcp-models.ts) and verified by the suite in `../examples/02-vpc-firewall-and-nat.test.ts`.
+
+<!-- algorithm: CLOUD_NAT_ALLOCATE_PORTS lib=../examples/lib/gcp-models.ts#CloudNatSimulator -->
+
+```text
+CLOUD_NAT_ALLOCATE_PORTS(vmCount, concurrentConnectionsPerVm, config)
+ 1  totalUsablePorts <- config.allocatedPublicIps * 64512
+ 2  if config.mode = STATIC
+ 3      portsPerVm <- config.minPortsPerVm
+ 4  else
+ 5      maxLimit <- config.maxPortsPerVm or 1024
+ 6      portsPerVm <- config.minPortsPerVm
+ 7      while portsPerVm < concurrentConnectionsPerVm and portsPerVm < maxLimit   // invariant: portsPerVm is a power-of-two multiple of minPortsPerVm never exceeding maxLimit
+ 8          portsPerVm <- portsPerVm * 2
+ 9  gatewayExhausted <- (vmCount * portsPerVm) > totalUsablePorts
+10  allowedPerVm <- MIN(concurrentConnectionsPerVm, portsPerVm)
+11  droppedPerVm <- concurrentConnectionsPerVm - allowedPerVm   // invariant: allowedPerVm + droppedPerVm = concurrentConnectionsPerVm
+12  maxSupportedVms <- FLOOR(totalUsablePorts / portsPerVm)
+13  if gatewayExhausted
+14      return (totalUsablePorts, portsPerVm, maxSupportedVms, allowed = 0, dropped = vmCount * concurrentConnectionsPerVm, exhaustion = TRUE)
+15  return (totalUsablePorts, portsPerVm, maxSupportedVms, allowed = vmCount * allowedPerVm, dropped = vmCount * droppedPerVm, exhaustion = droppedPerVm > 0)
+```
+
+**Complexity:** $O(\log(\text{maxPortsPerVm} / \text{minPortsPerVm}))$ time for dynamic doubling and $O(1)$ space; the fleet-wide connection counts are computed by multiplication rather than per-VM iteration.
+
+**Optimizations:** Replacing the per-VM accumulation loop with `vmCount * allowedPerVm` and `vmCount * droppedPerVm` preserves exact totals in constant time and makes gateway exhaustion a single comparison; the doubling loop is bounded by the configured maximum, trading a small log-factor search for exact power-of-two port blocks that match Cloud NAT's allocation granularity.
+
 ---
 
 ## 6. Hybrid Connectivity: Cloud Interconnect vs HA VPN
@@ -312,6 +374,40 @@ mise exec -- npm test
 5. **Cloud NAT Static vs Dynamic Allocation**: Proves mathematically that static port allocation of 64 ports drops connections under load bursts, whereas dynamic port allocation scales port blocks up to absorb high-concurrency connection spikes.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Subnet CIDR expansion collides with a peered VPC range**
+
+- **Naive assumption / failure mode:** a saturated `/24` subnet can always be expanded to `/22` in place because the extra addresses are unused inside the same VPC.
+- **Mechanism and observable signal:** subnet expansion is non-disruptive only when the enlarged prefix overlaps no existing subnet in the VPC or in peered networks, and the prefix can never be shrunk afterward; the signal is an API rejection while the original `/24` remains exhausted and new VM scheduling fails with IP allocation errors.
+- **Production practice and trade-off:** plan non-overlapping CIDR blocks with an IPAM and reserve expansion room before peering or Interconnect; reserving larger blocks early avoids migration projects but consumes private address space across every network.
+
+**Case 2: Host-project firewall change blinds service-project owners**
+
+- **Naive assumption / failure mode:** application owners in a Shared VPC service project can see and adjust the firewall or route rules that affect their VMs.
+- **Mechanism and observable signal:** only the host project's network team holds `roles/compute.xpnAdmin` and control of VPC subnets and firewall rules, while service-project owners hold only subnet-scoped `roles/compute.networkUser`; a host-level rule change silently drops traffic, and the service project has no local firewall rule to edit, with the change visible only in host-project Admin Activity logs and VPC Flow Logs.
+- **Production practice and trade-off:** route firewall changes through reviewed change windows with canary projects and flow-log validation; central host control enforces network segmentation but creates a coordination dependency for every service team.
+
+**Case 3: Non-transitive VPC peering breaks spoke-to-spoke traffic through a hub**
+
+- **Naive assumption / failure mode:** if spoke VPC A peers with hub VPC B and hub VPC B peers with spoke VPC C, a VM in A can reach a shared telemetry endpoint in C through B.
+- **Mechanism and observable signal:** VPC Network Peering is non-transitive at Layer 3, so C's routes are never installed in A; the signal is packets from A reaching B but never appearing in C's flow logs, with no route match on A's side for C's CIDR.
+- **Production practice and trade-off:** peer every spoke directly with the shared-services VPC or expose the service through a Private Service Connect endpoint or a transit design; direct peering consumes per-VPC peering group limits, while PSC bounds the exposed surface to a single internal endpoint at the cost of a producer-side load balancer and service attachment.
+
+## Expert and Niche Boundary Cases
+
+- **Hierarchy level dominates priority number across firewall tiers — Trigger:** an Organization-level rule at a high numeric priority (even 65535) and a VPC-level rule at priority 0 both match the same ingress packet; **Observable signal:** the Organization rule is evaluated first because hierarchy level is ordered `ORGANIZATION`, `FOLDER`, then `VPC` before priority within a level, so a matching Organization action terminates evaluation before the VPC rule is consulted; **Blast radius:** every project under the Organization when a broad Organization-level rule matches traffic that a local VPC rule intended to handle; **Decision/containment rule:** rely on `goto_next` delegation rather than numeric priority to hand traffic to project VPC rules, and test cross-level collisions explicitly; Proof: non-executable — the suite exercises differing priorities (100 versus 1000) without a higher-number Organization rule beating a lower-number VPC rule; see [§2 Hierarchical Firewall Policies vs VPC Firewall Rules](#2-hierarchical-firewall-policies-vs-vpc-firewall-rules).
+- **Gateway-wide port pool exhaustion overrides per-VM dynamic allocation — Trigger:** many VMs request port blocks whose sum exceeds `allocatedPublicIps * 64,512` even when per-VM dynamic scaling would satisfy each VM individually; **Observable signal:** the simulator returns zero allowed connections and drops every demanded connection once fleet demand crosses the pool ceiling, as the 2,000-VM single-IP case demonstrates; **Blast radius:** every private VM behind the regional Cloud NAT gateway loses outbound connectivity; **Decision/containment rule:** size public IPs from fleet peak with headroom and alert on NAT allocation exhaustion metrics before scaling; Proof: [`../examples/02-vpc-firewall-and-nat.test.ts`](../examples/02-vpc-firewall-and-nat.test.ts) › `"Gateway Total Capacity Exhaustion: Fails when demanded fleet ports exceed IP pool"` — asserts zero connections allowed and all 100,000 demanded connections dropped when 2,000 VMs demand 64 ports each from one public IP.
+- **Private Service Connect tolerates overlapping CIDRs where peering is rejected — Trigger:** a consumer VPC and producer VPC both use an identical primary range such as `10.0.0.0/16`; **Observable signal:** VPC Peering fails with an overlap error, while a PSC endpoint on a forwarding rule in consumer-local address space reaches a producer service attachment through the software-defined proxy; **Blast radius:** only the single published service behind the internal load balancer is exposed, not the producer CIDR; **Decision/containment rule:** choose PSC when address spaces cannot be re-planned or when only one service should be reachable, accepting a producer-side service attachment and endpoint lifecycle to manage; Proof: non-executable — no hermetic suite models GCP peering overlap rejection or PSC forwarding rules; see [§4 VPC Network Peering vs Private Service Connect (PSC)](#4-vpc-network-peering-vs-private-service-connect-psc).
+
+## Continuity
+
+- **Previous module:** [Module 02: IAM, Service Accounts, and Workload Identity](02-iam-service-accounts-and-workload-identity.md) defines IAM evaluation, service accounts, and workload identity that firewall target service accounts rely on.
+- **Next module:** [Module 04: Load Balancing, Cloud Armor, and Edge](04-load-balancing-cloud-armor-and-edge.md) adds GFE Anycast ingress, load balancer taxonomy, Cloud CDN, WAF, and IAP over the VPC and hybrid paths built here.
+- **Study path:** [STUDY-PATH.md § Ordered Route](../STUDY-PATH.md#ordered-route) — stop 3 of 10; follows IAM and precedes load balancing, hybrid DR, and security perimeter modules.
+- **Cross-track ownership:** [cloud-foundations · Module 04 §1: RFC 1918 CIDR Planning and the Overlap Disaster](../../../architecture/cloud-foundations/modules/04-virtual-networking.md#1-rfc-1918-cidr-planning-and-the-overlap-disaster) owns CIDR planning and overlap theory; this track adds GCP global VPC, regional subnets, and one-way subnet expansion constraints.
+- **Cross-track ownership:** [cloud-foundations · Module 04 §6: Peering Non-Transitivity and Transit Routers](../../../architecture/cloud-foundations/modules/04-virtual-networking.md#6-peering-non-transitivity-and-transit-routers) owns peering transitivity theory; this track adds GCP Shared VPC, PSC service attachments, Private Google Access, and Cloud NAT port allocation mechanics.
 
 ## 8. Interview Drill: Architectural Questions & Scenarios
 

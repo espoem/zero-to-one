@@ -1,21 +1,14 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import {
+  calculateMaximumClientStaleWindow,
+  type DnsFailoverTimeline,
+} from './lib/05-edge-and-dns.ts';
 
 describe('Module 05: Load Balancing & DNS Failover', () => {
   it('models DNS TTL caching latency and client-side failover delay', () => {
     // DNS health checks detect unhealthy endpoint in 30 seconds.
     // However, recursive resolvers and client applications cache the previous A record for TTL duration.
-    interface DnsFailoverTimeline {
-      detectionSeconds: number;
-      configuredTtlSeconds: number;
-      jvmDnsCacheSeconds: number;
-    }
-
-    function calculateMaximumClientStaleWindow(config: DnsFailoverTimeline): number {
-      const effectiveCache = Math.max(config.configuredTtlSeconds, config.jvmDnsCacheSeconds);
-      return config.detectionSeconds + effectiveCache;
-    }
-
     const standardWebClient: DnsFailoverTimeline = {
       detectionSeconds: 30,
       configuredTtlSeconds: 60,

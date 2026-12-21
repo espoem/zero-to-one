@@ -2,7 +2,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
-import { calculateDORAMetrics, type DeploymentRecord } from './lib/gitlab-ci-model.ts';
+import {
+  calculateDORAMetrics,
+  validateTrunkBranchLifecycle,
+  type DeploymentRecord,
+} from './lib/gitlab-ci-model.ts';
 
 test('DORA metrics: Elite tier engineering team achieves high frequency, short lead time, low CFR, and rapid recovery', () => {
   const now = Date.now();
@@ -72,8 +76,7 @@ test('DORA metrics: Low tier team exhibits batch deployments, multi-week lead ti
 test('Trunk-based development branch lifecycle invariant: branches merge into trunk within 24 hours', () => {
   const trunkBranchRule = {
     maxBranchLifespanHours: 24,
-    prohibitLongLivedReleaseBranches: true,
-    requireLinearHistoryOrFastForward: true,
+    requireMergedToTrunk: true,
   };
 
   const sampleFeatureBranches = [
@@ -82,13 +85,22 @@ test('Trunk-based development branch lifecycle invariant: branches merge into tr
     { name: 'feat/dora-calculator', lifespanHours: 14, mergedToTrunk: true },
   ];
 
-  for (const b of sampleFeatureBranches) {
-    assert.ok(
-      b.lifespanHours <= trunkBranchRule.maxBranchLifespanHours,
-      `Branch ${b.name} exceeded 24h trunk-based limit`,
-    );
-    assert.equal(b.mergedToTrunk, true);
-  }
+  const report = validateTrunkBranchLifecycle(sampleFeatureBranches, trunkBranchRule);
+  assert.equal(report.valid, true);
+  assert.deepEqual(report.violations, []);
+
+  // Negative cases: over-limit lifespan and unmerged branch are both rejected.
+  const rejected = validateTrunkBranchLifecycle(
+    [
+      { name: 'feat/long-lived-release', lifespanHours: 72, mergedToTrunk: true },
+      { name: 'feat/unmerged-spike', lifespanHours: 5, mergedToTrunk: false },
+    ],
+    trunkBranchRule,
+  );
+  assert.equal(rejected.valid, false);
+  assert.equal(rejected.violations.length, 2);
+  assert.match(rejected.violations[0]!, /exceeded the 24h trunk-based limit/);
+  assert.match(rejected.violations[1]!, /not merged into trunk/);
 });
 
 test('property test: Lead Time for Changes is strictly non-negative and monotonic with commit duration', () => {
@@ -177,4 +189,30 @@ test('DORA deployment rework rate counts unplanned remediation deployments in th
   const metrics = calculateDORAMetrics(deployments, 30);
   assert.equal(metrics.deploymentReworkRate.reworkCount, 2);
   assert.ok(Math.abs(metrics.deploymentReworkRate.value - 66.6666667) < 0.001);
+});
+
+test('DORA lead time segmentation: pooled median hides a slow human-feature cohort', () => {
+  const now = Date.now();
+  const makeDeploy = (
+    id: string,
+    leadHours: number,
+    deployedHoursAgo: number,
+  ): DeploymentRecord => ({
+    id,
+    commitSha: `sha-${id}`,
+    commitTimestamp: now - (deployedHoursAgo + leadHours) * 3600 * 1000,
+    deployedAt: now - deployedHoursAgo * 3600 * 1000,
+    environment: 'production',
+    status: 'success',
+  });
+
+  const botDeploys = Array.from({ length: 9 }, (_, i) => makeDeploy(`bot-${i}`, 1, i + 1));
+  const humanDeploys = Array.from({ length: 3 }, (_, i) => makeDeploy(`human-${i}`, 200, i + 20));
+
+  const pooled = calculateDORAMetrics([...botDeploys, ...humanDeploys], 30);
+  const humanOnly = calculateDORAMetrics(humanDeploys, 30);
+
+  assert.equal(pooled.leadTimeForChanges.value, 1);
+  assert.equal(humanOnly.leadTimeForChanges.value, 200);
+  assert.ok(humanOnly.leadTimeForChanges.value > pooled.leadTimeForChanges.value * 10);
 });

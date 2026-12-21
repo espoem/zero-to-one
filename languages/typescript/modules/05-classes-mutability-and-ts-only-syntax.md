@@ -710,6 +710,40 @@ type test_RolePayload = Expect<
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Shallow `Readonly<T>` lets nested configuration mutate across requests**
+
+- **Naive assumption / failure mode:** A server stores a shared `Readonly<AppConfig>` and assumes no handler can change it, while nested objects such as cache settings remain writable through their references.
+- **Mechanism and observable signal:** `Readonly<T>` only marks top-level properties `readonly`; reassigning a nested field like `config.server.url` compiles and mutates the shared object, observable as one request changing the upstream host seen by every later request.
+- **Production practice and trade-off:** Use a recursive readonly type or `as const` for deeply immutable configuration, and copy before per-request overrides; the recursive type costs checker work on large configs, while copying costs per-request allocation.
+
+**Case 2: Numeric enum reverse mappings leak into serialized payloads**
+
+- **Naive assumption / failure mode:** A handler serialises a numeric-enum value or the enum object itself and expects the wire payload to contain only the forward names and numeric values.
+- **Mechanism and observable signal:** Numeric enums emit an object with both forward and reverse mappings, so `JSON.stringify` of the enum object produces extra `"0": "Up"` style keys, and `Object.values` loops process both names and numbers; API consumers see unexpected duplicate keys or non-numeric entries.
+- **Production practice and trade-off:** Replace the enum with an `as const` object and derive its value union; the object has no reverse mapping and stays tree-shakeable, at the cost of losing textual reverse lookup helpers (which can be added explicitly if needed).
+
+**Case 3: TypeScript `private` fields still appear in logs and JSON**
+
+- **Naive assumption / failure mode:** A class marks `private apiToken` and is serialised or logged directly, assuming the visibility modifier removes it from output.
+- **Mechanism and observable signal:** `private` is erased, leaving an ordinary own enumerable property; `JSON.stringify(instance)` and object spread include the token, observable as a secret value in logs or an API response.
+- **Production practice and trade-off:** Use ECMAScript `#private` fields for runtime-hidden state and return an explicit DTO from handlers; the DTO adds projection code but also gives a stable public schema, while `#private` removes the field from serialisation and `Object.keys`.
+
+## Expert and Niche Boundary Cases
+
+- **`as const` is compile-time only and can be mutated through a widened cast — Trigger:** Mutating an `as const` configuration object after widening it through a type assertion. **Observable signal:** The inferred type is `{ readonly mode: 'dark'; readonly sizes: readonly [1, 2] }`, yet `(frozen as { mode: string }).mode = 'light'` compiles and changes the runtime value to `'light'`. **Blast radius:** Shared constants assumed immutable can change at runtime when another module receives a widened or untyped reference. **Decision/containment rule:** Use `Object.freeze` where runtime immutability is required and keep `as const` for type-level literal preservation only. Proof: [`../examples/05-classes-mutability/classes-mutability.test.ts`](../examples/05-classes-mutability/classes-mutability.test.ts) › `"object properties widen; as const keeps literals and adds readonly"` — asserts both inferred types and confirms the cast mutation changes `frozen.mode` to `'light'`.
+- **`#private` enforces runtime branding while `private` is erased — Trigger:** Reaching a `private` member through a cast and distinguishing two same-shaped objects with `#balance in x`. **Observable signal:** The erased `audit` array is readable through `as unknown as`, `#balance` never appears in `Object.keys`, and the static brand check returns `true` for the instance and `false` for a shape-identical object literal. **Blast radius:** Brand checks and security boundaries built on `private` fail at runtime, and nominal class identity weakens if consumers rely on erased fields. **Decision/containment rule:** Use `#private` for runtime-hidden state and `#x in obj` brand checks; keep `private` only for compile-time encapsulation when targeting runtimes without private fields. Proof: [`../examples/05-classes-mutability/classes-mutability.test.ts`](../examples/05-classes-mutability/classes-mutability.test.ts) › `"#private is a runtime guarantee; `private` is only a type-check"` — asserts the erased field is reachable, `#balance` is absent from own keys, and the brand check separates the instance from a plain `{ balance: 7 }` object.
+- **A renamed base method turns `override` into a compile error — Trigger:** Typing a subclass method with `override` when the base class has no matching member name. **Observable signal:** Under `noImplicitOverride`, the misspelled override is flagged with `@ts-expect-error` (**TS4113**), while the correctly overridden `describe()` returns `'circle'` at runtime. **Blast radius:** Library base-class renames silently leave subclasses adding a new method instead of overriding the old one, so the old behavior still runs. **Decision/containment rule:** Enable `noImplicitOverride` in shared configs and annotate every intentional override with `override`. Proof: [`../examples/05-classes-mutability/classes-mutability.test.ts`](../examples/05-classes-mutability/classes-mutability.test.ts) › `"override is required under noImplicitOverride and checked against the base"` — asserts the valid override runs and the typo is a `@ts-expect-error` TS4113.
+
+## Continuity
+
+- **Previous module:** [Module 04: Objects, Assignability & the "Weird Parts"](04-objects-assignability-and-weird-parts.md) defined structural assignability, freshness, and variance; this module applies them to classes and mutability modifiers.
+- **Next module:** [Module 06: Modules, Declarations & tsconfig (TypeScript 7 Edition)](06-modules-declarations-and-tsconfig.md) moves from per-file declarations to the module graph, declaration merging, and project configuration.
+- **Study path:** Stop 5 of the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [javascript · Module 04 §4: Classes](../../../languages/javascript/modules/04-objects-prototypes-classes.md#4-classes) owns class construction, prototype chains, and runtime private brands; this track adds `readonly`, `override`, abstract classes, and polymorphic `this` typing.
+- **Cross-track ownership:** [javascript · Module 03 §5: `this`](../../../languages/javascript/modules/03-execution-contexts-scope-closures.md#5-this) owns `this` binding rules at call sites; this track adds explicit `this` parameters, `ThisType<T>`, and checked receiver contexts.
+
 ## Interview Drill
 
 <details><summary>1. Why does <code>{ mode: "dark" }</code> infer <code>mode: string</code>, and what are the fixes?</summary>

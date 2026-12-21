@@ -120,7 +120,7 @@ c1 2c 02           "300": 13-bit integer (0xC0 | 300>>8, 300 & 0xFF), backlen 2
 ff                 end marker
 ```
 
-The cascade-free property from the ziplist comparison is checkable: growing the first string from 100 to 300 bytes changes its own header and backlen, and the bytes of every later entry are identical (test `property: an entry whose back-length grows does not change any other entry`). The reverse decoder in [`src/listpack.ts`](../examples/ts/src/listpack.ts) walks only back-length fields and agrees with the forward decoder on random inputs, and the integration test `hash listpack: DUMP carries exactly the bytes encodeListpack produces` compares the model with the blob inside a real `DUMP` reply (RDB type 16 for a hash, 17 for a zset). `DUMP` is therefore also a practical way to look at an encoding without `DEBUG`: the payload is the RDB type byte, one length-prefixed (or LZF-compressed, when over 20 bytes and compressible) string, two bytes of RDB version and an 8-byte CRC64.
+The cascade-free property from the ziplist comparison is checkable: growing the first string from 100 to 300 bytes changes its own header and backlen, and the bytes of every later entry are identical (test `property: an entry whose back-length grows does not change any other entry`). The reverse decoder in [`lib/listpack.ts`](../examples/ts/lib/listpack.ts) walks only back-length fields and agrees with the forward decoder on random inputs, and the integration test `hash listpack: DUMP carries exactly the bytes encodeListpack produces` compares the model with the blob inside a real `DUMP` reply (RDB type 16 for a hash, 17 for a zset). `DUMP` is therefore also a practical way to look at an encoding without `DEBUG`: the payload is the RDB type byte, one length-prefixed (or LZF-compressed, when over 20 bytes and compressible) string, two bytes of RDB version and an 8-byte CRC64.
 
 Consequences for cost: a listpack lookup is a linear scan over `n` entries that must decode each header to find the next one, with no random access. A hash is scanned in steps of two (field, value) and a zset in steps of two (member, score) from the head, which is why `hash-max-listpack-entries 512` means up to 1 024 listpack elements. An insert in the middle copies the tail (`memmove`), and a listpack that outgrows its allocation is reallocated whole, so a 512-field hash write can touch several kilobytes.
 
@@ -182,7 +182,7 @@ SKIPLIST-RANK(zsl, score, member):
   return NIL
 ```
 
-**Insert maintains the span invariant**: for each level $i$ with predecessor $u_i$ and the new node at position $r_0+1$, the new node's span is $\text{span}(u_i) - (r_0 - r_i)$ and $u_i$'s becomes $r_0 - r_i + 1$; levels above the new node's height just increment their span. The example [`src/zset.ts`](../examples/ts/src/zset.ts) implements exactly this. The property test runs random add/remove sequences against a sorted-array model and checks rank, by-rank, range, reverse range and score ranges, plus a structural invariant check of every span. A second test inserts 100 000 members and measures that ranking the last one takes a few dozen forward hops, not 100 000.
+**Insert maintains the span invariant**: for each level $i$ with predecessor $u_i$ and the new node at position $r_0+1$, the new node's span is $\text{span}(u_i) - (r_0 - r_i)$ and $u_i$'s becomes $r_0 - r_i + 1$; levels above the new node's height just increment their span. The example [`lib/zset.ts`](../examples/ts/lib/zset.ts) implements exactly this. The property test runs random add/remove sequences against a sorted-array model and checks rank, by-rank, range, reverse range and score ranges, plus a structural invariant check of every span. A second test inserts 100 000 members and measures that ranking the last one takes a few dozen forward hops, not 100 000.
 
 Expected search cost is $\frac{1}{p}\log_{1/p} N$, about 33 comparisons for $N = 10^5$ and $p = 1/4$. The choice of $p = 1/4$ over $1/2$ trades slightly longer searches for fewer pointers per node (1.33 levels on average instead of 2).
 
@@ -228,7 +228,7 @@ Nothing in the encodings above changed in 8.0 to 8.10 except additions: `listpac
 
 - **Counters**: `INCR`/`INCRBY`/`DECRBY` on a canonical integer, `INCRBYFLOAT` on a decimal string (stored back as a string, so float precision artefacts appear in the value). 8.8 added `INCREX`, an increment with bounds and expiry in one command, aimed at window rate limiting ([module 07](07-coordination-rate-limits-locks-and-idempotency.md#1-rate-limiters)).
 - **Bitmaps**: `SETBIT key offset 1`, `GETBIT`, `BITCOUNT` (with `BIT` or `BYTE` ranges), `BITPOS`, `BITOP AND|OR|XOR|NOT`. Redis 8.2 added `BITOP DIFF`, `DIFF1`, `ANDOR` and `ONE`. A bitmap for daily active users keyed by integer user ID costs `max_id / 8` bytes: 12.5 MB for 100 M IDs. The trap: `SETBIT key 4000000000 1` allocates 500 MB immediately.
-- **Bitfields**: `BITFIELD key INCRBY u8 #3 1 OVERFLOW SAT` packs many small counters into one string with wrap, saturate or fail overflow semantics. Formally a field type is `i<b>` (1 to 64 bits) or `u<b>` (1 to 63 bits; `u64` is rejected because replies are signed 64-bit integers), with value range $[-2^{b-1}, 2^{b-1}-1]$ or $[0, 2^b-1]$. An `INCRBY` computes $v' = v + \delta$ in unbounded arithmetic and then applies the mode in force: `WRAP` returns $v' \bmod 2^b$ reinterpreted in the type's range, `SAT` clamps to the nearest bound, and `FAIL` replies nil and leaves the field unchanged. `OVERFLOW` affects only the `INCRBY` sub-commands that follow it, and `#n` addresses the $n$-th field of that width (offset $n \cdot b$). The model `bitfieldIncrBy` in [`src/listpack.ts`](../examples/ts/src/listpack.ts) is checked against the server for five type/value/delta combinations in all three modes, plus the two negative cases (`u64`, an unknown overflow mode). A common production use is a bank of per-minute counters in one key (`u16` fields addressed by `#minuteOfDay`), which costs 2 bytes per counter instead of one key (tens of bytes of overhead) each.
+- **Bitfields**: `BITFIELD key INCRBY u8 #3 1 OVERFLOW SAT` packs many small counters into one string with wrap, saturate or fail overflow semantics. Formally a field type is `i<b>` (1 to 64 bits) or `u<b>` (1 to 63 bits; `u64` is rejected because replies are signed 64-bit integers), with value range $[-2^{b-1}, 2^{b-1}-1]$ or $[0, 2^b-1]$. An `INCRBY` computes $v' = v + \delta$ in unbounded arithmetic and then applies the mode in force: `WRAP` returns $v' \bmod 2^b$ reinterpreted in the type's range, `SAT` clamps to the nearest bound, and `FAIL` replies nil and leaves the field unchanged. `OVERFLOW` affects only the `INCRBY` sub-commands that follow it, and `#n` addresses the $n$-th field of that width (offset $n \cdot b$). The model `bitfieldIncrBy` in [`lib/listpack.ts`](../examples/ts/lib/listpack.ts) is checked against the server for five type/value/delta combinations in all three modes, plus the two negative cases (`u64`, an unknown overflow mode). A common production use is a bank of per-minute counters in one key (`u16` fields addressed by `#minuteOfDay`), which costs 2 bytes per counter instead of one key (tens of bytes of overhead) each.
 - **Compare-and-set on strings (8.4)**: `DIGEST key` returns an XXH3 hex digest; `DELEX key IFEQ v | IFNE v | IFDEQ d | IFDNE d` deletes conditionally; `SET` accepts `IFDEQ`/`IFDNE` digest conditions; `MSETEX` sets several keys and their expiry atomically. `DELEX … IFEQ` makes the classic "release lock only if I own it" script unnecessary on 8.4+ ([module 07](07-coordination-rate-limits-locks-and-idempotency.md#2-distributed-locks)).
 
 ## 5. HyperLogLog and Geo: Redis-specific realisation
@@ -361,6 +361,92 @@ The old commands (`ZRANGEBYSCORE`, `RPOPLPUSH` …) still work and are marked de
 | Listpack byte layout, back-length, no cascade; intset width upgrade | `listpack: the worked example …`, `property: forward and reverse decoding agree …`, `intset: width is the smallest …` | `hash listpack: DUMP carries exactly the bytes …`, `zset listpack: members and scores alternate …`, `intset: width upgrades 2 -> 4 -> 8 …` (run on 7.0.15) |
 | `BITFIELD` overflow modes and type limits | `BITFIELD: WRAP, SAT and FAIL differ …` | `BITFIELD OVERFLOW matches the model …`, `negative: BITFIELD rejects unsigned 64-bit fields …` (run on 7.0.15) |
 | Hash field TTL, `HGETEX` | — | **integration-only, 7.4+ / 8.0+**: not executed while authoring (local server 7.0.15); run on the pinned 8.10.3 image |
+
+---
+
+## Key Algorithms in Code
+
+### Listpack decoding
+
+<!-- algorithm: LISTPACK_DECODE lib=../examples/ts/lib/listpack.ts#decodeListpack -->
+
+```text
+LISTPACK_DECODE(buf)
+1   verify total-bytes header and num-elements header
+2   pos ← header size; out ← empty list
+3   while pos < length(buf) and buf[pos] ≠ 0xFF do
+4       // invariant: out holds exactly the entries decoded from buf[header..pos), and each entry's back-length
+5       //            matches the encoded length of its encoding+data bytes
+6       dataLen ← READ_ENCODING_AND_DATA(buf, pos)   ▷ integer width chosen by value range, else string bytes
+7       backLenBytes ← BACKLEN_BYTES(dataLen)
+8       verify READ_BACKLEN(buf, pos + dataLen, backLenBytes) = dataLen
+9       append decoded value to out; pos ← pos + dataLen + backLenBytes
+10  require count(out) = num-elements and buf[pos] = 0xFF
+11  return out
+```
+
+The invariant holds because each entry encodes its own total length in the trailing back-length bytes, so forward decoding skips exactly one entry at a time and the terminal marker is reached exactly after the declared element count. Complexity is $O(B)$ in total encoded bytes $B$ and $O(n)$ output space; reverse decoding walks back-lengths from the tail in $O(n)$ without scanning the whole buffer. Implemented in [`../examples/ts/lib/listpack.ts`](../examples/ts/lib/listpack.ts).
+
+**Optimizations:** variable-width integer encodings (7, 13, 16, 24, 32, 64 bits) store small integers in few bytes (trade-off: decoding branches on encoding byte), and the trailing back-length removes the ziplist cascade on update (trade-off: each entry pays its own length bytes); contiguous storage is cache-friendly (trade-off: insertions move later entries).
+
+### Span-augmented skiplist insertion
+
+<!-- algorithm: ZSET_SKIPLIST_INSERT lib=../examples/ts/lib/zset.ts#SortedSet -->
+
+```text
+ZSET_SKIPLIST_INSERT(zset, member, score)
+1   if dict contains member with old score = score then return false
+2   if dict contains member then ZSET_DELETE(zset, member, oldScore)
+3   update[0..MAXLEVEL-1] ← header; rank[0..MAXLEVEL-1] ← 0; x ← header
+4   for i ← level-1 down to 0 do
+5       rank[i] ← rank[i+1] (0 for top level)
+6       // invariant: rank[0] is the number of level-0 nodes preceding the insertion point and
+7       //            x is the last node at level i ordered before (score, member)
+8       while x.forward[i] ≠ null and (x.forward[i].score, x.forward[i].member) < (score, member) do
+9           rank[i] ← rank[i] + x.span[i]; x ← x.forward[i]
+10      update[i] ← x
+11  lvl ← RANDOM_LEVEL(); grow header levels with span = size if lvl > level
+12  create node at lvl; for i ← 0 to lvl-1 do
+13      node.forward[i] ← update[i].forward[i]
+14      node.span[i] ← update[i].span[i] − (rank[0] − rank[i])
+15      update[i].forward[i] ← node; update[i].span[i] ← rank[0] − rank[i] + 1
+16  for i ← lvl to level-1 do update[i].span[i] ← update[i].span[i] + 1
+17  dict[member] ← score; return true
+```
+
+The invariant maintains `span(u → v) = rank0(v) − rank0(u)` on every level, so rank queries and index ranges sum spans in $O(\log N)$ expected time instead of walking all preceding members. Expected time is $O(\log N)$ with $p = 0.25$ and at most 32 levels, with $O(\log N)$ search path space and $O(1)$ allocation per node. Implemented in [`../examples/ts/lib/zset.ts`](../examples/ts/lib/zset.ts).
+
+**Optimizations:** storing a span on every forward link makes `ZRANK` and index-range seeks $O(\log N)$ (trade-off: one extra integer per link), and the member-to-score dictionary answers `ZSCORE` in $O(1)$ (trade-off: duplicate storage per member); the level-0 backward pointer enables reverse ranges without a second index.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A growing hash crosses the listpack cliff mid-rollout**
+
+- **Naive assumption / failure mode:** Capacity planning assumes memory tracks element count linearly and that deleting fields later shrinks the key back.
+- **Mechanism and observable signal:** Adding the 513th field or a field/value over 64 bytes converts a hash from listpack to hashtable; `OBJECT ENCODING` flips to `hashtable`, `MEMORY USAGE` jumps several-fold (about 2.7x in the measured example), and the one-way rule keeps the larger encoding even after fields are deleted, so `used_memory` and eviction pressure rise.
+- **Production practice and trade-off:** Bound per-hash field counts and shard large entities into keyed buckets, or explicitly raise the listpack thresholds before rollout; the trade-off is compact memory and cache locality of listpack versus $O(1)$ field access and predictable hashtable memory.
+
+**Case 2: `PFCOUNT` mutates a HyperLogLog during an apparently read-only report**
+
+- **Naive assumption / failure mode:** Reporting code treats `PFCOUNT` as a pure read and routes it through read-only ACL users or assumes replication offsets cannot advance.
+- **Mechanism and observable signal:** `PFCOUNT` caches its last cardinality in the HLL header, so it can modify the key as a side effect and is classified accordingly; the signal is an ACL denial for a read-only user or a write flag/offset change where the application expected no mutation.
+- **Production practice and trade-off:** Treat `PFCOUNT` as a write-capable command in ACLs and audit/export paths, or copy/snapshot the HLL before reporting; the trade-off is a cached estimate speedup against surprising permission and replication behaviour.
+
+## Expert and Niche Boundary Cases
+
+- **No back-length cascade on entry growth — Trigger:** One listpack entry's encoded value grows enough to need more back-length bytes than before. **Observable signal:** Updating that entry rewrites only its own bytes; every other entry's encoded bytes stay identical. **Blast radius:** A ziplist-style cascade would turn a single update into an $O(N)$ write and shape worst-case latency under concurrent writes to large listpacks. **Decision/containment rule:** Keep listpack-only structures below the entry/value thresholds and treat one-way conversion as the guard against huge listpacks. Proof: [`../examples/ts/02b-layouts.test.ts`](../examples/ts/02b-layouts.test.ts) › `"property: an entry whose back-length grows does not change any other entry (no cascade)"` — asserts other encoded entries are byte-identical after one entry's back-length grows.
+- **Set encoding transitions are one-way past 128 members or a long member — Trigger:** A set starts as `intset`, receives its first non-integer (moving to listpack on 7.2+) and then grows past 128 members or receives a member over 64 bytes. **Observable signal:** `SetModel` reports `intset -> listpack -> hashtable` at the documented thresholds and never returns to a compact encoding. **Blast radius:** A workload that flips many sets across the threshold permanently raises per-key memory and reduces eviction headroom. **Decision/containment rule:** Keep small sets under configured thresholds or expect hashtable memory; measure with `OBJECT ENCODING`. Proof: [`../examples/ts/02-data-types-and-encodings.test.ts`](../examples/ts/02-data-types-and-encodings.test.ts) › `"set: intset -> listpack on the first non-integer (7.2+), -> hashtable past 128 members"` — asserts each encoding transition at the exact member and byte thresholds.
+- **Rank in $O(\log N)$ via spans — Trigger:** Computing `ZRANK` for a member at the end of a large sorted set. **Observable signal:** The ranked lookup visits far fewer nodes than a linear traversal because it sums level spans. **Blast radius:** Without span maintenance, rank queries on a million-member leaderboard become an $O(N)$ head-of-line stall on the single command thread. **Decision/containment rule:** Keep the span-augmented skiplist (not a plain sorted array) for rank/range workloads and validate structural invariants after score updates. Proof: [`../examples/ts/02-data-types-and-encodings.test.ts`](../examples/ts/02-data-types-and-encodings.test.ts) › `"ZRANK is O(log N): counting rank via spans visits far fewer nodes than N"` — asserts the span-based rank matches the sorted-array rank while visiting far fewer nodes than $N$.
+
+## Continuity
+
+- **Previous module:** [Module 01: Execution Model, Architecture, RESP and the Licensing Story](01-model-architecture-and-protocol.md)
+- **Next module:** [Module 03: Keys, Expiry, Eviction and Memory](03-keys-expiry-eviction-and-memory.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 2 (type system, encodings, complexity, modelling guide).
+- **Cross-track ownership:** [algorithms/dsa · Module 13 §6: Reservoir Sampling and Skip Lists](../../../algorithms/dsa/modules/13-probabilistic-data-structures-and-randomized-algorithms.md#6-reservoir-sampling-and-skip-lists) owns skip-list theory; this track adds Redis's span-augmented skiplist and $O(\log N)$ rank realisation.
+- **Cross-track ownership:** [algorithms/dsa · Module 03 §2: Collision Resolution: Chaining vs Open Addressing](../../../algorithms/dsa/modules/03-hashing-and-hash-tables.md#2-collision-resolution-chaining-vs-open-addressing) owns hash-table collision theory; this track adds dict/listpack/intset thresholds and one-way encoding conversions.
 
 ---
 

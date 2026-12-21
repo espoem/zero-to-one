@@ -1,6 +1,6 @@
 # 05 · Concurrency: Lanes, Transitions, Deferred Values & `<Activity>`
 
-> **Track:** `technologies/react` · **React:** 19.3.1 · **Proofs:** [`examples/05-concurrency/concurrency.test.tsx`](../examples/05-concurrency/concurrency.test.tsx), [`examples/05-concurrency/lane-model.ts`](../examples/05-concurrency/lane-model.ts)
+> **Track:** `technologies/react` · **React:** 19.3.1 · **Proofs:** [`examples/05-concurrency/concurrency.test.tsx`](../examples/05-concurrency/concurrency.test.tsx), [`examples/05-concurrency/lane-model.ts`](../examples/lib/05-lane-model.ts)
 >
 > **Cross-links.** Tasks, microtasks, `MessageChannel` and where rendering steps happen in the event loop are owned by [languages/javascript](../../../languages/javascript/README.md). Typing `useTransition`/`useDeferredValue` is in [TypeScript M12](../../../languages/typescript/modules/12-typing-ui-frameworks.md).
 
@@ -26,7 +26,7 @@ Bitmasks make the scheduler's set operations single CPU instructions:
 | subset           | $(A \mathbin{\&} B) = B$    |                                           |
 | highest priority | $A \mathbin{\&} -A$         | lowest set bit (two's complement)         |
 
-The test "lowest set bit = highest priority" exercises these with the model in [`lane-model.ts`](../examples/05-concurrency/lane-model.ts).
+The test "lowest set bit = highest priority" exercises these with the model in [`lane-model.ts`](../examples/lib/05-lane-model.ts).
 
 ### 1.1 The lanes of react-dom 19.3.1
 
@@ -52,6 +52,25 @@ Two non-obvious rules in `getHighestPriorityLanes` (both tested):
 
 1. **Blocking lanes batch together.** If any of `Sync`, `InputContinuous` or `Default` is pending, the next render takes all of them (`lanes & 42`) — test "blocking lanes … are batched into one render".
 2. **Since 19.3 each transition lane renders alone** (`return lanes & -lanes` for bits 8–17). In 19.2.x the same case returned `lanes & TransitionUpdateLanes` — every pending transition together (verified against the 19.2.9 build). See §4.3.
+
+<!-- algorithm: GET-HIGHEST-PRIORITY-LANES lib=../examples/lib/05-lane-model.ts#getHighestPriorityLanes -->
+
+```text
+GET-HIGHEST-PRIORITY-LANES(lanes)
+1   // invariant: lanes is a 31-bit mask and a lower set bit means higher priority
+2   pendingSync ← lanes & SyncUpdateLanes
+3   if pendingSync ≠ 0 then
+4       return pendingSync                      // blocking lanes batch into one render
+5   lowest ← lanes & (−lanes)                   // lowest set bit = highest priority
+6   if lowest ∈ TransitionUpdateLanes then
+7       return lowest                           // 19.3: each transition renders on its own lane
+8   if lowest ∈ TransitionDeferredLanes then return lanes & TransitionDeferredLanes
+9   if lowest ∈ RetryLanes then return lanes & RetryLanes
+10  if lowest = DeferredLane then return NoLanes
+11  return lowest
+```
+
+**Optimizations:** the priority decision uses word-sized bit operations (`&`, `−lanes`, range masks), so it is O(1) time and O(1) space regardless of how many updates are pending; batching the blocking lanes into one mask avoids one render per urgency class, and the 19.3 per-lane transition rule removes cross-transition entanglement at the cost of committing separate transitions separately. **Complexity.** O(1) time and O(1) space.
 
 ### 1.2 From lanes to work
 
@@ -253,6 +272,40 @@ When the Performance panel shows long tasks, the fix is usually smaller componen
 | `<Activity>` keeps state/DOM, cleans effects, pre-renders | "<Activity>…" (3 tests) |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Five-millisecond slices cannot interrupt one large component render**
+
+- **Naive assumption / failure mode:** Putting a heavy chart or table update inside `startTransition` is expected to keep typing responsive because the scheduler yields every 5 ms.
+- **Mechanism and observable signal:** `shouldYield()` is checked only between fibers, so a single component whose render takes 80 ms still occupies one long task; the Performance panel shows a long blocking task, dropped input frames, and an INP spike even though the update was a transition.
+- **Production practice and trade-off:** Split the heavy component into smaller parts, virtualise long lists, or move pure computation off the main thread; the trade-off is more fibers and commit overhead against genuinely interruptible rendering.
+
+**Case 2: `useDeferredValue` without a memoised child re-renders the expensive list urgently**
+
+- **Naive assumption / failure mode:** Passing `deferredQuery` to a result list is expected to make keystrokes cheap even though the list component is not wrapped in `memo` and the React Compiler is not enabled.
+- **Mechanism and observable signal:** The urgent parent render still creates a fresh element and props object for the child, so the child renders with the old deferred value on every keystroke; the Profiler shows the expensive list rendering twice per keypress and typing latency does not drop.
+- **Production practice and trade-off:** Make the expensive child bail out when its props are unchanged with `memo` or the React Compiler, or move the list behind a separate component reading a stable external store; the trade-off is comparison overhead and memoisation discipline.
+
+**Case 3: An expired low-priority scheduler task preempts newer normal work**
+
+- **Naive assumption / failure mode:** Background analytics work scheduled at low scheduler priority is expected never to run ahead of fresh normal-priority interaction work.
+- **Mechanism and observable signal:** Scheduler tasks are ordered by `expirationTime = startTime + timeout(priority)`; once the low-priority task's 10 s timeout expires it runs ahead of newer tasks, which can surface as a sudden long frame from background work after an idle period.
+- **Production practice and trade-off:** Keep individual scheduler tasks short and yield inside long work, or schedule truly optional work at idle priority; the trade-off is background-task latency against a starvation guard that prevents indefinite postponement.
+
+## Expert and Niche Boundary Cases
+
+- **Blocking lanes batch together even when their urgency classes differ — Trigger:** the pending lane mask contains `SyncLane`, `DefaultLane`, and a transition-update lane at the same time. **Observable signal:** the shipped react-dom function extracted from the installed build returns `SyncLane | DefaultLane` as one render lane set, leaving the transition lane pending. **Blast radius:** one blocking update can process another blocking lane in the same render and commit, so code expecting separate commits per blocking priority misreads render counts and intermediate DOM. **Decision/containment rule:** treat blocking updates as one batch when reasoning about tearing and render order, and use transitions or external stores where separation is required. Proof: [`../examples/05-concurrency/concurrency.test.tsx`](../examples/05-concurrency/concurrency.test.tsx) › `"blocking lanes (Sync, InputContinuous, Default) are batched into one render"` — extracts the shipped function and asserts both pending blocking lanes are returned together while the transition lane is excluded.
+- **A suspended transition no longer holds back an unrelated transition in 19.3 — Trigger:** transition A suspends on a pending promise while an unrelated transition B updates a sibling inside the same Suspense boundary. **Observable signal:** B commits `<b>b1</b>` while A still renders `<i>a0</i>`; resolving A later updates only A's slot. **Blast radius:** UIs or tests relying on two separate transitions committing atomically now observe an intermediate mixed state, while a shared transition still holds both updates together. **Decision/containment rule:** enqueue updates that must commit together in one `startTransition` call, and test transitions individually rather than assuming entanglement. Proof: [`../examples/05-concurrency/concurrency.test.tsx`](../examples/05-concurrency/concurrency.test.tsx) › `"19.3 untangled transitions: a suspended transition does not hold back an unrelated one"` — asserts B's value commits while A is still suspended and A resolves later without reverting B.
+- **Content that starts hidden is pre-rendered without running effects — Trigger:** mount `<Activity mode="hidden">` around a component that logs render and registers a `useEffect`. **Observable signal:** the container contains `prerendered` HTML and the log contains only `render`, with no `effect` entry. **Blast radius:** a hidden pre-rendered route has state and DOM ready but no subscriptions or effect-based data loading when revealed, so widgets depending on effects render empty until visible. **Decision/containment rule:** load data through Suspense-enabled sources or Server Components for pre-rendered content, and start subscriptions only when the Activity is visible. Proof: [`../examples/05-concurrency/concurrency.test.tsx`](../examples/05-concurrency/concurrency.test.tsx) › `"content that starts hidden is pre-rendered (state exists) but effects do not run"` — asserts the hidden tree renders its HTML without running the passive effect.
+
+## Continuity
+
+- **Previous module:** [Module 04: Effects & Synchronization](04-effects-and-synchronization.md) defines when effects run and how hidden Activity trees tear them down.
+- **Next module:** [Module 06: Suspense, Streaming SSR & Hydration](06-suspense-streaming-ssr-and-hydration.md) shows how suspension, retry lanes and streaming reveal interact with transitions and the server.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 05 of 12, the scheduling core before Suspense and server rendering.
+- **Cross-track ownership:** [languages/javascript · Module 06 §4: The HTML event loop processing model](../../../languages/javascript/modules/06-agents-realms-job-queue.md#4-the-html-event-loop-processing-model) owns event-loop scheduling and rendering steps; this track adds React's lane bitmask, cooperative 5 ms slices and priority batching.
+- **Cross-track ownership:** [architecture/distributed-systems · Module 12 §4: Formal Methods: TLA+ and PlusCal](../../../architecture/distributed-systems/modules/12-verification-testing-and-fault-injection.md#4-formal-methods-tla-and-pluscal) owns formal specification and bounded model checking theory; this track adds the bounded TLA-ts lane-selection model (`examples/tla/05-lanes.tla.ts`).
 
 ## Interview Drill
 

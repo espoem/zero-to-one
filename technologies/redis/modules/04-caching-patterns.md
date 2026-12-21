@@ -2,7 +2,7 @@
 
 Caching is the most common reason teams adopt Redis, and the most common source of subtle production bugs: stale data that never heals, stampedes that take the database down at the exact moment the cache is cold, and "cache penetration" by keys that do not exist. The _theory_ (topologies, hit-ratio math, the dual-write race, XFetch) is owned by [data-systems M09](../../../architecture/data-systems/modules/09-caching-theory-and-consistency.md). This module is the Redis realisation: which commands implement each pattern atomically, what Redis gives you that a plain key-value cache does not (server-assisted client-side caching, `GETEX`, `SET … NX PX`, eviction policies), and the failure modes specific to running caches on Redis.
 
-**Executable proofs:** [`examples/ts/04-caching-patterns.test.ts`](../examples/ts/04-caching-patterns.test.ts) with [`src/cache.ts`](../examples/ts/src/cache.ts) (single flight, lock-based stampede protection, negative caching, XFetch, scripted dual-write interleavings), and [`examples/ts/integration/04-caching.test.ts`](../examples/ts/integration/04-caching.test.ts) (the same code on a real server, plus `CLIENT TRACKING` in RESP2 and RESP3).
+**Executable proofs:** [`examples/ts/04-caching-patterns.test.ts`](../examples/ts/04-caching-patterns.test.ts) with [`lib/cache.ts`](../examples/ts/lib/cache.ts) (single flight, lock-based stampede protection, negative caching, XFetch, scripted dual-write interleavings), and [`examples/ts/integration/04-caching.test.ts`](../examples/ts/integration/04-caching.test.ts) (the same code on a real server, plus `CLIENT TRACKING` in RESP2 and RESP3).
 
 ---
 
@@ -63,7 +63,7 @@ Each step answers a specific failure:
 
 ### 2.0 The reference implementation, line by line
 
-The pseudocode above is implemented by `CacheAside` in [`src/cache.ts`](../examples/ts/src/cache.ts) on top of a four-method `KV` interface (`get`, `set … PX [NX]`, `del`, `pttl`). The same class runs against an in-memory fake with a manual clock in the hermetic tests and against a real server through this adapter in the integration tests:
+The pseudocode above is implemented by `CacheAside` in [`lib/cache.ts`](../examples/ts/lib/cache.ts) on top of a four-method `KV` interface (`get`, `set … PX [NX]`, `del`, `pttl`). The same class runs against an in-memory fake with a manual clock in the hermetic tests and against a real server through this adapter in the integration tests:
 
 ```ts
 function redisKV(c: Client): KV {
@@ -101,7 +101,7 @@ Invariants the tests rely on. (I1) `inflight` holds at most one promise per key,
 
 ### 2.1 Failing open: the circuit breaker as a state machine
 
-"Treat Redis errors as misses" needs a bound, or every request pays the client timeout before falling through. A circuit breaker is a three-state machine: **closed** (calls go to Redis; consecutive failures are counted and any success resets the count), **open** (after $N$ consecutive failures, calls skip Redis for a cool-down of $T$ ms and go straight to the source of truth), and **half-open** (after $T$, exactly one probe call is admitted; success closes the breaker, failure re-opens it for another $T$, and all other callers keep failing fast). [`CircuitBreaker`](../examples/ts/src/cachepatterns.ts) implements the transitions and the tests pin the three subtle points: a success in the middle of failures resets the counter, the probe is single (`allow()` returns false to everyone else), and a threshold below 1 is rejected. The invariant that matters operationally is that **the breaker protects the source of truth, not Redis**: when it opens, the database receives the full read load, so it must be paired with load shedding or the stampede protection of § 3 on the fall-through path.
+"Treat Redis errors as misses" needs a bound, or every request pays the client timeout before falling through. A circuit breaker is a three-state machine: **closed** (calls go to Redis; consecutive failures are counted and any success resets the count), **open** (after $N$ consecutive failures, calls skip Redis for a cool-down of $T$ ms and go straight to the source of truth), and **half-open** (after $T$, exactly one probe call is admitted; success closes the breaker, failure re-opens it for another $T$, and all other callers keep failing fast). [`CircuitBreaker`](../examples/ts/lib/cachepatterns.ts) implements the transitions and the tests pin the three subtle points: a success in the middle of failures resets the counter, the probe is single (`allow()` returns false to everyone else), and a threshold below 1 is rejected. The invariant that matters operationally is that **the breaker protects the source of truth, not Redis**: when it opens, the database receives the full read load, so it must be paired with load shedding or the stampede protection of § 3 on the fall-through path.
 
 ---
 
@@ -139,7 +139,7 @@ Recompute _before_ expiry with a probability that rises as expiry approaches, sc
 
 ### 3.4 Serving stale while one caller refreshes (stale-while-revalidate)
 
-Stampede protection that makes waiters wait still adds latency for them. If a slightly stale value is acceptable, split the lifetime in two: a **soft expiry** stored in the envelope (`softExpiry`) and a **hard TTL** on the Redis key that is several times longer. A read before the soft expiry returns immediately. A read between the two returns the stale value immediately and, if it wins `SET lock:k token NX PX …`, starts one refresh in the background. A read after the hard TTL has no value and must wait for a load (and takes the usual lock). [`src/swr.ts`](../examples/ts/src/swr.ts) models it: 50 concurrent readers after the soft expiry all receive the stale value and cause exactly one extra load (`stale-while-revalidate: 50 concurrent soft-expired readers cause one refresh …`); after the hard TTL the reader waits (`negative: past the hard TTL …`); a hard TTL not greater than the soft TTL is rejected. The Redis cost is memory (values live for the hard TTL) and a larger staleness bound: the effective worst case is `softTtl + refresh latency` for the refreshed key and the whole hard TTL if refreshes keep failing, so alert on refresh failures. The HTTP `Cache-Control: stale-while-revalidate` directive (RFC 5861) has the same shape.
+Stampede protection that makes waiters wait still adds latency for them. If a slightly stale value is acceptable, split the lifetime in two: a **soft expiry** stored in the envelope (`softExpiry`) and a **hard TTL** on the Redis key that is several times longer. A read before the soft expiry returns immediately. A read between the two returns the stale value immediately and, if it wins `SET lock:k token NX PX …`, starts one refresh in the background. A read after the hard TTL has no value and must wait for a load (and takes the usual lock). [`lib/swr.ts`](../examples/ts/lib/swr.ts) models it: 50 concurrent readers after the soft expiry all receive the stale value and cause exactly one extra load (`stale-while-revalidate: 50 concurrent soft-expired readers cause one refresh …`); after the hard TTL the reader waits (`negative: past the hard TTL …`); a hard TTL not greater than the soft TTL is rejected. The Redis cost is memory (values live for the hard TTL) and a larger staleness bound: the effective worst case is `softTtl + refresh latency` for the refreshed key and the whole hard TTL if refreshes keep failing, so alert on refresh failures. The HTTP `Cache-Control: stale-while-revalidate` directive (RFC 5861) has the same shape.
 
 ### 3.5 Never letting hot keys expire
 
@@ -156,7 +156,7 @@ Any pattern that writes the SoT and touches Redis separately has two non-atomic 
 
 ### 4.1 Model-checking the interleavings
 
-The two scripted replays prove that a race exists; they do not say how likely it is relative to the alternatives. [`src/interleave.ts`](../examples/ts/src/interleave.ts) enumerates **every** interleaving that keeps each actor's program order and classifies the final state. The reader executes `R1: read DB` then `R2: SET cache <what it read>` (it started from a miss); the writer's steps depend on the strategy. With $m$ reader steps and $n$ writer steps there are $\binom{m+n}{m}$ schedules.
+The two scripted replays prove that a race exists; they do not say how likely it is relative to the alternatives. [`lib/interleave.ts`](../examples/ts/lib/interleave.ts) enumerates **every** interleaving that keeps each actor's program order and classifies the final state. The reader executes `R1: read DB` then `R2: SET cache <what it read>` (it started from a miss); the writer's steps depend on the strategy. With $m$ reader steps and $n$ writer steps there are $\binom{m+n}{m}$ schedules.
 
 | Writer strategy | Schedules | Final state `cache = old` while `DB = new` | The bad schedules |
 | --- | --- | --- | --- |
@@ -246,7 +246,7 @@ The following were checked with raw RESP3 sockets against a real server (integra
 
 ### 5.2.2 A protocol model and the pending rule
 
-[`src/nearcache.ts`](../examples/ts/src/nearcache.ts) models the server's tracking table (`TrackingServer`, with the key limit and `NOLOOP`) and a client (`NearCache`) that follows the rule of § 5.3: register each read as pending before it is sent, mark pending reads of a key as invalidated when an invalidation for it arrives, and discard a reply whose read was invalidated. The property test generates random schedules of reads, writes by another client, delivery of replies, delivery of invalidations and disconnects, with the two message streams each in order but interleaved arbitrarily (RESP2 redirect mode really has two connections; a RESP3 client may dispatch a push frame before resuming the promise of an earlier reply). After draining the in-flight messages **every cached value equals the server's current value**. The control test is the interesting one: the same property run against a client that skips the pending rule fails, and fast-check finds a counterexample within 500 runs (`negative: without the pending rule the same property has a counterexample`). The invariant is: a near-cache entry is present only if no write to that key was applied by the server after the read that produced it, unless the entry is later invalidated. Connection loss is handled by treating it as a global invalidation, as § 5.3 says.
+[`lib/nearcache.ts`](../examples/ts/lib/nearcache.ts) models the server's tracking table (`TrackingServer`, with the key limit and `NOLOOP`) and a client (`NearCache`) that follows the rule of § 5.3: register each read as pending before it is sent, mark pending reads of a key as invalidated when an invalidation for it arrives, and discard a reply whose read was invalidated. The property test generates random schedules of reads, writes by another client, delivery of replies, delivery of invalidations and disconnects, with the two message streams each in order but interleaved arbitrarily (RESP2 redirect mode really has two connections; a RESP3 client may dispatch a push frame before resuming the promise of an earlier reply). After draining the in-flight messages **every cached value equals the server's current value**. The control test is the interesting one: the same property run against a client that skips the pending rule fails, and fast-check finds a counterexample within 500 runs (`negative: without the pending rule the same property has a counterexample`). The invariant is: a near-cache entry is present only if no write to that key was applied by the server after the read that produced it, unless the entry is later invalidated. Connection loss is handled by treating it as a global invalidation, as § 5.3 says.
 
 ### 5.3 Correctness rules
 
@@ -259,7 +259,7 @@ The following were checked with raw RESP3 sockets against a real server (integra
 
 ### 5.4 Write-behind and namespace versioning in numbers
 
-**Write-behind** acknowledges a write when it is in Redis (or in a stream) and writes the source of truth later. [`WriteBehind`](../examples/ts/src/cachepatterns.ts) models the three properties that decide whether it is acceptable. _Coalescing_: 1 000 updates to 10 keys flush as 10 database writes, because only the latest value per key survives; this is the reason to use it for counters and "last seen" fields. _Loss window_: a crash loses every acknowledged write that was not flushed, and the test shows a client told that `a=2` and `b=1` were written while the database never saw them; with a stream and a consumer group the window shrinks to the consumer's lag and the persistence configuration of Redis itself ([module 09](09-persistence-rdb-aof-and-backup.md)), but it never reaches zero. _Backpressure_: a bounded buffer must refuse writes when full instead of growing without limit; the model throws, a real system returns an error or blocks. Use write-behind only for data whose loss is tolerable, and never for money or anything that must be read back from the database by another system.
+**Write-behind** acknowledges a write when it is in Redis (or in a stream) and writes the source of truth later. [`WriteBehind`](../examples/ts/lib/cachepatterns.ts) models the three properties that decide whether it is acceptable. _Coalescing_: 1 000 updates to 10 keys flush as 10 database writes, because only the latest value per key survives; this is the reason to use it for counters and "last seen" fields. _Loss window_: a crash loses every acknowledged write that was not flushed, and the test shows a client told that `a=2` and `b=1` were written while the database never saw them; with a stream and a consumer group the window shrinks to the consumer's lag and the persistence configuration of Redis itself ([module 09](09-persistence-rdb-aof-and-backup.md)), but it never reaches zero. _Backpressure_: a bounded buffer must refuse writes when full instead of growing without limit; the model throws, a real system returns an error or blocks. Use write-behind only for data whose loss is tolerable, and never for money or anything that must be read back from the database by another system.
 
 **Namespace versioning** is the O(1) bulk invalidation hinted at in the checklist below: keys embed a generation number (`cache:product:v7:42`), and `INCR cache:ver:product` makes every older key unreachable at once, with no `SCAN` and no `DEL` storm. The price is that the orphaned keys stay in memory until their own TTLs expire, so they must have TTLs; the model's `orphaned()` count shows 100 of 100. There is a classic pitfall that the integration test `namespace versioning on a real server` demonstrates: if the key builder treats an absent counter as version 1 but `INCR` of an absent key returns 1, the first bump changes nothing. Initialise the counter (`SET cache:ver:product 1 NX`) or let the builder treat an absent counter as version 0. In Cluster, keep the counter and a hot path of keys on the same shard only if they share a hash tag; otherwise read the counter first, since it is one extra round trip per request (cache it in-process for a second).
 
@@ -343,6 +343,106 @@ Mixed fleets (some nodes on Valkey or Redis < 8.4) keep the Lua forms; select th
 | Circuit breaker transitions | `breaker: opens after N consecutive failures …`, `breaker: after the cool-down exactly one probe …` | — |
 | Write-behind coalescing, loss window, backpressure; namespace versioning | `write-behind …` (3 tests), `namespace versioning: bump invalidates every key …` | `default tracking forgets a key …`, `namespace versioning on a real server …` |
 | Tracking invalidations (RESP2 redirect, RESP3 push) | — | **integration-only**: `CLIENT TRACKING (RESP2, REDIRECT) …`, `CLIENT TRACKING (RESP3) …` (ran green on 7.0.15) |
+
+---
+
+## Key Algorithms in Code
+
+### Cache-aside with single flight and XFetch
+
+<!-- algorithm: CACHE_ASIDE_GET lib=../examples/ts/lib/cache.ts#CacheAside -->
+
+```text
+CACHE_ASIDE_GET(key, coalesce)
+1   raw ← KV.GET(key)
+2   if raw ≠ null then
+3       env ← DECODE(raw)
+4       // invariant: a fresh envelope returns without touching the source of truth;
+5       //            XFetch may trigger early recomputation probabilistically as expiry approaches
+6       if NOT XFETCH_TRIGGERED(env) then return env.v
+7   if NOT coalesce then return REFRESH(key)
+8   if inflight[key] exists then return await inflight[key]
+9   p ← REFRESH(key); install inflight[key] ← p; remove inflight[key] in finally; return await p
+10  REFRESH(key): start ← now(); v ← LOAD(key); delta ← now() − start
+11  ttl ← (v = null) ? negativeTtlMs : ttlMs
+12  // invariant: only values with ttl > 0 are written; a loader failure propagates and caches nothing
+13  if ttl > 0 then KV.SET(key, ENCODE({v, delta, expiry: now() + ttl}), ttl)
+14  return v
+```
+
+The invariant holds because single-flight entries are removed in `finally`, so failures do not poison later callers, and only successful results (or explicit negative results with a positive TTL) are written. Cache hits cost one `GET`; a miss costs one loader per key per process plus one `SET`. Implemented in [`../examples/ts/lib/cache.ts`](../examples/ts/lib/cache.ts).
+
+**Optimizations:** in-process coalescing turns concurrent misses into one load (trade-off: no sharing across processes); XFetch recomputes early with probability rising near expiry using stored `delta` and `expiry` (trade-off: occasional extra loads to avoid stampedes); negative caching with short TTL stops penetration (trade-off: stale misses for recently created keys).
+
+### Near-cache pending rule
+
+<!-- algorithm: NEAR_CACHE_ON_MESSAGE lib=../examples/ts/lib/nearcache.ts#NearCache -->
+
+```text
+NEAR_CACHE_ON_MESSAGE(msg)
+1   if msg.kind = invalidate then
+2       if msg.keys = null then clear cache and mark all pending reads invalidated
+3       else for key in msg.keys do delete cache[key]; mark pending reads for key invalidated
+4       // invariant: every invalidation that arrives while a read is pending marks that read invalidated
+5       return
+6   p ← pending[msg.seq]; if p exists then delete pending[msg.seq]
+7   // invariant: a reply is cached only if its pending read was not invalidated before the reply arrived
+8   if safe mode AND p exists AND p.invalidated then return
+9   cache[msg.key] ← msg.value
+```
+
+The invariant holds because `beginRead` registers a pending entry before the request is sent and invalidation flips its flag; the reply handler drops any reply whose pending entry was flagged. Per-reply work is $O(1)$. Implemented in [`../examples/ts/lib/nearcache.ts`](../examples/ts/lib/nearcache.ts).
+
+**Optimizations:** per-in-flight-read pending entries keep multiple reads of one key independent (trade-off: pending memory scales with concurrency); connection loss clears the cache because missed invalidations cannot be trusted (trade-off: cold cache after reconnect); the tracking table caps entries and drops oldest trackers (trade-off: dropped clients must re-read).
+
+### Circuit-breaker admission
+
+<!-- algorithm: CIRCUIT_BREAKER_ALLOW lib=../examples/ts/lib/cachepatterns.ts#CircuitBreaker -->
+
+```text
+CIRCUIT_BREAKER_ALLOW()
+1   if state = closed then return true
+2   if state = open then
+3       if now() − openedAt < cooldownMs then return false
+4       state ← half-open; probing ← false
+5   // invariant: half-open admits at most one probe until success closes the breaker or failure re-opens it
+6   if probing then return false
+7   probing ← true; return true
+```
+
+The invariant holds because the single `probing` flag is set before returning `true` and cleared only by `success` or `failure`, keeping all other half-open callers on the fail-fast path. Time and space are $O(1)$. Implemented in [`../examples/ts/lib/cachepatterns.ts`](../examples/ts/lib/cachepatterns.ts).
+
+**Optimizations:** the breaker fails open to the source of truth after a bounded cool-down instead of issuing doomed cache calls (trade-off: full load reaches the source of truth, so pair with load shedding); resetting on any success prevents isolated errors from accumulating (trade-off: error bursts separated by a success open more slowly).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A delayed second delete loses to a reader slower than the delay**
+
+- **Naive assumption / failure mode:** A writer adds one delayed `DEL` after updating the database and treats the cache as guaranteed fresh.
+- **Mechanism and observable signal:** In the interleaving model a reader that read the old row before the update and writes its cache entry after both deletes still leaves `cache = old` while `DB = new` (one of ten unconstrained schedules); version checks do not help a delete-based writer because the deleted key carries no newer version, and the signal is a stale hit whose age matches the reader pause.
+- **Production practice and trade-off:** Use versioned write-through or CDC-driven invalidation when the application requires tight freshness, and keep a TTL as a bounded backstop; the trade-off is write-path complexity and version bookkeeping against a rare but real stale window.
+
+**Case 2: An open circuit breaker shifts the entire miss load onto the database**
+
+- **Naive assumption / failure mode:** Operators add a circuit breaker in front of Redis and expect it to reduce load on the system during a Redis incident.
+- **Mechanism and observable signal:** When the breaker is open every cache lookup skips Redis and falls through to the source of truth; without stampede protection or load shedding the database sees the full read rate plus reconnect traffic, observable as database connection saturation and rising latency correlated with breaker-open duration.
+- **Production practice and trade-off:** Pair fall-through with source-of-truth admission control, request coalescing, or stale-value serving; the trade-off is complexity and bounded staleness versus turning a cache incident into a database outage.
+
+## Expert and Niche Boundary Cases
+
+- **Pending rule prevents a stale near-cache install — Trigger:** A read is in flight when an invalidation for the same key arrives, and the reply containing the old value arrives afterwards. **Observable signal:** With the pending rule the reply is dropped and the cache never holds the old value; the property test checks arbitrary read/write/reply/invalidation schedules, and the counterexample test shows the unsafe mode caching stale data. **Blast radius:** Without the rule one old reply remains cached until TTL or reconnect, serving stale data to every subsequent read. **Decision/containment rule:** Enable the pending rule in the client and keep per-read sequence tracking. Proof: [`../examples/ts/04b-consistency-models.test.ts`](../examples/ts/04b-consistency-models.test.ts) › `"property: with the pending rule a near cache never holds a value the server has replaced"` — asserts the safe cache never retains a value superseded by a server write across generated operation schedules.
+- **Loader errors must not be cached — Trigger:** The source-of-truth loader throws on a timeout or database error during single flight. **Observable signal:** The error propagates, the in-flight entry is cleared, and the next caller triggers a fresh load rather than receiving a cached `null`. **Blast radius:** Caching a transient failure as absence poisons every caller for the negative TTL and can hide an outage as "not found". **Decision/containment rule:** Propagate loader exceptions; cache negative results only for definitive absence and keep their TTL short. Proof: [`../examples/ts/04c-patterns.test.ts`](../examples/ts/04c-patterns.test.ts) › `"a loader error is not cached: the next caller retries, and the failed single-flight entry is cleared"` — asserts a throwing loader is not memoised and the retry increments calls again.
+- **Delayed double delete is not race-free — Trigger:** A writer issues `write DB`, `DEL`, then a delayed second `DEL` while a reader's `SET` lands after the delay. **Observable signal:** Among ten unconstrained interleavings one schedule still ends with `cache = old`; only a second delete guaranteed after the slowest reader eliminates it. **Blast radius:** A stale cached row persists for its full TTL in the one unlucky schedule. **Decision/containment rule:** Size the delay above observed reader pause percentiles or use versioned/CDC invalidation; do not treat delayed double delete as a proof of consistency. Proof: [`../examples/ts/04b-consistency-models.test.ts`](../examples/ts/04b-consistency-models.test.ts) › `"delayed double delete only helps if the second delete comes after the slow reader"` — asserts exactly one stale order when the second delete is unconstrained and zero when guaranteed last.
+
+## Continuity
+
+- **Previous module:** [Module 03: Keys, Expiry, Eviction and Memory](03-keys-expiry-eviction-and-memory.md)
+- **Next module:** [Module 05: Transactions, Lua and Functions](05-transactions-scripting-and-functions.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 4 (cache-aside, stampede protection, dual-write races, client-side caching, write-behind and breakers).
+- **Cross-track ownership:** [data-systems · Module 09 §3: The Invalidation Conundrum: The Dual-Write Race Condition](../../../architecture/data-systems/modules/09-caching-theory-and-consistency.md#3-the-invalidation-conundrum-the-dual-write-race-condition) owns dual-write theory; this track adds Redis interleaving proofs and concrete invalidation patterns.
+- **Cross-track ownership:** [data-systems · Module 09 §4: Cache Stampede (Thundering Herd) and the XFetch Algorithm](../../../architecture/data-systems/modules/09-caching-theory-and-consistency.md#4-cache-stampede-thundering-herd-and-the-xfetch-algorithm) owns stampede mechanics and XFetch math; this track adds `SET NX PX` locks, stale-while-revalidate envelopes and client-tracking invalidation.
 
 ---
 

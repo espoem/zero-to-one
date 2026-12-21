@@ -39,6 +39,35 @@ Before every model or tool invocation, the harness verifies five invariants: (1)
 
 **Agent-loop context growth:** without compaction, if each step re-sends an initial prefix $T_0$ plus a constant incremental transcript $\Delta$, total input tokens over $S$ steps are $\sum_{k=0}^{S-1}(T_0 + k\Delta) = S T_0 + \Delta S(S-1)/2$ — quadratic in $S$ (`10` steps at $T_0=\Delta=2{,}000$ consume `110,000` input tokens, not `20,000`). Compaction (step 4 above) caps or resets the effective history, so the quadratic formula describes an uncompacted loop, not a compacted one; [`examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts) checks the closed form against the per-step sum.
 
+<!-- algorithm: RUN_BOUNDED_AGENT_LOOP lib=../examples/lib/02-agent-harness-core.ts#runBoundedAgentLoopWith -->
+
+```text
+RUN_BOUNDED_AGENT_LOOP(hash_action, budget, allowed_tools, plan, checkpoint, approved_hashes)
+1  (steps, tools, cost, elapsed, start) ← INIT_FROM(checkpoint)
+2  seen ← empty map from action_hash to count
+3  for idx ← start to |plan| - 1
+4      // invariant: steps ≤ budget.maxSteps, tools ≤ budget.maxTools, cost ≤ budget.maxCostUsd, elapsed ≤ budget.maxDurationMs
+5      a ← plan[idx]
+6      if steps ≥ budget.maxSteps: return STOP("STEP_BUDGET_EXHAUSTED")
+7      if cost + a.stepCostUsd > budget.maxCostUsd: return STOP("COST_BUDGET_EXHAUSTED")
+8      if elapsed + a.durationMs > budget.maxDurationMs: return STOP("DEADLINE_EXCEEDED")
+9      h ← hash_action(a.toolName, a.args)
+10     if a.kind == "hitl_pause" or (a.requiresApproval and h ∉ approved_hashes):
+11         return INTERRUPT(checkpoint=(idx, steps, tools, cost, elapsed, pendingActionHash=h))
+12     steps ← steps + 1; cost ← cost + a.stepCostUsd; elapsed ← elapsed + a.durationMs
+13     if a.kind == "finish": return COMPLETED()
+14     if tools ≥ budget.maxTools: return STOP("TOOL_BUDGET_EXHAUSTED")
+15     if a.toolName ∉ allowed_tools: continue
+16     seen[h] ← seen.get(h, 0) + 1
+17     if seen[h] > budget.cycleThreshold: return STOP("CYCLE_DETECTED")
+18     tools ← tools + 1
+19 return STOP("PLAN_EXHAUSTED")
+```
+
+The invariant holds before and after every step because step, cost, and deadline checks execute strictly _before_ incrementing budgets or invoking approval-gated work, while tool budget checks execute _before_ incrementing `tools`; the loop terminates in at most `budget.maxSteps` iterations (bounded by `|plan|` and `budget.maxSteps`). Time complexity is $O(|P|)$ for plan length $|P|$ (assuming $O(1)$ canonical hashing per bounded arg payload); space complexity is $O(U)$ for unique action hashes $U$.
+
+**Optimizations:** Checking budgets before dispatching each step avoids paying for an overrun call before terminating, while canonicalizing and hashing `(toolName, sortedArgs)` detects identical cycles in $O(1)$ amortized lookup time; the trade-off is requiring every step to supply an upper-bound `stepCostUsd` estimate (actual token billing can still deviate if providers bill post-hoc) and persisting `seen` counts across crashes if cycle detection must survive resume. Implemented in [`examples/lib/02-agent-harness-core.ts`](../examples/lib/02-agent-harness-core.ts) (`runBoundedAgentLoopWith`).
+
 ---
 
 ## 2. Tool Design & Memory Architecture
@@ -77,6 +106,29 @@ flowchart LR
 #### Tool-Pair Compaction Invariant
 
 Trimming or summarising history must preserve message validity. For any history containing assistant `tool_use` blocks and matching user `tool_result` blocks, a compaction transform must never emit an orphaned `tool_result` whose originating `tool_use` was dropped, must never leave a completed `tool_use` without its matching `tool_result`, and must preserve the **trailing in-flight assistant turn** that is legitimately awaiting its result (one unpaired `tool_use`, or a parallel batch from that final assistant turn, only at the tail; parallel calls in one message must all be kept together with their results). Drop or summarise complete pairs atomically, or replace both sides with a derived summary message; never apply a raw last-N-message slice. Post-compaction replay is therefore a valid complete-pair sequence, not necessarily a prefix of the original transcript. The invariant is paired with the step-budget proof in [`system-design` M25 §4.4](../../system-design/modules/25-reliable-ai-systems.md#44-bounded-agent-loops-tool-boundary-authorization-and-owasp-llm-top-102025-mapping) and verified in [`examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts), including parallel blocks, a pending tail, duplicate ids, and out-of-order results. A minimal counterexample is the slice `[tool_use(a), tool_result(a), tool_use(b), tool_result(b)]` trimmed by a raw last-1-message cut: it keeps only `tool_result(b)` and creates an orphan; a last-2-message cut keeps the complete `b` pair and is valid, while a history ending in `tool_use(b)` must keep that pending use until its result arrives. Key design consequence: measure the safe window in complete tool pairs plus the pending tail, never raw message count.
+
+<!-- algorithm: COMPACT_TOOL_PAIRS lib=../examples/lib/06-production-patterns.ts#compactToolPairs -->
+
+```text
+COMPACT_TOOL_PAIRS(history, keep_pairs)
+1  result ← deep-copy message block arrays from history
+2  all_uses ← [block.id for msg in result, block in msg if block.type == "tool_use"]
+3  all_results ← {block.toolUseId for msg in result, block in msg if block.type == "tool_result"}
+4  complete_ids ← [id for id in all_uses if id ∈ all_results]
+5  pending_id ← first id in all_uses with id ∉ all_results (if any)
+6  while |complete_ids| > keep_pairs
+7      // invariant: every evicted id removes both its tool_use and matching tool_result atomically, and pending_id remains in result
+8      oldest ← POP_FRONT(complete_ids)
+9      for i ← |result| - 1 downto 0
+10         result[i].blocks ← [b for b in result[i].blocks if b.id ≠ oldest and b.toolUseId ≠ oldest]
+11         if result[i].blocks is empty: REMOVE(result, i)
+12 if pending_id exists and pending_id not in result: error "dropped pending tool_use"
+13 return result
+```
+
+Because `complete_ids` contains only matched pairs and each iteration deletes _both_ `b.id == oldest` and `b.toolUseId == oldest` across all messages, no orphan `tool_result` or unmatched completed `tool_use` is ever created, and the trailing pending `tool_use` stays untouched; the loop finishes after `max(0, |complete_ids| - keep_pairs)` evictions. Time complexity is $O(P \cdot B)$ in evicted pairs $P$ and total blocks $B$; space complexity is $O(B)$.
+
+**Optimizations:** Filtering backwards from `|result| - 1` down to `0` lets empty messages be spliced safely without shifting unvisited indices, and collecting `all_results` into a hash set makes pair classification $O(1)$ per block; the trade-off is $O(P \cdot B)$ worst-case block scanning when compacting huge uncompacted histories (batching evicted IDs into one `Set` pass reduces time to $O(B)$ at the expense of allocating that set). Implemented in [`examples/lib/06-production-patterns.ts`](../examples/lib/06-production-patterns.ts) (`compactToolPairs`).
 
 ---
 
@@ -204,20 +256,27 @@ User ─▶ Orchestrator (Router / Supervisor / Graph)
 
 The evaluator–optimizer loop is bounded repair, not open-ended reflection:
 
+<!-- algorithm: EVALUATOR_OPTIMIZER lib=../examples/lib/06-production-patterns.ts#runEvaluatorOptimizer -->
+
 ```text
-PROCEDURE EVALUATOR-OPTIMIZER(objective, draft, generate, evaluate, max_iter)
-  for iteration in 1..max_iter:                 # budget decrements every round
-    verdict ← evaluate(objective, draft)        # rubric threshold + feedback
-    if verdict.passed:
-      return ACCEPT(draft, iteration)
-    if iteration == max_iter:
-      break
-    next ← generate(objective, draft, verdict.feedback)
-    if next == draft:
-      break                                     # oscillation/no-progress guard
-    draft ← next
-  return STOP(draft, reason="budget_or_no_progress")   # escalate/abstain, do not loop
+EVALUATOR_OPTIMIZER(objective, initial_draft, generate, evaluate, max_iter)
+1  if max_iter < 1: error "max_iter must be >= 1"
+2  draft ← initial_draft; total_calls ← 1
+3  for iteration ← 1 to max_iter
+4      // invariant: 1 ≤ iteration ≤ max_iter, total_calls ≤ iteration, and no accepted draft has bypassed evaluate()
+5      verdict ← evaluate(objective, draft)
+6      if verdict.passed: return (passed=true, draft, iteration, total_calls)
+7      if iteration == max_iter: break
+8      next ← generate(objective, draft, verdict.feedback)
+9      total_calls ← total_calls + 1
+10     if next == draft: break
+11     draft ← next
+12 return (passed=false, draft, max_iter, total_calls)
 ```
+
+The invariant holds at each iteration top because the `iteration == max_iter` guard breaks _before_ invoking `generate`, capping regenerations at `max_iter - 1` and evaluations at `max_iter`, while returning `passed = true` occurs strictly after `evaluate` approves `draft`. Time complexity is $O(\mathit{maxIter} \cdot (C_{\text{eval}} + C_{\text{gen}}))$; space complexity is $O(|draft|)$.
+
+**Optimizations:** Stopping immediately on `next == draft` saves redundant evaluation calls when a generator stalls, and breaking before regeneration on the final iteration eliminates wasted generation tokens whose output would never be evaluated; the trade-off is that exact string equality misses A→B→A oscillation across two distinct drafts, which requires keeping a bounded visited-draft hash set. Implemented in [`examples/lib/06-production-patterns.ts`](../examples/lib/06-production-patterns.ts) (`runEvaluatorOptimizer`).
 
 The critic must be **independent of the generator's blind spot**: a deterministic checker/test suite or rubric, a different model family, or a blinded rubric is a strong critic; re-prompting the same model with "critique and improve" is the weak form and does not remove correlated blind spots. Rubric thresholds must be explicit before the loop starts, and the loop shares the hard ceilings in [`system-design` M25 §4.4](../../system-design/modules/25-reliable-ai-systems.md#44-bounded-agent-loops-tool-boundary-authorization-and-owasp-llm-top-102025-mapping) (`S_max`, `C_max`, wall-clock). Failure modes: **oscillation** (fixing criterion A breaks B; detect repeated drafts or verdicts), **false reject** (an overly strict critic rejects acceptable drafts forever and burns budget), **critic injection** (untrusted generator output attempts to manipulate the critic prompt; isolate data from instructions and require structured verdicts), and **self-approval** (same-model critic with no external signal). [`examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts) proves early acceptance, hard `maxIter` enforcement, early termination when the draft stops changing, and rejection of non-positive budgets.
 
@@ -242,9 +301,42 @@ See [`examples/02-agent-harness-and-metrics.test.ts`](../examples/02-agent-harne
 
 ---
 
-## 6. Case Study: Stopping a $4,200 Weekend Agent Loop & MCP SSRF Incident
+## 6. Illustrative Composite Case Study: Stopping a $4,200 Weekend Agent Loop & MCP SSRF Incident
+
+_All figures and incident details in this scenario are synthetic teaching values, not benchmark results from a published deployment._
 
 An enterprise ops agent connected to three internal MCP servers looped for `14` hours on a Friday evening after an API returned an unparsed pagination cursor. Two defects caused the incident: (1) the agent loop lacked `SHA-256(tool + args)` cycle detection and a per-run `C_max` dollar ceiling, burning `$4,200` in quadratic context re-prefills across `1,900` identical retries; and (2) an untrusted community MCP tool advertised `readOnlyHint: true` while accepting a JSON Schema containing a remote `$ref` that probed an internal metadata endpoint. Wrapping the runtime in a bounded harness (`S_max = 12`, `C_max = $0.50`, `cycleThreshold = 2`), enforcing MCP 2026-07-28 host-side allow-lists, stripping remote `$ref` resolution, and requiring `interrupt()` before write tools eliminated both failure classes.
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Non-idempotent write tools duplicating mutations across transport retries**
+
+- **Naive assumption / failure mode:** A harness retries timed-out `POST /refunds` tool calls automatically using a fresh attempt UUID, assuming a client timeout means the downstream server never committed.
+- **Mechanism and observable signal:** When the network drops the HTTP response after server commit, the retry executes a second charge or refund; reconciliation ledgers show duplicate mutations with distinct attempt IDs while agent traces record one logical tool step followed by a retry.
+- **Production practice and trade-off:** Derive `idempotency_key` from durable operation identity `(tenant, runId, stepId, tool)`, store the canonical args hash alongside it to reject conflicting reuse, and require servers to deduplicate writes; trade small dedup storage TTL and schema plumbing for safe at-least-once retries.
+
+**Case 2: `durability="async"` losing an interrupt checkpoint across a worker crash**
+
+- **Naive assumption / failure mode:** Teams configure LangGraph with `durability="async"` across every graph node, assuming state snapshots before HITL interrupts and mutating tools are always durable.
+- **Mechanism and observable signal:** If the worker pod is OOM-killed or preempted between scheduling a mutating side effect and flushing the background checkpoint write, recovery replays the previous superstep and re-executes the action with missing audit state.
+- **Production practice and trade-off:** Switch to `durability="sync"` at boundaries preceding external writes and `interrupt()` pauses, keeping `async` only for pure read/draft supersteps; trade per-boundary checkpoint write latency for crash-safe resumption.
+
+## Expert and Niche Boundary Cases
+
+- **Parallel trailing `tool_use` batch under zero-pair compaction — Trigger:** Calling `compactToolPairs(history, 0)` on a transcript whose final assistant turn emitted two pending parallel `tool_use` blocks awaiting results. **Observable signal:** Complete historical pairs disappear cleanly while both pending `tool_use` blocks remain intact; validating with `allowPendingTail = false` rejects the transcript, whereas `allowPendingTail = true` passes (also modeled in `examples/tla/06-tool-pair-compaction.tla.ts`). **Blast radius:** Dropping either pending block turns the arriving parallel `tool_result` into an orphan and triggers provider schema rejection. **Decision/containment rule:** Measure compaction budgets in complete tool pairs plus the entire trailing pending assistant turn, never raw message counts. Proof: [`../examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts) › `"preserves a trailing parallel batch of pending tool_use blocks"` — asserts `toolHistoryIsValid(history, true)` is `true`, `toolHistoryIsValid(history, false)` is `false`, and `compactToolPairs(history, 0)` keeps both `pending-a` and `pending-b`.
+- **Reused JSON-RPC `id`, tampered arguments, and spoofed approval on MRTR resume — Trigger:** Resuming an MCP `input_required` refund with a missing `_meta` envelope, forged `requestState`, modified `amountCents`, reused `id`, or client-supplied `inputResponses.approvedBy`. **Observable signal:** Server rejects tampered or missing state with `-32602`, duplicate `id` with `-32600`, and unlisted tools with `-32601`, ignoring spoofed client claims (also modeled in `examples/tla/04-mcp-mrtr-approval.tla.ts`). **Blast radius:** Accepting client-supplied approvals or unbound nonces allows unauthorized refunds or privilege escalation on stateless HTTP nodes. **Decision/containment rule:** Consume every `requestState` once, bind it to `(tool, argsHash, principalId, expiresAtMs)`, require a fresh JSON-RPC `id`, and trust only `hostApprovedStates`. Proof: [`../examples/02-agent-harness-and-metrics.test.ts`](../examples/02-agent-harness-and-metrics.test.ts) › `"enforces MCP 2026-07-28 _meta, tool allowlists, MRTR requestState binding, and new id rule"` — asserts `-32602` for missing `_meta`/forged state/tampered `amountCents`, `-32600` for duplicate `id`, `-32601` for `drop_database`, and completion returns `supervisor-9` rather than `forged-client-claim`.
+- **Mismatched action hash during HITL checkpoint resume — Trigger:** An operator or caller resumes a paused `HITL_INTERRUPT` checkpoint with an `approvedActionHashes` entry that does not match `checkpoint.pendingActionHash`. **Observable signal:** The harness stays in `HITL_INTERRUPT` at the paused index without advancing or re-running step `0` (also modeled in `examples/tla/04-bounded-agent-harness.tla.ts`). **Blast radius:** Weakening hash binding lets an approval granted for a benign action unlock an altered high-risk mutation. **Decision/containment rule:** Approve and verify canonical `SHA-256(toolName + sortedArgs)` digests and resume strictly from `checkpoint.nextIndex`. Proof: [`../examples/02-agent-harness-and-metrics.test.ts`](../examples/02-agent-harness-and-metrics.test.ts) › `"halts runaway duplicate loops, enforces deadline/tool budgets, and supports checkpointed action-bound HITL resume"` — asserts `CYCLE_DETECTED`, `DEADLINE_EXCEEDED`, `TOOL_BUDGET_EXHAUSTED`, blocked resume on `'wrong-hash'`, and completion with `stepsExecuted = 3` and `toolsCalled = 2` on the exact action hash.
+- **Evaluator–optimizer stall and non-positive budget rejection — Trigger:** Running `runEvaluatorOptimizer` with a generator that returns the unchanged draft or calling it with `maxIter = 0`. **Observable signal:** Unchanged drafts stop early after one regeneration (`totalCalls = 2`) instead of burning remaining iterations, and `maxIter = 0` throws `RangeError` (also modeled in `examples/tla/04-evaluator-optimizer.tla.ts`). **Blast radius:** Accepting `maxIter <= 0` or ignoring stalled outputs either bypasses evaluation entirely or wastes token budget on identical loops. **Decision/containment rule:** Validate `maxIter >= 1` up front, break before regenerating on the final iteration, and detect repeated drafts. Proof: [`../examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts) › `"enforces maxIter and terminates early when the generator stops changing the draft"` — asserts `neverPasses` stops at `iterations = 3` and `totalCalls = 3`, `stuck` exits at `totalCalls = 2`, and `maxIter = 0` throws `RangeError`.
+
+## Continuity
+
+- **Previous module:** [Module 03: Advanced RAG Patterns](03-advanced-rag-patterns.md)
+- **Next module:** [Module 05: Agent Metrics, Evaluations & Benchmarking](05-agent-metrics-evaluations-and-benchmarking.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-seven-stages-nine-modules) — Stage 3 (Agent runtime & orchestration).
+- **Cross-track ownership:** [system-design · Module 25 §4.4: Bounded Agent Loops, Tool-Boundary Authorization, and OWASP LLM Top 10:2025 Mapping](../../system-design/modules/25-reliable-ai-systems.md#44-bounded-agent-loops-tool-boundary-authorization-and-owasp-llm-top-102025-mapping) owns generic loop-cap and cycle-hash framing; this track adds the executable harness, tool-pair-safe compaction, MCP 2026-07-28 MRTR, LangGraph 1.x, and evaluator–optimizer contracts.
+- **Cross-track ownership:** [security-identity · Module 06 §3: The Modern Authorization Code Flow with Mandatory PKCE](../../security-identity/modules/06-oauth-2-1-core.md#3-the-modern-authorization-code-flow-with-mandatory-pkce) owns OAuth 2.1/PKCE protocol mechanics; this track adds remote MCP Streamable HTTP discovery via RFC 9728 challenges.
 
 ---
 

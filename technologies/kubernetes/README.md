@@ -4,7 +4,7 @@ Verified against Kubernetes 1.37.2 ("Garhwal"), Gateway API 1.7.0, etcd 3.7.3, c
 
 ## Overview & Prerequisites
 
-This track provides a rigorous, deep-dive curriculum into Kubernetes orchestration, control plane mechanics, distributed systems integration, network routing, storage, and cluster security.
+This track provides a rigorous, deep-dive curriculum into Kubernetes orchestration, control plane mechanics, distributed systems integration, network routing, storage, and cluster security. Start with the ordered route, mastery ladder, and job routes in [`STUDY-PATH.md`](STUDY-PATH.md).
 
 Before starting this track, ensure you are familiar with the foundations covered in:
 

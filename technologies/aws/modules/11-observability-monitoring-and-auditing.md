@@ -111,6 +111,24 @@ Instead of making network calls to `monitoring.amazonaws.com`, the application s
 }
 ```
 
+Verified implementation: [`aws-models.ts`](../examples/lib/aws-models.ts) (`formatEmf` and `extractEmfMetrics`).
+
+<!-- algorithm: EMF_FORMAT lib=../examples/lib/aws-models.ts#formatEmf -->
+
+```text
+EMF_FORMAT(namespace, dimensions, metrics, customFields, timestamp)
+ 1  // invariant: every declared metric name, unit, and value is embedded in the payload together with the shared dimension list
+ 2  payload ← copy customFields and dimensions
+ 3  definitions ← empty list
+ 4  for each (name, meta) in metrics do
+ 5    append { Name: name, Unit: meta.unit } to definitions
+ 6    payload[name] ← meta.value
+ 7  envelope ← { _aws: { Timestamp: timestamp, CloudWatchMetrics: [ { Namespace: namespace, Dimensions: [keys(dimensions)], Metrics: definitions } ] } }
+ 8  return JSON.stringify(merge(envelope, payload))
+```
+
+**Optimizations:** Emitting one JSON line to stdout avoids synchronous network calls and reduces ingestion latency to a single write; placing high-cardinality values only in payload fields rather than metric dimensions keeps metric cardinality and cost bounded while retaining the values for log correlation. **Complexity:** O(D + M + C) time and space for D dimensions, M metrics, and C custom fields.
+
 ### Advantages of Embedded Metric Format
 
 1. **Zero Execution Latency**: Writing to `stdout` takes less than 1 millisecond and never blocks application worker threads or database connections.
@@ -210,6 +228,25 @@ To prevent transient spikes from triggering false alarms, CloudWatch supports **
 - **Evaluation Periods ($N$)**: The number of recent consecutive time periods to examine (e.g., 5 periods of 1 minute).
 - **Datapoints to Alarm ($M$)**: The number of periods within the evaluation window that must breach the threshold to trigger the alarm (e.g., 3 out of 5).
 - If $M=1$ and $N=1$, any single transient spike triggers an alarm. If $M=3$ and $N=5$, the system tolerates isolated blips while reliably triggering if degradation persists.
+
+Verified implementation: [`aws-models.ts`](../examples/lib/aws-models.ts) (`evaluateMetricAlarm`).
+
+<!-- algorithm: METRIC_ALARM_EVALUATE lib=../examples/lib/aws-models.ts#evaluateMetricAlarm -->
+
+```text
+METRIC_ALARM_EVALUATE(config, datapoints)
+ 1  // invariant: fewer datapoints than evaluationPeriods is always INSUFFICIENT_DATA and never ALARM
+ 2  if datapoints.length < config.evaluationPeriods then return INSUFFICIENT_DATA
+ 3  window ← last config.evaluationPeriods datapoints
+ 4  breaches ← 0
+ 5  for each value in window do
+ 6    breached ← compare value with threshold using comparisonOperator (> , >=, <, <=)
+ 7    if breached then breaches ← breaches + 1
+ 8  // invariant: ALARM is returned exactly when breaches >= datapointsToAlarm
+ 9  return breaches >= config.datapointsToAlarm ? ALARM : OK
+```
+
+**Optimizations:** Only the last N datapoints are inspected, so cost is O(N) regardless of the total series length; counting breaches in one pass avoids building a filtered list and enables early exit once the M threshold is reached. **Complexity:** O(N) time and O(1) auxiliary space for N evaluation periods.
 
 ### 2. Anomaly Detection Alarms
 
@@ -367,6 +404,40 @@ Selecting the optimal observability and alerting pattern requires evaluating tra
 | **CloudWatch Logs Insights** | On-demand ad-hoc SQL query | Millisecond timestamps | $0.005 per GB of log data scanned | Root-cause incident forensics, ad-hoc log querying |
 | **CloudWatch Metric Streams** | Firehose push from CloudWatch | Near real-time (< 1 minute) | $0.003 / 1,000 metric updates + Firehose | Streaming telemetry to Datadog, Splunk, or S3 Data Lake |
 | **AWS X-Ray / ADOT Tracing** | UDP daemon / OTLP gRPC collector | Sampled request paths | $5.00 / million traces recorded | Distributed microservice latency bottleneck diagnosis |
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: High-cardinality dimensions explode custom metrics cost**
+
+- **Naive assumption / failure mode:** Adding `OrderId` and `CustomerId` as dimensions on every custom metric gives better drill-down without meaningful cost.
+- **Mechanism and observable signal:** Each unique dimension combination creates a distinct CloudWatch metric billed monthly and increases `PutMetricData` call volume; the custom metric count and monthly bill grow far faster than request volume, and API calls approach throttling quotas.
+- **Production practice and trade-off:** Keep metric dimensions bounded to stable axes such as environment, region, and service, and carry high-cardinality identifiers in structured logs or EMF payload fields; the trade-off is joining metrics with logs to trace an individual request.
+
+**Case 2: EMF payload missing the reserved `_aws` envelope**
+
+- **Naive assumption / failure mode:** Any structured JSON log line containing numeric fields is automatically extracted as CloudWatch EMF metrics.
+- **Mechanism and observable signal:** CloudWatch extracts metrics only when the JSON line contains the `_aws.CloudWatchMetrics` metadata including namespace, dimensions, and metric definitions; otherwise the line stays an ordinary log event and no custom metrics appear.
+- **Production practice and trade-off:** Validate EMF schema in tests and emit through a shared logger or Powertools Metrics helper, then verify extraction with a log-ingestion check; the trade-off is schema discipline and the risk of losing telemetry if application log formatting changes.
+
+**Case 3: X-Ray sampling reservoir and fixed rate cap visibility**
+
+- **Naive assumption / failure mode:** Turning on X-Ray active tracing records every request so incident responders can reconstruct any slow call.
+- **Mechanism and observable signal:** Sampling rules reserve a small per-second reservoir for baseline coverage and then sample only a fixed percentage of remaining requests, so a traffic spike records a small fraction of traces; trace counts plateau while request metrics keep rising, and individual slow requests may be absent from trace search.
+- **Production practice and trade-off:** Tune reservoir and fixed-rate rules per service and rely on metrics, logs, and synthetic canaries for complete coverage while tracing sampled paths for dependency diagnosis; the trade-off is tracing cost versus per-request visibility.
+
+## Expert and Niche Boundary Cases
+
+- **M-of-N alarm window and insufficient data — Trigger:** An alarm requires 3 of 5 breaching datapoints at a threshold of 80, but fewer than five datapoints have arrived. **Observable signal:** `evaluateMetricAlarm` returns `INSUFFICIENT_DATA` with only two datapoints, returns `OK` when two of five breach, and returns `ALARM` when three of five breach. **Blast radius:** A newly created alarm with missing datapoints can suppress an outage page, while a misconfigured N can make alarms permanently noisy or silent. **Decision/containment rule:** Choose evaluation periods and `datapointsToAlarm` from the SLO window and explicitly alarm on sustained `INSUFFICIENT_DATA` for critical metrics. Proof: [`../examples/09-cloudwatch-emf-metrics.test.ts`](../examples/09-cloudwatch-emf-metrics.test.ts) › `"Metric Alarm Evaluation: M-of-N evaluation window with threshold breaches"` — asserts insufficient data returns `INSUFFICIENT_DATA`, two breaches return `OK`, and three breaches return `ALARM`.
+- **Composite alarm maintenance suppression — Trigger:** A composite rule combines `ALARM(HighHttp5xxErrors)` with `NOT ALARM(ScheduledMaintenanceMode)` and a nested `OR` expression with `NOT OK`. **Observable signal:** When errors and maintenance are both in ALARM the composite evaluates to `OK`; when maintenance is `OK` and errors are `ALARM` the composite evaluates to `ALARM`; nested boolean expressions follow the same rules. **Blast radius:** An incorrectly written `NOT` or missing underlying alarm can silence a real incident or page throughout maintenance. **Decision/containment rule:** Unit-test truth tables for composite expressions, alarm on the composite and critical child alarms separately, and avoid suppressing pages for unbounded maintenance windows. Proof: [`../examples/09-cloudwatch-emf-metrics.test.ts`](../examples/09-cloudwatch-emf-metrics.test.ts) › `"Composite Alarm: Evaluates boolean logic and suppresses alert fatigue during maintenance"` — asserts maintenance suppression, outage alerting, and nested boolean evaluation.
+- **EMF extraction preserves dimensions and units — Trigger:** A structured EMF log line declares a metric group with namespace, two metrics, and a shared dimension list. **Observable signal:** Extraction returns two metrics with the declared values, units, and dimension key-values associated with the same timestamp. **Blast radius:** Missing dimensions or units make metrics unqueryable or mis-scaled in dashboards and alarms. **Decision/containment rule:** Treat EMF schema as a contract in tests and reject invalid payloads before deployment. Proof: [`../examples/09-cloudwatch-emf-metrics.test.ts`](../examples/09-cloudwatch-emf-metrics.test.ts) › `"EMF Extraction: Ingestion engine extracts multidimensional metrics from structured logs"` — asserts both metrics are extracted with their units, values, and dimension map.
+
+## Continuity
+
+- **Previous module:** [Module 10: Security, Governance, and Cryptography](10-security-governance-and-cryptography.md) supplies CloudTrail audit trails and detective controls that feed observability and security monitoring.
+- **Next module:** [Module 12: Infrastructure as Code and CI/CD](12-infrastructure-as-code-and-cicd.md) turns alarms, retention policies, and telemetry configuration into reviewed deployment pipelines.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at Stage 4, stop 11 of 14 on the ordered route.
+- **Cross-track ownership:** [observability · Module 01: The Telemetry Pillars and Supplemental Signals](../../../technologies/observability/modules/01-observability-foundations-and-signals.md#the-telemetry-pillars-and-supplemental-signals) owns telemetry-pillar and cardinality theory; this track adds CloudWatch metric resolution, EMF, Logs Insights, X-Ray/ADOT, and ServiceLens specifics.
+- **Cross-track ownership:** [observability · Module 02: API vs. SDK Separation](../../../technologies/observability/modules/02-opentelemetry-model-and-propagation.md#api-vs-sdk-separation) owns OpenTelemetry API/SDK separation and propagation; this track adds ADOT collector deployment and AWS X-Ray trace-header mechanics.
 
 ---
 

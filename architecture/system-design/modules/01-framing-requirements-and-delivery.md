@@ -1,4 +1,4 @@
-# Module 01 — Framing, Requirements, and Delivery Execution
+# Module 01: Framing, Requirements, and Delivery Execution
 
 A system design interview or a production design review is not a drawing exercise; it is a contract negotiation followed by an architectural proof. The output that matters is not a box-and-arrow diagram but a defensible set of decisions, each tied to a measurable requirement, an explicit assumption, and a rejected alternative. This module teaches how to decompose requirements into functional and non-functional contracts, how to apply the DDIA 2e reliability/scalability/maintainability framework, how to time-box a 45–60 minute delivery, and how to calibrate the depth of your reasoning to the level being evaluated. It also covers the practitioner patterns that separate a design that ships from a design that dazzles: Architecture Decision Records with rejection rationales, the discipline of skipping estimation when it cannot change the architecture, and the reflex of preferring one well-tuned PostgreSQL instance over a seven-service mesh.
 
@@ -48,7 +48,7 @@ Two rules keep the table honest: every **Must** must trace to a measurable TRD t
 
 ### 1.2 Non-Functional Requirements (NFRs)
 
-Non-functional requirements are where senior and staff engineers earn their grades. They must be expressed as numbers, not adjectives. "Fast" is not a requirement; "p99 read latency under 200 ms for the feed endpoint at peak QPS" is. The full NFR set covers latency distributions, availability, durability, consistency, read:write ratio, cost envelope, and compliance/data residency.
+Non-functional requirements are where experienced engineers earn their grades. They must be expressed as numbers, not adjectives. "Fast" is not a requirement; "p99 read latency under 200 ms for the feed endpoint at peak QPS" is. The full NFR set covers latency distributions, availability, durability, consistency, read:write ratio, cost envelope, and compliance/data residency.
 
 ```mermaid
 flowchart LR
@@ -421,9 +421,9 @@ Every claim in this module traces to one of the sources below. The "Used for" co
 
 ## 10. ByteByteGo 4-Step Dos/Don'ts & Timebox Calibration
 
-ByteByteGo's framework predates the Staff/Principal bar described in §4. It remains the best minimal skeleton, but its published timeboxes assume a 45-minute loop and a Senior grading rubric. The delta below keeps the four steps and recalibrates the clock and the evidence.
+ByteByteGo's framework predates the Staff/Principal bar described in §4. It remains the best minimal skeleton, but its published timeboxes assume a 45-minute loop and the grading rubric described in §4. The delta below keeps the four steps and recalibrates the clock and the evidence.
 
-![ByteByteGo 4-step framework with timeboxes and Senior/Staff/Principal signal](../assets/01-framework-4step-flow.svg)
+![ByteByteGo 4-step framework with timeboxes and calibration signal](../assets/01-framework-4step-flow.svg)
 
 | Step | ByteByteGo timebox (45 min) | Do | Don't | Staff/Principal recalibration |
 | --- | --- | --- | --- | --- |
@@ -434,7 +434,7 @@ ByteByteGo's framework predates the Staff/Principal bar described in §4. It rem
 
 **Timebox arithmetic.** With a 45-minute loop and 5 minutes for greeting and questions at the end, 40 minutes remain. ByteByteGo's ranges sum to between $3+10+10+3 = 26$ and $10+15+25+5 = 55$ minutes, so they cannot all sit at their upper bound. The practical rule is that steps 1, 2, and 4 consume at most 5, 12, and 3 minutes, which leaves 20 minutes for step 3.
 
-**Exam delta.** There is no vendor certification for the interview itself. The recognised format is the senior or staff system-design round, so the matrix in [exams/README.md](../exams/README.md) should be read with this recalibration in mind.
+**Exam delta.** There is no vendor certification for the interview itself. The recognised format is the system-design round described in §4, so the matrix in [exams/README.md](../exams/README.md) should be read with this recalibration in mind.
 
 ---
 
@@ -542,6 +542,42 @@ Keep each template short enough to read in five minutes; specifications that gro
 ```
 
 Every document above maps one-to-one with a failure mode in production delivery: skipping the **Design Brief** wastes weeks coding the wrong topology; skipping the **App Flow** leaves client retries un-idempotent; skipping the **Background Schema** causes dual-write corruption and poison-pill queue stalls; and severing the **TRD** from **ADRs** ensures future engineers repeat already-rejected architectural mistakes.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Shed requests vanish from the availability denominator**
+
+- **Naive assumption / failure mode:** The availability NFR is defined as successful requests divided by valid requests, and the SLI pipeline excludes HTTP 429 responses and client-abandoned attempts as invalid, so the dashboard stays green during deliberate load shedding.
+- **Mechanism and observable signal:** When Module 08 shedding rejects a large share of offered traffic, excluding those rejections from the denominator keeps the server-side success ratio near target while client-side request success collapses; the observable divergence is a green availability SLI alongside a rising 429 ratio, abandoned-request rate, and support contacts (see [§1.2](#12-non-functional-requirements-nfrs) and [§1.3](#13-concrete-quantitative-nfr-budgeting-decomposing-a-200-ms-p99-sla)).
+- **Production practice and trade-off:** Fix the denominator in the contract as all admitted attempts including shed requests, pair the availability SLI with an explicit shed ratio, and state the measurement boundary and traffic mix before signing; the trade-off is that planned shedding now burns error budget and forces an explicit policy decision about how much deliberate rejection the SLO tolerates.
+
+**Case 2: The ADR trigger series goes absent instead of breached**
+
+- **Naive assumption / failure mode:** An ADR reversal trigger such as sustained write TPS above the modular-monolith ceiling in [§5.4](#54-quantitative-crossover-single-well-tuned-postgresql-vs-7-service-microservice-mesh) stays armed because it was wired to a dashboard at decision time.
+- **Mechanism and observable signal:** An observability migration renames the metric job or drops the recording rule, so the trigger series becomes absent rather than breached, panels interpret no data as zero, and the monolith crosses its write ceiling during a peak sale with no alert; the signal is a stale or missing trigger series timestamp, not a threshold crossing (see [§5.1](#51-architecture-decision-records-with-rejection-rationales)).
+- **Production practice and trade-off:** Alert on absence of data for every ADR trigger series itself, assign each trigger a named owner in the ADR, and probe the series synthetically after any telemetry change; the trade-off is extra alert plumbing and occasional pages for a broken pipeline instead of a breached architecture threshold.
+
+**Case 3: A MoSCoW promotion silently spends the p99 budget**
+
+- **Naive assumption / failure mode:** A Could-have enrichment is promoted to Must have by a sales commitment after the contract is signed, on the assumption that the existing 200 ms p99 budget absorbs one more downstream branch.
+- **Mechanism and observable signal:** Adding a mandatory parallel branch raises the fan-out count in [§1.3](#13-concrete-quantitative-nfr-budgeting-decomposing-a-200-ms-p99-sla), so each branch must now meet a stricter tail probability and the combined p99 creeps upward only on the affected endpoint while the assumption log still describes the old design; the signal is per-branch tail latency growth correlated with the promotion deploy date.
+- **Production practice and trade-off:** Treat any MoSCoW tier promotion as an ADR amendment that re-runs the fan-out budget correction and updates the assumption log before implementation, shipping the enrichment as soft-deadline optional until the budget is proven; the trade-off is a delayed feature launch or visibly degraded enrichment fields in exchange for not silently invalidating the signed latency contract.
+
+## Expert and Niche Boundary Cases
+
+- **Correlated failure domains vs per-service availability budgets — Trigger:** every service in the synchronous chain from [§5.4](#54-quantitative-crossover-single-well-tuned-postgresql-vs-7-service-microservice-mesh) shares one Availability Zone or one control plane, so component failures are not independent. **Observable signal:** zone-correlated downtime durations far above the $\prod A_i$ prediction while per-service margins look correct in isolation. **Blast radius:** a 99.9% request contract fails even though each component individually meets its target. **Decision/containment rule:** budget availability per correlated failure domain rather than per service, state the assumed correlation groups in the NFR contract, and treat the serial product crossing an SLO by adding one hop as owned by [Module 27 Expert](27-backend-architecture-patterns.md#expert-and-niche-boundary-cases). Proof: non-executable — no correlated-failure harness in `../examples/` models shared-zone downtime against the independence product; see [§5.4](#54-quantitative-crossover-single-well-tuned-postgresql-vs-7-service-microservice-mesh).
+- **Correlated branch tails vs the fan-out correction — Trigger:** parallel branches in [§1.3](#13-concrete-quantitative-nfr-budgeting-decomposing-a-200-ms-p99-sla) share a downstream, a zone, or a connection pool, so their slowdowns coincide instead of occurring independently. **Observable signal:** trace spans showing all branches slow in the same requests, with combined tail probability far above $1 - (1-p)^k$. **Blast radius:** the p99 budget is invalid exactly during the shared-dependency incident it was meant to survive. **Decision/containment rule:** budget correlated branches as effectively one branch, isolate them into separate failure domains, or mark the shared part soft-deadline optional. Proof: non-executable — the independence formula in [§1.3](#13-concrete-quantitative-nfr-budgeting-decomposing-a-200-ms-p99-sla) is contract arithmetic with no trace-correlation harness in `../examples/`; see [§1.3](#13-concrete-quantitative-nfr-budgeting-decomposing-a-200-ms-p99-sla).
+- **Calendar-month mismatch in downtime budgets — Trigger:** burn-rate math uses a 720-hour 30-day month while the contract downtime table in [§1.2](#12-non-functional-requirements-nfrs) uses a 30.44-day average month, a roughly 1.5% difference that grows decisive at four nines. **Observable signal:** a burn alert fires or clears at a month boundary inconsistently with the signed downtime budget. **Blast radius:** disputed error-budget accounting at exactly the contract threshold. **Decision/containment rule:** pin one calendar definition of the SLO window in the contract and derive both the downtime table and the burn alert from it. Proof: non-executable — both month conventions are contract arithmetic with no calendar-window harness in `../examples/`; see [§1.2](#12-non-functional-requirements-nfrs).
+- **Organizational ADR triggers with green technical SLIs — Trigger:** merge-queue wait or team-size thresholds in the worked ADR in [§5.1](#51-architecture-decision-records-with-rejection-rationales) cross their limits while QPS and latency remain in budget. **Observable signal:** deploy lead time and review queue age rising with no technical SLI breaching. **Blast radius:** the extraction decision is forced by delivery coupling rather than load, and late recognition turns a planned split into an emergency one. **Decision/containment rule:** treat organizational triggers as first-class ADR tripwires with the same review cadence as load triggers. Proof: non-executable — organizational thresholds are ADR policy inputs with no delivery-metrics harness in `../examples/`; see [§5.1](#51-architecture-decision-records-with-rejection-rationales).
+
+## Continuity
+
+- **Next module:** [Module 02: Estimation and Capacity](02-back-of-the-envelope-estimation.md) turns the measurable NFR contract defined here into QPS, storage, bandwidth, and concurrency numbers.
+- **Route next:** [Module 02: Estimation and Capacity](02-back-of-the-envelope-estimation.md) is the next stop in the ordered seven-stop route; module numbers are an index, not the study sequence.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-seven-stops-foundation-first) places this module at Stop 1 (Basics, estimation, requirements), where the requirements contract is set before estimation.
+- **Cross-track ownership:** [distributed-systems · Module 01 §5: CAP Theorem: Formal Gilbert-Lynch Statement and PACELC](../../../architecture/distributed-systems/modules/01-system-models-and-impossibility.md#5-cap-theorem-formal-gilbert-lynch-statement-and-pacelc) owns the formal CAP and PACELC results; this track adds only the contract-level choice of consistency model per data class in [§1.2](#12-non-functional-requirements-nfrs).
+- **Cross-track ownership:** [observability · Module 08 §1.1: Multi-Window Multi-Burn-Rate Alerting Mathematics](../../../technologies/observability/modules/08-slos-error-budgets-and-burn-rates.md#11-multi-window-multi-burn-rate-alerting-mathematics) owns burn-rate alerting theory; this track adds the SLO contract wording and hop-by-hop budget decomposition in [§1.3](#13-concrete-quantitative-nfr-budgeting-decomposing-a-200-ms-p99-sla).
+- **Cross-track ownership:** [security-identity · Module 01 §2: Trust Boundaries & Data Flow Diagrams (DFDs)](../../../architecture/security-identity/modules/01-threat-modeling-and-security-principles.md#2-trust-boundaries--data-flow-diagrams-dfds) owns threat-modeling method; this track adds only residency and compliance as measurable framing constraints in [§1.2](#12-non-functional-requirements-nfrs).
 
 ---
 

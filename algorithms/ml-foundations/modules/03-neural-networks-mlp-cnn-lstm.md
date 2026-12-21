@@ -75,6 +75,26 @@ The affine-plus-nonlinearity neuron is $z = \sum_i w_i x_i + b$ followed by $y =
 - **Dropout** (Srivastava et al., `arXiv:1207.0580`): during training, zero each activation independently with probability $p$ and scale surviving activations by $1/(1-p)$ (**inverted dropout**) so the expected activation is unchanged; at inference dropout is off and the scaling is already baked in. It approximates an ensemble of thinned subnetworks, at the cost of higher gradient variance and longer training; deterministic inference and batch-independent behaviour are why it interacts poorly with some recurrent setups.
 - **Batch Normalization** (Ioffe & Szegedy, `arXiv:1502.03167`): for each feature, normalize over the current mini-batch using batch mean/variance, then apply learnable scale $\gamma$ and shift $\beta$. It keeps running estimates for inference. **Consequence:** a sample's training-mode output depends on its batch companions (and small batches give noisy statistics); use `track_running_stats` carefully and do not mix train/eval semantics.
 - **Layer Normalization** (Ba, Kiros & Hinton, `arXiv:1607.06450`): normalize over the feature dimension of each individual sample, so a sample's output is **identical regardless of batch companions**. This per-sample independence makes LayerNorm suitable for Transformers, sequence models, and small batches; BatchNorm's batch dependence is the reason it is paired with CNNs and large batches.
+
+<!-- algorithm: LAYER_NORM lib=../examples/ts/lib/03-optimizers-activations-and-normalization.ts#layerNorm -->
+
+```text
+LAYER_NORM(vector, epsilon)
+1  n <- len(vector)
+2  mean <- (sum_{i=0}^{n-1} vector[i]) / n
+3  variance <- (sum_{i=0}^{n-1} (vector[i] - mean)^2) / n
+4  denom <- sqrt(variance + epsilon)
+5  out <- new array of length n
+6  for i <- 0 to n - 1
+7      // invariant: out[0..i-1] contains normalized coordinates independent of any other sample in the batch
+8      out[i] <- (vector[i] - mean) / denom
+9  return out
+```
+
+Time complexity: $\mathcal{O}(d)$ for feature dimension $d$; space complexity: $\mathcal{O}(d)$ for the output vector. Reference implementation: [`../examples/ts/lib/03-optimizers-activations-and-normalization.ts`](../examples/ts/lib/03-optimizers-activations-and-normalization.ts) (`layerNorm`).
+
+**Optimizations:** Fused Welford single-pass mean/variance kernels cut global-memory reads in half on GPU SRAM (eliminating a second sweep over `vector`); trade-off is slightly trickier parallel tree-reduction bookkeeping across warps.
+
 - **Early stopping**: monitor validation loss each epoch, stop after a patience window without improvement, and restore the best checkpoint; it trades a little training bias for variance reduction and avoids overfitting when no validation signal returns.
 
 Property tests in [`examples/ts/03-optimizers-activations-and-normalization.test.ts`](../examples/ts/03-optimizers-activations-and-normalization.test.ts) verify the sigmoid identities and $4^{-L}$ bound, the LIF analytic inter-spike interval, quadratic GD convergence/divergence regimes, and the LayerNorm-vs-BatchNorm batch-dependence counterexample.
@@ -105,12 +125,53 @@ Solving the recurrence yields the closed form across $L$ layers:
 
 $$r_L = 1 + \sum_{l=1}^{L}(k_l - 1)\prod_{i=1}^{l-1}s_i$$
 
+<!-- algorithm: RECEPTIVE_FIELD lib=../examples/ts/lib/02-nn-and-quantization.ts#receptiveField -->
+
+```text
+RECEPTIVE_FIELD(layers)
+1  rf <- 1
+2  jump <- 1
+3  for each layer in layers
+4      // invariant: rf and jump equal exact input-space receptive field and effective stride after all preceding layers
+5      d <- layer.dilation ?? 1
+6      effKernel <- d * (layer.kernel - 1) + 1
+7      rf <- rf + (effKernel - 1) * jump
+8      jump <- jump * layer.stride
+9  return (rf, jump)
+```
+
+Time complexity: $\mathcal{O}(L)$ for $L$ convolutional layers; space complexity: $\mathcal{O}(1)$ auxiliary. Reference implementation: [`../examples/ts/lib/02-nn-and-quantization.ts`](../examples/ts/lib/02-nn-and-quantization.ts) (`receptiveField`).
+
+**Optimizations:** Tracking running `jump` avoids recomputing the prefix product $\prod_{i=1}^{l-1} s_i$ at each layer (reducing $\mathcal{O}(L^2)$ to $\mathcal{O}(L)$) and folds dilation $d$ into `effKernel` directly; trade-off is that this closed form assumes uniform symmetric padding and ignores boundary truncation at image edges.
+
 - **Verification**: Two $3\times 3$ layers at $s = 1$ yield $r_2 = 1 + 2 + 2 = 5$ using only $2 \times 9 = 18$ weights per channel pair instead of $25$ for a single $5\times 5$ kernel, while inserting an extra nonlinearity. A $3\times 3$ ($s=2$) followed by $3\times 3$ ($s=1$) yields $r_2 = 1 + 2 + 2\cdot 2 = 7$. (Tested in [`examples/ts/02-nn-and-quantization.test.ts`](../examples/ts/02-nn-and-quantization.test.ts).)
 - **Inductive biases**: **Translation equivariance** (shifting input shifts feature maps identically) and **spatial parameter sharing**; pooled/global-averaged heads yield approximate translation invariance.
 
 ### 3.3 Pooling: Max, Average, and Global-Average
 
 Pooling is a **parameter-free** local downsampling operator. For a window of size $k \times k$ and stride $s$, output extent is $\lfloor (H - k)/s \rfloor + 1$: **max pooling** keeps the strongest activation in each window (useful for detecting a feature's presence and tolerating small translations), while **average pooling** smooths activations; **global average pooling** collapses each channel to one value, replacing large fully connected heads with a translation-tolerant, parameter-light summary. Pooling gains approximate local invariance at the cost of spatial localization and can discard weak spatial signal; it is not a replacement for learned strided convolution and should be paired with residual/normalization choices in modern backbones.
+
+<!-- algorithm: MAX_POOL_2D lib=../examples/ts/lib/03-optimizers-activations-and-normalization.ts#maxPool2d -->
+
+```text
+MAX_POOL_2D(input, kernel, stride)
+1  outHeight <- floor((height(input) - kernel) / stride) + 1
+2  outWidth <- floor((width(input) - kernel) / stride) + 1
+3  output <- matrix(outHeight, outWidth)
+4  for r <- 0 to outHeight - 1
+5      for c <- 0 to outWidth - 1
+6          best <- -infinity
+7          for dr <- 0 to kernel - 1
+8              for dc <- 0 to kernel - 1
+9                  // invariant: best equals max over all visited entries inside the k x k window rooted at (r * stride, c * stride)
+10                 best <- max(best, input[r * stride + dr][c * stride + dc])
+11         output[r][c] <- best
+12 return output
+```
+
+Time complexity: $\mathcal{O}(H_{\text{out}} W_{\text{out}} k^2)$; space complexity: $\mathcal{O}(H_{\text{out}} W_{\text{out}})$ for the downsampled output map. Reference implementation: [`../examples/ts/lib/03-optimizers-activations-and-normalization.ts`](../examples/ts/lib/03-optimizers-activations-and-normalization.ts) (`maxPool2d`).
+
+**Optimizations:** Caching the argmax index during the forward pass lets backward pooling route upstream gradients directly in $\mathcal{O}(1)$ per output element without re-scanning the window; trade-off is storing one extra integer index per output cell in VRAM.
 
 ---
 
@@ -144,6 +205,39 @@ $$\tilde{\mathbf{h}}_t = \tanh\!\big(W_h\mathbf{x}_t + U_h(\mathbf{r}_t \odot \m
 The reset gate $\mathbf{r}_t$ controls how much previous state enters the candidate; the update gate $\mathbf{z}_t$ interpolates old hidden state and candidate. With input dimension $d_{\text{in}}$ and hidden size $d_h$, a GRU has three affine parameter blocks (two gate matrices plus candidate) versus four in an LSTM, reducing parameters and sequential state complexity while retaining gated long-range flow.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Serving a BatchNorm CNN without switching to `eval()` mode**
+
+- **Naive assumption / failure mode:** Deploying a trained CNN handler directly into an inference microservice without calling `model.eval()` leaves BatchNorm computing live per-batch means and variances.
+- **Mechanism and observable signal:** Identical input images produce fluctuating class logits depending on co-batched neighbor images, and single-item requests (`batch_size = 1`) collapse variance toward zero so `epsilon` dominates the normalized output.
+- **Production practice and trade-off:** Freeze `eval()` mode during artifact export and assert batch-permutation invariance in a pre-deploy parity check; trade-off is that stale running statistics still need retraining checks if input domains shift substantially.
+
+**Case 2: Coupled L2 penalty inside Adam distorting scale-invariant decay**
+
+- **Naive assumption / failure mode:** Adding `lambda * theta` directly to raw gradients inside Adam assumes weight decay acts uniformly across parameters, just as in plain SGD.
+- **Mechanism and observable signal:** Adaptive division by `sqrt(v_hat)` shrinks the effective penalty on high-gradient coordinates relative to low-gradient ones, causing validation loss to stall under high peak learning rates and producing skewed weight norms across embedding versus dense layers.
+- **Production practice and trade-off:** Use decoupled AdamW weight decay outside the adaptive denominator and exclude bias vectors and normalization gains (`gamma`, `beta`) from decay; trade-off is maintaining separate parameter-group configs in the optimizer.
+
+**Case 3: Zero-initialized LSTM forget bias stalling long-range credit assignment**
+
+- **Naive assumption / failure mode:** Initializing all LSTM gate biases to zero treats the forget gate symmetrically with input and output gates.
+- **Mechanism and observable signal:** `sigma(0) = 0.5` multiplies the cell-state gradient by `0.5` per step (`0.5^50 ≈ 8.9e-16`), causing flat loss curves on long-horizon sequences even when input features carry the signal.
+- **Production practice and trade-off:** Initialize forget-gate bias positively (`+1.0` to `+2.0`) so the CEC stays open early in training, paired with global gradient-norm clipping; trade-off is mild initial bias toward retaining stale early cell state until gates specialize.
+
+## Expert and Niche Boundary Cases
+
+- **Sigmoid derivative saturation compounding across depth — Trigger:** Deep feedforward stacks chain `L` logistic-sigmoid hidden layers without residual skips or normalization. **Observable signal:** Per-layer Jacobian factors stay at or below `0.25`, bounding the chained derivative product by `4^-L` so early-layer gradients vanish toward floating-point underflow. **Blast radius:** Early layers freeze near random initialization while training loss plateaus indefinitely. **Decision/containment rule:** Default hidden stacks to ReLU/GELU with residual shortcuts and confine logistic sigmoid to binary probability heads and explicit gates. Proof: [`../examples/ts/03-optimizers-activations-and-normalization.test.ts`](../examples/ts/03-optimizers-activations-and-normalization.test.ts) › `"sigmoid identities hold and a chain of L sigmoid derivatives is bounded by 4^-L"` — asserts every derivative lies in `[0, 0.25]` and chained products across lengths `1, 2, 5, 10` never exceed `4^-L`.
+- **Quadratic gradient-descent divergence above `eta = 2 / a` — Trigger:** Aggressive learning-rate peaks or sharp local loss curvature push effective step size past `2 / L` (`2 / a` on `0.5 * a * theta^2`). **Observable signal:** Iterate magnitude `|theta_t|` alternates sign and grows exponentially rather than contracting toward zero. **Blast radius:** Sudden loss explosion, `Inf`/`NaN` weights, and corrupted optimizer momentum buffers forcing checkpoint rollback. **Decision/containment rule:** Gate learning-rate sweeps with warmup and cosine decay while monitoring parameter-update norms against local curvature ceilings. Proof: [`../examples/ts/03-optimizers-activations-and-normalization.test.ts`](../examples/ts/03-optimizers-activations-and-normalization.test.ts) › `"quadratic gradient descent converges below eta=2/a and diverges above it"` — asserts contraction at `eta = 0.5` and divergence past `|theta_0|` at `eta = 2.5`.
+- **Batch-companion coupling in train-mode BatchNorm — Trigger:** Small or heterogeneous micro-batches run through dynamic BatchNorm statistics instead of per-sample LayerNorm. **Observable signal:** The normalized output vector of an identical input sample shifts whenever companion rows in the mini-batch change, whereas LayerNorm stays invariant. **Blast radius:** Noisy gradient variance on small micro-batches and non-deterministic outputs whenever `eval()` mode is missed. **Decision/containment rule:** Prefer LayerNorm/RMSNorm for sequence models and small or variable batch sizes; reserve BatchNorm for large homogeneous batches with strictly frozen inference running stats. Proof: [`../examples/ts/03-optimizers-activations-and-normalization.test.ts`](../examples/ts/03-optimizers-activations-and-normalization.test.ts) › `"LayerNorm is batch-independent while train-mode BatchNorm depends on batch companions"` — asserts identical LayerNorm outputs versus diverging BatchNorm coordinates across two companion batches.
+
+## Continuity
+
+- **Previous module:** [Module 02: ML Fundamentals & Evaluation Metrics](02-ml-fundamentals-and-metrics.md) — establishes ERM, bias-variance, and metrics extended here to learned neural representations.
+- **Next module:** [Module 04: Modern Architectures — Transformers, VAE, GAN, Diffusion, and GNN](04-transformers-autoencoders-gans-diffusion-gnn.md) — generalizes feedforward, grid, and sequential inductive biases to attention, generative manifolds, and graphs.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-learning-route) — Stop 3 of 6 on the ordered core route.
+- **Cross-track ownership:** [architecture/ai-engineering · Module 08 §1.1: Pre-Training vs. Inference-Optimal vs. Test-Time Compute Scaling](../../../architecture/ai-engineering/modules/08-finetuning-alignment-and-post-training.md#11-pre-training-vs-inference-optimal-vs-test-time-compute-scaling) owns LLM post-training compute-scaling laws; this track owns foundational backpropagation, optimizers, normalization, MLP, CNN, and LSTM mechanics.
 
 ## 5. Interview Drill
 

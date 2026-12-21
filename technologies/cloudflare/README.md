@@ -8,7 +8,7 @@ Verified against `wrangler 4.158.0`, `workerd 1.20261108.1`, `@cloudflare/worker
 
 ## Curriculum Overview & Syllabus
 
-1. [Module 01: Edge Model and Request Lifecycle](modules/01-edge-model-and-request-lifecycle.md) — BGP Anycast routing, PoP-to-isolate dispatch, execution pipeline (WAF, Cache, Worker), `fetch` handler semantics, and `ctx.waitUntil` lifecycle guarantees.
+1. [Module 01: Edge Model and Request Lifecycle](modules/01-edge-model-and-request-lifecycle.md) — BGP Anycast routing, PoP-to-isolate dispatch, execution pipeline (WAF, routed Worker, Cache), `fetch` handler semantics, and `ctx.waitUntil` lifecycle guarantees.
 2. [Module 02: Runtime Internals and workerd](modules/02-runtime-internals-and-workerd.md) — V8 isolate architecture vs Linux containers/microVMs, memory overhead (128 MB limits), `workerd` capability-based nanoservices, compatibility flags, CPU-time vs wall-clock accounting, and Spectre mitigations.
 3. [Module 03: Tooling, Configuration, and Deployments](modules/03-tooling-configuration-and-deployments.md) — `wrangler.jsonc` schema, typed capability bindings (`wrangler types`), Vite integration, gradual rollouts, deployment rollback mechanics, and Terraform Provider v5.
 4. [Module 04: Caching and Edge Content Delivery](modules/04-caching-and-edge-content-delivery.md) — Cache API per-data-center limits, Tiered Cache hierarchy, Cache-Control headers (`CDN-Cache-Control`), cache keys, stale-while-revalidate, and purge propagation semantics.
@@ -20,6 +20,8 @@ Verified against `wrangler 4.158.0`, `workerd 1.20261108.1`, `@cloudflare/worker
 10. [Module 10: Service Bindings and Composition](modules/10-service-bindings-and-composition.md) — Zero-latency RPC (`WorkerEntrypoint`), inter-worker capability security, Tail Workers, Workers for Platforms (dispatch namespaces), and DO-fronted containers.
 11. [Module 11: Security and Zero Trust](modules/11-security-and-zero-trust.md) — WAF rule chains, IP rate limiting, Turnstile anti-bot verification, Cloudflare Tunnel (`cloudflared`), and Cloudflare Access JWT validation (`Cf-Access-Jwt-Assertion`).
 12. [Module 12: Observability, Limits, and Cost](modules/12-observability-limits-and-cost.md) — Workers Logs, Logpush pipelines, distributed tracing spans, CPU-ms pricing models, script size budgets, and the Pages-to-Workers migration guide.
+
+For an ordered route through these modules with checkpoint proofs, a mastery ladder, job-based routes, and ownership boundaries, follow the [Study Path](STUDY-PATH.md).
 
 ---
 
@@ -59,5 +61,5 @@ mise exec -- npm run fmt:check
 ## Certifications & Exams
 
 - **Official Certification Status**: Cloudflare does not currently operate an active public vendor accreditation exam for Workers and developer platforms.
-- **Recognized Assessment Standard**: This track targets the **Senior Edge Infrastructure & Distributed Systems Technical Interview Loop**, testing isolate boundaries, actor consistency models, edge caching topologies, and production failure recovery.
+- **Recognized Assessment Standard**: This track targets the **Edge Infrastructure & Distributed Systems Technical Interview Loop**, testing isolate boundaries, actor consistency models, edge caching topologies, and production failure recovery.
 - **Practice Question Bank**: Located in [`exams/cloudflare-architectural-interview.md`](exams/cloudflare-architectural-interview.md), containing 65 questions mapped across all 6 core domains with distractor rationales, module citations, and a full mock examination scoring key.

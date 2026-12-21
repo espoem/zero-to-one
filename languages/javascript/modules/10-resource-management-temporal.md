@@ -240,6 +240,33 @@ Pitfalls when mixing: `Date` is millisecond-precision and has no zone, so a roun
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Partial acquisition leaks handles in constructors without `DisposableStack.move()`**
+
+- **Naive assumption / failure mode:** Acquiring two resources in sequence inside a constructor (`this.socket = openSocket(); this.log = openLog();`) assumes the caller's `using` block will clean up both if the second acquisition throws.
+- **Mechanism and observable signal:** Because the constructor threw before returning an instance, the caller never receives a binding to dispose, leaking `this.socket` silently until file-descriptor limits (`EMFILE`) are exhausted; registering acquisitions on a local `using stack = new DisposableStack()` and calling `this.#resources = stack.move()` at the end releases `socket` automatically on failure while leaving it alive on success.
+- **Production practice and trade-off:** Acquire multi-resource objects through `using stack = new DisposableStack()` and transfer ownership with `stack.move()` as the last constructor step; this adds one stack allocation per instance but guarantees leak-free partial initialization.
+
+**Case 2: Nested `SuppressedError` wrapping across multi-resource cleanup failures**
+
+- **Naive assumption / failure mode:** Logging only `err.message` when a `using` block throws inside both the body (`E0`) and two resource disposers assumes the root cause is always at the top of the error object.
+- **Mechanism and observable signal:** Each failing disposal wraps the prior pending error in a new `SuppressedError(error, suppressed)`, placing the _last_ disposal error (`dispose a failed`) outermost and nesting `dispose b failed` and `E0` inside `.suppressed`; alert triage sees only the cleanup failure unless loggers walk `.suppressed` recursively.
+- **Production practice and trade-off:** Teach structured error serializers and telemetry pipelines to unwind `.suppressed` chains alongside `.cause`; deeper log payloads increase byte size slightly on error paths while preserving the true triggering exception.
+
+## Expert and Niche Boundary Cases
+
+- **`[Symbol.dispose]` is captured at declaration time, not block exit — Trigger:** Reassigning `r[Symbol.dispose]` inside the block body after binding `using r = resource('orig', log)`. **Observable signal:** Block exit invokes the original captured function (`'dispose orig'`), ignoring `'replaced'` completely. **Blast radius:** Code or test mocks that swap a resource's dispose method after acquiring it silently invoke the stale original disposer. **Decision/containment rule:** Initialize or wrap the final `[Symbol.dispose]` method before passing the value to `using` (or register dynamic cleanup with `stack.defer`). Proof: [`../examples/10-resource-management-temporal.test.js`](../examples/10-resource-management-temporal.test.js) › `"NEGATIVE: the dispose method is captured at declaration time"` — asserts `log` equals `['dispose orig']`.
+- **Plain `using` rejects async-only resources and script-top-level declarations — Trigger:** Writing `using x = { async [Symbol.asyncDispose]() {} }`, placing `using x = null;` at classic-script top level, or destructuring `using { a } = obj`. **Observable signal:** Async-only objects throw `TypeError` synchronously at declaration; classic-script top-level and destructuring forms throw `SyntaxError` at parse time (whereas a block or function body is accepted). **Blast radius:** Migrating `try/finally` wrappers mechanically to `using` breaks async handles immediately or fails classic script parsing. **Decision/containment rule:** Use `await using` inside async/module scopes for `Symbol.asyncDispose` handles and bind to a single identifier (never destructure) inside a block, function, or module. Proof: [`../examples/10-resource-management-temporal.test.js`](../examples/10-resource-management-temporal.test.js) › `"NEGATIVE: plain using does not await an async-only resource"` — asserts `TypeError` on plain `using` with an async-only disposable.
+- **Relative duration rounding across a 23-hour DST transition day — Trigger:** Rounding `Temporal.Duration.from({ hours: 25 })` with `{ largestUnit: 'day', relativeTo: zoned('2026-03-28T12:00[Europe/Prague]') }`, or calling `s.until(e)` over March 2026 in `Europe/Prague`. **Observable signal:** 25 elapsed hours round to `'P1DT2H'` (not `'P1DT1H'`) across the 23-hour spring-forward day, and March `until` returns `'PT743H'` by default rather than `'P31D'` unless `largestUnit: 'day'` is passed. **Blast radius:** Billing, SLA, or scheduling logic that assumes 1 day = 24 hours drifts by one hour twice a year around DST transitions. **Decision/containment rule:** Always supply `relativeTo` when rounding or totalling calendar units, and set `largestUnit` explicitly on `until`/`since`. Proof: [`../examples/10-resource-management-temporal.test.js`](../examples/10-resource-management-temporal.test.js) › `"durations: relative rounding across a 23-hour day, totals, until/since defaults"` — asserts `'P1DT2H'`, `1500`, `'PT743H'`, and `'P31D'`.
+
+## Continuity
+
+- **Previous module:** [Module 09: Metaprogramming](09-metaprogramming.md) explains why `FinalizationRegistry` cannot guarantee cleanup, motivating explicit resource management here.
+- **Next module:** [Module 11: Binary data, serialisation and the memory model](11-binary-data-memory-model.md) covers byte buffers, `structuredClone`, and cross-agent shared memory.
+- **Study path:** Stop 10 in the core sequence in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route).
+- **Cross-track ownership:** [technologies/nodejs · Module 06: Filesystem, process and OS](../../../technologies/nodejs/modules/06-filesystem-process-os.md) owns Node.js handle types implementing `[Symbol.asyncDispose]`; [languages/typescript · Module 06 §5.3: `lib`, `target` and `types`](../../../languages/typescript/modules/06-modules-declarations-and-tsconfig.md#53-lib-target-and-types) owns `Disposable`/`AsyncDisposable` lib typings; this track owns ECMAScript `using`/`DisposableStack` and Temporal runtime semantics.
+
 ## Interview Drill
 
 <details><summary>1. What does `using` guarantee that `try/finally` does not, out of the box?</summary>

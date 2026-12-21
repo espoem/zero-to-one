@@ -64,7 +64,7 @@ def test_mutable_default_argument_trap_and_idiomatic_fix() -> None:
     assert res1 is res2
     assert res2 == [1, 2]
 
-    # Idiomatic Senior Pattern: default is None, allocate fresh list per invocation
+    # Safe pattern: default is None, allocate fresh list per invocation
     def safe_append(val: int, acc: list[int] | None = None) -> list[int]:
         if acc is None:
             acc = []

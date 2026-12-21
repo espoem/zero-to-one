@@ -146,6 +146,74 @@ The shuffle sharding combinatorial calculations, deterministic customer node ass
 | **Cell Routing** | CloudFront + Lambda@Edge / ALB | Global External Application LB | Azure Front Door / App Gateway | Cloudflare Workers Router |
 | **Multi-Region Database** | DynamoDB Global Tables, Aurora Global | Cloud Spanner, Bigtable Multi-Region | Azure Cosmos DB Multi-Region | Cloudflare D1 Global Replicas |
 
+## 9. Algorithm: Shuffle Sharding Assignment and Combinatorial Count
+
+<!-- algorithm: SHUFFLE_SHARD_ASSIGN lib=../examples/lib/cloud-models.ts#ShuffleShardAllocator -->
+
+```text
+SHUFFLE_SHARD_ASSIGN(customerId, availableNodes, shardSize)
+1  hash := 0
+2  for each character ch in customerId do
+3      hash := (hash * 31 + code(ch)) mod 2^32
+4  end for
+5  pool := copy(availableNodes)
+6  assigned := empty list
+7  for i := 0 to shardSize - 1 do
+8      // invariant: pool loses the selected node each iteration, so assigned contains shardSize distinct nodes chosen from availableNodes
+9      index := (hash + i * 17) mod pool.length
+10     append pool[index] to assigned
+11     remove pool[index] from pool
+12 end for
+13 return sort(assigned)
+
+SHUFFLE_SHARD_TOTAL(n, k)
+1  result := 1
+2  for i := 1 to k do
+3      // invariant: result equals C(n, i-1) at loop entry; multiplying by (n-i+1) and dividing by i yields C(n, i)
+4      result := result * (n - i + 1) / i
+5  end for
+6  return round(result)
+```
+
+**Optimizations:** Deterministic hashing avoids shared state and lookup tables for assignment, while iterative binomial multiplication avoids factorial overflow at $O(k)$ multiplications; the trade-off is that hash quality determines shard dispersion and simple hashes can cluster customers on shared nodes. Removing a node from the pool per selection costs $O(k)$ splices on a copied array, acceptable for small shards. **Complexity:** $O(|customerId| + k)$ time and $O(N)$ space for node pool copy per assignment with $N$ physical nodes and shard size $k$; $O(k)$ time and $O(1)$ space for the binomial count.
+
+Implementation: [`examples/lib/cloud-models.ts`](../examples/lib/cloud-models.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Hot tenant growth forcing a cell past its hard ceiling**
+
+- **Naive assumption / failure mode:** A large customer is allowed to keep growing inside an existing cell because adding capacity to one cell is assumed simpler than provisioning a new one.
+- **Mechanism and observable signal:** The enlarged cell now holds a disproportionate share of traffic and its failure domain expands, so a single bad deployment or database issue affects more tenants; the signal is a cell tenant count and request share above the documented hard threshold.
+- **Production practice and trade-off:** Enforce a hard maximum cell size, split or migrate tenants into a new cell before crossing it, and keep the ingress router mapping explicit; the trade-off is more cells to operate and a migration process for oversized tenants.
+
+**Case 2: Cells sharing an undeclared global dependency**
+
+- **Naive assumption / failure mode:** Partitioning the compute and database into cells is assumed to isolate failures even though all cells still write to one shared global queue or configuration service.
+- **Mechanism and observable signal:** A poison workload or outage in the shared dependency degrades every cell simultaneously, defeating the cell boundary; the signal is correlated errors across otherwise healthy cells and a single shared resource showing saturation.
+- **Production practice and trade-off:** Audit cell definitions for shared stateful resources and give each cell its own storage, queues, and caches, or treat shared components as explicitly tiered global dependencies; the trade-off is duplicated infrastructure and cross-cell coordination for genuinely global data.
+
+**Case 3: Single-region global service write plane blocking secondary-region failover**
+
+- **Naive assumption / failure mode:** A multi-region deployment assumes its disaster recovery runbook can create IAM policies, Route 53 records, and certificates in the secondary region after the primary fails.
+- **Mechanism and observable signal:** Global service write paths anchored in the primary region become unreachable during a regional control-plane incident, so the failover procedure stalls at IAM or DNS mutation steps; the signal is a healthy secondary data plane that cannot receive traffic because orchestration calls time out.
+- **Production practice and trade-off:** Pre-replicate IAM roles, keys, DNS records, and infrastructure into every DR region so failover executes through data-plane promotion and routing change only; the trade-off is duplicated configuration and continuous drift detection across regions.
+
+## Expert and Niche Boundary Cases
+
+- **Shuffle sharding blast-radius combinatorics — Trigger:** Eight shared worker nodes isolate tenants with deterministic shards of two nodes each, and one tenant's poison pill crashes its two nodes. **Observable signal:** The allocator reports 28 unique virtual shards and assigns each customer two deterministic distinct nodes. **Blast radius:** Without shuffle sharding a poison pill reaches every node; with it, only tenants sharing the exact same pair are fully impacted while tenants sharing one node survive on the other. **Decision/containment rule:** Size shard size and node pool from the allowed blast-radius probability $1 / \binom{N}{K}$ and verify deterministic distinct assignment. Proof: [`../examples/11-cell-architecture-and-shuffle-sharding.test.ts`](../examples/11-cell-architecture-and-shuffle-sharding.test.ts) › `"exponentially expands fault isolation domains using shuffle sharding"` — asserts 28 total shards for `N=8, K=2`, two assigned nodes per customer, and deterministic reassignment.
+- **Cell failure isolation boundary — Trigger:** One cell in a two-cell deployment fails completely while each cell declares independent control and data planes. **Observable signal:** Removing the failed cell leaves the surviving cell with its 2500 active customers still operational. **Blast radius:** A shared control-plane or data-plane resource breaks isolation and turns one cell's failure into a platform outage. **Decision/containment rule:** Verify each cell is self-contained and route tenants explicitly through a stateless ingress. Proof: [`../examples/11-cell-architecture-and-shuffle-sharding.test.ts`](../examples/11-cell-architecture-and-shuffle-sharding.test.ts) › `"proves cell-based architectures contain blast radius to independent self-contained units"` — asserts the surviving cell retains all 2500 customers after the other cell is removed.
+- **Chaos experiment representativeness — Trigger:** A fault injection experiment succeeds in staging but production traffic distributions, latency, and third-party behavior differ materially. **Observable signal:** Staging failure injection passes while production exhibits different tail latencies and retry patterns under the same fault. **Blast radius:** False confidence in failover readiness leaves an untested recovery path that fails during a real regional incident. **Decision/containment rule:** Run controlled chaos experiments with blast-radius limits in production or production-like traffic and game days with rollback abort conditions. Proof: non-executable — production traffic distributions and live fault injection are not simulated by the deterministic suite in `../examples/`; see [Chaos Engineering and Controlled Fault Injection](#5-chaos-engineering-and-controlled-fault-injection).
+
+## Continuity
+
+- **Previous module:** [Module 10: Serverless and Durable Workflows](10-serverless-and-durable-workflows.md)
+- **Next module:** [Module 12: Security Posture and Compliance](12-security-posture-and-compliance.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 11 of 14 on the ordered route: covers failure domains, DR tiers, cells, and shuffle sharding before security posture.
+- **Cross-track ownership:** [system-design · Module 15 §3.1: Cell-Based Architecture](../../../architecture/system-design/modules/15-scale-from-zero-to-millions.md#31-cell-based-architecture) owns cell-based architecture composition; this track adds DR tiers and the failure-domain hierarchy.
+- **Cross-track ownership:** [system-design · Module 15 §3.2: Shuffle Sharding Combinatorics](../../../architecture/system-design/modules/15-scale-from-zero-to-millions.md#32-shuffle-sharding-combinatorics) owns shuffle sharding combinatorics; this track adds cloud shared-cluster blast-radius application and deterministic assignment examples.
+- **Cross-track ownership:** [distributed-systems · Module 12 §5: Chaos Engineering: Resilience in Production](../../../architecture/distributed-systems/modules/12-verification-testing-and-fault-injection.md#5-chaos-engineering-resilience-in-production) owns chaos engineering theory and fault injection; this track adds cloud FIS and Chaos Studio controlled-experiment context.
+
 ---
 
 ## Interview Drill

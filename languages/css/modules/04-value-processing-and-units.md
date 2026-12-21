@@ -203,6 +203,78 @@ When an ancestor element declares `container-type: inline-size` or `size`, its c
 
 ---
 
+## Algorithm: CSS clamping
+
+<!-- algorithm: CLAMP lib=../examples/lib/04-value-math.ts#clampValue -->
+
+```text
+CLAMP(min, val, max)
+ 1  if val < max then result ← val else result ← max
+ 2  // invariant: after line 1, result = min(val, max)
+ 3  if result < min then result ← min
+ 4  // invariant: after line 3, result = max(min, min(val, max))
+ 5  return result
+```
+
+**Invariants:** Line 1 establishes the upper bound `min(val, max)`; line 3 applies the lower bound, so the returned value always satisfies `min <= result` and `result <= max` whenever `min <= max`, and the minimum wins when `min > max`, matching CSS Values 4 `max(MIN, min(VAL, MAX))`.
+
+**Complexity:** O(1) time and space.
+
+**Optimizations:** Two comparisons avoid allocating an array of arguments or invoking nested `min`/`max` helpers, at the cost of evaluating numeric values only after unit resolution; symbolic CSS units belong to the browser value-processing stage.
+
+The runnable implementation lives in [`../examples/lib/04-value-math.ts`](../examples/lib/04-value-math.ts) (`clampValue`, `roundValue`, `cssMod`, `cssRem`) and is exercised by the kernel tests in `../examples/`.
+
+## Algorithm: CSS rounding
+
+<!-- algorithm: ROUND lib=../examples/lib/04-value-math.ts#roundValue -->
+
+```text
+ROUND(strategy, value, interval)
+ 1  if interval ≤ 0 then raise RangeError
+ 2  ratio ← value / interval
+ 3  // invariant: steps is the integer multiple of interval closest to value under the selected strategy
+ 4  if strategy = nearest then steps ← floor(ratio + 0.5)
+ 5  else if strategy = up then steps ← ceil(ratio)
+ 6  else if strategy = down then steps ← floor(ratio)
+ 7  else if strategy = to-zero then steps ← trunc(ratio)
+ 8  return steps * interval
+```
+
+**Invariants:** Each strategy selects the integer boundary toward the requested direction, so multiplying back by `interval` yields a multiple of the interval that satisfies the strategy's ordering relation to `value`; ties for `nearest` move toward positive infinity.
+
+**Complexity:** O(1) time and space.
+
+**Optimizations:** Branching over the strategy before a single multiplication avoids repeated division and repeated rounding calls; the trade-off is that unit resolution and calc evaluation stay outside this numeric helper.
+
+The runnable implementation lives in [`../examples/lib/04-value-math.ts`](../examples/lib/04-value-math.ts) (`roundValue`, `cssMod`, `cssRem`) and is exercised by the kernel tests in `../examples/`.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: dvh-driven full-height shells relayout on every address-bar frame**
+
+- **Naive assumption / failure mode:** Replacing `100vh` with `100dvh` on the app shell is assumed to be a free upgrade once the page loads.
+- **Mechanism and observable signal:** The dynamic viewport unit changes as mobile browser chrome animates during scroll, so layout-dependent content reflows every frame; the Performance panel shows repeated Layout slices and the INP or jank signal rises while scrolling the shell.
+- **Production practice and trade-off:** Use `100svh` for stable shells and modal surfaces that must never be clipped, reserving `100dvh` for transient hero sections where real-time resizing is desirable; `svh` leaves unused space when chrome hides, so it is a deliberate trade-off for stability.
+
+**Case 2: Sub-pixel used widths snap differently at fractional device pixel ratios**
+
+- **Naive assumption / failure mode:** Three columns declared as `33.33%` are assumed to stay visually identical across 1x and 3x displays because their computed widths match.
+- **Mechanism and observable signal:** The actual value snaps each used width to the device pixel grid, so fractional remainders accumulate into a 1px seam, overlap, or blurred border on one DPR and not another; screenshot diffs show the shift only on affected viewports.
+- **Production practice and trade-off:** Round layout dimensions to device-aware intervals with `round(nearest, value, interval)` or use grid tracks that absorb the remainder, and test at multiple DPRs; snapping to a fixed grid can introduce small gutters on unusual widths.
+
+## Expert and Niche Boundary Cases
+
+- **IACVT wins the cascade and becomes unset instead of falling back to the previous declaration — Trigger:** A `.target` rule declares `color: rgb(255, 0, 0)` and then `color: var(--invalid-color)`, where `--invalid-color: 42px` is invalid for `color`. **Observable signal:** The computed color is the parent's green, not the earlier red declaration, because the cascaded declaration becomes `unset` and inherits. **Blast radius:** Component fallbacks written as two declarations of the same property silently lose their safety net whenever a custom property resolves to an invalid token. **Decision/containment rule:** Register variables with `@property` and a valid initial value or use `var(--x, <valid-fallback>)` inside a single declaration so invalid data cannot spend the cascade. Proof: [`../examples/04-value-processing-and-units.test.ts`](../examples/04-value-processing-and-units.test.ts) › `"proves the IACVT (Invalid at Computed-Value Time) unset trap"` — asserts the target inherits green `rgb(0, 128, 0)` from its parent instead of keeping the earlier red rule.
+- **clamp() resolves lower, middle, and upper bounds as the viewport changes — Trigger:** A box with `width: clamp(100px, 50vw, 300px)` viewed at 150px, 400px, and 800px viewport widths. **Observable signal:** The resolved width is 100px, 200px, and 300px respectively, proving the minimum and maximum clamps hold around the middle expression. **Blast radius:** Sizing a container with a pure viewport middle term can leave a stable geometric clamp while text stops respecting user zoom, so clamp correctness alone does not guarantee accessibility. **Decision/containment rule:** Verify both clamp bounds in tests and include a font-relative term in fluid middle expressions when text is involved. Proof: [`../examples/04-value-processing-and-units.test.ts`](../examples/04-value-processing-and-units.test.ts) › `"demonstrates mathematical clamp(min, val, max) evaluation"` — asserts widths 100px, 300px, and 200px at narrow, wide, and middle viewports.
+- **mod() follows the divisor sign while rem() follows the dividend sign — Trigger:** Evaluating negative operands such as `mod(-1, 3)` and `rem(-1, 3)` in modular grid or animation math. **Observable signal:** `mod(-1, 3)` yields `2` while `rem(-1, 3)` yields `-1`; substituting `rem()` where periodic index wrap is intended produces a negative offset that jumps out of range. **Blast radius:** Carousels and cyclic index formulas computing with the wrong remainder operator land on negative positions or skip the first item. **Decision/containment rule:** Use `mod()` for wrap-around indexing and `rem()` when the remainder must carry the dividend sign, and cover negative inputs with unit properties. Proof: [`../examples/16-algorithm-kernels.test.ts`](../examples/16-algorithm-kernels.test.ts) › `"evaluates clamp, round, mod, and rem with CSS value semantics"` — asserts `cssMod(-1, 3)` is `2`, `cssRem(-1, 3)` is `-1`, and checks clamp bounds.
+
+## Continuity
+
+- **Previous module:** [Module 03: The Cascade, Layers & Scope](03-cascade-layers-and-scope.md) delivers the single cascaded declaration whose value enters this processing pipeline.
+- **Next module:** [Module 05: Box Model & Visual Formatting Model](05-box-model-and-visual-formatting-model.md) uses computed and used values to construct boxes and resolve geometry.
+- **Study path:** Stop 04 of 15 in the ordered route in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route); mastery ladder row in [Mastery Ladder](../STUDY-PATH.md#mastery-ladder).
+- **Cross-track ownership:** pending owning-module gap (see .agents/OWNERSHIP.md) — browser value-processing engine internals have no separate owning track; this track owns the specified-to-actual lifecycle, CSS math semantics, and modern unit taxonomy.
+
 ## Interview Drill
 
 <details><summary>1. What is the exact difference between a property's "Computed Value" and its "Used Value"?</summary>

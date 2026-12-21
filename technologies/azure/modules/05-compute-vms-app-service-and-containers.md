@@ -399,6 +399,65 @@ mise exec -- npm run typecheck
 
 ---
 
+## Algorithmic Core: B-Series Credit Step
+
+<!-- algorithm: STEP-BSERIES-CPU lib=../examples/lib/azure-models.ts#stepBSeriesCpu -->
+
+```text
+STEP-BSERIES-CPU(state, requestedCpuPercent, durationMinutes)
+1  clamped = clamp(requestedCpuPercent, 0, 100)
+2  if durationMinutes <= 0 then return (clamped, state.credits, not throttled)
+3  if clamped <= state.baselinePercent then
+4      // invariant: below baseline credits accrue proportionally and remain within [0, maxCredits]
+5      credits = min(state.maxCredits, state.credits + (baseline - clamped)/100 * durationMinutes)
+6      return (clamped, credits, not throttled)
+7  needed = (clamped - baseline)/100 * durationMinutes
+8  if state.credits >= needed then return (clamped, state.credits - needed, not throttled)
+9  // invariant: when credits are insufficient the effective CPU is baseline plus the credited burst fraction and throttled is true
+10 burstFraction = (state.credits > 0 ? state.credits / needed : 0)
+11 effective = baseline + (clamped - baseline) * burstFraction
+12 return (effective, 0, throttled)
+```
+
+Implementation: `stepBSeriesCpu` in [`../examples/lib/azure-models.ts`](../examples/lib/azure-models.ts).
+
+**Optimizations:** Closed-form proportional burst replaces minute-by-minute simulation, reducing work to O(1) and preserving the exact credit balance at interval boundaries; the trade-off is that sub-minute throttling shape is approximated by one linear fraction. **Complexity:** O(1) time and O(1) space.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Noisy neighbour on a shared App Service Plan**
+
+- **Naive assumption / failure mode:** Putting each app in its own resource group isolates failures even when they share one App Service Plan.
+- **Mechanism and observable signal:** Every app on a plan shares the plan's worker CPU, memory, and outbound connections; one leaking app drives plan memory and SNAT pressure until unrelated apps on the same plan time out or return 5xx together.
+- **Production practice and trade-off:** Group apps by blast radius and scaling profile and place noisy or critical apps on separate plans; this increases plan-instance cost while containing failures.
+
+**Case 2: AKS CNI Overlay pods are not reachable from an external network**
+
+- **Naive assumption / failure mode:** Moving to Azure CNI Overlay fixes subnet exhaustion without changing connectivity.
+- **Mechanism and observable signal:** Overlay pods receive addresses from a private overlay range not routable from outside the cluster, while only nodes consume VNet addresses; internal pod-to-pod traffic works but an external firewall or peered network expecting pod IPs cannot connect.
+- **Production practice and trade-off:** Expose workloads through Services/Ingress or a load balancer and verify routing from every consumer; this removes per-pod VNet IP consumption at the cost of a reachability boundary.
+
+**Case 3: Ephemeral OS disk loses local state on deallocation or reimage**
+
+- **Naive assumption / failure mode:** Data written to the VM's OS volume persists like a normal managed disk.
+- **Mechanism and observable signal:** The OS disk lives on local cache/temporary storage and is reimaged when the VM is deallocated, reimaged, or moved; configuration written locally disappears after a scale-in or host event while the managed data disk survives.
+- **Production practice and trade-off:** Build stateless golden images and keep durable state in a database, object storage, or queue; this saves managed-disk cost and speeds reimaging while forbidding local persistence.
+
+## Expert and Niche Boundary Cases
+
+- **Non-sticky setting leaks across slot swap — Trigger:** A staging/production slot pair has a non-sticky database connection string or one-sided app setting. **Observable signal:** `simulateSlotSwap` moves the staging value into production and moves production-only settings into staging as `swappedKeys` lists them. **Blast radius:** Production can write to the staging database and staging can inherit production settings after the swap. **Decision/containment rule:** Mark every environment-specific setting slot-sticky and review new settings in pull requests. Proof: [`../examples/05-compute-and-serverless.test.ts`](../examples/05-compute-and-serverless.test.ts) › `"Negative: non-sticky staging connection string swaps into production and moves one-sided settings"` — asserts the connection string and one-sided settings move across slots when not sticky.
+- **Skipped applicationInitialization warm-up causes a 503 burst — Trigger:** A swap warms zero of four instances on the staging slot. **Observable signal:** `simulateSwapWarmup` returns `http503: 4` and `ok: 0`; warming all four returns `http503: 0`. **Blast radius:** Production requests route to cold instances that have not finished loading dependencies. **Decision/containment rule:** Configure a real readiness path in `applicationInitialization` and an explicit expected status set so a broken dependency fails the swap. Proof: [`../examples/05-compute-and-serverless.test.ts`](../examples/05-compute-and-serverless.test.ts) › `"Negative: skipped applicationInitialization warm-up causes a 503 burst on swap"` — asserts zero warm-up produces four 503s and full warm-up produces zero.
+- **B-series credit exhaustion throttles silently — Trigger:** A B-series VM accrues credits below baseline, then bursts at 100% until credits reach zero. **Observable signal:** The first burst drains credits and sets `throttled: true`; the next request is hard-capped at the 20% baseline with zero credits, and the guest reports no fault. **Blast radius:** Latency rises and health probes time out on a steady-load or latency-sensitive workload. **Decision/containment rule:** Alert on CPU credits remaining and avoid sizing by burst capacity; use a non-burstable SKU for steady load. Proof: [`../examples/05-compute-and-serverless.test.ts`](../examples/05-compute-and-serverless.test.ts) › `"Negative: B-series VM accrues credits below baseline and throttles to baseline at 0 credits"` — asserts credit accrual, mid-window drain, throttling, and the baseline cap at zero credits.
+- **Revision traffic weights must sum to 100 — Trigger:** Container Apps revision rules total 90%, 110%, or include negative weights. **Observable signal:** `validateRevisionTrafficWeights` returns `valid: false` with a reason naming the 90% sum, and valid 80/20 rules return `valid: true` with total 100. **Blast radius:** A rejected split blocks a canary rollout; an unvalidated split would leave traffic unassigned or misweighted. **Decision/containment rule:** Validate unique revisions, integer weights in 0..100, and exact sum 100 before updating traffic. Proof: [`../examples/05-compute-and-serverless.test.ts`](../examples/05-compute-and-serverless.test.ts) › `"Negative: Container Apps revision traffic split must sum to 100%"` — asserts valid 100% sums pass and under, over, and negative weights fail.
+
+## Continuity
+
+- **Previous module:** [Module 04: Virtual Networking, Private Link, and Traffic Routing](04-virtual-networking-private-link-and-routing.md) — the subnets, zones, and egress paths compute workloads depend on.
+- **Next module:** [Module 06: Serverless, Messaging, and Event Integration](06-serverless-messaging-and-event-integration.md) — event-driven runtimes and brokers that connect compute.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 5 of 10; runtime shelf for VM placement, App Service slots, Container Apps, and AKS deltas.
+- **Cross-track ownership:** [cloud-foundations · Module 06 §1: The Compute Abstraction Spectrum](../../../architecture/cloud-foundations/modules/06-compute-models.md#1-the-compute-abstraction-spectrum) owns compute-model selection theory; this track adds Azure VM/VMSS Flexible, App Service, Container Apps, and AKS realisations.
+- **Cross-track ownership:** [cloud-foundations · Module 06 §4: Spot and Preemptible Interruption Handling](../../../architecture/cloud-foundations/modules/06-compute-models.md#4-spot-and-preemptible-interruption-handling) owns preemptible-instance theory; this track adds Azure Spot eviction policies and the IMDS Scheduled Events 30-second Preempt notice.
+
 ## Interview Drill
 
 These questions are written for an experienced interviewer. Each model answer names the mechanism, the failure it prevents, and the check you would run.

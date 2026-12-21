@@ -617,6 +617,63 @@ Offline policy gates that belong in the same pipeline: `PSRule.Rules.Azure` agai
 
 ---
 
+## Algorithmic Core: Key Vault Secret-Read Authorization
+
+<!-- algorithm: AUTHORIZE-SECRET-READ lib=../examples/lib/azure-models.ts#authorizeSecretRead -->
+
+```text
+AUTHORIZE-SECRET-READ(model, principalId, secretName, vaultName, rbacGrants, vaultPolicyGet)
+1  if model == VaultAccessPolicy then
+2      // invariant: an access-policy get entry grants every secret in the vault, so the blast radius is the entire permission plane
+3      return principalId in vaultPolicyGet ? ALLOW : DENY
+4  secretScope = /vaults/vaultName/secrets/secretName
+5  vaultScope = /vaults/vaultName
+6  for each grant in rbacGrants
+7      // invariant: RBAC grants match only the exact secret scope or the vault scope; no sibling secret can match
+8      if grant.principalId == principalId and grant.scope in {secretScope, vaultScope} then return ALLOW
+9  return DENY (403)
+```
+
+Implementation: `authorizeSecretRead` in [`../examples/lib/azure-models.ts`](../examples/lib/azure-models.ts).
+
+**Optimizations:** Direct scope-string comparison avoids a grant graph walk, and the explicit legacy branch makes the access-policy blast radius visible; the trade-off is O(G) scan per check, which a principal-indexed grant table would reduce to O(1) with extra memory. **Complexity:** O(G) time and O(1) auxiliary space for G RBAC grants.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Unresolved Key Vault reference becomes a literal setting value**
+
+- **Naive assumption / failure mode:** A missing role or DNS path produces a clear authorization error at app startup.
+- **Mechanism and observable signal:** App Service passes the literal `@Microsoft.KeyVault(...)` text through when resolution fails, so the app attempts to connect with that literal as a password or URL and fails like a configuration bug; vault audit logs show 403 `SecretGet` or the request never reaches the vault.
+- **Production practice and trade-off:** Grant `Key Vault Secrets User` to the app identity, link the private DNS path, monitor unresolved references, and avoid logging secret values; this adds identity and DNS dependencies but makes failures diagnosable.
+
+**Case 2: Sentinel plus verbose diagnostic categories multiplies ingestion cost**
+
+- **Naive assumption / failure mode:** Enabling every diagnostic category and onboarding Sentinel improves security with only modest cost.
+- **Mechanism and observable signal:** Sentinel bills per ingested GB and shares the workspace with Defender data, while verbose resource categories flood `Usage`; a bill spike appears by Solution/DataType with no matching incident volume.
+- **Production practice and trade-off:** Send verbose categories to Basic/Auxiliary table plans, drop unneeded rows in DCR transformations, and scope Sentinel analytics to needed tables; this reduces raw retention and some alerting features in exchange for cost control.
+
+**Case 3: Immutable backup vault does not stop direct deletion of the source**
+
+- **Naive assumption / failure mode:** A vault with locked immutability and MUA Resource Guard protects the workload from deletion or ransomware.
+- **Mechanism and observable signal:** Those controls guard operations on the vault; a principal with source permissions can still delete the database, container, or file share directly, so the only copy is the last recovery point and the RPO gap becomes the loss window.
+- **Production practice and trade-off:** Add source-side locks, soft delete, and least privilege, and test restores; this costs operational friction and duplication but closes the residual source-deletion risk.
+
+## Expert and Niche Boundary Cases
+
+- **Purge protection blocks recreate during retention — Trigger:** A soft-deleted secret or vault name is re-created while purge protection is enabled. **Observable signal:** Secret re-create returns `409` with `SecretSoftDeleted`; secret purge returns `409 PurgeProtectionEnabled`; vault delete then recreate returns `409` naming the active retention window. **Blast radius:** A destroy-and-apply pipeline fails for the retention window and the name cannot be reused. **Decision/containment rule:** Use unique name suffixes, perform explicit recovery inside retention, and lock production vaults so destroy is never routine. Proof: [`../examples/08-keyvault-monitor-and-bcdr.test.ts`](../examples/08-keyvault-monitor-and-bcdr.test.ts) › `"Negative: same-name vault/secret recreate during retention fails with 409"` — asserts 409 on secret recreate, purge, and vault recreate during retention.
+- **Per-secret RBAC grant versus vault-wide access-policy blast radius — Trigger:** Principal `app-a` holds a grant for `secret-a` and requests `secret-b`. **Observable signal:** Under RBAC the request returns `403`; under a vault access policy granting get, the same principal is allowed for every secret in the vault with a reason naming blast radius. **Blast radius:** Legacy access policies cannot isolate one secret per consumer, forcing one vault per consumer. **Decision/containment rule:** Switch to Azure RBAC after translating access policies and grant at secret scope. Proof: [`../examples/08-keyvault-monitor-and-bcdr.test.ts`](../examples/08-keyvault-monitor-and-bcdr.test.ts) › `"RBAC per-secret grants vs vault access-policy blast radius"` — asserts the RBAC sibling secret is 403 while the access-policy path allows it.
+- **Rolling 10-second weighted throttle boundary — Trigger:** A bucket with limit 2,000/10s or the shared 300/10s secret-create bucket reaches its limit and receives one more operation. **Observable signal:** The next call returns `429 Throttled` with `retryAfterSeconds: 8` at t=2,000 and succeeds again at t=10,000; the 301st write in the shared bucket is rejected. **Blast radius:** Bulk secret creation or rotation jobs throttle and can fail partial rotations. **Decision/containment rule:** Honour `Retry-After`, stagger rotations, cache secrets with a TTL shorter than rotation, and use a dedicated rotation identity. Proof: [`../examples/08-keyvault-monitor-and-bcdr.test.ts`](../examples/08-keyvault-monitor-and-bcdr.test.ts) › `"Negative: Key Vault rolling 10s throttle bucket returns 429 with Retry-After at limit"` — asserts the 2000 and 300 boundaries, 429 response, and recovery after the window.
+- **Active-active parallelism beats series SLA — Trigger:** Two 99.9% components are composed in series versus in an active-active parallel pair (and a three-tier series chain). **Observable signal:** Series multiplication yields 0.998001 and the three-tier chain stays below 0.999; the parallel complement reaches 0.999999 and exceeds series. **Blast radius:** A design claiming 99.99% or 99.999% from single-write components overstates availability. **Decision/containment rule:** Model each real dependency chain as series and use parallel only where both regions can actually serve traffic. Proof: [`../examples/08-keyvault-monitor-and-bcdr.test.ts`](../examples/08-keyvault-monitor-and-bcdr.test.ts) › `"Composite SLA: series multiplies, active-active takes the parallel complement"` — asserts series multiplication, the three-tier drop, and the parallel complement.
+
+## Continuity
+
+- **Previous module:** [Module 08: Data Platforms — Azure SQL, PostgreSQL, Cosmos DB, and AI Data](08-data-platforms-sql-cosmos-and-ai-data.md) — the data services whose secrets, telemetry, and backups this module protects.
+- **Next module:** [Module 10: Well-Architected, FinOps, and Platform Evolution](10-well-architected-finops-and-version-history.md) — the design-review, cost, and migration synthesis across the track.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 9 of 10; operations shelf for Key Vault, monitoring, and BCDR.
+- **Cross-track ownership:** [observability · Module 02: W3C Trace Context and Baggage Propagation](../../../technologies/observability/modules/02-opentelemetry-model-and-propagation.md#w3c-trace-context-and-baggage-propagation) owns OpenTelemetry propagation theory; this track adds Azure Monitor OpenTelemetry Distro, Application Insights tables, DCR transformations, and alert/action-group wiring.
+- **Cross-track ownership:** [cloud-foundations · Module 11 §2: Disaster Recovery (DR) Strategies](../../../architecture/cloud-foundations/modules/11-resilience-dr-and-multi-region.md#2-disaster-recovery-dr-strategies) owns DR strategy theory; this track adds Azure Backup vaults and MUA, Site Recovery replication mechanics, and composite SLA arithmetic.
+- **Cross-track ownership:** [cloud-foundations · Module 12 §1: KMS Key Hierarchies and Secrets Management](../../../architecture/cloud-foundations/modules/12-security-posture-and-compliance.md#1-kms-key-hierarchies-and-secrets-management) owns KMS and secrets-management theory; this track adds Key Vault tiers, RBAC versus access policies, soft delete/purge protection, and consumption wiring.
+
 ## Interview Drill
 
 These questions are written for an experienced interviewer. Each model answer names the mechanism, the failure it prevents, and the check you would run.

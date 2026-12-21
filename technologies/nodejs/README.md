@@ -18,7 +18,7 @@ The modules form one progressive narrative; read them in order.
 | # | Module | Core content | Executable proof |
 | --- | --- | --- | --- |
 | 01 | [Runtime architecture](modules/01-runtime-architecture.md) | V8, libuv, bindings, bundled dependencies; startup and exit; exit codes; `NODE_OPTIONS`, `--env-file`, `--config-file`, `--run`; stdio and signals; Node-API; release lines and the new yearly model | [01](examples/01-runtime-architecture.test.ts) |
-| 02 | [The event loop](modules/02-event-loop.md) | libuv phases (≥ 1.45 order), `nextTick` vs microtasks in CJS and ESM, starvation, the thread pool, timers, an executable loop model | [02](examples/02-event-loop.test.ts), [model](examples/02-mini-loop.ts) |
+| 02 | [The event loop](modules/02-event-loop.md) | libuv phases (≥ 1.45 order), `nextTick` vs microtasks in CJS and ESM, starvation, the thread pool, timers, an executable loop model | [02](examples/02-event-loop.test.ts), [model](examples/lib/02-mini-loop.ts) |
 | 03 | [Modules and packages](modules/03-modules-and-packages.md) | CJS loader, ESM loader, `require(esm)`, `exports`/`imports`, `module-sync`, dual-package hazard, `module.registerHooks`, type stripping, lockfiles, compile cache | [03](examples/03-modules-and-packages.test.ts) |
 | 04 | [Async control flow and errors](modules/04-async-control-flow-and-errors.md) | callbacks and Zalgo, `EventEmitter` vs `EventTarget`, `AbortSignal` in Node APIs, error kinds, unhandled-rejection modes, crash policy | [04](examples/04-async-control-flow-and-errors.test.ts) |
 | 05 | [Buffers, streams and backpressure](modules/05-buffers-streams-backpressure.md) | Buffer pool (64 KiB in 26.3), encodings, stream state machines, backpressure proofs, `pipeline`, framing, zlib bombs, Web Streams | [05](examples/05-buffers-streams-backpressure.test.ts) |
@@ -32,7 +32,7 @@ The modules form one progressive narrative; read them in order.
 | 13 | [Security](modules/13-security.md) | threat model, permission model, prototype pollution, ReDoS, `vm`, SSRF, npm supply chain | [13](examples/13-security.test.ts) |
 | 14 | [Production operations](modules/14-production-operations.md) | PID 1 and signals, images, single executables, source maps, upgrades, runbooks, **version history Node 20 → 27** | [14](examples/14-production-operations.test.ts) |
 
-Each module ends with an **Interview Drill** (answers in collapsible blocks). Supporting material: [exams/](exams/README.md) (exam status, coverage matrices, and [question bank](exams/interview.md)); [GLOSSARY.md](GLOSSARY.md) (English ↔ Czech) and [CHEATSHEET.md](CHEATSHEET.md).
+Each module ends with an **Interview Drill** (answers in collapsible blocks). Supporting material: [exams/](exams/README.md) (exam status, coverage matrices, and [question bank](exams/interview.md)); [GLOSSARY.md](GLOSSARY.md) (English ↔ Czech), [CHEATSHEET.md](CHEATSHEET.md) and the navigation layer [STUDY-PATH.md](STUDY-PATH.md).
 
 **Out of scope, with owners:** language semantics → `languages/javascript`; the type system and `tsconfig` → [`languages/typescript`](../../languages/typescript/); protocol theory → [`architecture/networking`](../../architecture/networking/); crypto, identity and OWASP classes → [`architecture/security-identity`](../../architecture/security-identity/); Linux containers, Kubernetes and observability backends → their technology tracks; Deno and Bun → a short comparison in [module 14 §10](modules/14-production-operations.md#10-where-this-track-hands-over). The full mapping against the Node.js API documentation is in [exams/README.md](exams/README.md#syllabus-completeness-against-the-nodejs-api-documentation).
 
@@ -43,7 +43,7 @@ Tooling is pinned with mise ([`.mise.toml`](.mise.toml): Node 26.13.0). From thi
 ```bash
 mise install                         # installs the pinned Node
 mise exec -- npm ci                  # TypeScript, @types/node, Fastify, undici, fast-check, oxfmt, oxlint
-mise exec -- npm test                # node --test "examples/**/*.test.ts" (TypeScript via type stripping)
+mise exec -- npm test                # node --test "examples/**/*.test.ts" then the TLA-ts bounded models
 mise exec -- npm run typecheck       # tsc --noEmit (TypeScript 7)
 mise exec -- npm run lint            # oxlint with the repository config
 mise exec -- npm run fmt:check       # oxfmt with the repository config
@@ -67,7 +67,7 @@ Notes:
 | --- | --- | --- | --- | --- |
 | JSNAD (OpenJS Node.js Application Developer) | OpenJS Foundation / Linux Foundation | **Retired 2025-09-30**, no successor ([official page](https://training.linuxfoundation.org/certification/jsnad)) | was performance-based, online proctored | syllabus source: domain outline and weights |
 | JSNSD (OpenJS Node.js Services Developer) | OpenJS Foundation / Linux Foundation | **Retired 2025-09-30**, no successor ([official page](https://training.linuxfoundation.org/certification/jsnsd)) | was performance-based | syllabus source: servers, services and security |
-| **Senior Node.js backend interview** | industry format | — | knowledge, output prediction, production scenarios, live coding | **primary target**: an 80-question bank with 6 hands-on tasks and a 60-minute mock in [exams/interview.md](exams/interview.md) |
+| **Experienced Node.js backend interview** | industry format | — | knowledge, output prediction, production scenarios, live coding | **primary target**: an 80-question bank with 6 hands-on tasks and a 60-minute mock in [exams/interview.md](exams/interview.md) |
 
 **Exam delta:** material written for the retired exams targeted Node 18–20 era behaviour and predates `require(esm)`, type stripping, the stable permission model, AsyncContextFrame, `module.registerHooks` and the Node 26 removals; this track teaches Node 26.
 
@@ -77,7 +77,8 @@ Notes:
 technologies/nodejs/
 ├── README.md
 ├── modules/          01–14, one progressive narrative
-├── examples/         one *.test.ts per module, supporting *.ts, helpers/, fixtures/, integration/
+├── examples/         one *.test.ts per module, examples/lib/ implementations, helpers/, fixtures/, integration/
+├── STUDY-PATH.md     ordered route, mastery ladder, job routes and ownership map
 ├── exams/            README.md, interview.md (80 questions, 6 hands-on tasks, mock exam)
 ├── GLOSSARY.md, CHEATSHEET.md
 ├── package.json, package-lock.json, tsconfig.json, .mise.toml, mise.lock

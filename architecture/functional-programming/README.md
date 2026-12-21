@@ -77,7 +77,7 @@ flowchart TD
 | Program / Interview Standard | Authority / Format | Target Scope | Reference |
 | --- | --- | --- | --- |
 | **EPFL / Scala Center Specialization** | EPFL & Scala Center on Coursera (_Functional Programming in Scala_ 5-course specialization) | Functional program design, parallel computing, effectful streams, capstone | [Coursera EPFL Functional Programming in Scala](https://www.coursera.org/specializations/scala) |
-| **Senior / Staff Functional Systems Interview Loop** | Industry technical architecture & live-coding rounds (fintech, compilers, distributed platforms) | Equational reasoning, algebraic API design, stack-safe effects, law verification, concurrency pitfalls | [FP Question Bank & Mock Exam](exams/fp-interview.md) |
+| **Staff-Level Functional Systems Interview Loop** | Industry technical architecture & live-coding rounds (fintech, compilers, distributed platforms) | Equational reasoning, algebraic API design, stack-safe effects, law verification, concurrency pitfalls | [FP Question Bank & Mock Exam](exams/fp-interview.md) |
 
 - **Coverage Matrix**: Domain weights, objective mappings, and executable proof cross-references in [`exams/README.md`](exams/README.md).
 - **Question Bank & Mock Examination**: 65 original questions (`Q-FP-001`–`Q-FP-065`) plus a 30-question / 90-minute timed mock exam in [`exams/fp-interview.md`](exams/fp-interview.md).
@@ -86,6 +86,7 @@ flowchart TD
 
 ## 3. Fast Reference & Terminology
 
+- **Study Path**: Ordered route, per-module mastery ladder, job-to-be-done routes, ownership boundaries, and navigation hygiene in [`STUDY-PATH.md`](STUDY-PATH.md).
 - **Bilingual Index**: Canonical English ↔ Czech terminology index in [`GLOSSARY.md`](GLOSSARY.md).
 - **Desk Reference**: Type-class hierarchy, algebraic laws, minimal primitive sets, complexity/stack-safety matrix, Scala 2 vs Scala 3 translation, and production failure modes in [`CHEATSHEET.md`](CHEATSHEET.md).
 

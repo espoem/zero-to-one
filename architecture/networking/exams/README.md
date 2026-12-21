@@ -16,7 +16,7 @@ This document provides a comprehensive mapping of the **CompTIA Network+ (N10-00
 | **Format** | Maximum 90 questions: Multiple choice (single and multiple response), drag-and-drop, and Performance-Based Questions (PBQs). |
 | **Duration** | 90 minutes |
 | **Passing Score** | 720 / 900 (scaled score) |
-| **Preparation Bank** | [`exams/n10-009.md`](./n10-009.md) (76 original questions + 90-question full mock exam with scoring key) |
+| **Preparation Bank** | [`exams/n10-009.md`](./n10-009.md) (76 original questions + 30-question full mock exam with scoring key) |
 
 ---
 
@@ -89,9 +89,9 @@ All 14 curriculum modules fully reflect the N10-009 active syllabus with 100% co
 
 ---
 
-## 5. Senior Systems Engineering Technical Interview Bank
+## 5. Staff/Principal Systems Engineering Technical Interview Bank
 
-In addition to official vendor certification coverage, this track includes a dedicated **Senior Systems Engineering Networking Technical Interview Preparation Bank** in [`exams/interview.md`](./interview.md), covering the 30 must-know networking concepts across 5 domains:
+In addition to official vendor certification coverage, this track includes a dedicated **Staff/Principal Systems Engineering Networking Technical Interview Preparation Bank** in [`exams/interview.md`](./interview.md), covering the 30 must-know networking concepts across 5 domains:
 
 | Domain | Concepts Covered | Practice Questions | Coverage Status |
 | :-- | :-- | :-: | :-: |

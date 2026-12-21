@@ -89,7 +89,26 @@ When a document contains an unmapped field and `dynamic` is `true`, Elasticsearc
 | array | type of the first non-null element |  |
 | `null` | no field added |  |
 
-The first test asserts exactly this table. Consequences:
+The first test asserts exactly this table. <!-- algorithm: INFER_DYNAMIC lib=../examples/lib/mapping.ts#inferDynamic -->
+
+```text
+INFER_DYNAMIC(value, dateDetection, numericDetection)
+ 1  // invariant: null and undefined add no mapper, and every array is classified by its first non-null element
+ 2  if value = null or value = undefined then return null
+ 3  if value is an array then v ← first non-null element; return null if none else INFER_DYNAMIC(v, dateDetection, numericDetection)
+ 4  if type(value) = boolean then return {type: boolean}
+ 5  if type(value) = number then return {type: long if integral else float}
+ 6  if type(value) = string then
+ 7      if dateDetection and value matches dynamic_date_formats then return {type: date}
+ 8      if numericDetection and value matches numeric pattern then return {type: long or float}
+ 9      return {type: text, fields: {keyword: {type: keyword, ignore_above: 256}}}
+10  if type(value) = object then return {type: object, properties: {}}
+11  return null
+```
+
+**Optimizations:** Dynamic inference is a convenience for exploration; explicit mappings or dynamic templates avoid the second `keyword` index per string and stop user-controlled keys from growing the cluster state. `flattened` collapses arbitrary key spaces into one mapper, while `dynamic: strict` rejects unknown fields before any mapping update. The tested implementation is `inferDynamic` in [`../examples/lib/mapping.ts`](../examples/lib/mapping.ts). Time: $O(\text{depth of the first non-null value})$ per newly seen field; dynamic mapping adds one cluster-state update per new field across the index's lifetime.
+
+Consequences:
 
 1. **Every string is indexed twice.** Dynamic mapping is designed for exploration. For production, write an explicit mapping and choose either `text` or `keyword` per field.
 2. **First value wins.** If the first `zip` seen is `12345`, the field is `long` forever and `"SW1A 1AA"` is rejected with `document_parsing_exception` (test `first value wins`). Map identifiers as `keyword` even when they look numeric: you never do arithmetic on them, and `keyword` is faster for `term` queries.
@@ -357,6 +376,33 @@ Migration pitfall: legacy and composable templates can both match the same index
 7. **Template not applied.** The index already existed, or a higher-priority template matched. Use `_simulate_index`.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: A multi-field added to a live mapping is empty for historical documents**
+
+- **Naive assumption / failure mode:** Adding a `keyword` sub-field or a normalizer to an existing `text` field retroactively makes every document searchable and aggregatable through the new field.
+- **Mechanism and observable signal:** The mapping update is accepted, but existing segments were written without that multi-field; `term` queries and aggregations on the new sub-field return only documents indexed or touched after the change, while `_field_usage_stats` shows the old segments have no entries for it.
+- **Production practice and trade-off:** Backfill with `_update_by_query` over the field or reindex behind an alias; either rewrites segments and consumes I/O plus index-time CPU (and `_update_by_query` can abort on concurrent version conflicts unless `conflicts=proceed`), whereas leaving historical docs unindexed produces silent partial results.
+
+**Case 2: Synthetic source turns `_source` round-trips into normalised values**
+
+- **Naive assumption / failure mode:** Whatever JSON document was indexed is exactly what `_source` returns from a search, so reindexing or `_update_by_query` can round-trip documents without semantic change.
+- **Mechanism and observable signal:** Synthetic source reconstructs `_source` from doc values and stored fields, which sorts and deduplicates keyword arrays and normalises numbers; a document read back and reindexed has reordered arrays or deduplicated values even though no application code changed it.
+- **Production practice and trade-off:** Keep stored source for indices whose documents must round-trip verbatim (for example entities with ordered arrays), and use synthetic source in `logsdb`/time-series indices where roughly half the disk savings outweigh preserving array order and duplicate values.
+
+## Expert and Niche Boundary Cases
+
+- **First indexed value permanently fixes a dynamically mapped field — Trigger:** A new index receives `{"zip": 12345}` and later a document with `{"zip": "SW1A 1AA"}` while `dynamic` is true. **Observable signal:** The second document is rejected with `document_parsing_exception`; the mapping still says `long` for `zip`. **Blast radius:** Every later ingest batch containing a non-numeric value for that field fails at parse time, and fixing it requires a new index because the type cannot change in place. **Decision/containment rule:** Map identifiers and mixed-format codes as `keyword` from day one; never rely on dynamic mapping for union fields. Proof: [`../examples/03-mappings.test.ts`](../examples/03-mappings.test.ts) › `"first value wins: a field first seen as a number cannot later hold a word"` — asserts the rejected document and the unchanged `long` type.
+- **`index: false` splits searchability from sortability — Trigger:** A numeric or keyword field is mapped `index: false` but keeps default doc values. **Observable signal:** `term` queries return nothing because no inverted index exists, while sorting and range queries still succeed from doc values (slower, full scan). **Blast radius:** Application code that filters with `term` on the field silently gets zero hits, yet dashboards that sort on it keep working, so the misconfiguration is hidden until a filter path is exercised. **Decision/containment rule:** Disable `index` only for fields used exclusively for sorting, aggregations or range scans on doc values; verify both query types during mapping review. Proof: [`../examples/03-mappings.test.ts`](../examples/03-mappings.test.ts) › `"index: false keeps doc values: the field is sortable but not searchable by term"` — asserts term lookup misses while sorting succeeds, and the companion range test confirms doc-value ranges still match.
+- **Per-object `dynamic` overrides inherit from the parent — Trigger:** The root mapping sets `dynamic: strict` but one inner object sets `dynamic: true`. **Observable signal:** Documents with unknown keys at the root are rejected with `strict_dynamic_mapping_exception`, while arbitrary keys inside that inner object are mapped and accepted. **Blast radius:** A single "open" labels or metadata object reopens mapping explosion even though the index appears strict. **Decision/containment rule:** Make open objects `flattened`, bound them with explicit sub-fields, or keep `dynamic: strict` recursively and route unknown keys through an ingest pipeline. Proof: [`../examples/03-mappings.test.ts`](../examples/03-mappings.test.ts) › `"dynamic can be set per object: strict at the root, open below"` — asserts the root rejects unknown fields while the inner object maps them.
+
+## Continuity
+
+- **Previous module:** [Module 02: Cluster Architecture, the Write Path and Near-Real-Time Search](02-cluster-architecture-and-near-real-time-search.md)
+- **Next module:** [Module 04: Text Analysis](04-text-analysis.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 3 (schema and mapping design).
+- **Cross-track ownership:** [data-systems · Module 01 §4: Schema-on-Read versus Schema-on-Write](../../../architecture/data-systems/modules/01-data-models-and-query-languages.md#4-schema-on-read-versus-schema-on-write) owns schema-on-read versus schema-on-write theory; this track adds Elasticsearch mappings, dynamic templates, multi-fields, runtime fields and mapping explosion limits.
 
 ## Interview Drill
 

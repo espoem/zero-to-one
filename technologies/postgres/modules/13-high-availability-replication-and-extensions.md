@@ -318,6 +318,77 @@ WHERE NOT blocked_locks.granted;
 
 ---
 
+## Quorum Commit and DCS Lease Procedures
+
+<!-- algorithm: QUORUM_SATISFIED lib=../examples/lib/13-replication-quorum.ts#quorumSatisfied -->
+
+```text
+QUORUM_SATISFIED(commitLsn, requiredQuorum, standbys)
+1   1. if requiredQuorum ≤ 0 then return true
+2   2. acks ← 0
+3   3. for each s in standbys
+4   4.     // invariant: acks equals the count of standbys inspected so far with flushLsn ≥ commitLsn
+5   5.     if s.flushLsn ≥ commitLsn then acks ← acks + 1
+6   6. return acks ≥ requiredQuorum
+```
+
+The invariant mirrors PostgreSQL's `ANY K (...)` synchronous commit rule: commit waits until at least `K` distinct configured standbys confirm flushing through `commitLsn`. Time is $O(N)$ over standby count and space is $O(1)$. Implemented in [`../examples/lib/13-replication-quorum.ts`](../examples/lib/13-replication-quorum.ts).
+
+**Optimizations:** Using `ANY K (s1, s2, s3)` instead of `FIRST K` avoids stalling all commits when a single priority standby restarts or lags (trade-off: losing $N - K + 1$ standbys simultaneously still blocks synchronous writers until `synchronous_standby_names` is adjusted or a standby recovers).
+
+<!-- algorithm: PATRONI_LEASE_STEP lib=../examples/lib/13-replication-quorum.ts#PatroniLeaseCluster -->
+
+```text
+PATRONI_LEASE_STEP(cluster, action)
+1   1. // invariant: at most one node holds role PRIMARY at every state transition
+2   2. on renewLease(node):
+3   3.     if node is partitioned or leaseOwner ≠ node then return false
+4   4.     leaseTtl ← MAX_TTL; return true
+5   5. on tick():
+6   6.     if leaseTtl > 0 then leaseTtl ← leaseTtl − 1
+7   7.     if leaseTtl = 0 then mark leaseOwner FENCED; leaseOwner ← null
+8   8. on promoteStandby(node):
+9   9.     if leaseOwner ≠ null or node is partitioned or other node is PRIMARY then return false
+10   10.    node ← PRIMARY; leaseOwner ← node; leaseTtl ← MAX_TTL; return true
+```
+
+The invariant holds because promotion is gated on `leaseOwner = null`, and `tick()` demotes/fences the previous holder immediately when `leaseTtl` reaches `0`, preventing two concurrent writable primaries (split-brain) under clean fencing. Time and space are $O(1)$ per step. Implemented in [`../examples/lib/13-replication-quorum.ts`](../examples/lib/13-replication-quorum.ts) and bounded-checked in `../examples/tla/13-patroni-lease.tla.ts` (bounds: 2 nodes, TTL 0..2, 4 steps).
+
+**Optimizations:** Heartbeats renew the DCS lease before TTL expiry so steady-state primaries never stall (trade-off: real networks require clock-bounded watchdogs/STONITH to cover delayed packets or GC/VM pauses).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `pgvector` HNSW recall collapse under selective relational `WHERE` filters**
+
+- **Naive assumption / failure mode:** Teams combine `ORDER BY embedding <=> $q LIMIT 10` with a selective tenant or category filter (`WHERE tenant_id = 42`) and expect HNSW to always return 10 relevant matches.
+- **Mechanism and observable signal:** Post-filtering scans only the top `hnsw.ef_search` (default 40) graph candidates before applying `WHERE tenant_id = 42`; if only 2 of the top 40 global vectors belong to tenant 42, the query returns 2 rows (under-recall) or zero rows with no error, even when thousands of matching tenant rows exist.
+- **Production practice and trade-off:** Enable iterative index scans (available in newer `pgvector` releases), raise `hnsw.ef_search`, or partition/partial-index hot large tenants; higher `ef_search` and iterative scans trade extra CPU/graph hops and latency for restored recall.
+
+**Case 2: `pg_stat_statements` blind spots from query-text truncation and normalization**
+
+- **Naive assumption / failure mode:** Operators rely solely on `pg_stat_statements` defaults to diagnose sudden slowdowns during deployments.
+- **Mechanism and observable signal:** Queries exceeding `track_activity_query_size` (default 1024 bytes) truncate silently, `IN ($1, $2, ...)` lists of varying lengths generate distinct `queryid` entries polluting `pg_stat_statements.max` (default 5000) and triggering evictions (`pg_stat_statements_info.dealloc` climbs), and utility commands or failed queries miss execution telemetry.
+- **Production practice and trade-off:** Convert dynamic `IN (...)` lists to `= ANY($1::int[])`, monitor `dealloc` in `pg_stat_statements_info`, raise `pg_stat_statements.max` / `track_activity_query_size`, and pair with wait-event snapshots; larger tracking tables consume modest extra shared memory in exchange for un-evicted query visibility.
+
+## Expert and Niche Boundary Cases
+
+- **Synchronous `ANY K` quorum stalls when fewer than `K` standbys meet `commitLsn` — Trigger:** `synchronous_standby_names = 'ANY 2 (...)'` is configured and only one standby has flushed to `commitLsn = 100` (`eu-central` lags at `80`). **Observable signal:** `quorumSatisfied(100, 2, standbys)` returns `true` with two flushed standbys, while `requiredQuorum = 3` returns `false` and blocks primary commits on `SyncRep` wait event. **Blast radius:** Complete primary write stall if too many standbys disconnect simultaneously under strict sync replication. **Decision/containment rule:** Match `K` to tolerable failure count (`ANY 1` across 2 standbys for single-node tolerance; `ANY 2` across 3 for two-node region redundancy) and monitor `sync_state` in `pg_stat_replication`. Proof: [`../examples/13-replication-quorum.test.ts`](../examples/13-replication-quorum.test.ts) › `"quorumSatisfied enforces ANY K of N synchronous standby flush LSN acknowledgments"` — asserts quorum `2` succeeds and quorum `3` fails when only 2 of 3 standbys reach `flushLsn = 100`.
+- **Inactive replication slot invalidation stops `pg_wal` exhaustion — Trigger:** A standby disconnects and WAL generation pushes retained bytes past `max_slot_wal_keep_size` (`maxKeepWal = 2`); bounded-checked in `../examples/tla/13-slot-wal-guard.tla.ts`. **Observable signal:** At `2` units the slot remains intact; generating `1` more unit sets `slotInvalidated = true`, drops retained WAL to `0`, keeps `diskExhausted = false`, and prevents silent reactivation on `reconnect()`. **Blast radius:** Primary stays online, but the invalidated replica/CDC subscriber must be re-initialized from a fresh base backup or snapshot. **Decision/containment rule:** Always configure `max_slot_wal_keep_size` and alert when `pg_replication_slots.wal_status` moves from `reserved` to `extended` or `unreserved`/`lost`. Proof: [`../examples/13-replication-quorum.test.ts`](../examples/13-replication-quorum.test.ts) › `"ReplicationSlotGuard invalidates inactive slot exceeding maxKeepWal instead of exhausting disk"` — asserts invalidation triggers above `maxKeepWal`, `diskExhausted` stays `false`, and `reconnect()` cannot reactivate the slot.
+- **Patroni DCS lease fences old primary before standby promotion — Trigger:** Primary `n1` becomes partitioned and stops renewing its Raft/DCS lease while `n2` waits to promote; bounded-checked in `../examples/tla/13-patroni-lease.tla.ts`. **Observable signal:** `promoteStandby('n2')` returns `false` while `leaseTtl > 0`; once `tick()` expires the lease, `n1` transitions to `'FENCED'`, `n2` promotes to `'PRIMARY'`, and `hasSplitBrain()` stays `false`. **Blast radius:** Unfenced promotion risks irreversible divergent writes across two active primaries. **Decision/containment rule:** Require DCS lease expiry plus OS watchdog/STONITH fencing before automated promotion and validate failover under partition drills. Proof: [`../examples/13-replication-quorum.test.ts`](../examples/13-replication-quorum.test.ts) › `"PatroniLeaseCluster fences old primary on lease expiry before allowing standby promotion"` — asserts promotion fails until TTL hits `0`, `n1` becomes `FENCED`, `n2` becomes `PRIMARY`, and `hasSplitBrain()` is `false`.
+- **PG17/18 logical publication catalog vs. failover slot state — Trigger:** Creating a publication on a primary node without verifying standby `sync_replication_slots` and `failover = true` subscriptions. **Observable signal:** `pg_publication` confirms the publication exists, whereas logical slot sync onto physical standbys requires explicit standby configuration and monitoring in `pg_replication_slots`. **Blast radius:** Silent CDC break on primary failover when teams assume `CREATE PUBLICATION` implies failover-safe slots. **Decision/containment rule:** Verify `pg_replication_slots.failover = true` and `synced = true` on standbys separately from publication existence. Proof: non-executable — synchronized failover slots across a primary/standby pair require a two-node cluster outside the single-process PGlite harness in `../examples/`; see [§4 Logical Replication, CDC & PostgreSQL 17+ Synchronized Failover Slots](#4-logical-replication-cdc--postgresql-17-synchronized-failover-slots).
+
+## Continuity
+
+- **Previous module:** [Module 12: Durability, Write-Ahead Logging, Backup & Point-In-Time Recovery](12-durability-backup-and-pitr.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — Ordered route stop 13 (streaming/logical replication, failover slots, Patroni, `pgvector`, observability).
+- **Cross-track ownership:** [data-systems · Module 07 §4: Physical versus Logical Replication and Change Data Capture (CDC)](../../../architecture/data-systems/modules/07-replication-mechanics-and-consensus.md#4-physical-versus-logical-replication-and-change-data-capture-cdc) owns replication/CDC theory; this track adds PostgreSQL's `walsender`, `sync_replication_slots`, `pgoutput`, and `max_slot_wal_keep_size`.
+- **Cross-track ownership:** [distributed-systems · Module 07 §1: Raft Roles and State Transition Machine](../../../architecture/distributed-systems/modules/07-raft-consensus-deep-dive.md#1-raft-roles-and-state-transition-machine) and [distributed-systems · Module 08 §2: The Lease Mechanism and the GC Pause Trap](../../../architecture/distributed-systems/modules/08-distributed-coordination-and-locks.md#2-the-lease-mechanism-and-the-gc-pause-trap) own Raft and lease/fencing theory; this track adds Patroni's DCS integration and `target_session_attrs=read-write`.
+- **Cross-track ownership:** [data-systems · Module 03 §4: Vector Search and Approximate Nearest Neighbors (ANN)](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#4-vector-search-and-approximate-nearest-neighbors-ann) owns HNSW/IVFFlat theory; this track adds `pgvector` operators and tuning deltas.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. How do Synchronized Failover Slots in PostgreSQL 17+ solve the historical problem of running Change Data Capture (CDC) across high-availability failovers?</summary>

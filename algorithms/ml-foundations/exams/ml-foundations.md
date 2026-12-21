@@ -1,8 +1,8 @@
 # Machine Learning Foundations: Examination Question Bank & Timed Mock Exam
 
-This original preparation bank tests competency across all six domains in [`exams/README.md`](README.md), aligned with Senior ML Engineer interview loops and overlapping domains of **AWS Certified Machine Learning Engineer – Associate (`MLA-C01`)**.
+This original preparation bank tests competency across all six domains in [`exams/README.md`](README.md), aligned with ML Engineer interview loops and overlapping domains of **AWS Certified Machine Learning Engineer – Associate (`MLA-C01`)**.
 
-- **Bank scope**: **60 original questions** (`Q-MLF-001` through `Q-MLF-060`) in sequential reading order, spanning `single`, `multi`, `scenario`, and `ordering` formats across difficulty levels `1` (foundational mechanics), `2` (senior trade-offs), and `3` (staff-level quantitative calculations and subtle failure modes).
+- **Bank scope**: **60 original questions** (`Q-MLF-001` through `Q-MLF-060`) in sequential reading order, spanning `single`, `multi`, `scenario`, and `ordering` formats across difficulty levels `1` (foundational mechanics), `2` (production trade-offs), and `3` (quantitative calculations and subtle failure modes).
 - **Timed simulation**: Complete the [40-Question Timed Mock Exam](#timed-mock-exam-40-questions--60-minutes) under a 60-minute timer before revealing `<details>` answer blocks.
 
 ---
@@ -25,7 +25,7 @@ A C-order `float64` NumPy `ndarray` has `shape=(4, 5)` (`itemsize=8` bytes). Wha
 - Why not A: `(8, 32)` swaps column-major strides and uses `4` instead of `5`; `.T` never copies.
 - Why not C: NumPy strides are always measured in bytes, not element counts.
 - Why not D: `.T` never mutates or reorders the underlying byte buffer.
-- Ref: [modules/01-python-for-ai-and-data-engineering.md](../modules/01-python-for-ai-and-data-engineering.md), https://numpy.org/doc/stable/dev/internals.html
+- Ref: [modules/01-python-for-ai-and-data-engineering.md](../modules/01-python-for-ai-and-data-engineering.md#11-stride-addressing--c-order-vs-fortran-order), https://numpy.org/doc/stable/dev/internals.html
 
 </details>
 
@@ -45,7 +45,7 @@ You slice a `10,000 x 10,000` C-contiguous array `X` via `V = X.T` and then exec
 - Why not A: Being 2D does not make a transposed buffer 1D-stridable in row-major order.
 - Why not C: `reshape` silently falls back to copying rather than raising an error (`V.shape = (-1,)` raises `AttributeError` when incompatible without copy).
 - Why not D: Neither `.T` nor `.reshape` mutates the original buffer.
-- Ref: [modules/01-python-for-ai-and-data-engineering.md](../modules/01-python-for-ai-and-data-engineering.md), https://numpy.org/doc/stable/reference/generated/numpy.ndarray.reshape.html
+- Ref: [modules/01-python-for-ai-and-data-engineering.md](../modules/01-python-for-ai-and-data-engineering.md#12-views-vs-copies--broadcasting), https://numpy.org/doc/stable/reference/generated/numpy.ndarray.reshape.html
 
 </details>
 
@@ -65,7 +65,7 @@ How does NumPy evaluate `Z = X - X.mean(axis=0)` when `X` has shape `(500_000, 6
 - Why not A: Pure Python object loops would box 32M floats and acquire the GIL per scalar.
 - Why not C: Broadcasting never allocates a padded or tiled intermediate copy of the smaller operand.
 - Why not D: Converting to lists destroys contiguous SIMD performance.
-- Ref: [modules/01-python-for-ai-and-data-engineering.md](../modules/01-python-for-ai-and-data-engineering.md), https://numpy.org/doc/stable/user/basics.broadcasting.html
+- Ref: [modules/01-python-for-ai-and-data-engineering.md](../modules/01-python-for-ai-and-data-engineering.md#12-views-vs-copies--broadcasting), https://numpy.org/doc/stable/user/basics.broadcasting.html
 
 </details>
 
@@ -85,7 +85,7 @@ A hospital readmission model splits 100,000 inpatient encounter rows using rando
 - Why not B: Fold splitting uses integer indices, not floating-point arithmetic.
 - Why not C: `StratifiedKFold` preserves every class sample across folds.
 - Why not D: Entity overlap and temporal lookahead leak heavily even without copying the target label.
-- Ref: [modules/01-python-for-ai-and-data-engineering.md](../modules/01-python-for-ai-and-data-engineering.md), https://scikit-learn.org/stable/modules/cross_validation.html#stratifiedgroupkfold
+- Ref: [modules/01-python-for-ai-and-data-engineering.md](../modules/01-python-for-ai-and-data-engineering.md#22-leakage-free-split-taxonomy), https://scikit-learn.org/stable/modules/cross_validation.html#stratifiedgroupkfold
 
 </details>
 
@@ -105,7 +105,7 @@ A fraud team builds an offline training table using `SELECT user_id, COUNT(*) AS
 - Why not A: Scikit-learn casts numeric features to floating-point cleanly without truncating counts.
 - Why not C: Scaling does not repair temporal leakage.
 - Why not D: Historical 30-day chargeback counts computed strictly prior to $t_0$ are valid and highly predictive in online feature stores.
-- Ref: [modules/01-python-for-ai-and-data-engineering.md](../modules/01-python-for-ai-and-data-engineering.md), https://scikit-learn.org/stable/common_pitfalls.html
+- Ref: [modules/01-python-for-ai-and-data-engineering.md](../modules/01-python-for-ai-and-data-engineering.md#21-common-leakage-vectors), https://scikit-learn.org/stable/common_pitfalls.html
 
 </details>
 
@@ -124,7 +124,7 @@ Which **two** practices keep dataset lineage reproducible and scalable in produc
 
 - Why not A: Checking multi-gigabyte binary shards into Git bloats packfiles and breaks repository clones.
 - Why not D: Mutable `latest` pointers destroy reproducibility when rolling back or auditing past models.
-- Ref: [modules/01-python-for-ai-and-data-engineering.md](../modules/01-python-for-ai-and-data-engineering.md), https://dvc.org/doc
+- Ref: [modules/01-python-for-ai-and-data-engineering.md](../modules/01-python-for-ai-and-data-engineering.md#31-content-addressed-versioning-dvc-3671-vs-lakefs), https://dvc.org/doc
 
 </details>
 
@@ -144,7 +144,7 @@ Why does `numpy` `2.5.5` + `scipy` `1.18.1` force a minimum `requires-python = "
 - Why not A: Dependency resolvers enforce the intersection (highest minimum version), not the lowest.
 - Why not C: `pydantic 2.14.4` requires `>=3.10`.
 - Why not D: `dvc` requires `>=3.9`, which `3.12+` satisfies cleanly.
-- Ref: [modules/01-python-for-ai-and-data-engineering.md](../modules/01-python-for-ai-and-data-engineering.md), https://packaging.python.org/en/latest/specifications/core-metadata/
+- Ref: [modules/01-python-for-ai-and-data-engineering.md](../modules/01-python-for-ai-and-data-engineering.md#1-numpy-ndarray-strided-memory-layout), https://packaging.python.org/en/latest/specifications/core-metadata/
 
 </details>
 
@@ -164,7 +164,7 @@ Which NumPy indexing operation is guaranteed to return a **copy** rather than a 
 - Why not A: Basic contiguous or strided slices modify only `(offset, shape, strides)` and return views.
 - Why not B: `.T` swaps shape and strides in $O(1)$ as a view.
 - Why not D: Step `2` simply doubles the stride along axis 0, returning a view.
-- Ref: [modules/01-python-for-ai-and-data-engineering.md](../modules/01-python-for-ai-and-data-engineering.md), https://numpy.org/doc/stable/user/basics.copies.html
+- Ref: [modules/01-python-for-ai-and-data-engineering.md](../modules/01-python-for-ai-and-data-engineering.md#12-views-vs-copies--broadcasting), https://numpy.org/doc/stable/user/basics.copies.html
 
 </details>
 
@@ -184,7 +184,7 @@ Arrange the steps of a leakage-free time-series tabular ML pipeline in strict ex
 - Why not B: Fitting `StandardScaler` globally and using global `GROUP BY` both leak future data, and random CV breaks temporal ordering.
 - Why not C: Random partitioning and fitting encoders on test data both violate temporal and test isolation.
 - Why not D: Training on the full dataset before splitting invalidates evaluation completely.
-- Ref: [modules/01-python-for-ai-and-data-engineering.md](../modules/01-python-for-ai-and-data-engineering.md), https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html
+- Ref: [modules/01-python-for-ai-and-data-engineering.md](../modules/01-python-for-ai-and-data-engineering.md#22-leakage-free-split-taxonomy), https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html
 
 </details>
 
@@ -208,7 +208,7 @@ In the bias-variance decomposition under squared loss $y = f(\mathbf{x}) + \epsi
 - Why not A: Collecting more rows shrinks variance, not structural approximation bias.
 - Why not C: Increasing regularization further restricts capacity and worsens high bias.
 - Why not D: Leakage inflates validation metrics artificially rather than leaving both train and validation high.
-- Ref: [modules/02-ml-fundamentals-and-metrics.md](../modules/02-ml-fundamentals-and-metrics.md), https://hastie.su.domains/ElemStatLearn/
+- Ref: [modules/02-ml-fundamentals-and-metrics.md](../modules/02-ml-fundamentals-and-metrics.md#1-formal-learning-setup--generalization), https://hastie.su.domains/ElemStatLearn/
 
 </details>
 
@@ -228,7 +228,7 @@ Why does $L_1$ (Lasso) regression drive irrelevant weights to exact zero while $
 - Why not A: $L_2$ has the spherical ball; $L_1$ has the diamond polytope.
 - Why not C: Ridge ($L_2$) is strictly convex and admits a unique closed-form solution $(X^\top X + \lambda I)^{-1}X^\top \mathbf{y}$.
 - Why not D: Both $L_1$ and $L_2$ penalties depend directly on feature scale and require standardization (`StandardScaler`).
-- Ref: [modules/02-ml-fundamentals-and-metrics.md](../modules/02-ml-fundamentals-and-metrics.md), https://scikit-learn.org/stable/modules/linear_model.html#lasso
+- Ref: [modules/02-ml-fundamentals-and-metrics.md](../modules/02-ml-fundamentals-and-metrics.md#1-formal-learning-setup--generalization), https://scikit-learn.org/stable/modules/linear_model.html#lasso
 
 </details>
 
@@ -248,7 +248,7 @@ You train a fraud classifier on `100,000` transactions (`1%` fraud base rate = `
 - Why not B: Swaps FPR and Precision definitions.
 - Why not C: Swaps Recall and Precision values, and PR-AUC is the metric that exposes (not hides) false positives.
 - Why not D: Numerical values do not match confusion counts, and ROC/PR curves diverge sharply under skew.
-- Ref: [modules/02-ml-fundamentals-and-metrics.md](../modules/02-ml-fundamentals-and-metrics.md), https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0118432
+- Ref: [modules/02-ml-fundamentals-and-metrics.md](../modules/02-ml-fundamentals-and-metrics.md#3-classification-calibration-and-regression-metrics), https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0118432
 
 </details>
 
@@ -268,7 +268,7 @@ In `scikit-learn 1.9.1`, why should `OneHotEncoder(handle_unknown="ignore")` and
 - Why not A: Neither drops rows nor averages columns.
 - Why not C: Scikit-learn `OneHotEncoder` and `ColumnTransformer` run on CPU arrays.
 - Why not D: `remainder="drop"` excludes unlisted columns by name/index, not $L_1$ optimization.
-- Ref: [modules/02-ml-fundamentals-and-metrics.md](../modules/02-ml-fundamentals-and-metrics.md), https://scikit-learn.org/stable/modules/generated/sklearn.compose.ColumnTransformer.html
+- Ref: [modules/02-ml-fundamentals-and-metrics.md](../modules/02-ml-fundamentals-and-metrics.md#2-leakage-free-scikit-learn-191-pipelines), https://scikit-learn.org/stable/modules/generated/sklearn.compose.ColumnTransformer.html
 
 </details>
 
@@ -288,7 +288,7 @@ A fraud review queue incurs a `\$10` false-positive inspection cost ($C_{FP} = 1
 - Why not A: `0.50` assumes symmetric costs ($C_{FP} = C_{FN}$).
 - Why not C: `0.98` inverts the ratio, blocking almost no fraud.
 - Why not D: Off by a factor of `10x`.
-- Ref: [modules/02-ml-fundamentals-and-metrics.md](../modules/02-ml-fundamentals-and-metrics.md), https://scikit-learn.org/stable/modules/model_evaluation.html
+- Ref: [modules/02-ml-fundamentals-and-metrics.md](../modules/02-ml-fundamentals-and-metrics.md#3-classification-calibration-and-regression-metrics), https://scikit-learn.org/stable/modules/model_evaluation.html
 
 </details>
 
@@ -307,7 +307,7 @@ Which **two** statements accurately describe probability calibration and proper 
 
 - Why not A: Multiplying all scores by `0.01` preserves `0.95` ROC-AUC while destroying calibration.
 - Why not C: Training predictions from expressive trees are overconfident; calibrating on them transfers overconfidence to test data.
-- Ref: [modules/02-ml-fundamentals-and-metrics.md](../modules/02-ml-fundamentals-and-metrics.md), https://scikit-learn.org/stable/modules/calibration.html
+- Ref: [modules/02-ml-fundamentals-and-metrics.md](../modules/02-ml-fundamentals-and-metrics.md#3-classification-calibration-and-regression-metrics), https://scikit-learn.org/stable/modules/calibration.html
 
 </details>
 
@@ -327,7 +327,7 @@ For a home-price regression model where extreme luxury-home outliers (`5x` media
 - Why not A: Squaring residuals makes RMSE highly sensitive to outliers and optimizes the conditional mean.
 - Why not B: $R^2$ is a normalized squared-error ratio, equally sensitive to outliers.
 - Why not D: Log-loss applies to probabilistic classification, not continuous regression.
-- Ref: [modules/02-ml-fundamentals-and-metrics.md](../modules/02-ml-fundamentals-and-metrics.md), https://scikit-learn.org/stable/modules/model_evaluation.html#regression-metrics
+- Ref: [modules/02-ml-fundamentals-and-metrics.md](../modules/02-ml-fundamentals-and-metrics.md#3-classification-calibration-and-regression-metrics), https://scikit-learn.org/stable/modules/model_evaluation.html#regression-metrics
 
 </details>
 
@@ -347,7 +347,7 @@ How can test-set $R^2 = 1 - \frac{\sum (y_i - \hat{y}_i)^2}{\sum (y_i - \bar{y})
 - Why not A: The upper bound is `1`, but there is no lower bound at `0` out-of-sample.
 - Why not C: Scaling alone does not prevent negative $R^2$ under distribution shift or overfitting.
 - Why not D: $R^2$ depends on residuals $(y_i - \hat{y}_i)^2$, not the sign of $y_i$.
-- Ref: [modules/02-ml-fundamentals-and-metrics.md](../modules/02-ml-fundamentals-and-metrics.md), https://scikit-learn.org/stable/modules/generated/sklearn.metrics.r2_score.html
+- Ref: [modules/02-ml-fundamentals-and-metrics.md](../modules/02-ml-fundamentals-and-metrics.md#3-classification-calibration-and-regression-metrics), https://scikit-learn.org/stable/modules/generated/sklearn.metrics.r2_score.html
 
 </details>
 
@@ -367,7 +367,7 @@ Why is Elastic Net ($\alpha\lVert\mathbf{w}\rVert_1 + \frac{1-\alpha}{2}\lVert\m
 - Why not B: Elastic Net actually introduces two hyperparameters ($\lambda$ and $\alpha$).
 - Why not C: It remains a linear parametric model.
 - Why not D: Pure Lasso is convex and well-behaved for $n > d$; instability arises mainly under collinearity or $d \gg n$.
-- Ref: [modules/02-ml-fundamentals-and-metrics.md](../modules/02-ml-fundamentals-and-metrics.md), https://scikit-learn.org/stable/modules/linear_model.html#elastic-net
+- Ref: [modules/02-ml-fundamentals-and-metrics.md](../modules/02-ml-fundamentals-and-metrics.md#1-formal-learning-setup--generalization), https://scikit-learn.org/stable/modules/linear_model.html#elastic-net
 
 </details>
 
@@ -387,7 +387,7 @@ You run `cross_val_score(LogisticRegression(), X_scaled, y, cv=5)` where `X_scal
 - Why not A: `StandardScaler.fit(X)` does not inspect `y`.
 - Why not C: `cross_val_score` consumes whatever array is passed in.
 - Why not D: Scaling per training fold achieves identical optimization conditioning without leakage.
-- Ref: [modules/02-ml-fundamentals-and-metrics.md](../modules/02-ml-fundamentals-and-metrics.md), https://scikit-learn.org/stable/common_pitfalls.html#data-leakage
+- Ref: [modules/02-ml-fundamentals-and-metrics.md](../modules/02-ml-fundamentals-and-metrics.md#2-leakage-free-scikit-learn-191-pipelines), https://scikit-learn.org/stable/common_pitfalls.html#data-leakage
 
 </details>
 
@@ -411,7 +411,7 @@ What do Universal Approximation Theorems (Cybenko 1989, Hornik 1991, Leshno et a
 - Why not A: Polynomial activations fail universal approximation (a depth-2 polynomial network only computes bounded-degree polynomials).
 - Why not C: Dense MLP layers possess zero translation equivariance.
 - Why not D: Parameter-efficient depth often generalizes better than exponentially wide shallow nets.
-- Ref: [modules/03-neural-networks-mlp-cnn-lstm.md](../modules/03-neural-networks-mlp-cnn-lstm.md), https://www.sciencedirect.com/science/article/abs/pii/089360809190009T
+- Ref: [modules/03-neural-networks-mlp-cnn-lstm.md](../modules/03-neural-networks-mlp-cnn-lstm.md#11-universal-approximation-theorems), https://www.sciencedirect.com/science/article/abs/pii/089360809190009T
 
 </details>
 
@@ -431,7 +431,7 @@ Why does reverse-mode automatic differentiation (backpropagation) dominate neura
 - Why not A: Forward-mode handles subgradients/elementwise activations identically.
 - Why not C: Reverse-mode **must** cache (or recompute via activation checkpointing) forward activations until the backward pass reaches each layer.
 - Why not D: Forward-mode computes first-order Jacobian-vector products (JVPs), not Hessians.
-- Ref: [modules/03-neural-networks-mlp-cnn-lstm.md](../modules/03-neural-networks-mlp-cnn-lstm.md), https://www.nature.com/articles/323533a0
+- Ref: [modules/03-neural-networks-mlp-cnn-lstm.md](../modules/03-neural-networks-mlp-cnn-lstm.md#12-reverse-mode-automatic-differentiation-vjp), https://www.nature.com/articles/323533a0
 
 </details>
 
@@ -451,7 +451,7 @@ A deep ReLU MLP is initialized with Xavier/Glorot normal variance $\mathrm{Var}(
 - Why not A: Factor-of-2 under-scaling shrinks variance, rather than exploding it.
 - Why not C: Zeroing negative values halves variance compared to linear/identity activations.
 - Why not D: Kaiming uses $2 / d_{\text{in}}$ vs Xavier's $2 / (d_{\text{in}} + d_{\text{out}}) = 1 / d_{\text{in}}$ when $d_{\text{in}} = d_{\text{out}}$ (still a `2x` ratio).
-- Ref: [modules/03-neural-networks-mlp-cnn-lstm.md](../modules/03-neural-networks-mlp-cnn-lstm.md), https://arxiv.org/abs/1502.01852
+- Ref: [modules/03-neural-networks-mlp-cnn-lstm.md](../modules/03-neural-networks-mlp-cnn-lstm.md#2-multi-layer-perceptron-mlp), https://arxiv.org/abs/1502.01852
 
 </details>
 
@@ -471,7 +471,7 @@ Compute the output spatial height $H_{\text{out}}$ for an input feature map $H =
 - Why not B: `33` forgets dilation $d=2$ ($64 + 4 - 2 - 1 = 65 \implies 32 + 1$).
 - Why not C: `31` forgets the `+ 1` term in the output formula.
 - Why not D: `64` ignores stride $s=2$.
-- Ref: [modules/03-neural-networks-mlp-cnn-lstm.md](../modules/03-neural-networks-mlp-cnn-lstm.md), https://arxiv.org/abs/1603.07285
+- Ref: [modules/03-neural-networks-mlp-cnn-lstm.md](../modules/03-neural-networks-mlp-cnn-lstm.md#31-2d-cross-correlation-stride-padding-and-dilation), https://arxiv.org/abs/1603.07285
 
 </details>
 
@@ -491,7 +491,7 @@ A CNN stem consists of three sequential layers (dilation $d=1$): Layer 1 ($k=5, 
 - Why not A: `9` is $r_2$, stopping one layer early (or ignoring stride scaling across all 3 layers).
 - Why not B: `11` merely sums kernel sizes $\sum k_l = 5 + 3 + 3$ instead of applying $(k_l - 1)j_{l-1}$.
 - Why not D: `21` reflects an incorrect heuristic scaling; substituting $j_l$ instead of $j_{l-1}$ gives $25$.
-- Ref: [modules/03-neural-networks-mlp-cnn-lstm.md](../modules/03-neural-networks-mlp-cnn-lstm.md), https://arxiv.org/abs/1701.04128
+- Ref: [modules/03-neural-networks-mlp-cnn-lstm.md](../modules/03-neural-networks-mlp-cnn-lstm.md#32-receptive-field-recurrence), https://arxiv.org/abs/1701.04128
 
 </details>
 
@@ -511,7 +511,7 @@ In an LSTM cell, which structural mechanism explains the **Constant-Error Carous
 - Why not A: ReLU alone inside a vanilla RNN causes exploding activations if $U$ eigenvalues exceed `1`.
 - Why not C: Unitary/orthogonal RNNs are a distinct architecture family, not LSTM's CEC.
 - Why not D: Standard LSTMs store fixed-size state $(\mathbf{h}_t, \mathbf{c}_t)$ and do not perform attention over history.
-- Ref: [modules/03-neural-networks-mlp-cnn-lstm.md](../modules/03-neural-networks-mlp-cnn-lstm.md), https://www.bioinf.jku.at/publications/older/2604.pdf
+- Ref: [modules/03-neural-networks-mlp-cnn-lstm.md](../modules/03-neural-networks-mlp-cnn-lstm.md#4-long-short-term-memory-lstm), https://www.bioinf.jku.at/publications/older/2604.pdf
 
 </details>
 
@@ -530,7 +530,7 @@ Which **two** statements accurately compare 2D CNNs against MLPs on image tasks?
 
 - Why not B: Weight count in `Conv2d` is $\mathcal{O}(C_{\text{in}} C_{\text{out}} k^2)$, independent of spatial $H, W$.
 - Why not D: Standard 2D convolutions are translation-equivariant, **not** rotation-invariant.
-- Ref: [modules/03-neural-networks-mlp-cnn-lstm.md](../modules/03-neural-networks-mlp-cnn-lstm.md), https://arxiv.org/abs/1409.1556
+- Ref: [modules/03-neural-networks-mlp-cnn-lstm.md](../modules/03-neural-networks-mlp-cnn-lstm.md#3-convolutional-neural-networks-cnn), https://arxiv.org/abs/1409.1556
 
 </details>
 
@@ -550,7 +550,7 @@ Why is the LSTM forget-gate bias $\mathbf{b}_f$ commonly initialized to `+1.0` (
 - Why not B: Positive bias retains cell memory rather than zeroing it.
 - Why not C: $\mathbf{b}_f$ shifts the forget gate $\mathbf{f}_t$, not the output gate $\mathbf{o}_t$.
 - Why not D: $\sigma(0) = 0.5$ is well-defined.
-- Ref: [modules/03-neural-networks-mlp-cnn-lstm.md](../modules/03-neural-networks-mlp-cnn-lstm.md), https://proceedings.mlr.press/v37/jozefowicz15.html
+- Ref: [modules/03-neural-networks-mlp-cnn-lstm.md](../modules/03-neural-networks-mlp-cnn-lstm.md#4-long-short-term-memory-lstm), https://proceedings.mlr.press/v37/jozefowicz15.html
 
 </details>
 
@@ -570,7 +570,7 @@ You must deploy a low-latency anomaly detector on a `100 KB` SRAM microcontrolle
 - Why not A: Full self-attention requires $\mathcal{O}(n)$ KV memory and $\mathcal{O}(n d)$ per-step reads, blowing past `100 KB` SRAM.
 - Why not C: 20 iterative denoising steps violate `<0.5 ms` latency and memory constraints.
 - Why not D: Full-history graph attention scales quadratically with history length.
-- Ref: [modules/03-neural-networks-mlp-cnn-lstm.md](../modules/03-neural-networks-mlp-cnn-lstm.md), https://www.bioinf.jku.at/publications/older/2604.pdf
+- Ref: [modules/03-neural-networks-mlp-cnn-lstm.md](../modules/03-neural-networks-mlp-cnn-lstm.md#4-long-short-term-memory-lstm), https://www.bioinf.jku.at/publications/older/2604.pdf
 
 </details>
 
@@ -594,7 +594,7 @@ In Scaled Dot-Product Attention $\mathrm{softmax}(QK^\top / \sqrt{d_k})V$, why d
 - Why not A: $QK^\top$ is generally non-symmetric even after scaling.
 - Why not C: Scalar division does not alter $\mathcal{O}(n^2 d)$ matrix multiplication asymptotics.
 - Why not D: Tensor Cores execute matrix multiply-accumulate regardless of $\sqrt{d_k}$ scaling.
-- Ref: [modules/04-transformers-autoencoders-gans-diffusion-gnn.md](../modules/04-transformers-autoencoders-gans-diffusion-gnn.md), https://arxiv.org/abs/1706.03762
+- Ref: [modules/04-transformers-autoencoders-gans-diffusion-gnn.md](../modules/04-transformers-autoencoders-gans-diffusion-gnn.md#1-transformer--rotary-position-embedding-rope), https://arxiv.org/abs/1706.03762
 
 </details>
 
@@ -614,7 +614,7 @@ How does Rotary Position Embedding (RoPE) guarantee that the inner product $\lan
 - Why not A: Additive positional vectors introduce content-position cross terms that do not reduce to $n - m$ alone.
 - Why not C: Window masking restricts range rather than creating relative rotational invariance.
 - Why not D: RoPE is applied strictly to $Q$ and $K$, never to $V$.
-- Ref: [modules/04-transformers-autoencoders-gans-diffusion-gnn.md](../modules/04-transformers-autoencoders-gans-diffusion-gnn.md), https://arxiv.org/abs/2104.09864
+- Ref: [modules/04-transformers-autoencoders-gans-diffusion-gnn.md](../modules/04-transformers-autoencoders-gans-diffusion-gnn.md#1-transformer--rotary-position-embedding-rope), https://arxiv.org/abs/2104.09864
 
 </details>
 
@@ -634,7 +634,7 @@ In a Variational Autoencoder (VAE), what is the exact role of the reparameteriza
 - Why not A: $D_{\mathrm{KL}}$ depends on $\boldsymbol{\mu}$ and $\boldsymbol{\sigma}$ and is minimized toward zero only in posterior collapse.
 - Why not C: VAEs maximize the ELBO, not a minimax game.
 - Why not D: VAEs typically yield blurrier samples than diffusion models under Gaussian pixel likelihoods.
-- Ref: [modules/04-transformers-autoencoders-gans-diffusion-gnn.md](../modules/04-transformers-autoencoders-gans-diffusion-gnn.md), https://arxiv.org/abs/1312.6114
+- Ref: [modules/04-transformers-autoencoders-gans-diffusion-gnn.md](../modules/04-transformers-autoencoders-gans-diffusion-gnn.md#2-autoencoders--variational-autoencoders-vae), https://arxiv.org/abs/1312.6114
 
 </details>
 
@@ -654,7 +654,7 @@ You train a VAE with an autoregressive Transformer decoder on text, and observe 
 - Why not B: Mode collapse is a GAN pathology; VAEs have no discriminator.
 - Why not C: Over-smoothing occurs in deep GCNs, not VAEs.
 - Why not D: `b_f` is the LSTM forget-gate bias.
-- Ref: [modules/04-transformers-autoencoders-gans-diffusion-gnn.md](../modules/04-transformers-autoencoders-gans-diffusion-gnn.md), https://arxiv.org/abs/1511.06349
+- Ref: [modules/04-transformers-autoencoders-gans-diffusion-gnn.md](../modules/04-transformers-autoencoders-gans-diffusion-gnn.md#2-autoencoders--variational-autoencoders-vae), https://arxiv.org/abs/1511.06349
 
 </details>
 
@@ -674,7 +674,7 @@ In Goodfellow et al.'s GAN analysis, what value does $V(D^*, G)$ reach at the gl
 - Why not A: $V(D^*, G) = -\log 4 + 2\,\mathrm{JSD}(p_{\text{data}} \Vert p_g) = -\log 4$ at $\mathrm{JSD}=0$.
 - Why not C: Value is $-\log 4$, and non-saturating loss does not by itself eliminate mode collapse.
 - Why not D: Non-saturating loss remains an adversarial generator objective.
-- Ref: [modules/04-transformers-autoencoders-gans-diffusion-gnn.md](../modules/04-transformers-autoencoders-gans-diffusion-gnn.md), https://arxiv.org/abs/1406.2661
+- Ref: [modules/04-transformers-autoencoders-gans-diffusion-gnn.md](../modules/04-transformers-autoencoders-gans-diffusion-gnn.md#3-generative-adversarial-networks-gan), https://arxiv.org/abs/1406.2661
 
 </details>
 
@@ -694,7 +694,7 @@ Why can DDPM training compute a noisy sample $\mathbf{x}_t$ for step $t = 750$ d
 - Why not A: The forward process is a stochastic Markov chain, not a deterministic normalizing flow.
 - Why not C: $\beta_t > 0$ at every step in the noise schedule.
 - Why not D: $\mathcal{L}_{\text{simple}}$ evaluates $\boldsymbol{\varepsilon}_\theta(\mathbf{x}_t, t)$ directly on closed-form noisy samples $\mathbf{x}_t$.
-- Ref: [modules/04-transformers-autoencoders-gans-diffusion-gnn.md](../modules/04-transformers-autoencoders-gans-diffusion-gnn.md), https://arxiv.org/abs/2006.11239
+- Ref: [modules/04-transformers-autoencoders-gans-diffusion-gnn.md](../modules/04-transformers-autoencoders-gans-diffusion-gnn.md#4-denoising-diffusion-probabilistic-models-ddpm), https://arxiv.org/abs/2006.11239
 
 </details>
 
@@ -714,7 +714,7 @@ How does DDPM's simplified training loss $\mathcal{L}_{\text{simple}} = \mathbb{
 - Why not A: $\mathcal{L}_{\text{vlb}}$ weights small-$t$ terms much more heavily than $\mathcal{L}_{\text{simple}}$.
 - Why not C: DDPM has no adversarial discriminator.
 - Why not D: $\boldsymbol{\varepsilon}_\theta$ predicts the injected Gaussian noise $\boldsymbol{\varepsilon}$.
-- Ref: [modules/04-transformers-autoencoders-gans-diffusion-gnn.md](../modules/04-transformers-autoencoders-gans-diffusion-gnn.md), https://arxiv.org/abs/2006.11239
+- Ref: [modules/04-transformers-autoencoders-gans-diffusion-gnn.md](../modules/04-transformers-autoencoders-gans-diffusion-gnn.md#4-denoising-diffusion-probabilistic-models-ddpm), https://arxiv.org/abs/2006.11239
 
 </details>
 
@@ -734,7 +734,7 @@ In Kipf & Welling's Graph Convolutional Network (GCN) update $H^{(l+1)} = \sigma
 - Why not A: $\tilde A$ adds self-loops ($A + I$), not subtracts them.
 - Why not C: GCN uses fixed graph structure $\tilde A$, unlike GAT's learned attention weights.
 - Why not D: Repeated normalized diffusion still causes **over-smoothing** past 4–6 layers.
-- Ref: [modules/04-transformers-autoencoders-gans-diffusion-gnn.md](../modules/04-transformers-autoencoders-gans-diffusion-gnn.md), https://arxiv.org/abs/1609.02907
+- Ref: [modules/04-transformers-autoencoders-gans-diffusion-gnn.md](../modules/04-transformers-autoencoders-gans-diffusion-gnn.md#5-graph-neural-networks-gcn--gat), https://arxiv.org/abs/1609.02907
 
 </details>
 
@@ -754,7 +754,7 @@ Why is a Graph Attention Network (GAT) **inductive** (able to generalize directl
 - Why not B: Storing $A$ directly would make the model transductive, not inductive.
 - Why not C: GAT handles arbitrary homophilic and heterophilic edges.
 - Why not D: Frozen trained $(W, \mathbf{a})$ run inference directly on completely new graphs.
-- Ref: [modules/04-transformers-autoencoders-gans-diffusion-gnn.md](../modules/04-transformers-autoencoders-gans-diffusion-gnn.md), https://arxiv.org/abs/1710.10903
+- Ref: [modules/04-transformers-autoencoders-gans-diffusion-gnn.md](../modules/04-transformers-autoencoders-gans-diffusion-gnn.md#5-graph-neural-networks-gcn--gat), https://arxiv.org/abs/1710.10903
 
 </details>
 
@@ -773,7 +773,7 @@ Which **two** architectural statements are accurate?
 
 - Why not B: VAEs under Gaussian pixel likelihoods blur high-frequency detail compared to GANs/Diffusion.
 - Why not C: Deep vanilla GCNs suffer severe **over-smoothing**, collapsing node embeddings to indistinguishable vectors.
-- Ref: [modules/04-transformers-autoencoders-gans-diffusion-gnn.md](../modules/04-transformers-autoencoders-gans-diffusion-gnn.md), https://arxiv.org/abs/1710.10903
+- Ref: [modules/04-transformers-autoencoders-gans-diffusion-gnn.md](../modules/04-transformers-autoencoders-gans-diffusion-gnn.md#6-comparative-architecture-selection-matrix), [modules/04-transformers-autoencoders-gans-diffusion-gnn.md](../modules/04-transformers-autoencoders-gans-diffusion-gnn.md#5-graph-neural-networks-gcn--gat), https://arxiv.org/abs/1710.10903
 
 </details>
 
@@ -793,7 +793,7 @@ You are designing a generative image-synthesis microservice requiring state-of-t
 - Why not A: Vanilla GANs notoriously suffer mode collapse and training instability.
 - Why not C: Pixel-by-pixel sequential LSTMs scale terribly on megapixel grids.
 - Why not D: A 2-layer GCN is not a generative image synthesis architecture.
-- Ref: [modules/04-transformers-autoencoders-gans-diffusion-gnn.md](../modules/04-transformers-autoencoders-gans-diffusion-gnn.md), https://arxiv.org/abs/2112.10752
+- Ref: [modules/04-transformers-autoencoders-gans-diffusion-gnn.md](../modules/04-transformers-autoencoders-gans-diffusion-gnn.md#6-comparative-architecture-selection-matrix), https://arxiv.org/abs/2112.10752
 
 </details>
 
@@ -817,7 +817,7 @@ Compute the BF16 ($b = 2$ bytes) KV-cache footprint **per token** for Llama-2-7B
 - Why not A: Off by `2x` (forgetting either K+V factor `2` or BF16 `b = 2`).
 - Why not C: Overcounts by `2x`.
 - Why not D: `320 KiB/token` is Llama-2-70B GQA-8 ($L = 80, n_{kv} = 8$), not Llama-3-8B.
-- Ref: [modules/05-kv-cache-compression-and-inference-math.md](../modules/05-kv-cache-compression-and-inference-math.md), https://arxiv.org/abs/2305.13245
+- Ref: [modules/05-kv-cache-compression-and-inference-math.md](../modules/05-kv-cache-compression-and-inference-math.md#1-exact-kv-cache-vram-equation--baseline-calibration), https://arxiv.org/abs/2305.13245
 
 </details>
 
@@ -837,7 +837,7 @@ You serve Llama-3-8B (`16 GiB` BF16 weights + `4 GiB` runtime/activation headroo
 - Why not A: `16 GiB` leaves room for `3` sequences inside `60 GiB`, not `1`.
 - Why not C: `12` sessions would require `192 GiB` of KV cache alone.
 - Why not D: `64` sessions would require `1 TiB` of KV cache.
-- Ref: [modules/05-kv-cache-compression-and-inference-math.md](../modules/05-kv-cache-compression-and-inference-math.md), https://arxiv.org/abs/2309.06180
+- Ref: [modules/05-kv-cache-compression-and-inference-math.md](../modules/05-kv-cache-compression-and-inference-math.md#1-exact-kv-cache-vram-equation--baseline-calibration), https://arxiv.org/abs/2309.06180
 
 </details>
 
@@ -857,7 +857,7 @@ How does Ainslie et al.'s **GQA** convert an existing pretrained MHA checkpoint 
 - Why not A: Dropping heads without uptraining causes severe perplexity collapse.
 - Why not C: Quantization is orthogonal (Method 8), not GQA uptraining.
 - Why not D: GQA stays within the Transformer attention architecture.
-- Ref: [modules/05-kv-cache-compression-and-inference-math.md](../modules/05-kv-cache-compression-and-inference-math.md), https://arxiv.org/abs/2305.13245
+- Ref: [modules/05-kv-cache-compression-and-inference-math.md](../modules/05-kv-cache-compression-and-inference-math.md#2-the-8-kv-cache-compression-methods), https://arxiv.org/abs/2305.13245
 
 </details>
 
@@ -877,7 +877,7 @@ In DeepSeek-V2's **Multi-Head Latent Attention (MLA)** ($L = 60, d_c = 512, d_h^
 - Why not B: $512 + 64 = 576$, not `1,024`, and MLA avoids materializing $K$ entirely.
 - Why not C: Applying position-dependent RoPE inside $\mathbf{c}_t^{KV}$ would break associativity and **prevent** matrix absorption of $W^{UK}$!
 - Why not D: `32,768` elements/layer is an MHA-128 baseline ($2 \times 128 \times 128$), not MLA.
-- Ref: [modules/05-kv-cache-compression-and-inference-math.md](../modules/05-kv-cache-compression-and-inference-math.md), https://arxiv.org/abs/2405.04434
+- Ref: [modules/05-kv-cache-compression-and-inference-math.md](../modules/05-kv-cache-compression-and-inference-math.md#2-the-8-kv-cache-compression-methods), https://arxiv.org/abs/2405.04434
 
 </details>
 
@@ -897,7 +897,7 @@ Why did DeepSeek-V2 report `"93.3% KV reduction"` while comparing MLA (`576` ele
 - Why not A: Both numbers are accurate under their stated baselines.
 - Why not C: BF16 is 2 bytes per element in both baselines.
 - Why not D: MLA preserves all transformer layers.
-- Ref: [modules/05-kv-cache-compression-and-inference-math.md](../modules/05-kv-cache-compression-and-inference-math.md), https://arxiv.org/abs/2405.04434
+- Ref: [modules/05-kv-cache-compression-and-inference-math.md](../modules/05-kv-cache-compression-and-inference-math.md#2-the-8-kv-cache-compression-methods), https://arxiv.org/abs/2405.04434
 
 </details>
 
@@ -917,7 +917,7 @@ In **StreamingLLM** (Xiao et al. 2023), why does retaining just $n_{\text{sink}}
 - Why not A: Weights reside in static GPU memory, not in token KV slots.
 - Why not C: $4 + W$ adds 4 constant tokens, not $2W$.
 - Why not D: Avoiding recomputation is precisely why StreamingLLM achieves its `22.2x` speedup.
-- Ref: [modules/05-kv-cache-compression-and-inference-math.md](../modules/05-kv-cache-compression-and-inference-math.md), https://arxiv.org/abs/2309.17453
+- Ref: [modules/05-kv-cache-compression-and-inference-math.md](../modules/05-kv-cache-compression-and-inference-math.md#2-the-8-kv-cache-compression-methods), https://arxiv.org/abs/2309.17453
 
 </details>
 
@@ -937,7 +937,7 @@ What concrete GPU memory failure does **PagedAttention** (vLLM) eliminate compar
 - Why not B: PagedAttention is a memory allocator/kernel design, not weight quantization.
 - Why not C: PagedAttention computes exact standard softmax attention over non-contiguous blocks.
 - Why not D: Blocks live in GPU HBM during active inference (swapping only on rare preemption).
-- Ref: [modules/05-kv-cache-compression-and-inference-math.md](../modules/05-kv-cache-compression-and-inference-math.md), https://arxiv.org/abs/2309.06180
+- Ref: [modules/05-kv-cache-compression-and-inference-math.md](../modules/05-kv-cache-compression-and-inference-math.md#2-the-8-kv-cache-compression-methods), https://arxiv.org/abs/2309.06180
 
 </details>
 
@@ -957,7 +957,7 @@ How does **RadixAttention** (SGLang) accelerate multi-turn conversations, few-sh
 - Why not A: Discarding history forces full recomputation on every turn.
 - Why not C: Approximate Bloom filters cannot return exact KV vectors.
 - Why not D: All KV blocks remain GPU-resident for fast attention execution.
-- Ref: [modules/05-kv-cache-compression-and-inference-math.md](../modules/05-kv-cache-compression-and-inference-math.md), https://arxiv.org/abs/2312.07104
+- Ref: [modules/05-kv-cache-compression-and-inference-math.md](../modules/05-kv-cache-compression-and-inference-math.md#2-the-8-kv-cache-compression-methods), https://arxiv.org/abs/2312.07104
 
 </details>
 
@@ -977,7 +977,7 @@ Why does **KIVI** (2-bit KV-cache quantization, Liu et al. 2024) quantize **Keys
 - Why not A: Both K and V live in GPU HBM.
 - Why not C: It is an empirical statistical property of Transformer activations, not a GPU hardware restriction.
 - Why not D: Attention outputs $\sum_j \alpha_{ij} V_j$ depend linearly on Value precision.
-- Ref: [modules/05-kv-cache-compression-and-inference-math.md](../modules/05-kv-cache-compression-and-inference-math.md), https://arxiv.org/abs/2402.02750
+- Ref: [modules/05-kv-cache-compression-and-inference-math.md](../modules/05-kv-cache-compression-and-inference-math.md#2-the-8-kv-cache-compression-methods), https://arxiv.org/abs/2402.02750
 
 </details>
 
@@ -996,7 +996,7 @@ Which **two** KV-cache methods specifically bound memory as a function of **wind
 
 - Why not A: MQA shrinks $n_{kv} \to 1$, but memory still grows linearly with $T$.
 - Why not D: PagedAttention eliminates fragmentation waste, but memory still scales as $\lceil T / B_{\text{blk}}\rceil B_{\text{blk}} = O(T)$.
-- Ref: [modules/05-kv-cache-compression-and-inference-math.md](../modules/05-kv-cache-compression-and-inference-math.md), https://arxiv.org/abs/2309.17453
+- Ref: [modules/05-kv-cache-compression-and-inference-math.md](../modules/05-kv-cache-compression-and-inference-math.md#2-the-8-kv-cache-compression-methods), https://arxiv.org/abs/2309.17453
 
 </details>
 
@@ -1016,7 +1016,7 @@ You operate an interactive coding assistant serving `16k`-token shared repositor
 - Why not A: Uptraining changes model weights and truncating to $W=512$ destroys `16k` repository context.
 - Why not C: Switching to an LSTM discards the pretrained 70B LLM capabilities.
 - Why not D: Doubling `max_seq_len` with contiguous pre-allocation doubles static fragmentation waste.
-- Ref: [modules/05-kv-cache-compression-and-inference-math.md](../modules/05-kv-cache-compression-and-inference-math.md), https://arxiv.org/abs/2312.07104
+- Ref: [modules/05-kv-cache-compression-and-inference-math.md](../modules/05-kv-cache-compression-and-inference-math.md#1-exact-kv-cache-vram-equation--baseline-calibration), https://arxiv.org/abs/2312.07104
 
 </details>
 
@@ -1040,7 +1040,7 @@ Why does **symmetric** uniform quantization ($z = 0, q \in [-(2^{b-1}-1), 2^{b-1
 - Why not A: Symmetry determines zero-point placement, not bit-width.
 - Why not C: Uniform rounding error still depends on scale $s$ and outliers.
 - Why not D: Asymmetric ranges $[0, 2^b - 1]$ represent arbitrary shifted intervals $[w_{\min}, w_{\max}]$.
-- Ref: [modules/06-quantization-and-ml-monitoring.md](../modules/06-quantization-and-ml-monitoring.md), https://arxiv.org/abs/2106.08295
+- Ref: [modules/06-quantization-and-ml-monitoring.md](../modules/06-quantization-and-ml-monitoring.md#1-weight--activation-quantization), https://arxiv.org/abs/2106.08295
 
 </details>
 
@@ -1060,7 +1060,7 @@ How does **Quantization-Aware Training (QAT)** backpropagate gradients through d
 - Why not A: Changing the forward pass to smooth splines means the network never experiences actual quantization discretization error during training.
 - Why not C: All weights within clipping bounds receive gradients.
 - Why not D: Finite differences would require $\mathcal{O}(\lvert\theta\rvert)$ forward passes per step.
-- Ref: [modules/06-quantization-and-ml-monitoring.md](../modules/06-quantization-and-ml-monitoring.md), https://arxiv.org/abs/1308.3432
+- Ref: [modules/06-quantization-and-ml-monitoring.md](../modules/06-quantization-and-ml-monitoring.md#1-weight--activation-quantization), https://arxiv.org/abs/1308.3432
 
 </details>
 
@@ -1082,7 +1082,7 @@ $$\boldsymbol{\delta} = -\frac{w_j - \hat{w}_j}{[\mathbf{H}^{-1}]_{jj}}\mathbf{H
 - Why not A: Column $j$ stays quantized in $\hat{W}$.
 - Why not C: GPTQ is purely post-training (PTQ) with zero gradient descent or backprop.
 - Why not D: Runtime executes fast dequantized `W4A16` / `W3A16` kernels, not FP32 activations.
-- Ref: [modules/06-quantization-and-ml-monitoring.md](../modules/06-quantization-and-ml-monitoring.md), https://arxiv.org/abs/2210.17323
+- Ref: [modules/06-quantization-and-ml-monitoring.md](../modules/06-quantization-and-ml-monitoring.md#1-weight--activation-quantization), https://arxiv.org/abs/2210.17323
 
 </details>
 
@@ -1102,7 +1102,7 @@ How does **AWQ** (Lin et al. 2023) avoid mixed-precision hardware complexity whi
 - Why not A: Mixed FP16+INT4 irregular sparsity degrades GPU coalesced memory bandwidth.
 - Why not C: Zeroing large activation channels destroys model accuracy.
 - Why not D: Hessian inversion belongs to GPTQ; AWQ uses a simple per-channel grid search over $\alpha \in [0, 1]$.
-- Ref: [modules/06-quantization-and-ml-monitoring.md](../modules/06-quantization-and-ml-monitoring.md), https://arxiv.org/abs/2306.00978
+- Ref: [modules/06-quantization-and-ml-monitoring.md](../modules/06-quantization-and-ml-monitoring.md#1-weight--activation-quantization), https://arxiv.org/abs/2306.00978
 
 </details>
 
@@ -1122,7 +1122,7 @@ You must deploy a `70B`-parameter LLM (`~140 GB` BF16 weights) onto a single `80
 - Why not A: `140 GB` weights exceed a single `80 GB` GPU before loading any KV cache.
 - Why not B: `~70 GB` FP8 weights leave `~10 GB` gross (`< 10 GB` after CUDA context and activations), far below the required `30+ GB` KV budget.
 - Why not D: `280 GB` requires 4+ GPUs.
-- Ref: [modules/06-quantization-and-ml-monitoring.md](../modules/06-quantization-and-ml-monitoring.md), https://arxiv.org/abs/2306.00978
+- Ref: [modules/06-quantization-and-ml-monitoring.md](../modules/06-quantization-and-ml-monitoring.md#1-weight--activation-quantization), https://arxiv.org/abs/2306.00978
 
 </details>
 
@@ -1142,7 +1142,7 @@ Which drift category occurs when `PSI` across all input features stays `< 0.05` 
 - Why not A: Covariate drift alters $P(X)$, which would raise feature PSI.
 - Why not B: Prior drift shifts $P(Y)$ while keeping $P(X\mid Y)$ constant.
 - Why not D: Schema drift breaks input types/null rates directly in $X$.
-- Ref: [modules/06-quantization-and-ml-monitoring.md](../modules/06-quantization-and-ml-monitoring.md), https://dl.acm.org/doi/10.1145/2523813
+- Ref: [modules/06-quantization-and-ml-monitoring.md](../modules/06-quantization-and-ml-monitoring.md#2-monitoring-ml-in-production--statistical-drift), https://dl.acm.org/doi/10.1145/2523813
 
 </details>
 
@@ -1162,7 +1162,7 @@ Under the standard credit-risk convention (Siddiqi 2006), how are **Population S
 - Why not B: Recomputing quantile edges on live data hides global mean/scale shifts!
 - Why not C: PSI carries no $p$-value; `0.10 / 0.25` are empirical heuristics that vary with bin count.
 - Why not D: Because $(p_i - q_i)\ln(p_i/q_i) \ge 0$ term-by-term, PSI is always non-negative.
-- Ref: [modules/06-quantization-and-ml-monitoring.md](../modules/06-quantization-and-ml-monitoring.md), Siddiqi (2006) _Credit Risk Scorecards_, https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.entropy.html
+- Ref: [modules/06-quantization-and-ml-monitoring.md](../modules/06-quantization-and-ml-monitoring.md#2-monitoring-ml-in-production--statistical-drift), Siddiqi (2006) _Credit Risk Scorecards_, https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.entropy.html
 
 </details>
 
@@ -1182,7 +1182,7 @@ Your monitoring job runs `scipy.stats.ks_2samp(ref, act, method="asymp")` daily 
 - Why not A: Statistical significance at $N=10^6$ does not imply practical or business significance.
 - Why not C: Exact and asymptotic KS tests agree closely at $N = 10^6$ (and exact combinatorial DP is slow at huge $N$).
 - Why not D: KS is scale/shift sensitive on purpose; normalizing live batches independently hides actual drift.
-- Ref: [modules/06-quantization-and-ml-monitoring.md](../modules/06-quantization-and-ml-monitoring.md), https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.ks_2samp.html
+- Ref: [modules/06-quantization-and-ml-monitoring.md](../modules/06-quantization-and-ml-monitoring.md#2-monitoring-ml-in-production--statistical-drift), https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.ks_2samp.html
 
 </details>
 
@@ -1201,7 +1201,7 @@ Which **two** rollout controls protect live traffic before promoting a retrained
 
 - Why not C: Training accuracy detects neither overfitting nor feature-pipeline mismatch.
 - Why not D: Drift monitoring runs asynchronously on logged telemetry/batches off the critical serving path.
-- Ref: [modules/06-quantization-and-ml-monitoring.md](../modules/06-quantization-and-ml-monitoring.md), https://docs.aws.amazon.com/sagemaker/latest/dg/model-monitor.html
+- Ref: [modules/06-quantization-and-ml-monitoring.md](../modules/06-quantization-and-ml-monitoring.md#2-monitoring-ml-in-production--statistical-drift), https://docs.aws.amazon.com/sagemaker/latest/dg/model-monitor.html
 
 </details>
 
@@ -1221,7 +1221,7 @@ Arrange the end-to-end production drift remediation loop in the correct operatio
 - Why not B: Raw $p$-values trigger false alarms, global scaling leaks, and unvalidated `100%` rollouts break production.
 - Why not C: Recomputing reference bins from live traffic destroys baseline comparison, and shadowing after `100%` rollout defeats its purpose.
 - Why not D: Skips validation and misuses PSI reference bins.
-- Ref: [modules/06-quantization-and-ml-monitoring.md](../modules/06-quantization-and-ml-monitoring.md), https://docs.aws.amazon.com/sagemaker/latest/dg/shadow-tests.html
+- Ref: [modules/06-quantization-and-ml-monitoring.md](../modules/06-quantization-and-ml-monitoring.md#2-monitoring-ml-in-production--statistical-drift), https://docs.aws.amazon.com/sagemaker/latest/dg/shadow-tests.html
 
 </details>
 
@@ -1229,13 +1229,13 @@ Arrange the end-to-end production drift remediation loop in the correct operatio
 
 ## Timed Mock Exam (40 Questions · 60 Minutes)
 
-Simulate a Senior ML Engineer written screen or `MLA-C01` technical sprint using this **40-question proportional subset** drawn from the bank above.
+Simulate an ML Engineer written screen or `MLA-C01` technical sprint using this **40-question proportional subset** drawn from the bank above.
 
 - **Time limit**: **60 minutes** (`90 seconds` per question). Complete all 40 questions before opening any `<details>` answer block.
 - **Scoring & Readiness Key** (`1 point` per exact match; `multi` questions require all correct options with no wrong options):
   - **Fail / Review needed**: `< 26 / 40` (`< 65%`)
   - **Borderline (close gaps in weak domains)**: `26 – 28 / 40` (`65% – 70%`)
-  - **Pass / Senior ML Engineer Ready (`MLA-C01` 720-equivalent)**: `29 – 33 / 40` (`72.5% – 82.5%`)
+  - **Pass / Interview Ready (`MLA-C01` 720-equivalent)**: `29 – 33 / 40` (`72.5% – 82.5%`)
   - **Distinction / Staff ML Level**: `>= 34 / 40` (`>= 85%`)
 
 | Domain | Weight | Mock Count | Selected Question IDs |
@@ -1246,3 +1246,70 @@ Simulate a Senior ML Engineer written screen or `MLA-C01` technical sprint using
 | 4. Modern Generative & Graph Architectures | 18% | 7 | `Q-MLF-029`, `Q-MLF-030`, `Q-MLF-031`, `Q-MLF-032`, `Q-MLF-033`, `Q-MLF-035`, `Q-MLF-036` |
 | 5. LLM KV-Cache Compression & Inference Math | 18% | 7 | `Q-MLF-040`, `Q-MLF-041`, `Q-MLF-043`, `Q-MLF-044`, `Q-MLF-045`, `Q-MLF-046`, `Q-MLF-048` |
 | 6. Quantization & Production Drift Monitoring | 17% | 7 | `Q-MLF-052`, `Q-MLF-053`, `Q-MLF-054`, `Q-MLF-055`, `Q-MLF-056`, `Q-MLF-058`, `Q-MLF-060` |
+
+---
+
+## Complete Scoring Key
+
+| Question ID | Domain | Type | Difficulty | Answer | Module |
+| --- | --- | --- | --- | --- | --- |
+| Q-MLF-001 | Numerical Computing, Pipelines & Data Lineage | single | 1 | B | Module 01 |
+| Q-MLF-002 | Numerical Computing, Pipelines & Data Lineage | single | 2 | B | Module 01 |
+| Q-MLF-003 | Numerical Computing, Pipelines & Data Lineage | single | 2 | B | Module 01 |
+| Q-MLF-004 | Numerical Computing, Pipelines & Data Lineage | scenario | 2 | A | Module 01 |
+| Q-MLF-005 | Numerical Computing, Pipelines & Data Lineage | scenario | 3 | B | Module 01 |
+| Q-MLF-006 | Numerical Computing, Pipelines & Data Lineage | multi | 2 | B, C | Module 01 |
+| Q-MLF-007 | Numerical Computing, Pipelines & Data Lineage | single | 2 | B | Module 01 |
+| Q-MLF-008 | Numerical Computing, Pipelines & Data Lineage | single | 1 | C | Module 01 |
+| Q-MLF-009 | Numerical Computing, Pipelines & Data Lineage | ordering | 3 | A | Module 01 |
+| Q-MLF-010 | Classical ML Theory, Pipelines & Evaluation Metrics | single | 2 | B | Module 02 |
+| Q-MLF-011 | Classical ML Theory, Pipelines & Evaluation Metrics | single | 2 | B | Module 02 |
+| Q-MLF-012 | Classical ML Theory, Pipelines & Evaluation Metrics | scenario | 3 | A | Module 02 |
+| Q-MLF-013 | Classical ML Theory, Pipelines & Evaluation Metrics | single | 2 | B | Module 02 |
+| Q-MLF-014 | Classical ML Theory, Pipelines & Evaluation Metrics | single | 3 | B | Module 02 |
+| Q-MLF-015 | Classical ML Theory, Pipelines & Evaluation Metrics | multi | 2 | B, D | Module 02 |
+| Q-MLF-016 | Classical ML Theory, Pipelines & Evaluation Metrics | single | 1 | C | Module 02 |
+| Q-MLF-017 | Classical ML Theory, Pipelines & Evaluation Metrics | single | 2 | B | Module 02 |
+| Q-MLF-018 | Classical ML Theory, Pipelines & Evaluation Metrics | single | 2 | A | Module 02 |
+| Q-MLF-019 | Classical ML Theory, Pipelines & Evaluation Metrics | scenario | 3 | B | Module 02 |
+| Q-MLF-020 | Core Neural Architectures (MLP, CNN, LSTM) | single | 1 | B | Module 03 |
+| Q-MLF-021 | Core Neural Architectures (MLP, CNN, LSTM) | single | 2 | B | Module 03 |
+| Q-MLF-022 | Core Neural Architectures (MLP, CNN, LSTM) | single | 2 | B | Module 03 |
+| Q-MLF-023 | Core Neural Architectures (MLP, CNN, LSTM) | single | 2 | A | Module 03 |
+| Q-MLF-024 | Core Neural Architectures (MLP, CNN, LSTM) | single | 3 | C | Module 03 |
+| Q-MLF-025 | Core Neural Architectures (MLP, CNN, LSTM) | single | 2 | B | Module 03 |
+| Q-MLF-026 | Core Neural Architectures (MLP, CNN, LSTM) | multi | 2 | A, C | Module 03 |
+| Q-MLF-027 | Core Neural Architectures (MLP, CNN, LSTM) | single | 2 | A | Module 03 |
+| Q-MLF-028 | Core Neural Architectures (MLP, CNN, LSTM) | scenario | 3 | B | Module 03 |
+| Q-MLF-029 | Modern Generative & Graph Architectures | single | 1 | B | Module 04 |
+| Q-MLF-030 | Modern Generative & Graph Architectures | single | 3 | B | Module 04 |
+| Q-MLF-031 | Modern Generative & Graph Architectures | single | 2 | B | Module 04 |
+| Q-MLF-032 | Modern Generative & Graph Architectures | scenario | 3 | A | Module 04 |
+| Q-MLF-033 | Modern Generative & Graph Architectures | single | 2 | B | Module 04 |
+| Q-MLF-034 | Modern Generative & Graph Architectures | single | 2 | B | Module 04 |
+| Q-MLF-035 | Modern Generative & Graph Architectures | single | 3 | B | Module 04 |
+| Q-MLF-036 | Modern Generative & Graph Architectures | single | 2 | B | Module 04 |
+| Q-MLF-037 | Modern Generative & Graph Architectures | single | 2 | A | Module 04 |
+| Q-MLF-038 | Modern Generative & Graph Architectures | multi | 2 | A, D | Module 04 |
+| Q-MLF-039 | Modern Generative & Graph Architectures | scenario | 3 | B | Module 04 |
+| Q-MLF-040 | LLM KV-Cache Compression & Inference Math | single | 2 | B | Module 05 |
+| Q-MLF-041 | LLM KV-Cache Compression & Inference Math | scenario | 3 | B | Module 05 |
+| Q-MLF-042 | LLM KV-Cache Compression & Inference Math | single | 2 | B | Module 05 |
+| Q-MLF-043 | LLM KV-Cache Compression & Inference Math | single | 3 | A | Module 05 |
+| Q-MLF-044 | LLM KV-Cache Compression & Inference Math | single | 3 | B | Module 05 |
+| Q-MLF-045 | LLM KV-Cache Compression & Inference Math | single | 2 | B | Module 05 |
+| Q-MLF-046 | LLM KV-Cache Compression & Inference Math | single | 2 | A | Module 05 |
+| Q-MLF-047 | LLM KV-Cache Compression & Inference Math | single | 2 | B | Module 05 |
+| Q-MLF-048 | LLM KV-Cache Compression & Inference Math | single | 3 | B | Module 05 |
+| Q-MLF-049 | LLM KV-Cache Compression & Inference Math | multi | 2 | B, C | Module 05 |
+| Q-MLF-050 | LLM KV-Cache Compression & Inference Math | scenario | 3 | B | Module 05 |
+| Q-MLF-051 | Quantization & Production Drift Monitoring | single | 1 | B | Module 06 |
+| Q-MLF-052 | Quantization & Production Drift Monitoring | single | 2 | B | Module 06 |
+| Q-MLF-053 | Quantization & Production Drift Monitoring | single | 3 | B | Module 06 |
+| Q-MLF-054 | Quantization & Production Drift Monitoring | single | 3 | B | Module 06 |
+| Q-MLF-055 | Quantization & Production Drift Monitoring | scenario | 2 | C | Module 06 |
+| Q-MLF-056 | Quantization & Production Drift Monitoring | single | 2 | C | Module 06 |
+| Q-MLF-057 | Quantization & Production Drift Monitoring | single | 2 | A | Module 06 |
+| Q-MLF-058 | Quantization & Production Drift Monitoring | scenario | 3 | B | Module 06 |
+| Q-MLF-059 | Quantization & Production Drift Monitoring | multi | 2 | A, B | Module 06 |
+| Q-MLF-060 | Quantization & Production Drift Monitoring | ordering | 3 | A | Module 06 |

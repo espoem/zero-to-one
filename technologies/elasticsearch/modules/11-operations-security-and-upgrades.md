@@ -43,6 +43,25 @@ flowchart TD
 
 The test `tier preference keeps a hot index off warm nodes` composes three deciders into the typical yellow incident: the only other hot node is over the low watermark, so the replica cannot go anywhere.
 
+<!-- algorithm: EXPLAIN_ALLOCATION lib=../examples/lib/ops.ts#explain -->
+
+```text
+EXPLAIN_ALLOCATION(copy, nodes, watermarks, limits)
+ 1  for each candidate node n in nodes:
+ 2      decisions ← empty list
+ 3      if n already holds another copy of the same shard then append (NO, same_shard)
+ 4      if usage(n) ≥ watermarks.low and copy is not a new primary then append (NO, disk_threshold)
+ 5      if allocation filters for copy exclude n then append (NO, filter)
+ 6      if tier preference for copy does not admit n then append (NO, data_tier)
+ 7      if awareness limit for n's zone is reached then append (NO, awareness)
+ 8      // invariant: a copy is assigned to n only when every decider returns YES; any NO is reported with its decider name
+ 9      if all decisions are YES then return {canAllocate: yes, node: n}
+10      record decisions for n
+11  return {canAllocate: no, nodeDecisions: recorded decisions}
+```
+
+**Optimizations:** Deciders are ordered cheapest and most authoritative first and short-circuit once one returns NO; the same predicates drive live allocation and `_cluster/allocation/explain` so diagnosis matches placement; forced awareness includes unavailable zones in the awareness count to prevent overloading survivors. The tested implementation is `explain` in [`../examples/lib/ops.ts`](../examples/lib/ops.ts). Time $O(\text{nodes} \times \text{deciders})$; space $O(\text{nodes} \times \text{deciders})$ for the explanation tree.
+
 **Red with no valid copy.** If all copies of a primary are lost, Elasticsearch will not silently create an empty one. The options are restoring from a snapshot, or `POST _cluster/reroute` with `allocate_stale_primary` (accept a possibly outdated copy) or `allocate_empty_primary` (accept total loss of that shard), both requiring `accept_data_loss: true`.
 
 The **health API** `GET _health_report` adds indicators (shards availability, disk, ILM, SLM, master stability, repository integrity) with impacts and diagnoses.
@@ -377,6 +396,41 @@ A major rolling upgrade (such as 8.19 to 9.5) requires structured operational di
 8. **Upgrade blocked:** 7.x-created indices discovered during the upgrade; nodes refuse to start. Run the deprecation API before starting.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Restoring `include_global_state` overwrites production templates and ILM policies**
+
+- **Naive assumption / failure mode:** Restoring a snapshot of selected indices only restores those indices and leaves the cluster's templates, ILM policies and persistent settings untouched.
+- **Mechanism and observable signal:** With `include_global_state: true` (the default in a full restore), the restore replaces cluster-level metadata including index templates, ingest pipelines, ILM policies and persistent cluster settings; after the restore, newly created indices pick up old mappings or retention rules and `GET _cluster/settings` shows reverted values.
+- **Production practice and trade-off:** Set `include_global_state: false` for selective restores, or perform full-cluster restores only into a scratch cluster; restoring into the same cluster with global state trades convenience for overwriting newer operational configuration.
+
+**Case 2: Force merge right before a snapshot destroys incremental deduplication**
+
+- **Naive assumption / failure mode:** Running `_forcemerge` on an index before taking a snapshot makes the next snapshot smaller because the index has fewer segments.
+- **Mechanism and observable signal:** Snapshots are incremental per segment file; force merge rewrites all segments into new files with new names, so the next snapshot uploads the entire rewritten index even though no document changed, and repository size jumps instead of shrinking.
+- **Production practice and trade-off:** Schedule force merges after or independently of snapshots, and expect the next snapshot to upload the new segments; accepting segment churn keeps deduplication efficient, while forcing merges for read-only warm indices trades one expensive upload for better search speed.
+
+**Case 3: An API key's effective privileges are intersected with its creator's**
+
+- **Naive assumption / failure mode:** An API key created with a role descriptor granting broad index privileges grants exactly those privileges to the service using it.
+- **Mechanism and observable signal:** Role descriptors are intersected with the privileges of the authenticated user that creates the key; a key created by a user who lacks `delete` or by a role scoped to one namespace silently cannot perform actions listed in the descriptor, and `GET /_security/user/_has_privileges` with the key's credentials shows the reduced set.
+- **Production practice and trade-off:** Create service keys with the least-privileged role that should own them, verify effective privileges before distribution, and rotate via expiration; granting the creator superuser to make the key "work" expands the blast radius of any leaked credential.
+
+## Expert and Niche Boundary Cases
+
+- **Rolling upgrade entry points differ between 9.0 and 9.1+ — Trigger:** An 8.18.x cluster attempts a rolling upgrade to 9.5.x versus 9.0.x. **Observable signal:** The upgrade path check accepts 8.18 → 9.0 but rejects 8.18 → 9.5 and requires reaching 8.19.x first; a direct jump across two majors is always rejected. **Blast radius:** A cluster planned for the latest 9.x fails the node join or startup check mid-upgrade, lengthening the maintenance window if the 8.19 step was skipped. **Decision/containment rule:** Upgrade in stages: 8.18 → 8.19.x first, then to the target 9.x; never skip a major and never downgrade after upgrading a node. Proof: [`../examples/11-operations.test.ts`](../examples/11-operations.test.ts) › `"9.1+ requires starting from 8.19; 9.0 also accepts 8.18"` — asserts the path matrix allows 8.18 → 9.0 but rejects 8.18 → 9.5.
+- **SLM retention protects the newest minimum count even after expiry — Trigger:** An SLM policy has `expire_after: 30d` and `min_count: 5`, and only three snapshots older than 30 days exist. **Observable signal:** `applyRetention` deletes nothing even though every snapshot is expired, because each index is below `min_count`; once newer snapshots arrive, the oldest beyond the floor are deleted. **Blast radius:** Storage grows unexpectedly if the schedule stops producing snapshots, while over-eager deletion could leave no recovery point. **Decision/containment rule:** Monitor snapshot age and SLM failures separately from disk capacity; treat `min_count` as a safety floor, not a retention target, and alert when the newest snapshot exceeds the RPO. Proof: [`../examples/11-operations.test.ts`](../examples/11-operations.test.ts) › `"SLM retention: expire after N days but keep a minimum count"` — asserts expired snapshots within `min_count` survive and older ones beyond it are deleted.
+- **Deleting one snapshot keeps blobs referenced by another — Trigger:** Two snapshots share segment files, and one of them is deleted. **Observable signal:** The repository's `blobs` set still contains every file referenced by the remaining snapshot, so a restore of that snapshot remains complete; only blobs with zero remaining references are removed. **Blast radius:** A repository garbage collector or manual cleanup that ignores references corrupts every remaining snapshot that shared those files. **Decision/containment rule:** Delete snapshots only through the snapshot API, never delete repository blobs directly, and periodically verify repository integrity with `_snapshot/<repo>/_verify`. Proof: [`../examples/11-operations.test.ts`](../examples/11-operations.test.ts) › `"deleting a snapshot keeps files referenced by other snapshots"` — asserts shared blobs remain present after deletion while unreferenced ones are removed.
+
+## Continuity
+
+- **Previous module:** [Module 10: Scaling, Sharding, Allocation and Multiple Clusters](10-scaling-sharding-and-multi-cluster.md)
+- **Next module:** [Module 12: Lucene Internals, Relevance Engineering and the Ecosystem](12-lucene-internals-relevance-and-ecosystem.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 11 (operations, security, snapshots and upgrades).
+- **Cross-track ownership:** [security-identity · Module 04 §5: Mutual TLS (mTLS) & Workload Identity (SPIFFE/SPIRE)](../../../architecture/security-identity/modules/04-pki-x509-and-mtls.md#5-mutual-tls-mtls--workload-identity-spiffespire) owns PKI, X.509 and mTLS theory; this track adds Elasticsearch transport versus HTTP TLS configuration, RBAC, DLS/FLS and API-key mechanics.
+- **Cross-track ownership:** [data-systems · Module 04 §5: Linux Storage Mechanics: The "fsyncgate" Flaw, O_DIRECT, and io_uring](../../../architecture/data-systems/modules/04-buffer-management-and-operating-system-io.md#5-linux-storage-mechanics-the-fsyncgate-flaw-o_direct-and-io_uring) owns OS storage semantics; this track adds snapshot repository layout, segment-file deduplication and searchable snapshot cache tiers.
+- **Cross-track ownership:** pending owning-module gap (see `.agents/OWNERSHIP.md`) for Kibana and observability dashboards; this track covers only the cluster-side operations APIs.
 
 ## Interview Drill
 

@@ -128,3 +128,17 @@ A fresh-context challenger running the main model attacked the 22 new questions.
 | C12 | P3 | Q-027/044/045/048 explanations did not name the spec operation | **Fixed** — `OrdinaryFunctionCreate`, `[[Set]]`, `[[Get]]` named. |
 
 **Verdict:** all 22 answers are factually correct and match Node 26.12.1. The three P2 items are resolved; the change is safe to merge after this pass. No new ownership rows were needed.
+
+## Mastery revitalization lane (Antigravity Helium) · 2026-12-20
+
+- Lane completed Study Cases/Expert/Continuity layers across all 13 modules, created `STUDY-PATH.md` while preserving `JUST-JAVASCRIPT-BRIDGE.md`, restored 11 pseudocode markers, anchored all 100 exam `Ref:` lines with official MDN URLs and a complete 100-row scoring key, and upgraded 3 positive + 4 negative TLA-ts specs with faithful mutants under `examples/tla/`.
+- Integrator fixed a root `proof-check` helper regression (`isDisablingModifier`) and canonical title formatting in M06, neutralized the product name in `exams/README.md`, then confirmed `proof-check`, `pseudocode-check`, `check-questions`, and the track gates pass.
+- TLA-ts triage:
+  - `examples/tla/05-bst-inorder.tla.ts`, `06-event-loop-checkpoint.tla.ts`, `13-fisher-yates.tla.ts`: modeled invariants with seeded-bug negative specs.
+  - `examples/lib/02-neumaier-sum.js`: tla: not applicable — pure IEEE 754 binary64 summation; TLA-ts numbers are integers in `-3..3`.
+  - `examples/lib/04-object-model.js`: tla: not applicable — stateless constructor and prototype-chain helpers over JavaScript object identity.
+  - `examples/lib/05-iterators.js`: tla: not applicable — Promise-chaining coroutine driver, unbounded lazy slice, and recursive mirror of modeled `inorderIter`.
+  - `examples/lib/07-async-utils.ts`: tla: not applicable — async Promise/AbortSignal/timer orchestration and clock-callback wrappers; covered by `node:test` and fast-check.
+  - `examples/lib/09-reactivity.js`: tla: not applicable — WeakMap/Proxy identity-based dynamic tracking graph over arbitrary object references.
+  - `examples/lib/13-safe-merge-shuffle.js`: tla: not applicable — recursive untrusted-key sanitizer checking global Object.prototype mutation (`shuffle` is modeled in `13-fisher-yates.tla.ts`).
+  - `examples/exam-solutions.js`: tla: not applicable — interview reference solutions verified by `exam-hands-on.test.js`.

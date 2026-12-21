@@ -27,7 +27,7 @@ A zero-to-one track on **Solid 2.0** (release candidate): fine-grained reactivit
 | 09 | [Testing, Debugging and Performance Attribution](./modules/09-testing-debugging-performance.md) | Vitest postures, test patterns, build variants, attribution, performance tracks | [`09-testing-debugging-performance.test.tsx`](./examples/typescript/09-testing-debugging-performance.test.tsx) |
 | 10 | [Solid 1.x to 2.0 Migration and React Comparison](./modules/10-migration-and-react-comparison.md) | 1.x → 2.0 map and procedure, version history, ecosystem status, React 19 vs Solid 2 | [`10-solid1-vs-solid2.test.ts`](./examples/typescript/10-solid1-vs-solid2.test.ts) |
 
-Reference: [GLOSSARY.md](./GLOSSARY.md) (EN ↔ CZ) · [CHEATSHEET.md](./CHEATSHEET.md) · [exams/](./exams/README.md).
+Reference: [STUDY-PATH.md](./STUDY-PATH.md) · [GLOSSARY.md](./GLOSSARY.md) (EN ↔ CZ) · [CHEATSHEET.md](./CHEATSHEET.md) · [exams/](./exams/README.md).
 
 ### Out of Scope
 
@@ -42,7 +42,7 @@ Reference: [GLOSSARY.md](./GLOSSARY.md) (EN ↔ CZ) · [CHEATSHEET.md](./CHEATSH
 cd technologies/solidjs
 mise install            # node 26 (see .mise.toml)
 npm ci
-npm test                # all suites: client (jsdom, dev build) + server (node, SSR build)
+npm test                # all suites: client + server + TLA-ts bounded specs
 npm run test:client     # or: npm run test:server
 npm test -- 06          # one module
 npm run typecheck       # tsc (TypeScript 7)
@@ -55,11 +55,11 @@ Every test runs against the **real published packages**: there is no shim layer.
 
 ## Certifications & Exams
 
-**No official SolidJS certification exists** (checked 2026-10-28). Following the repository rules, the track prepares for the recognised substitute, the **senior frontend interview loop** for a Solid role (knowledge screen, live coding, frontend system design, migration discussion):
+**No official SolidJS certification exists** (checked 2026-10-28). Following the repository rules, the track prepares for the recognised substitute, the **experienced frontend interview loop** for a Solid role (knowledge screen, live coding, frontend system design, migration discussion):
 
 | Exam / format | Vendor | Guide | Targets | Status | Format |
 | --- | --- | --- | --- | --- | --- |
-| Senior frontend interview (Solid) | none (industry format) | [exams/README.md](./exams/README.md) | Solid 2.0 RC (answers name 1.x equivalents) | n/a | 60-question bank (single, multi, scenario, hands-on with test verification), 25-question / 45-minute mock screen + 20-minute hands-on, scoring key |
+| Experienced frontend interview (Solid) | none (industry format) | [exams/README.md](./exams/README.md) | Solid 2.0 RC (answers name 1.x equivalents) | n/a | 60-question bank (single, multi, scenario, hands-on with test verification), 25-question / 45-minute mock screen + 20-minute hands-on, scoring key |
 
 ## Sources
 

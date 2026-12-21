@@ -23,7 +23,7 @@ This directory holds the exam coverage matrix for the Redis track and the prepar
 
 **Exam delta.** The exam page names no Redis version. Core commands follow 7.x/8.x semantics. Features newer than 8.0 (8.2 `BITOP` operators and `XDELEX`/`XACKDEL`, 8.4 `DELEX`/`DIGEST`/`MSETEX`/`CLUSTER MIGRATION`, 8.6 `HOTKEYS`/LRM/`IDMP`, 8.8 Array/`INCREX`/`XNACK`, 8.10 compact hashes/`LMOVEM`/`SUNIONCARD`) are treated as unlikely to appear on standard exam forms. Questions on them belong in the bank only as harder-than-exam items, tagged as such.
 
-**Interview-format fallback.** For roles that do not care about the certificate, the same bank doubles as preparation for the **senior backend engineer interview** on Redis: system-design follow-ups (caching, rate limiting, locks, queues), data-structure selection, and failure-mode questions. Each module's Interview Drill is the oral-interview counterpart of the bank.
+**Interview-format fallback.** For roles that do not care about the certificate, the same bank doubles as preparation for the **backend engineer system-design interview** on Redis: system-design follow-ups (caching, rate limiting, locks, queues), data-structure selection, and failure-mode questions. Each module's Interview Drill is the oral-interview counterpart of the bank.
 
 ---
 

@@ -243,6 +243,62 @@ customElements.define('user-profile-card', UserProfileCard);
 
 ---
 
+## Algorithm: Design token alias resolution
+
+<!-- algorithm: RESOLVE_TOKEN_ALIAS lib=../examples/lib/14-design-token-resolver.ts#DesignTokenResolver -->
+
+```text
+RESOLVE_TOKEN_ALIAS(tokens, path, visited)
+ 1  if path ∈ visited then raise "Circular dependency detected in design token alias: path"
+ 2  add path to visited
+ 3  raw ← tokens[path]
+ 4  if raw is missing then raise "Token not found: path"
+ 5  // invariant: visited contains every token path on the current alias chain, so each recursive call follows a fresh path and recursion terminates
+ 6  if raw matches "{target}" then return RESOLVE_TOKEN_ALIAS(tokens, target, visited)
+ 7  return raw
+```
+
+**Invariants:** The visited-set invariant guarantees that revisiting any path reports a cycle before unbounded recursion, and alias expansion returns only a terminal value because every alias step recurses until the raw value is no longer brace-wrapped; flattening tokens first ensures direct map lookup in O(1).
+
+**Complexity:** O(d) time and O(d) space for an alias chain of depth d per token; resolving all n tokens independently is O(n·d).
+
+**Optimizations:** Early visited-set membership rejects cycles at the first repeat, and flattening the nested DTCG group once makes path lookup O(1); a memoized topological pass could resolve all tokens in O(V + E) but would need extra memory for resolved values and alias edges.
+
+The runnable implementation lives in [`../examples/lib/14-design-token-resolver.ts`](../examples/lib/14-design-token-resolver.ts) (`DesignTokenResolver`) and is exercised by the tests in `../examples/14-design-tokens-dtcg.test.ts` and bounded-model-checked by `../examples/tla/14-token-aliases.tla.ts`.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Inlining resolved alias literals freezes a theme against runtime base-token changes**
+
+- **Naive assumption / failure mode:** Emitting the fully resolved color literal for an alias token is assumed to be equivalent to emitting a reference to the base token.
+- **Mechanism and observable signal:** When a theme overrides the base token at runtime, consumers of the alias keep the build-time literal and do not update; the page shows mismatched brand colors only after the user switches theme, while the generated CSS still names both custom properties.
+- **Production practice and trade-off:** Preserve alias provenance as `var(--base-token)` references in generated CSS or emit references inside a documented layer, and test a runtime theme switch; references add indirection and expose missing base definitions earlier but keep theming dynamic.
+
+**Case 2: ::part() exposes only the named element, not its shadow descendants**
+
+- **Naive assumption / failure mode:** Styling `my-dialog::part(close-button)` is assumed to reach icons and layout wrappers nested inside the exposed button.
+- **Mechanism and observable signal:** `::part()` targets the element carrying the `part` attribute; nested shadow nodes remain encapsulated unless exposed separately or styled through inherited custom properties, so the outer button changes while its internal icon does not.
+- **Production practice and trade-off:** Expose custom properties for internal values and add parts only for deliberate style seams, keeping the shadow contract small; too many parts turn encapsulation into an unowned global stylesheet.
+
+**Case 3: A shared Constructable Stylesheet updates every shadow root at once**
+
+- **Naive assumption / failure mode:** Assigning one `CSSStyleSheet` instance to thousands of shadow roots and later editing it is assumed to affect only the next created component.
+- **Mechanism and observable signal:** `adoptedStyleSheets` shares the same parsed sheet object, so `replaceSync()` mutates styling for every instance immediately; a per-instance variation unexpectedly changes all instances until per-instance properties override it.
+- **Production practice and trade-off:** Use shared constructable sheets for common base rules and pass instance differences through custom properties or separate sheets; shared memory drops sharply but requires careful ownership of sheet mutation.
+
+## Expert and Niche Boundary Cases
+
+- **DTCG token groups flatten into paths and aliases resolve to terminal values — Trigger:** Loading a nested color and spacing token group where `color.brand.surface` aliases `{color.brand.primary}`. **Observable signal:** `resolveValue` returns the terminal OKLCH value for both tokens, and generated CSS contains `--color-brand-primary`, `--color-brand-surface`, and `--spacing-base` declarations. **Blast radius:** A loader that keeps alias braces or flattens the wrong path produces invalid CSS values or missing variables across every theme. **Decision/containment rule:** Flatten groups once with deterministic dot-to-hyphen naming, resolve aliases before CSS emission, and assert generated declarations for representative tokens. Proof: [`../examples/14-design-tokens-dtcg.test.ts`](../examples/14-design-tokens-dtcg.test.ts) › `"correctly resolves token hierarchies and aliases into CSS Custom Properties"` — asserts resolved values for primary, alias, and spacing tokens plus the generated CSS lines.
+- **Circular token aliases are rejected with a descriptive error — Trigger:** A group where `color.a` references `{color.b}` and `color.b` references `{color.a}`. **Observable signal:** Resolution throws `Circular dependency detected`, caught by the negative test instead of recursing until a stack overflow. **Blast radius:** Untrusted or mis-merged token graphs can hang build pipelines or crash token compilation; the bounded TLA-ts spec `../examples/tla/14-token-aliases.tla.ts` also checks a two-token cycle within its finite bounds. **Decision/containment rule:** Track visited paths on every resolution chain, fail the build on any cycle, and report the repeated path in the error. Proof: [`../examples/14-design-tokens-dtcg.test.ts`](../examples/14-design-tokens-dtcg.test.ts) › `"negative test: rejects circular token aliases with a descriptive error"` — asserts resolution throws matching `/Circular dependency detected/`.
+- **Missing token paths fail loudly instead of emitting undefined CSS — Trigger:** Resolving a path that was never loaded or whose group was skipped because its key started with `$`. **Observable signal:** `resolveValue` throws `Token not found`, which stops `generateCSS()` rather than emitting `--token: undefined;`. **Blast radius:** Silent undefined values propagate invalid custom properties into every consumer and surface only as IACVT styling failures at runtime. **Decision/containment rule:** Validate requested token paths during build, keep the token namespace free of unexpected `$`-prefixed data keys, and fail the build on missing references. Proof: non-executable — the suite covers alias cycles but does not assert the missing-token error path; see [§3](#3-the-w3c-design-tokens-standard-dtcg-202510).
+
+## Continuity
+
+- **Previous module:** [Module 13: Rendering Pipeline & Performance](13-rendering-pipeline-and-performance.md) optimizes the runtime cost of the styles this module organizes at scale.
+- **Next module:** [Module 15: UI Engineering Vocabulary](15-ui-engineering-vocabulary.md) connects the architectural primitives here to the shared product and interface lexicon.
+- **Study path:** Stop 14 of 15 in the ordered route in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route); mastery ladder row in [Mastery Ladder](../STUDY-PATH.md#mastery-ladder).
+- **Cross-track ownership:** [panda-css · Module 10 §10.1: The pipeline](../../../technologies/panda-css/modules/10-compiler-internals-and-debugging.md#101-the-pipeline) owns static extraction compiler internals and [panda-css · Module 05 §5.1: Formal model](../../../technologies/panda-css/modules/05-design-tokens.md#51-formal-model) owns Panda token declaration syntax; this track owns W3C DTCG token theory, architecture comparison, and the token resolver model.
+
 ## Interview Drill
 
 <details><summary>1. Why have major frontend platforms transitioned away from runtime CSS-in-JS libraries (such as styled-components and Emotion) toward zero-runtime compilers like Panda CSS and StyleX?</summary>

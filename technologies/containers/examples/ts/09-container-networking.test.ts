@@ -5,6 +5,7 @@ import fc from 'fast-check';
 import {
   DockerFirewallEvaluator,
   getRootlessNetworkDriver,
+  resolveEmbeddedDnsQuery,
   type FirewallPacket,
 } from './lib/containers-model.ts';
 
@@ -111,4 +112,27 @@ test('property-based test: DOCKER-USER rules have strict deterministic precedenc
       },
     ),
   );
+});
+
+test('embedded DNS resolver prefers local aliases and fails over upstream servers', () => {
+  const context = {
+    isDefaultBridge: false,
+    localAliases: { api: ['172.18.0.3', '172.18.0.2'] },
+    upstreamNameservers: ['10.0.0.53', '1.1.1.1'],
+    upstreamResponses: { '10.0.0.53': null, '1.1.1.1': ['203.0.113.7'] },
+  };
+  const local = resolveEmbeddedDnsQuery('api', context);
+  assert.equal(local.source, 'container-alias');
+  assert.deepEqual(local.answers, ['172.18.0.2', '172.18.0.3']);
+
+  const external = resolveEmbeddedDnsQuery('example.org', context);
+  assert.equal(external.source, 'upstream');
+  assert.deepEqual(external.answers, ['203.0.113.7']);
+
+  const nx = resolveEmbeddedDnsQuery('missing.internal', {
+    ...context,
+    upstreamResponses: { '10.0.0.53': null, '1.1.1.1': null },
+  });
+  assert.equal(nx.source, 'nxdomain');
+  assert.deepEqual(nx.answers, []);
 });

@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { CidrBlock } from './lib/cloud-models.ts';
+import { CidrBlock, canRouteDirectly, type PeeringConnection } from './lib/cloud-models.ts';
 
 describe('Module 04: Virtual Networking & CIDR Planning', () => {
   it('correctly splits /16 VPC into non-overlapping subnets across availability zones', () => {
@@ -35,23 +35,13 @@ describe('Module 04: Virtual Networking & CIDR Planning', () => {
   it('proves non-transitivity of VPC peering requiring transit hub', () => {
     // VPC A is peered with VPC B, and VPC B is peered with VPC C.
     // Without Transit Gateway / Azure vWAN / GCP NCC, A cannot talk to C through B.
-    interface PeeringConnection {
-      from: string;
-      to: string;
-    }
     const peerings: PeeringConnection[] = [
       { from: 'VPC-A', to: 'VPC-B' },
       { from: 'VPC-B', to: 'VPC-C' },
     ];
 
-    function canRouteDirectly(src: string, dst: string): boolean {
-      return peerings.some(
-        (p) => (p.from === src && p.to === dst) || (p.from === dst && p.to === src),
-      );
-    }
-
-    assert.ok(canRouteDirectly('VPC-A', 'VPC-B'));
-    assert.ok(canRouteDirectly('VPC-B', 'VPC-C'));
-    assert.strictEqual(canRouteDirectly('VPC-A', 'VPC-C'), false);
+    assert.ok(canRouteDirectly(peerings, 'VPC-A', 'VPC-B'));
+    assert.ok(canRouteDirectly(peerings, 'VPC-B', 'VPC-C'));
+    assert.strictEqual(canRouteDirectly(peerings, 'VPC-A', 'VPC-C'), false);
   });
 });

@@ -1325,10 +1325,10 @@ This section provides a complete, 65-question timed mock exam matching the offic
 
 | Exam Domain | Target Weight | Question Count | Question Range |
 | :-- | :-- | :-- | :-- |
-| **1. Setting up a cloud solution environment** | ~20% | 13 Questions | Q-ACE-001 – Q-ACE-006, Q-ACE-031 – Q-ACE-037 |
-| **2. Planning and implementing a cloud solution** | ~30% | 20 Questions | Q-ACE-007 – Q-ACE-015, Q-ACE-030, Q-ACE-038 – Q-ACE-048 |
-| **3. Ensuring successful operation of a cloud solution** | ~30% | 19 Questions | Q-ACE-016 – Q-ACE-020, Q-ACE-049 – Q-ACE-062 |
-| **4. Configuring access and security** | ~20% | 13 Questions | Q-ACE-021 – Q-ACE-029, Q-ACE-063 – Q-ACE-065 |
+| **1. Setting up a cloud solution environment** | ~20% | 13 Questions | Q-ACE-001, Q-ACE-002, Q-ACE-003, Q-ACE-018, Q-ACE-022, Q-ACE-026, Q-ACE-031, Q-ACE-032, Q-ACE-033, Q-ACE-034, Q-ACE-035, Q-ACE-036, Q-ACE-037 |
+| **2. Planning and implementing a cloud solution** | ~30% | 20 Questions | Q-ACE-007, Q-ACE-008, Q-ACE-009, Q-ACE-013, Q-ACE-016, Q-ACE-020, Q-ACE-024, Q-ACE-028, Q-ACE-030, Q-ACE-038, Q-ACE-039, Q-ACE-040, Q-ACE-041, Q-ACE-042, Q-ACE-043, Q-ACE-044, Q-ACE-045, Q-ACE-046, Q-ACE-047, Q-ACE-048 |
+| **3. Ensuring successful operation of a cloud solution** | ~30% | 19 Questions | Q-ACE-010, Q-ACE-011, Q-ACE-014, Q-ACE-017, Q-ACE-027, Q-ACE-049, Q-ACE-050, Q-ACE-051, Q-ACE-052, Q-ACE-053, Q-ACE-054, Q-ACE-055, Q-ACE-056, Q-ACE-057, Q-ACE-058, Q-ACE-059, Q-ACE-060, Q-ACE-061, Q-ACE-062 |
+| **4. Configuring access and security** | ~20% | 13 Questions | Q-ACE-004, Q-ACE-005, Q-ACE-006, Q-ACE-012, Q-ACE-015, Q-ACE-019, Q-ACE-021, Q-ACE-023, Q-ACE-025, Q-ACE-029, Q-ACE-063, Q-ACE-064, Q-ACE-065 |
 | **Total** | **100%** | **65 Questions** | **Q-ACE-001 – Q-ACE-065** |
 
 ### Comprehensive Mock Exam Scoring Key
@@ -1400,3 +1400,77 @@ This section provides a complete, 65-question timed mock exam matching the offic
 | **Q-ACE-063** | Configuring access and security | 2 | scenario | B | Workload Identity Federation (WIF) |
 | **Q-ACE-064** | Configuring access and security | 2 | scenario | B | Disable Automatic Default SA Grants |
 | **Q-ACE-065** | Configuring access and security | 2 | scenario | A | Service Account User Delegation |
+
+---
+
+## Complete Question Bank Scoring Key
+
+This non-mock scoring key lists every question in the bank with its verified answer, type, difficulty, and target module (the final column repeats the question focus topic from the mock key for cross-reference):
+
+| Question ID | Domain | Type | Difficulty | Correct Answer | Target Module | Focus Topic |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| **Q-ACE-001** | Setting up a cloud solution environment | scenario | 2 | B | Module 01 | Resource Location Org Policy |
+| **Q-ACE-002** | Setting up a cloud solution environment | scenario | 2 | B | Module 01 | Budget Alert Trap & Spend Limits |
+| **Q-ACE-003** | Setting up a cloud solution environment | single | 1 | B | Module 01 | Project ID Immutability |
+| **Q-ACE-004** | Configuring access and security | scenario | 2 | B | Module 01 | Folder IAM Policy Inheritance |
+| **Q-ACE-005** | Configuring access and security | scenario | 2 | B | Module 02 | Billing Account Association |
+| **Q-ACE-006** | Configuring access and security | scenario | 2 | B | Module 01 | BigQuery Billing Export Setup |
+| **Q-ACE-007** | Planning and implementing a cloud solution | scenario | 2 | B | Module 03 | Custom Mode vs Auto Mode Subnets |
+| **Q-ACE-008** | Planning and implementing a cloud solution | scenario | 2 | B | Module 03 | Firewall Priority & Target Tags |
+| **Q-ACE-009** | Planning and implementing a cloud solution | scenario | 3 | A | Module 03 | Cloud NAT Port Allocation |
+| **Q-ACE-010** | Ensuring successful operation of a cloud solution | scenario | 2 | B | Module 01 | Disable VM External IP Org Policy |
+| **Q-ACE-011** | Ensuring successful operation of a cloud solution | scenario | 2 | B | Module 02 | Private Google Access for GCS |
+| **Q-ACE-012** | Configuring access and security | scenario | 2 | B | Module 03 | Hierarchical Firewall Precedence |
+| **Q-ACE-013** | Planning and implementing a cloud solution | scenario | 2 | B | Module 03 | Shared VPC Host & Service Projects |
+| **Q-ACE-014** | Ensuring successful operation of a cloud solution | scenario | 2 | B | Module 01 | HA VPN Dynamic Routing (BGP) |
+| **Q-ACE-015** | Configuring access and security | scenario | 2 | B | Module 02 | Dedicated Interconnect Bandwidth |
+| **Q-ACE-016** | Planning and implementing a cloud solution | scenario | 2 | B | Module 03 | Compute Engine MIG Autohealing |
+| **Q-ACE-017** | Ensuring successful operation of a cloud solution | scenario | 2 | B | Module 03 | Cloud Logging BigQuery Log Sink |
+| **Q-ACE-018** | Setting up a cloud solution environment | scenario | 2 | B | Module 01 | Persistent Disk Snapshot Restore |
+| **Q-ACE-019** | Configuring access and security | scenario | 2 | B | Module 03 | Service Account Key Rotation |
+| **Q-ACE-020** | Planning and implementing a cloud solution | scenario | 2 | B | Module 03 | Spot VM Preemption Handling |
+| **Q-ACE-021** | Configuring access and security | single | 2 | B | Module 02 | Basic vs Predefined IAM Roles |
+| **Q-ACE-022** | Setting up a cloud solution environment | scenario | 2 | B | Module 01 | Custom IAM Role Definition |
+| **Q-ACE-023** | Configuring access and security | scenario | 2 | B | Module 01 | Short-Lived SA Impersonation |
+| **Q-ACE-024** | Planning and implementing a cloud solution | scenario | 2 | B | Module 03 | Cloud Run Container Deployment |
+| **Q-ACE-025** | Configuring access and security | scenario | 2 | B | Module 02 | CEL IAM Conditions on Tags |
+| **Q-ACE-026** | Setting up a cloud solution environment | scenario | 2 | B | Module 01 | IAM Deny Policy Precedence |
+| **Q-ACE-027** | Ensuring successful operation of a cloud solution | single | 2 | B | Module 02 | Principal Access Boundaries (PAB) |
+| **Q-ACE-028** | Planning and implementing a cloud solution | scenario | 2 | B | Module 01 | Uniform Bucket-Level Access (UBLA) |
+| **Q-ACE-029** | Configuring access and security | scenario | 2 | B | Module 02 | Policy Troubleshooter Diagnostics |
+| **Q-ACE-030** | Planning and implementing a cloud solution | scenario | 2 | B | Module 03 | Private Services Access (Cloud SQL) |
+| **Q-ACE-031** | Setting up a cloud solution environment | scenario | 2 | B | Module 01 | SDK Named Configurations |
+| **Q-ACE-032** | Setting up a cloud solution environment | scenario | 2 | A | Module 02 | Google Cloud Directory Sync (GCDS) |
+| **Q-ACE-033** | Setting up a cloud solution environment | scenario | 2 | B | Module 01 | Cloud Billing Subaccounts |
+| **Q-ACE-034** | Setting up a cloud solution environment | single | 1 | B | Module 01 | Essential Contacts Governance |
+| **Q-ACE-035** | Setting up a cloud solution environment | scenario | 2 | B | Module 01 | Project Liens Protection |
+| **Q-ACE-036** | Setting up a cloud solution environment | scenario | 2 | B | Module 01 | Resource Tags vs Labels in IAM |
+| **Q-ACE-037** | Setting up a cloud solution environment | single | 2 | B | Module 02 | Terraform SA Impersonation |
+| **Q-ACE-038** | Planning and implementing a cloud solution | scenario | 2 | B | Module 05 | Custom Compute Machine Types |
+| **Q-ACE-039** | Planning and implementing a cloud solution | scenario | 2 | B | Module 05 | GKE Autopilot Serverless Model |
+| **Q-ACE-040** | Planning and implementing a cloud solution | scenario | 2 | A | Module 05 | Cloud Run Minimum Instances |
+| **Q-ACE-041** | Planning and implementing a cloud solution | scenario | 2 | B | Module 05 | Cloud Run Jobs vs Services |
+| **Q-ACE-042** | Planning and implementing a cloud solution | scenario | 2 | A | Module 06 | GCS Storage Class Lifecycle |
+| **Q-ACE-043** | Planning and implementing a cloud solution | scenario | 2 | A | Module 03 | VPC Peering Non-Transitivity |
+| **Q-ACE-044** | Planning and implementing a cloud solution | scenario | 2 | B | Module 03 | Shared VPC Subnet IAM Delegation |
+| **Q-ACE-045** | Planning and implementing a cloud solution | scenario | 2 | A | Module 04 | Global External Application LB |
+| **Q-ACE-046** | Planning and implementing a cloud solution | scenario | 2 | B | Module 03 | Cloud NAT Dynamic Port Allocation |
+| **Q-ACE-047** | Planning and implementing a cloud solution | scenario | 2 | A | Module 06 | Cloud SQL Cross-Region Replicas |
+| **Q-ACE-048** | Planning and implementing a cloud solution | scenario | 2 | B | Module 07 | Pub/Sub BigQuery Subscriptions |
+| **Q-ACE-049** | Ensuring successful operation of a cloud solution | scenario | 2 | A | Module 05 | MIG Application Autohealing |
+| **Q-ACE-050** | Ensuring successful operation of a cloud solution | scenario | 2 | A | Module 05 | MIG Zero-Downtime Rolling Update |
+| **Q-ACE-051** | Ensuring successful operation of a cloud solution | scenario | 2 | A | Module 05 | GKE Cluster Autoscaler & HPA |
+| **Q-ACE-052** | Ensuring successful operation of a cloud solution | scenario | 2 | B | Module 05 | Cloud Run Traffic Splitting |
+| **Q-ACE-053** | Ensuring successful operation of a cloud solution | scenario | 2 | B | Module 06 | GCS Object Versioning Recovery |
+| **Q-ACE-054** | Ensuring successful operation of a cloud solution | scenario | 2 | B | Module 06 | Cloud SQL Point-in-Time Recovery |
+| **Q-ACE-055** | Ensuring successful operation of a cloud solution | scenario | 2 | A | Module 07 | Cloud Monitoring Alerting Policies |
+| **Q-ACE-056** | Ensuring successful operation of a cloud solution | scenario | 2 | B | Module 01 | Cloud Logging Exclusion Filters |
+| **Q-ACE-057** | Ensuring successful operation of a cloud solution | scenario | 2 | A | Module 04 | Cloud Monitoring Uptime Checks |
+| **Q-ACE-058** | Ensuring successful operation of a cloud solution | scenario | 2 | A | Module 07 | Pub/Sub Subscription Lag Metrics |
+| **Q-ACE-059** | Ensuring successful operation of a cloud solution | scenario | 2 | A | Module 05 | Compute Engine Snapshot Schedules |
+| **Q-ACE-060** | Ensuring successful operation of a cloud solution | scenario | 2 | A | Module 07 | Cloud Tasks Queue Pause Management |
+| **Q-ACE-061** | Ensuring successful operation of a cloud solution | scenario | 3 | B | Module 07 | BigQuery Stage Data Skew Diagnosis |
+| **Q-ACE-062** | Ensuring successful operation of a cloud solution | scenario | 2 | A | Module 01 | Data Access Audit Logging Setup |
+| **Q-ACE-063** | Configuring access and security | scenario | 2 | B | Module 02 | Workload Identity Federation (WIF) |
+| **Q-ACE-064** | Configuring access and security | scenario | 2 | B | Module 01 | Disable Automatic Default SA Grants |
+| **Q-ACE-065** | Configuring access and security | scenario | 2 | A | Module 02 | Service Account User Delegation |

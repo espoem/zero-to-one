@@ -282,8 +282,13 @@ flowchart TD
 
 The following CLRS-style algorithm models the Completely Fair Scheduler (CFS) bandwidth quota enforcement engine implemented in the Linux kernel (`kernel/sched/fair.c`).
 
+**Implementation:** [`examples/ts/lib/containers-model.ts`](../examples/ts/lib/containers-model.ts) exports `evaluateCpuThrottling`.
+
+<!-- algorithm: CFS-ENFORCE-BANDWIDTH-QUOTA lib=../examples/ts/lib/containers-model.ts#evaluateCpuThrottling -->
+
 ```text
 CFS-ENFORCE-BANDWIDTH-QUOTA(cgroup, periodLengthUs, quotaLimitUs)
+// invariant: quotaRemaining never drops below zero and throttled threads resume only on PERIOD_EXPIRED.
 1  cgroup.quotaRemaining = quotaLimitUs
 2  cgroup.isThrottled = false
 3  periodTimer = InitializeTimer(periodLengthUs)
@@ -321,6 +326,10 @@ CFS-ENFORCE-BANDWIDTH-QUOTA(cgroup, periodLengthUs, quotaLimitUs)
 35                     DescheduleAndSuspendThread(thread)
 36                     cgroup.stat.throttled_usec = cgroup.stat.throttled_usec + (periodLengthUs - CurrentPeriodElapsedUs())
 ```
+
+**Optimizations:** Quota accounting subtracts elapsed runtime only on scheduler ticks instead of per-thread timers, and a single throttled flag suspends every thread in the cgroup once per exhausted period. Refilling once per period boundary keeps the hot path $O(1)$ and preserves the per-window bandwidth bound. The trade-off is coarse-grained wakeups for all threads together, which is acceptable because they share one quota pool.
+
+**Complexity:** $O(1)$ accounting per execution tick, $O(t)$ wakeup work for $t$ runnable threads at each period boundary, $O(1)$ stored state per cgroup.
 
 ### Invariants and Mathematical Properties
 
@@ -390,6 +399,40 @@ CFS-ENFORCE-BANDWIDTH-QUOTA(cgroup, periodLengthUs, quotaLimitUs)
 - **Remediation**: Monitor `pids.events` for `max` increments. Baseline thread and process consumption under peak load before setting hard PID limits.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: memory.high throttling without an OOM kill**
+
+- **Naive assumption / failure mode:** Setting `memory.high` below `memory.max` makes the container safe from latency problems because it can no longer reach the OOM killer.
+- **Mechanism and observable signal:** Crossing `memory.high` forces allocating tasks into synchronous reclaim and proportional throttling; latency climbs while `memory.events` increments its `high` counter and `oom_kill` stays flat, observable as slow allocations and rising reclaim pressure before any kill.
+- **Production practice and trade-off:** Treat `memory.high` as an early-warning throttle with PSI alerts and keep `memory.max` as the hard bound, accepting higher tail latency under pressure in exchange for avoiding abrupt termination.
+
+**Case 2: Protected cgroups push reclaim onto siblings**
+
+- **Naive assumption / failure mode:** Giving every latency-critical container a generous `memory.min` protects all of them during host-level memory pressure.
+- **Mechanism and observable signal:** Evidence shows `memory.min` is never reclaimed by the kernel; when host memory is constrained, reclaim shifts to sibling cgroups operating above their protection, observable as rising `memory.pressure` full time on the siblings while the protected cgroup stays flat.
+- **Production practice and trade-off:** Budget the sum of `memory.min` values within host capacity and reserve strong floors for only the few services that need them, trading overcommit flexibility for deterministic queuing behavior.
+
+**Case 3: Host-wide OOM leaves container counters clean**
+
+- **Naive assumption / failure mode:** An exit code of 137 always increments the container cgroup counters because the kernel OOM killer targeted that container.
+- **Mechanism and observable signal:** A global host OOM evaluates all processes on the machine by badness score and may kill a process from another cgroup; the affected container can show exit 137 while its own `memory.events` `oom_kill` remains zero, observable in host `dmesg` global OOM lines and unchanged cgroup counters.
+- **Production practice and trade-off:** Keep every workload under its own `memory.max` and reserve host memory headroom so global OOM is a last resort, accepting lower utilization in exchange for predictable fault attribution.
+
+## Expert and Niche Boundary Cases
+
+- **No-internal-processes EBUSY boundary — Trigger:** enabling a subtree controller on a non-root cgroup that still contains processes. **Observable signal:** the operation fails with `EBUSY` until the process list is emptied, while the root cgroup is allowed to enable controllers. **Blast radius:** a runtime that ignores the error may create child cgroups whose controllers are silently inactive. **Decision/containment rule:** place all workload processes only in leaf cgroups and check the write result before starting containers. Proof: [`../examples/ts/03-cgroups-v2.test.ts`](../examples/ts/03-cgroups-v2.test.ts) › `'cgroups v2 unified hierarchy enforces "no internal processes" constraint in non-root groups'` — the assertion checks root success, EBUSY with active processes, and success after clearing them.
+- **Unlimited and fractional cpu.max parsing — Trigger:** a cgroup configures either a fractional quota such as 50000/100000 or the special `max` quota. **Observable signal:** the parser returns 0.5 effective cores for the fractional case and positive infinity for `max`. **Blast radius:** misreading `max` as zero would starve threads, while misreading fractional quotas would oversubscribe CPU. **Decision/containment rule:** route all quota calculations through the shared parser and keep runtime worker sizing aligned with the resulting value. Proof: [`../examples/ts/03-cgroups-v2.test.ts`](../examples/ts/03-cgroups-v2.test.ts) › `"cpu.max CFS quota and period parsing calculates fractional and unlimited core budgets"` — the test asserts 0.5, 4.0, and positive infinity for the three configurations.
+- **Quota ratio scaling linearity — Trigger:** any positive quota and period pair is translated into an effective core budget. **Observable signal:** effective cores equal quota divided by period and remain strictly positive across the sampled domain. **Blast radius:** non-linear or rounded scaling misinforms runtime thread-pool sizing and causes CFS throttling. **Decision/containment rule:** keep the arithmetic unrounded until the runtime sizing decision and cover the ratio domain with a property test. Proof: [`../examples/ts/03-cgroups-v2.test.ts`](../examples/ts/03-cgroups-v2.test.ts) › `"property-based test: CFS quota scaling maintains strict linearity with quota ratios"` — the property test asserts exact quota over period equality and positivity for arbitrary valid pairs.
+
+## Continuity
+
+- **Previous module:** [Module 02: Linux Namespaces, Process Trees, PID 1 Semantics, and User Namespace Mapping](02-linux-namespaces.md) — builds the prerequisite layer completed before this module.
+- **Next module:** [Module 04: Filesystems and Storage: OverlayFS, Snapshotters, Volumes, and Idmapped Mounts](04-filesystems-and-storage.md) — continues from this module into the next layer of the stack.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — stop 3 of 12 on the ordered core route; see the mastery ladder for this module's checkpoints and shelf position.
+- **Cross-track ownership:** [nodejs · Module 10 §7: Heap limits in containers](../../../technologies/nodejs/modules/10-v8-memory-and-gc.md#7-heap-limits-in-containers) owns V8 heap sizing against cgroup memory limits; this track adds the kernel memory controller and OOM mechanics that bound the heap.
+- **Cross-track ownership:** [data-systems · Module 04 §1: Operating System Page Cache versus DBMS Buffer Pool: The Double-Buffering Dilemma](../../../architecture/data-systems/modules/04-buffer-management-and-operating-system-io.md#1-operating-system-page-cache-versus-dbms-buffer-pool-the-double-buffering-dilemma) owns page-cache and buffer-pool interaction inside a database engine; this track adds cgroup v2 writeback accounting and unified hierarchy enforcement.
 
 ## Interview Drill
 

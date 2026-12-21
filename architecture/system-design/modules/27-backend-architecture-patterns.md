@@ -3,7 +3,7 @@
 Backend topology determines where network hops, failure domains, schema locks, and team coordination costs live long before traffic scales. Choosing a seven-service mesh for a 50-TPS CRUD domain trades local ACID guarantees for distributed failure modes; leaving a 50-engineer codebase in an unpartitioned layered monolith turns every pull request into a schema-lock contention queue. This module establishes the formal dependency invariants, operational trade-offs, and quantitative crossover thresholds across the seven canonical backend architecture patterns, paired with an animated schematic, an asymmetric migration case study, and executable TypeScript proofs in [`../examples/21-backend-patterns.test.ts`](../examples/21-backend-patterns.test.ts).
 
 > [!NOTE]
-> **Cross-Track Knowledge Ownership.** Replication, LSM/B-tree storage engines, and CDC mechanics belong to [`architecture/data-systems`](../../data-systems/README.md); distributed consensus, delivery semantics, and saga correctness theory belong to [`architecture/distributed-systems`](../../distributed-systems/README.md); HTTP/gRPC/LB transport mechanics belong to [`architecture/networking`](../../networking/README.md); and ADR framing with quantitative single-PostgreSQL vs. microservice-mesh crossovers lives in [Module 01](01-framing-requirements-and-delivery.md#54-quantitative-crossover-single-well-tuned-postgresql-vs-7-service-microservice-mesh). This module owns **backend architectural pattern selection, boundary invariants, dependency inversion composition, and progressive extraction playbooks**.
+> **Cross-Track Knowledge Ownership.** Replication, LSM/B-tree storage engines, and CDC mechanics belong to the `architecture/data-systems` track; distributed consensus, delivery semantics, and saga correctness theory belong to the `architecture/distributed-systems` track; HTTP/gRPC/LB transport mechanics belong to the `architecture/networking` track; and ADR framing with quantitative single-PostgreSQL vs. microservice-mesh crossovers lives in [Module 01](01-framing-requirements-and-delivery.md#54-quantitative-crossover-single-well-tuned-postgresql-vs-7-service-microservice-mesh). This module owns **backend architectural pattern selection, boundary invariants, dependency inversion composition, and progressive extraction playbooks**.
 
 ![Backend Architecture Patterns: Dependency Inversion, Outbox Decoupling, and CQRS / FaaS Mechanics](../assets/27-backend-patterns-animated.svg)
 
@@ -120,7 +120,9 @@ flowchart TD
 
 ---
 
-## 4. Real-World Migration Case Study: Asymmetric Extraction Without a Big-Bang Rewrite
+## 4. Illustrative Composite Case Study: Asymmetric Extraction Without a Big-Bang Rewrite
+
+_All figures and deployment details in this scenario are synthetic teaching values, not measurements from a published platform._
 
 Consider a B2B commerce and fulfillment platform starting at launch load (`3,000` peak QPS, `12` engineers, PostgreSQL primary + Redis) and scaling over three years to `65,000` peak QPS and `55` engineers:
 
@@ -165,6 +167,41 @@ The deterministic TypeScript suite in [`../examples/21-backend-patterns.test.ts`
 | Chris Richardson — _Microservices Patterns_ (2018) | Book | Transactional Outbox, Polling/CDC Publisher, and Idempotent Consumer patterns |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: The extracted service keeps writing the monolith's tables**
+
+- **Naive assumption / failure mode:** After the Stage 3 extraction in §4, the new Payments service calls the monolith only through its port, so the team assumes the boundary is now a deployment boundary.
+- **Mechanism and observable signal:** The extracted service retains write grants on the monolith's `orders` schema for reporting convenience, violating the disjoint-ownership invariant of §1 while every compile-time import check passes — observable as schema migrations requiring both codebases to deploy together and database query logs showing cross-service writes from the new service's principal.
+- **Production practice and trade-off:** Revoke cross-schema writes, move reads behind the port or an integration event, and run expand-and-contract with reconciliation during the overlap — the trade-off is a slower extraction with dual reads against the distributed monolith that keeps both failure domains without gaining independence.
+
+**Case 2: A versioned cursor hides behind a rebalance-stalled projection**
+
+- **Naive assumption / failure mode:** Returning the committed `aggregateVersion` in the `POST` response and gating reads on it (Interview Drill Q4) is assumed to bound read-your-writes staleness in practice.
+- **Mechanism and observable signal:** The outbox relay polls on an interval and a consumer-group rebalance pauses projection while the write side keeps committing, so the version gap grows past any client wait budget and the primary-read fallback silently absorbs dashboard traffic — observable as projection lag p95 correlating with rebalance events in the same window that primary CPU spikes on fallback reads.
+- **Production practice and trade-off:** Stream the outbox via CDC instead of polling, budget the primary fallback as a metered exception with its own alert, and surface lag as an SLO on the read model — the trade-off is streaming infrastructure cost against a freshness guarantee the cursor alone cannot deliver during rebalances.
+
+**Case 3: The extracted FaaS worker reconfigures the database connection ceiling**
+
+- **Naive assumption / failure mode:** Moving bursty invoice rendering to FaaS in §4 Stage 3 is treated as a pure compute change because the handler stays stateless behind its port.
+- **Mechanism and observable signal:** Thousands of concurrent ephemeral sandboxes each open direct PostgreSQL connections before any query runs — the §2.6 connection-pool failure arriving through the extraction seam rather than the original API — observable as active backend sessions hitting the database cap while function error rate stays near zero and checkout waits on pool acquisition.
+- **Production practice and trade-off:** Front the worker's data path with a connection proxy or HTTP data API and cap per-function concurrency — the trade-off is a proxy hop on every batch job against surrendering the transactional tier's connection budget to an elastic worker fleet.
+
+## Expert and Niche Boundary Cases
+
+- **Composite availability crosses the SLO by one hop — Trigger:** a synchronous chain grows by one `99.95%` service, moving the product from 99.65% (seven hops) to 99.60% (eight hops) in §2.4's $\prod A_i$ arithmetic and below a `99.9%` checkout SLO. **Observable signal:** per-service dashboards stay green while end-to-end success burn concentrates in serialised hop timeouts. **Blast radius:** the whole user journey, not any single service. **Decision/containment rule:** break the chain with caching, async notification, or a degraded read instead of adding capacity to individual hops; this case owns the incremental-hop $\prod A_i$ crossing, distinct from [Module 01 §5.4](01-framing-requirements-and-delivery.md#54-quantitative-crossover-single-well-tuned-postgresql-vs-7-service-microservice-mesh), whose expert case covers correlated failures violating the independence assumption behind the product. Proof: non-executable — the product arithmetic needs no runtime model and no test in `examples/` asserts composite availability; that suite covers hexagonal adapter inversion, CQRS projection lag convergence, and transactional outbox ordering.
+- **Infrastructure exceptions leak through the port — Trigger:** a driven adapter lets ORM lazy-loading or lock-timeout exceptions escape untranslated across the outbound port defined in §2.2. **Observable signal:** domain logs carry database error codes in production while in-memory fake-adapter tests stay green, often surfacing as N+1 query timing. **Blast radius:** every consumer of the port inherits storage-engine failure semantics. **Decision/containment rule:** translate exceptions at the adapter boundary and contract-test the port against a fault-injecting adapter. Proof: non-executable — `examples/` has no ORM lazy-loading/N+1 or lock-timeout exception-translation model; related baseline (not proof): its test `executes pure domain logic identically against in-memory adapter and surfaces typed faults on failing adapters` asserts typed domain faults at an in-memory adapter boundary only.
+- **Two relay pollers deliver one aggregate out of order — Trigger:** a second outbox relay instance is added for throughput without claim partitioning, so events for one aggregate race to the broker. **Observable signal:** the projector discards the later-arriving earlier sequence as stale and the read model stays behind until a repair replay. **Blast radius:** one aggregate's projection permanently diverges while lag metrics look normal. **Decision/containment rule:** claim rows with `SKIP LOCKED` per aggregate partition and enforce `(aggregateId, sequence)` order at the relay. Proof: non-executable — `examples/` models one deterministic relay (`relayPendingInOrder` sorting by `aggregateId, sequence`) and out-of-order redelivery to a projector, but has no two competing `SKIP LOCKED` pollers racing one aggregate; related baseline (not proof): its test `prevents dual-write phantom events on rollback and preserves exact state under duplicate/out-of-order redelivery` asserts that single-relay ordering.
+- **Synchronous cycle deadlocks only under pool saturation — Trigger:** services A and B call each other synchronously (§1 invariant 1) and both connection pools saturate at peak. **Observable signal:** in-flight count grows by Little's Law on both sides with matched timeouts and no errors at low load. **Blast radius:** the two pools mutually exhaust and the cycle wedges a whole request class. **Decision/containment rule:** break the cycle with an event or an interface owned by one side, enforced by a CI dependency fitness test. Proof: non-executable — the cycle is a deploy-time graph property; the gate is the fitness test named in §2.3, not a runtime suite.
+
+## Continuity
+
+- **Previous module:** [Module 26: Secure-by-Design Architecture](26-secure-by-design-architecture.md) argues a modular monolith can be the strictly more secure topology; this module supplies the pattern-selection rule that decides when that argument stops holding.
+- **Next module:** [Module 28: Canonical Designs IV](28-canonical-designs-case-studies-iv.md) applies pattern choice to ten production archetypes whose topologies the decision matrix in §3 must defend.
+- **Study path:** [STUDY-PATH.md — Stop 7 practice shelf](../STUDY-PATH.md#stop-7-practice-shelf-by-archetype) places this module on the **Scaling, patterns, and vocabulary** archetype route; its mastery-ladder row is in [§2.2](../STUDY-PATH.md#22-practice-shelf-modules-19).
+- **Cross-track ownership:** [distributed-systems · Module 09 §6: The Dual-Write Problem and the Transactional Outbox](../../../architecture/distributed-systems/modules/09-distributed-transactions-and-atomic-commit.md#6-the-dual-write-problem-and-the-transactional-outbox) owns the dual-write correctness proof; this module adds only the pattern-level placement of the outbox inside modular and event-driven topologies.
+- **Cross-track ownership:** [data-systems · Module 11 §3: Effectively-Once Semantics (EOS / Exactly-Once)](../../../architecture/data-systems/modules/11-stream-processing-and-event-logs.md#3-effectively-once-semantics-eos--exactly-once) owns delivery-semantics theory; this module adds only how CQRS projectors compose it with version cursors.
 
 ## Interview Drill
 

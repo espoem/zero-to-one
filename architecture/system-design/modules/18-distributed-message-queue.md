@@ -1,4 +1,4 @@
-# Module 18 — Distributed Message Queue: Commit Logs, Replication, Coordination, and Modern Cloud Brokers
+# Module 18: Distributed Message Queue — Commit Logs, Replication, Coordination, and Modern Cloud Brokers
 
 This module designs a **distributed message queue** from first principles as a durable storage and replication system rather than a black-box application pipe. Following ByteByteGo Chapter 19 (_Distributed Message Queue_) and primary systems literature — Kreps et al. on Apache Kafka (2011), Varghese and Lauck on Hierarchical Timing Wheels (SOSP 1987), and the Kafka Improvement Proposals defining modern correctness and cloud economics (`KIP-98`, `KIP-101`, `KIP-392`, `KIP-405`, `KIP-500`, `KIP-848`, `KIP-932`) — we examine the on-disk segmented commit log, Linux zero-copy I/O, ISR replication and leader-epoch truncation, producer idempotence and transactions, consumer rebalancing, KRaft coordination, delayed delivery, and the 2021-to-2026 shift toward tiered and diskless object-store brokers.
 
@@ -369,6 +369,41 @@ All five quantitative and correctness invariants in this module are verified det
 | **1M msg/s Capacity & Cross-AZ Economics** | `estimateMessageQueueCluster` (`1M msg/s`, `1 KB`, `RF=3`, `14 d`, `3` groups, `$0.02/GB`) | Proves `86.4 TB/day` raw, `~1.21 PB` raw / `~3.63 PB` replicated uncompressed (`~1.21 PB` at `3x` `zstd`), `~$103,680/mo` uncompressed (`~$34,560/mo` compressed) inter-broker cross-AZ tax, and `$0` consumer cross-AZ tax with KIP-392 enabled. |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Rebalance replay splits a two-store write**
+
+- **Naive assumption / failure mode:** A consume-transform-produce worker writes its result to two downstream stores, gets rebalanced mid-batch after the first write commits, and the replacement consumer replays the same record so the first store double-applies while the second store never sees the record at all.
+- **Mechanism and observable signal:** Consumer lag returns to zero and offsets look clean, but cross-store reconciliation shows exactly one store ahead by the records in flight during the rebalance, a divergence invisible to broker-side lag metrics (see §4.1).
+- **Production practice and trade-off:** Key every downstream write by the immutable broker coordinate (topic, partition, offset) with idempotent upserts, and commit the offset only after both writes acknowledge or use the transactional produce path; the trade-off is per-record dedupe storage and slower commits in exchange for replay safety across rebalances.
+
+**Case 2: Mixed-version KRaft upgrade quorum flap**
+
+- **Naive assumption / failure mode:** A rolling broker upgrade runs a mixed-version fleet where old KRaft brokers still elect on a superseded metadata version while new brokers expect the upgraded format, so a controller election during the window quorum-flaps and partitions oscillate between leaders.
+- **Mechanism and observable signal:** `OfflinePartitionsCount` flickers above zero in step with controller epoch increments and produce `p99` spikes only during the upgrade window, while steady-state ISR rules look correct (see §4.3).
+- **Production practice and trade-off:** Gate the rollout on metadata-version compatibility waves, halt promotion automatically when controller quorum is not stable for a full election timeout, and complete the metadata downgrade window before touching broker binaries; the trade-off is a longer staged upgrade in exchange for never mixing incompatible controller electorates.
+
+**Case 3: Backward NTP step bursts delayed messages**
+
+- **Naive assumption / failure mode:** A host NTP step moves wall time backward by more than the timing-wheel revolution, so delayed messages bucketed by wall-clock deadline appear not-yet-due and then all fire at once when time catches up, violating scheduled-send SLAs in a burst.
+- **Mechanism and observable signal:** Delayed-delivery latency histograms show a gap followed by an instantaneous spike at the correction instant, and consumers observe the supposedly future messages arriving inside the same poll batch (see §4.6).
+- **Production practice and trade-off:** Drive the wheel from a monotonic clock, persist each task's due epoch alongside the bucket, and stamp scheduled records with the broker monotonic sequence rather than wall time; the trade-off is losing simple wall-clock explainability in logs in exchange for immunity to clock steps.
+
+## Expert and Niche Boundary Cases
+
+- **Oversized batch under the KIP-74 fetch soft limit — Trigger:** The first record batch in the first non-empty partition of a fetch exceeds `max.partition.fetch.bytes` on a partition that also carries small records; under KIP-74 that limit is soft, so the broker returns the entire first batch (bounded instead by producer `max.request.size` and broker `message.max.bytes`) to guarantee consumer progress, defers later partitions in that fetch round, and inflates consumer heap and GC time. **Observable signal:** Fetch latency and consumer GC pauses spike on the oversized batch while deferred partitions show a one-round lag; no partition stalls outright. **Blast radius:** Consumers assigned the oversized batch absorb the heap/GC amplification, and keys deferred behind it in that fetch round wait one extra round. **Decision/containment rule:** Bound record size with producer `max.request.size` and broker `message.max.bytes` below the consumer fetch budget, enforce the bound in the schema registry, and alert on large-batch GC and fetch-round deferrals before enlarging fetch budgets. Proof: non-executable — examples/ models segmented commit log, ISR/KIP-101, KIP-98, timing wheels, and capacity — not Kafka fetch sizing; no harness exercises KIP-74 soft-limit behavior or `message.max.bytes` rejection.
+- **Share-group redelivery ordering — Trigger:** KIP-932 Share Groups relax strict per-partition ordering and redeliver records whose acknowledgement deadline expires, so a slow worker can receive the same record twice interleaved with later records for the same key. **Observable signal:** Duplicate delivery counters rise with worker `p99` processing time crossing the acknowledgement timeout. **Blast radius:** Per-key ordering guarantees marketed for the topic silently weaken for share-group consumers only. **Decision/containment rule:** Keep order-sensitive keys on classic consumer groups and require idempotent handlers wherever share-group redelivery is possible. Proof: non-executable — share-group acknowledgement expiry timing is not exercised by the deterministic broker models in the examples.
+- **Retention `OffsetOutOfRange` for a paused group — Trigger:** A consumer group falls behind retention so its committed offset ages out of the earliest available segment while the group is paused for a deployment freeze. **Observable signal:** The next fetch returns `OffsetOutOfRange` and the consumer resumes from the earliest offset, skipping the expired window entirely. **Blast radius:** Records in the expired window are lost for that group with no broker error at deletion time. **Decision/containment rule:** Alert on committed-offset distance to earliest-available offset and export long pauses to tiered storage before retention deletes the tail. Proof: non-executable — `examples/` proves whole-segment expiration but performs no consumer offset fetch, so it cannot exercise `OffsetOutOfRange`.
+
+## Continuity
+
+- **Previous module:** [Module 17: Google Maps](17-google-maps.md) for the batched location telemetry that feeds queue-based traffic aggregation.
+- **Next module:** [Module 19: Hotel Reservation](19-hotel-reservation-system.md) for inventory writes whose payment and CDC streams ride message queues.
+- **Route next:** [Module 08: Rate Limiting and Resilience](08-rate-limiting-load-shedding-and-resilience.md) — Stop 6 in the ordered seven-stop route; module numbers are an index, not the study sequence.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-seven-stops-foundation-first) places this module at Stop 5 (Work that can wait) alongside Module 07; see [§2: Mastery Ladder](../STUDY-PATH.md#2-mastery-ladder) for this module's row.
+- **Cross-track ownership:** [data-systems · Module 11 §1: The Log as a Fundamental Data Primitive](../../../architecture/data-systems/modules/11-stream-processing-and-event-logs.md#1-the-log-as-a-fundamental-data-primitive) owns log abstraction theory; this module adds segmented commit-log sizing, ISR, and leader-epoch broker mechanics.
+- **Cross-track ownership:** [distributed-systems · Module 10 §2: Apache Kafka Architecture, Partitions, ISR, and High Watermark](../../../architecture/distributed-systems/modules/10-messaging-logs-and-delivery-semantics.md#2-apache-kafka-architecture-partitions-isr-and-high-watermark) owns delivery-semantics framing; this module adds KIP-101 truncation safety, KIP-848 rebalancing, and cross-AZ economics.
 
 ## Interview Drill
 

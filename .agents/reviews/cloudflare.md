@@ -122,3 +122,10 @@ All P0, P1, and P2 findings raised by Challenger and Verifier have been fully re
 - `bun run tools/check-questions.ts`: **1,807 questions audited across 26 files, 0 schema issues**
 - `node tools/mermaid-check/check.mjs technologies/cloudflare`: **30 diagram(s), 0 failing**
 - Leak scan: **CLEAN** (no local paths, tokens, or credentials).
+
+## Mastery revitalization lane (OpenCode delegated lane) · 2026-12-20
+
+- Completed mastery layers in all 12 modules (36 Study Cases, 35 Expert bullets), added `STUDY-PATH.md`, 9 pseudocode markers linked to `examples/lib/edge-models.ts`, 8 positive + 9 negative TLA-ts specs with faithful mutants, anchored all 65 exam Refs and completed 65-question scoring key. Track gates and scoped root checks passed (15 unit + 2 workerd + `test:tla` 0 issues).
+- Modeled stateful specs: `02-isolate-quotas`, `05-kv-edge-cache` (2 invariants), `06-durable-object-transaction`, `06-durable-object-alarm`, `07-d1-session-bookmark`, `08-r2-multipart`, `09-queues-retry-dlq`, `09-workflow-replay`.
+- TLA-ts triage: `classifyEdgeCacheFreshness` (stateless O(1) classification), `worker-entrypoint.ts` (thin workerd fetch entrypoint over external KV binding), `DurableObjectActor.executeWithGates` (host-scheduled async external I/O exercised by node:test) — tla: not applicable — no independent finite in-memory state machine.
+- Adjacent fixes: raised track Node pin to 26.15.1 (`module.registerHooks` needed by TLA-ts 0.0.23); `edge-models.ts` deterministic upload IDs, pure Uint8Array hex encoding, pre-mutation CPU quota check.

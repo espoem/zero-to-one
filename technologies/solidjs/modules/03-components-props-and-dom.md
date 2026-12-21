@@ -421,6 +421,42 @@ For values that need not be reactive, go **uncontrolled**: `defaultValue={initia
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Spreading `props` into a child or object literal**
+
+- **Naive assumption / failure mode:** A wrapper writes `const merged = { ...props, class: 'card' }` or forwards `{ ...props }` into a child, expecting the same reactive forwarding as reading `props.x` in JSX.
+- **Mechanism and observable signal:** Spread reads every enumerable getter once in the component body, which is untracked, so later changes to the parent signal do not update the copied object and the dev build emits `STRICT_READ_UNTRACKED`; the child receives frozen values while the original props would have updated.
+- **Production practice and trade-off:** Forward the props object itself, use `merge`/`omit`, or read `props.x` in JSX; object copies are convenient for snapshots and third-party APIs but discard the lazy getter graph.
+
+**Case 2: Calling a directive factory inside a ref callback**
+
+- **Naive assumption / failure mode:** A developer writes a ref callback that calls a directive factory lazily for each created element, assuming the callback is a safe setup scope because it runs once per element.
+- **Mechanism and observable signal:** The ref callback runs unowned at element creation, so any `createEffect` inside the factory is unowned or throws `PRIMITIVE_IN_EFFECT_CALLBACK`; effects that are created keep running after unmount and warnings point at the ref call site.
+- **Production practice and trade-off:** Call the directive factory in the component body so its primitives belong to the component owner, and restrict the returned ref callback to DOM writes and handle capture; keeping the factory call there makes the lifetime explicit at the cost of an explicit two-phase shape.
+
+**Case 3: Boolean attributes on custom elements**
+
+- **Naive assumption / failure mode:** A wrapper passes a boolean attribute such as `enabled={on()}` to a custom element whose implementation parses the attribute as the string `"true"`, assuming boolean and string forms are equivalent.
+- **Mechanism and observable signal:** Boolean attributes are presence/absence, so `true` writes a present attribute with an empty value while `false` removes it; the element reads an empty string instead of `"true"` and stays disabled or misconfigured even though the attribute exists in DevTools.
+- **Production practice and trade-off:** Pass the literal string `"true"`/`"false"` for platform or custom-element attributes that parse strings, and reserve booleans for native boolean attributes like `disabled`; string attributes are less ergonomic but match the element's contract.
+
+## Expert and Niche Boundary Cases
+
+- **Bound handler tuple argument order — Trigger:** A row uses `onClick={[remove, id]}` and the handler is declared as `(data, event) => …` or mistakenly as `(event, data) => …`. **Observable signal:** Clicking the second button calls `remove(2, event)` and logs `[2]`, not the `MouseEvent` in the first slot. **Blast radius:** Handlers reused between tuple form and plain listener form receive swapped first arguments and can silently read the wrong id or event field. **Decision/containment rule:** Define tuple handlers with the bound data first and event second, and wrap when a DOM-style listener signature is required. Proof: [`../examples/typescript/03-components-props-and-dom.test.tsx`](../examples/typescript/03-components-props-and-dom.test.tsx) › `"bound handler tuple [fn, data] passes data without a closure per row"` — asserts clicking the second button calls `remove` with `2`.
+- **Spread props re-apply handler changes — Trigger:** JSX spreads a reactive object whose `onClick` property switches between two handlers, expecting the bind-once rule to freeze the first one. **Observable signal:** Clicking before and after the spread update logs `a` then `b`, unlike a direct `onClick={cond() ? a : b}` which stays on the first handler. **Blast radius:** List rows and component wrappers built with spreads allocate and rebind listeners whenever any spread source re-evaluates, and can call a different handler than a direct binding would. **Decision/containment rule:** Use spread when live prop re-application is wanted, and keep handler identity stable when the same element should not rebind listeners. Proof: [`../examples/typescript/03-components-props-and-dom.test.tsx`](../examples/typescript/03-components-props-and-dom.test.tsx) › `"spread is the exception to 'handlers bind once': a changed handler in a spread is re-applied"` — asserts the click log equals `a` then `b`.
+- **Truthiness-memoised ternary branch reuse — Trigger:** JSX renders `n() ? <b>yes {n()}</b> : <i>no</i>` and `n` changes from 1 to 2, both truthy. **Observable signal:** The `<b>` node is the same DOM object and its text updates to `yes 2`, while switching to `0` creates the `<i>` branch. **Blast radius:** Code that expects a truthy-to-truthy change to remount a branch keeps the previous element and any branch-local state; entity changes need keyed control flow rather than a bare ternary. **Decision/containment rule:** Use a ternary for boolean visibility only; use keyed `<Show>` or `<For>` when a new entity must recreate its subtree. Proof: [`../examples/typescript/03-components-props-and-dom.test.tsx`](../examples/typescript/03-components-props-and-dom.test.tsx) › `"a ternary's condition is memoised: a truthy→truthy change keeps the branch's DOM node"` — asserts the `<b>` identity is preserved across `1 → 2` and `<i>` appears at `0`.
+
+## Continuity
+
+- **Previous module:** [Module 02: Effects, Lifecycle and the Invariants That Keep the Graph Honest](02-effects-and-lifecycle.md) explains the render and user effects that compiled JSX lowers onto.
+- **Next module:** [Module 04: Control Flow and Composition](04-control-flow-and-composition.md) covers the control-flow components that replace conditional JSX and list mapping.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — stop 3 of 10, moving from the reactive engine into the rendering layer.
+- **Cross-track ownership:** [languages/typescript · Module 12 §1: How TypeScript checks a JSX expression](../../../languages/typescript/modules/12-typing-ui-frameworks.md#1-how-typescript-checks-a-jsx-expression) owns JSX expression typing; this track covers the runtime compiler output, props getters and DOM semantics.
+- **Cross-track ownership:** [languages/typescript · Module 12 §4: Solid 2.0 (release candidate): primitives and components](../../../languages/typescript/modules/12-typing-ui-frameworks.md#4-solid-20-release-candidate-primitives-and-components) owns Solid component and props typing; this track adds the runtime rules for getters, events, refs and form bindings.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Walk through what the Solid compiler does with a component's JSX.</summary>

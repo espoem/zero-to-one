@@ -1,9 +1,9 @@
 # AI Engineering Certification & Interview Coverage Matrix
 
-No single vendor-neutral certification covers the full AI Engineering lifecycle (RAG retrieval, agent harnesses, MCP/A2A, evaluations, LLMOps, AI security, and post-training). This matrix maps the **Senior AI Engineer Technical Interview Loop** alongside aligned objectives from **AWS Certified AI Practitioner (AIF-C01)** and **Microsoft Certified: Azure AI Engineer Associate (AI-200 / AI-102 successor alignment)** to the 9 modules, 6 executable proof suites, and 75-question bank in this track.
+No single vendor-neutral certification covers the full AI Engineering lifecycle (RAG retrieval, agent harnesses, MCP/A2A, evaluations, LLMOps, AI security, and post-training). This matrix maps the **AI Engineer Technical Interview Loop** alongside aligned objectives from **AWS Certified AI Practitioner (AIF-C01)** and **Microsoft Certified: Azure AI Engineer Associate (AI-200 / AI-102 successor alignment)** to the 9 modules, 6 executable proof suites, and 75-question bank in this track.
 
 > [!NOTE]
-> **Exam Scope Delta.** Cloud provider certifications (AWS AIF-C01: 65 questions / 90 min; Azure AI-200: 40–60 questions / 100 min) emphasize managed platform services (Bedrock Knowledge Bases, Azure AI Search, Content Safety) and high-level Responsible AI principles. Because no single vendor-neutral AI Engineering certification exists (AGENTS.md Priority 3), the 75-question bank and 40-question / 60-minute timed mock in this directory specifically model the **Senior AI Engineer Technical Interview written screen**, while cross-mapping aligned AWS AIF-C01 and Azure AI-200 concepts.
+> **Exam Scope Delta.** Cloud provider certifications (AWS AIF-C01: 65 questions / 90 min; Azure AI-200: 40–60 questions / 100 min) emphasize managed platform services (Bedrock Knowledge Bases, Azure AI Search, Content Safety) and high-level Responsible AI principles. Because no single vendor-neutral AI Engineering certification exists (AGENTS.md Priority 3), the 75-question bank and 40-question / 60-minute timed mock in this directory specifically model the **AI Engineer Technical Interview written screen**, while cross-mapping aligned AWS AIF-C01 and Azure AI-200 concepts.
 
 ## Comprehensive Domain Coverage Matrix
 

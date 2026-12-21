@@ -37,6 +37,61 @@ graph TD
 
 ---
 
+### Variable-Length Integer Encoding (RFC 9000 §16)
+
+QUIC encodes many header values (packet numbers, stream IDs, offsets, lengths) as variable-length integers using the two most significant bits of the first byte as a length prefix: `00` selects a 1-byte integer carrying 6 value bits, `01` selects 2 bytes with 14 value bits, `10` selects 4 bytes with 30 value bits, and `11` selects 8 bytes with 62 value bits. The encoding is canonical in the sense that the shortest tier that fits the value is preferred by senders, while decoders accept any tier allowed by the protocol field. Implementation: [`../examples/lib/11-quic-varint.ts`](../examples/lib/11-quic-varint.ts) exports `encodeQuicVarInt` and `decodeQuicVarInt`.
+
+<!-- algorithm: QUIC_VARINT_ENCODE lib=../examples/lib/11-quic-varint.ts#encodeQuicVarInt -->
+
+```text
+QUIC_VARINT_ENCODE(value)
+  // invariant: the selected tier is the smallest whose prefix-bit capacity admits value, and the prefix bits are OR-ed into the first byte
+  1 if value < 0 then return ERROR "negative VarInt"
+  2 if value <= 63 then return [byte(value)]
+  3 if value <= 16383 then
+  4   word <- value bitwise_or 0x4000
+  5   return big_endian_2_bytes(word)
+  6 end if
+  7 if value <= 1073741823 then
+  8   word <- value bitwise_or 0x80000000
+  9   return big_endian_4_bytes(word bitwise_and 0xffffffff)
+  10 end if
+  11 if value <= 4611686018427387903 then
+  12   word <- value bitwise_or (0xc0 << 56)
+  13   return big_endian_8_bytes(word)
+  14 end if
+  15 return ERROR "exceeds 2^62 - 1"
+```
+
+**Complexity:** $O(1)$ time and $O(1)$ space (at most one 8-byte write).
+
+**Optimizations:** Comparing against the four tier maxima selects the smallest encoding with three branches and no loop; BigInt arithmetic avoids JavaScript 32-bit signed overflow in the 4-byte and 8-byte tiers. The trade-off is that callers on hot paths must keep values as BigInt for the largest tier, or bound values to Number-safe ranges.
+
+<!-- algorithm: QUIC_VARINT_DECODE lib=../examples/lib/11-quic-varint.ts#decodeQuicVarInt -->
+
+```text
+QUIC_VARINT_DECODE(buffer, offset)
+  // invariant: bytesRead is 1, 2, 4, or 8 from the two-bit prefix and the returned value masks off those prefix bits
+  1 if offset >= length(buffer) then return ERROR "buffer exhausted"
+  2 first <- buffer[offset]
+  3 prefix <- (first >> 6) bitwise_and 0x03
+  4 if prefix = 0 then return (BigInt(first bitwise_and 0x3f), 1)
+  5 if prefix = 1 then
+  6   require length(buffer) - offset >= 2
+  7   return (BigInt(read_u16_be(buffer, offset) bitwise_and 0x3fff), 2)
+  8 end if
+  9 if prefix = 2 then
+  10   require length(buffer) - offset >= 4
+  11   return (BigInt(read_u32_be(buffer, offset) bitwise_and 0x3fffffff), 4)
+  12 end if
+  13 require length(buffer) - offset >= 8
+  14 return (read_u64_be(buffer, offset) bitwise_and ((1 << 62) - 1), 8)
+```
+
+**Complexity:** $O(1)$ time and $O(1)$ space per integer.
+
+**Optimizations:** Dispatching on the top two bits avoids reading more bytes than the prefix promises and lets a single pass decode successive fields by advancing `offset` by `bytesRead`; masking with a 62-bit BigInt mask keeps the 8-byte tier exact. The trade-off is that malformed encodings (for example a non-minimal tier) are not rejected here unless a protocol field requires canonical encoding.
+
 ## 2. Connection IDs & Zero-Downtime Connection Migration
 
 In TCP, a connection is strictly identified by the **4-tuple**: $$(\text{Source IP}, \text{Source Port}, \text{Destination IP}, \text{Destination Port})$$ If a user on a smartphone steps out of their home, transitioning from Wi-Fi to a 5G cellular network, their device's IP address changes immediately. Because the 4-tuple is broken, the active TCP connection dies immediately with a `TCP RST`. The smartphone must re-execute the TCP 3-way handshake, re-negotiate TLS, and restart interrupted downloads.
@@ -262,6 +317,39 @@ In standard Linux distributions, default UDP socket receive buffers (`net.core.r
 | **Header Encryption** | None (Cleartext headers) | None (Cleartext headers on wire) | **Encrypted transport & application** |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: QPACK Blocked Streams When the Encoder Stream Is Delayed**
+
+- **Naive assumption / failure mode:** Enabling QPACK dynamic-table compression is expected to speed up HTTP/3 because QUIC streams are independent, so a lost packet should affect only the stream that carried it.
+- **Mechanism and observable signal:** A header block that references a dynamic entry carries a Required Insert Count; until the QPACK encoder stream delivers the corresponding insert, that request stream is blocked and cannot be decoded. Loss or delay on the single encoder stream stalls every stream referencing new entries, visible as blocked-stream counts and high tail latency even while DATA streams continue moving.
+- **Production practice and trade-off:** Bound dynamic table usage, lower or advertise zero maximum blocked streams for latency-sensitive deployments, or prefer static-table and literal encodings when stream independence matters more than header compression; reducing dynamic references costs extra header bytes but removes cross-stream decode dependencies.
+
+**Case 2: Stale CID Routing Tables Produce Stateless Resets After Rotation**
+
+- **Naive assumption / failure mode:** A load balancer routes QUIC packets by Connection ID using a consistent-hash table seeded from the backend list, and assumes backend restarts or CID key rotation leave existing mappings valid.
+- **Mechanism and observable signal:** A backend rotates its CID keys or restarts while the load balancer still maps an old DCID to a previous instance or wrong pool; packets arrive at a server that cannot decrypt them and it emits CONNECTION_CLOSE or a stateless reset, so active downloads drop even though the client's IP/port never changed.
+- **Production practice and trade-off:** Coordinate CID key rotation with the routing layer, include a server/instance identifier or route epoch in routable CIDs, and drain old mappings before retiring keys; routable CIDs make migration and failover deterministic but consume more bytes and expose topology hints unless encrypted or rotated in short windows.
+
+**Case 3: Amplification Limit Forces a Retry on Large Certificate Flights**
+
+- **Naive assumption / failure mode:** A QUIC edge server assumes a client's 1,200-byte Initial packet gives enough byte budget to send its full certificate chain and handshake response without address validation.
+- **Mechanism and observable signal:** Before validating the client address, the server may transmit at most three times the bytes received (about 3,600 bytes for a 1,200-byte Initial); when the certificate and handshake messages exceed that budget, the server sends a compact Retry packet instead, adding a round trip and raising connection-setup latency for new clients.
+- **Production practice and trade-off:** Cache validated address tokens/server configs across connections, rely on session resumption where safe, and size certificates and PQ key shares with the Initial budget in mind; Retry preserves reflection protection but adds RTT latency, while skipping it would expose the server to UDP amplification.
+
+## Expert and Niche Boundary Cases
+
+- **QUIC VarInt selects the smallest tier and round-trips every prefix class — Trigger:** Values 25, 494, 15293, 200000, and 5,000,000,000 are encoded and decoded through RFC 9000 §16 variable-length integers. **Observable signal:** Encodings are 1 byte for 25, 2 bytes for 494 and 15293, 4 bytes for 200000, and 8 bytes for 5,000,000,000, with each decoded value equal to its input. **Blast radius:** Choosing the wrong length tier or failing to mask the prefix bits corrupts packet numbers and stream offsets across every QUIC frame. **Decision/containment rule:** Compare against the four tier boundaries (`63n`, `16383n`, `1073741823n`, `4611686018427387903n`) and OR the matching two-bit prefix into the first byte. Proof: [`../examples/11-quic-varint-and-packets.test.ts`](../examples/11-quic-varint-and-packets.test.ts) › `"correctly encodes boundary values across all 4 prefix tiers"` — asserts encoded lengths 1, 2, 4, and 8 and decoded values 25, 494, 15293, 200000, and 5,000,000,000.
+- **VarInt decode is lossless for arbitrary bounded integers — Trigger:** Property-based values from 0 through 1,000,000,000,000 are encoded and decoded at offset 0. **Observable signal:** For every generated value, `decodeQuicVarInt(encodeQuicVarInt(v), 0)` returns the same BigInt and `bytesRead === encoded.length`. **Blast radius:** Non-lossless encoding silently shifts stream offsets or truncates high bits at 32-bit boundaries in JavaScript. **Decision/containment rule:** Use BigInt arithmetic for the 4-byte and 8-byte tiers and return the exact number of consumed bytes. Proof: [`../examples/11-quic-varint-and-packets.test.ts`](../examples/11-quic-varint-and-packets.test.ts) › `"property test: lossless round-trip encoding/decoding for arbitrary integers"` — asserts decoded value equals generated input and `bytesRead === encoded.length`.
+- **Packet-number spaces keep retransmissions unambiguous across ACK frames — Trigger:** An original packet number 42 carrying stream data is lost, and a retransmission of the same stream offset is sent under packet number 43 before an ACK for 43 arrives. **Observable signal:** An ACK confirming packet 43 proves the ACK belongs to the retransmission so RTT samples are not corrupted by the original transmission's ambiguity. **Blast radius:** Conflating stream offsets with packet numbers reintroduces TCP-style retransmission ambiguity and distorts loss detection and RTT estimation. **Decision/containment rule:** Keep strictly monotonic packet numbers for every transmission and track acknowledged packets by packet number independently of STREAM offsets. Proof: non-executable — the suite in `../examples/` covers the VarInt wire codec only and does not simulate packet/ACK spaces or loss recovery; see [§3](#3-monotonic-packet-numbers--eliminating-tcp-retransmission-ambiguity).
+
+## Continuity
+
+- **Previous module:** [Module 10: HTTP Evolution: Semantic Standards, HTTP/1.1 Smuggling & HTTP/2 Binary Multiplexing](10-http-1-1-and-http-2.md) shows how TCP byte-stream ordering creates transport head-of-line blocking that QUIC removes.
+- **Next module:** [Module 12: Real-Time Protocols: WebSockets, Server-Sent Events & gRPC](12-realtime-and-rpc.md) applies these transports and HTTP/2 framing to persistent bidirectional and streaming APIs.
+- **Study path:** Stop 5 of 6 (QUIC, Real-Time & Edge) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-packet-foundations-to-linux-operations).
+- **Cross-track ownership:** [architecture/system-design · Module 03 §8.1: HTTP/3 and QUIC at the Edge](../../system-design/modules/03-networking-edge-and-cdn-composition.md#81-http3-and-quic-at-the-edge) owns edge/CDN composition and rollout of HTTP/3; this track owns QUIC transport framing, connection migration, amplification limits, streams, and QPACK mechanics.
 
 ## Interview Drill
 

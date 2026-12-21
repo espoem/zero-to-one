@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import http from 'node:http';
 import dc from 'node:diagnostics_channel';
 import Fastify from 'fastify';
-import { buildApp, TokenBucket, CircuitBreaker } from './08-service.ts';
+import { buildApp, TokenBucket, CircuitBreaker } from './lib/08-service.ts';
 import { startNode } from './helpers/run-node.ts';
 
 describe('schemas: validation in, serialisation out', () => {

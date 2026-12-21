@@ -107,6 +107,8 @@ In 2015, Chris Newcombe et al. published _"How Amazon Web Services Uses Formal M
 - It gave engineers mathematical proof that performance optimizations did not compromise data durability.
 - Engineers write models in **PlusCal** (a C-like pseudo-code syntax), which compiles automatically into pure TLA+ for model checking with **TLC**.
 
+Exhaustive model checking faces the **state space explosion** problem: reachable states grow exponentially with nodes, messages in flight, and values considered ($O(V^N)$), quickly exhausting memory. Engineers manage it with bounded model instances (for example 3 nodes and 2 client values), **symmetry reduction** (treating permutations of identical node IDs as equivalent states), and the small-scope hypothesis; a green TLC run is therefore a bounded check, not a proof for all inputs.
+
 ---
 
 ## 5. Chaos Engineering: Resilience in Production
@@ -116,6 +118,58 @@ While DST and TLA+ operate before code ships, **Chaos Engineering** tests resili
 - **Principle**: Introduce controlled, randomized failures directly in production (terminating pods, introducing latency, degrading DNS) during working hours to verify that self-healing systems (Kubernetes, Envoy, Circuit Breakers) handle failures gracefully without customer-facing downtime.
 
 ---
+
+<!-- algorithm: DST_EVENT_LOOP lib=../examples/lib/12-dst.ts#DeterministicNetworkSim -->
+
+```text
+DST_EVENT_LOOP(seed, dropProbability, workload)
+1  rng <- DeterministicRNG(seed); currentTime <- 0; queue <- []; trace <- []
+2  for each (from, to, payload) in workload
+3      if rng.next() < dropProbability then continue
+4      delay <- rng.nextInt(1, 50)
+5      insert (currentTime + delay, from, to, payload) into queue sorted by timeMs
+6  while queue is not empty
+7      // invariant: currentTime is monotonically non-decreasing across dequeued events, and every state transition depends solely on seed and workload
+8      evt <- remove front of queue
+9      currentTime <- evt.timeMs
+10     append formatted evt to trace
+11     ASSERT_SAFETY_INVARIANTS()
+12 return trace
+```
+
+Eliminating wall-clock timers, OS thread scheduling, and unseeded randomness makes the entire trace a pure mathematical function of `(seed, workload)`: any invariant violation discovered during step $k$ replays identically from the printed seed. Sorting with an array takes $O(E \log E)$ per enqueue (total $O(E^2 \log E)$); swapping to a binary min-heap reduces scheduling to $O(E \log E)$ total with $O(E)$ queue space.
+
+**Optimizations:** Using a binary min-heap priority queue with deterministic tie-breaking on `(timeMs, seqId)` drops event-insert cost from $O(E \log E)$ to $O(\log E)$ while preserving strict reproducibility across equal timestamps. Checkpointing simulator memory every $M$ ticks allows binary-searching back to a failing step without replaying the entire prefix from tick $0$, trading snapshot RAM for faster root-cause debugging.
+
+Runnable TypeScript implementation: [`DeterministicNetworkSim`](../examples/lib/12-dst.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Hidden Non-Determinism Breaks Seed Replay**
+
+- **Naive assumption / failure mode:** A team builds a single-threaded simulator using a seeded PRNG for packet drops, assuming re-running a failing seed will always reproduce the exact crash.
+- **Mechanism and observable signal:** One library helper iterates over an insertion-order-sensitive object, calls `Date.now()` for a metric tag, or falls back to `Math.random()` for jitter; re-running the failing seed passes locally (`trace1 !== trace2`), leaving a non-reproducible CI flake despite running inside "DST".
+- **Production practice and trade-off:** Ban ambient time/randomness/filesystem APIs inside simulated modules (lint rules + injected clock/PRNG interfaces) and assert byte-for-byte trace equality across double-runs of random seeds in CI; this adds minor DI plumbing in exchange for guaranteed replayability.
+
+**Case 2: Fault-Injector Blind Spot Misses Torn Disk Writes**
+
+- **Naive assumption / failure mode:** A deterministic simulator tests Raft and WAL recovery under packet drops, reordering, and clean process restarts, assuming storage `write()` is atomic.
+- **Mechanism and observable signal:** In production power loss, SSDs persist half of a multi-sector WAL page or reorder un-synced writes across reboot; the service fails to start or silently truncates committed entries despite millions of green DST network-only seeds.
+- **Production practice and trade-off:** Model a virtual disk buffer separating un-`fsync`'d writes from durable sectors, randomly dropping, reordering, or corrupting un-synced tails on crash injection (as in FoundationDB and TigerBeetle VOPR); this expands test complexity and runtime but catches durability bugs before shipping.
+
+## Expert and Niche Boundary Cases
+
+- **Identical seed reproduces packet-drop trace byte-for-byte — Trigger:** Two `DeterministicNetworkSim` instances run with `seed = 0xdeadbeef` and `dropProbability = 0.3` over 20 queued messages. **Observable signal:** `sim1.deliveredTrace` deeply equals `sim2.deliveredTrace` across every timestamp, drop decision, and ordering. **Blast radius:** Any accidental ambient clock or unseeded RNG read destroys replayability when investigating rare consensus failures. **Decision/containment rule:** Pass all clocks, PRNGs, and event queues explicitly into simulated state machines and verify repeatability in CI. Proof: [`../examples/12-deterministic-simulation-testing.test.ts`](../examples/12-deterministic-simulation-testing.test.ts) › `"Identical seed reproduces byte-for-byte execution trace under simulated packet drops"` — asserts `assert.deepEqual(sim1.deliveredTrace, sim2.deliveredTrace)` with non-empty trace output.
+- **TLA-ts / TLC bounded pass misses bugs beyond enumerated domains — Trigger:** A bounded spec restricts Raft terms to `1..2`, nodes to `3`, and queue steps to `5` to keep state space finite and fast. **Observable signal:** Model checking exits `0` with zero violations inside those bounds, yet a protocol bug requiring a 4th node, 5-node Figure 8 overlap, or longer message sequence remains undetected. **Blast radius:** Teams misread a green bounded model check as a universal correctness proof across unbounded production inputs. **Decision/containment rule:** State `// Bounds:` and `// Unmodeled:` explicitly on every spec, pair bounded checks with randomized DST/Jepsen runs at larger scales, and verify every invariant with a seeded-bug negative mutant. Proof: non-executable — the local suite verifies PRNG determinism rather than running TLC state-space bounds; see [§4](#4-formal-methods-tla-and-pluscal).
+- **Liveness checking without fairness fails via stuttering cycles — Trigger:** A TLC liveness formula such as `<>LeaderElected` runs without weak fairness (`WF_vars(Next)`). **Observable signal:** The model checker immediately outputs a trivial finite-prefix counterexample where no node ever steps again (stuttering), falsely reporting a liveness bug. **Blast radius:** Engineers either disable liveness properties completely or misdiagnose fair-scheduling assumptions. **Decision/containment rule:** Separate safety invariants (`[]Inv`, no fairness needed) from temporal liveness properties (`<>P`, requiring explicit `WF`/`SF` fairness assumptions matching partial synchrony). Proof: non-executable — temporal fairness checking requires TLA+/TLC rather than the single-threaded network simulator; see [§4](#4-formal-methods-tla-and-pluscal).
+
+## Continuity
+
+- **Previous module:** [Module 11: CRDTs & Strong Eventual Consistency](11-conflict-free-replicated-data-types-crdts.md) supplies another protocol class verified with property tests and convergence checks.
+- **Next module:** [Module 13: Byzantine Fault Tolerance & Open Systems](13-byzantine-fault-tolerance-and-open-systems.md) expands the fault model from benign crash-recovery to adversarial Byzantine nodes.
+- **Study path:** Stop 6 of 6 (Verification, BFT & Capstone) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-impossibility-to-global-consensus).
+- **Cross-track ownership:** [data-systems · Module 06 §2: The Write-Ahead Logging (WAL) Protocol](../../data-systems/modules/06-durability-wal-and-crash-recovery.md#2-the-write-ahead-logging-wal-protocol) owns storage WAL durability formats; this track owns Deterministic Simulation Testing, Jepsen methodology, and formal TLA+/TLA-ts specification theory (per `.agents/OWNERSHIP.md`).
+- **Cross-track ownership:** [system-design · Module 16 §4: Conflict Resolution, Failure Detection, and Anti-Entropy Repair](../../system-design/modules/16-distributed-key-value-store.md#4-conflict-resolution-failure-detection-and-anti-entropy-repair) applies fault testing context to KV design; this track owns DST harness architecture and model-checking bounds.
 
 ## Interview Drill
 

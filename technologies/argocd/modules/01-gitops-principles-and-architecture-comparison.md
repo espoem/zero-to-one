@@ -48,38 +48,26 @@ The following comparison details their structural and operational paradigms:
 
 ## 4. Internal Mechanics and Control Loop Pseudocode
 
-The Argo CD application controller executes a continuous reconciliation loop for every registered `Application` custom resource. Below is the CLRS-style pseudocode demonstrating the core reconciliation cycle executed by the application controller.
+The Argo CD application controller executes a continuous reconciliation loop for every registered `Application` custom resource. The compliance check below evaluates whether a deployment satisfies all four OpenGitOps axioms; the controller reconciliation loop itself is described in prose around it and modeled as a bounded transition system in [`05-drift-reconciliation.tla.ts`](../examples/ts/tla/05-drift-reconciliation.tla.ts).
 
-```ts
-/**
- * Executes a single reconciliation pass for an Argo CD Application resource.
- * Loop Invariant: At the start of each iteration, live state L(t) is fetched from the
- * Kubernetes watch cache, desired state D(t) is retrieved/cached from the repo-server,
- * and the calculated diff \Delta accurately reflects all divergences.
- */
-function reconcileApplication(app: Application): ReconciliationResult {
-  const desiredState = repoServerClient.generateManifests(app.spec.source);
-  const liveState = kubernetesClusterClient.getLiveResources(app.spec.destination);
+<!-- algorithm: EVALUATEOPENGITOPSPRINCIPLES lib=../examples/ts/lib/argocd-model.ts#evaluateOpenGitOpsPrinciples -->
 
-  const normalizedDesired = normalizeManifests(desiredState, app.spec.ignoreDifferences);
-  const normalizedLive = normalizeLiveState(liveState, app.spec.ignoreDifferences);
-
-  const diff = calculateDiff(normalizedDesired, normalizedLive);
-
-  if (diff.hasDivergence) {
-    app.status.sync.status = 'OutOfSync';
-    if (app.spec.syncPolicy?.automated && app.spec.syncPolicy.automated.selfHeal) {
-      executeSync(diff, app.spec.syncPolicy.automated.prune);
-      app.status.sync.status = 'Synced';
-    }
-  } else {
-    app.status.sync.status = 'Synced';
-  }
-
-  updateApplicationStatus(app);
-  return { status: app.status.sync.status, diffCount: diff.items.length };
-}
+```text
+EVALUATEOPENGITOPSPRINCIPLES(params)
+ 1  score ← 0
+ 2  for each axiom a in (declarative, versionedAndImmutable, pulledAutomatically, continuouslyReconciled)
+ 3      if params[a] = true
+ 4          score ← score + 1
+ // invariant: score equals the number of satisfied axioms among those examined so far, so 0 <= score <= 4 on every iteration
+ 5  compliant ← (score = 4)
+ 6  return (compliant, score)
 ```
+
+**Optimizations:** The check inspects a fixed four-field record and cannot short-circuit because the score must report partial compliance as well as the final verdict; evaluating all four booleans costs only four comparisons. The trade-off is that callers must supply every axiom explicitly instead of relying on defaults.
+
+**Complexity:** $O(1)$ time and $O(1)$ space for the fixed four-axiom record.
+
+**Implementation:** [`argocd-model.ts`](../examples/ts/lib/argocd-model.ts) exports `evaluateOpenGitOpsPrinciples`, verified by the suite in [`../examples/ts/01-gitops-principles-and-architecture-comparison.test.ts`](../examples/ts/01-gitops-principles-and-architecture-comparison.test.ts).
 
 ## 5. Version History and Then vs Now
 
@@ -102,6 +90,39 @@ When deploying GitOps at enterprise scale with Argo CD, practitioners frequently
 1. **Auto-Sync Prune Disasters**: Enabling `selfHeal: true` alongside `prune: true` without explicit safeguard annotations (`argocd.argoproj.io/sync-options: Prune=false` or `PruneLast`) can lead to catastrophic resource deletion if a Git commit accidentally removes directory contents or renders an empty manifest list.
 2. **Resource Tracking Conflicts (v2 to v3 Migration)**: Upgrading clusters from v2.x to v3.x introduces tracking annotation updates. If existing workloads are tracked solely by labels, changing tracking modes without running migration hooks can result in orphaned resources or duplicate reconciliation loops.
 3. **Secret Sprawl in Repositories**: Storing raw Base64-encoded Kubernetes secrets directly in Git violates OpenGitOps immutability and security axioms; operators must enforce Sealed Secrets, External Secrets Operator, or SOPS-encrypted manifests decrypted via sidecar CMPs.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Emergency hotfix applied with `helm upgrade` never reaches Git and is reverted**
+
+- **Naive assumption / failure mode:** The team believes Git is the source of truth because normal releases pass through pull requests, yet an on-call engineer patches a Deployment directly with `helm upgrade` during an incident.
+- **Mechanism and observable signal:** The pull agent continuously compares $D(t)$ from Git with $L(t)$; because the hotfix bypassed Git, the next reconciliation reports `OutOfSync` and self-heal restores the stale Git revision, observable as a workload spec rolling back while Git history shows no hotfix commit.
+- **Production practice and trade-off:** Route every production change through a Git commit or pull request, even during incidents, and disable self-heal only inside a declared break-glass window; the trade-off is slower incident edits in exchange for an auditable rollback path.
+
+**Case 2: A pull agent reports `Synced` while the cluster API server is unreachable**
+
+- **Naive assumption / failure mode:** Operators treat a dashboard `Synced` badge as proof that the live cluster matches Git.
+- **Mechanism and observable signal:** Reconciliation compares desired manifests with live state fetched from the Kubernetes API or watch cache; when fetches fail, no fresh diff can be computed and the last known status or an `Unknown`/error condition persists, observable as a stale `lastSyncedAt` or API error events while the badge stays green.
+- **Production practice and trade-off:** Alert on reconciliation freshness and API error rates rather than only on the sync badge, and page when no successful comparison has occurred within the expected polling window; the trade-off is extra alert noise against false confidence during control-plane outages.
+
+**Case 3: A CI runner with cluster-admin credentials becomes the real deployment authority**
+
+- **Naive assumption / failure mode:** A team keeps `kubectl apply` in CI as a fallback while claiming GitOps because manifests also live in Git.
+- **Mechanism and observable signal:** Push pipelines hold privileged cluster credentials outside the cluster, so live state can diverge from Git at any time and the outbound-only pull boundary is lost; observable as inbound API server writes from CI runner identities and resources missing from the Git commit that supposedly owns them.
+- **Production practice and trade-off:** Remove write credentials from CI and let an in-cluster agent pull from Git with read-only repository credentials; the trade-off is that clusters must be able to reach Git or registries outbound and the agent lifecycle itself becomes production infrastructure.
+
+## Expert and Niche Boundary Cases
+
+- **Partial OpenGitOps compliance is still non-compliant — Trigger:** a team implements declarative, versioned, and continuously reconciled state but skips automatic pulling by requiring a human to click a sync button. **Observable signal:** the compliance evaluation returns `compliant: false` with `score: 3` even though three axioms pass. **Blast radius:** every environment sharing the design inherits a manual gate that invalidates GitOps claims and exam answers. **Decision/containment rule:** require all four axioms for a GitOps designation and describe partial systems as declarative delivery with a pull component. Proof: [`../examples/ts/01-gitops-principles-and-architecture-comparison.test.ts`](../examples/ts/01-gitops-principles-and-architecture-comparison.test.ts) › `"01-gitops-principles-and-architecture-comparison: OpenGitOps 4 Principles"` — the assertions reject a three-of-four record (`compliant: false`, `score: 3`) and accept only the all-true record.
+- **An empty rendered manifest set is treated as desired absence — Trigger:** a values typo causes the chart to render zero resources on the next commit. **Observable signal:** the diff shows every previously managed object as absent and, with automated pruning, deletion events fire against the broken revision. **Blast radius:** all live workloads owned by that Application can be pruned from the cluster. **Decision/containment rule:** fail CI on an empty render for production Applications and treat prune as a separately reviewed capability. Proof: non-executable — rendering and pruning decisions run inside the application controller, not in the four-axiom compliance helper; see [§2](#2-push-vs-pull-cicd-architecture).
+- **A webhook-triggered apply is misclassified as pull GitOps — Trigger:** a design review hears that a CI job runs immediately after a merge, so the pipeline is called GitOps without checking who writes to the cluster. **Observable signal:** the write path originates from an external CI identity while no in-cluster controller watches for drift. **Blast radius:** manual cluster edits persist indefinitely because no agent reconciles live state back to Git. **Decision/containment rule:** classify by who initiates the write and who owns continuous reconciliation, not by whether Git stores manifests. Proof: non-executable — architectural classification has no runtime assertion in the hermetic suite; see [§1](#1-introduction-and-formal-foundations).
+
+## Continuity
+
+- **Next module:** [Module 02: Argo CD Architecture and Internals](02-argocd-architecture-and-controllers.md) decomposes the pull agent into API server, repo-server, application controller, and Redis that this module introduces abstractly.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md) starts the ordered route here at the GitOps principles stop.
+- **Cross-track ownership:** [kubernetes · Module 01 §1: Formal Foundations: Cybernetics and Level-Triggered Reconciliation](../../kubernetes/modules/01-declarative-api-and-reconciliation.md#1-formal-foundations-cybernetics-and-level-triggered-reconciliation) owns level-triggered reconciliation theory; this track adds pull-based GitOps agent topology and the OpenGitOps axioms.
+- **Cross-track ownership:** [gitlab-ci · Module 07 §4: GitOps Handoff Architecture (The Clean CI/CD Boundary)](../../gitlab-ci/modules/07-deployments-environments-and-gitops-handoff.md#4-gitops-handoff-architecture-the-clean-cicd-boundary) owns the CI-to-Git handoff contract; this track owns the cluster-side agent that consumes the committed desired state.
 
 ## Interview Drill
 

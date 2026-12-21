@@ -1,8 +1,8 @@
 // Module 05: MULTI/EXEC semantics (no rollback, EXECABORT, WATCH) and Lua script logic.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MiniRedis, evalScript, loadScript, CommandError } from './src/lua.ts';
-import { VersionedRedis, Connection } from './src/multi.ts';
+import { MiniRedis, evalScript, loadScript, CommandError } from './lib/lua.ts';
+import { VersionedRedis, Connection } from './lib/multi.ts';
 
 test('MULTI/EXEC: a runtime error does not roll back the other commands', () => {
   const db = new VersionedRedis();

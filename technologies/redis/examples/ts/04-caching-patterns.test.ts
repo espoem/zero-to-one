@@ -2,8 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { FakeKV, CacheAside, getWithLock, jitteredTtl, type Envelope } from './src/cache.ts';
-import { mulberry32 } from './src/zset.ts';
+import { FakeKV, CacheAside, getWithLock, jitteredTtl, type Envelope } from './lib/cache.ts';
+import { mulberry32 } from './lib/zset.ts';
 
 test('stampede: 100 concurrent misses cause 100 loads without coalescing, 1 with it', async () => {
   for (const coalesce of [false, true]) {

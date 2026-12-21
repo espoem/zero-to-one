@@ -4,7 +4,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { connect, needDedicated, needVersion, k, shutdown } from './harness.ts';
-import { parseKeysizes } from '../src/keyspace.ts';
+import { parseKeysizes } from '../lib/keyspace.ts';
 
 after(shutdown);
 

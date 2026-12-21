@@ -109,6 +109,32 @@ Network\r\n
 - The chunk data follows, terminated by `\r\n`.
 - Transmission terminates with a **terminal chunk of size zero (`0\r\n`)**, followed by optional trailing headers and a final `\r\n`.
 
+Implementation: [`../examples/lib/10-http-framing.ts`](../examples/lib/10-http-framing.ts) exports `parseChunkedBody`, `encodeHTTP2FrameHeader`, `parseHTTP2FrameHeader`, and `HpackDynamicTable`.
+
+<!-- algorithm: HTTP_CHUNKED_DECODE lib=../examples/lib/10-http-framing.ts#parseChunkedBody -->
+
+```text
+HTTP_CHUNKED_DECODE(buffer)
+  // invariant: each iteration consumes exactly one hex size line, that many payload bytes, and the CRLF after the chunk; a zero size terminates the loop
+  1 offset <- 0; chunks <- empty list
+  2 while offset < length(buffer) do
+  3   crlf <- find(buffer, "\r\n", offset)
+  4   if crlf = -1 then break
+  5   size_text <- ascii(buffer[offset .. crlf - 1])
+  6   chunk_size <- parse_hex_int(size_text)
+  7   if chunk_size is invalid then return ERROR
+  8   offset <- crlf + 2
+  9   if chunk_size = 0 then break
+  10   append buffer[offset .. offset + chunk_size - 1] to chunks
+  11   offset <- offset + chunk_size + 2
+  12 end while
+  13 return concatenate(chunks)
+```
+
+**Complexity:** $O(B)$ over $B$ input bytes (linear scan plus one concatenation).
+
+**Optimizations:** Parsing each chunk size line only up to the next CRLF avoids splitting the whole message eagerly; collecting byte slices and concatenating once avoids quadratic buffer growth. The trade-off is that the parser is permissive about missing trailing CRLFs and does not reject conflicting `Content-Length` headers, which request-smuggling defenses must enforce before decoding a chunked body.
+
 ### The Pipelining Failure
 
 HTTP/1.1 supports **Keep-Alive Persistent Connections**, allowing multiple consecutive requests over a single TCP socket. To improve throughput, HTTP/1.1 proposed **Pipelining**: sending requests 1, 2, and 3 back-to-back without waiting for response 1.
@@ -199,6 +225,23 @@ HTTP/2 Frame Layout (Fixed 9-Byte Header + Variable Payload):
 
 ---
 
+<!-- algorithm: HTTP2_FRAME_HEADER lib=../examples/lib/10-http-framing.ts#parseHTTP2FrameHeader -->
+
+```text
+HTTP2_FRAME_HEADER(buffer)
+  // invariant: header parse reads exactly 9 bytes and masks the reserved MSB of Stream Identifier so only the 31-bit ID is returned
+  1 if length(buffer) < 9 then return ERROR "truncated HTTP/2 frame header"
+  2 length <- (buffer[0] << 16) | (buffer[1] << 8) | buffer[2]
+  3 type <- buffer[3]
+  4 flags <- buffer[4]
+  5 stream_id <- read_u32_be(buffer, 5) bitwise_and 0x7fffffff
+  6 return (length, type, flags, stream_id)
+```
+
+**Complexity:** $O(1)$ time and $O(1)$ space (fixed 9-byte header decode).
+
+**Optimizations:** Decoding the 24-bit length from three byte shifts and masking the 31-bit stream ID in one word read avoids variable-length parsing and lets a receiver read frame boundaries before copying payload. The trade-off is that the 9-byte parse must be paired with a buffered byte stream because a frame payload can span many TCP segments.
+
 ## 5. Full-Duplex Multiplexing & Stream States
 
 In HTTP/2, a single TCP connection hosts dozens or hundreds of concurrent, bidirectional **Streams**. A stream is an independent, bidirectional sequence of frames exchanged between client and server.
@@ -280,6 +323,25 @@ _Step-by-step mechanics:_ (1) Common fields hit the 61-entry immutable Static Ta
 
 ---
 
+<!-- algorithm: HPACK_DYNAMIC_TABLE lib=../examples/lib/10-http-framing.ts#HpackDynamicTable -->
+
+```text
+HPACK_DYNAMIC_TABLE(table, name, value)
+  // invariant: sum of (name bytes + value bytes + 32) over retained entries never exceeds maxSizeBytes; newest entry is at index 62
+  1 entry_size <- utf8_byte_length(name) + utf8_byte_length(value) + 32
+  2 while table.current_size_bytes + entry_size > table.max_size_bytes and length(table.entries) > 0 do
+  3   evicted <- remove_last(table.entries)  // FIFO: oldest entry sits at the tail
+  4   table.current_size_bytes <- table.current_size_bytes - (utf8_byte_length(evicted.name) + utf8_byte_length(evicted.value) + 32)
+  5 end while
+  6 prepend (name, value) to table.entries
+  7 table.current_size_bytes <- table.current_size_bytes + entry_size
+  8 return table
+```
+
+**Complexity:** Amortized $O(1)$ per insertion; each entry is inserted and evicted at most once, and lookup by index is $O(1)$.
+
+**Optimizations:** Storing newest entries at the head makes dynamic index 62 a constant-offset array lookup while eviction pops the tail; accounting size on insert and evict avoids scanning entries to compute table size. The trade-off is that the dynamic table is connection-wide mutable state, so a dropped stream that inserted an entry must be synchronized before another stream can reference it — the pressure that QPACK later removes by moving updates onto a dedicated encoder stream.
+
 ## 7. The Rapid Reset Attack (CVE-2023-44487)
 
 In October 2023, cloud providers (Google, Cloudflare, AWS) disclosed the largest Distributed Denial of Service (DDoS) attack in Internet history, peaking at **398 million requests per second**. The attack exploited an architectural blind spot in the HTTP/2 protocol specification known as **Rapid Reset (CVE-2023-44487)**.
@@ -342,6 +404,39 @@ TCP Receiver Buffer: BLOCKS ALL STREAMS! (Streams 4 and 5 must wait for retransm
 | **Transport Dependency** | Strictly tied to TCP transport in-order byte stream. | Migrating to QUIC/UDP (HTTP/3) to eliminate transport HOL blocking. | Resolves multi-stream stalling caused by single-packet drops on modern mobile links. |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: HTTP/2-to-HTTP/1.1 Downgrade Reintroduces Request Smuggling**
+
+- **Naive assumption / failure mode:** An edge proxy terminates HTTP/2 and assumes that downgrading to HTTP/1.1 for legacy backends preserves unambiguous framing because the client spoke binary HTTP/2.
+- **Mechanism and observable signal:** The proxy maps HTTP/2 pseudo-headers into HTTP/1.1 headers, and if it forwards both `Transfer-Encoding` and `Content-Length` or accepts ambiguous header names, the backend picks a different delimiter than the proxy; subsequent requests on the reused upstream connection are desynchronized, showing up as unexplained 400 responses or misrouted responses for other users.
+- **Production practice and trade-off:** Normalize and reject messages with conflicting framing headers at the proxy, strip or reconstruct hop-by-hop headers during translation, and prefer end-to-end HTTP/2 where possible; strict translation breaks noncompliant clients and legacy backends unless they are upgraded alongside the edge policy.
+
+**Case 2: HPACK Dynamic Table Desynchronization After a Reset Stream**
+
+- **Naive assumption / failure mode:** A receiver discards state for a reset HTTP/2 stream and assumes that skipping decoding of that stream's header block cannot affect future streams.
+- **Mechanism and observable signal:** HPACK dynamic table insertions are connection-wide and ordered on the TCP stream; if a header block that inserted an entry is not processed, a later stream's reference resolves to the wrong table index or fails decompression, producing connection-level `COMPRESSION_ERROR` and tearing down all multiplexed streams.
+- **Production practice and trade-off:** Always process HPACK state for every complete header block on the connection even when the associated stream is already closed or reset, and bound dynamic table size and concurrency; keeping connection-wide compression state preserves wire efficiency but couples stream lifetime to a single connection-level dependency.
+
+**Case 3: Pipelined Responses Buffer Memory Behind One Slow Request**
+
+- **Naive assumption / failure mode:** A server or proxy enables HTTP/1.1 pipelining to improve connection utilization, assuming responses can be generated as fast as requests queue.
+- **Mechanism and observable signal:** FIFO ordering requires the server to buffer responses to fast requests until the slow first request completes; per-connection memory grows with queued pipelined responses, producing client timeouts or memory pressure on a few connections while CPU is idle.
+- **Production practice and trade-off:** Disable HTTP/1.1 pipelining and let clients open separate connections or use HTTP/2 stream multiplexing, and cap per-connection buffered bytes; bounded buffering protects the server but causes clients to see connection resets or retries when they pipeline aggressively.
+
+## Expert and Niche Boundary Cases
+
+- **Chunked transfer decoding consumes hex sizes and terminal zero chunk — Trigger:** A chunked body contains `7\r\nMozilla\r\n9\r\nDeveloper\r\n0\r\n\r\n`. **Observable signal:** Parsing each size line yields exactly 7 bytes `Mozilla` and 9 bytes `Developer`, stops at the zero-size chunk, and returns the concatenated payload with no residual chunk framing. **Blast radius:** Misreading the CRLF after each chunk or failing to stop at size zero makes a smuggled suffix appear as body data or triggers parse errors on valid streamed responses. **Decision/containment rule:** Parse the hex size up to the next CRLF, require the exact chunk payload plus trailing CRLF, and terminate on size zero. Proof: [`../examples/10-http-framing-and-hpack.test.ts`](../examples/10-http-framing-and-hpack.test.ts) › `"correctly parses an HTTP/1.1 Chunked Transfer Encoding payload"` — asserts the assembled payload equals `MozillaDeveloper`.
+- **HTTP/2 9-byte frame header round-trips length, type, flags, and 31-bit stream ID — Trigger:** A HEADERS frame with payload length 256, type `0x01`, flags `0x05`, and stream ID 3 is serialized to the 9-byte header and parsed back. **Observable signal:** The encoded header is exactly 9 bytes and parsing returns length 256, type 1, flags 5, and stream id 3 with the reserved bit excluded. **Blast radius:** A 24-bit length or 31-bit stream-id decoding error corrupts frame boundaries and demultiplexing for every stream on the connection. **Decision/containment rule:** Encode and decode the three-byte big-endian length, one-byte type, one-byte flags, and masked 31-bit stream ID in fixed positions. Proof: [`../examples/10-http-framing-and-hpack.test.ts`](../examples/10-http-framing-and-hpack.test.ts) › `"encodes and decodes an HTTP/2 9-byte frame header"` — asserts encoded length 9 and parsed `{ length: 256, type: 0x01, flags: 0x05, streamId: 3 }`.
+- **HPACK static lookups plus dynamic table insertion at index 62 — Trigger:** A dynamic table configured to 256 bytes performs static lookups for `:method: GET` (index 2) and `:status: 200` (index 8), then inserts `x-custom-tenant: tenant-12345`. **Observable signal:** Static lookups return the exact immutable pairs, and the newly inserted pair is returned at dynamic index 62. **Blast radius:** Shifting the dynamic index base or mutating the static table breaks interoperability with every peer's HPACK decoder. **Decision/containment rule:** Index static entries 1..61 from the immutable table and dynamic entries starting at 62 from the newest-first table with capacity-bounded FIFO eviction. Proof: [`../examples/10-http-framing-and-hpack.test.ts`](../examples/10-http-framing-and-hpack.test.ts) › `"manages HPACK static lookups and dynamic table FIFO sliding-window insertion"` — asserts get(2) is `[':method','GET']`, get(8) is `[':status','200']`, and get(62) is the inserted custom header.
+
+## Continuity
+
+- **Previous module:** [Module 09: TLS 1.3 Wire Architecture, Handshake Mechanics & Post-Quantum Cryptography](09-tls-1-3-and-pki-on-the-wire.md) encrypts the transport records that carry HTTP/1.1 and HTTP/2 messages.
+- **Next module:** [Module 11: QUIC Transport, HTTP/3 Architecture & Non-Blocking Streams](11-quic-and-http-3.md) replaces TCP's byte stream to remove the transport-layer head-of-line blocking identified here.
+- **Study path:** Stop 4 of 6 (Naming, TLS & HTTP Framing) in [STUDY-PATH.md](../STUDY-PATH.md#1-ordered-route-six-stops-from-packet-foundations-to-linux-operations).
+- **Cross-track ownership:** [architecture/system-design · Module 04 §1.3: API Error Contracts and Retry Semantics](../../system-design/modules/04-api-design-data-modeling-and-id-generation.md#13-api-error-contracts-and-retry-semantics) owns API contract design, error-envelope semantics, and safe retry policy; this track owns HTTP/1.1/2 framing, chunked encoding, request-smuggling mechanics, stream multiplexing, and HPACK compression.
 
 ## Interview Drill
 

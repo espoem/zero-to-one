@@ -238,6 +238,59 @@ Query plan instability caused by minor statistics fluctuations has long been a p
 
 ---
 
+## Selinger Scan-Cost Estimation Procedure
+
+<!-- algorithm: ESTIMATE_SCAN_COST lib=../examples/lib/07-cost-model.ts#chooseScanMethod -->
+
+```text
+ESTIMATE_SCAN_COST(stats, params)
+1   1. // invariant: all cost terms share the sequential 8 KB page read unit (seqPageCost = 1.0)
+2   2. seqCost ← stats.pages · params.seqPageCost
+3   3.         + stats.tuples · (params.cpuTupleCost + params.cpuOperatorCost)
+4   4. absCorr ← min(1, |stats.correlation|)
+5   5. hit ← clamp(stats.hitRatio, 0, 1)
+6   6. heapFetch ← params.randomPageCost · (1 − hit) · (1 − absCorr)
+7   7.           + params.seqPageCost · absCorr + params.cpuTupleCost
+8   8. idxCost ← stats.indexPages · params.randomPageCost + stats.matchedTuples · heapFetch
+9   9. if idxCost < seqCost then return ("IndexScan", seqCost, idxCost)
+10   10. return ("SeqScan", seqCost, idxCost)
+```
+
+The invariant ensures index and sequential costs are commensurable because `absCorr` interpolates linearly between random and sequential page reads while `hit` discounts misses served from `shared_buffers`. Evaluation is $O(1)$ time and $O(1)$ space. Implemented in [`../examples/lib/07-cost-model.ts`](../examples/lib/07-cost-model.ts).
+
+**Optimizations:** Clamping `hitRatio` to `[0, 1]` and `|correlation|` to `[0, 1]` prevents pathological negative cost terms from misconfigured estimates (trade-off: extreme bimodal physical layouts are averaged into a single scalar `r`, which can still mislead bitmap vs. index-scan choices); setting `randomPageCost = 1.1` aligns SSD latency with the cost unit (trade-off: over-favors random index fetches if cold HDD or network-throttled block storage sits beneath the cluster).
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `effective_cache_size` left at default distorting index-scan costing across large RAM hosts**
+
+- **Naive assumption / failure mode:** Operators tune `shared_buffers` and `random_page_cost` for a 128 GB host but leave `effective_cache_size` at its 4 GB default, assuming it only affects memory allocation.
+- **Mechanism and observable signal:** `effective_cache_size` allocates zero memory; it tells the planner how much combined `shared_buffers` plus OS page cache is likely warm (driving the estimated cache-hit term in index scans). Leaving it low makes the planner expect constant cold random reads and favor `Seq Scan` or `Hash Join` even when the working set fits in RAM.
+- **Production practice and trade-off:** Set `effective_cache_size` to roughly 50–75% of host RAM (reflecting `shared_buffers` plus typical page cache); overstating it on memory-starved multi-tenant hosts risks picking random index scans that thrash physical disks.
+
+**Case 2: Default `default_statistics_target = 100` flattening long-tail skew after major ingestion**
+
+- **Naive assumption / failure mode:** Teams run `ANALYZE` regularly and trust that catalog MCVs and histograms capture rare skew spikes on multi-billion-row columns.
+- **Mechanism and observable signal:** At `default_statistics_target = 100`, PostgreSQL samples ~30,000 rows and retains at most 100 MCV entries and 100 histogram buckets; values falling outside the top 100 share an averaged residual selectivity, causing `EXPLAIN (ANALYZE)` to show 100× row misestimates (`rows=15` vs `actual rows=15000`) and poor nested-loop join picks.
+- **Production practice and trade-off:** Increase `ALTER TABLE ... ALTER COLUMN ... SET STATISTICS 1000` (up to 10,000) selectively on skewed join/filter keys rather than globally; higher targets slightly lengthen `ANALYZE` duration and widen `pg_statistic` catalog lookups in exchange for tighter plan accuracy.
+
+## Expert and Niche Boundary Cases
+
+- **`random_page_cost` HDD default flips SSD plans to `SeqScan` — Trigger:** Running with default `random_page_cost = 4.0` on NVMe SSDs for a moderately selective lookup (`800` of `100,000` rows across `1,000` pages, low physical correlation `0.1`). **Observable signal:** Cost model selects `SeqScan` under `4.0` and flips to `IndexScan` when calibrated to `1.1` with identical sequential cost. **Blast radius:** Elevated scan CPU and buffer-cache churn across OLTP queries that should use indexes. **Decision/containment rule:** Calibrate `random_page_cost = 1.1` (or `1.2–1.5` for networked cloud volumes) after verifying storage read-latency profiles. Proof: [`../examples/07-cost-model.test.ts`](../examples/07-cost-model.test.ts) › `"lowering random_page_cost from 4.0 to 1.1 flips planner cost choice from SeqScan to IndexScan"` — asserts HDD params pick `SeqScan` and NVMe params pick `IndexScan`.
+- **PostgreSQL 18 `EXPLAIN (ANALYZE)` emits `Buffers:` automatically — Trigger:** Scripts or parsers built for PostgreSQL ≤17 expect `EXPLAIN (ANALYZE)` without `BUFFERS` to omit buffer statistics lines. **Observable signal:** Output now includes `Buffers: shared hit=...` lines even without requesting `BUFFERS`. **Blast radius:** Brittle regex parsers in CI plan-regression checks break after upgrading to PG18. **Decision/containment rule:** Switch automated plan parsers to `FORMAT JSON` rather than scraping indented text plans. Proof: [`../examples/07-cost-model.test.ts`](../examples/07-cost-model.test.ts) › `"PostgreSQL 18 EXPLAIN ANALYZE includes Buffers output without specifying the BUFFERS option"` — asserts plain `EXPLAIN (ANALYZE)` matches `/Buffers:/`.
+- **Correlated columns cause order-of-magnitude underestimate without `CREATE STATISTICS` — Trigger:** Filtering on two strongly dependent columns (`make = 'Audi' AND model = 'A4'`) with only single-column `ANALYZE` statistics. **Observable signal:** Planner multiplies marginal selectivities and predicts far fewer than the actual `100` rows; adding `(dependencies, mcv)` extended statistics brings the estimate close to `100`. **Blast radius:** Nested-loop explosions on production joins when underestimated row counts cascade through multi-table trees. **Decision/containment rule:** Create targeted multivariate statistics objects whenever `EXPLAIN (ANALYZE)` shows repeated multi-predicate misestimates by >10×. Proof: [`../examples/07-cost-model.test.ts`](../examples/07-cost-model.test.ts) › `"extended statistics CREATE STATISTICS improves correlated column row estimate in catalog"` — asserts estimate jumps from `< 50` before `CREATE STATISTICS` to `[80, 120]` after `ANALYZE`.
+
+## Continuity
+
+- **Previous module:** [Module 06: Indexing Strategies, Access Methods & Physical Storage](06-indexing-in-depth.md)
+- **Next module:** [Module 08: Concurrency Control, MVCC Internals, Isolation & Locking](08-concurrency-mvcc-and-isolation.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — Ordered route stop 7 (Selinger cost model, `pg_stats`, extended stats, `EXPLAIN`, plan caching, JIT).
+- **Cross-track ownership:** [data-systems · Module 04 §1: Operating System Page Cache versus DBMS Buffer Pool: The Double Buffering Dilemma](../../../architecture/data-systems/modules/04-buffer-management-and-operating-system-io.md#1-operating-system-page-cache-versus-dbms-buffer-pool-the-double-buffering-dilemma) owns cache/I/O cost context; this track owns PostgreSQL's `seq_page_cost`/`random_page_cost`, `pg_statistic_ext`, `EXPLAIN (ANALYZE, BUFFERS)`, `plan_cache_mode`, and JIT defaults.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. Why should `random_page_cost` be changed from 4.0 to 1.1 on modern production database servers?</summary>

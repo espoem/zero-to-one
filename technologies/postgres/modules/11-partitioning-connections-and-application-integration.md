@@ -189,16 +189,17 @@ sequenceDiagram
 
 ## 6. Zero-Downtime Schema Evolution: The Expand-Contract Pattern
 
-Modifying columns or constraints on live production databases with terabytes of data must never break older versions of application microservices during rolling deployments.
+Modifying columns or constraints on live production databases with terabytes of data must never break older versions of application microservices during rolling deployments. The cross-cutting expand-and-contract DDL sequence is owned by [system-design · Module 11 §7.2: Expand-and-Contract Schema Migration Sequence](../../../architecture/system-design/modules/11-reliability-slos-observability-and-dr.md#72-expand-and-contract-schema-migration-sequence); this section adds only the PostgreSQL-specific DDL details.
 
 ```mermaid
 flowchart TD
     subgraph ExpandContract["Phased Zero-Downtime Migration Lifecycle"]
-        Phase1["1. Expand Phase<br/>• Add new column or table in database<br/>• Deploy App v1: writes to both old and new columns"]
-        Phase2["2. Backfill Phase<br/>• Background worker migrates historical data from old to new<br/>• Deploys App v2: reads from new column, writes to new column"]
-        Phase3["3. Contract Phase<br/>• Drop old column or constraints safely without service interruption"]
+        Phase1["1. Expand Phase<br/>• Add new nullable column or table in database<br/>• DDL only; no application writes yet"]
+        Phase2["2. Dual-Write and Backfill Phase<br/>• Deploy App v1: writes both old and new columns, still reads old<br/>• Batched background backfill migrates historical rows"]
+        Phase3["3. Switch Reads Phase<br/>• Deploy App v2: reads from new column while still dual-writing<br/>• Old binary remains safe to roll back to"]
+        Phase4["4. Contract Phase<br/>• After rollback window closes, stop old-column writes<br/>• Drop old column or constraints safely"]
 
-        Phase1 --> Phase2 --> Phase3
+        Phase1 --> Phase2 --> Phase3 --> Phase4
     end
 ```
 
@@ -221,6 +222,36 @@ flowchart TD
 | **Partition Pruning** | Static plan-time pruning only | Run-time pruning for joins & prepared statements | Parallel worker partition pruning optimizations |
 | **PgBouncer Prepared Stmts** | Broken in Transaction Mode | Broken unless session mode used | Native support via prepared statement tracking (PgBouncer $\ge$ 1.21) |
 | **Adding Columns with Default** | Full table rewrite | Instant catalog update (PG11+) | Instant catalog update for constant and volatile defaults |
+
+---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: `plan_cache_mode` disabling run-time partition pruning or failing `PREPARE` across PgBouncer**
+
+- **Naive assumption / failure mode:** Teams place PgBouncer in transaction pooling mode in front of a partitioned table and assume server-side prepared statements prune identically on every request.
+- **Mechanism and observable signal:** Older poolers (< 1.21) raise `ERROR: prepared statement ... does not exist` or collide names across pooled backends; even with PgBouncer ≥ 1.21 protocol tracking, generic plans rely on **run-time** pruning (`Subplans Removed: N` in `EXPLAIN (ANALYZE)`), and large partition counts (thousands) inflate planning lock/CPU overhead when `enable_partition_pruning` cannot eliminate partitions at plan time.
+- **Production practice and trade-off:** Keep partition counts reasonable (hundreds rather than tens of thousands), confirm PgBouncer ≥ 1.21 with `max_prepared_statements > 0` (or disable unnamed/named caching when unneeded), and inspect `Subplans Removed` in `EXPLAIN (ANALYZE)`; limiting partition count trades slightly larger individual partitions for lower planner memory and locking latency.
+
+**Case 2: `DETACH PARTITION CONCURRENTLY` left pending after interruption**
+
+- **Naive assumption / failure mode:** Operators cancel a slow `ALTER TABLE ... DETACH PARTITION ... CONCURRENTLY` assuming the parent and child table cleanly roll back to their prior attached state.
+- **Mechanism and observable signal:** Because concurrent detach runs across two transactions, interrupting the second step leaves the partition marked as **pending detach** (`pg_inherits.inhdetachpending = true`); queries still exclude/scan inconsistently and subsequent `DROP TABLE` or re-detach fails until `ALTER TABLE ... DETACH PARTITION ... FINALIZE` completes.
+- **Production practice and trade-off:** Alert on `pg_inherits WHERE inhdetachpending = true` and finish interrupted detaches with `FINALIZE` after clearing long-running readers; two-phase detach avoids prolonged `ACCESS EXCLUSIVE` locks at the cost of explicit pending-state recovery.
+
+## Expert and Niche Boundary Cases
+
+- **Global `PRIMARY KEY` / `UNIQUE` omission of partition key fails DDL — Trigger:** DDL defines `PRIMARY KEY (id)` on a table declared `PARTITION BY RANGE (event_date)`. **Observable signal:** PostgreSQL rejects table creation immediately with `must include all partitioning columns`. **Blast radius:** Blocks naive sharding/partitioning migrations of existing tables with single-column UUID/bigint primary keys. **Decision/containment rule:** Include the partition key in every unique/primary key (`PRIMARY KEY (event_date, id)`) or enforce global uniqueness via a separate lookup table if strictly required. Proof: [`../examples/11-partitioning-connections.test.ts`](../examples/11-partitioning-connections.test.ts) › `"partitioned table rejects PRIMARY KEY or UNIQUE constraint that omits the partition key"` — asserts `CREATE TABLE` rejects with `/must include all partitioning columns/i`.
+- **Overlapping `DEFAULT` partition blocks attaching new child partitions — Trigger:** Rows matching `2026-05-10` already live in `logs_p_default` when DDL tries to create `logs_p_2026` covering `['2026-01-01', '2027-01-01')`. **Observable signal:** Partition creation/attach fails because the default partition contains rows violating the new negated constraint, scanning the default partition while holding locks. **Blast radius:** Blocks automated rolling partition creation jobs and causes incoming writes to spill silently into `DEFAULT` after midnight/month rollover. **Decision/containment rule:** Pre-create future partitions well ahead of time via cron/automation and avoid relying on `DEFAULT` partitions on high-write time-series tables (or drain `DEFAULT` rows into staging before attaching). Proof: [`../examples/11-partitioning-connections.test.ts`](../examples/11-partitioning-connections.test.ts) › `"attaching a range partition fails when DEFAULT partition already holds overlapping rows"` — asserts creating the overlapping 2026 partition rejects because `logs_p_default` holds `2026-05-10`.
+- **`SET LOCAL` isolation boundary under transaction pooling — Trigger:** A transaction sets `SET LOCAL app.tx_scope = 'tenant_42'` instead of session-scoped `SET` prior to `COMMIT`. **Observable signal:** Inside the transaction `current_setting('app.tx_scope', true)` returns `'tenant_42'`; immediately after `COMMIT` on the same backend it resets to `null` / `''`. **Blast radius:** Using session `SET` instead leaks tenant scope to the next unrelated client borrowing the pooled backend under PgBouncer transaction pooling. **Decision/containment rule:** Restrict per-request GUCs strictly to `SET LOCAL` inside explicit `BEGIN ... COMMIT` blocks and reject bare `SET` in application pooling helpers. Proof: [`../examples/11-partitioning-connections.test.ts`](../examples/11-partitioning-connections.test.ts) › `"SET LOCAL resets session GUC at transaction boundary matching safe PgBouncer transaction pooling"` — asserts value is `'tenant_42'` inside the transaction and `null`/empty after `COMMIT`.
+
+## Continuity
+
+- **Previous module:** [Module 10: Server Programming, Functions, Procedures & Security Architecture](10-server-programming-and-security.md)
+- **Next module:** [Module 12: Durability, Write-Ahead Logging, Backup & Point-In-Time Recovery](12-durability-backup-and-pitr.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — Ordered route stop 11 (declarative partitioning, PgBouncer, Extended Query Protocol, Expand-Contract DDL).
+- **Cross-track ownership:** [system-design · Module 11 §7.2: Expand-and-Contract Schema Migration Sequence](../../../architecture/system-design/modules/11-reliability-slos-observability-and-dr.md#72-expand-and-contract-schema-migration-sequence) owns the cross-cutting expand-and-contract rollout sequence; this track adds PostgreSQL's `NOT VALID`/`VALIDATE`, `CONCURRENTLY`, and instant default-column DDL details.
+- **Cross-track ownership:** [data-systems · Module 08 §2: Secondary Indexes in Partitioned Databases: Local versus Global](../../../architecture/data-systems/modules/08-partitioning-sharding-and-routing.md#2-secondary-indexes-in-partitioned-databases-local-versus-global) owns local-vs-global index theory; this track explains why PostgreSQL partitions lack global unique indexes.
 
 ---
 
@@ -252,12 +283,11 @@ In Transaction Pooling mode, a PostgreSQL backend connection is released back to
 When an application opens a transaction (`BEGIN`), performs a query or write, and then leaves the connection idle without issuing `COMMIT` or `ROLLBACK` (often due to application crashes, network timeouts, or slow external API calls), that session holds open an active transaction ID (`backend_xmin`). This pins the cluster-wide oldest active `xmin` horizon. Autovacuum cannot reclaim any dead tuple versions deleted after that transaction started across **any table in the entire database**. Within hours, tables and indexes bloat catastrophically, and the cluster risks Transaction ID wraparound. Setting `idle_in_transaction_session_timeout = '60s'` forcibly terminates orphaned sessions, protecting cluster health.
 </details>
 
-<details><summary>5. Describe the Expand-Contract pattern for safely migrating a column from `VARCHAR(16)` to `UUID` on a live production table without downtime.</summary>
+<details><summary>5. Describe the Expand-Contract pattern for safely migrating a column from `VARCHAR(36)` to `UUID` on a live production table without downtime.</summary>
 
-1. **Expand**: Add a new column with the target type: `ALTER TABLE t ADD COLUMN id_v2 UUID;`.
-2. **Dual-Write**: Deploy application code (v1) that writes new records to both `id` and `id_v2`, while continuing to read from `id`.
-3. **Backfill**: Execute an asynchronous background script that updates historical rows in small batches (`UPDATE t SET id_v2 = id::uuid WHERE id_v2 IS NULL LIMIT 1000; COMMIT;`), committing incrementally to avoid bloat and locking.
-4. **Cutover**: Deploy application code (v2) that reads and writes exclusively from `id_v2`.
-5. **Contract**: Once v1 is completely decommissioned, drop the old column: `ALTER TABLE t DROP COLUMN id;`.
+1. **Expand**: Add a new nullable column with the target type: `ALTER TABLE t ADD COLUMN id_v2 UUID;`, and set a tight `lock_timeout` on the migration session.
+2. **Dual-Write and Backfill**: Deploy application code (v1) that writes both `id` and `id_v2` while continuing to read from `id`; run an idempotent, throttled background backfill in small batches (`UPDATE t SET id_v2 = id::uuid WHERE ctid = ANY (ARRAY(SELECT ctid FROM t WHERE id_v2 IS NULL LIMIT 1000)); COMMIT;`) committing incrementally, and add any new index with `CONCURRENTLY`.
+3. **Switch Reads**: Deploy application code (v2) that reads from `id_v2` while still dual-writing to both columns, so the previous binary remains safe during the rollback window.
+4. **Contract**: Only after the rollback window closes and v1 is decommissioned, deploy code that stops writing `id` and drop the old column: `ALTER TABLE t DROP COLUMN id;`.
 
 </details>

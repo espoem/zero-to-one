@@ -603,6 +603,64 @@ Live integration tests require an isolated Azure subscription and should skip wi
 
 ---
 
+## Algorithmic Core: Route Selection
+
+<!-- algorithm: SELECT-ROUTE lib=../examples/lib/azure-models.ts#selectRoute -->
+
+```text
+SELECT-ROUTE(routes, destIp)
+1  best = null
+2  bestPrefix = -1
+3  bestRank = infinity
+4  for each route in routes
+5      // invariant: best is the matching route with greatest prefix length seen so far, and equal lengths break by UDR > BGP > System
+6      if route.addressPrefix does not contain destIp then continue
+7      prefix = prefixLength(route.addressPrefix); rank = originRank(route.origin)
+8      if prefix > bestPrefix or (prefix == bestPrefix and rank < bestRank) then
+9          best = route; bestPrefix = prefix; bestRank = rank
+10 return best
+```
+
+Implementation: `selectRoute` in [`../examples/lib/azure-models.ts`](../examples/lib/azure-models.ts).
+
+**Optimizations:** A single linear scan keeping the best candidate replaces sorting all matching routes O(R log R) with O(R), and resolves each prefix/origin once; the trade-off is that the comparison must keep longest-prefix and origin-rank precedence explicit. **Complexity:** O(R) time and O(1) auxiliary space for R route entries.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Private Endpoint traffic bypasses the subnet firewall and NSG**
+
+- **Naive assumption / failure mode:** Attaching NSGs and UDRs to the endpoint subnet automatically inspects Private Endpoint traffic.
+- **Mechanism and observable signal:** Private endpoint network policies default to disabled for endpoint traffic, so NSG and route-table rules are not applied unless enabled; firewall logs and NSG flow logs show no inspection while the endpoint still answers.
+- **Production practice and trade-off:** Set `privateEndpointNetworkPolicies` to the required NSG/route-enabled mode per service, validate from the workload subnet, and accept the extra policy-management and latency cost.
+
+**Case 2: Old VNet has outbound internet while an identical new VNet does not**
+
+- **Naive assumption / failure mode:** Deploying the same subnet module to a new environment behaves the same as the legacy environment.
+- **Mechanism and observable signal:** New subnets created with the post-retirement Network API default to `defaultOutboundAccess: false`, while older VNets keep the legacy default; package downloads and external API calls time out only in the new environment while private destinations still respond.
+- **Production practice and trade-off:** Provision an explicit NAT Gateway, Standard Load Balancer outbound rule, or public IP, and test egress from a freshly created VNet in CI; NAT Gateway costs per GB processed while outbound rules can exhaust statically allocated SNAT ports under bursts.
+
+**Case 3: Asymmetric return path through a hub firewall drops replies**
+
+- **Naive assumption / failure mode:** A default route to the hub firewall guarantees the flow is inspected end to end.
+- **Mechanism and observable signal:** Spoke traffic goes through the firewall, but the return route follows a peering or system route directly back, so the stateful firewall sees only one direction and drops replies; firewall logs show one half of the flow while the TCP handshake fails.
+- **Production practice and trade-off:** Make forward and return routes symmetric through the same appliance, or use a deliberate SNAT design that forces return traffic through it; verify effective routes on both NICs, accepting that SNAT hides original source addresses.
+
+## Expert and Niche Boundary Cases
+
+- **Five reserved IPs per subnet — Trigger:** A subnet is planned as `/29` or `/24` for VM and endpoint density. **Observable signal:** `usableHostCount(29)` returns 3, `usableHostCount(24)` returns 251, `/28` returns 11, and prefix 33 throws. **Blast radius:** Under-sized subnets exhaust addresses and block scale-out or private endpoint creation even when the range looks large. **Decision/containment rule:** Subtract five reserved addresses, account for service delegation and endpoint IPs, and keep headroom. Proof: [`../examples/04-vnet-routing-nsg-and-dns.test.ts`](../examples/04-vnet-routing-nsg-and-dns.test.ts) › `"Azure reserves 5 IPs per subnet: /29 has 3 usable, /24 has 251"` — asserts the usable counts and invalid-prefix throw.
+- **Dual NSG intersection blocks allowed flows — Trigger:** The subnet NSG allows SSH but an attached empty NIC NSG enforces Azure's default `DenyAllInBound`. **Observable signal:** Effective evaluation returns `allowed: false` with reason naming NIC `DenyAllInBound`; only when both NSGs allow does the flow pass, and an unattached NIC NSG delegates to the subnet NSG. **Blast radius:** Any flow allowed by one NSG can still be dropped by the other attachment point. **Decision/containment rule:** Debug with Network Watcher Effective Security Rules for the actual NIC, allow in every attached NSG, and account for Azure default rules. Proof: [`../examples/04-vnet-routing-nsg-and-dns.test.ts`](../examples/04-vnet-routing-nsg-and-dns.test.ts) › `"Negative: dual NSG intersection, attached default rules, and unattached NIC NSG"` — asserts the NIC default deny blocks SSH despite the subnet allow and both NSGs must allow.
+- **Longest-prefix match outranks origin preference — Trigger:** Routes compete between a default BGP/UDR route and a more-specific system or UDR prefix. **Observable signal:** `selectRoute` picks the `/24` system route over the `/16` UDR, and for equal `/0` prefixes breaks ties UDR > BGP > System. **Blast radius:** More-specific routes bypass a forced-tunneling default UDR and can send traffic around inspection. **Decision/containment rule:** Inspect effective routes per NIC and cover specific prefixes, not only `0.0.0.0/0`. Proof: [`../examples/04-vnet-routing-nsg-and-dns.test.ts`](../examples/04-vnet-routing-nsg-and-dns.test.ts) › `"UDR longest-prefix match wins; ties break UDR > BGP > System"` — asserts the specific route wins, default BGP is selected where no specific route matches, and equal-prefix tie goes to UDR.
+- **NAT Gateway SNAT port exhaustion — Trigger:** One NAT Gateway public IP carries 64,512 versus 64,513 concurrent flows. **Observable signal:** `SNAT_PORTS_PER_IP` is 64,512, `snatCapacity(2)` is 129,024, and `snatExhausted` flips only above the capacity boundary. **Blast radius:** New outbound connections fail across the subnet while established flows continue. **Decision/containment rule:** Add public IPs, tune idle timeout and connection pooling, and alert on SNAT metrics before saturation. Proof: [`../examples/04-vnet-routing-nsg-and-dns.test.ts`](../examples/04-vnet-routing-nsg-and-dns.test.ts) › `"NAT Gateway SNAT port exhaustion: 64,512 ports per public IP"` — asserts per-IP capacity and the exact exhaustion boundary.
+
+## Continuity
+
+- **Previous module:** [Module 03: ARM, Bicep, Deployment Stacks, and IaC Patterns](03-arm-bicep-and-iac-patterns.md) — how VNets, subnets, and peerings are declared and owned.
+- **Next module:** [Module 05: Compute — VMs, App Service, Container Apps, and AKS Delta](05-compute-vms-app-service-and-containers.md) — workload runtimes placed into these subnets and zones.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 4 of 10; connectivity shelf for routing, Private Link, and egress.
+- **Cross-track ownership:** [cloud-foundations · Module 04 §2: Cloud Subnetting and Reserved Addresses](../../../architecture/cloud-foundations/modules/04-virtual-networking.md#2-cloud-subnetting-and-reserved-addresses) owns cloud subnetting theory; this track adds Azure's five reserved IPs, subnet delegation, Private Endpoint policy defaults, and VNet-level design.
+- **Cross-track ownership:** [networking · Module 03 §3: Longest Prefix Match (LPM) via Radix / Patricia Tries](../../../architecture/networking/modules/03-ip-addressing-and-routing.md#3-longest-prefix-match-lpm-via-radix--patricia-tries) owns LPM and routing-table internals; this track adds Azure system/BGP/UDR route precedence and forced-tunneling mechanics.
+- **Cross-track ownership:** [networking · Module 08 §1: The Global DNS Resolution Hierarchy](../../../architecture/networking/modules/08-dns.md#1-the-global-dns-resolution-hierarchy) owns DNS resolution theory; this track adds split-horizon `privatelink.*` zones and Azure DNS Private Resolver forwarding.
+
 ## 12. Interview Drill
 
 ### Q1: A `/29` subnet is created for a tiny private endpoint workload. The team expects eight usable addresses but Azure only assigns three. Explain the discrepancy and when this subnet may still be too small.

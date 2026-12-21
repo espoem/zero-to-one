@@ -5,11 +5,13 @@ import fc from 'fast-check';
 import {
   OciRuntimeContainer,
   compareOciRuntimeMemoryFootprint,
+  validateOciBundleConfig,
+  type OciBundleConfig,
   type RuntimeLifecycleState,
 } from './lib/containers-model.ts';
 
 test('OCI runtime bundle config.json specifies rootfs, process arguments, and namespaces', () => {
-  const ociConfig = {
+  const ociConfig: OciBundleConfig = {
     ociVersion: '1.2.0',
     process: {
       terminal: false,
@@ -46,10 +48,20 @@ test('OCI runtime bundle config.json specifies rootfs, process arguments, and na
     },
   };
 
-  assert.equal(ociConfig.root.path, 'rootfs');
-  assert.equal(ociConfig.process.args[0], 'node');
-  assert.equal(ociConfig.process.noNewPrivileges, true);
-  assert.equal(ociConfig.linux.namespaces.length, 5);
+  const validation = validateOciBundleConfig(ociConfig);
+  assert.equal(validation.valid, true);
+  assert.deepEqual(validation.errors, []);
+
+  const invalid = validateOciBundleConfig({
+    ...ociConfig,
+    process: { ...ociConfig.process, args: [] },
+    root: { path: '' },
+    linux: { namespaces: [{ type: 'pid' }, { type: 'pid' }] },
+  });
+  assert.equal(invalid.valid, false);
+  assert.ok(invalid.errors.some((error) => error.includes('root.path')));
+  assert.ok(invalid.errors.some((error) => error.includes('process.args')));
+  assert.ok(invalid.errors.some((error) => error.includes('duplicate namespace')));
 });
 
 test('OCI container lifecycle state machine transitions from creating to stopped', () => {

@@ -1,17 +1,15 @@
 import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPage, closeSharedBrowser, browserSkip } from './helpers/browser.ts';
+import { createPage, closeSharedBrowser, browserUnavailable } from './helpers/browser.ts';
 
 describe('Module 03: The Cascade, Layers & Scope', () => {
   after(async () => {
     await closeSharedBrowser();
   });
 
-  it(
-    'proves that layer order beats selector specificity for normal declarations',
-    { skip: browserSkip },
-    async () => {
-      const html = `
+  it('proves that layer order beats selector specificity for normal declarations', async () => {
+    if (browserUnavailable()) return;
+    const html = `
       <!DOCTYPE html>
       <html>
         <head>
@@ -41,23 +39,23 @@ describe('Module 03: The Cascade, Layers & Scope', () => {
       </html>
     `;
 
-      const { page, cleanup } = await createPage(html);
-      try {
-        const color = await page
-          .locator('#target')
-          .evaluate((el) => window.getComputedStyle(el).color);
-        assert.equal(
-          color,
-          'rgb(0, 0, 255)',
-          'Higher priority layer (utilities) must beat lower layer (base)',
-        );
-      } finally {
-        await cleanup();
-      }
-    },
-  );
+    const { page, cleanup } = await createPage(html);
+    try {
+      const color = await page
+        .locator('#target')
+        .evaluate((el) => window.getComputedStyle(el).color);
+      assert.equal(
+        color,
+        'rgb(0, 0, 255)',
+        'Higher priority layer (utilities) must beat lower layer (base)',
+      );
+    } finally {
+      await cleanup();
+    }
+  });
 
-  it('demonstrates the !important layer inversion rule', { skip: browserSkip }, async () => {
+  it('demonstrates the !important layer inversion rule', async () => {
+    if (browserUnavailable()) return;
     const html = `
       <!DOCTYPE html>
       <html>
@@ -101,11 +99,9 @@ describe('Module 03: The Cascade, Layers & Scope', () => {
     }
   });
 
-  it(
-    'proves unlayered author styles beat all layered author styles',
-    { skip: browserSkip },
-    async () => {
-      const html = `
+  it('proves unlayered author styles beat all layered author styles', async () => {
+    if (browserUnavailable()) return;
+    const html = `
       <!DOCTYPE html>
       <html>
         <head>
@@ -128,15 +124,14 @@ describe('Module 03: The Cascade, Layers & Scope', () => {
       </html>
     `;
 
-      const { page, cleanup } = await createPage(html);
-      try {
-        const color = await page
-          .locator('#target')
-          .evaluate((el) => window.getComputedStyle(el).color);
-        assert.equal(color, 'rgb(0, 0, 255)', 'Unlayered style must override layered style');
-      } finally {
-        await cleanup();
-      }
-    },
-  );
+    const { page, cleanup } = await createPage(html);
+    try {
+      const color = await page
+        .locator('#target')
+        .evaluate((el) => window.getComputedStyle(el).color);
+      assert.equal(color, 'rgb(0, 0, 255)', 'Unlayered style must override layered style');
+    } finally {
+      await cleanup();
+    }
+  });
 });

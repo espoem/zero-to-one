@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
-import { SortedSet, mulberry32, zcmp } from './src/zset.ts';
+import { SortedSet, mulberry32, zcmp } from './lib/zset.ts';
 import {
   HashModel,
   SetModel,
@@ -11,7 +11,7 @@ import {
   stringEncoding,
   expectedSkiplistSteps,
   DEFAULTS,
-} from './src/encoding.ts';
+} from './lib/encoding.ts';
 
 /** Reference model: sort by (score, member bytes), the order Redis defines. */
 function naive(entries: Map<string, number>): string[] {

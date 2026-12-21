@@ -2,7 +2,7 @@
 
 > **Primary sources:** Node.js API docs: [Performance measurement APIs](https://nodejs.org/api/perf_hooks.html) (`monitorEventLoopDelay`, `eventLoopUtilization`, histograms), [Inspector](https://nodejs.org/api/inspector.html), [V8 (`writeHeapSnapshot`)](https://nodejs.org/api/v8.html#v8writeheapsnapshotfilenameoptions), [Diagnostic report](https://nodejs.org/api/report.html), [Asynchronous context tracking](https://nodejs.org/api/async_context.html), [Async hooks](https://nodejs.org/api/async_hooks.html) (status note), [Diagnostics Channel](https://nodejs.org/api/diagnostics_channel.html), [Trace events](https://nodejs.org/api/tracing.html); Node.js Learn: [Diagnostics guides](https://nodejs.org/en/learn/diagnostics/user-journey) (memory, poor performance, flame graphs); Chrome DevTools Protocol (`Profiler`, `HeapProfiler` domains); Brendan Gregg, "The USE Method" and _Systems Performance_ (2nd ed., 2020); Gil Tene on coordinated omission (2013).
 >
-> **Executable proof:** [`examples/11-diagnostics-and-performance.test.ts`](../examples/11-diagnostics-and-performance.test.ts) and a heap-snapshot reader in [`examples/11-heap-snapshot.ts`](../examples/11-heap-snapshot.ts). Measurements are asserted only as lower bounds that cannot be violated (a 120 ms block produces at least 100 ms of recorded delay), never as timing races.
+> **Executable proof:** [`examples/11-diagnostics-and-performance.test.ts`](../examples/11-diagnostics-and-performance.test.ts) and a heap-snapshot reader in [`examples/lib/11-heap-snapshot.ts`](../examples/lib/11-heap-snapshot.ts). Measurements are asserted only as lower bounds that cannot be violated (a 120 ms block produces at least 100 ms of recorded delay), never as timing races.
 
 How V8 executes and optimises code (tiers, deopts) is owned by [JavaScript module 12](../../../languages/javascript/modules/12-engine-internals-v8.md#7-diagnosing-performance); the GC and memory model of a Node process is in [module 10](10-v8-memory-and-gc.md); telemetry pipelines, dashboards and SLO burn-rate math belong to `technologies/observability`. This module owns Node's built-in diagnostic tooling and how to use it on a live problem.
 
@@ -149,15 +149,21 @@ Ways to take one:
 
 Costs: the process stops while the snapshot is written (seconds for large heaps), and peak memory roughly doubles. Take snapshots from an instance removed from the load balancer, or from a canary.
 
-**The format** is JSON with a flat integer array per node (`snapshot.meta.node_fields` gives the field order: `type`, `name`, `id`, `self_size`, `edge_count`, …) and a string table. [`examples/11-heap-snapshot.ts`](../examples/11-heap-snapshot.ts) counts nodes by constructor name in about twenty lines:
+**The format** is JSON with a flat integer array per node (`snapshot.meta.node_fields` gives the field order: `type`, `name`, `id`, `self_size`, `edge_count`, …) and a string table. [`examples/lib/11-heap-snapshot.ts`](../examples/lib/11-heap-snapshot.ts) counts nodes by constructor name in about twenty lines:
 
-```
+<!-- algorithm: COUNT-BY-NAME lib=../examples/lib/11-heap-snapshot.ts#countNodesByName -->
+
+```text
 COUNT-BY-NAME(snapshot, wantedType)
-  stride ← |node_fields|;  t ← index of "type";  n ← index of "name"
-  for i ← 0, stride, 2·stride, … < |nodes|:        ▷ Invariant: i is the start of node i/stride
-     if nodes[i + t] = index of wantedType in node_types:
-        counts[strings[nodes[i + n]]] += 1
+1  stride ← |node_fields|;  t ← index of "type";  n ← index of "name"
+2  for i ← 0, stride, 2·stride, … < |nodes|:
+3     // invariant: i is the start of node i/stride; every counted node matched wantedType
+4     if nodes[i + t] = index of wantedType in node_types:
+5        counts[strings[nodes[i + n]]] += 1
+6  return counts
 ```
+
+The scan is O(number of nodes) time and O(distinct matching constructors) space; **Optimizations:** reading the flat integer array directly avoids allocating a JS object per heap node (large heaps have millions of nodes), at the cost of keeping the decoded snapshot JSON in memory; streaming the snapshot and folding counts incrementally would bound memory but complicates parsing.
 
 The test creates exactly 1 234 `LeakyThing` instances in a child process, writes a snapshot and finds 1 234 `object` nodes named `LeakyThing`. The same reader, run on two snapshots, gives the "which constructors grow with load" step of the leak procedure in [module 10 §6.3](10-v8-memory-and-gc.md#63-a-leak-hunting-procedure), scriptable in CI or on a production snapshot without opening DevTools.
 
@@ -349,6 +355,33 @@ For user timing, `performance.mark`/`measure` produce `PerformanceEntry` objects
 | `async_hooks.createHook` slows everything | a hook per async resource | `AsyncLocalStorage` and `diagnostics_channel` |
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: GC pause trips liveness probe and causes a restart loop**
+
+- **Naive assumption / failure mode:** A liveness probe uses a tight timeout and assumes a healthy process answers quickly; a heap-sized full GC pause is treated as a dead process.
+- **Mechanism and observable signal:** Mark-Compact pauses stop the event loop, so the probe's HTTP request waits during the pause and times out; Kubernetes restarts a process that was alive but collecting, and the fresh process repeats the warm-up and GC cycle under load.
+- **Production practice and trade-off:** Give liveness probes a timeout and failure threshold that tolerate the longest expected GC pause, keep liveness handlers trivial, and capture a heap snapshot only on a drained instance; the trade-off is slower detection of real hangs in exchange for avoiding restart loops during GC.
+
+**Case 2: Native-addon callback loses async context and mislabels telemetry**
+
+- **Naive assumption / failure mode:** A request-scoped logger and tracer are assumed to work inside every callback because `AsyncLocalStorage` covers core async APIs.
+- **Mechanism and observable signal:** Context propagates through V8 promise reactions and Node async resources, but native addons or third-party schedulers that invoke callbacks outside the async resource graph drop the store; spans and logs from that callback show `undefined` request id or the wrong trace.
+- **Production practice and trade-off:** Bind the callback to its context at registration with `AsyncResource.bind`/`AsyncLocalStorage.bind`, or upgrade the addon/scheduler; the trade-off is an explicit binding wrapper and audit of native dependencies in exchange for correct correlation.
+
+## Expert and Niche Boundary Cases
+
+- **Loop-delay histogram resolution floors what it can see — Trigger:** A monitor samples event-loop delay at a fixed `resolution` and a short block of a few milliseconds occurs between samples. **Observable signal:** Blocks at least as long as the resolution (the test blocks for 120 ms with 10 ms resolution) appear in `max`, and `percentile(100)` equals `max`, but shorter pauses can fall below the sampling floor. **Blast radius:** Tuning resolution too coarse hides the blocking operations that affect tail latency; tuning it too fine adds timer overhead. **Decision/containment rule:** Choose resolution below the latency budget you must detect, alert on both p99 and max, and correlate spikes with CPU profiles before changing code. Proof: [`../examples/11-diagnostics-and-performance.test.ts`](../examples/11-diagnostics-and-performance.test.ts) › `"monitorEventLoopDelay records a block at least as long as the block"` — asserts `max` is at least 100 ms and `percentile(100) === max`.
+- **`AsyncResource.bind` pins context across a foreign emitter — Trigger:** A listener is registered inside request context A on a shared emitter, then the emitter fires from request context B. **Observable signal:** Without binding, the listener sees B's store; with `AsyncResource.bind` wrapped at registration, the listener still sees A; the test asserts the bound value is `registered-in-A`. **Blast radius:** Connection pools, queues and shared clients that invoke callbacks from another request leak the wrong request id or tenant context into logs and authorisation checks. **Decision/containment rule:** Bind callbacks where they are queued/registered to the context that owns them, and avoid closing over request data in long-lived listeners. Proof: [`../examples/11-diagnostics-and-performance.test.ts`](../examples/11-diagnostics-and-performance.test.ts) › `"AsyncResource.bind pins a callback to the context where it was bound"` — asserts the bound listener observes the registration context rather than the emitting context.
+- **Diagnostic report can exclude secrets from the environment — Trigger:** An uncaught exception crashes a child process with `--report-uncaught-exception` and `--report-exclude-env`. **Observable signal:** The report is written with an exception trigger and JavaScript stack, and the `environmentVariables` section is absent; without the flag, reports include environment values by default. **Blast radius:** Reports copied to tickets or log storage can expose credentials if environment exclusion and storage access control are not configured. **Decision/containment rule:** Enable report generation with `--report-exclude-env`, restrict report directory permissions, treat reports/snapshots as sensitive artefacts, and test the crash path in CI. Proof: [`../examples/11-diagnostics-and-performance.test.ts`](../examples/11-diagnostics-and-performance.test.ts) › `"--report-uncaught-exception writes a report when the process crashes"` — asserts exit 1, an `Exception` trigger in the report, and that `environmentVariables` is undefined when excluded.
+
+## Continuity
+
+- **Previous module:** [Module 10: V8 Memory and Garbage Collection in Node: Heap Spaces, Limits, Leaks and Containers](10-v8-memory-and-gc.md) — the heap and GC behaviour this module observes.
+- **Next module:** [Module 12: Testing Node Code with `node:test`: Runner, Mocks, Snapshots, Coverage and Determinism](12-testing.md) — the runner and deterministic test techniques used to reproduce diagnostics here.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 11 (loop delay/ELU, CPU profiles, heap snapshots, reports, AsyncLocalStorage, diagnostics channels and load testing).
+- **Cross-track ownership:** [languages/javascript · Module 12 §7: Diagnosing performance](../../../languages/javascript/modules/12-engine-internals-v8.md#7-diagnosing-performance) owns V8 tiering/deoptimisation diagnosis; this track adds Node's built-in diagnostic tooling, event-loop metrics, heap-snapshot workflow, diagnostic reports and async context behaviour.
 
 ## Interview Drill
 

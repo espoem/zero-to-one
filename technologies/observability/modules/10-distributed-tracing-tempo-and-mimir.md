@@ -58,6 +58,23 @@ flowchart LR
 
 ## 3. CLRS-Style Pseudocode: Consistent Hash Ring Token Allocation
 
+<!-- algorithm: CONSISTENT_HASH_RING_LOOKUP lib=../examples/ts/lib/observability-model.ts#ConsistentHashRing -->
+
+```text
+CONSISTENT_HASH_RING_LOOKUP(ring, key)
+ 1  if ring has no tokens then return null
+ 2  hash = H(key)
+ 3  // invariant: sortedTokens lists the same token set as the ring map in ascending order
+ 4  for each token t in sortedTokens in ascending order do
+ 5      if hash <= t then return ring[t]
+ 6  end for
+ 7  return ring[sortedTokens[0]] -- wrap around to the first token
+```
+
+**Optimizations:** The demonstration keeps tokens in a sorted array, paying $O(T \log T)$ sorting per lookup; a production ring stores tokens in a balanced search tree or keeps the sorted order incrementally so lookup is $O(\log T)$. Adding virtual nodes increases $T$ to smooth key distribution, trading memory per node for lower load variance across nodes.
+
+Canonical runnable implementation: [`examples/ts/lib/observability-model.ts`](../examples/ts/lib/observability-model.ts) (`ConsistentHashRing.addNode` and `getNode`). The TypeScript sketch below shows the token-allocation layout used for exposition.
+
 Below is a deterministic TypeScript implementation of a consistent hash ring allocator used by distributed metrics and tracing routers, cross-referencing [Hashing and Hash Tables](../../../algorithms/dsa/modules/03-hashing-and-hash-tables.md).
 
 ```typescript
@@ -136,6 +153,40 @@ export class ConsistentHashRing {
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: TraceQL attribute filtering scans far more blocks than a trace lookup**
+
+- **Naive assumption / failure mode:** TraceQL queries that filter on span attributes are assumed to be as cheap as trace-ID lookups.
+- **Mechanism and observable signal:** Tempo indexes trace IDs rather than span attributes, so a TraceQL query that has no trace ID and covers a wide time window must read and scan compressed blocks to evaluate attribute predicates; the observable signal is query latency and scanned-block counts rising sharply as the time range and attribute selectivity loosen.
+- **Production practice and trade-off:** Narrow the time window, start from an exemplar or trace ID, and use span-derived metrics for fleet-wide aggregates, accepting a two-step investigation in exchange for bounded query cost.
+
+**Case 2: Replication factor three still loses a series when two replicas of its token range fail**
+
+- **Naive assumption / failure mode:** A replication factor of three is assumed to survive any two simultaneous ingester failures.
+- **Mechanism and observable signal:** Each series is written to three consecutive ring owners; two failures outside the same replica set leave every series covered, but two failures inside the same replica set remove all three copies of the series until the ring rebalances and the failed nodes recover; the observable signal is missing recent samples for a subset of series while other series remain intact.
+- **Production practice and trade-off:** Spread replicas across failure domains and alert on ring health and under-replicated ranges, accepting cross-domain replication cost for a meaningful failure budget.
+
+**Case 3: Span metrics extracted from unbounded span attributes explode Mimir cardinality**
+
+- **Naive assumption / failure mode:** Forwarding every span attribute as a dimension of generated span metrics is assumed to be safe because Tempo itself stores spans without indexing attributes.
+- **Mechanism and observable signal:** The Tempo metrics generator converts spans into Prometheus series and remote-writes them to Mimir; attributes such as raw URL paths, user IDs, or request IDs become label values and multiply series on every request, observable as Mimir series growth and ingestion rejections right after enabling metrics generation.
+- **Production practice and trade-off:** Whitelist bounded dimensions (service, operation, status class) in the metrics generator and keep high-cardinality identifiers on spans and exemplars, trading per-request metric granularity for bounded series.
+
+## Expert and Niche Boundary Cases
+
+- **Ring lookup resolves a series key to a registered ingester — Trigger:** a distributor hashes an incoming series key against a ring with two registered ingester nodes. **Observable signal:** the lookup returns one of the added ingester names rather than `null` or an unregistered node, so the write can be forwarded to a ring member. **Blast radius:** routing to an unregistered node or `null` fails ingestion for that series until ring state stabilizes. **Decision/containment rule:** verify ring membership before routing and keep a consistent ring view across distributors. Proof: [`../examples/ts/10-distributed-tracing-tempo-and-mimir.test.ts`](../examples/ts/10-distributed-tracing-tempo-and-mimir.test.ts) › "10 - Mimir consistent hash ring routing (Gotcha #6)" — asserts a repeated lookup of a deterministic key returns one of the two added ingester names; the test does not assert wrap-around or distribution.
+- **Hash above the largest token wraps to the first ring token — Trigger:** a series key hashes to a value greater than every virtual-node token currently on the ring. **Observable signal:** the lookup that misses every token comparison wraps to the lowest token's owner instead of returning no node; without the wrap the keys that hash above the largest token fail. **Blast radius:** omitting the wrap drops every key above the ring's maximum token, a whole slice of the key space. **Decision/containment rule:** keep wrap-around in the lookup and cover determinism and membership with the bounded TLA-ts ring model as well as example tests. Proof: non-executable — the active ring test asserts only one key's membership, while wrap-around and repeated-lookup determinism are checked by the bounded TLA-ts spec `examples/ts/tla/10-consistent-hash-ring.tla.ts`.
+- **TraceQL structural combiners match descendants at any depth — Trigger:** a TraceQL query chains two scopes with the descendant combiner `>` while the intermediate spans vary in depth. **Observable signal:** the second scope matches any descendant span under the first, not only an immediate child, so reversing or flattening the hierarchy changes the returned traces. **Blast radius:** a query written as an immediate-child filter silently matches too much, or reversed order matches too little, distorting root-cause analysis. **Decision/containment rule:** model the expected parent-child hierarchy explicitly and validate TraceQL queries against known trace fixtures before relying on them in alerts. Proof: non-executable — TraceQL evaluation requires a live Tempo querier and is not exercised by the hermetic examples.
+
+## Continuity
+
+- **Previous module:** [Module 09: Logs at Scale with Grafana Loki](09-logs-at-scale-grafana-loki-and-logql.md) covers label-indexed log storage; this module applies the same object-storage philosophy to traces and scales metrics with hash rings.
+- **Next module:** [Module 11: Grafana Dashboards as Code and Correlations](11-grafana-dashboards-as-code-and-correlations.md) connects metrics, logs, and traces through dashboards, exemplars, and Git-based provisioning.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) places this module at ordered route stop 10 of 13 inside the logs, traces, and scale-out stage.
+- **Cross-track ownership:** [dsa · Module 13 §5: Consistent Hashing Algorithms](../../../algorithms/dsa/modules/13-probabilistic-data-structures-and-randomized-algorithms.md#5-consistent-hashing-algorithms) owns consistent-hashing algorithm theory; this track adds Mimir's ingester ring ownership and replication routing.
+- **Cross-track ownership:** [data-systems · Module 06 §2: The Write-Ahead Logging (WAL) Protocol](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md#2-the-write-ahead-logging-wal-protocol) owns WAL durability and recovery theory; this track adds Mimir ingester WAL replay before rejoining the ring.
+
 ## Interview Drill
 
 <details><summary>1. How does Grafana Tempo achieve sub-second trace retrieval across petabytes of data without maintaining an inverted index?</summary>
@@ -172,8 +223,11 @@ Engineers use **Exemplars**. Prometheus metrics embed the specific trace ID of a
 
 ## 8. Proof Map
 
-| Claim in Module | Verification Test in `examples/ts/` |
-| :-- | :-- |
-| Consistent hash ring token allocation and node routing | `../examples/ts/10-distributed-tracing-tempo-and-mimir.test.ts` (`it("routes keys correctly across consistent hash ring")`) |
-| Hash ring replication factor distribution | `../examples/ts/10-distributed-tracing-tempo-and-mimir.test.ts` (`it("satisfies replication factor constraints")`) |
-| TraceQL query structure validation | `../examples/ts/10-distributed-tracing-tempo-and-mimir.test.ts` (`it("validates TraceQL hierarchical syntax")`) |
+| Claim in Module | Verified in Test File | Test Case Description |
+| --- | --- | --- |
+| Consistent hash ring routing | `../examples/ts/10-distributed-tracing-tempo-and-mimir.test.ts` | `"10 - Mimir consistent hash ring routing (Gotcha #6)"` — asserts a key maps to one of the registered nodes deterministically |
+| Multi-tenant series isolation | `../examples/ts/10-distributed-tracing-tempo-and-mimir.test.ts` | `"10 - Mimir multi-tenant series isolation"` — asserts each tenant sees only its own series and unknown tenant is empty |
+| TraceQL attribute filter matching | `../examples/ts/10-distributed-tracing-tempo-and-mimir.test.ts` | `"10 - TraceQL attribute filter matching"` — asserts numeric >= and boolean equality boundaries |
+| HA replica label deduplication | `../examples/ts/10-distributed-tracing-tempo-and-mimir.test.ts` | `"10 - Prometheus HA pair external label deduplication"` — asserts replica A/B series collapse by removing replica label |
+
+Hierarchical TraceQL syntax validation and Mimir replication-factor configuration are described as production behavior; the hermetic suite models ring routing, tenant isolation, attribute filters and HA dedup.

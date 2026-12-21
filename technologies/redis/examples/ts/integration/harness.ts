@@ -17,7 +17,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { TestContext } from 'node:test';
 import { Socket } from 'node:net';
 import { createClient } from 'redis';
-import { RespParser, encodeCommand, type RespValue } from '../src/resp.ts';
+import { RespParser, encodeCommand, type RespValue } from '../lib/resp.ts';
 
 export const PINNED_IMAGE = 'redis:8.10.3';
 export const PINNED_VALKEY_IMAGE = 'valkey/valkey:9.1.3';

@@ -42,6 +42,18 @@ This byte-level encoding explains why an external hashing utility feeding UTF-8 
 
 _Animated trace of Lucene's `Murmur3_x86_32` UTF-16LE byte serialization, block mixing, `fmix32` avalanche, and Elasticsearch 9+ `floorMod(h, P)` shard routing, alongside T-Digest (Module 07) and RRF (Module 09)._
 
+<!-- algorithm: SHARD_ID lib=../examples/lib/routing.ts#shardId -->
+
+```text
+SHARD_ID(routing, primaries)
+ 1  bytes ← UTF-16LE encode(routing), two little-endian bytes per Java char
+ 2  h ← Murmur3_x86_32(bytes, seed = 0) interpreted as a signed 32-bit integer
+ 3  // invariant: for every signed h and every primaries > 0, floorMod(h, primaries) lies in [0, primaries)
+ 4  return floorMod(h, primaries)
+```
+
+**Optimizations:** Pre-hashing the routing key on the coordinating node avoids re-hashing on every shard; modulo routing on a fixed primary count avoids keeping a larger routing-shard table in memory, and `routing_partition_size` trades a $p$-shard fan-out for spreading one hot key over $p$ shards; Elasticsearch 9+ dropped the intermediate modulo-$R$ step for new indices. The tested implementation is `shardId` in [`../examples/lib/routing.ts`](../examples/lib/routing.ts). Time $O(|r|)$ in the routing string length; space $O(1)$ beyond the encoded bytes.
+
 ### 1.1 Then vs now: modulo routing vs routing shards
 
 In Elasticsearch 7.x and 8.x, Elasticsearch routed documents using intermediate routing shards: $\mathrm{shard}(r) = \lfloor \mathrm{floorMod}(h(r), R) / (R/P) \rfloor$ where $R$ was `index.number_of_routing_shards` (defaulting to the largest power-of-two multiple of $P$ not exceeding 1024). This ensured that doubling $P$ kept documents on child shards $2i$ or $2i+1$, but strictly capped the maximum split target at $R$.
@@ -376,6 +388,34 @@ CCR relies on Lucene soft-delete tombstones and shard history retention leases:
 7. **CCR follower must be re-bootstrapped:** follower paused too long; the leader's retention lease expired and history was merged away.
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: The same `_id` under two routing values creates two live documents**
+
+- **Naive assumption / failure mode:** `_id` is unique across an index, so indexing the same id again replaces the document and a GET by id always finds it regardless of query parameters.
+- **Mechanism and observable signal:** Routing hashes the routing value first, so a document indexed with `routing=tenant-a` lands on a different shard than one with `routing=tenant-b` (or default `_id` routing); both copies coexist, a write with the other routing creates a second document, and a GET with the wrong routing returns `found: false` while a search finds one or both.
+- **Production practice and trade-off:** Set `"_routing": { "required": true }` in the mapping so every request must pass routing, store the routing key with the document, and enforce id uniqueness at the application boundary; requiring routing adds client plumbing but prevents silent duplicates and orphaned lookups.
+
+**Case 2: A filtered alias is treated as a tenant isolation boundary**
+
+- **Naive assumption / failure mode:** Giving a tenant a filtered alias with a routing value scopes its searches to its own documents, so the alias is a security boundary.
+- **Mechanism and observable signal:** The alias filter is a query convenience; a credential with read access to the underlying index can query the index name directly and see all tenants, and a search through the alias still depends on the caller's privileges rather than the alias definition.
+- **Production practice and trade-off:** Enforce tenant isolation with document-level security in roles or separate physical indices; DLS costs caching and query complexity, while per-tenant indices multiply shard overhead, so choose based on tenant count and isolation requirements.
+
+## Expert and Niche Boundary Cases
+
+- **Splitting preserves co-location modulo the source shard count — Trigger:** An index is split from $P$ primaries to $kP$ primaries under modulo routing. **Observable signal:** Every document on source shard $i$ lands on a target shard in $\{i + mP\}$, so no document moves to a shard with a different remainder modulo $P$. **Blast radius:** Any tooling that assumes a split preserves exact shard ids (rather than residue classes) mispredicts document placement, and `_split` is only valid when the target is a multiple of the source. **Decision/containment rule:** Plan split targets as integer multiples of the source count, run the split on a read-only index, and verify routing with `_search_shards` before cutting over. Proof: [`../examples/10-routing-sharding.test.ts`](../examples/10-routing-sharding.test.ts) › `"split preserves co-location: every document of a source shard maps to one of its child shards"` — asserts every id routed to source shard $i$ targets a single child with the same remainder modulo $P$.
+- **Changing primary count on a fresh index remaps most documents — Trigger:** An index is recreated with a different primary count (for example 5 to 6) while keeping the modulo routing function. **Observable signal:** Most `_id` values route to a different shard than before, so GETs and updates for existing ids miss unless every document is reindexed. **Blast radius:** Blue/green reindexes that forget to reindex or alias-swap leave a fraction of ids unreachable by direct lookup, and every term/aggregation shard-local result changes. **Decision/containment rule:** Never change primary count in place; use `_split`, `_shrink`, reindex into a new index or rollover, and always route lookups through the new alias after backfill. Proof: [`../examples/10-routing-sharding.test.ts`](../examples/10-routing-sharding.test.ts) › `"negative: naively changing the primary count (new index, same routing shards formula) moves most documents"` — asserts more than half of sampled documents change shard between 5 and 6 primaries.
+- **Negative Murmur3 hashes need `floorMod`, not `%` — Trigger:** A routing key hashes to a negative signed 32-bit value. **Observable signal:** Java/JS remainder (`%`) would produce a negative shard id, while `floorMod` maps the hash into $[0, P)$; the routing model asserts every result is in range. **Blast radius:** A reimplementation of routing in a client library using `%` sends documents and lookups to invalid or wrong shards, creating duplicate ids and misses. **Decision/containment rule:** Never reimplement routing outside the official client; when porting, hash UTF-16LE bytes with seed 0 and use Euclidean modulo. Proof: [`../examples/10-routing-sharding.test.ts`](../examples/10-routing-sharding.test.ts) › `"floorMod keeps negative hashes in range (Java % would not)"` — asserts `floorMod` returns non-negative shard ids for negative hashes where `%` would not.
+
+## Continuity
+
+- **Previous module:** [Module 09: Vector, Semantic and Hybrid Search](09-vector-and-hybrid-search.md)
+- **Next module:** [Module 11: Operations, Security, Snapshots and Upgrades](11-operations-security-and-upgrades.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 10 (sharding, allocation and multi-cluster patterns).
+- **Cross-track ownership:** [data-systems · Module 08 §1: Partitioning Strategies: Range, Hash, and Consistent Hashing](../../../architecture/data-systems/modules/08-partitioning-sharding-and-routing.md#1-partitioning-strategies-range-hash-and-consistent-hashing) and [data-systems · Module 08 §4: Request Routing Architectures](../../../architecture/data-systems/modules/08-partitioning-sharding-and-routing.md#4-request-routing-architectures) own partitioning theory; this track adds Elasticsearch's murmur3 document routing, routing shards, allocation deciders, CCS and CCR.
+- **Cross-track ownership:** [algorithms/dsa · Module 13 §5: Consistent Hashing Algorithms](../../../algorithms/dsa/modules/13-probabilistic-data-structures-and-randomized-algorithms.md#5-consistent-hashing-algorithms) owns consistent-hashing algorithms; this track explains that Elasticsearch uses fixed-count modulo hashing instead.
 
 ## Interview Drill
 

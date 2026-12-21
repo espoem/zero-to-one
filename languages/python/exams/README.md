@@ -1,6 +1,6 @@
 # Exam & Interview Coverage Matrix: Python
 
-This directory contains the certification and technical interview mapping for the `languages/python` curriculum, covering the **Python Institute PCAP™ (Certified Associate in Python Programming)**, the **Python Institute PCPP1™ (Certified Professional in Python Programming 1)**, and **Senior / Staff Python Software Engineering Interview Loops** (Tier-1 tech, infrastructure, high-throughput backend services).
+This directory contains the certification and technical interview mapping for the `languages/python` curriculum, covering the **Python Institute PCAP™ (Certified Associate in Python Programming)**, the **Python Institute PCPP1™ (Certified Professional in Python Programming 1)**, and **Staff Python Software Engineering Interview Loops** (Tier-1 tech, infrastructure, high-throughput backend services).
 
 ---
 
@@ -10,7 +10,7 @@ This directory contains the certification and technical interview mapping for th
 | --- | --- | --- | --- |
 | **PCAP™ (Exam PCAP-31-03)** | OpenEDG Python Institute | Active (targets Python 3.x core) | [PCAP-31-03 Exam Syllabus](https://pythoninstitute.org/pcap) |
 | **PCPP1™ (Exam PCPP-32-101)** | OpenEDG Python Institute | Active (Advanced OOP, Concurrency, Metaprogramming) | [PCPP-32-101 Exam Syllabus](https://pythoninstitute.org/pcpp1) |
-| **Senior / Staff Python Engineering Loop** | Tier-1 Tech (Google, Meta, Bloomberg, Netflix) | 2026 Baseline | CPython internals, GIL/free-threading, asyncio architecture, typing (PEP 695), defensive security |
+| **Staff Python Engineering Loop** | Tier-1 Tech (Google, Meta, Bloomberg, Netflix) | 2026 Baseline | CPython internals, GIL/free-threading, asyncio architecture, typing (PEP 695), defensive security |
 
 > [!NOTE]
 > **Exam Version Delta** Official Python Institute PCAP and PCPP1 exams target a Python 3.8–3.10 baseline (e.g. legacy `typing.TypeVar`, standard `asyncio.gather()`, and synchronous signal handling). This track teaches modern Python 3.15 while explicitly covering legacy vs modern semantics in our **Then vs Now** sections (Module 14), preparing candidates for both legacy exam questions and cutting-edge production codebases.
@@ -35,7 +35,7 @@ This directory contains the certification and technical interview mapping for th
 | **12. Performance Profiling & Optimization**<br>Profiling taxonomy (deterministic tracing vs statistical sampling), `cProfile` & `pstats` metrics (`tottime` vs `cumtime`), micro-optimizations (local variable caching, string `join`, `__slots__`), SIMD vectorization & Rust native extensions (PyO3) | 6% | [Module 12](../modules/12-performance-profiling-and-optimization.md) | `test_12_performance_profiling_and_optimization.py` | ✅ Full |
 | **13. Production Python & Security Defenses**<br>Structured JSON logging, PEP 686 UTF-8 default mode, Unix signal orchestration (`SIGTERM` graceful draining), minimal multi-stage Docker builds with `uv`, security vulnerability mitigations: `pickle` RCE, `subprocess` command injection, path traversal | 6% | [Module 13](../modules/13-production-python-and-security.md) | `test_13_production_python_and_security.py` | ✅ Full |
 | **14. Then vs Now, Evolution & Capstone**<br>Evolution from Python 2.7 $\to$ 3.8 $\to$ 3.11 $\to$ 3.15, Version history matrix, Capstone Project: High-Performance Distributed Asynchronous Task Orchestrator with backpressure, structured worker pools, context propagation, and graceful shutdown | 6% | [Module 14](../modules/14-then-vs-now-version-history-and-capstone.md) | `test_14_then_vs_now_and_capstone.py` | ✅ Full |
-| **15. FastAPI, Pydantic & ASGI Service Architecture (supplemental senior-loop domain)**<br>ASGI request path, Pydantic v2 validation totality and egress projection (including direct-`Response` bypass), declaration-order routing, `Depends` lifecycle brackets and `422`/background-task ordering, event loop vs worker-thread boundary, middleware/CORS/auth wiring (Starlette `1.11.2` wildcard reflection), uploads with `python-multipart`/WebSockets, best-effort background tasks, OpenAPI contract testing, and FastAPI 0.165–0.168 / Pydantic v1 → v2 migration notes | — | [Module 15](../modules/15-fastapi-and-pydantic-services.md) | `test_15_fastapi_and_pydantic_services.py` (19 tests) | ✅ Full |
+| **15. FastAPI, Pydantic & ASGI Service Architecture (supplemental staff-loop domain)**<br>ASGI request path, Pydantic v2 validation totality and egress projection (including direct-`Response` bypass), declaration-order routing, `Depends` lifecycle brackets and `422`/background-task ordering, event loop vs worker-thread boundary, middleware/CORS/auth wiring (Starlette `1.11.2` wildcard reflection), uploads with `python-multipart`/WebSockets, best-effort background tasks, OpenAPI contract testing, and FastAPI 0.165–0.168 / Pydantic v1 → v2 migration notes | — | [Module 15](../modules/15-fastapi-and-pydantic-services.md) | `test_15_fastapi_and_pydantic_services.py` (20 tests) | ✅ Full |
 
 ---
 
@@ -49,4 +49,4 @@ The question bank lives in [`interview.md`](./interview.md):
   - Difficulty 2 (Intermediate Invariants / Dunder Protocols / Operational Edge Cases): 43 questions.
   - Difficulty 3 (Staff-Level Architecture / CPython Internals / Security & Concurrency): 21 questions.
 - **Timed Mock Examination**:
-  - 1 full 90-minute mock examination simulating a Senior/Staff Python Engineering technical loop (4 progressive scenario-based architectural, debugging, and systems design challenges) with comprehensive scoring rubrics and solution guides.
+  - 1 full 90-minute mock examination simulating a Staff Python Engineering technical loop (4 progressive scenario-based architectural, debugging, and systems design challenges) with comprehensive scoring rubrics and solution guides.

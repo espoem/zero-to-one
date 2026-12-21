@@ -337,6 +337,57 @@ Combined with `opaque type` and `Mirror.MirroredElemLabels` (whose tuple element
 | Natural transformations / Rank-2 | `trait FunctionK[F[_], G[_]]` / `trait RunnableST[A]` | `[A] => F[A] => G[A]` / `[S] => () => ST[S, A]` | First-class universally quantified function values |
 | Dependent callbacks | Custom SAM trait per dependent signature | `(x: Key) => x.Value` | First-class path-dependent function types |
 
+## Compile-Time Match-Type Selection
+
+<!-- algorithm: FIRST_ELEM_OR_SELF lib=../examples/lib/TypeLevel.scala#firstElemOrSelf -->
+
+The runnable implementation lives in [`TypeLevel.scala`](../examples/lib/TypeLevel.scala) and is exercised by the MUnit suite in `../examples/`.
+
+```text
+FIRST_ELEM_OR_SELF(X, x)
+1  // invariant: the selected branch is staged only after inline expansion substitutes a concrete type for X
+2  if X is String then return x.charAt(0)      // Elem[String] reduces to Char
+3  else if X is Iterable[t] then return x.head // Elem[Iterable[t]] reduces to t
+4  else return x                               // Elem[X] reduces to X
+```
+
+**Complexity:** Compile-time reduction inspects one concrete type per call site in $O(1)$ reduction steps; runtime cost is only the surviving branch with no dictionary or wrapper allocation.
+
+**Optimizations:** Pairing `transparent inline def` with `inline match` specializes each call site before erasure and exposes the narrowest reduced type to the caller, while `Elem` computes the return type from the same cases. The trade-off is code duplication per call site and exposure to `-Xmax-inlines` if the match type recurses deeply.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Java client bypasses `opaque type UserId = Long` validation**
+
+- **Naive assumption / failure mode:** Making `UserId` opaque in Scala protects every JVM caller from passing an invalid raw identifier.
+- **Mechanism and observable signal:** `opaque type` erases to the underlying `long` in JVM method descriptors with no wrapper class, so a Java caller compiles against a primitive `long` parameter and can supply `-1` or an arbitrary legacy ID; the failure appears later as orphaned database rows or a failed lookup rather than a Java compile error.
+- **Production practice and trade-off:** Put a validated wrapper or DTO at Java-facing boundaries and keep opaque zero-cost types inside pure Scala modules, trading a small boundary allocation or explicit validation call for cross-language safety; rollback by tightening the Java adapter to reject invalid values before calling domain code.
+
+**Case 2: Changing an `opaque type` representation breaks already-compiled clients**
+
+- **Naive assumption / failure mode:** Because an `opaque type` is erased, changing its underlying type from `Long` to `String` is a source-compatible refactor for callers that only used the companion API.
+- **Mechanism and observable signal:** Erasure puts the underlying representation into JVM method descriptors, so a client compiled against an opaque `Long` alias calls `(J)` methods while the upgraded library publishes `(Ljava/lang/String;)` methods, raising `NoSuchMethodError` even though source builds pass.
+- **Production practice and trade-off:** Treat underlying-representation changes as binary-breaking major releases with a new type name or overload bridge, and run MiMa on published artifacts, trading API duplication for binary-safe upgrades; rollback by restoring the old descriptor or republishing the previous artifact.
+
+**Case 3: Recursive match type exceeds the inline reduction budget**
+
+- **Naive assumption / failure mode:** A recursive `LeafElem[X]` match type scales to any nesting depth because the compiler reduces types lazily.
+- **Mechanism and observable signal:** Each nested `Array` or `Iterable` layer forces another match-type reduction during `inline` expansion, and a newly generated deeply nested schema fails the build with `Maximal number of successive inlines (32) exceeded`.
+- **Production practice and trade-off:** Bound public type-level recursion with explicit depth limits or move deep extraction to a runtime type-class interpreter, trading compile-time precision for bounded compile cost; rollback by flattening the schema at the boundary or raising `-Xmax-inlines` only for verified schemas.
+
+## Expert and Niche Boundary Cases
+
+- **Side-channel smuggling of an `STRef` through an `Any` cell — Trigger:** Code inside `ST.run` stores an `STRef[S, Int]` in a shared `var leaked: Any` or global collection and casts it back after `run` returns. **Observable signal:** The program compiles if the escape bypasses the quantified return type, and later reads or writes hit the captured array after the scope ended, corrupting referential transparency. **Blast radius:** Any caller reusing the leaked reference observes state changes outside its own `ST` run. **Decision/containment rule:** Keep `S` scoped to one `run`, forbid `Any`/`asInstanceOf` escapes through lint and review, and use `IO`/`Ref` for cross-scope state; rollback by deleting the leaked storage and auditing readers. Proof: non-executable — the suite in `../examples/` verifies rank-2 polymorphic signature checks but cannot observe an intentional `Any` cast escape.
+- **Match-type overlap on an intersection — Trigger:** A library exposes a match type with cases for two unrelated traits `TagA` and `TagB`, and a downstream class extends both traits. **Observable signal:** Reduction yields the first matching branch for a concrete class, while a value typed as the intersection `TagA & TagB` or an abstract subtype causes reduction to stall or choose an unintended branch across modules. **Blast radius:** Downstream code compiled against one concrete subtype can fail or infer a different result when a more specific intersection appears. **Decision/containment rule:** Keep match-type cases provably disjoint by encoding tags in one `enum` or sealed hierarchy, and avoid catch-alls after overlapping traits; rollback by replacing the match type with a type class or non-overlapping enum. Proof: non-executable — the suite in `../examples/` checks concrete `Elem` reductions but has no overlapping-trait match type or `TagA & TagB` intersection.
+- **`AnyKind` parameter used as a runtime value — Trigger:** An API declares `[T <: AnyKind]` to accept both proper types and type constructors, then tries to use `T` for a value field, `ClassTag[T]`, or runtime type test. **Observable signal:** The definition fails to compile because `AnyKind` values have no value-level carrier, and attempts to widen `T` to `Any` erase the kind distinction required by type-level combinators. **Blast radius:** Generic frameworks mixing type-level tags with runtime payloads lose type safety or fail only at the specialization boundary. **Decision/containment rule:** Separate kind-polymorphic tags (compile-time only) from runtime values (`Any` or `Matchable`), passing separate type and value parameters; rollback by splitting the API. Proof: non-executable — the suite in `../examples/` tests concrete type lambdas and match types but not a kind-polymorphic tag used as a runtime field.
+
+## Continuity
+
+- **Previous module:** [Module 04: Contextual Abstractions: `given`, `using` & Type Classes](04-contextual-abstractions-given-using-and-typeclasses.md) supplies type-class machinery reused by type lambdas and compile-time specialization here.
+- **Next module:** [Module 06: Metaprogramming: `inline`, Mirrors & Macros](06-metaprogramming-inline-mirrors-and-macros.md) extends `inline`, type-level reduction, and `Mirror` into full compile-time derivation and quote/splice macros.
+- **Study path:** [STUDY-PATH.md › Core Route](../STUDY-PATH.md#core-route) — stop 05 of 10; prerequisite: Module 04.
+- **Cross-track ownership:** [functional-programming · Module 12 §4: Local Effects, ST[S, A], and Rank-2 Polymorphism](../../../architecture/functional-programming/modules/12-effects-io-trampolining-st-and-streaming.md#4-local-effects-sts-a-and-rank-2-polymorphism) owns the `ST` monad and rank-2 purity theory; this track adds Scala 3 `opaque type`, native type lambdas, and polymorphic function types as the zero-cost encoding.
+
 ---
 
 ## Interview Drill

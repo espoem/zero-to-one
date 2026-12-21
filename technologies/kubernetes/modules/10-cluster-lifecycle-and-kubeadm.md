@@ -388,6 +388,8 @@ sequenceDiagram
 
 ---
 
+The hermetic restore planner in `examples/ts/lib/kubernetes-model.ts` (`planEtcdSnapshotRestore`) encodes this quiesce → restore → repoint order and is verified by the Module 10 suite test `"etcd snapshot restore plan quiesces control plane, restores to new data dir, and repoints etcd static pod"`.
+
 ### 6.3 Disaster Recovery Design Beyond etcd
 
 etcd snapshots protect the cluster's desired state, but a production disaster recovery plan must also cover the control plane, the worker fleet, and application data:
@@ -417,37 +419,45 @@ A restore drill must verify the entire path: snapshot restore, API server startu
 
 ## 8. Mathematical Model: HA Upgrade Quorum & Skew Evaluation
 
+<!-- algorithm: EVALUATE_CLUSTER_UPGRADE_SAFETY lib=../examples/ts/lib/kubernetes-model.ts#evaluateClusterUpgradeSafety -->
+
 ```text
-Algorithm: Evaluate_Cluster_Upgrade_Safety(ClusterState C, Version targetVersion)
+EVALUATE_CLUSTER_UPGRADE_SAFETY(ClusterState C, Version targetVersion)
 Input: ClusterState C (set of ControlPlaneNodes CP, WorkerNodes W), targetVersion
 Output: Boolean (SafeToProceed) or Error
 
-Invariant 1: Target version cannot exceed (CurrentMinor + 1).
-Invariant 2: Control plane upgrade must retain etcd quorum at every sequential step.
+// invariant: Target version cannot exceed (CurrentMinor + 1).
+// invariant: Control plane upgrade must retain etcd quorum at every sequential step.
 
-1:  if targetVersion.minor > C.apiserverVersion.minor + 1 then
-2:      return Error("Violation: Minor version skipping is prohibited.")
-3:  end if
-4:
-5:  // Check etcd Quorum Tolerance during single-node drain
-6:  totalMembers ← |C.CP|
-7:  requiredQuorum ← floor(totalMembers / 2) + 1
-8:  toleratedFailures ← floor((totalMembers - 1) / 2)
-9:
-10: activeMembers ← CountHealthyMembers(C.CP)
-11: if (activeMembers - 1) < requiredQuorum then
-12:     return Error("Unsafe: Upgrading a node would violate etcd quorum.")
-13: end if
-14:
-15: // Check Node Skew Invariant
-16: for each worker in C.W do
-17:     if targetVersion.minor - worker.kubeletVersion.minor > 3 then
-18:         return Error("Violation: Worker node exceeds 3-minor-version skew.")
-19:     end if
-20: end for
-21:
-22: return SafeToProceed
+ 1  if targetVersion.minor > C.apiserverVersion.minor + 1 then
+ 2  return Error("Violation: Minor version skipping is prohibited.")
+ 3  end if
+ 4
+ 5  // Check etcd Quorum Tolerance during single-node drain
+ 6  totalMembers ← |C.CP|
+ 7  requiredQuorum ← floor(totalMembers / 2) + 1
+ 8  toleratedFailures ← floor((totalMembers - 1) / 2)
+ 9
+10  activeMembers ← CountHealthyMembers(C.CP)
+11  if (activeMembers - 1) < requiredQuorum then
+12  return Error("Unsafe: Upgrading a node would violate etcd quorum.")
+13  end if
+14
+15  // Check Node Skew Invariant
+16  for each worker in C.W do
+17  if targetVersion.minor - worker.kubeletVersion.minor > 3 then
+18  return Error("Violation: Worker node exceeds 3-minor-version skew.")
+19  end if
+20  end for
+21
+22  return SafeToProceed
 ```
+
+**Optimizations:** Checking minor-version skips before quorum and skew math fails fast on the invalid plan. Computing quorum and tolerated failures from the live member count avoids hard-coded topology assumptions, and validating every worker kubelet before returning SafeToProceed prevents partial upgrades that would strand a node outside the supported skew window. The trade-off is that the check is conservative about simultaneous node drains.
+
+**Complexity:** $O(N)$ over $N$ control-plane and worker nodes; quorum arithmetic and version comparisons are $O(1)$ per node.
+
+**Runnable implementation:** [`examples/ts/lib/kubernetes-model.ts`](../examples/ts/lib/kubernetes-model.ts) exports `evaluateClusterUpgradeSafety`, which this pseudocode mirrors and which is exercised by the track test suite.
 
 ---
 
@@ -542,6 +552,40 @@ scheduler:
 ```
 
 ---
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Version skew order during a rolling upgrade**
+
+- **Naive assumption / failure mode:** An operator upgrades worker kubelets and `kubectl` first and assumes the control plane can catch up afterward without breaking skew limits.
+- **Mechanism and observable signal:** The version skew policy anchors `kube-apiserver` at N: control-plane components may lag by one minor, kubelets by three, and `kubectl` may be one behind or ahead. Upgrading a kubelet ahead of the API server is rejected as invalid, and skipping a minor version fails the upgrade safety check.
+- **Production practice and trade-off:** Upgrade kubeadm and the first control plane, then remaining control planes, then workers and clients sequentially; the ordered rollout is slower than a fleet-wide parallel upgrade but keeps API compatibility throughout.
+
+**Case 2: An etcd snapshot file exists but is unusable**
+
+- **Naive assumption / failure mode:** An operator treats the existence of a non-empty backup file name as proof that etcd disaster recovery will work.
+- **Mechanism and observable signal:** Snapshot verification inspects size, total key count, and revision; a zero-byte or zero-key snapshot verifies as invalid before any restore is attempted, while a healthy snapshot reports positive size, keys, and revision.
+- **Production practice and trade-off:** Run `etcdctl snapshot status` and a restore drill on a schedule, record hashes, and store backups outside the control plane; verification takes time and storage but turns an untested backup into a recoverable artifact.
+
+**Case 3: An even-member etcd cluster adds cost without adding failure tolerance**
+
+- **Naive assumption / failure mode:** A team scales a three-member etcd cluster to four members expecting double failure tolerance because it added one node.
+- **Mechanism and observable signal:** Quorum is `floor(N/2) + 1`, so both 3 and 4 members require three votes and tolerate only one failure; the fourth member increases write quorum cost and partition risk without improving fault tolerance.
+- **Production practice and trade-off:** Keep etcd member counts odd (typically 3 or 5) and place members across failure domains; adding a fifth member buys two-failure tolerance at the cost of larger quorum and more replication traffic.
+
+## Expert and Niche Boundary Cases
+
+- **Kubelet skew allows N through N-3 but no newer kubelet — Trigger:** A cluster runs kube-apiserver 1.37 and a worker attempts kubelet 1.38 or 1.33. **Observable signal:** Skew validation rejects both the too-new kubelet and the four-minor-lagging kubelet while accepting 1.34 through 1.37. **Blast radius:** Unsupported kubelets can fail API handshakes or lose status updates after control-plane upgrades. **Decision/containment rule:** Complete worker upgrades within the three-minor support window and never roll a kubelet ahead of the API server. Proof: [`../examples/ts/10-cluster-lifecycle-and-kubeadm.test.ts`](../examples/ts/10-cluster-lifecycle-and-kubeadm.test.ts) › `"version skew policy validates kubelet support range (N to N-3)"` — asserts valid kubelets from N to N-3 and rejects both N+1 and N-4.
+- **Control-plane components lag by at most one minor — Trigger:** `kube-controller-manager` runs 1.35 against a 1.37 apiserver. **Observable signal:** Skew validation returns invalid with a message that the component lags more than one minor version. **Blast radius:** A lagging controller manager can fail to reconcile newer API objects and leave workload state stale. **Decision/containment rule:** Upgrade all control-plane static pods as part of the API server upgrade window and verify component versions before draining nodes. Proof: [`../examples/ts/10-cluster-lifecycle-and-kubeadm.test.ts`](../examples/ts/10-cluster-lifecycle-and-kubeadm.test.ts) › `"negative test: kube-controller-manager cannot lag apiserver by more than N-1"` — asserts N and N-1 are valid while N-2 is rejected.
+- **Etcd snapshot validation catches empty or corrupt backups — Trigger:** A backup file is empty, reports zero keys, or has an invalid revision. **Observable signal:** Verification returns invalid with an empty/corrupt message before a restore attempt, while a populated snapshot passes. **Blast radius:** Restoring an unusable snapshot during an outage leaves the control plane down with no time to take a fresh backup. **Decision/containment rule:** Verify snapshots immediately after capture and rehearse restore into a disposable data directory. Proof: [`../examples/ts/10-cluster-lifecycle-and-kubeadm.test.ts`](../examples/ts/10-cluster-lifecycle-and-kubeadm.test.ts) › `"etcd snapshot backup verification detects corrupt or empty backups"` — asserts a valid snapshot passes and a zero-size, zero-key snapshot is rejected.
+
+## Continuity
+
+- **Previous module:** [Module 09: Persistent Storage and CSI Architecture](09-storage-and-csi.md) depends on control-plane durability and certificate health to keep volumes and workloads available.
+- **Next module:** [Module 11: Cluster and Runtime Security (CKS)](11-security-hardening-and-cks.md) secures the identities, API server, and workloads bootstrapped and upgraded here.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) places this module at route stop 10 of 14 in the core route and the CKA cluster-architecture and disaster-recovery routes.
+- **Cross-track ownership:** [security-identity · Module 04 §1: X.509 Certificate Architecture (RFC 5280)](../../../architecture/security-identity/modules/04-pki-x509-and-mtls.md#1-x509-certificate-architecture-rfc-5280) owns X.509 certificate chains and validation; this track adds the kubeadm PKI tree, certificate renewal, and kubeconfig credential lifecycle.
+- **Cross-track ownership:** [distributed-systems · Module 07 §1: Raft Roles and State Transition Machine](../../../architecture/distributed-systems/modules/07-raft-consensus-deep-dive.md#1-raft-roles-and-state-transition-machine) owns Raft leader/follower transitions and consensus safety; this track adds etcd quorum sizing, stacked HA topology, and snapshot restore split-brain handling.
 
 ## Interview Drill
 

@@ -339,6 +339,42 @@ flowchart TD
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Comparing an unobserved store proxy across `reconcile`**
+
+- **Naive assumption / failure mode:** Code grabs a row proxy from a store into a plain variable or `Map` key before a server refresh and later compares it by identity with the reconciled row, assuming all proxies survive forever.
+- **Mechanism and observable signal:** Store releases unobserved slot nodes, so only rows something is observing are guaranteed to keep proxy identity across `reconcile`; the stale variable fails `===` or lookup even though the row's data is still in the store and reactive readers see the correct row.
+- **Production practice and trade-off:** Key rows by stable ids and read them through the store inside reactive scopes rather than retaining proxy references; id-based lookup is slightly more verbose but survives reclamation, while holding proxies alive would pin store nodes.
+
+**Case 2: In-place mutation in a shallow store**
+
+- **Naive assumption / failure mode:** A polling dashboard uses `createStore(value, { shallow: true })` for records, then edits a fetched record's field inside the setter and expects a re-render.
+- **Mechanism and observable signal:** Shallow stores treat root values as plain records replaced by reference and never proxied; editing a nested field notifies no slot, so component run counts stay flat and the DOM shows the old value until the root record is replaced.
+- **Production practice and trade-off:** Replace the whole record (`s.row = { ...s.row, field }`) or reconcile freshly fetched records; replacement restores notification at the cost of recreating records, while deep stores give field tracking with higher ingestion cost.
+
+**Case 3: Return-form setter with mapped fresh objects in a list**
+
+- **Naive assumption / failure mode:** A setter returns `items: s.items.map((x) => ({ ...x, seen: true }))` and the list is rendered by a default keyed `<For>`, assuming the store will reuse the rows it already had.
+- **Mechanism and observable signal:** Returning a value performs a shallow replacement and does not reconcile by key, so every mapped item is a new identity; keyed `<For>` disposes and recreates every row, losing DOM node identity and row-local state.
+- **Production practice and trade-off:** Mutate fields in the draft or call `reconcile`/use a keyed projection so only changed leaves notify; draft writes avoid new identities at the cost of more explicit update code, while mapping fresh arrays is concise but rebuilds rows.
+
+## Expert and Niche Boundary Cases
+
+- **Prototype-pollution writes through a draft — Trigger:** A setter spreads untrusted JSON into a draft or assigns the `__proto__` key. **Observable signal:** The write is dropped; after the flush `Object.prototype` has no polluted property and the store's prototype remains `Object.prototype`. **Blast radius:** Untrusted payloads passed to draft setters would otherwise reach every object in the realm or change the store node's prototype. **Decision/containment rule:** Validate at the boundary and still rely on the store guard as defence in depth; dropping the key is silent by design, so validate with a schema when the client must report a rejected field. Proof: [`../examples/typescript/05-stores-and-projections.test.ts`](../examples/typescript/05-stores-and-projections.test.ts) › `"negative: __proto__ writes through a draft are dropped (prototype-pollution guard)"` — asserts `Object.prototype` is unpolluted and the store prototype is unchanged.
+- **Async store setter callback — Trigger:** A setter callback awaits inside the transaction before writing more fields. **Observable signal:** Dev throws `ASYNC_STORE_SETTER` because the draft closes when the callback returns; writes after an `await` would land on a closed draft and vanish. **Blast radius:** Handlers that combine fetch and local mutation lose updates silently when the guard is absent from production builds. **Decision/containment rule:** Keep setter callbacks synchronous and move async work into an `action`, calling the setter around each `yield` (Module 07). Proof: [`../examples/typescript/05-stores-and-projections.test.ts`](../examples/typescript/05-stores-and-projections.test.ts) › `"an async setter callback is ASYNC_STORE_SETTER: writes after await would be lost"` — asserts the setter rejects or throws with the `ASYNC_STORE_SETTER` diagnostic.
+- **Structure subscription versus value subscription — Trigger:** A memo reads `Object.keys(store)` or iterates a store record while another memo reads one property. **Observable signal:** Changing an existing value leaves the key-list memo at one run, while adding a new key re-runs it; the property memo behaves in the complementary way. **Blast radius:** Rebuilding a whole list from `Object.keys` on every value edit causes O(n) work, while forgetting a key addition in a container-only view hides new records. **Decision/containment rule:** Choose presence, container or leaf reads deliberately by what the UI displays, and split summaries from lists when both change at different rates. Proof: [`../examples/typescript/05-stores-and-projections.test.ts`](../examples/typescript/05-stores-and-projections.test.ts) › `"Object.keys / iteration subscribe to the container (structure), not to values"` — asserts the memo stays at one run on a value change and reaches two runs on a new key.
+
+## Continuity
+
+- **Previous module:** [Module 04: Control Flow and Composition](04-control-flow-and-composition.md) covers keyed lists whose identity guarantees `reconcile` and projections preserve.
+- **Next module:** [Module 06: Colorless Async: Computations, Loading and Suspense](06-colorless-async.md) makes derived values asynchronous while keeping the same store and projection model.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — stop 5 of 10, the state layer between components and async flows.
+- **Cross-track ownership:** [languages/javascript · Module 04 §1: Properties and descriptors](../../../languages/javascript/modules/04-objects-prototypes-classes.md#1-properties-and-descriptors) owns property descriptors and accessor mechanics; this track adds the lazy per-slot reactive nodes behind store proxy traps.
+- **Cross-track ownership:** [languages/javascript · Module 09 §1: Proxy](../../../languages/javascript/modules/09-metaprogramming.md#1-proxy) owns Proxy traps and invariants; this track applies them to reactive stores, draft writes and the `__proto__` guard.
+
+---
+
 ## Interview Drill
 
 <details><summary>1. How does a store achieve fine-grained updates over a nested object?</summary>
@@ -389,19 +425,4 @@ The throw is how the runtime learns the derive depends on unsettled async; it ho
 <details><summary>10. What does `"key" in store` subscribe to, and why does that matter?</summary>
 
 A presence node: it re-runs when the key is added or deleted, not when its value changes. That lets "does this optional field exist?" logic avoid re-running on every value edit.
-</details>
-
-<details><summary>11. Why is `setStore(s => ({ ...s, user: { ...s.user, name } }))` discouraged?</summary>
-
-It replaces the `user` record with a copy, so the store must compare every leaf and anything reading `store.user` sees a new identity; attribution flags `IMMUTABLE_UPDATE_IN_STORE`. The draft write `s.user.name = name` touches one leaf.
-</details>
-
-<details><summary>12. You store a `Map` in a store and call `map.set(k, v)` in a setter. Why doesn't the UI update?</summary>
-
-Only plain objects and arrays are wrapped (`isWrappable`); a `Map` is stored as-is, so its internal mutation notifies nothing. Replace the `Map` (`d.index = new Map(d.index).set(k, v)`) or model it as a plain record keyed by id.
-</details>
-
-<details><summary>13. Where does a store write live between the setter call and the flush?</summary>
-
-On the container node's pending (copy-on-write) backing; the committed backing mutates only at the flush's commit. That is why reads lag writes for stores too, and why a transaction can hold or discard a store write wholesale.
 </details>

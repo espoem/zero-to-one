@@ -65,4 +65,4 @@ This track prepares candidates for two official Linux Foundation and CNCF certif
      - Argo Rollouts: 18%
      - Argo Events: 12%
 
-See [`exams/README.md`](exams/README.md) for complete domain coverage matrices and [`exams/cgoa-and-capa.md`](exams/cgoa-and-capa.md) for the 65-question preparation bank and mock exam.
+See [`STUDY-PATH.md`](STUDY-PATH.md) for the ordered learning route and mastery ladder, [`exams/README.md`](exams/README.md) for complete domain coverage matrices, and [`exams/cgoa-and-capa.md`](exams/cgoa-and-capa.md) for the 125-question preparation bank and scoring key.

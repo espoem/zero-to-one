@@ -6,8 +6,9 @@ import {
   planInstanceLifecycle,
   NameCollisionError,
   PreventDestroyError,
-  createUnknown,
   isUnknown,
+  dataReadAtPlanTime,
+  canUseForEachOnModule,
 } from './lib/terraform-model.ts';
 
 test('count vs for_each address generation', () => {
@@ -198,13 +199,6 @@ test('lifecycle: ignore_changes suppresses attribute diffs vs ignore_changes = a
 test('data source with depends_on defers read to apply time and introduces unknown values', () => {
   // When a data source depends on a managed resource, reading it at plan time is impossible
   // because the resource might not exist or might change during apply.
-  const dataReadAtPlanTime = (hasDependsOn: boolean) => {
-    if (hasDependsOn) {
-      return createUnknown('Deferred read of data.aws_ami.ubuntu until apply');
-    }
-    return 'ami-0c55b159cbfafe1f0'; // resolved at plan time
-  };
-
   const valWithDep = dataReadAtPlanTime(true);
   assert.ok(isUnknown(valWithDep));
 
@@ -214,12 +208,6 @@ test('data source with depends_on defers read to apply time and introduces unkno
 
 test('child module with internal provider configuration blocks count and for_each', () => {
   // Architectural invariant: Provider configs inside reusable modules block meta-arguments
-  const canUseForEachOnModule = (moduleHasProviderConfig: boolean): boolean => {
-    // Terraform documentation explicitly forbids `count` or `for_each` on module calls
-    // if the child module defines its own provider configuration.
-    return !moduleHasProviderConfig;
-  };
-
   assert.equal(canUseForEachOnModule(false), true);
   assert.equal(canUseForEachOnModule(true), false);
 });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert';
-import { validateDashboardSchema } from './lib/observability-model.ts';
+import { validateDashboardSchema, ExemplarLink } from './lib/observability-model.ts';
 
 test('11 - Grafana 13 dynamic dashboards schema validation', () => {
   const dashboard = {
@@ -11,16 +11,18 @@ test('11 - Grafana 13 dynamic dashboards schema validation', () => {
 });
 
 test('11 - Reject invalid dashboard schema without title', () => {
-  const invalid = { panels: [] };
-  assert.strictEqual(validateDashboardSchema(invalid), false);
+  assert.strictEqual(validateDashboardSchema({ panels: [] }), false);
+  assert.strictEqual(validateDashboardSchema({ title: 'Missing panels', panels: {} }), false);
 });
 
 test('11 - Exemplar correlation between traces and metrics', () => {
-  const metricSample = { value: 4.5, exemplar: { traceId: '4bf92f3577b34da6a3ce929d0e0e4736' } };
-  assert.strictEqual(metricSample.exemplar.traceId.length, 32);
+  const traceId = '4bf92f3577b34da6a3ce929d0e0e4736';
+  assert.strictEqual(ExemplarLink.extractTraceId({ exemplar: { traceId } }), traceId);
+  assert.strictEqual(ExemplarLink.extractTraceId({ exemplar: { traceId: 'not-a-trace' } }), null);
+  assert.strictEqual(ExemplarLink.extractTraceId({}), null);
 });
 
-test('11 - Grafana Git Sync backup verification', () => {
-  const gitSynced = true;
-  assert.strictEqual(gitSynced, true);
+test('11 - Dashboard schema rejects empty title and non-array panels', () => {
+  assert.strictEqual(validateDashboardSchema({ title: 'Backup', panels: [{ id: 1 }] }), true);
+  assert.strictEqual(validateDashboardSchema({ title: '', panels: [] }), false);
 });

@@ -219,6 +219,33 @@ p {
 
 ---
 
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Web font swaps with mismatched fallback metrics still collect CLS**
+
+- **Naive assumption / failure mode:** Setting `font-display: swap` is assumed to fix layout instability because text becomes readable immediately.
+- **Mechanism and observable signal:** The fallback font renders first and then swaps to the web font with different x-height, advance widths, and line boxes, so paragraph lines re-wrap and buttons jump; the browser reports layout-shift entries at the swap moment unless metric overrides align the fallback.
+- **Production practice and trade-off:** Add a metric-matched fallback stack with `size-adjust`, `ascent-override`, `descent-override`, and `line-gap-override`, or accept `font-display: optional`; metric overrides require measuring the real font and can slightly alter fallback glyph shapes.
+
+**Case 2: Relative color arithmetic pushes a brand color outside the display gamut**
+
+- **Naive assumption / failure mode:** Computing `oklch(from var(--brand) calc(l + 0.25) c h)` is assumed to yield a clean lighter tint on every screen.
+- **Mechanism and observable signal:** Increasing lightness while keeping high chroma can exceed the destination gamut; sRGB displays clip the result while wide-gamut displays show a more saturated color, so the same token produces different contrast and brand appearance across devices.
+- **Production practice and trade-off:** Clamp lightness or lower chroma in derived tokens, verify contrast on sRGB and Display P3 displays, and provide `color-mix()` or precomputed fallback tokens where support is uneven; fewer dynamic derivations reduce breakage but grow the token set.
+
+## Expert and Niche Boundary Cases
+
+- **Relative Color Syntax extracts source channels and applies explicit alpha — Trigger:** Deriving `oklch(from var(--base-color) l c h / 0.5)` from a base OKLCH custom property. **Observable signal:** The computed background color reflects 50% alpha (`0.5` in the color serialization or equivalent 128 alpha byte), not the opaque base color. **Blast radius:** When RCS is unsupported or the source is invalid, the declaration falls back through the cascade and can make overlay surfaces opaque or invisible. **Decision/containment rule:** Keep a solid-color fallback declaration before the relative-color declaration and verify channel math on the target color space. Proof: [`../examples/10-color-oklch-and-theming.test.ts`](../examples/10-color-oklch-and-theming.test.ts) › `"demonstrates OKLCH color parsing and relative color syntax opacity extraction"` — asserts the computed background reflects 50% opacity from `oklch(from ... / 0.5)`.
+- **light-dark() follows computed color-scheme and flips under emulated schemes — Trigger:** A `color-scheme: light dark` root with `light-dark(rgb(255, 255, 255), rgb(0, 0, 0))` evaluated under light and dark media emulation. **Observable signal:** The computed background is white in light mode and black in dark mode without any JavaScript class toggle. **Blast radius:** Missing `color-scheme` or a nested override on a panel can pin `light-dark()` to one branch, making a themed surface unreadable in the opposite mode. **Decision/containment rule:** Declare `color-scheme` on the root and on deliberate local overrides, and test both modes on every surface. Proof: [`../examples/10-color-oklch-and-theming.test.ts`](../examples/10-color-oklch-and-theming.test.ts) › `"proves light-dark() adapts dynamically to color-scheme settings"` — asserts white in light emulation and black in dark emulation.
+- **Preloading a font without crossorigin triggers a duplicate fetch — Trigger:** Adding `<link rel="preload" as="font" href="/fonts/inter.woff2">` without `crossorigin` for a same-origin font declared in `@font-face`. **Observable signal:** The network panel shows two requests for the same font file because the preload uses a different request mode than the anonymous CORS font fetch. **Blast radius:** Every page pays for an extra font download and delays text rendering, partially defeating the preload. **Decision/containment rule:** Always add `crossorigin` to font preload links and match the preload URL to the exact `@font-face` source. Proof: non-executable — the suite does not intercept network requests or assert duplicate fetches; see [§4](#the-font-preload--trap).
+
+## Continuity
+
+- **Previous module:** [Module 09: Custom Properties, Registered Properties & Functions](09-custom-properties-registered-and-functions.md) supplies the registered variables and guaranteed values that color and typography tokens build on.
+- **Next module:** [Module 11: Motion: Transitions, Animations & View Transitions](11-motion-transitions-animations-and-view-transitions.md) animates the color, theme, and typographic states defined here.
+- **Study path:** Stop 10 of 15 in the ordered route in [STUDY-PATH.md](../STUDY-PATH.md#ordered-route); mastery ladder row in [Mastery Ladder](../STUDY-PATH.md#mastery-ladder).
+- **Cross-track ownership:** [panda-css · Module 06 §6.1: Mode versus theme](../../../technologies/panda-css/modules/06-color-mode-and-theming.md#61-mode-versus-theme) adds framework mode and theme token conventions; this track owns color-space math, relative colors, and web font metric mechanics.
+
 ## Interview Drill
 
 <details><summary>1. Why is the OKLCH color space considered mathematically superior to HSL for building accessible design system palettes?</summary>

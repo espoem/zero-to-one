@@ -3,6 +3,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
 import { runNode } from './helpers/run-node.js';
+import { run, take, inorderRecursive, inorderIter, bstInsert } from './lib/05-iterators.js';
 
 /** A closable counting iterator that records protocol calls. */
 function tracked(n, log) {
@@ -20,40 +21,6 @@ function tracked(n, log) {
       return { value: undefined, done: true };
     },
   };
-}
-
-/** co-style driver: runs a generator that yields promises. */
-export function run(genFn, ...args) {
-  return new Promise((resolve, reject) => {
-    const it = genFn(...args);
-    const step = (method, arg) => {
-      let r;
-      try {
-        r = it[method](arg);
-      } catch (e) {
-        reject(e);
-        return;
-      }
-      if (r.done) {
-        resolve(r.value);
-        return;
-      }
-      Promise.resolve(r.value).then(
-        (v) => step('next', v),
-        (e) => step('throw', e),
-      );
-    };
-    step('next');
-  });
-}
-
-/** Lazy take without helpers. */
-export function* take(iterable, n) {
-  if (n <= 0) return;
-  for (const x of iterable) {
-    yield x;
-    if (--n === 0) return;
-  }
 }
 
 describe('Iteration protocols (§27.1.1)', () => {
@@ -404,37 +371,6 @@ describe('Async iteration (§27.1.1.3, §27.6)', () => {
 });
 
 // ---- Depth pass: spec algorithms (§14.7.5.7, §7.4.11, §27.5.3, §27.6, §27.1.5) and failure modes
-
-/** In-order traversal: recursive generator (O(h) delegation per element). */
-export function* inorderRecursive(node) {
-  if (!node) return;
-  yield* inorderRecursive(node.left);
-  yield node.key;
-  yield* inorderRecursive(node.right);
-}
-
-/** In-order traversal with an explicit stack (INORDER-ITER in module 05). */
-export function* inorderIter(root, visit = () => {}) {
-  const stack = [];
-  let x = root;
-  while (stack.length > 0 || x) {
-    while (x) {
-      visit(x);
-      stack.push(x);
-      x = x.left;
-    }
-    x = stack.pop();
-    yield x.key;
-    x = x.right;
-  }
-}
-
-function bstInsert(root, key) {
-  if (!root) return { key, left: null, right: null };
-  if (key < root.key) root.left = bstInsert(root.left, key);
-  else root.right = bstInsert(root.right, key);
-  return root;
-}
 
 describe('Depth: lazy tree traversal', () => {
   test('property: both traversals yield the sorted distinct keys', () => {

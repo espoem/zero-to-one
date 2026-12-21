@@ -1,5 +1,4 @@
 // Comprehensive Terraform & OpenTofu Domain Model, Execution Engine, and Invariant Verifier.
-import crypto from 'node:crypto';
 
 // ============================================================================
 // 1. Three-Valued Kleene Logic & Unknown Value Propagation ("Known After Apply")
@@ -547,16 +546,6 @@ export class LockfileManager {
     }
     return chunks.join('\n');
   }
-}
-
-export function computeSha256ZhHash(content: Buffer | string): string {
-  const hash = crypto.createHash('sha256').update(content).digest('hex');
-  return `zh:${hash}`;
-}
-
-export function computeH1Hash(content: Buffer | string): string {
-  const hash = crypto.createHash('sha256').update(content).digest('base64');
-  return `h1:${hash}`;
 }
 
 // ============================================================================
@@ -1262,7 +1251,7 @@ export function executeRefresh(
 // ============================================================================
 
 export interface TestAssert {
-  condition: boolean;
+  condition: boolean | ((state: Record<string, Record<string, unknown>>) => boolean);
   errorMessage: string;
 }
 
@@ -1401,6 +1390,228 @@ export class PolicyEvaluator {
 }
 
 // ============================================================================
+// 10b. terraform test Run Blocks: Mock Providers, Overrides, and Assertions
+// ============================================================================
+
+export interface TerraformTestNode {
+  address: string;
+  type: string;
+  provider: string;
+  config: Record<string, unknown>;
+  dependsOn?: string[];
+  preconditions?: TestAssert[];
+}
+
+export interface MockProviderDefinition {
+  synthesize(node: TerraformTestNode): Record<string, unknown>;
+}
+
+export type MockProviderRegistry = Record<string, MockProviderDefinition>;
+
+export interface TerraformTestRun {
+  name: string;
+  command: 'plan' | 'apply';
+  nodes: TerraformTestNode[];
+  assertions?: TestAssert[];
+}
+
+export interface TestRunOverride {
+  values: Record<string, unknown>;
+}
+
+export interface TestRunEvaluation {
+  state: Record<string, Record<string, unknown>>;
+  resolvedOrder: string[];
+  failures: string[];
+  assertionsPassed: boolean;
+}
+
+/**
+ * Implements the module 08 EVALUATE_TEST_RUN_BLOCK algorithm for hermetic
+ * `terraform test` runs: resolves resources in dependency order, injects
+ * explicit overrides first, then mock-provider synthesized attributes, then
+ * live provider RPC output; evaluates resource preconditions and run assertions.
+ */
+export function evaluateTestRunBlock(
+  run: TerraformTestRun,
+  stateCurrent: Record<string, Record<string, unknown>> = {},
+  mockRegistry: MockProviderRegistry = {},
+  overrideMap: Record<string, TestRunOverride> = {},
+  providerRpc?: (command: 'plan' | 'apply', node: TerraformTestNode) => Record<string, unknown>,
+): TestRunEvaluation {
+  const graph = new DependencyGraph();
+  const nodeByAddress = new Map<string, TerraformTestNode>();
+
+  for (const node of run.nodes) {
+    if (nodeByAddress.has(node.address)) {
+      throw new Error(`Duplicate test-run node address '${node.address}'`);
+    }
+    nodeByAddress.set(node.address, node);
+    graph.addNode({
+      id: node.address,
+      type: node.type === 'data' ? 'data' : 'resource',
+      address: node.address,
+      metadata: { provider: node.provider },
+    });
+  }
+
+  for (const node of run.nodes) {
+    for (const dependency of node.dependsOn ?? []) {
+      graph.addEdge(node.address, dependency);
+    }
+  }
+
+  const resolvedOrder = graph.topologicalSort();
+  const stateNext: Record<string, Record<string, unknown>> = {};
+  for (const [address, attrs] of Object.entries(stateCurrent)) {
+    stateNext[address] = { ...attrs };
+  }
+
+  for (const address of resolvedOrder) {
+    const node = nodeByAddress.get(address)!;
+    let attributes: Record<string, unknown> = { ...node.config };
+
+    const override = overrideMap[address];
+    const mockProvider = mockRegistry[node.provider];
+    if (override) {
+      attributes = { ...attributes, ...override.values };
+    } else if (mockProvider) {
+      attributes = { ...attributes, ...mockProvider.synthesize(node) };
+    } else if (providerRpc) {
+      attributes = { ...attributes, ...providerRpc(run.command, node) };
+    }
+
+    stateNext[address] = attributes;
+
+    for (const precondition of node.preconditions ?? []) {
+      const passed =
+        typeof precondition.condition === 'function'
+          ? precondition.condition(stateNext)
+          : precondition.condition;
+      if (!passed) {
+        throw new ConditionAssertionError('precondition', precondition.errorMessage);
+      }
+    }
+  }
+
+  const failures: string[] = [];
+  for (const assertion of run.assertions ?? []) {
+    const passed =
+      typeof assertion.condition === 'function'
+        ? assertion.condition(stateNext)
+        : assertion.condition;
+    if (!passed) {
+      failures.push(assertion.errorMessage);
+    }
+  }
+
+  return {
+    state: stateNext,
+    resolvedOrder,
+    failures,
+    assertionsPassed: failures.length === 0,
+  };
+}
+
+export interface MockPlanInstance {
+  id: string;
+  ami: string;
+  instance_type: string;
+  tags: Record<string, string>;
+}
+
+export function runMockPlan(vars: { env: string; type: string }): MockPlanInstance {
+  const run: TerraformTestRun = {
+    name: 'mock_instance_plan',
+    command: 'plan',
+    nodes: [
+      {
+        address: 'aws_instance.web',
+        type: 'aws_instance',
+        provider: 'registry.terraform.io/hashicorp/aws',
+        config: {
+          instance_type: vars.type,
+          tags: { Environment: vars.env, ManagedBy: 'terraform-test' },
+        },
+      },
+    ],
+    assertions: [
+      {
+        condition: (state) => state['aws_instance.web']?.['ami'] === 'ami-mock-ubuntu-2404',
+        errorMessage: 'Mock provider must synthesize the deterministic Ubuntu AMI',
+      },
+      {
+        condition: (state) => {
+          const tags = state['aws_instance.web']?.['tags'] as Record<string, string> | undefined;
+          return tags?.['Environment'] === vars.env;
+        },
+        errorMessage: 'Mock plan must preserve configured Environment tag',
+      },
+    ],
+  };
+
+  const registry: MockProviderRegistry = {
+    'registry.terraform.io/hashicorp/aws': {
+      synthesize: () => ({
+        id: 'i-mock-0123456789abcdef0',
+        ami: 'ami-mock-ubuntu-2404',
+      }),
+    },
+  };
+
+  const evaluation = evaluateTestRunBlock(run, {}, registry);
+  if (!evaluation.assertionsPassed) {
+    throw new Error(evaluation.failures.join('; '));
+  }
+
+  const attributes = evaluation.state['aws_instance.web']!;
+  return {
+    id: String(attributes['id']),
+    ami: String(attributes['ami'] ?? 'ami-mock-ubuntu-2404'),
+    instance_type: String(attributes['instance_type']),
+    tags: attributes['tags'] as Record<string, string>,
+  };
+}
+
+export interface CidrValidationResult {
+  valid: boolean;
+  error?: string;
+}
+
+export function validateCidrBlock(cidr: string): CidrValidationResult {
+  const parts = cidr.split('/');
+  const octets = parts[0]?.split('.') ?? [];
+  const prefix = parts[1] ?? '';
+  const validOctets =
+    octets.length === 4 &&
+    octets.every(
+      (octet) => /^[0-9]{1,3}$/.test(octet) && Number(octet) >= 0 && Number(octet) <= 255,
+    );
+  const validPrefix = /^([0-9]|[1-2][0-9]|3[0-2])$/.test(prefix);
+  if (parts.length !== 2 || !validOctets || !validPrefix) {
+    return { valid: false, error: `Invalid CIDR block '${cidr}'` };
+  }
+  return { valid: true };
+}
+
+export function runValidationWithExpectFailures(
+  cidr: string,
+  expectFailure: boolean,
+): { passed: boolean; expectedError?: string } {
+  const validation = validateCidrBlock(cidr);
+  if (!validation.valid) {
+    if (expectFailure) {
+      return { passed: true, expectedError: validation.error };
+    }
+    throw new Error(`Validation failed for '${cidr}'`);
+  }
+  if (expectFailure) {
+    throw new Error('Test failed: expected failure but configuration passed validation!');
+  }
+  return { passed: true };
+}
+
+// ============================================================================
 // 11. Provider Plugin Framework (gRPC Schema & Lifecycle Simulator)
 // ============================================================================
 
@@ -1471,56 +1682,222 @@ export class PluginFrameworkSimulator {
 }
 
 // ============================================================================
-// 12. OpenTofu 1.13 AES-256-GCM State Encryption & Dynamic Evaluation
+// 12. Core Workflow, Lifecycle, Refactoring, Provider CRUD, and Production Helpers
 // ============================================================================
 
-export interface EncryptedStateEnvelope {
-  format: 'opentofu.state.encrypted.v1';
-  key_provider: 'pbkdf2';
-  cipher: 'aes-256-gcm';
-  salt: string; // hex
-  iv: string; // hex (96-bit nonce)
-  auth_tag: string; // hex (128-bit)
-  ciphertext: string; // hex
+export interface SavedPlanSnapshot {
+  lineage: string;
+  serial: number;
+  plannedActions: Array<{ address: string; action: string }>;
 }
 
-export function encryptOpenTofuState(
-  stateJson: string,
-  passphrase: string,
-): EncryptedStateEnvelope {
-  const salt = crypto.randomBytes(16);
-  const key = crypto.pbkdf2Sync(passphrase, salt, 100_000, 32, 'sha256');
-  const iv = crypto.randomBytes(12);
+export function applyWithSavedPlan(
+  currentSerial: number,
+  plan: SavedPlanSnapshot,
+): Array<{ address: string; action: string }> {
+  if (currentSerial !== plan.serial) {
+    throw new Error(
+      `State serial changed from ${plan.serial} to ${currentSerial}; saved plan is stale!`,
+    );
+  }
+  return plan.plannedActions;
+}
 
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const encrypted = Buffer.concat([cipher.update(stateJson, 'utf8'), cipher.final()]);
-  const authTag = cipher.getAuthTag();
+export function dangerousApplyWithoutPlan(
+  driftDetected: boolean,
+): 'applies_unintended_diff' | 'applies_intended_diff' {
+  return driftDetected ? 'applies_unintended_diff' : 'applies_intended_diff';
+}
 
+export function dataReadAtPlanTime(
+  hasDependsOn: boolean,
+  planTimeValue = 'ami-0c55b159cbfafe1f0',
+): unknown {
+  if (hasDependsOn) {
+    return createUnknown('Deferred read of data.aws_ami.ubuntu until apply');
+  }
+  return planTimeValue;
+}
+
+export function canUseForEachOnModule(moduleHasProviderConfig: boolean): boolean {
+  // The language forbids count/for_each on a module call whose child defines
+  // its own provider configuration block.
+  return !moduleHasProviderConfig;
+}
+
+export type ConditionBlockType = 'precondition' | 'postcondition' | 'check';
+
+export function evaluateConditionBlock(
+  type: ConditionBlockType,
+  passed: boolean,
+  errorMsg: string,
+): { ok: true } | { warning: string } {
+  if (!passed) {
+    if (type === 'check') {
+      return { warning: `WARNING: Check block assertion failed: ${errorMsg}` };
+    }
+    throw new ConditionAssertionError(type, errorMsg);
+  }
+  return { ok: true };
+}
+
+export interface ChildModuleScope {
+  inputs: { vpcCidr: string; environment: string };
+  locals: { internalTags: Record<string, string> };
+  resources: { subnetId: string };
+  outputs: { publicSubnetId: string };
+}
+
+export function instantiateVpcModule(inputs: {
+  vpcCidr: string;
+  environment: string;
+}): ChildModuleScope {
+  const internalTags = { Env: inputs.environment, ManagedBy: 'Terraform' };
+  const subnetId = `sub-${inputs.environment}-01`;
   return {
-    format: 'opentofu.state.encrypted.v1',
-    key_provider: 'pbkdf2',
-    cipher: 'aes-256-gcm',
-    salt: salt.toString('hex'),
-    iv: iv.toString('hex'),
-    auth_tag: authTag.toString('hex'),
-    ciphertext: encrypted.toString('hex'),
+    inputs,
+    locals: { internalTags },
+    resources: { subnetId },
+    outputs: { publicSubnetId: subnetId },
   };
 }
 
-export function decryptOpenTofuState(envelope: EncryptedStateEnvelope, passphrase: string): string {
-  if (envelope.format !== 'opentofu.state.encrypted.v1') {
-    throw new Error(`Unsupported encrypted state format: ${envelope.format}`);
+export function planWithoutMoved(
+  state: StateV4,
+  configuredName: string,
+  resourceType = 'aws_db_instance',
+): Array<{ address: string; action: string }> {
+  const actions: Array<{ address: string; action: string }> = [];
+  const existing = state.resources.find((r) => r.type === resourceType && !r.module);
+  const alreadyManaged = state.resources.some(
+    (r) => r.type === resourceType && r.name === configuredName && !r.module,
+  );
+
+  if (existing && existing.name !== configuredName) {
+    actions.push({ address: `${existing.type}.${existing.name}`, action: 'destroy' });
+  }
+  if (!alreadyManaged) {
+    actions.push({ address: `${resourceType}.${configuredName}`, action: 'create' });
+  }
+  return actions;
+}
+
+export interface ConfigPlanOutcome {
+  action: 'destroy' | 'no-op' | 'update';
+  blockedByPreventDestroy: boolean;
+}
+
+export function planFromConfig(
+  resourceInConfig: boolean,
+  preventDestroyInConfig: boolean,
+): ConfigPlanOutcome {
+  if (!resourceInConfig) {
+    // Removing the HCL block also removes its prevent_destroy meta-argument,
+    // so the parser sees no guard and plans destruction.
+    return { action: 'destroy', blockedByPreventDestroy: false };
+  }
+  if (preventDestroyInConfig) {
+    return { action: 'no-op', blockedByPreventDestroy: true };
+  }
+  return { action: 'update', blockedByPreventDestroy: false };
+}
+
+export interface DriftStateInstance {
+  ingressRules: string[];
+}
+
+export function reconcileDrift(
+  desired: DriftStateInstance,
+  live: DriftStateInstance,
+): { driftDetected: boolean; plannedRevocations: string[] } {
+  const rulesToRemove = live.ingressRules.filter((r) => !desired.ingressRules.includes(r));
+  return {
+    driftDetected: rulesToRemove.length > 0,
+    plannedRevocations: rulesToRemove,
+  };
+}
+
+export interface SimulatedCloudResource {
+  id: string;
+  name: string;
+  sizeGb: number;
+  status: 'ACTIVE' | 'DELETED';
+}
+
+export class SimulatedProviderCrud {
+  private resources = new Map<string, SimulatedCloudResource>();
+  private sequence = 0;
+
+  create(name: string, sizeGb: number): SimulatedCloudResource {
+    this.sequence += 1;
+    const id = `res-${String(this.sequence).padStart(5, '0')}`;
+    const obj: SimulatedCloudResource = { id, name, sizeGb, status: 'ACTIVE' };
+    this.resources.set(id, obj);
+    return { ...obj };
   }
 
-  const salt = Buffer.from(envelope.salt, 'hex');
-  const iv = Buffer.from(envelope.iv, 'hex');
-  const authTag = Buffer.from(envelope.auth_tag, 'hex');
-  const ciphertext = Buffer.from(envelope.ciphertext, 'hex');
+  read(id: string): SimulatedCloudResource | null {
+    const res = this.resources.get(id);
+    return res && res.status === 'ACTIVE' ? { ...res } : null;
+  }
 
-  const key = crypto.pbkdf2Sync(passphrase, salt, 100_000, 32, 'sha256');
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-  decipher.setAuthTag(authTag);
+  update(id: string, newSize: number): SimulatedCloudResource {
+    const res = this.resources.get(id);
+    if (!res || res.status !== 'ACTIVE') {
+      throw new Error('Resource not found');
+    }
+    res.sizeGb = newSize;
+    return { ...res };
+  }
 
-  const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-  return decrypted.toString('utf8');
+  delete(id: string): void {
+    const res = this.resources.get(id);
+    if (!res || res.status !== 'ACTIVE') {
+      throw new Error('Resource not found');
+    }
+    res.status = 'DELETED';
+  }
+}
+
+export interface StatePartition {
+  name: string;
+  resourceCount: number;
+}
+
+export interface BlastRadiusPartition extends StatePartition {
+  failureBlastRadiusPercent: number;
+}
+
+export interface BlastRadiusReport {
+  totalResourceCount: number;
+  monolithic: { resourceCount: number; failureBlastRadiusPercent: number };
+  segmented: BlastRadiusPartition[];
+}
+
+export function computeBlastRadius(partitions: StatePartition[]): BlastRadiusReport {
+  const totalResourceCount = partitions.reduce((sum, part) => sum + part.resourceCount, 0);
+  if (totalResourceCount <= 0) {
+    throw new Error('Blast-radius analysis requires at least one resource');
+  }
+  return {
+    totalResourceCount,
+    monolithic: { resourceCount: totalResourceCount, failureBlastRadiusPercent: 100 },
+    segmented: partitions.map((part) => ({
+      ...part,
+      failureBlastRadiusPercent: (part.resourceCount / totalResourceCount) * 100,
+    })),
+  };
+}
+
+export function evaluatePreventDestroy(
+  tool: 'terraform_legacy' | 'opentofu',
+  expression: { isLiteral: boolean; evaluatesTo: (env: string) => boolean },
+  env: string,
+): boolean {
+  if (tool === 'terraform_legacy' && !expression.isLiteral) {
+    throw new Error(
+      'Terraform syntax error: lifecycle.prevent_destroy must be a literal boolean true or false',
+    );
+  }
+  return expression.evaluatesTo(env);
 }

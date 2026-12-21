@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto';
-
 // ---------------------------------------------------------------------------
 // 1. Linux Namespaces & Clone Bitmask & User-NS UID/GID Range Mapping
 // ---------------------------------------------------------------------------
@@ -456,7 +454,7 @@ export class OverlayFsResolver {
     const existingInUpper = this.upperdir.get(path);
     if (existingInUpper) {
       existingInUpper.content = newContent;
-      existingInUpper.sizeBytes = Buffer.byteLength(newContent);
+      existingInUpper.sizeBytes = utf8ByteLength(newContent);
       return { copyUpTriggered: false, copiedBytes: 0 };
     }
 
@@ -469,7 +467,7 @@ export class OverlayFsResolver {
         this.upperdir.set(path, {
           path,
           content: newContent,
-          sizeBytes: Buffer.byteLength(newContent),
+          sizeBytes: utf8ByteLength(newContent),
         });
         return { copyUpTriggered: true, copiedBytes };
       }
@@ -479,7 +477,7 @@ export class OverlayFsResolver {
     this.upperdir.set(path, {
       path,
       content: newContent,
-      sizeBytes: Buffer.byteLength(newContent),
+      sizeBytes: utf8ByteLength(newContent),
     });
     return { copyUpTriggered: false, copiedBytes: 0 };
   }
@@ -517,6 +515,129 @@ export class OverlayFsResolver {
 // 5. OCI Image Spec v1.1: Content-Addressable SHA-256, Manifests & Referrers
 // ---------------------------------------------------------------------------
 
+function utf8Encode(text: string): Uint8Array {
+  const bytes: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    let cp = text.charCodeAt(i);
+    if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < text.length) {
+      const lo = text.charCodeAt(i + 1);
+      if (lo >= 0xdc00 && lo <= 0xdfff) {
+        cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00);
+        i++;
+      }
+    }
+    if (cp < 0x80) {
+      bytes.push(cp);
+    } else if (cp < 0x800) {
+      bytes.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
+    } else if (cp < 0x10000) {
+      bytes.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+    } else {
+      bytes.push(
+        0xf0 | (cp >> 18),
+        0x80 | ((cp >> 12) & 0x3f),
+        0x80 | ((cp >> 6) & 0x3f),
+        0x80 | (cp & 0x3f),
+      );
+    }
+  }
+  return new Uint8Array(bytes);
+}
+
+function utf8ByteLength(text: string): number {
+  return utf8Encode(text).length;
+}
+
+function concatBytes(chunks: Uint8Array[]): Uint8Array {
+  let total = 0;
+  for (const chunk of chunks) total += chunk.length;
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return out;
+}
+
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+function sha256Hex(input: Uint8Array): string {
+  const bitLength = input.length * 8;
+  const paddedLength = Math.ceil((input.length + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLength);
+  padded.set(input);
+  padded[input.length] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLength - 8, Math.floor(bitLength / 0x100000000), false);
+  view.setUint32(paddedLength - 4, bitLength >>> 0, false);
+
+  const h = [
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  ];
+  const w = new Uint32Array(64);
+  for (let offset = 0; offset < paddedLength; offset += 64) {
+    for (let i = 0; i < 16; i++) w[i] = view.getUint32(offset + i * 4, false);
+    for (let i = 16; i < 64; i++) {
+      const a = w[i - 15]!;
+      const b = w[i - 2]!;
+      const s0 = ((a >>> 7) | (a << 25)) ^ ((a >>> 18) | (a << 14)) ^ (a >>> 3);
+      const s1 = ((b >>> 17) | (b << 15)) ^ ((b >>> 19) | (b << 13)) ^ (b >>> 10);
+      w[i] = (w[i - 16]! + s0 + w[i - 7]! + s1) >>> 0;
+    }
+    let [a, b, c, d, e, f, g, hh] = h as [
+      number,
+      number,
+      number,
+      number,
+      number,
+      number,
+      number,
+      number,
+    ];
+    for (let i = 0; i < 64; i++) {
+      const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (hh + S1 + ch + SHA256_K[i]! + w[i]!) >>> 0;
+      const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
+      hh = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+    h[0] = (h[0]! + a) >>> 0;
+    h[1] = (h[1]! + b) >>> 0;
+    h[2] = (h[2]! + c) >>> 0;
+    h[3] = (h[3]! + d) >>> 0;
+    h[4] = (h[4]! + e) >>> 0;
+    h[5] = (h[5]! + f) >>> 0;
+    h[6] = (h[6]! + g) >>> 0;
+    h[7] = (h[7]! + hh) >>> 0;
+  }
+  let out = '';
+  for (const word of h) out += word.toString(16).padStart(8, '0');
+  return out;
+}
+
+function sha256Text(...parts: string[]): string {
+  return sha256Hex(utf8Encode(parts.join('')));
+}
+
 export interface OciDescriptor {
   mediaType: string;
   digest: string;
@@ -546,22 +667,21 @@ export interface OciImageIndex {
   annotations?: Record<string, string>;
 }
 
-export function computeSha256Digest(content: string | Buffer): string {
-  const hash = createHash('sha256');
-  hash.update(content);
-  return `sha256:${hash.digest('hex')}`;
+export function computeSha256Digest(content: string | Uint8Array): string {
+  const bytes = typeof content === 'string' ? utf8Encode(content) : content;
+  return `sha256:${sha256Hex(bytes)}`;
 }
 
 export function createDescriptor(
   mediaType: string,
-  content: string | Buffer,
+  content: string | Uint8Array,
   platform?: OciDescriptor['platform'],
 ): OciDescriptor {
-  const buf = typeof content === 'string' ? Buffer.from(content, 'utf8') : content;
+  const buf = typeof content === 'string' ? utf8Encode(content) : content;
   return {
     mediaType,
     digest: computeSha256Digest(buf),
-    size: buf.byteLength,
+    size: buf.length,
     platform,
   };
 }
@@ -613,6 +733,80 @@ export class OciReferrersGraph {
 // ---------------------------------------------------------------------------
 
 export type RuntimeLifecycleState = 'creating' | 'created' | 'running' | 'stopped';
+
+export interface OciBundleConfig {
+  ociVersion: string;
+  process: {
+    terminal?: boolean;
+    user?: { uid: number; gid: number };
+    args: string[];
+    env?: string[];
+    cwd?: string;
+    noNewPrivileges?: boolean;
+  };
+  root: {
+    path: string;
+    readonly?: boolean;
+  };
+  mounts?: Array<{ destination: string; type: string; source: string; options?: string[] }>;
+  linux: {
+    namespaces: Array<{ type: string }>;
+  };
+}
+
+export function validateOciBundleConfig(config: OciBundleConfig): {
+  valid: boolean;
+  errors: string[];
+} {
+  const errors: string[] = [];
+  const allowedNamespaces = new Set([
+    'pid',
+    'network',
+    'ipc',
+    'uts',
+    'mount',
+    'user',
+    'cgroup',
+    'time',
+  ]);
+
+  if (!config.ociVersion || config.ociVersion.trim() === '') {
+    errors.push('ociVersion must be declared');
+  }
+  if (!config.root || !config.root.path || config.root.path.trim() === '') {
+    errors.push('root.path must name the root filesystem bundle directory');
+  }
+  if (!config.process) {
+    errors.push('process must be declared');
+  } else {
+    if (!Array.isArray(config.process.args) || config.process.args.length === 0) {
+      errors.push('process.args must contain at least the executable name');
+    }
+    if (config.process.cwd !== undefined && !config.process.cwd.startsWith('/')) {
+      errors.push('process.cwd must be an absolute path');
+    }
+  }
+  if (
+    !config.linux ||
+    !Array.isArray(config.linux.namespaces) ||
+    config.linux.namespaces.length === 0
+  ) {
+    errors.push('linux.namespaces must declare at least one namespace');
+  } else {
+    const seen = new Set<string>();
+    for (const ns of config.linux.namespaces) {
+      if (!allowedNamespaces.has(ns.type)) {
+        errors.push(`unknown namespace type ${ns.type}`);
+      }
+      if (seen.has(ns.type)) {
+        errors.push(`duplicate namespace type ${ns.type}`);
+      }
+      seen.add(ns.type);
+    }
+  }
+
+  return { valid: errors.length === 0, errors };
+}
 
 export class OciRuntimeContainer {
   public readonly id: string;
@@ -672,8 +866,8 @@ export interface DistributionSession {
 
 export class OciDistributionClient {
   public sessions: Map<string, DistributionSession> = new Map();
-  public uploadedBlobs: Map<string, Buffer> = new Map(); // digest -> content
-  public uploadsInProgress: Map<string, { chunks: Buffer[]; totalBytes: number }> = new Map();
+  public uploadedBlobs: Map<string, Uint8Array> = new Map(); // digest -> content
+  public uploadsInProgress: Map<string, { chunks: Uint8Array[]; totalBytes: number }> = new Map();
 
   public authenticate(repo: string, token: string, rateLimitRemaining = 100): DistributionSession {
     const session = { repository: repo, token, rateLimitRemaining };
@@ -696,7 +890,7 @@ export class OciDistributionClient {
 
   public uploadChunk(
     uploadId: string,
-    chunk: Buffer,
+    chunk: Uint8Array,
     rangeStart: number,
   ): { status: number; error?: string } {
     const upload = this.uploadsInProgress.get(uploadId);
@@ -710,7 +904,7 @@ export class OciDistributionClient {
       };
     }
     upload.chunks.push(chunk);
-    upload.totalBytes += chunk.byteLength;
+    upload.totalBytes += chunk.length;
     return { status: 202 };
   }
 
@@ -722,7 +916,7 @@ export class OciDistributionClient {
     if (!upload) {
       return { status: 404, error: 'Upload not found' };
     }
-    const fullBuffer = Buffer.concat(upload.chunks);
+    const fullBuffer = concatBytes(upload.chunks);
     const actualDigest = computeSha256Digest(fullBuffer);
     if (actualDigest !== expectedDigest) {
       return {
@@ -785,14 +979,10 @@ export class BuildKitCacheAnalyzer {
 
     for (let i = 0; i < instructions.length; i++) {
       const inst = instructions[i]!;
-      const hash = createHash('sha256');
-      hash.update(rollingHash);
-      hash.update(inst.type);
-      hash.update(inst.args.join(' '));
-
+      const keyParts = [rollingHash, inst.type, inst.args.join(' ')];
       if (inst.filesSnapshot) {
         for (const [p, h] of Object.entries(inst.filesSnapshot).sort()) {
-          hash.update(`${p}:${h}`);
+          keyParts.push(`${p}:${h}`);
         }
       }
 
@@ -807,7 +997,7 @@ export class BuildKitCacheAnalyzer {
         }
       }
 
-      const currentKey = hash.digest('hex');
+      const currentKey = sha256Text(...keyParts);
       rollingHash = currentKey;
 
       const previousKey = this.previousCacheKeys.get(i);
@@ -1358,4 +1548,264 @@ export function createPodNamespaceTopology(
       canLoopbackReach: (targetPort: number) => `127.0.0.1:${targetPort}`,
     })),
   };
+}
+
+// ---------------------------------------------------------------------------
+// 14. Pure Procedure Models for Formal Algorithms
+// ---------------------------------------------------------------------------
+
+export interface ContainerSpawnSpec {
+  namespaces: Array<'pid' | 'network' | 'ipc' | 'uts' | 'mount' | 'cgroup' | 'user' | 'time'>;
+  mountCount: number;
+}
+
+export interface ContainerSpawnPlan {
+  cloneFlags: number;
+  steps: string[];
+}
+
+export function planContainerSpawn(spec: ContainerSpawnSpec): ContainerSpawnPlan {
+  const nsToFlag: Record<ContainerSpawnSpec['namespaces'][number], number> = {
+    pid: CLONE_FLAGS.CLONE_NEWPID,
+    network: CLONE_FLAGS.CLONE_NEWNET,
+    ipc: CLONE_FLAGS.CLONE_NEWIPC,
+    uts: CLONE_FLAGS.CLONE_NEWUTS,
+    mount: CLONE_FLAGS.CLONE_NEWNS,
+    cgroup: CLONE_FLAGS.CLONE_NEWCGROUP,
+    user: CLONE_FLAGS.CLONE_NEWUSER,
+    time: CLONE_FLAGS.CLONE_NEWTIME,
+  };
+  let cloneFlags = 0;
+  for (const ns of spec.namespaces) {
+    cloneFlags |= nsToFlag[ns];
+  }
+  const steps: string[] = ['validate-spec', 'fork-with-namespaces'];
+  for (let i = 0; i < spec.mountCount; i++) {
+    steps.push(`setup-mount-${i}`);
+  }
+  steps.push('pivot-root', 'apply-seccomp', 'drop-capabilities', 'execve');
+  return { cloneFlags, steps };
+}
+
+export interface EmbeddedDnsResult {
+  source: 'default-bridge' | 'container-alias' | 'upstream' | 'nxdomain';
+  answers: string[];
+}
+
+export interface EmbeddedDnsContext {
+  isDefaultBridge: boolean;
+  localAliases: Record<string, string[]>;
+  upstreamNameservers: string[];
+  upstreamResponses: Record<string, string[] | null>;
+}
+
+export function resolveEmbeddedDnsQuery(
+  name: string,
+  context: EmbeddedDnsContext,
+): EmbeddedDnsResult {
+  if (context.isDefaultBridge) {
+    const first = context.upstreamNameservers[0];
+    return {
+      source: 'default-bridge',
+      answers: first ? (context.upstreamResponses[first] ?? []) : [],
+    };
+  }
+  const local = context.localAliases[name];
+  if (local && local.length > 0) {
+    return { source: 'container-alias', answers: [...local].sort() };
+  }
+  for (const ns of context.upstreamNameservers) {
+    const answer = context.upstreamResponses[ns];
+    if (answer && answer.length > 0) {
+      return { source: 'upstream', answers: answer };
+    }
+  }
+  return { source: 'nxdomain', answers: [] };
+}
+
+export interface ConmonSupervisionPlan {
+  phases: string[];
+  valid: boolean;
+  error?: string;
+}
+
+export function planConmonSupervision(config: {
+  containerId: string;
+  runtimePidFileWritten: boolean;
+  exitCode: number;
+}): ConmonSupervisionPlan {
+  if (!config.runtimePidFileWritten) {
+    return {
+      phases: ['open-pty', 'fork-runtime', 'wait-runtime-ready'],
+      valid: false,
+      error: `Runtime did not write pid file for ${config.containerId}`,
+    };
+  }
+  return {
+    phases: [
+      'open-pty',
+      'fork-runtime',
+      'wait-runtime-ready',
+      'read-pid-file',
+      'poll-pty-and-process',
+      'write-exit-code',
+      'notify-systemd',
+    ],
+    valid: true,
+  };
+}
+
+export interface QuadletContainerDeclaration {
+  containerName: string;
+  image: string;
+  description?: string;
+  publishPorts?: string[];
+  volumes?: string[];
+  exec?: string;
+}
+
+export interface CompiledQuadletService {
+  description: string;
+  execStart: string;
+  execStop: string;
+  execStopPost: string;
+}
+
+export function compileQuadletUnit(unit: QuadletContainerDeclaration): CompiledQuadletService {
+  const parts = [
+    '/usr/bin/podman',
+    'run',
+    '--name',
+    unit.containerName,
+    '--replace',
+    '--rm',
+    '--log-driver',
+    'journald',
+    '--cidfile',
+    `/run/${unit.containerName}.cid`,
+  ];
+  for (const port of unit.publishPorts ?? []) {
+    parts.push('-p', port);
+  }
+  for (const volume of unit.volumes ?? []) {
+    parts.push('-v', volume);
+  }
+  parts.push(unit.image);
+  if (unit.exec) {
+    parts.push(unit.exec);
+  }
+  return {
+    description: unit.description ?? unit.containerName,
+    execStart: parts.join(' '),
+    execStop: `/usr/bin/podman stop --ignore --cidfile /run/${unit.containerName}.cid`,
+    execStopPost: `/usr/bin/podman rm -f --ignore --cidfile /run/${unit.containerName}.cid`,
+  };
+}
+
+export type ComposeMergeValue = string | number | boolean | ComposeMergeValue[] | ComposeMergeMap;
+export interface ComposeMergeMap {
+  [key: string]: ComposeMergeValue;
+}
+
+function isMergeMap(value: ComposeMergeValue): value is ComposeMergeMap {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function deepMergeComposeSpecs(
+  base: ComposeMergeMap,
+  override: ComposeMergeMap,
+): ComposeMergeMap {
+  const merged: ComposeMergeMap = { ...base };
+  for (const [key, value] of Object.entries(override)) {
+    const existing = merged[key];
+    if (existing === undefined) {
+      merged[key] = value;
+    } else if (isMergeMap(existing) && isMergeMap(value)) {
+      merged[key] = deepMergeComposeSpecs(existing, value);
+    } else if (Array.isArray(existing) && Array.isArray(value)) {
+      if (key === 'ports' || key === 'volumes') {
+        const seen = new Set<string>();
+        const out: ComposeMergeValue[] = [];
+        for (const item of [...existing, ...value]) {
+          const token = JSON.stringify(item);
+          if (!seen.has(token)) {
+            seen.add(token);
+            out.push(item);
+          }
+        }
+        merged[key] = out;
+      } else if (key === 'command' || key === 'entrypoint') {
+        merged[key] = [...value];
+      } else {
+        merged[key] = [...existing, ...value];
+      }
+    } else {
+      merged[key] = value;
+    }
+  }
+  return merged;
+}
+
+export type SeccompVerdict = 'ALLOW' | 'KILL' | 'ERRNO_EPERM' | 'LOG';
+
+export interface SeccompArgConstraint {
+  index: number;
+  op: 'eq' | 'ne' | 'lt' | 'gt';
+  value: number;
+}
+
+export interface SeccompRule {
+  syscallNumber: number;
+  action: SeccompVerdict;
+  argConstraints?: SeccompArgConstraint[];
+}
+
+export function evaluateSeccompBpf(
+  syscallNumber: number,
+  args: number[],
+  rules: SeccompRule[],
+): SeccompVerdict {
+  for (const rule of rules) {
+    if (rule.syscallNumber !== syscallNumber) continue;
+    const constraints = rule.argConstraints ?? [];
+    if (constraints.length === 0) return rule.action;
+    let matches = true;
+    for (const c of constraints) {
+      const actual = args[c.index] ?? 0;
+      if (c.op === 'eq' && actual !== c.value) matches = false;
+      if (c.op === 'ne' && actual === c.value) matches = false;
+      if (c.op === 'lt' && !(actual < c.value)) matches = false;
+      if (c.op === 'gt' && !(actual > c.value)) matches = false;
+      if (!matches) break;
+    }
+    if (matches) return rule.action;
+  }
+  return 'ERRNO_EPERM';
+}
+
+export interface CosignCandidate {
+  certificateChainValid: boolean;
+  subjectAlternativeName: string;
+  signatureValid: boolean;
+  rekorInclusionValid: boolean;
+}
+
+export function verifyCosignSignature(
+  imageDigest: string,
+  expectedIdentity: string,
+  candidates: CosignCandidate[],
+): { verified: boolean; matchedDigest?: string; checked: number } {
+  if (!imageDigest.startsWith('sha256:')) {
+    return { verified: false, checked: 0 };
+  }
+  let checked = 0;
+  for (const candidate of candidates) {
+    checked++;
+    if (!candidate.certificateChainValid) continue;
+    if (candidate.subjectAlternativeName !== expectedIdentity) continue;
+    if (!candidate.signatureValid) continue;
+    if (!candidate.rekorInclusionValid) continue;
+    return { verified: true, matchedDigest: imageDigest, checked };
+  }
+  return { verified: false, checked };
 }

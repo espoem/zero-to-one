@@ -591,6 +591,66 @@ The suite is hermetic: no tenant, no credentials, no network. It exercises `eval
 
 ---
 
+## Algorithmic Core: RBAC Access Evaluation
+
+<!-- algorithm: EVALUATE-ACCESS lib=../examples/lib/azure-models.ts#evaluateAccess -->
+
+```text
+EVALUATE-ACCESS(request, assignments, denyAssignments, nodes, nowMs)
+1  for each deny in denyAssignments
+2      if deny matches principal, ancestor scope, and action list for request.plane
+3          return DENY (403) naming deny
+4  allowed = false
+5  pendingPropagation = false
+6  for each assignment in assignments
+7      // invariant: allowed is true only after a propagated grant contains the requested action and excludes it from notActions/notDataActions; pendingPropagation records a matching grant still inside the cache window
+8      if principal mismatches or scope is not an ancestor of request.scopeId then continue
+9      allowList, denyList = plane-selected actions and notActions
+10     if request.action not in allowList or in denyList then continue
+11     if nowMs - assignment.assignedAtMs < delay then pendingPropagation = true; continue
+12     allowed = true; break
+13 return allowed ? ALLOW (200) : (pendingPropagation ? 403 propagation : 403 no assignment)
+```
+
+Implementation: `evaluateAccess` in [`../examples/lib/azure-models.ts`](../examples/lib/azure-models.ts).
+
+**Optimizations:** Evaluating deny assignments before the allow loop short-circuits hard denies and preserves deny precedence; precompiling wildcard patterns and caching scope-chain lookups removes repeated regex/ancestor work at the cost of memory proportional to active assignments. **Complexity:** O(D + A·d) time for D deny assignments, A allow assignments, and ancestor depth d; O(1) auxiliary space apart from the scope lookup.
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: Re-creating an app registration orphans customer service principals**
+
+- **Naive assumption / failure mode:** Deleting and re-creating the application with the same display name restores the multi-tenant integration.
+- **Mechanism and observable signal:** The app registration's `appId` is the identity referenced by every customer-tenant service principal, consent grant, and role assignment; re-creation mints a new `appId` while tenants still point at the old object, producing token and consent failures plus orphaned assignments.
+- **Production practice and trade-off:** Treat the registration as a protected production asset with locks, PIM-gated ownership, and exported configuration; restore a soft-deleted registration rather than recreating it, accepting slower changes in exchange for stable multi-tenant identity.
+
+**Case 2: Removed group membership still appears in a cached access token**
+
+- **Naive assumption / failure mode:** Removing a user from a privileged group revokes access immediately.
+- **Mechanism and observable signal:** Group object IDs are embedded in the issued access token, and Azure RBAC evaluates the groups presented in that token; successful requests continue after removal until token refresh or revocation, visible as audit-log access from a principal no longer in the group.
+- **Production practice and trade-off:** Shorten sign-in frequency or token lifetime, enable Continuous Access Evaluation where supported, and use a deny assignment or explicit session revocation for urgent removal; this adds reauthentication and revocation plumbing but closes the exposure window.
+
+**Case 3: PIM activation delays emergency access through the propagation cache**
+
+- **Naive assumption / failure mode:** Activating an eligible Owner role grants access on the next request.
+- **Mechanism and observable signal:** Activation creates a time-bound role assignment that inherits the same ARM/resource-provider cache window, so early operations still return `403` with a propagation reason even though the assignment schedule shows active.
+- **Production practice and trade-off:** Pre-test the activation path, run bounded backoff during incidents, and measure activation-to-effective-access; lower standing privilege is preserved at the cost of minutes of emergency latency.
+
+## Expert and Niche Boundary Cases
+
+- **Owner lacks data-plane access — Trigger:** An `Owner` assignment (`actions: *`, no `dataActions`) requests a blob read using an Entra token. **Observable signal:** `evaluateAccess` returns `403` on the blob data action while the control-plane storage-account read returns `200`; adding `Storage Blob Data Reader` grants the blob read. **Blast radius:** A control-plane administrator cannot read data directly but can still call `listKeys` unless shared key access is disabled. **Decision/containment rule:** Grant the narrow data role and set `allowSharedKeyAccess: false` so control-plane roles cannot bypass the data plane. Proof: [`../examples/02-entra-rbac-and-abac.test.ts`](../examples/02-entra-rbac-and-abac.test.ts) › `"Owner (actions *, no dataActions) cannot read blobs via Entra auth"` — asserts Owner is denied the blob data action and allowed the control-plane read, while `Storage Blob Data Reader` allows the blob read.
+- **`notActions` carve-out inside a wildcard role — Trigger:** A role has `actions: *` and `notActions: ['Microsoft.Authorization/*/write']`. **Observable signal:** Role-assignment write is denied even though `*` matches everything, while another allow assignment can re-add the action because `notActions` subtracts per role rather than forming a deny. **Blast radius:** The hole applies only to that role's evaluation; a second role can silently restore the permission. **Decision/containment rule:** Use deny assignments for hard denials, audit combined role assignments, and do not reason about `notActions` as a tenant-wide block. Proof: [`../examples/02-entra-rbac-and-abac.test.ts`](../examples/02-entra-rbac-and-abac.test.ts) › `"notActions carve holes out of wildcard allows"` — asserts role-assignment write is denied under the carved wildcard role.
+- **Worst-case propagation window blocks fresh assignments — Trigger:** A new role assignment is evaluated at 60 seconds while the cache delay is the 30-minute maximum. **Observable signal:** Requests receive 403 with a propagation reason at both the typical 60-second and worst-case 30-minute boundaries until bounded backoff reaches a propagated time. **Blast radius:** Workloads launched immediately after `terraform apply` fail authorization until the cache catches up. **Decision/containment rule:** Pre-create identities and role assignments in a platform baseline before compute exists, and use bounded exponential backoff rather than granting broader roles. Proof: [`../examples/02-entra-rbac-and-abac.test.ts`](../examples/02-entra-rbac-and-abac.test.ts) › `"Negative: assignment 403s across both typical (60s) and worst-case (30m) propagation windows until backoff succeeds"` — asserts both delay windows deny with a propagation reason and the backoff schedule eventually succeeds.
+- **Deny assignment dominates any allow union — Trigger:** One to four allow assignments (Owner and data-reader combinations) coexist with a deny assignment at any tested scope. **Observable signal:** The evaluation always returns `403` naming the deny assignment regardless of scope depth or allow count. **Blast radius:** Denies are explicit, auditable blocks that cannot be overridden by adding roles. **Decision/containment rule:** Place deny assignments deliberately for emergency lockout and test them over small bounded scopes before fleet-wide use. Proof: [`../examples/02-entra-rbac-and-abac.test.ts`](../examples/02-entra-rbac-and-abac.test.ts) › `"property: a Deny Assignment trumps any combination of Allow assignments"` — asserts the deny verdict wins for every allow combination and scope in the property domain.
+
+## Continuity
+
+- **Previous module:** [Module 01: Tenancy, Governance, and Azure Policy](01-tenancy-governance-and-policy.md) — the scope tree on which identity assignments are evaluated.
+- **Next module:** [Module 03: ARM, Bicep, Deployment Stacks, and IaC Patterns](03-arm-bicep-and-iac-patterns.md) — how workloads are declared and deployed under those identities.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 2 of 10; identity shelf for Entra objects, RBAC algebra, and workload federation.
+- **Cross-track ownership:** [security-identity · Module 10 §1: Evolution of Access Control Models](../../../architecture/security-identity/modules/10-authorization-models.md#1-evolution-of-access-control-models) owns authorization model theory; this track adds Azure RBAC actions/dataActions separation, `notActions` subtraction, deny assignments, ABAC conditions, and propagation caches.
+- **Cross-track ownership:** [security-identity · Module 07 §4: Federated Identity & The "nOAuth" Account Takeover Class](../../../architecture/security-identity/modules/07-oidc-and-federation.md#4-federated-identity--the-noauth-account-takeover-class) owns OIDC federation threat theory; this track adds Entra workload identity federation subject/issuer/audience pinning and managed identity token acquisition.
+
 ## Interview Drill
 
 **Q1.** A customer reports that your multi-tenant SaaS application stopped working after your team re-created the app registration in your home tenant. Every customer tenant still shows the enterprise application. What exactly broke, what is now orphaned, and how do you prevent a recurrence?

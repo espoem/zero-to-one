@@ -197,6 +197,67 @@ Export `./styles.css` (and `./styles/*` for split output) from the package. Apps
 
 ---
 
+## 11.8 Reference procedure: build-info replay and tree-shaking
+
+<!-- algorithm: REPLAY_BUILD_INFO lib=../examples/lib/11-build-info.ts#replayBuildInfo -->
+
+```text
+REPLAY_BUILD_INFO(manifest, buildInfo, appImports, treeshake)
+1  if buildInfo is missing or its fingerprint is stale then
+2    if manifest.files is empty then throw design_system_buildinfo_stale
+3    return Reextract(mode = "reextract", files = manifest.files)
+4  if not treeshake then selected ← all modules of buildInfo
+5  else
+6    queue ← appImports present in buildInfo; seen ← empty set
+7    // invariant: seen contains exactly the modules reachable from appImports through imports edges
+8    while queue is not empty do
+9      take name from queue
+10     if name ∉ seen then add name to seen; push module.imports onto queue
+11   selected ← modules whose exportName ∈ seen
+12 atoms ← distinct sorted union of atoms of selected modules
+13 return Replay(mode = "replay", selected, atoms)
+```
+
+**Complexity:** O(all modules + all atoms) time for eager replay; O(reachable modules + reachable atoms + import edges) with tree-shaking; O(modules + atoms) space for the hydrated set.
+
+**Optimizations:** Replaying portable build info avoids parsing package source in the consumer app, and the transitive reachability walk hydrates only modules reachable from named app imports; the trade-off is that build info carries a config fingerprint and schema version, so any stale artifact must trigger re-extraction or a rebuild rather than trusting the cache.
+
+Implementation: [`examples/lib/11-build-info.ts`](../examples/lib/11-build-info.ts).
+
+## Study Cases: Common Failure Modes vs. Production Practice
+
+**Case 1: CI caches design-system artifacts without the Panda config inputs**
+
+- **Naive assumption / failure mode:** A monorepo caches `styled-system/**` and `dist/panda/**` keyed only on `src/**`, assuming Panda output depends only on component source.
+- **Mechanism and observable signal:** Tokens, recipes and presets live in `panda.config.ts` and preset modules; a token or recipe change invalidates those inputs but not the cache key, so the app reuses old build info and stale recipe or token data. The signal is a cached build whose manifest still reports the previous fingerprint or whose emitted classes lack a newly added variant while the source diff is present.
+- **Production practice and trade-off:** Include `panda.config.ts` and every preset file in task inputs and outputs (`styled-system/**`, `dist/panda/**`), and gate with `panda lib` followed by a byte-identical `package.json` check; broader cache keys lower hit rate in exchange for artifact freshness.
+
+**Case 2: Non-Panda consumers import many split recipe sheets and duplicate rules**
+
+- **Naive assumption / failure mode:** An app without Panda consumes a design-system package's `cssgen --splitting` output by importing every per-recipe CSS file it might need, assuming split files are disjoint.
+- **Mechanism and observable signal:** `cssgen --minimal` includes static and dependency rules, so per-package sheets can repeat rules the host already ships; importing several sheets loads duplicate declarations and increases CSS transfer and parse time, visible as repeated selectors in build analysis.
+- **Production practice and trade-off:** Import only the recipe sheets actually rendered or ship one whole stylesheet for simple consumers; per-recipe splitting reduces initial CSS for focused apps but requires discipline to avoid cross-file duplication.
+
+**Case 3: A published package ships built `dist` files but its manifest lists source fallbacks**
+
+- **Naive assumption / failure mode:** A package builds with `panda lib` from `src/**/*.tsx` and then publishes only compiled `dist` files, assuming the fallback `files` list is irrelevant because `buildinfo.json` ships too.
+- **Mechanism and observable signal:** If the build info is missing, stale or rejected for a version mismatch, the consumer falls back to re-extracting the manifest's `files`; those source files are absent from the tarball, so the consumer build fails with a missing-file or stale fallback error instead of silently emitting styles.
+- **Production practice and trade-off:** Run `panda lib --files './**/*.{js,mjs}'` when publishing built output and smoke-test an `npm pack` consumer; the explicit glob keeps fallback artifacts valid at the cost of keeping the file list in sync with the build output layout.
+
+## Expert and Niche Boundary Cases
+
+- **The app scans only its own files yet ships the package's styles — Trigger:** An app consuming a design-system package with `designSystem: '@acme/ds'` runs CSS generation and reports its parsed file count. **Observable signal:** The log reports only the app's own files parsed (2 files), while the emitted CSS contains package recipe classes, package utility atoms and the app's extended token variable. **Blast radius:** If build info is missing or the design system option is misconfigured, shared library components render unstyled even though the app build succeeds. **Decision/containment rule:** Consume component libraries through `designSystem` build info rather than adding their source to `include`. Proof: [`../examples/tests/monorepo.test.ts`](../examples/tests/monorepo.test.ts) › `"app scans only its own files, yet ships the package's styles from build info"` — asserts `parsed 2 files` in the log and presence of `button`, `button--size_lg`, `bg_brand.100`, `c_app`, `p_6` and `--colors-app`.
+- **Stale or missing build info warns and re-extracts package files — Trigger:** The design-system package's `buildinfo.json` is removed or stale (for example after a Panda upgrade). **Observable signal:** The app emits `warning design_system_buildinfo_stale` and re-extracts the manifest's source files, so the CSS still contains the package's variant classes; with no fallback files the build fails instead. **Blast radius:** Consumers trusting a stale artifact would ship missing or outdated variants; the fallback keeps styles intact but costs a source scan. **Decision/containment rule:** Rebuild the package with `panda lib` after upgrades and keep fallback files present for recovery. Proof: [`../examples/tests/monorepo.test.ts`](../examples/tests/monorepo.test.ts) › `"stale or missing build info falls back to re-extracting the package files, with a warning"` — renames `buildinfo.json` away, asserts the stale warning, and verifies `button--size_lg` still appears in the CSS.
+- **Listing the design system package in `include` is a hard error — Trigger:** An app config keeps a legacy `include` glob pointing at the `designSystem` package. **Observable signal:** The CLI exits non-zero and reports `error design_system_in_include`. **Blast radius:** The package would be extracted twice (once as build info, once as raw source), duplicating work and risking drift. **Decision/containment rule:** Remove the package glob from `include` and keep only app-owned source patterns. Proof: [`../examples/tests/monorepo.test.ts`](../examples/tests/monorepo.test.ts) › `"NEGATIVE: listing the design system in include is an error"` — asserts a non-zero exit status and the `design_system_in_include` error text.
+
+## Continuity
+
+- **Previous module:** [Module 10: Compiler Internals and Static-Analysis Debugging](10-compiler-internals-and-debugging.md)
+- **Next module:** [Module 12: Migration and Upgrades](12-migration-and-upgrades.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 11 of 12 (monorepos and design-system delivery).
+- **Cross-track ownership:** [css · Module 14 §3: The W3C Design Tokens Standard (DTCG 2025.10)](../../../languages/css/modules/14-css-architecture-and-design-tokens.md#3-the-w3c-design-tokens-standard-dtcg-202510) owns design-token theory and aliasing; this track adds preset and build-info distribution for tokens across packages.
+- **Cross-track ownership:** [typescript · Module 13 §2: Publishing: `exports`, conditions and dual packages](../../../languages/typescript/modules/13-library-authoring-performance-and-type-tests.md#2-publishing-exports-conditions-and-dual-packages) owns package exports and publishing checks; this track adds `panda lib`-managed exports and the `designSystem` manifest contract.
+
 ## Interview Drill
 
 <details><summary>1. Preset, design system or stylesheet: how do you choose?</summary>

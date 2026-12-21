@@ -17,6 +17,7 @@ import {
   resetErrorHalt,
 } from 'solid-js';
 import { captureDiagnostics, tick } from './support/diagnostics.ts';
+import { buildDiamondGraph, ReactiveGraph } from '../lib/01-reactive-graph.ts';
 
 describe('01 · signals and the commit point', () => {
   it('reads return the last committed value until flush()', () => {
@@ -438,5 +439,57 @@ describe('01 · internals and production failure modes', () => {
     expect(x()).toBeGreaterThan(90_000); // ~100k iterations ran first
     dispose();
     resetErrorHalt();
+  });
+});
+
+describe('01 · bounded scheduler model (examples/lib/01-reactive-graph.ts)', () => {
+  it('model: diamond sink observes only consistent pairs and stays fresh after flush', () => {
+    const { graph, s, a, b } = buildDiamondGraph();
+    expect(graph.observations).toEqual([[1, 0]]);
+    graph.write(s, 2);
+    expect(graph.read(s)).toBe(0); // staged write is invisible before the flush
+    expect(graph.read(a)).toBe(1);
+    graph.flush();
+    expect(graph.read(a)).toBe(3);
+    expect(graph.read(b)).toBe(4);
+    expect(graph.observations).toEqual([
+      [1, 0],
+      [3, 4],
+    ]);
+    graph.write(s, 2);
+    graph.flush(); // equal committed value: no propagation, no effect run
+    expect(graph.observations).toEqual([
+      [1, 0],
+      [3, 4],
+    ]);
+  });
+
+  it('model: equality cut-off stops downstream re-runs', () => {
+    const graph = new ReactiveGraph();
+    const s = graph.source(0);
+    const parity = graph.memo([s], () => graph.read(s) % 2);
+    let runs = 0;
+    graph.effect([parity], () => {
+      runs += 1;
+    });
+    expect(runs).toBe(1);
+    graph.write(s, 2);
+    graph.flush(); // parity stays 0, so the effect does not run
+    expect(runs).toBe(1);
+    graph.write(s, 3);
+    graph.flush();
+    expect(runs).toBe(2);
+  });
+
+  it('model: multiple staged writes coalesce into one recompute per flush', () => {
+    const graph = new ReactiveGraph();
+    const s = graph.source(0);
+    const doubled = graph.memo([s], () => graph.read(s) * 2);
+    graph.write(s, 1);
+    graph.write(s, 2);
+    graph.write(s, 3);
+    graph.flush();
+    expect(graph.read(doubled)).toBe(6);
+    expect(graph.nodes[doubled]!.runs).toBe(2); // creation + one commit
   });
 });
