@@ -29,6 +29,13 @@ Verified against Google Cloud SDK (gcloud) 570.0.0, Terraform Google provider 6.
 - Foundation knowledge from [`architecture/distributed-systems`](../../architecture/distributed-systems) (consensus, Paxos/Raft, linearizability, clock skew, Vector Clocks, TrueTime).
 - TypeScript & Modern Node.js (`node:test`, `fast-check`, asynchronous runtime concurrency).
 
+## Out of Scope
+
+- Other cloud providers' service consoles and product-specific mechanics — owned by [`technologies/aws`](../aws/README.md), [`technologies/azure`](../azure/README.md), and [`technologies/cloudflare`](../cloudflare/README.md); provider-neutral concepts live in [`architecture/cloud-foundations`](../../architecture/cloud-foundations/README.md).
+- Relational database engine internals, storage layouts, and protocol wire details — owned by [`architecture/data-systems`](../../architecture/data-systems/README.md), [`architecture/networking`](../../architecture/networking/README.md), and [`architecture/security-identity`](../../architecture/security-identity/README.md).
+- Google Workspace, Chrome/Android device management, Firebase client-SDK application tutorials, and Kubernetes control-plane internals beyond the GKE delta (owned by [`technologies/kubernetes`](../kubernetes/README.md)).
+- Exam dumps, organisation-specific migration consulting, and third-party marketplace product catalogs.
+
 ---
 
 ## Runnable Verification Instructions

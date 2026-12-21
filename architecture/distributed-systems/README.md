@@ -66,7 +66,7 @@ flowchart TD
 
 - **Database Engine Page Layouts**: Slotted page internals, B+ Tree page splits on disk, and table vacuuming are owned by `architecture/data-systems` and `technologies/postgres`.
 - **Physical Network Routing & Hardware Protocols**: BGP routing convergence, TCP congestion control math (CUBIC/BBR), and physical optics are owned by `architecture/networking`.
-- **Operating System Kernel Mechanics**: Linux cgroups, eBPF probes, and physical memory paging are owned by `technologies/linux` and `technologies/docker`.
+- **Operating System Kernel Mechanics**: Linux cgroups, eBPF probes, and physical memory paging are owned by `technologies/containers` (container primitives) and `technologies/observability` (kernel/eBPF observability).
 
 ---
 

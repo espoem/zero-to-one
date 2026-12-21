@@ -33,7 +33,7 @@ Derived from the panda-css.com v2 documentation table of contents (Get started, 
 
 - Framework integrations other than React, Solid and Vite/PostCSS (Vue, Svelte, Astro, Angular, Qwik: identical compiler mechanics, framework-specific adapter wiring only; official documentation suffices).
 - Panda MCP server and editor agent skills (`@pandacss/mcp`: development tooling around the product rather than the styling runtime).
-- `@pandacss/preset-typography`, `positionTry()`, `viewTransition()` and `firstThatWorks()` helpers beyond mentions (thin utility wrappers over CSS features owned by [`languages/css`](../../languages/css/README.md)).
+- `@pandacss/preset-typography`, `positionTry()`, and `firstThatWorks()` helpers (thin utility wrappers over CSS features owned by [`languages/css`](../../languages/css/README.md); the helper APIs themselves are not covered as module topics; `viewTransition()` is cross-referenced only where the CSS mechanism is taught).
 - General CSS cascade and layout theory (owned by [`languages/css`](../../languages/css/README.md)).
 
 **Recommended order:** 01 → 12. Short paths: application developers 01–06 + 09; design-system authors 05–08, 10, 11; upgrading teams 02, 10, 12.

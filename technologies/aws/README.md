@@ -32,6 +32,13 @@ Verified against AWS CLI v2, AWS SDK for JS v3 (`@aws-sdk/client-s3 3.1164.0`), 
 - Foundation knowledge from [`architecture/security-identity`](../../architecture/security-identity) (cryptographic signing, asymmetric keys, OAuth 2.0 / OIDC tokens, RBAC vs ABAC).
 - TypeScript & Modern Node.js (`node:test`, `fast-check`, asynchronous runtime concurrency).
 
+## Out of Scope
+
+- Other cloud providers' service consoles and product-specific mechanics — owned by [`technologies/gcp`](../gcp/README.md), [`technologies/azure`](../azure/README.md), and [`technologies/cloudflare`](../cloudflare/README.md); provider-neutral concepts live in [`architecture/cloud-foundations`](../../architecture/cloud-foundations/README.md).
+- Generic protocol and database internals (BGP, TCP, TLS, storage engines, isolation) — owned by [`architecture/networking`](../../architecture/networking/README.md), [`architecture/security-identity`](../../architecture/security-identity/README.md), and [`architecture/data-systems`](../../architecture/data-systems/README.md).
+- Kubernetes control-plane internals beyond the AWS EKS delta, non-AWS IaC providers, and on-premises data-center operations.
+- Exam dumps, organisation-specific migration consulting, and third-party marketplace product catalogs.
+
 ---
 
 ## Runnable Verification Instructions

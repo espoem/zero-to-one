@@ -33,7 +33,7 @@ The curriculum spans 9 self-contained modules in [`modules/`](./modules/):
 
 ### Out of Scope & Cross-Track Ownership
 
-- Low-level GPU KV-cache shrinkage mechanisms (MQA, GQA, MLA, Attention Sinks, quantization PTQ/QAT) — owned by [`system-design` Module 14](../system-design/modules/14-canonical-designs-transactional-and-staff.md#6-llm-serving--chatgpt-architecture-modern-2026-staff-design) and the companion `algorithms/ml-foundations` curriculum (M05–M06).
+- Low-level GPU KV-cache shrinkage mechanisms (MQA, GQA, MLA, Attention Sinks, quantization PTQ/QAT) — compression and KV-cache mathematics are owned by [`algorithms/ml-foundations`](../../algorithms/ml-foundations/README.md) (M05–M06); [`system-design` Module 14](../system-design/modules/14-canonical-designs-transactional-and-staff.md#6-llm-serving--chatgpt-architecture-modern-2026-staff-design) owns the serving composition that consumes them.
 - Core HNSW graph construction, IVF centroids, and inverted index codecs — owned by [`data-systems` Module 03](../data-systems/modules/03-indexing-theory-and-vector-search.md).
 - Validator Sandwich boundary contracts, guarded semantic cache predicates, and calibrated ECE/Brier HITL thresholds — owned by [`system-design` Module 25](../system-design/modules/25-reliable-ai-systems.md) and cross-linked throughout this track.
 
