@@ -1,9 +1,9 @@
 # Module 06 — Indexing Strategies, Access Methods & Physical Storage
 
-Welcome to **Module 06** of the PostgreSQL curriculum. This module provides an advanced, academically grounded analysis of database indexing and physical access methods in PostgreSQL 18. We examine the Lehman-Yao B-link tree concurrency algorithm, investigate PostgreSQL 18 **B-Tree Skip Scans**, analyze specialized access methods (GiST, SP-GiST, BRIN, Hash, Bloom), evaluate Index-Only Scans and their dependency on the Visibility Map, dissect the operational failure modes of `CREATE INDEX CONCURRENTLY`, and perform index integrity verification using `amcheck`.
+Welcome to **Module 06** of the PostgreSQL curriculum. This module provides an advanced, academically grounded analysis of database indexing and physical access methods in PostgreSQL 19. We examine the Lehman-Yao B-link tree concurrency algorithm, investigate PostgreSQL 18 **B-Tree Skip Scans**, analyze specialized access methods (GiST, SP-GiST, BRIN, Hash, Bloom), evaluate Index-Only Scans and their dependency on the Visibility Map, dissect the operational failure modes of `CREATE INDEX CONCURRENTLY`, and perform index integrity verification using `amcheck`.
 
 > [!NOTE]
-> For abstract B-tree, B+ tree, and LSM storage engine mathematics and data structure theory, consult the foundational track [architecture/data-systems](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md). This module covers PostgreSQL's concrete physical implementation, concurrency mechanics, and production operations.
+> For abstract B-tree, B+ tree, and LSM storage engine mathematics and data structure theory, there is optional reading: [architecture/data-systems](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md). This module covers PostgreSQL's concrete physical implementation, concurrency mechanics, and production operations.
 
 ---
 
@@ -16,7 +16,7 @@ Welcome to **Module 06** of the PostgreSQL curriculum. This module provides an a
 - **Space-Partitioned GiST (SP-GiST)**: An index framework supporting non-balanced space-partitioning data structures such as quadtrees, k-d trees, and prefix tries for skewed or non-uniform data.
 - **Covering Index (`INCLUDE`)**: A B-tree index that stores additional non-search payload attributes directly in the leaf pages, enabling Index-Only Scans without adding those attributes to the sorting B-tree key hierarchy.
 - **Index-Only Scan**: A query execution path where all requested columns are satisfied directly from index leaf pages without fetching the underlying heap table pages, provided the corresponding heap pages are flagged as all-visible in the Visibility Map.
-- **`INVALID` Index**: An index left in an inconsistent state when a `CREATE INDEX CONCURRENTLY` command is interrupted by an error, deadlock, or cancellation. It is not used for queries, but still incurs write overhead on every `INSERT`, `UPDATE`, and `DELETE`.
+- **`INVALID` Index**: An index left in an inconsistent state when a `CREATE INDEX CONCURRENTLY` command is interrupted by an error, deadlock, or cancellation. It is not used for queries, but can still incur write overhead on every `INSERT` and non-HOT `UPDATE`.
 
 ---
 
@@ -58,7 +58,7 @@ When Page A splits into Page A and Page B:
 
 ## 3. PostgreSQL 18 B-Tree Skip Scans
 
-Historically, composite indexes (e.g., on `status, created_at`) required queries to supply the leading column (`status`) to utilize the index. A query filtering only on `created_at` resulted in a full table scan.
+Historically, composite indexes (e.g., on `status, created_at`) required queries to supply the leading column (`status`) to utilize the index. A query filtering only on `created_at` had to read the whole index or, more often, the whole table.
 
 ```sql
 CREATE TABLE task_queue (
@@ -87,11 +87,11 @@ When executing `SELECT * FROM task_queue WHERE created_at > '2026-10-01'`, Postg
 | Access Method | Core Mechanical Structure | Best Use Cases | Supported Operators | Footprint |
 | :-- | :-- | :-- | :-- | :-- |
 | **B-Tree** | Lehman-Yao balanced tree; sorted keys | Unique keys, equality, ranges, order by | `<`, `<=`, `=`, `>=`, `>`, `BETWEEN` | Medium |
-| **BRIN** | Summary ranges per block cluster (128 pages) | Monotonically increasing time-series, append-only logs | `<`, `<=`, `=`, `>=`, `BETWEEN` | **Tiny (< 1% of table)** |
+| **BRIN** | Summary ranges per block cluster (128 pages) | Monotonically increasing time-series, append-only logs | `<`, `<=`, `=`, `>=`, `>`, `BETWEEN` | **Tiny** |
 | **GiST** | Hierarchical balanced tree with lossy bounding | Geometric shapes, ranges (`tsrange`), nearest neighbor | `&&` (overlaps), `@>`, `<@`, `<->` (distance) | Medium/Large |
 | **SP-GiST** | Space-partitioning tries & quadtrees | Skewed data, phone numbers, IP subnets (`inet`), geometric points | `<<`, `>>`, `&&`, `@>` | Medium |
 | **Hash** | Bucket array with overflow pages (WAL-logged) | Exact equality lookups on long strings | `=` only | Medium |
-| **Bloom** | Bloom filter signatures per 8KB page | Multi-column equality queries across wide tables | `=` across arbitrary column combos | Small |
+| **Bloom** | One Bloom filter signature per row | Multi-column equality queries across wide tables | `=` across arbitrary column combos | Small |
 
 ### Block Range Index (BRIN) in Practice
 
@@ -108,7 +108,7 @@ CREATE TABLE server_audit_logs (
 CREATE INDEX idx_audit_brin ON server_audit_logs USING brin (event_timestamp);
 ```
 
-On a 100GB table, a B-tree index might occupy 25GB; a BRIN index occupies approximately **15MB**, fitting entirely in CPU L3 cache.
+With 128 pages per range, a table of 100 GB has 102,400 ranges and therefore about as many index entries. A B-tree has one entry per row, often billions, so it is larger by orders of magnitude.
 
 ![PostgreSQL Physical Joins, BRIN Block-Range Pruning, and PG 18 B-Tree Skip Scan](../assets/03-06-joins-brin-skip-scan-animated.svg)
 
@@ -136,7 +136,7 @@ CREATE INDEX idx_users_lower_email ON users (lower(email));
 ```
 
 > [!CAUTION]
-> Functions used in expression indexes **must be marked strictly `IMMUTABLE`** (guaranteed to return identical outputs for identical inputs, independent of configuration or time). Using a `STABLE` or `VOLATILE` function in an index corrupts query results and index lookup integrity!
+> Functions used in expression indexes **must be marked strictly `IMMUTABLE`** (guaranteed to return identical outputs for identical inputs, independent of configuration or time). PostgreSQL rejects any other function. If you mark a function `IMMUTABLE` that is not, the index returns wrong results!
 
 ### 3. Covering Indexes (`INCLUDE`) & The Visibility Map
 
@@ -175,7 +175,7 @@ Building an index with `CREATE INDEX` acquires a `SHARE` lock on the table, bloc
 
 1. **Phase 1**: Registers index in catalog; waits for existing write transactions to complete.
 2. **Phase 2**: Scans table and populates index; waits for write transactions to finish.
-3. **Phase 3**: Second scan to catch up with changes; marks index valid.
+3. **Phase 3**: Second scan to catch up with changes; waits for every transaction with an older snapshot, then marks the index valid. One long transaction, even on another table, can hold it up.
 
 #### The Failure State
 
@@ -183,7 +183,7 @@ If Phase 2 or Phase 3 is interrupted by a deadlock, statement timeout, or unique
 
 - The command terminates with an error.
 - The index remains in the catalog marked `INVALID` (`indisvalid = false` in `pg_index`).
-- **Hazard**: An `INVALID` index is never used by the query planner, but **it continues to be updated on every INSERT/UPDATE/DELETE**, silently consuming I/O and disk space!
+- **Hazard**: An `INVALID` index is never used by the query planner, but **once the build has finished its first phase, every `INSERT` and non-HOT `UPDATE` still maintains it**, silently consuming I/O and disk space!
 
 ```sql
 -- Detect INVALID indexes:
@@ -209,19 +209,21 @@ FROM pg_index i
 JOIN pg_class c ON c.oid = i.indexrelid
 JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relam = 403 -- B-tree access method OID
-  AND n.nspname = 'public';
+  AND n.nspname = 'public'
+  AND i.indisready AND i.indisvalid;
 ```
 
 ---
 
 ## 7. Then vs. Now: Indexing
 
-| Feature | PostgreSQL $\le$ 12 | PostgreSQL 13–17 | PostgreSQL 18 & 19 (Current) |
+| Feature | PostgreSQL $\le$ 12 | PostgreSQL 13–17 | PostgreSQL 18 & 19 |
 | :-- | :-- | :-- | :-- |
-| **B-Tree Deduplication** | None (duplicate keys created full index tuples) | Automatic B-tree deduplication for duplicate keys | Enhanced deduplication and posting-list compression |
-| **Prefix-Omitted Scans** | Full table scan required | Full table scan required | Native **B-Tree Skip Scans** (hops low-cardinality prefixes) |
-| **Covering Indexes** | Workaround composite keys | Standard `INCLUDE` clause | Optimized leaf page payload compression |
-| **Reindexing** | `REINDEX` locked tables exclusively | `REINDEX CONCURRENTLY` supported | Parallelized builds in `REINDEX CONCURRENTLY` |
+| **B-tree duplicates** | One index tuple per row | Deduplicated into posting lists; bottom-up deletion since 14 | Same |
+| **Missing leading column** | Index usable only by scanning all of it | Same | Skip scan jumps between values of the leading column |
+| **Covering indexes** | `INCLUDE` since 11 | GiST since 12, SP-GiST since 14 | Same |
+| **Rebuilding an index** | `REINDEX CONCURRENTLY` since 12, blocking before | Same | Same |
+| **Parallel build** | B-tree since 11 | BRIN since 17 | GIN since 18 |
 
 ---
 
@@ -296,8 +298,8 @@ The invariant holds because `index` is lexicographically ordered by `(prefix ASC
 - **Previous module:** [Module 05: Semi-Structured Data, JSONB & Full-Text Search](05-json-jsonb-and-full-text-search.md)
 - **Next module:** [Module 07: Query Optimization, Cost Model, EXPLAIN & Tuning](07-query-planning-cost-model-and-tuning.md)
 - **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — Ordered route stop 6 (Lehman-Yao B-link, PG18 skip scans, BRIN/GiST/SP-GiST, partial/covering, `amcheck`).
-- **Cross-track ownership:** [data-systems · Module 02 §2: In-Place Update Engines: B-Trees, B+Trees, and B-Link Trees](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#2-in-place-update-engines-b-trees-btrees-and-b-link-trees) owns abstract B-tree/B-link structure theory; this track adds PostgreSQL's `nbtree`, PG18 skip scans, BRIN, `INCLUDE`, `CREATE INDEX CONCURRENTLY`, and `amcheck`.
-- **Cross-track ownership:** [data-systems · Module 03 §1: Classical Index Architecture: Clustered, Unclustered, and Composite](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#1-classical-index-architecture-clustered-unclustered-and-composite) owns general composite-index ordering theory; this track adds PostgreSQL's visibility-map coupling for Index-Only Scans.
+- **More about the theory,** optional reading: [data-systems · Module 02 §2: In-Place Update Engines: B-Trees, B+Trees, and B-Link Trees](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#2-in-place-update-engines-b-trees-btrees-and-b-link-trees), about abstract B-tree/B-link structure theory. This track adds PostgreSQL's `nbtree`, PG18 skip scans, BRIN, `INCLUDE`, `CREATE INDEX CONCURRENTLY`, and `amcheck`.
+- **More about the theory,** optional reading: [data-systems · Module 03 §1: Classical Index Architecture: Clustered, Unclustered, and Composite](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#1-classical-index-architecture-clustered-unclustered-and-composite), about general composite-index ordering theory. This track adds PostgreSQL's visibility-map coupling for Index-Only Scans.
 
 ---
 
@@ -305,25 +307,40 @@ The invariant holds because `index` is lexicographically ordered by `(prefix ASC
 
 <details><summary>1. Explain the Lehman-Yao B-link tree algorithm and why it improves concurrency over standard B-trees.</summary>
 
-In standard B-trees, splitting an overflowing page requires holding write locks on the page, its parent, and potentially ancestral nodes up to the root, which blocks concurrent readers. The Lehman-Yao B-link tree adds a "high key" and a "right-link" pointer to every page. When a page splits, the right-link connects the old page to the newly created sibling page, and the high key indicates the maximum value remaining on the old page. A concurrent reader looking for a key higher than the high key simply follows the right-link to the new sibling page without needing to lock or re-traverse parent nodes, eliminating top-down tree locking bottlenecks.
+In standard B-trees, splitting an overflowing page requires holding write locks on the page, its parent, and potentially ancestral nodes up to the root, which blocks concurrent readers. The Lehman-Yao B-link tree adds a "high key" and a "right-link" pointer to every page. When a page splits, the right-link connects the old page to the newly created sibling page, and the high key is the upper bound of the keys that remain on the old page. A concurrent reader looking for a key higher than the high key simply follows the right-link to the new sibling page without needing to lock or re-traverse parent nodes, eliminating top-down tree locking bottlenecks.
+
+More in [2. B-Tree Internals: The Lehman-Yao Concurrency Architecture](#2-b-tree-internals-the-lehman-yao-concurrency-architecture).
+
 </details>
 
 <details><summary>2. Why might an "Index-Only Scan" still generate substantial random disk reads to the table heap?</summary>
 
 An Index-Only Scan retrieves all requested column values directly from the index. However, because PostgreSQL indexes do not store transaction visibility metadata (`xmin` or `xmax`), the engine must verify whether the indexed tuple version is visible to the active snapshot. It consults the **Visibility Map (`_vm`)**. If the corresponding 8KB heap page has its "all-visible" bit set, the tuple is guaranteed to be visible, and the heap is not accessed. If the bit is not set (because of un-vacuumed dead tuples or recent writes), the engine must perform a heap fetch to read the tuple header on disk, degrading performance.
+
+More in [5. Strategic Index Features: Partial, Expression & Covering (`INCLUDE`)](#5-strategic-index-features-partial-expression--covering-include).
+
 </details>
 
 <details><summary>3. What happens if a `CREATE INDEX CONCURRENTLY` command fails halfway through execution, and how do you remediate it?</summary>
 
-If `CREATE INDEX CONCURRENTLY` encounters a failure (e.g. deadlock, unique constraint violation, client cancellation), the transaction aborts, but the partially built index remains in the database catalog marked `INVALID` (`pg_index.indisvalid = false`). The query planner will never choose an invalid index for queries. However, the storage engine **must still update the invalid index on every subsequent `INSERT`, `UPDATE`, and `DELETE`**, causing write amplification and bloat. Remediation requires dropping the failed index (`DROP INDEX CONCURRENTLY <index_name>;`) and re-issuing the creation command.
+If `CREATE INDEX CONCURRENTLY` encounters a failure (e.g. deadlock, unique constraint violation, client cancellation), the transaction aborts, but the partially built index remains in the database catalog marked `INVALID` (`pg_index.indisvalid = false`). The query planner will never choose an invalid index for queries. However, the storage engine **must still update the invalid index on every `INSERT` and non-HOT `UPDATE` if `pg_index.indisready` is already true**, causing write amplification and bloat. Remediation requires dropping the failed index (`DROP INDEX CONCURRENTLY <index_name>;`) and re-issuing the creation command.
+
+More in [6. Operational Index Management: Concurrency Failures & `amcheck`](#6-operational-index-management-concurrency-failures--amcheck).
+
 </details>
 
 <details><summary>4. When is a BRIN index dramatically superior to a B-tree index, and when does it fail?</summary>
 
-A Block Range Index (BRIN) is superior for very large tables where data is physically clustered on disk in the same order as the indexed column (e.g., auto-incrementing IDs or append-only time-series data). Instead of indexing every row, BRIN stores the minimum and maximum values for clusters of 128 physical pages (1MB). On a 100GB table, a BRIN index can be just a few megabytes (fitting in RAM/L3 cache) versus 20GB+ for a B-tree. However, BRIN fails completely on randomly updated or un-correlated data: if every 128-page block contains a wide range of values (min 0, max 1,000,000), the optimizer must scan every block anyway, rendering the index useless.
+A Block Range Index (BRIN) is superior for very large tables where data is physically clustered on disk in the same order as the indexed column (e.g., auto-incrementing IDs or append-only time-series data). Instead of indexing every row, BRIN stores the minimum and maximum values for clusters of 128 physical pages (1MB). On a 100GB table, that is about 100,000 entries, while a B-tree has one entry per row and is larger by orders of magnitude. However, BRIN fails completely on randomly updated or un-correlated data: if every 128-page block contains a wide range of values (min 0, max 1,000,000), the optimizer must scan every block anyway, rendering the index useless.
+
+More in [4. Specialized Access Methods: GiST, SP-GiST, BRIN & Bloom](#4-specialized-access-methods-gist-sp-gist-brin--bloom).
+
 </details>
 
 <details><summary>5. How does PostgreSQL 18's B-Tree Skip Scan optimize queries that omit leading columns in composite indexes?</summary>
 
-With a composite index on `(A, B)`, previous PostgreSQL versions could only use the index if the query supplied a filter condition on the leading column `A`. In PostgreSQL 18, if `A` has low cardinality (e.g., a status enum or boolean), the planner utilizes B-tree Skip Scan. It seeks to the first distinct value of `A`, executes a binary search for the filter condition on `B`, and then hops directly to the next distinct value of `A` using the index. This avoids scanning un-matched leaf pages and eliminates the historical requirement of creating redundant single-column indexes on `B`.
+With a composite index on `(A, B)`, a filter on `B` alone made previous PostgreSQL versions read the whole index, so the planner usually preferred a table scan. In PostgreSQL 18, if `A` has low cardinality (e.g., a status enum or boolean), the planner utilizes B-tree Skip Scan. It seeks to the first distinct value of `A`, executes a binary search for the filter condition on `B`, and then hops directly to the next distinct value of `A` using the index. This avoids scanning un-matched leaf pages and often saves a second index on `B`.
+
+More in [3. PostgreSQL 18 B-Tree Skip Scans](#3-postgresql-18-b-tree-skip-scans).
+
 </details>

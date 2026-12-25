@@ -1,9 +1,9 @@
 # Module 12 — Durability, Write-Ahead Logging, Backup & Point-In-Time Recovery
 
-Welcome to **Module 12** of the PostgreSQL curriculum. This module delivers comprehensive, academically grounded, and production-tested disaster recovery and database durability knowledge for PostgreSQL 18. We examine the Write-Ahead Log (WAL) architecture, dissect the Full-Page Write (`full_page_writes`) torn-page protection mechanism, calibrate checkpoint algorithms to eliminate I/O spikes, evaluate native incremental backups (`pg_basebackup` / `pg_combinebackup`), execute precision Point-In-Time Recovery (PITR) drills, navigate timeline branching ($TLI$), and leverage PostgreSQL 18's **retained optimizer statistics** during `pg_upgrade`.
+Welcome to **Module 12** of the PostgreSQL curriculum. This module delivers comprehensive, academically grounded, and production-tested disaster recovery and database durability knowledge for PostgreSQL 19. We examine the Write-Ahead Log (WAL) architecture, dissect the Full-Page Write (`full_page_writes`) torn-page protection mechanism, calibrate checkpoint algorithms to eliminate I/O spikes, evaluate native incremental backups (`pg_basebackup` / `pg_combinebackup`), execute precision Point-In-Time Recovery (PITR) drills, navigate timeline branching ($TLI$), and leverage PostgreSQL 18's **retained optimizer statistics** during `pg_upgrade`.
 
 > [!NOTE]
-> For abstract ARIES recovery algorithms (Mohan et al., IBM 1992), Write-Ahead Logging theoretical proofs, and distributed state machine persistence models, consult the foundational track [architecture/data-systems](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md). This module covers PostgreSQL's concrete physical implementation, recovery configuration, and operational disaster recovery drills.
+> For abstract ARIES recovery algorithms (Mohan et al., IBM 1992), Write-Ahead Logging theoretical proofs, and distributed state machine persistence models, there is optional reading: [architecture/data-systems](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md). This module covers PostgreSQL's concrete physical implementation, recovery configuration, and operational disaster recovery drills.
 
 ---
 
@@ -64,7 +64,7 @@ Most filesystems and hardware disk controllers write data in 4KB sectors, wherea
 3. During crash recovery, the engine re-writes the complete 8KB image from WAL, overwriting any torn page on disk, and then replays subsequent deltas.
 
 > [!CAUTION]
-> Never set `full_page_writes = off` on production systems (even for performance testing) unless the filesystem provides native atomic 8KB block writes (such as ZFS or specialized enterprise flash arrays). Disabling it guarantees unrecoverable disk corruption on unexpected crashes.
+> Never set `full_page_writes = off` on production systems (even for performance testing) unless the filesystem provides native atomic 8KB block writes (such as ZFS or specialized enterprise flash arrays). Without it, a power failure or a crash of the operating system can leave a page that recovery cannot repair.
 
 ---
 
@@ -77,7 +77,7 @@ flowchart TD
     subgraph CheckpointTuning["Spreading Checkpoint I/O Over Time"]
         CPStart["Checkpoint Triggered<br/>(Every checkpoint_timeout = 15min)"]
         Target["checkpoint_completion_target = 0.9<br/>Spread writes over 13.5 minutes!"]
-        Smooth["Smooth, Throttled Background I/O<br/>Zero application query stalls."]
+        Smooth["Smooth, Throttled Background I/O<br/>Fewer latency spikes for queries."]
 
         CPStart --> Target --> Smooth
     end
@@ -132,6 +132,8 @@ flowchart LR
 
 #### Execution Commands:
 
+The server needs `summarize_wal = on` (off by default) from before the first full backup. Without WAL summaries an incremental backup fails.
+
 ```bash
 # Day 0: Full base backup with manifest
 pg_basebackup -h localhost -U replicator -D /backups/full -Fp -Xs
@@ -172,8 +174,8 @@ Before an incident occurs, the primary cluster must archive completed WAL segmen
 ```ini
 # postgresql.conf
 wal_level = replica
-archive_mode = on
-archive_command = 'cp %p /mnt/wal_archive/%f'
+archive_mode = on   # needs a restart
+archive_command = 'test ! -f /mnt/wal_archive/%f && cp %p /mnt/wal_archive/%f'  # never overwrites
 ```
 
 #### Step 2: Stop Service and Clear Corrupted Data
@@ -188,6 +190,9 @@ mv /var/lib/postgresql/data /var/lib/postgresql/data_corrupted
 ```bash
 cp -a /backups/base_20261030 /var/lib/postgresql/data
 rm -rf /var/lib/postgresql/data/pg_wal/*
+
+# The newest segments may not be archived yet. Copy them from the old directory:
+cp -a /var/lib/postgresql/data_corrupted/pg_wal/0* /var/lib/postgresql/data/pg_wal/
 ```
 
 #### Step 4: Configure Recovery Target
@@ -216,7 +221,7 @@ PostgreSQL replays WAL from `/mnt/wal_archive/` until reaching `2026-10-30 14:15
 
 ## 6. Timelines ($TLI$) & Branching Mechanics
 
-When a standby is promoted or PITR recovery completes, the cluster branches into a **new Timeline**:
+When a standby is promoted or PITR recovery completes, the cluster branches into a **new Timeline**. Plain crash recovery stays on the same one:
 
 ```mermaid
 flowchart LR
@@ -228,7 +233,7 @@ flowchart LR
         W2 --> P1["Promoted Standby Segment 3"] --> P2["WAL Segment 4"]
     end
 
-    Timeline1 -.->|Branches at LSN 0/2000060| Timeline2
+    Timeline1 -.->|Branches at LSN 0/3000060| Timeline2
 ```
 
 ### Why Timelines Prevent Data Loss
@@ -242,13 +247,14 @@ If a promoted standby continued writing WAL segments under Timeline 1, its new W
 
 ## 7. Major Upgrades with `pg_upgrade`: The PostgreSQL 18 Advantage
 
-Upgrading between major PostgreSQL versions (e.g., from PG16 to PG18) using `pg_dump`/`pg_restore` requires hours or days of downtime on terabyte-scale clusters.
+Upgrading between major PostgreSQL versions (e.g., from PG16 to PG18) using `pg_dump`/`pg_restore` can take hours or days on terabyte-scale clusters.
 
-### Instant Upgrades via Hard Links (`--link`)
+### Fast Upgrades via Hard Links (`--link`)
 
-`pg_upgrade --link` migrates tables in seconds by creating filesystem hard links between the old and new clusters' 8KB storage files without copying bytes:
+`pg_upgrade --link` creates filesystem hard links to the data files instead of copying them, so the time depends on the number of objects and not on the size of the data. Both servers must be stopped. `--check` changes nothing; it can also run while the old server is up. When the new server has started once, the old cluster can no longer be used, so keep a backup:
 
 ```bash
+# 1. Only check:
 pg_upgrade \
   --old-datadir=/var/lib/postgresql/16/data \
   --new-datadir=/var/lib/postgresql/18/data \
@@ -256,23 +262,40 @@ pg_upgrade \
   --new-bindir=/usr/lib/postgresql/18/bin \
   --link \
   --check
+
+# 2. Run the same command without --check to upgrade.
 ```
 
-### The PostgreSQL 18 Retained Statistics Revolution
+### Statistics Kept Since PostgreSQL 18
 
-- **The Historical Problem**: Historically, after `pg_upgrade` completed, the new cluster had an empty `pg_statistic` catalog. Administrators had to run `vacuumdb --all --analyze-in-stages`, during which the database suffered from terrible query plans and CPU spikes because the optimizer had zero statistics.
-- **The PostgreSQL 18 Solution**: In PostgreSQL 18, **`pg_upgrade` automatically transfers optimizer statistics (`pg_statistic`) to the new cluster**! The upgraded database is immediately ready to execute production queries with optimized plans from second one.
+- **The Historical Problem**: Historically, after `pg_upgrade` completed, the new cluster had an empty `pg_statistic` catalog. Administrators had to run `vacuumdb --all --analyze-in-stages`, during which the database ran with bad query plans because the optimizer had no statistics.
+- **Since PostgreSQL 18** `pg_upgrade` transfers most optimizer statistics (`pg_statistic`) to the new cluster. Not everything is transferred: extended statistics from an 18 upgrade, statistics of extensions and the counters that trigger autovacuum are missing. At the end `pg_upgrade` prints the commands to run, starting with `vacuumdb --all --analyze-in-stages --missing-stats-only`.
+
+### Before an Upgrade to PostgreSQL 19
+
+`pg_upgrade --check` finds some of these, but not all. Check them on a copy first:
+
+- **Settings that no longer exist** stop the server: `io_workers`, `escape_string_warning`. `standard_conforming_strings` can no longer be `off`; take dumps of such databases with the version 19 `pg_dump`.
+- **`max_locks_per_transaction`** counts differently. Double your own value, or remove it and use the new default of 128.
+- **RADIUS** lines in `pg_hba.conf` must be replaced.
+- **`btree_gist` indexes on `inet` or `cidr`** block the upgrade, because they could miss rows. Rebuild them with the built-in GiST operator class first.
+- **Indexes for full-text search and `pg_trgm`** should be rebuilt when the database uses an ICU or built-in locale provider, and `tsvector` data for a language whose stemmer changed.
+- **JIT is off.** Turn it on for analytical roles that relied on it.
+- **Monitoring names changed:** wait event type `BUFFERPIN` is now `BUFFER`, and `sync_error_count` in `pg_stat_subscription_stats` is `sync_table_error_count`.
+
+Source: [release notes of PostgreSQL 19, section Migration](https://www.postgresql.org/docs/19/release-19.html#RELEASE-19-MIGRATION).
 
 ---
 
 ## 8. Then vs. Now: Durability & Backup
 
-| Dimension | PostgreSQL $\le$ 16 | PostgreSQL 17 | PostgreSQL 18 & 19 (Current) |
-| :-- | :-- | :-- | :-- |
-| **Physical Incremental Backup** | Third-party only (`pgBackRest`, `Barman`) | Native **`pg_basebackup --incremental`** | Native incremental backup with manifest chaining |
-| **Post-Upgrade Statistics** | Zero statistics; required full cluster `ANALYZE` | Zero statistics | **Statistics retained during `pg_upgrade`** (PG18) |
-| **Recovery Configuration** | `recovery.conf` file (deprecated in PG12) | `recovery.signal` + `postgresql.conf` | `recovery.signal` with enhanced timeline validation |
-| **Data Block Checksums** | Disabled by default | Disabled by default | **Enabled by default in `initdb`** (PG18) |
+| Dimension | PostgreSQL $\le$ 16 | PostgreSQL 17 | PostgreSQL 18 | PostgreSQL 19 |
+| :-- | :-- | :-- | :-- | :-- |
+| **Incremental physical backup** | Third-party tools (`pgBackRest`, `Barman`) | `pg_basebackup --incremental` | Same | `pg_stat_progress_basebackup` shows the backup type |
+| **Statistics after `pg_upgrade`** | Lost, full `ANALYZE` needed | Lost | Most are kept, extended statistics are not | `pg_dump` can carry extended statistics too |
+| **Recovery settings** | `recovery.conf` until 11; `recovery.signal` and `postgresql.conf` since 12 | Same | Same | Same |
+| **Data checksums** | Off by default | Off by default | On by default in `initdb` | On by default |
+| **`wal_compression = on`** | `pglz` | `pglz` | `pglz` | Best method the server was built with |
 
 ---
 
@@ -306,27 +329,27 @@ The invariant ensures crash recovery can replace any partially written 8 KB bloc
 
 - **Naive assumption / failure mode:** Operators configure `archive_command` targeting remote object storage assuming an intermittent outage only delays backup freshness.
 - **Mechanism and observable signal:** PostgreSQL refuses to recycle or delete any WAL segment until `archive_command` exits `0`; `pg_stat_archiver.failed_count` climbs, `pg_wal/archive_status/*.ready` files pile up, and `pg_wal` grows unboundedly until disk hits 100% and PostgreSQL panics/shuts down with `No space left on device`.
-- **Production practice and trade-off:** Alert on `pg_stat_archiver.last_failed_time > last_archived_time` and `pg_wal` directory size, use parallelized archivers (such as `pgBackRest` spool/async push) with timeouts, and monitor free space on dedicated WAL volumes; spooling adds local disk headroom requirements in exchange for surviving brief object-store blips without halting archiving.
+- **Production practice and trade-off:** Alert on `last_failed_time > COALESCE(last_archived_time, '-infinity')` in `pg_stat_archiver` and `pg_wal` directory size, use parallelized archivers (such as `pgBackRest` spool/async push) with timeouts, and monitor free space on dedicated WAL volumes; spooling adds local disk headroom requirements in exchange for surviving brief object-store blips without halting archiving.
 
 **Case 2: PITR stopping before a consistent point or overwriting old-timeline archives**
 
 - **Naive assumption / failure mode:** During a recovery drill, an engineer restores a base backup, replays WAL with `recovery_target_time` set _earlier_ than the backup's end-of-backup checkpoint, or reuses an archive prefix writable by both the old and promoted clusters.
-- **Mechanism and observable signal:** Targeting a timestamp before `backup_label`'s consistency point fails with `FATAL: requested recovery stop point is before consistent recovery point`; sharing archive paths without timeline-aware conflict checks risks overwriting `00000001.history` / segment files if `archive_command` uses bare `cp` instead of checking existence (`test ! -f`).
+- **Mechanism and observable signal:** Targeting a timestamp before `backup_label`'s consistency point fails with `FATAL: requested recovery stop point is before consistent recovery point`; sharing archive paths without timeline-aware conflict checks risks overwriting `00000002.history` / segment files if `archive_command` uses bare `cp` instead of checking existence (`test ! -f`).
 - **Production practice and trade-off:** Guard `archive_command` against overwriting existing files, include the base backup's completion timestamp in recovery runbooks, and run regular automated restore drills verifying `pg_is_in_recovery()` flips `false` and expected rows appear; automated drills consume staging storage and compute in exchange for proven RPO/RTO readiness.
 
 ## Expert and Niche Boundary Cases
 
-- **Post-checkpoint FPI required before delta for torn-page safety — Trigger:** A page modified in checkpoint cycle 1 is checkpointed cleanly, then modified again in cycle 2 before a torn-page crash occurs. **Observable signal:** With `full_page_writes = on`, the first write after `checkpoint()` emits a fresh `FPI` record (`lsn > lastCheckpointLsn`) and recovery succeeds with timeline advancing to `00000002`; bounded-checked in `../examples/tla/12-wal-fpi.tla.ts`. **Blast radius:** Relying on pre-checkpoint FPIs fails once older WAL segments are recycled, corrupting pages silently or aborting recovery. **Decision/containment rule:** Keep `full_page_writes = on` unless storage guarantees atomic 8 KB writes, and archive WAL continuously from the checkpoint LSN forward. Proof: [`../examples/12-wal-checkpoint.test.ts`](../examples/12-wal-checkpoint.test.ts) › `"WalFpiTracker emits post-checkpoint FPI before delta and recovers torn page across timeline bump"` — asserts a fresh `FPI` follows `checkpoint()`, recovery succeeds, and `walFilenamePrefix(timeline)` equals `'00000002'`.
+- **Post-checkpoint FPI required before delta for torn-page safety — Trigger:** A page modified in checkpoint cycle 1 is checkpointed cleanly, then modified again in cycle 2 before a torn-page crash occurs. **Observable signal:** With `full_page_writes = on`, the first write after `checkpoint()` emits a fresh `FPI` record (`lsn > lastCheckpointLsn`) and crash recovery succeeds on timeline `00000001`, which only a promotion changes; bounded-checked in `../examples/tla/12-wal-fpi.tla.ts`. **Blast radius:** Relying on pre-checkpoint FPIs fails once older WAL segments are recycled, corrupting pages silently or aborting recovery. **Decision/containment rule:** Keep `full_page_writes = on` unless storage guarantees atomic 8 KB writes, and archive WAL continuously from the checkpoint LSN forward. Proof: [`../examples/12-wal-checkpoint.test.ts`](../examples/12-wal-checkpoint.test.ts) › `"WalFpiTracker emits post-checkpoint FPI before delta and recovers torn page on the same timeline"` — asserts a fresh `FPI` follows `checkpoint()`, recovery succeeds on timeline `'00000001'`, and `promote()` moves it to `'00000002'`.
 - **Disabling `full_page_writes` leaves torn pages unrecoverable — Trigger:** Setting `full_page_writes = off` on storage with 4 KB sector writes during a mid-flush crash. **Observable signal:** Recovery finds only `DELTA` records since `lastCheckpointLsn`, sets `tornUnrecoverable = true`, and returns `false` because delta offsets cannot safely patch a torn 8 KB header. **Blast radius:** Permanent page corruption and unbootable primary cluster after unexpected power loss. **Decision/containment rule:** Reject `full_page_writes = off` in production configuration audits; tune `checkpoint_timeout` and `wal_compression` instead if FPI WAL volume hurts throughput. Proof: [`../examples/12-wal-checkpoint.test.ts`](../examples/12-wal-checkpoint.test.ts) › `"WalFpiTracker with full_page_writes disabled leaves torn page unrecoverable after crash"` — asserts `crashWithTornPageAndRecover(1)` returns `false` and `tornUnrecoverable` is `true`.
-- **Strict LSN monotonicity across writes and checkpoints — Trigger:** DML statements execute followed by `CHECKPOINT`, advancing the cluster's WAL byte position. **Observable signal:** `pg_wal_lsn_diff(pg_current_wal_lsn(), before)` is strictly positive (`> 0`). **Blast radius:** Monitoring/PITR scripts that compare LSNs lexicographically as strings fail across hex boundary rollovers (for example `0/9` vs `0/A` or `1/0` vs `0/FFFF...`); always compare using `pg_lsn` or `pg_wal_lsn_diff`. **Decision/containment rule:** Store and diff LSNs strictly as native `pg_lsn` values in automation and telemetry queries. Proof: [`../examples/12-wal-checkpoint.test.ts`](../examples/12-wal-checkpoint.test.ts) › `"pg_current_wal_lsn advances strictly monotonically after DML writes and CHECKPOINT"` — asserts `pg_wal_lsn_diff` after DML and `CHECKPOINT` is strictly greater than `0`.
+- **Strict LSN monotonicity across writes and checkpoints — Trigger:** DML statements execute followed by `CHECKPOINT`, advancing the cluster's WAL byte position. **Observable signal:** `pg_wal_lsn_diff(pg_current_wal_lsn(), before)` is strictly positive (`> 0`). **Blast radius:** Monitoring/PITR scripts that compare LSNs lexicographically as strings give wrong answers when the lengths differ (as text, `0/9000000` is greater than `0/10000000`); always compare using `pg_lsn` or `pg_wal_lsn_diff`. **Decision/containment rule:** Store and diff LSNs strictly as native `pg_lsn` values in automation and telemetry queries. Proof: [`../examples/12-wal-checkpoint.test.ts`](../examples/12-wal-checkpoint.test.ts) › `"pg_current_wal_lsn advances strictly monotonically after DML writes and CHECKPOINT"` — asserts `pg_wal_lsn_diff` after DML and `CHECKPOINT` is strictly greater than `0`.
 
 ## Continuity
 
 - **Previous module:** [Module 11: Partitioning, Connection Architecture, Drivers & Zero-Downtime Migrations](11-partitioning-connections-and-application-integration.md)
 - **Next module:** [Module 13: High Availability, Replication, CDC, Extensions & Observability](13-high-availability-replication-and-extensions.md)
 - **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — Ordered route stop 12 (WAL, `full_page_writes`, checkpoints, incremental backup, PITR, timelines, `pg_upgrade`).
-- **Cross-track ownership:** [data-systems · Module 06 §2: The Write-Ahead Logging (WAL) Protocol](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md#2-the-write-ahead-logging-wal-protocol) owns abstract WAL/ARIES invariants; this track adds PostgreSQL's `XLogRecord`, `full_page_writes`, `pg_combinebackup`, `recovery.signal`, and `pg_upgrade --link` retained stats.
-- **Cross-track ownership:** [data-systems · Module 06 §3: The ARIES Recovery Algorithm](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md#3-the-aries-recovery-algorithm) owns Analysis/Redo/Undo theory; this track covers PostgreSQL's redo-only physical recovery with timelines ($TLI$).
+- **More about the theory,** optional reading: [data-systems · Module 06 §2: The Write-Ahead Logging (WAL) Protocol](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md#2-the-write-ahead-logging-wal-protocol), about abstract WAL/ARIES invariants. This track adds PostgreSQL's `XLogRecord`, `full_page_writes`, `pg_combinebackup`, `recovery.signal`, and `pg_upgrade --link` retained stats.
+- **More about the theory,** optional reading: [data-systems · Module 06 §3: The ARIES Recovery Algorithm](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md#3-the-aries-recovery-algorithm), about Analysis/Redo/Undo theory. This track covers PostgreSQL's redo-only physical recovery with timelines ($TLI$).
 
 ---
 
@@ -334,7 +357,10 @@ The invariant ensures crash recovery can replace any partially written 8 KB bloc
 
 <details><summary>1. Explain the "Torn Page" phenomenon. Why does setting `full_page_writes = off` represent a critical risk to ACID durability?</summary>
 
-PostgreSQL reads and writes data in 8KB blocks, while operating system filesystems and hardware storage controllers write data in smaller 4KB (or 512-byte) sectors. If a physical server loses power or the operating system crashes while PostgreSQL is writing an 8KB block to disk, the OS may successfully write the first 4KB sector while leaving the second 4KB sector unwritten. This leaves an 8KB block in a corrupted, half-written state known as a "torn page". Normal WAL records only store delta diffs (e.g. "update byte at offset 20"). Replaying a delta diff onto a torn page fails because internal page headers are invalid. `full_page_writes = on` forces PostgreSQL to write the entire 8KB page image to WAL on the first modification following each checkpoint. During crash recovery, the 8KB image overwrites the torn page, restoring block integrity. Disabling it risks unrecoverable data corruption.
+PostgreSQL reads and writes data in 8KB blocks, while operating system filesystems and hardware storage controllers write data in smaller 4KB (or 512-byte) sectors. If a physical server loses power or the operating system crashes while PostgreSQL is writing an 8KB block to disk, the OS may successfully write the first 4KB sector while leaving the second 4KB sector unwritten. This leaves an 8KB block in a corrupted, half-written state known as a "torn page". Normal WAL records only store delta diffs (e.g. "update byte at offset 20"). Replaying them onto a torn page gives a wrong page, because part of the page is older than its header says. `full_page_writes = on` forces PostgreSQL to write the entire 8KB page image to WAL on the first modification following each checkpoint. During crash recovery, the 8KB image overwrites the torn page, restoring block integrity. Disabling it risks unrecoverable data corruption.
+
+More in [2. Write-Ahead Log (WAL) Architecture & Torn Page Protection](#2-write-ahead-log-wal-architecture--torn-page-protection).
+
 </details>
 
 <details><summary>2. How do you tune checkpoints to eliminate severe periodic I/O latency spikes on write-heavy database clusters?</summary>
@@ -343,21 +369,32 @@ Checkpoints flush all dirty `shared_buffers` pages to disk. To prevent I/O satur
 
 1. Increase `checkpoint_timeout` to 15 or 30 minutes (reducing checkpoint frequency).
 2. Increase `max_wal_size` (e.g. 32GB to 64GB) so checkpoints are driven by time rather than premature WAL volume exhaustion.
-3. Configure `checkpoint_completion_target = 0.9`. This instructs the checkpointer to throttle and spread its disk write operations across 90% of the `checkpoint_timeout` interval (e.g., across 27 minutes of a 30-minute window). This smooths out write throughput, leaving disk bandwidth available for client queries.
+3. Configure `checkpoint_completion_target = 0.9`. This instructs the checkpointer to throttle and spread its disk write operations across 90% of the time between checkpoints (e.g., across 27 minutes of a 30-minute window). This smooths out write throughput, leaving disk bandwidth available for client queries.
+
+More in [3. Checkpoint Tuning: Eliminating I/O Spikes](#3-checkpoint-tuning-eliminating-io-spikes).
 
 </details>
 
 <details><summary>3. What is the role of the Timeline ID ($TLI$) and history files in Point-In-Time Recovery?</summary>
 
 When a database is promoted from recovery or standby mode to a read-write primary, it branches its WAL history into a new Timeline (incrementing the integer Timeline ID, $TLI$). This prevents the new primary from generating WAL segments with names identical to those created by the old primary, which would collide in the WAL archive. The timeline history file (`.history`) records the exact LSN where the branch occurred. When other standbys or recovery procedures replay WAL, they consult the history file to know exactly when to switch from reading parent timeline WAL files to replaying the child timeline files.
+
+More in [6. Timelines ($TLI$) & Branching Mechanics](#6-timelines-tli--branching-mechanics).
+
 </details>
 
 <details><summary>4. How does `pg_upgrade --link` achieve near-instantaneous major version upgrades, and what major performance improvement was introduced in PostgreSQL 18?</summary>
 
-`pg_upgrade --link` avoids copying data files between versions. Instead, it creates filesystem hard links pointing the new cluster's data files to the exact same physical disk blocks as the old cluster's data files. The upgrade finishes in seconds, even on multi-terabyte databases. Historically, the major drawback was that the new cluster had an empty statistics catalog, forcing administrators to run full-cluster `ANALYZE` commands while queries suffered from terrible generic plans. In **PostgreSQL 18**, `pg_upgrade` automatically transfers optimizer statistics (`pg_statistic`), allowing the upgraded cluster to immediately execute queries with accurate, high-performance plans.
+`pg_upgrade --link` avoids copying data files between versions. Instead, it creates filesystem hard links pointing the new cluster's data files to the exact same physical disk blocks as the old cluster's data files. The time no longer depends on the size of the data. The price is that the old cluster cannot be used after the new one has started. Historically, the major drawback was that the new cluster had an empty statistics catalog, forcing administrators to run full-cluster `ANALYZE` commands while the planner worked without statistics. Since **PostgreSQL 18**, `pg_upgrade` transfers most optimizer statistics. Extended statistics are missing after an upgrade from 18 or older, so run the `vacuumdb` commands that it prints.
+
+More in [7. Major Upgrades with `pg_upgrade`: The PostgreSQL 18 Advantage](#7-major-upgrades-with-pg_upgrade-the-postgresql-18-advantage).
+
 </details>
 
 <details><summary>5. How does native incremental backup in PostgreSQL 17+ differ from traditional physical backups?</summary>
 
-Traditional physical backups (`pg_basebackup`) copy the entire `$PGDATA` directory (full backup) every time. In PostgreSQL 17+, `pg_basebackup --incremental=<manifest>` reads the backup manifest of the previous backup and only backs up the 8KB disk blocks that have been modified since that manifest was created. This reduces backup duration and storage consumption by over 90% for typical workloads. The incremental backups can then be merged with the base backup using `pg_combinebackup` to synthesize a complete, standalone restorable cluster.
+Traditional physical backups (`pg_basebackup`) copy the entire `$PGDATA` directory (full backup) every time. In PostgreSQL 17+, `pg_basebackup --incremental=<manifest>` reads the backup manifest of the previous backup and only backs up the 8KB disk blocks that have been modified since that manifest was created. The server finds these blocks through WAL summaries, so `summarize_wal` must be on. The saving depends on how many blocks change. The incremental backups can then be merged with the base backup using `pg_combinebackup` to synthesize a complete, standalone restorable cluster.
+
+More in [4. Physical Base Backups & Incremental Backups (PG17+)](#4-physical-base-backups--incremental-backups-pg17).
+
 </details>

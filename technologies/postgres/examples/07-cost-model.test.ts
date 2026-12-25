@@ -88,3 +88,98 @@ test('extended statistics CREATE STATISTICS improves correlated column row estim
     await db.close();
   }
 });
+
+/** 10,000 wide rows, four on a page. `a` and `b` have 500 and 499 values and are independent. */
+const events = `
+  CREATE TABLE events (id INT PRIMARY KEY, a INT, b INT, padding TEXT);
+  INSERT INTO events
+    SELECT g, g * 7 % 500, g * 11 % 499, repeat('x', 1800) FROM generate_series(1, 10000) AS g;
+  CREATE INDEX events_a ON events (a);
+  CREATE INDEX events_b ON events (b);
+`;
+
+test('the scan node follows the condition: index, index-only, bitmap, BitmapAnd, BitmapOr or sequential', async () => {
+  const db = await createTestDatabase();
+  try {
+    await db.exec(events);
+    await db.query('VACUUM ANALYZE events');
+    const plan = async (query: string): Promise<string> =>
+      (await db.query<{ 'QUERY PLAN': string }>(`EXPLAIN (COSTS OFF) ${query}`)).rows
+        .map((row) => row['QUERY PLAN'])
+        .join('\n');
+    assert.match(await plan('SELECT * FROM events WHERE id = 5'), /^Index Scan using events_pkey/);
+    assert.match(await plan('SELECT id FROM events WHERE id < 50'), /^Index Only Scan/);
+    assert.match(await plan('SELECT * FROM events WHERE a = 5'), /^Bitmap Heap Scan/);
+    assert.match(await plan('SELECT * FROM events WHERE a < 20 AND b < 20'), /BitmapAnd/);
+    assert.match(await plan('SELECT * FROM events WHERE a = 5 OR b = 7'), /BitmapOr/);
+    assert.match(await plan('SELECT * FROM events WHERE a < 450'), /^Seq Scan/);
+    // The bitmap loses the order of the index.
+    assert.match(await plan('SELECT * FROM events WHERE a < 20 ORDER BY a'), /^Sort[^]*Bitmap/);
+  } finally {
+    await db.close();
+  }
+});
+
+test('a bitmap that exceeds work_mem turns lossy and rechecks every row of those pages', async () => {
+  const db = await createTestDatabase();
+  try {
+    await db.exec(events);
+    await db.query('VACUUM ANALYZE events');
+    await db.exec('SET enable_seqscan = off; SET enable_indexscan = off');
+    const run = async (memory: string): Promise<string> => {
+      await db.exec(`SET work_mem = '${memory}'`);
+      const { rows } = await db.query<{ 'QUERY PLAN': string }>(
+        'EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) SELECT * FROM events WHERE a < 250',
+      );
+      return rows.map((row) => row['QUERY PLAN']).join('\n');
+    };
+    const enough = await run('4MB');
+    assert.match(enough, /Heap Blocks: exact=\d+\n/);
+    assert.doesNotMatch(enough, /Rows Removed by Index Recheck/);
+    const small = await run('64kB');
+    assert.match(small, /Rows Removed by Index Recheck: \d+/);
+    assert.match(small, /Heap Blocks: exact=\d+ lossy=\d+/);
+    for (const result of [enough, small]) assert.match(result, /actual rows=5000\.00/);
+  } finally {
+    await db.close();
+  }
+});
+test('SELECT * reads the table and its TOAST data, and a new column breaks its prepared statement', async () => {
+  const db = await createTestDatabase();
+  try {
+    await db.exec(`
+      CREATE TABLE documents (id int PRIMARY KEY, topic int NOT NULL, body text NOT NULL);
+      ALTER TABLE documents ALTER body SET STORAGE EXTERNAL;
+      INSERT INTO documents SELECT n, n % 100, repeat('x', 8000) FROM generate_series(1, 2000) n;
+      CREATE INDEX documents_topic ON documents (topic, id);
+    `);
+    await db.exec('VACUUM ANALYZE documents');
+    const plan = async (columns: string) => {
+      const { rows } = await db.query<{ 'QUERY PLAN': string }>(
+        `EXPLAIN (ANALYZE, BUFFERS, SERIALIZE TEXT, COSTS OFF, TIMING OFF, SUMMARY OFF)
+         SELECT ${columns} FROM documents WHERE topic = 7`,
+      );
+      const text = rows.map((row) => row['QUERY PLAN']).join('\n');
+      return { text, serialization: Number(/output=(\d+)kB/.exec(text)?.[1]) };
+    };
+    const narrow = await plan('id');
+    const wide = await plan('*');
+    assert.match(narrow.text, /Index Only Scan/);
+    assert.doesNotMatch(wide.text, /Index Only Scan/);
+    assert.ok(narrow.serialization <= 1);
+    assert.ok(wide.serialization >= 150, wide.text);
+
+    await db.exec(`
+      PREPARE all_columns AS SELECT * FROM documents WHERE id = 1;
+      PREPARE one_column AS SELECT id FROM documents WHERE id = 1;
+      ALTER TABLE documents ADD COLUMN note text;
+    `);
+    await assert.rejects(
+      db.query('EXECUTE all_columns'),
+      /cached plan must not change result type/,
+    );
+    assert.deepEqual((await db.query('EXECUTE one_column')).rows, [{ id: 1 }]);
+  } finally {
+    await db.close();
+  }
+});

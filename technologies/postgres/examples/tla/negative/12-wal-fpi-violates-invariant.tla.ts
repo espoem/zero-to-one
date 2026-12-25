@@ -1,5 +1,5 @@
 // Seeded-bug spec: mutant disables full_page_writes, leaving torn page unrecoverable (exit 12).
-// Bounds: 2 page IDs (1..2), fullPageWrites = true, at most 3 steps before optional crash/recovery. Unmodeled: WAL segment rotation, CRC-32C checksums, multi-page transactions, and archive_command failures.
+// Bounds: 2 page IDs (1..2), fullPageWrites = true, at most 3 steps before optional crash/recovery. Unmodeled: promotion to a new timeline, WAL segment rotation, CRC-32C checksums, multi-page transactions, and archive_command failures.
 // Implementation: technologies/postgres/examples/lib/12-wal-checkpoint.ts (WalFpiTracker).
 import { WalFpiTrackerBug as WalFpiTracker } from './mutants/12-wal-fpi-bug.ts';
 

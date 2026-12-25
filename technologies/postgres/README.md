@@ -1,8 +1,8 @@
-# PostgreSQL 18 Complete Curriculum & Systems Reference
+# PostgreSQL 19 Complete Curriculum & Systems Reference
 
-> **Verified against PostgreSQL 18.6, PGlite 0.5.12, Node 26.12.1 on 2026-10-30**
+> **Verified against PostgreSQL 19.0, PGlite 0.6.4, Node 26.12.1 on 2026-12-24**
 
-Welcome to the **PostgreSQL 18 Complete Learning Track** (`PostgreSQL 18.6`, client tools, `pgvector`, Patroni, and automated test suite). This comprehensive curriculum delivers an end-to-end, zero-to-one engineering guide synthesized from official PostgreSQL documentation, developer curricula, EnterpriseDB (EDB) certification objectives, and staff-level database reliability engineering practices.
+Welcome to the **PostgreSQL 19 Complete Learning Track** (`PostgreSQL 19.0`, client tools, `pgvector`, Patroni, and automated test suite). This comprehensive curriculum delivers an end-to-end, zero-to-one engineering guide synthesized from official PostgreSQL documentation, developer curricula, EnterpriseDB (EDB) certification objectives, and staff-level database reliability engineering practices.
 
 Every concept is backed by a numerically ordered module in [modules/](./modules/) with extensive SQL code examples, architecture blueprints, Mermaid flowcharts, and runnable verification suites in [examples/](./examples/).
 
@@ -14,7 +14,7 @@ The curriculum is structured into 13 self-contained, progressive modules:
 
 ### Prerequisites
 
-- Relational database fundamentals and working knowledge of standard SQL (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, basic joins).
+- You can read a simple `SELECT` and `INSERT`. Keys and normal forms are in Module 02, joins and the order of evaluation in Module 03.
 - Familiarity with UNIX/Linux command-line terminals and environment variables.
 - Pinned toolchain installed via `mise` (Node.js 26+ and Docker / Docker Compose for multi-node container labs).
 
@@ -26,7 +26,7 @@ The curriculum is structured into 13 self-contained, progressive modules:
 - Speculative performance tuning without telemetry and workload baselines.
 
 > [!NOTE]
-> PostgreSQL 18 is the primary target version of this track. Forward-looking features labeled as PostgreSQL 19 (e.g. online `REPACK`, sequence replication) reflect upstream development / Release Candidates and are explicitly marked as forward-looking.
+> The track teaches PostgreSQL 19. Where 19 behaves differently from 18, the text says so, because many production systems and the EDB exams still use 18 or older.
 
 ### [Module 01 — Architecture, Process Model, Memory & Storage Anatomy](./modules/01-architecture-process-memory-and-storage.md)
 
@@ -35,17 +35,17 @@ The curriculum is structured into 13 self-contained, progressive modules:
 
 ### [Module 02 — Relational Modeling, Data Types & Integrity Constraints](./modules/02-relational-modeling-types-and-constraints.md)
 
-- **Concepts**: Financial arithmetic precision (`numeric` vs `float8`), timezone mechanics (`timestamptz` UTC normalization), native RFC 9562 `uuidv7()` in PostgreSQL 18, TOAST storage strategies (`PLAIN`, `EXTENDED`, `EXTERNAL`, `MAIN`) and compression algorithms (`pglz` vs `lz4`), PostgreSQL 18 Virtual Generated Columns (`VIRTUAL` vs `STORED`), the unindexed foreign key hazard, zero-downtime constraint validation (`NOT VALID` / `VALIDATE`), deferrable constraints, temporal constraints with SQL:2011 `WITHOUT OVERLAPS`, and modern identity columns.
+- **Concepts**: Keys, functional dependencies and normal forms (1NF to BCNF), financial arithmetic precision (`numeric` vs `float8`), timezone mechanics (`timestamptz` UTC normalization), native RFC 9562 `uuidv7()` in PostgreSQL 18, TOAST storage strategies (`PLAIN`, `EXTENDED`, `EXTERNAL`, `MAIN`) and compression algorithms (`pglz` vs `lz4`), PostgreSQL 18 Virtual Generated Columns (`VIRTUAL` vs `STORED`), the unindexed foreign key hazard, zero-downtime constraint validation (`NOT VALID` / `VALIDATE`), deferrable constraints, temporal constraints with SQL:2011 `WITHOUT OVERLAPS`, and modern identity columns.
 - **Runnable Example**: [`examples/02-relational-modeling-and-constraints.ts`](./examples/02-relational-modeling-and-constraints.ts) (`npm run test:02`)
 
 ### [Module 03 — SQL Querying, Filtering, Joins & Mutations](./modules/03-sql-querying-filtering-and-joins.md)
 
-- **Concepts**: Three-Valued Logic (3VL) and the `NOT IN (subquery)` NULL trap, null-safe equality (`IS DISTINCT FROM`), `DISTINCT ON (...)`, physical join execution algorithms (Nested Loop, Hash Join, Merge Join), correlated `LATERAL` joins, Keyset Pagination ($O(1)$ seek method) vs `OFFSET` degradation, atomic upserts (`ON CONFLICT` vs standard `MERGE`), and PostgreSQL 18 `RETURNING OLD / NEW` mutation auditing with JavaScript driver alias deduplication.
+- **Concepts**: The order in which a query is evaluated, what each join keeps, Three-Valued Logic (3VL) and the `NOT IN (subquery)` NULL trap, null-safe equality (`IS DISTINCT FROM`), `DISTINCT ON (...)`, physical join execution algorithms (Nested Loop, Hash Join, Merge Join), correlated `LATERAL` joins, Keyset Pagination (seek method) vs `OFFSET` degradation, atomic upserts (`ON CONFLICT` vs standard `MERGE`), and PostgreSQL 18 `RETURNING OLD / NEW` mutation auditing with JavaScript driver alias deduplication.
 - **Runnable Example**: [`examples/03-sql-querying-and-joins.ts`](./examples/03-sql-querying-and-joins.ts) (`npm run test:03`)
 
 ### [Module 04 — Advanced SQL, CTEs, Window Functions & Analytics](./modules/04-advanced-sql-ctes-and-window-functions.md)
 
-- **Concepts**: Common Table Expressions (CTEs), optimizer inlining vs the `AS MATERIALIZED` optimization fence, atomic multi-table pipelines via writable CTEs, recursive graph evaluation and SQL:2016 declarative `CYCLE` loop detection, sliding window frame mechanics (`ROWS`, `RANGE`, `GROUPS`), peer group evaluation hazards, frame exclusion clauses, analytical navigation (`LAG`, `LEAD`, `FIRST_VALUE`), PostgreSQL 19 `IGNORE NULLS`, multi-dimensional aggregation (`GROUPING SETS`, `ROLLUP`, `CUBE`), and aggregate `FILTER (WHERE ...)`.
+- **Concepts**: Common Table Expressions (CTEs), optimizer inlining vs the `AS MATERIALIZED` optimization fence, atomic multi-table pipelines via writable CTEs, recursive graph evaluation and declarative `CYCLE` loop detection, sliding window frame mechanics (`ROWS`, `RANGE`, `GROUPS`), peer group evaluation hazards, frame exclusion clauses, analytical navigation (`LAG`, `LEAD`, `FIRST_VALUE`), PostgreSQL 19 `IGNORE NULLS`, multi-dimensional aggregation (`GROUPING SETS`, `ROLLUP`, `CUBE`), and aggregate `FILTER (WHERE ...)`.
 - **Runnable Example**: [`examples/04-advanced-sql-ctes-and-window-functions.ts`](./examples/04-advanced-sql-ctes-and-window-functions.ts) (`npm run test:04`)
 
 ### [Module 05 — Semi-Structured Data, JSONB & Full-Text Search](./modules/05-json-jsonb-and-full-text-search.md)
@@ -65,13 +65,13 @@ The curriculum is structured into 13 self-contained, progressive modules:
 
 ### [Module 08 — Concurrency Control, MVCC Internals, Isolation & Locking](./modules/08-concurrency-mvcc-and-isolation.md)
 
-- **Concepts**: MVCC version chains and tuple headers (`t_xmin`, `t_xmax`, `t_ctid`, `t_infomask`), Hint Bit mechanics (why `SELECT` writes dirty pages), transaction snapshots and ANSI isolation levels (Read Committed, Repeatable Read, Serializable Snapshot Isolation / SSI), Cahill-Rohm-Fekete theorem for anti-dependency cycles, the 8-level table lock hierarchy and the exhaustive 8x8 conflict matrix, catastrophic lock-queue pileups behind DDL and `lock_timeout` defenses, row-level locks (`FOR UPDATE`, `FOR NO KEY UPDATE`), non-blocking work queues with `FOR UPDATE SKIP LOCKED`, and advisory locks.
+- **Concepts**: MVCC version chains and tuple headers (`t_xmin`, `t_xmax`, `t_ctid`, `t_infomask`), Hint Bit mechanics (why `SELECT` writes dirty pages), transaction snapshots and ANSI isolation levels (Read Committed, Repeatable Read, Serializable Snapshot Isolation / SSI), dangerous structures of read-write anti-dependencies, the 8-level table lock hierarchy and the exhaustive 8x8 conflict matrix, catastrophic lock-queue pileups behind DDL and `lock_timeout` defenses, row-level locks (`FOR UPDATE`, `FOR NO KEY UPDATE`), non-blocking work queues with `FOR UPDATE SKIP LOCKED`, and advisory locks.
 - **Runnable Example**: [`examples/08-concurrency-mvcc-and-locking.ts`](./examples/08-concurrency-mvcc-and-locking.ts) (`npm run test:08`)
 
 ### [Module 09 — Vacuum Internals, Freezing, Bloat Mitigation & Storage Reclamation](./modules/09-vacuum-freezing-and-bloat.md)
 
-- **Concepts**: MVCC bloat mechanics, dead tuple accumulation, Free Space Map (`_fsm`) and Visibility Map (`_vm`), Heap-Only Tuples (HOT) intra-page updates and `fillfactor` tuning, autovacuum daemon activation mathematics and per-table aggressive configuration, 32-bit Transaction ID (XID) and MultiXact wraparound mathematical boundaries, emergency freeze scans, the three critical vacuum horizon blockers (long transactions, inactive replication slots, orphaned 2PC prepared transactions), PostgreSQL 18 partitioned maintenance semantics (`VACUUM ONLY`), and PostgreSQL 19 native `REPACK CONCURRENTLY`.
-- **Runnable Example**: [`examples/09-vacuum-freezing-and-bloat.ts`](./examples/09-vacuum-freezing-and-bloat.ts) (`npm run test:09`)
+- **Concepts**: MVCC bloat mechanics, dead tuple accumulation, Free Space Map (`_fsm`) and Visibility Map (`_vm`), Heap-Only Tuples (HOT) intra-page updates and `fillfactor` tuning, autovacuum daemon activation mathematics and per-table aggressive configuration, 32-bit Transaction ID (XID) and MultiXact wraparound mathematical boundaries, emergency freeze scans, the three critical vacuum horizon blockers (long transactions, inactive replication slots, orphaned 2PC prepared transactions), queue tables under mixed workloads, PostgreSQL 18 partitioned maintenance semantics (`VACUUM ONLY`), and PostgreSQL 19 native `REPACK (CONCURRENTLY)`.
+- **Runnable Example**: [`examples/09-vacuum-freezing-and-bloat.ts`](./examples/09-vacuum-freezing-and-bloat.ts) (`npm run test:09`); live queue comparison [`examples/queue-health-demo.ts`](./examples/queue-health-demo.ts) (`npm run demo:queue`, about 40 seconds)
 
 ### [Module 10 — Server Programming, Functions, Procedures & Security Architecture](./modules/10-server-programming-and-security.md)
 
@@ -85,7 +85,7 @@ The curriculum is structured into 13 self-contained, progressive modules:
 
 ### [Module 12 — Durability, Write-Ahead Logging, Backup & Point-In-Time Recovery](./modules/12-durability-backup-and-pitr.md)
 
-- **Concepts**: Write-Ahead Logging (WAL) binary anatomy, Log Sequence Number (LSN) progression, torn-page protection and `full_page_writes` mechanics, checkpoint algorithm calibration (`max_wal_size`, `checkpoint_timeout`, `checkpoint_completion_target = 0.9`), logical backups (`pg_dump` directory format with `-j`), physical base backups (`pg_basebackup`), PostgreSQL 17+ native physical incremental backups (`pg_basebackup --incremental` / `pg_combinebackup`), continuous WAL archiving, Point-In-Time Recovery (PITR) step-by-step recovery drills, timeline branching ($TLI$), enterprise tooling (`pgBackRest`), and instant zero-downtime major version upgrades via `pg_upgrade --link` with PostgreSQL 18 retained optimizer statistics.
+- **Concepts**: Write-Ahead Logging (WAL) binary anatomy, Log Sequence Number (LSN) progression, torn-page protection and `full_page_writes` mechanics, checkpoint algorithm calibration (`max_wal_size`, `checkpoint_timeout`, `checkpoint_completion_target = 0.9`), logical backups (`pg_dump` directory format with `-j`), physical base backups (`pg_basebackup`), PostgreSQL 17+ native physical incremental backups (`pg_basebackup --incremental` / `pg_combinebackup`), continuous WAL archiving, Point-In-Time Recovery (PITR) step-by-step recovery drills, timeline branching ($TLI$), enterprise tooling (`pgBackRest`), and major version upgrades with a short downtime via `pg_upgrade --link`, which keeps most optimizer statistics since PostgreSQL 18.
 - **Runnable Example**: [`examples/12-durability-backup-and-pitr.ts`](./examples/12-durability-backup-and-pitr.ts) (`npm run test:12`)
 
 ### [Module 13 — High Availability, Replication, CDC, Extensions & Observability](./modules/13-high-availability-replication-and-extensions.md)
@@ -95,27 +95,32 @@ The curriculum is structured into 13 self-contained, progressive modules:
 
 ---
 
+## Demo Project
+
+[`examples/demo/`](./examples/demo/README.md) is a ledger for many tenants. Row-level security keeps the tenants apart, a unique key makes a repeated request harmless, fixed lock order prevents deadlocks, and a column is renamed over three releases while requests keep coming. The test runs old and new copies of the service together and kills a migration in the middle.
+
 ## 2. Certifications & Exams
 
 This track directly aligns with and prepares candidates for the official EnterpriseDB (EDB) PostgreSQL certification programs and recognized database reliability engineering interview loops:
 
-- **EnterpriseDB Certified Associate (EDB-CA-PG18)**:
+- **EDB Essentials for PostgreSQL**:
   - **Vendor**: EnterpriseDB (EDB)
-  - **Exam Guide**: [EnterpriseDB Training & Certification](https://www.enterprisedb.com/training)
-  - **Target Version**: PostgreSQL 18.x
-  - **Format**: 65 multiple-choice questions; 90 minutes; passing score 70%.
-- **EnterpriseDB Certified Professional (EDB-CP-PG18)**:
+  - **Exam Guide**: [EDB certification exam catalog](https://www.enterprisedb.com/training/certification-exams), checked on 2026-12-24
+  - **Versions offered**: 18, 16 and 14. There is no exam for PostgreSQL 19 yet, see the [version differences](./exams/README.md#3-exam-deltas--version-callouts).
+  - **Focus**: maintaining and managing a PostgreSQL server
+- **EDB Advanced for PostgreSQL**:
   - **Vendor**: EnterpriseDB (EDB)
-  - **Exam Guide**: [EnterpriseDB Training & Certification](https://www.enterprisedb.com/training)
-  - **Target Version**: PostgreSQL 18.x
-  - **Format**: Scenario-based, architectural, and operational troubleshooting examination; 90 minutes; passing score 70%.
+  - **Exam Guide**: same catalog
+  - **Versions offered**: 18 and 16
+  - **Focus**: advanced administration in production
+- The public catalog gives no exam code, number of questions, time limit or passing score. The mock exam in this track uses its own values.
 - **Staff-Level Database Reliability Engineer / DBA Technical Interview Loop**:
   - Anchored in CMU 15-445/645 (Database Systems), Kleppmann's _Designing Data-Intensive Applications_ (DDIA), and production post-mortems from high-throughput OLTP clusters.
 
 Full certification domain mappings and question banks:
 
 - **[exams/README.md](./exams/README.md)**: Official exam coverage matrix mapping all 13 domains to modules and executable tests with 100% full coverage (zero gaps).
-- **[exams/edb-postgres-associate-professional.md](./exams/edb-postgres-associate-professional.md)**: 65 original preparation questions across difficulty levels 1–3, with comprehensive explanations, distractor analysis, and a 90-minute full mock examination.
+- **[exams/edb-postgres-associate-professional.md](./exams/edb-postgres-associate-professional.md)**: 69 original preparation questions across difficulty levels 1–3, with comprehensive explanations, distractor analysis, and a 90-minute full mock examination.
 
 ---
 
@@ -151,15 +156,20 @@ npm run test:13
 
 Lint and format checks run against the shared root configs: `npm run lint` and `npm run fmt:check` (`npm run fmt` applies the formatting).
 
-### Option B: Running with Docker Compose (PostgreSQL 18)
+### Option B: Running with Docker Compose (PostgreSQL 19)
 
 ```bash
-# Start PostgreSQL 18 cluster with health check
-docker compose up -d
+# Start PostgreSQL 19 and a streaming standby; both listen on 127.0.0.1 only
+docker compose up -d --wait
 
 # Connect via psql
-psql "postgresql://postgres:postgrespassword@localhost:5432/training_db"
+psql "postgresql://postgres:postgrespassword@localhost:5440/training_db"
 
 # Run integration tests against the live container
 npm run test:integration
+
+# Compare a job queue under four kinds of reporting traffic (about 40 seconds)
+npm run demo:queue
+# The demo project: a ledger for many tenants
+npm run demo:e2e
 ```

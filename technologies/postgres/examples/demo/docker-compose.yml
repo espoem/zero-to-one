@@ -1,0 +1,17 @@
+# The database of the demo. `npm run demo:e2e` starts it, runs the test and removes it.
+# Not a production configuration: one server, and passwords that anybody can read here.
+services:
+  postgres:
+    image: postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+    container_name: zto-demo-postgres
+    environment:
+      POSTGRES_PASSWORD: admin
+      POSTGRES_DB: ledger
+    ports: ['127.0.0.1:5442:5432']
+    volumes: ['./roles.sql:/docker-entrypoint-initdb.d/roles.sql:ro']
+    mem_limit: 768m
+    healthcheck:
+      # Over TCP, because the temporary server of the first start listens only on the socket.
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres']
+      interval: 1s
+      retries: 30

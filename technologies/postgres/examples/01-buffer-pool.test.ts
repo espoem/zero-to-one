@@ -39,7 +39,7 @@ test('clock sweep bounds usage_count at MAX_USAGE_COUNT across repeated hits', (
   assert.equal(pool.frames[0]!.usageCount, MAX_USAGE_COUNT);
 });
 
-test('PostgreSQL 18 block_size is 8192 bytes and default unlogged table registers init fork', async () => {
+test('block_size is 8192 bytes and default unlogged table registers init fork', async () => {
   const db = await createTestDatabase();
   try {
     const block = await db.query<{ block_size: string }>('SHOW block_size;');

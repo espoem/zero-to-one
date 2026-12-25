@@ -1,6 +1,6 @@
-# PostgreSQL 18 Fast-Lookup Cheatsheet
+# PostgreSQL 19 Fast-Lookup Cheatsheet
 
-A concise, high-density reference sheet for PostgreSQL 18 covering command-line client operations, schema definition syntax, advanced SQL querying, JSONB manipulations, MVCC tuning, execution plan analysis, and high-availability administration.
+A concise, high-density reference sheet for PostgreSQL 19 covering command-line client operations, schema definition syntax, advanced SQL querying, JSONB manipulations, MVCC tuning, execution plan analysis, and high-availability administration.
 
 ---
 
@@ -24,7 +24,7 @@ A concise, high-density reference sheet for PostgreSQL 18 covering command-line 
 
 ---
 
-## 2. PostgreSQL 18 Data Definition Language (DDL)
+## 2. Data Definition Language (DDL)
 
 ### Tables, Identity & PostgreSQL 18 `uuidv7()`
 
@@ -57,6 +57,7 @@ CREATE TABLE line_items (
 ### PostgreSQL 18 Temporal Constraints (`WITHOUT OVERLAPS`)
 
 ```sql
+CREATE EXTENSION IF NOT EXISTS btree_gist; -- needed for the room number in the key
 CREATE TABLE room_bookings (
     booking_id UUID DEFAULT uuidv7(),
     room_number VARCHAR(16) NOT NULL,
@@ -95,6 +96,26 @@ DO UPDATE SET
     updated_at = clock_timestamp();
 ```
 
+### Deleting Duplicates, Keeping the Newest Row
+
+```sql
+WITH ranked AS (
+    SELECT id, ROW_NUMBER() OVER (PARTITION BY email ORDER BY created_at DESC, id DESC) AS copy
+    FROM contacts
+)
+DELETE FROM contacts
+WHERE id IN (SELECT id FROM ranked WHERE copy > 1 LIMIT 10000); -- repeat until 0 rows
+```
+
+### All Items of a List (Relational Division)
+
+```sql
+SELECT candidate_id
+FROM skills JOIN required USING (skill)
+GROUP BY candidate_id
+HAVING COUNT(DISTINCT skill) = (SELECT COUNT(DISTINCT skill) FROM required); -- no result for an empty list
+```
+
 ### Chained & Data-Modifying CTEs
 
 ```sql
@@ -125,6 +146,19 @@ WITH RECURSIVE org_chart AS (
 SELECT depth, employee_id, full_name
 FROM org_chart
 ORDER BY depth, full_name;
+```
+
+---
+
+### Views
+
+```sql
+CREATE VIEW open_tasks WITH (security_invoker = true) AS
+SELECT * FROM tasks WHERE NOT done WITH CHECK OPTION;
+
+CREATE MATERIALIZED VIEW task_counts AS SELECT owner_id, count(*) FROM tasks GROUP BY owner_id;
+CREATE UNIQUE INDEX ON task_counts (owner_id);        -- needed for CONCURRENTLY
+REFRESH MATERIALIZED VIEW CONCURRENTLY task_counts;   -- readers do not wait
 ```
 
 ---
@@ -180,10 +214,10 @@ WINDOW w AS (PARTITION BY department_id ORDER BY salary DESC);
 ### JSONB GIN Indexing
 
 ```sql
--- Standard GIN: supports @>, ?, ?|, ?& operators
+-- Standard GIN: supports @>, ?, ?|, ?&, @? and @@
 CREATE INDEX idx_users_meta ON users USING GIN (metadata);
 
--- Path Ops GIN: smaller and faster, specialized for containment (@>)
+-- Path Ops GIN: smaller and faster, supports only @>, @? and @@
 CREATE INDEX idx_users_meta_path ON users USING GIN (metadata jsonb_path_ops);
 ```
 
@@ -201,6 +235,14 @@ LEFT JOIN orders o ON u.id = o.user_id
 WHERE u.created_at >= '2026-01-01'
 GROUP BY u.id, u.email;
 ```
+
+| Scan node | Reads | Look at |
+| :-- | :-- | :-- |
+| `Seq Scan` | All pages | `Rows Removed by Filter` |
+| `Index Scan` | Index order, one table row for each entry | `loops`, `Buffers` |
+| `Index Only Scan` | The index | `Heap Fetches` |
+| `Bitmap Heap Scan` | Matching pages in physical order | `Heap Blocks: exact, lossy` |
+| `BitmapAnd`, `BitmapOr` | Combine bitmaps | Actual rows are always 0 |
 
 ### PostgreSQL 18 B-Tree Skip Scan Indexing
 
@@ -237,7 +279,8 @@ ON users (lower(email));
 ## 7. Concurrency, Locks & Queues
 
 ```sql
--- Non-blocking transactional task queue consumer
+-- Non-blocking transactional task queue consumer (jobs of a few milliseconds only:
+-- the open transaction holds back vacuum; use a lease for slow jobs, see Module 08 section 6)
 BEGIN;
 SELECT id, payload, attempts
 FROM task_queue
@@ -324,6 +367,21 @@ FROM pg_stat_user_tables
 WHERE n_dead_tup > 1000
 ORDER BY dead_tuple_pct DESC;
 
+-- Find sessions that hold back dead-row removal in this database (check both columns)
+SELECT
+    pid,
+    usename,
+    state,
+    now() - xact_start AS open_for,
+    greatest(age(backend_xmin), age(backend_xid)) AS horizon_age
+FROM pg_stat_activity
+WHERE (backend_xmin IS NOT NULL OR backend_xid IS NOT NULL)
+  AND datname = current_database() AND pid <> pg_backend_pid()
+ORDER BY horizon_age DESC;
+
+-- Confirm the cause: look for "dead but not yet removable"
+VACUUM (VERBOSE) task_queue;
+
 -- Check distance to transaction ID wraparound
 SELECT
     datname,
@@ -372,11 +430,11 @@ SHOW SERVERS;
 # Physical cluster base backup with streaming WAL
 pg_basebackup -h primary.db.internal -U replicator -D /var/lib/postgresql/data -Fp -Xs -P -R
 
-# Logical database schema and data backup (custom format, parallel jobs)
-pg_dump -h localhost -U postgres -Fc -j 4 -f app_db_backup.dump app_db
+# Logical database schema and data backup (parallel jobs need the directory format)
+pg_dump -h localhost -U postgres -Fd -j 4 -f app_db_backup app_db
 
 # Restore logical backup into target database
-pg_restore -h localhost -U postgres -d app_db_restored -j 4 app_db_backup.dump
+pg_restore -h localhost -U postgres -d app_db_restored -j 4 app_db_backup
 ```
 
 ```ini
@@ -420,3 +478,37 @@ SELECT
     pg_last_wal_replay_lsn() AS replay_lsn,
     pg_last_xact_replay_timestamp() AS last_xact_time;
 ```
+
+---
+
+## 14. New in PostgreSQL 19
+
+```sql
+-- Last non-null value (Module 04)
+SELECT lag(temperature) IGNORE NULLS OVER (PARTITION BY device_id ORDER BY recorded_at) FROM sensor_telemetry;
+
+-- Insert, or return the row that is already there (Module 03)
+INSERT INTO tags (name) VALUES ('sql') ON CONFLICT (name) DO SELECT RETURNING id;
+
+-- Rebuild a bloated table; reads and writes stop only for the swap (Module 09)
+REPACK (CONCURRENTLY) orders;
+
+-- Read your own write on a standby (Module 13)
+WAIT FOR LSN '0/20349A0' WITH (TIMEOUT '500ms', NO_THROW);
+
+-- Copy sequence values before a switch-over (Module 13)
+CREATE PUBLICATION seqs FOR ALL SEQUENCES;
+ALTER SUBSCRIPTION seq_sub REFRESH SEQUENCES;
+
+-- Show and hold a plan (Module 07)
+LOAD 'pg_plan_advice';
+EXPLAIN (COSTS OFF, PLAN_ADVICE) SELECT * FROM orders WHERE id = 1;
+```
+
+| Default changed in 19       | Before | Now                                                |
+| :-------------------------- | :----- | :------------------------------------------------- |
+| `jit`                       | `on`   | `off`                                              |
+| `default_toast_compression` | `pglz` | `lz4`                                              |
+| `log_lock_waits`            | `off`  | `on`                                               |
+| `max_locks_per_transaction` | 64     | 128                                                |
+| `io_workers`                | 3      | removed, see `io_min_workers` and `io_max_workers` |

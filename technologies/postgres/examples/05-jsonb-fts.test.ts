@@ -18,7 +18,7 @@ test('jsonb deduplicates repeated object keys keeping the last value while json 
 test('JSON_TABLE projects nested JSON arrays into typed relational rows', async () => {
   const db = await createTestDatabase();
   try {
-    const res = await db.query<{ org: string; price: number }>(`
+    const res = await db.query(`
       SELECT jt.org, jt.price
       FROM JSON_TABLE(
         '{"org":"Acme","items":[{"price":40},{"price":120}]}'::jsonb,
@@ -29,10 +29,26 @@ test('JSON_TABLE projects nested JSON arrays into typed relational rows', async 
         )
       ) AS jt;
     `);
-    assert.deepEqual(
-      res.rows.map((r) => r.price),
-      [40, 120],
-    );
+    // The row path has moved into the array, so '$.org' is looked for in each item.
+    assert.deepEqual(res.rows, [
+      { org: null, price: 40 },
+      { org: null, price: 120 },
+    ]);
+    const nested = await db.query(`
+      SELECT jt.*
+      FROM JSON_TABLE(
+        '{"org":"Acme","items":[{"price":40},{"price":120}]}'::jsonb,
+        '$'
+        COLUMNS (
+          org TEXT PATH '$.org',
+          NESTED PATH '$.items[*]' COLUMNS (price INT PATH '$.price')
+        )
+      ) AS jt;
+    `);
+    assert.deepEqual(nested.rows, [
+      { org: 'Acme', price: 40 },
+      { org: 'Acme', price: 120 },
+    ]);
   } finally {
     await db.close();
   }

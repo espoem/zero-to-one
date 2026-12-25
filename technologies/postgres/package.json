@@ -1,13 +1,15 @@
 {
-  "name": "postgresql-18-complete-curriculum",
-  "version": "18.6.0",
-  "description": "PostgreSQL 18 complete curriculum, architectural reference, and runnable verified test suites",
+  "name": "postgresql-19-complete-curriculum",
+  "version": "19.0.0",
+  "description": "PostgreSQL 19 complete curriculum, architectural reference, and runnable verified test suites",
   "type": "module",
   "scripts": {
     "typecheck": "node ../../tools/tsc/run.mjs --noEmit",
     "test": "node --experimental-strip-types examples/01-architecture-and-storage.ts && node --experimental-strip-types examples/02-relational-modeling-and-constraints.ts && node --experimental-strip-types examples/03-sql-querying-and-joins.ts && node --experimental-strip-types examples/04-advanced-sql-ctes-and-window-functions.ts && node --experimental-strip-types examples/05-jsonb-and-full-text-search.ts && node --experimental-strip-types examples/06-indexing-in-depth.ts && node --experimental-strip-types examples/07-query-planning-and-tuning.ts && node --experimental-strip-types examples/08-concurrency-mvcc-and-locking.ts && node --experimental-strip-types examples/09-vacuum-freezing-and-bloat.ts && node --experimental-strip-types examples/10-server-programming-and-security.ts && node --experimental-strip-types examples/11-partitioning-and-connections.ts && node --experimental-strip-types examples/12-durability-backup-and-pitr.ts && node --experimental-strip-types examples/13-replication-ha-and-extensions.ts && node --test --experimental-strip-types examples/*.test.ts && npm run test:tla",
     "test:tla": "node ../../tools/tla-check/run.mjs examples/tla",
-    "test:integration": "node --experimental-strip-types examples/integration-test.ts",
+    "test:integration": "node --experimental-strip-types examples/integration-test.ts && node --test --test-concurrency=1 --test-timeout=60000 examples/queue-health.itest.ts examples/version-19.itest.ts",
+    "demo:e2e": "node examples/demo/e2e.ts",
+    "demo:queue": "node examples/queue-health-demo.ts",
     "test:01": "node --experimental-strip-types examples/01-architecture-and-storage.ts",
     "test:02": "node --experimental-strip-types examples/02-relational-modeling-and-constraints.ts",
     "test:03": "node --experimental-strip-types examples/03-sql-querying-and-joins.ts",
@@ -26,11 +28,12 @@
     "fmt:check": "oxfmt -c ../../.oxfmtrc.json --check ."
   },
   "dependencies": {
-    "@electric-sql/pglite": "^0.5.12"
+    "@electric-sql/pglite": "0.6.4"
   },
   "devDependencies": {
     "@types/node": "26.6.6",
     "@types/pg": "8.23.1",
+    "fast-check": "4.10.3",
     "pg": "8.23.1"
   }
 }

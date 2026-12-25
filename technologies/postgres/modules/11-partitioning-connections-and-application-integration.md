@@ -1,6 +1,6 @@
 # Module 11 — Partitioning, Connection Architecture, Drivers & Zero-Downtime Migrations
 
-Welcome to **Module 11** of the PostgreSQL curriculum. This module provides a production-hardened examination of database scaling, connection pooling, client driver integration, and zero-downtime schema evolution in PostgreSQL 18. We dissect declarative partitioning strategies (Range, List, Hash) and dynamic partition pruning, analyze the memory cost of the process-per-connection model, configure enterprise connection pooling with PgBouncer, evaluate transaction-pooling caveats, navigate client driver protocols (Node.js and Python), and implement the Expand-Contract schema migration pattern.
+Welcome to **Module 11** of the PostgreSQL curriculum. This module provides a production-hardened examination of database scaling, connection pooling, client driver integration, and zero-downtime schema evolution in PostgreSQL 19. We dissect declarative partitioning strategies (Range, List, Hash) and dynamic partition pruning, analyze the memory cost of the process-per-connection model, configure enterprise connection pooling with PgBouncer, evaluate transaction-pooling caveats, navigate client driver protocols (Node.js and Python), and implement the Expand-Contract schema migration pattern.
 
 ---
 
@@ -10,10 +10,10 @@ Welcome to **Module 11** of the PostgreSQL curriculum. This module provides a pr
 - **Partition Pruning**: An optimizer and executor optimization that inspects query predicates and eliminates non-matching child partition tables from the query execution tree.
   - **Plan-Time Pruning**: Pruning executed by the planner when query predicates contain static constants.
   - **Run-Time Pruning**: Pruning executed dynamically by the executor when predicates involve parameterized prepared statements or join inputs.
-- **Process-per-Connection Model**: PostgreSQL's concurrency architecture where every client TCP connection is handled by a distinct operating system process, consuming 5MB to 10MB of baseline private memory plus dynamic query memory (`work_mem`).
-- **PgBouncer**: A lightweight, multi-threaded connection pooler that terminates thousands of client connections and multiplexes them onto a small pool of active PostgreSQL backend server connections.
+- **Process-per-Connection Model**: PostgreSQL's concurrency architecture where every client TCP connection is handled by a distinct operating system process, with some megabytes of private memory plus dynamic query memory (`work_mem`).
+- **PgBouncer**: A lightweight, single-threaded connection pooler that terminates thousands of client connections and multiplexes them onto a small pool of active PostgreSQL backend server connections.
 - **Transaction Pooling**: A PgBouncer pooling mode where a PostgreSQL server connection is assigned to a client only for the duration of a single transaction (`BEGIN` ... `COMMIT`), returning the connection to the pool immediately upon commit.
-- **`idle_in_transaction_session_timeout`**: A critical server parameter that automatically terminates any client session that remains idle inside an open transaction block for longer than a specified duration, protecting the cluster-wide `xmin` horizon.
+- **`idle_in_transaction_session_timeout`**: A critical server parameter that automatically terminates any client session that remains idle inside an open transaction block for longer than a specified duration, so an abandoned transaction cannot hold back vacuum in its database.
 - **Expand-Contract Pattern**: A phased continuous delivery pattern for zero-downtime database migrations that decouples schema changes from application deployments using backward-compatible transition phases.
 
 ---
@@ -61,21 +61,22 @@ CREATE TABLE sales_2026 PARTITION OF sales_ledger
 
 ### Advanced Operations: Zero-Downtime Detach
 
-Detaching a partition to archive or drop it historically required an `ACCESS EXCLUSIVE` lock on the entire partitioned table. In modern PostgreSQL:
+Detaching a partition to archive or drop it historically required an `ACCESS EXCLUSIVE` lock on the entire partitioned table. Since PostgreSQL 14:
 
 ```sql
--- Detach partition concurrently without locking parent table:
+-- Takes only SHARE UPDATE EXCLUSIVE on the parent. Not allowed inside a
+-- transaction block or when the table has a DEFAULT partition.
 ALTER TABLE sales_ledger DETACH PARTITION sales_2025 CONCURRENTLY;
 
 -- Now sales_2025 is an independent standalone table that can be dropped or archived:
-DROP TABLE sales_2025; -- O(1) instantaneous metadata drop!
+DROP TABLE sales_2025; -- no row is read, no dead tuples
 ```
 
 ### The Three Critical Partitioning Constraints:
 
 1. **Global Uniqueness Impossibility**: PostgreSQL cannot enforce unique or primary key constraints across partitions unless the partition key is included in the unique index definition.
 2. **Default Partition Hazard**: If a `DEFAULT` partition exists, attaching a new partition whose range overlaps data currently residing in the default partition will fail until the default partition is scanned and cleaned.
-3. **Time-Series Drop vs. `DELETE`**: Purging 100 million expired rows via `DELETE FROM sales WHERE date < '2025-01-01'` creates 100 million dead tuples, generates gigabytes of WAL, and induces severe bloat. Dropping the partition (`DROP TABLE sales_2024;`) is an instantaneous $O(1)$ filesystem unlink operation generating zero bloat.
+3. **Time-Series Drop vs. `DELETE`**: Purging 100 million expired rows via `DELETE FROM sales_ledger WHERE order_date < '2025-01-01'` creates 100 million dead tuples, generates gigabytes of WAL, and induces severe bloat. Dropping the partition (`DROP TABLE sales_2024;`) removes its files and leaves no bloat. On an attached partition it takes `ACCESS EXCLUSIVE` on the parent for a moment, so detach it concurrently first or set `lock_timeout`.
 
 ---
 
@@ -86,32 +87,32 @@ PostgreSQL allocates a dedicated OS backend process per connection. Setting `max
 ```mermaid
 flowchart LR
     subgraph BadArchitecture["Direct Connections (Anti-Pattern)"]
-        Clients1["5,000 Application Threads"] -->|5,000 Dedicated Backends| PG1["PostgreSQL Server (16 CPU Cores)<br/>• 50GB RAM consumed by process stacks alone!<br/>• Extreme CPU Context-Switch Thrashing<br/>• OOM Killer Kills Backends!"]
+        Clients1["5,000 Application Threads"] -->|5,000 Dedicated Backends| PG1["PostgreSQL Server (16 CPU Cores)<br/>• Every idle process still costs memory<br/>• Extreme CPU Context-Switch Thrashing<br/>• OOM Killer Kills Backends!"]
     end
 ```
 
 ```mermaid
 flowchart LR
     subgraph ScaledArchitecture["Multiplexed Pooling with PgBouncer"]
-        Clients2["5,000 Application Threads"] -->|TCP 6432| PGB["PgBouncer Pooler (Event-driven, < 50MB RAM)"]
-        PGB -->|"Pool of 64 Active Backends (TCP 5432)"| PG2["PostgreSQL Server (16 CPU Cores)<br/>• 100% CPU spent executing queries!<br/>• Zero Context-Switching Thrashing<br/>• Stable Buffer Pool"]
+        Clients2["5,000 Application Threads"] -->|TCP 6432| PGB["PgBouncer Pooler (Event-driven, one process)"]
+        PGB -->|"Pool of 64 Active Backends (TCP 5432)"| PG2["PostgreSQL Server (16 CPU Cores)<br/>• CPU time goes to queries<br/>• Few context switches<br/>• Stable Buffer Pool"]
     end
 ```
 
 ### Sizing PostgreSQL Backend Connections
 
-Optimal database throughput occurs when the active connection count approximates: $$\text{Optimal Connections} \approx (\text{CPU Cores} \times 2) + \text{Effective Spindle Count}$$ On a 16-core cloud instance, a pool of **32 to 64 active backend connections** sustains maximum throughput, even when handling tens of thousands of client connections at the PgBouncer tier.
+Optimal database throughput occurs when the active connection count approximates: $$\text{Optimal Connections} \approx (\text{CPU Cores} \times 2) + \text{Effective Spindle Count}$$ On a 16-core cloud instance, start near **32 active backend connections**, measure, and adjust. The number of clients at the PgBouncer tier can be far higher.
 
 ### PgBouncer Pooling Modes & Hazards
 
 | Pooling Mode | Connection Lifetime | Session State Allowed? | Prepared Statements | Best Use Case |
 | :-- | :-- | :-- | :-- | :-- |
 | **Session** | Assigned on connect; held until client disconnects | Yes (`SET`, temp tables, advisory locks) | Yes | Drop-in proxy; modest connection savings |
-| **Transaction** | Assigned on `BEGIN`; returned to pool on `COMMIT`/`ROLLBACK` | **No** (Session state discarded between transactions) | Supported in PgBouncer $\ge$ 1.21 via prepared statement tracking | **Standard High-Concurrency Production Architecture** |
-| **Statement** | Assigned per SQL statement | **No multi-statement transactions allowed** | No | Read-only analytics; logging pipelines |
+| **Transaction** | Assigned on `BEGIN`; returned to pool on `COMMIT`/`ROLLBACK` | **No** (Session state is lost or leaks between transactions) | Supported since PgBouncer 1.21 if `max_prepared_statements` is not 0 (default 200 since 1.24) | **Standard High-Concurrency Production Architecture** |
+| **Statement** | Assigned per SQL statement | **No multi-statement transactions allowed** | Same as transaction pooling | Read-only analytics; logging pipelines |
 
 > [!CAUTION]
-> In **Transaction Pooling**, any session-level configuration (`SET search_path`, `LISTEN/NOTIFY`, temporary tables, or session-level `pg_advisory_lock()`) will either break or leak across unrelated client transactions! Use `SET LOCAL` within transaction blocks, transaction-scoped advisory locks (`pg_advisory_xact_lock()`), and dedicated session-pooled connections for `LISTEN`.
+> In **Transaction Pooling**, any session-level configuration (`SET statement_timeout`, `LISTEN`, temporary tables, or session-level `pg_advisory_lock()`) will either break or leak across unrelated client transactions! Use `SET LOCAL` within transaction blocks, transaction-scoped advisory locks (`pg_advisory_xact_lock()`), and dedicated session-pooled connections for `LISTEN`. `NOTIFY` works in every mode.
 
 ---
 
@@ -119,23 +120,53 @@ Optimal database throughput occurs when the active connection count approximates
 
 Prevent rogue clients and network partitions from holding transactions open:
 
+```sql
+-- 1. Cancel any statement of the application that runs longer than 30 seconds:
+ALTER ROLE app_runtime SET statement_timeout = '30s';
+
+-- 2. Cancel a statement that waits for a lock longer than 2 seconds:
+ALTER ROLE app_runtime SET lock_timeout = '2s';
+```
+
 ```ini
 # postgresql.conf
 
-# 1. Kill any query running longer than 30 seconds:
-statement_timeout = 30000
-
-# 2. Kill any transaction blocked waiting for a lock after 2 seconds:
-lock_timeout = 2000
-
-# 3. Kill any session left idle inside a transaction for > 60 seconds (PROTECTS XMIN HORIZON!):
+# 3. End any session left idle inside a transaction for > 60 seconds (protects the xmin horizon):
 idle_in_transaction_session_timeout = 60000
 
-# 4. Terminate TCP connections when client silently disconnects:
+# 4. End TCP connections whose client has silently disappeared:
 tcp_keepalives_idle = 60
 tcp_keepalives_interval = 10
 tcp_keepalives_count = 3
 ```
+
+PostgreSQL 17 added `transaction_timeout`, which ends a session whose transaction runs too long, whether it is busy or idle. The documentation advises against setting `statement_timeout`, `lock_timeout` or `transaction_timeout` in `postgresql.conf`, because they would hit every session, including backups and migrations. Set them per role.
+
+A session that ends this way, or because the server restarts, reaches the program as an `error` event. The pool of `node-postgres` listens for it only while a connection is idle: it removes its listener when `pool.connect()` hands the connection out. Without a listener of your own, one broken connection ends the whole process:
+
+```typescript
+pool.on('connect', (client) => client.on('error', (error) => console.error(error.message)));
+pool.on('error', () => undefined); // The pool reports the errors of idle connections again.
+```
+
+The query in progress still fails, and `client.release(true)` keeps the broken connection out of the pool. The demo does this in [`ledger.ts`](../examples/demo/ledger.ts), tested in [`11-pool-connection.test.ts`](../examples/11-pool-connection.test.ts).
+
+A timeout limits one session. It cannot limit how many reports run together. Give each class of traffic its own role and pool:
+
+```sql
+CREATE ROLE reporting LOGIN CONNECTION LIMIT 2;
+ALTER ROLE reporting SET transaction_timeout = '60s';
+ALTER ROLE reporting SET idle_in_transaction_session_timeout = '5s';
+```
+
+```ini
+; pgbouncer.ini: reports queue in the pooler instead of holding snapshots in PostgreSQL
+[databases]
+app = host=127.0.0.1 dbname=app pool_size=30
+app_reports = host=127.0.0.1 dbname=app user=reporting pool_size=2
+```
+
+A client that waits for a pool slot holds no snapshot, so it does not delay vacuum. [Module 09 §9](09-vacuum-freezing-and-bloat.md#9-queue-tables-under-mixed-workloads) shows the effect on a queue table.
 
 ---
 
@@ -152,7 +183,7 @@ sequenceDiagram
     App->>PG: Parse (SQL statement string + parameter types)
     PG-->>App: ParseComplete (Prepared Statement created in backend memory)
 
-    App->>PG: Bind (Statement name + binary parameter values)
+    App->>PG: Bind (Statement name + parameter values)
     PG-->>App: BindComplete (Portal created with concrete values)
 
     App->>PG: Execute (Portal name + fetch row limit)
@@ -189,7 +220,7 @@ sequenceDiagram
 
 ## 6. Zero-Downtime Schema Evolution: The Expand-Contract Pattern
 
-Modifying columns or constraints on live production databases with terabytes of data must never break older versions of application microservices during rolling deployments. The cross-cutting expand-and-contract DDL sequence is owned by [system-design · Module 11 §7.2: Expand-and-Contract Schema Migration Sequence](../../../architecture/system-design/modules/11-reliability-slos-observability-and-dr.md#72-expand-and-contract-schema-migration-sequence); this section adds only the PostgreSQL-specific DDL details.
+During a rolling deployment the old and the new release of an application run side by side against one schema. Every state of the schema must therefore work for both. The pattern has two rules: first add, much later remove, and never let two neighbouring releases disagree about which column holds the truth.
 
 ```mermaid
 flowchart TD
@@ -203,12 +234,16 @@ flowchart TD
     end
 ```
 
+The order inside step 2 matters. Start the backfill only when the last copy of the release before the dual write has stopped. Otherwise that copy adds rows in the old shape behind the backfill. A rollback is possible up to step 4, because each release can read what the next one writes.
+
+The [demo](../examples/demo/README.md#the-rename-in-three-releases) renames a column in this way while requests keep coming, and its test runs old and new copies of the service at the same time. It also shows the three PostgreSQL traps of such a migration: a waiting `ALTER TABLE` that stops all requests, a killed `CREATE INDEX CONCURRENTLY`, and an advisory lock that deadlocks with an index build.
+
 ### Safe vs. Unsafe DDL Practices
 
 | Operation | Unsafe / Naive Approach | Safe Production Approach |
 | :-- | :-- | :-- |
-| **Add Column with Default** | Pre-PG11: full table rewrite | Modern PG: `ALTER TABLE tbl ADD COLUMN col INT DEFAULT 0;` (Instant catalog metadata update) |
-| **Add `NOT NULL` Constraint** | `ALTER TABLE tbl ALTER COLUMN col SET NOT NULL;` (Scans table with `ACCESS EXCLUSIVE` lock) | Add `CHECK (col IS NOT NULL) NOT VALID;` then `VALIDATE CONSTRAINT` (Online validation) |
+| **Add Column with Default** | Volatile default: `ADD COLUMN u uuid DEFAULT gen_random_uuid()` rewrites the table in every version | Constant or stable default (`0`, `now()`): catalog change only, since 11. For a volatile default add the column without it, set the default for new rows, then backfill in batches |
+| **Add `NOT NULL` Constraint** | `ALTER TABLE tbl ALTER COLUMN col SET NOT NULL;` (Scans table with `ACCESS EXCLUSIVE` lock) | Since 18: `ADD CONSTRAINT col_nn NOT NULL col NOT VALID`, then `VALIDATE CONSTRAINT`. Before 18: add a `CHECK (col IS NOT NULL) NOT VALID` and validate it first; `SET NOT NULL` then skips the scan |
 | **Create Index** | `CREATE INDEX idx ON tbl (col);` (Locks table against writes) | `CREATE INDEX CONCURRENTLY idx ON tbl (col);` (Builds index online without write blocking) |
 | **Column Renaming** | `ALTER TABLE tbl RENAME COLUMN old TO new;` (Breaks old running application containers) | Expand-Contract: Add new column, dual-write, backfill, cut over reads, drop old |
 
@@ -216,18 +251,21 @@ flowchart TD
 
 ## 7. Then vs. Now: Partitioning & Application Integration
 
-| Feature | PostgreSQL $\le$ 11 | PostgreSQL 12–17 | PostgreSQL 18 & 19 (Current) |
-| :-- | :-- | :-- | :-- |
-| **Partition Detach** | Exclusive table lock on parent | `DETACH PARTITION CONCURRENTLY` (PG14+) | Concurrently detaches with zero lock queue impact |
-| **Partition Pruning** | Static plan-time pruning only | Run-time pruning for joins & prepared statements | Parallel worker partition pruning optimizations |
-| **PgBouncer Prepared Stmts** | Broken in Transaction Mode | Broken unless session mode used | Native support via prepared statement tracking (PgBouncer $\ge$ 1.21) |
-| **Adding Columns with Default** | Full table rewrite | Instant catalog update (PG11+) | Instant catalog update for constant and volatile defaults |
+| Feature | PostgreSQL $\le$ 11 | PostgreSQL 12–17 | PostgreSQL 18 | PostgreSQL 19 |
+| :-- | :-- | :-- | :-- | :-- |
+| **Detaching a partition** | `ACCESS EXCLUSIVE` on the parent | `CONCURRENTLY` since 14 | Same | Same |
+| **Partition pruning** | At plan time; also during execution since 11 | Same | Same | Same |
+| **New column with a default** | Rewrite before 11; constant default is a catalog change since 11 | Same | Same | Same; a volatile default still rewrites the table |
+| **`NOT NULL` without a long lock** | Not possible | Through a validated `CHECK` | `NOT NULL ... NOT VALID` | Same |
+| **`COPY` from a partitioned table** | Only `COPY (SELECT ...)` | Same | Same | `COPY parent TO` works |
+
+Prepared statements in transaction pooling depend on PgBouncer, not on PostgreSQL: they work since PgBouncer 1.21 with `max_prepared_statements` above 0, which is the default since 1.24. This covers protocol-level statements, not SQL `PREPARE`.
 
 ---
 
 ## Study Cases: Common Failure Modes vs. Production Practice
 
-**Case 1: `plan_cache_mode` disabling run-time partition pruning or failing `PREPARE` across PgBouncer**
+**Case 1: Generic plans that prune partitions only at run time, and `PREPARE` that fails across PgBouncer**
 
 - **Naive assumption / failure mode:** Teams place PgBouncer in transaction pooling mode in front of a partitioned table and assume server-side prepared statements prune identically on every request.
 - **Mechanism and observable signal:** Older poolers (< 1.21) raise `ERROR: prepared statement ... does not exist` or collide names across pooled backends; even with PgBouncer ≥ 1.21 protocol tracking, generic plans rely on **run-time** pruning (`Subplans Removed: N` in `EXPLAIN (ANALYZE)`), and large partition counts (thousands) inflate planning lock/CPU overhead when `enable_partition_pruning` cannot eliminate partitions at plan time.
@@ -236,7 +274,7 @@ flowchart TD
 **Case 2: `DETACH PARTITION CONCURRENTLY` left pending after interruption**
 
 - **Naive assumption / failure mode:** Operators cancel a slow `ALTER TABLE ... DETACH PARTITION ... CONCURRENTLY` assuming the parent and child table cleanly roll back to their prior attached state.
-- **Mechanism and observable signal:** Because concurrent detach runs across two transactions, interrupting the second step leaves the partition marked as **pending detach** (`pg_inherits.inhdetachpending = true`); queries still exclude/scan inconsistently and subsequent `DROP TABLE` or re-detach fails until `ALTER TABLE ... DETACH PARTITION ... FINALIZE` completes.
+- **Mechanism and observable signal:** Because concurrent detach runs across two transactions, interrupting the second step leaves the partition marked as **pending detach** (`pg_inherits.inhdetachpending = true`); a parent can have only one such partition, so the next `DETACH ... CONCURRENTLY` on it fails until `ALTER TABLE ... DETACH PARTITION ... FINALIZE` completes.
 - **Production practice and trade-off:** Alert on `pg_inherits WHERE inhdetachpending = true` and finish interrupted detaches with `FINALIZE` after clearing long-running readers; two-phase detach avoids prolonged `ACCESS EXCLUSIVE` locks at the cost of explicit pending-state recovery.
 
 ## Expert and Niche Boundary Cases
@@ -250,8 +288,8 @@ flowchart TD
 - **Previous module:** [Module 10: Server Programming, Functions, Procedures & Security Architecture](10-server-programming-and-security.md)
 - **Next module:** [Module 12: Durability, Write-Ahead Logging, Backup & Point-In-Time Recovery](12-durability-backup-and-pitr.md)
 - **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — Ordered route stop 11 (declarative partitioning, PgBouncer, Extended Query Protocol, Expand-Contract DDL).
-- **Cross-track ownership:** [system-design · Module 11 §7.2: Expand-and-Contract Schema Migration Sequence](../../../architecture/system-design/modules/11-reliability-slos-observability-and-dr.md#72-expand-and-contract-schema-migration-sequence) owns the cross-cutting expand-and-contract rollout sequence; this track adds PostgreSQL's `NOT VALID`/`VALIDATE`, `CONCURRENTLY`, and instant default-column DDL details.
-- **Cross-track ownership:** [data-systems · Module 08 §2: Secondary Indexes in Partitioned Databases: Local versus Global](../../../architecture/data-systems/modules/08-partitioning-sharding-and-routing.md#2-secondary-indexes-in-partitioned-databases-local-versus-global) owns local-vs-global index theory; this track explains why PostgreSQL partitions lack global unique indexes.
+- **More about the theory,** optional reading: [system-design · Module 11 §7.2: Expand-and-Contract Schema Migration Sequence](../../../architecture/system-design/modules/11-reliability-slos-observability-and-dr.md#72-expand-and-contract-schema-migration-sequence), about the cross-cutting expand-and-contract rollout sequence. This track adds PostgreSQL's `NOT VALID`/`VALIDATE`, `CONCURRENTLY`, and instant default-column DDL details.
+- **More about the theory,** optional reading: [data-systems · Module 08 §2: Secondary Indexes in Partitioned Databases: Local versus Global](../../../architecture/data-systems/modules/08-partitioning-sharding-and-routing.md#2-secondary-indexes-in-partitioned-databases-local-versus-global), about local-vs-global index theory. This track explains why PostgreSQL partitions lack global unique indexes.
 
 ---
 
@@ -260,27 +298,38 @@ flowchart TD
 <details><summary>1. Why can PostgreSQL not enforce a global unique constraint across child partitions in declarative partitioning?</summary>
 
 In PostgreSQL declarative partitioning, child partitions are distinct physical relations (`pg_class` entries) with their own independent B-tree index files. A B-tree index is physically local to its partition. Because there are no cross-table "global" index structures in PostgreSQL, verifying uniqueness for a newly inserted tuple would require probing the B-tree indexes of every existing partition, converting single-row $O(\log N)$ inserts into expensive cross-table distributed checks. Therefore, PostgreSQL mandates that any unique or primary key constraint on a partitioned table must include all columns of the partition key, guaranteeing that uniqueness can be validated strictly within a single partition's local index.
+
+More in [2. Declarative Partitioning & Dynamic Pruning](#2-declarative-partitioning--dynamic-pruning).
+
 </details>
 
 <details><summary>2. Why does setting `max_connections = 5000` severely degrade PostgreSQL server throughput compared to using a connection pooler like PgBouncer?</summary>
 
-PostgreSQL uses a process-per-connection architecture. 5,000 direct connections create 5,000 distinct operating system processes. Each process consumes 5MB to 10MB of baseline RAM (totalling 25GB to 50GB before query execution) and allocates per-operation `work_mem`. When thousands of processes actively compete for CPU cores, the operating system kernel spends the vast majority of CPU cycles performing process context-switching, TLB cache invalidation, and shared memory lock arbitration (`LWLock`) rather than executing SQL. PgBouncer terminates client TCP sockets in an event-driven loop and multiplexes queries into a pool of 32 to 64 backend processes, matching CPU core capacity and maximizing execution throughput.
+PostgreSQL uses a process-per-connection architecture. 5,000 direct connections create 5,000 distinct operating system processes. Each process has private memory for its catalog caches and plans, even when idle, and allocates per-operation `work_mem`. When thousands of processes actively compete for CPU cores, context switches, cold CPU caches and waits for shared-memory locks (`LWLock`) take a growing part of the time that should go to SQL. PgBouncer terminates client TCP sockets in an event-driven loop and multiplexes queries into a small pool sized for the CPU cores.
+
+More in [3. Connection Architecture & Scaling: The PgBouncer Tier](#3-connection-architecture--scaling-the-pgbouncer-tier).
+
 </details>
 
 <details><summary>3. What hazards occur when using PgBouncer in Transaction Pooling mode, and how do you prevent them?</summary>
 
 In Transaction Pooling mode, a PostgreSQL backend connection is released back to the pool immediately upon `COMMIT` or `ROLLBACK`. Any session-level state modified during the transaction is either lost for subsequent queries or leaks to another client that acquires the same backend. Specific hazards:
 
-1. `SET search_path` or `SET TimeZone` are discarded or leak across sessions (fix: use `SET LOCAL` inside transaction blocks).
+1. `SET statement_timeout` or `SET work_mem` is lost or leaks across sessions (fix: use `SET LOCAL` inside transaction blocks). PgBouncer restores only settings that the server reports, such as `TimeZone` and, since PostgreSQL 18, `search_path`.
 2. Temporary tables (`CREATE TEMP TABLE`) are tied to backend process lifetime and become inaccessible or leak.
-3. `LISTEN/NOTIFY` fails because notification channels require a persistent connection (fix: dedicate a small session-pooled connection group for listeners).
-4. Session-level advisory locks (`pg_advisory_lock`) remain held on the backend after the client disconnects (fix: strictly use `pg_advisory_xact_lock()`).
+3. `LISTEN` fails because it registers the backend, not the client (`NOTIFY` works) (fix: dedicate a small session-pooled connection group for listeners).
+4. Session-level advisory locks (`pg_advisory_lock`) remain held on the backend after the client disconnects (fix: strictly use `pg_advisory_xact_lock(key)`).
+
+More in [3. Connection Architecture & Scaling: The PgBouncer Tier](#3-connection-architecture--scaling-the-pgbouncer-tier).
 
 </details>
 
 <details><summary>4. Why is `idle_in_transaction_session_timeout` considered one of the most critical availability parameters in PostgreSQL?</summary>
 
-When an application opens a transaction (`BEGIN`), performs a query or write, and then leaves the connection idle without issuing `COMMIT` or `ROLLBACK` (often due to application crashes, network timeouts, or slow external API calls), that session holds open an active transaction ID (`backend_xmin`). This pins the cluster-wide oldest active `xmin` horizon. Autovacuum cannot reclaim any dead tuple versions deleted after that transaction started across **any table in the entire database**. Within hours, tables and indexes bloat catastrophically, and the cluster risks Transaction ID wraparound. Setting `idle_in_transaction_session_timeout = '60s'` forcibly terminates orphaned sessions, protecting cluster health.
+When an application opens a transaction (`BEGIN`), performs a query or write, and then leaves the connection idle without issuing `COMMIT` or `ROLLBACK` (often due to application hangs, network timeouts, or slow external API calls), that session may keep a transaction ID (`backend_xid`, after a write or a row lock) or a snapshot (`backend_xmin`, in `REPEATABLE READ` and `SERIALIZABLE`). Either one pins the removal horizon of its database. An idle `READ COMMITTED` transaction that has only read keeps neither, but it still holds its table locks and a connection. When the horizon is pinned, autovacuum cannot reclaim any dead tuple versions deleted at or after that horizon in **any table of that database**. Within hours, tables and indexes bloat catastrophically, and the cluster risks Transaction ID wraparound. Setting `idle_in_transaction_session_timeout = '60s'` forcibly terminates orphaned sessions, protecting cluster health.
+
+More in [4. Connection Protection Timeouts](#4-connection-protection-timeouts).
+
 </details>
 
 <details><summary>5. Describe the Expand-Contract pattern for safely migrating a column from `VARCHAR(36)` to `UUID` on a live production table without downtime.</summary>
@@ -289,5 +338,7 @@ When an application opens a transaction (`BEGIN`), performs a query or write, an
 2. **Dual-Write and Backfill**: Deploy application code (v1) that writes both `id` and `id_v2` while continuing to read from `id`; run an idempotent, throttled background backfill in small batches (`UPDATE t SET id_v2 = id::uuid WHERE ctid = ANY (ARRAY(SELECT ctid FROM t WHERE id_v2 IS NULL LIMIT 1000)); COMMIT;`) committing incrementally, and add any new index with `CONCURRENTLY`.
 3. **Switch Reads**: Deploy application code (v2) that reads from `id_v2` while still dual-writing to both columns, so the previous binary remains safe during the rollback window.
 4. **Contract**: Only after the rollback window closes and v1 is decommissioned, deploy code that stops writing `id` and drop the old column: `ALTER TABLE t DROP COLUMN id;`.
+
+More in [6. Zero-Downtime Schema Evolution: The Expand-Contract Pattern](#6-zero-downtime-schema-evolution-the-expand-contract-pattern).
 
 </details>

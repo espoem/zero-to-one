@@ -1,32 +1,50 @@
+# Lab for the live tests: a primary and an asynchronous standby.
+# The data lives only as long as the containers.
 services:
   postgres:
-    image: postgres:18-alpine
-    container_name: postgres-18-training
+    image: &image postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+    container_name: zto-postgres
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgrespassword
       POSTGRES_DB: training_db
     ports:
-      - '5432:5432'
+      - '127.0.0.1:5440:5432'
     volumes:
-      - pgdata:/var/lib/postgresql
-      - ./examples:/docker-entrypoint-initdb.d/scripts:ro
+      - ./examples/docker/allow-replication.sh:/docker-entrypoint-initdb.d/allow-replication.sh:ro
+    # wal_level stays at replica on purpose: PostgreSQL 19 raises it when a logical slot appears.
     command: >
       postgres
-        -c shared_buffers=256MB
-        -c work_mem=16MB
-        -c maintenance_work_mem=64MB
-        -c wal_level=logical
-        -c max_replication_slots=10
+        -c shared_buffers=128MB
         -c max_wal_senders=10
-        -c logging_collector=on
-        -c log_min_messages=warning
+        -c wal_keep_size=128MB
         -c track_io_timing=on
-    healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U postgres -d training_db']
-      interval: 5s
+    mem_limit: 768m
+    healthcheck: &healthcheck
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U postgres -d training_db']
+      interval: 2s
       timeout: 5s
-      retries: 5
+      retries: 30
 
-volumes:
-  pgdata:
+  standby:
+    image: *image
+    container_name: zto-postgres-standby
+    user: postgres
+    environment:
+      PGPASSWORD: replicator
+    ports:
+      - '127.0.0.1:5441:5432'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # The first start copies the primary; -R writes the connection and standby.signal.
+    entrypoint: ['sh', '-ec']
+    command:
+      - |
+        if [ ! -s "$$PGDATA/PG_VERSION" ]; then
+          pg_basebackup -h postgres -U replicator -D "$$PGDATA" -R -X stream
+          chmod 0700 "$$PGDATA"
+        fi
+        exec postgres -c shared_buffers=64MB
+    mem_limit: 512m
+    healthcheck: *healthcheck
