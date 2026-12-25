@@ -1,0 +1,38 @@
+[project]
+name = "zero-to-one-backstage-python"
+version = "0.1.0"
+description = "Executable examples for the technologies/backstage track"
+requires-python = "==3.15.*"
+dependencies = []
+
+[dependency-groups]
+dev = [
+  "ansible-lint==26.11.1",
+  "hypothesis==6.179.0",
+  "molecule==26.12.0",
+  "mypy==2.5.0",
+  "pytest==9.2.0",
+  "pytest-xdist==3.9.0",
+  "ruff==0.17.8",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["."]
+pythonpath = ["."]
+addopts = "-p no:cacheprovider --import-mode=importlib"
+
+[tool.mypy]
+strict = true
+mypy_path = "."
+explicit_package_bases = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py315"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]

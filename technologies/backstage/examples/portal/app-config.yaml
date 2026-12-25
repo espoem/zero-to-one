@@ -1,0 +1,34 @@
+app:
+  baseUrl: http://localhost:17007
+organization:
+  name: Example Shop
+backend:
+  baseUrl: http://localhost:17007
+  listen: 127.0.0.1:17007
+  database:
+    client: better-sqlite3
+    connection: ':memory:'
+auth:
+  providers:
+    # Only for this demo: everybody is the user ada, without a password.
+    guest:
+      userEntityRef: user:default/ada
+      ownershipEntityRefs: [user:default/ada, group:default/shop]
+      dangerouslyAllowOutsideDevelopment: true
+permission:
+  enabled: true
+catalog:
+  processingInterval: { seconds: 2 }
+  rules:
+    # A real portal allows Template, User and Group only for single locations (Module 05).
+    - allow: [Component, System, API, Resource, Location, Template, User, Group]
+  locations:
+    - type: file
+      target: ./catalog/all.yaml
+folders:
+  root: ${PORTAL_REPOSITORIES}
+  seconds: 1
+
+# Short, so that the test sees the score of a new service soon.
+scorecard:
+  refreshSeconds: 2
