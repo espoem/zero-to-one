@@ -1,0 +1,63 @@
+{
+  "description": "The contract between the services. The tests of both services read this file. Add an example before you change an event.",
+  "orders": {
+    "accepted": [
+      {
+        "type": "order.placed",
+        "orderId": "0198c3a0-6c1e-7d2b-9f0a-3b5d8e7a1c42",
+        "items": [
+          { "sku": "lamp", "quantity": 2, "priceCents": 4900 },
+          { "sku": "desk", "quantity": 1, "priceCents": 25900 }
+        ]
+      },
+      {
+        "type": "order.placed",
+        "orderId": "0198c3a0-6c1e-7d2b-9f0a-3b5d8e7a1c42",
+        "items": [{ "sku": "lamp", "quantity": 1, "priceCents": 0, "giftWrap": true }],
+        "note": "a reader ignores fields that it does not know"
+      },
+      { "type": "order.confirmed", "orderId": "0198c3a0-6c1e-7d2b-9f0a-3b5d8e7a1c42" },
+      { "type": "order.cancelled", "orderId": "0198c3a0-6c1e-7d2b-9f0a-3b5d8e7a1c42" }
+    ],
+    "ignored": [{ "type": "order.packed", "orderId": "0198c3a0-6c1e-7d2b-9f0a-3b5d8e7a1c42" }],
+    "refused": [
+      { "orderId": "0198c3a0-6c1e-7d2b-9f0a-3b5d8e7a1c42" },
+      { "type": "order.confirmed" },
+      { "type": "order.confirmed", "orderId": "17" },
+      { "type": "order.placed", "orderId": "0198c3a0-6c1e-7d2b-9f0a-3b5d8e7a1c42", "items": [] },
+      {
+        "type": "order.placed",
+        "orderId": "0198c3a0-6c1e-7d2b-9f0a-3b5d8e7a1c42",
+        "items": [{ "sku": "lamp", "quantity": 0, "priceCents": 4900 }]
+      },
+      {
+        "type": "order.placed",
+        "orderId": "0198c3a0-6c1e-7d2b-9f0a-3b5d8e7a1c42",
+        "items": [{ "sku": "lamp", "quantity": "2", "priceCents": 4900 }]
+      },
+      ["order.placed"],
+      null
+    ]
+  },
+  "stock": {
+    "accepted": [
+      { "type": "stock.reserved", "orderId": "0198c3a0-6c1e-7d2b-9f0a-3b5d8e7a1c42" },
+      {
+        "type": "stock.refused",
+        "orderId": "0198c3a0-6c1e-7d2b-9f0a-3b5d8e7a1c42",
+        "reason": "lamp is out of stock"
+      },
+      {
+        "type": "stock.reserved",
+        "orderId": "0198c3a0-6c1e-7d2b-9f0a-3b5d8e7a1c42",
+        "warehouse": "north"
+      }
+    ],
+    "ignored": [{ "type": "stock.counted", "orderId": "0198c3a0-6c1e-7d2b-9f0a-3b5d8e7a1c42" }],
+    "refused": [
+      { "type": "stock.refused", "orderId": "0198c3a0-6c1e-7d2b-9f0a-3b5d8e7a1c42" },
+      { "type": "stock.reserved", "orderId": 17 },
+      "stock.reserved"
+    ]
+  }
+}
