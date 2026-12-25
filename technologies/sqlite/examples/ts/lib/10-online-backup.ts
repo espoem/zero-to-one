@@ -2,8 +2,7 @@
 /**
  * Simulate sqlite3_backup_step: each step copies up to stepSize pages from the current position;
  * if another connection wrote since the previous step, the next step restarts at page 1.
- * Invariant: copied pages never exceed totalPages, and a restart makes strictly negative progress
- * only until the write stream stops (bounded by maxRounds).
+ * Invariant: copied pages never exceed totalPages, and only an external write takes progress back.
  */
 export function simulateOnlineBackup(
   totalPages: number,

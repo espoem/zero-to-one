@@ -2,9 +2,9 @@
 
 Running SQLite in production means owning the jobs a database administrator does for a server: deciding what "committed" means, taking backups of a database that is being written to, detecting and repairing corruption, migrating the schema, and monitoring. SQLite gives precise tools for each job, and some tempting shortcuts that lose data. This module covers both. It ends with the session extension, which records changes as portable changesets, the building block of several sync systems.
 
-> **Owned elsewhere.** WAL/ARIES recovery theory, fsync semantics and the 2018 "fsyncgate" are in [data-systems Module 06](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md) and [Module 04 § 5](../../../architecture/data-systems/modules/04-buffer-management-and-operating-system-io.md#5-linux-storage-mechanics-the-fsyncgate-flaw-o_direct-and-io_uring). Backup and PITR for a client/server database: [technologies/postgres Module 12](../../postgres/modules/12-durability-backup-and-pitr.md).
+> **More about the theory,** optional reading. You do not need it for this track. WAL/ARIES recovery theory, fsync semantics and the 2018 "fsyncgate" are in [data-systems Module 06](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md) and [Module 04 § 5](../../../architecture/data-systems/modules/04-buffer-management-and-operating-system-io.md#5-linux-storage-mechanics-the-fsyncgate-flaw-o_direct-and-io_uring). Backup and PITR for a client/server database: [technologies/postgres Module 12](../../postgres/modules/12-durability-backup-and-pitr.md).
 
-Proofs: [`examples/ts/10-durability-backup-and-operations.test.ts`](../examples/ts/10-durability-backup-and-operations.test.ts) (14 tests) and [`examples/ts/migrate.ts`](../examples/ts/lib/migrate.ts).
+Proofs: [`examples/ts/10-durability-backup-and-operations.test.ts`](../examples/ts/10-durability-backup-and-operations.test.ts) (17 tests) and [`examples/ts/lib/migrate.ts`](../examples/ts/lib/migrate.ts).
 
 ---
 
@@ -14,8 +14,8 @@ A commit is durable only if every layer below SQLite keeps its promise:
 
 ```mermaid
 flowchart TD
-    A["COMMIT returns"] --> B["SQLite has called fsync() (synchronous=FULL) or not yet (NORMAL in WAL)"]
-    B --> C["OS page cache flushed to the device"]
+    A["SQLite calls fsync(): before COMMIT returns (FULL), or at a later checkpoint (NORMAL in WAL)"]
+    A --> C["OS page cache flushed to the device"]
     C --> D["Device write cache flushed to stable media"]
     D --> E["Data survives power loss"]
 ```
@@ -29,11 +29,11 @@ flowchart TD
 
 #### System calls and barrier semantics: fsync vs fdatasync vs macOS F_FULLFSYNC
 
-The exact syscall executed during SQLite commit points determines whether bytes have physically reached non-volatile NAND or magnetic media:
+A write call only copies data into the cache of the operating system. Three calls push it further:
 
-- **Linux `fdatasync(fd)`**: Flushes modified file data pages and minimal metadata required to read them (such as file length), omitting directory entry modification timestamps (`mtime`). This avoids a second seek and metadata commit to the filesystem journal (e.g. JBD2 in ext4).
-- **POSIX `fsync(fd)`**: Flushes data pages and all associated inode metadata. On Linux and BSD, this instructs the storage controller to commit data to persistent storage.
-- **macOS `fsync(fd)` and `fcntl(fd, F_FULLFSYNC)`**: Under Darwin (macOS/iOS), POSIX `fsync()` flushes dirty pages from the kernel page cache into the storage device's **on-board volatile RAM write buffer**, but does _not_ issue a hardware cache flush command across the bus. If power fails or the battery disconnects, data in the device's volatile cache is lost. Apple provides `fcntl(fd, F_FULLFSYNC)` to force the drive controller to flush its volatile cache directly to physical NAND. Because `F_FULLFSYNC` adds 2–15 ms latency per commit, SQLite disables it by default (`PRAGMA fullfsync = OFF`). Financial ledgers and mission-critical audit trails on macOS must set `PRAGMA fullfsync = ON`.
+- **`fsync(fd)`** writes the data and all metadata of the file. On Linux it also tells the device to empty its write cache ([man page](https://man7.org/linux/man-pages/man2/fsync.2.html)).
+- **`fdatasync(fd)`** does the same but skips metadata that a reader does not need, such as the time of the last change. The file size is written if it changed. This can save one write to the journal of the file system.
+- **macOS**: `fsync()` moves the data to the drive, but the drive may keep it in its own volatile cache and may write it in another order. `fcntl(fd, F_FULLFSYNC)` also empties that cache. It is much slower, so SQLite uses it only with [`PRAGMA fullfsync = ON`](https://www.sqlite.org/pragma.html#pragma_fullfsync). Set it for data such as a ledger.
 
 **What you can and cannot prove on a laptop.** Process crashes are provable, and [Module 05](./05-transactions-locking-and-rollback-journal.md#5-hot-journals-and-recovery) proves recovery after `SIGKILL`. Power loss is not provable without hardware fault injection: a killed process leaves its writes in the OS page cache, where they survive. Tests that "prove durability" with `kill -9` prove crash-atomicity, not durability.
 
@@ -84,20 +84,21 @@ Repair options, from least to most invasive:
 
 #### Forensics procedure: interpreting integrity_check errors and .recover triage
 
-When `PRAGMA integrity_check` reports errors, triage follows a deterministic forensics runbook:
+When `PRAGMA integrity_check` reports errors, work in this order:
 
-1. **Freeze and isolate**: Immediately set write permissions to read-only (`chmod 444 app.db*`) to prevent checkpointing or auto-vacuum from modifying damaged pages.
-2. **Catalog corruption patterns**:
-   - `Rowid X out of order (previous was Y)`: B-tree leaf ordering violated; indicates torn write or bit flip.
-   - `Page N: free space corruption`: Freelist pointer corruption; harmless to active data unless freelist is reallocated.
-   - `Index X entries do not match table Y`: Index leaf corruption. If the table itself has no corrupted cells, `REINDEX X;` completely repairs the database without data loss.
+1. **Freeze and isolate**: Stop every process that has the database open, then copy `app.db`, `-wal` and `-journal` together and work on the copy. `chmod 444` is not enough, because connections that are already open keep writing.
+2. **Read the messages**. Most start with the place, such as `Tree 5 page 12 cell 3:`
+   - `Rowid N out of order`: the rows of a table B-tree are not sorted. Lookups by rowid can miss rows.
+   - `free space corruption`: the list of free blocks inside one page is damaged. The next insert into this page can overwrite live rows.
+   - `Freelist: …`: the list of unused pages is damaged. A page in use can be handed out again.
+   - `row N missing from index X` or `wrong # of entries in index X`: index and table differ. If only these messages appear, `REINDEX X` repairs the database without data loss.
 3. **Execute low-level recovery via `.recover`**: The standard `.dump` command navigates B-tree pointer hierarchies from root pages downward, failing completely when encountering a broken interior pointer. In contrast, the `.recover` tool (and `sqlite3_recover` C API) sweeps the file sequentially page by page:
    - Identifies candidate leaf page headers and serial record types directly from raw bytes.
    - Salvages uncorrupted rows even from orphaned pages disconnected from B-tree root nodes.
    - Extracts payload records from the freelist.
 
 ```bash
-# Production forensic recovery pipeline
+# Production forensic recovery pipeline: run it in the directory of the copy
 sqlite3 app.db "PRAGMA integrity_check;" > /tmp/integrity_errors.log
 sqlite3 app.db ".recover" | sqlite3 recovered.db
 sqlite3 recovered.db "PRAGMA integrity_check;"
@@ -122,11 +123,11 @@ The file format has no per-page checksums by default. The `cksumvfs` extension s
 | --- | --- | --- | --- | --- |
 | `cp app.db` while in use | **no** | **no** (proven) | none | Can capture a torn mix of pages, or miss the WAL. Unsafe. |
 | Filesystem or volume snapshot (LVM, ZFS, EBS) | crash-consistent, _if_ it captures `db`, `-wal` and `-journal` atomically | yes | none | Restoring it is like recovering from a power cut. |
-| `.dump` / `iterdump()` | yes (one read transaction) | yes | read snapshot | Logical SQL text; slow to restore; portable across versions. |
+| `.dump` / `iterdump()` | yes (one read transaction); with `iterdump()` only after your own `BEGIN` | yes | read snapshot | Logical SQL text; slow to restore; portable across versions. |
 | **`VACUUM INTO 'file'`** (3.27+) | yes | yes (proven) | read transaction | Compact, self-contained copy in rollback mode (proven); fails if the target exists and is not empty (proven). |
 | **Online backup API** | yes | yes | short read locks per step | Incremental; see § 3.1. |
 | `serialize()` | yes | yes | read transaction | Whole database into memory; for small databases and tests. |
-| Litestream-style WAL shipping | continuous | yes | none on the source | Point-in-time recovery; see [Module 11](./11-edge-and-distributed-sqlite.md). |
+| Litestream-style WAL shipping | continuous | yes | long read transaction | Point-in-time recovery; see [Module 11](./11-edge-and-distributed-sqlite.md). |
 
 ### 3.1 The online backup API
 
@@ -149,7 +150,7 @@ ONLINE-BACKUP(src, dst, pages_per_step)
 
 **Optimizations:** copying in bounded steps keeps each source read transaction short so writers are not blocked for the whole copy; a step of `-1` or a large page size eliminates restarts on busy databases at the cost of one long read transaction (harmless to writers in WAL mode). Running the backup through the writing connection mirrors writes instead of restarting. Implemented in [`../examples/ts/lib/10-online-backup.ts`](../examples/ts/lib/10-online-backup.ts). Complexity: O(pages) copied per pass, O(1) state beyond the copied prefix.
 
-better-sqlite3 exposes it as `await db.backup(dest, { progress })`, where `progress` returns the number of pages for the next step. `node:sqlite` exposes `backup(db, path)`. The test runs a backup in steps of five pages while another connection inserts a row after the first step, and the copy passes `integrity_check`.
+better-sqlite3 exposes it as `await db.backup(dest, { progress })`, where `progress` returns the number of pages for the next step. `node:sqlite` exposes `await backup(db, path)`. The test runs a backup in steps of five pages while another connection inserts a row after the first step, and the copy passes `integrity_check`.
 
 Line 5 is the operational trap. On a busy database written by _other_ connections, small steps may restart forever: an earlier version of this track's test, which wrote on every step, never finished. Mitigations: use large steps, or `-1` to copy everything in one step under one read transaction (in WAL mode this does not block writers); run the backup through the same connection that does the writing; or use `VACUUM INTO`.
 
@@ -161,7 +162,7 @@ Line 5 is the operational trap. On a busy database written by _other_ connection
 | Impact of concurrent writes | Restarts from page 1 if written by an _external_ connection; mirrors writes from the _same_ connection | Readers in WAL mode see snapshot at statement start; writers never interrupt or restart it |
 | Storage optimization | Direct page-for-page copy; retains freelist fragmentation and B-tree page sparseness | Completely defragments database; rebuilds B-trees; drops unused freelist pages |
 | Output journal mode | Mirrors source database journal mode (or empty destination) | Outputs a clean, single-file rollback-mode database (`journal_mode = DELETE`) |
-| Destination precondition | Destination file must be openable via SQLite | Destination file must **not** exist (fails with `SQLITE_ERROR` if target exists) |
+| Destination precondition | Destination file must be openable via SQLite | Destination file must not exist or must be empty (otherwise `SQLITE_ERROR`) |
 | I/O throttle control | Yes; caller can pause and sleep between steps to yield I/O bandwidth to application traffic | No; runs as a single batch SQL statement to completion |
 
 ```ts
@@ -178,7 +179,7 @@ await db.backup('incremental-backup.db', {
   },
 });
 
-// Strategy 2: Instant snapshot defragmentation (fastest, guaranteed atomic snapshot)
+// Strategy 2: Compact copy from one read transaction
 db.exec("VACUUM INTO 'compact-snapshot.db'");
 ```
 
@@ -188,38 +189,35 @@ A backup that has never been restored is a hope, not a backup. A restore drill f
 
 #### Litestream continuous WAL shipping and point-in-time recovery (PITR) drill runbook
 
-Litestream operates as an independent background daemon that observes the `-wal` file without taking application locks. By tracking byte offsets in the log and streaming compressed LZX/Zstandard frame slices to S3-compatible object storage, it provides sub-second Recovery Point Objectives (RPO):
-
-##### Architecture of WAL shipping
-
-- **Generations**: Each time SQLite resets its WAL header (changing Salt-1 and Salt-2 during a checkpoint), Litestream creates a new replication _generation_, ensuring historical WAL streams are immutable.
-- **Shadow WAL index**: Litestream maintains an internal shadow index tracking uploaded frame offsets, ensuring checkpointers backfilling the main database do not invalidate in-flight WAL uploads.
+Litestream runs as a second process, reads the `-wal` file and uploads the changed pages as LTX files, once per second by default. A crash of the host therefore loses about the last second. [Module 11 § 3.2](./11-edge-and-distributed-sqlite.md#32-what-litestream-adds) explains the files and their levels. Older guides describe _generations_ and the command `litestream generations`; version 0.5 has neither.
 
 ##### PITR drill runbook
 
-Execute this verified recovery drill periodically in CI or staging to validate point-in-time recovery to a timestamp prior to an operational mishap:
+Run this drill regularly, in CI or staging, with a moment before an imagined mistake:
 
 ```bash
-# 1. Enumerate available replication generations in remote storage
-litestream generations s3://backups.example.com/production-db
+# 1. List the files in the replica with their levels and times
+litestream ltx -level all s3://example-backups/app
 
-# 2. Inspect active replica status and maximum replicated transaction timestamp
-litestream status -v /var/lib/app.db
+# 2. Show the local replication state of the database
+litestream status /var/lib/app.db
 
-# 3. Simulate recovery to a point in time (e.g. 1 second prior to accidental data deletion)
+# 3. Restore the state just before that moment; the output file must not exist yet
 litestream restore \
   -timestamp "2026-11-07T12:00:00Z" \
   -o /tmp/restored-app.db \
-  s3://backups.example.com/production-db
+  s3://example-backups/app
 
-# 4. Programmatic health and integrity gate on restored database
+# 4. Check the restored database
 sqlite3 /tmp/restored-app.db <<'EOF'
-PRAGMA quick_check;
+PRAGMA integrity_check;
 PRAGMA foreign_key_check;
 SELECT 'Schema Version:', user_version FROM pragma_user_version();
 SELECT 'Row Count Verification:', count(*) FROM orders;
 EOF
 ```
+
+Bad rows do not change the exit code of `sqlite3`. In CI, compare the output with the expected text.
 
 ---
 
@@ -247,11 +245,11 @@ EOF
 ```text
 MIGRATE(user_version, migrations)
   1  v ← user_version
-  2  if v > |migrations|: raise error        ▹ refuse old code on a newer schema
+  2  if v > |migrations|: raise error        ▹ refuse old code on a newer schema; line 6 checks again
   3  while v < |migrations|
   4      BEGIN IMMEDIATE
   5      // invariant: after each committed iteration, user_version = v and the schema matches migrations[1..v]
-  6      if user_version ≠ v: ROLLBACK; continue   ▹ another process migrated while we waited
+  6      if user_version ≠ v: ROLLBACK; v ← v + 1; continue   ▹ another process applied it while we waited
   7      apply migrations[v]; user_version ← v + 1; check foreign keys
   8      COMMIT; v ← v + 1
   9  return user_version
@@ -260,17 +258,19 @@ MIGRATE(user_version, migrations)
 **Optimizations:** wrapping DDL and the `user_version` bump in one `BEGIN IMMEDIATE` transaction makes a failed migration roll back both together, and re-checking the version under the write lock makes concurrent starts idempotent at the cost of a single write-lock acquisition per migration. `MIGRATE` runs O(|migrations|) transactions in O(1) extra space. Bounded-checked by `../examples/ts/tla/10-migrations.tla.ts`.
 
 ```ts
-export function migrate(db: Database.Database, migrations: readonly Migration[]): number {
-  const current = db.pragma('user_version', { simple: true }) as number;
-  if (current > migrations.length) {
-    throw new Error(
-      `database is at version ${current}, newer than this code (${migrations.length})`,
-    );
+function knownVersion(db: Database.Database, newest: number): number {
+  const version = db.pragma('user_version', { simple: true }) as number;
+  if (version > newest) {
+    throw new Error(`database is at version ${version}, newer than this code (${newest})`);
   }
-  for (let v = current; v < migrations.length; v++) {
+  return version;
+}
+
+export function migrate(db: Database.Database, migrations: readonly Migration[]): number {
+  for (let v = knownVersion(db, migrations.length); v < migrations.length; v++) {
     db.exec('BEGIN IMMEDIATE');
     try {
-      if ((db.pragma('user_version', { simple: true }) as number) !== v) {
+      if (knownVersion(db, migrations.length) !== v) {
         db.exec('ROLLBACK');
         continue;
       }
@@ -293,22 +293,22 @@ The properties it relies on, all proven:
 
 - **DDL is transactional in SQLite.** A failed migration rolls back its `ALTER TABLE` _and_ its version bump together, leaving the database at version 3 with no half-added column.
 - **Idempotent**: running it twice applies nothing the second time.
-- **Refuses downgrades**: old code against a newer database throws instead of running against a schema it does not understand.
+- **Refuses downgrades**: old code against a newer database throws instead of running against a schema it does not understand, also when the newer code migrates while the old code waits for the lock.
 - The version is re-checked **under the write lock**, so two processes starting at once do not both apply the same migration.
 
 Migrations that need the 12-step rebuild must turn `foreign_keys` off _outside_ the transaction ([Module 03 § 7](./03-sql-dialect-and-features.md#7-alter-table-and-the-12-step-rebuild)), so they need a variant of this loop that toggles the pragma around `BEGIN` and `COMMIT`.
 
 #### Deterministic migration harness with 12-step table rebuilds and safety gates
 
-For schema transformations beyond `ALTER TABLE ADD COLUMN` (such as renaming columns, altering column types, modifying constraints, or dropping columns in SQLite versions prior to 3.35.0), migration harnesses must execute the official 12-step table rebuild safely:
+For schema transformations beyond `ALTER TABLE ADD COLUMN` (such as a new column type, a new `UNIQUE` or foreign key, or dropping a column before 3.35.0), a migration needs the official 12-step table rebuild:
 
 ```ts
 // table-rebuild-migration.ts - Safe 12-step schema migration harness
 export function rebuildTableMigration(db: Database.Database): void {
   // Step 1: Foreign key enforcement must be disabled outside an active transaction
   db.pragma('foreign_keys = OFF');
-  db.exec('BEGIN IMMEDIATE');
   try {
+    db.exec('BEGIN IMMEDIATE');
     // Step 2: Create temporary table with desired target schema
     db.exec(`
       CREATE TABLE users_new (
@@ -328,7 +328,7 @@ export function rebuildTableMigration(db: Database.Database): void {
     db.exec('DROP TABLE users;');
     db.exec('ALTER TABLE users_new RENAME TO users;');
 
-    // Step 5: Recreate indexes, triggers, and views
+    // Step 5: Recreate every index and trigger of the old table; DROP TABLE removed them
     db.exec('CREATE INDEX idx_users_role ON users (role);');
 
     // Step 6: Post-rebuild integrity verification gate
@@ -338,7 +338,7 @@ export function rebuildTableMigration(db: Database.Database): void {
 
     db.exec('COMMIT');
   } catch (err) {
-    db.exec('ROLLBACK');
+    if (db.inTransaction) db.exec('ROLLBACK');
     throw err;
   } finally {
     // Step 7: Restore foreign key enforcement
@@ -396,6 +396,7 @@ All page-level schemes use the per-page **reserved bytes** for an IV and MAC, wh
 | Per-table checks | whole database only | `integrity_check(table)` (3.33.0+) |
 | Space reports | `sqlite3_analyzer` | `.diskused` (3.54.0) |
 | WAL inspection | PASSIVE checkpoint as a probe | `wal_checkpoint(NOOP)` (3.51.0) |
+| Completeness of `integrity_check` | surplus entries in a partial index were not reported; `quick_check` missed rows of a `WITHOUT ROWID` table in the wrong order | both are reported (3.55.0), so an old file can fail the check for the first time after an upgrade |
 | Restored indexes on expressions after upgrades | – | `REINDEX EXPRESSIONS` (3.53.0) after the 3.52 incident |
 
 ---
@@ -420,13 +421,13 @@ All page-level schemes use the per-page **reserved bytes** for an IV and MAC, wh
 
 - **Naive assumption / failure mode:** A backup routine calls `db.serialize()` on a WAL-mode connection and opens the returned bytes with `new Database(buffer)`.
 - **Mechanism and observable signal:** The serialized image keeps WAL flags in the header (read/write version bytes = 2), so opening it from memory fails because there is no `-wal`/`-shm` companion; switching the source to `journal_mode=DELETE` checkpoints the WAL into the image and makes it openable.
-- **Production practice and trade-off:** Use `VACUUM INTO` or the backup API for live WAL databases, or switch/checkpoint before `serialize()` when an in-memory snapshot is required; the mode switch costs a checkpoint but produces a self-contained image.
+- **Production practice and trade-off:** Use `VACUUM INTO` or the backup API for live WAL databases, or switch the source to `journal_mode=DELETE` before `serialize()` when an in-memory snapshot is required; the mode switch costs a checkpoint but produces a self-contained image.
 
 **Case 2: `PRAGMA data_version` is treated as a self-change counter**
 
 - **Naive assumption / failure mode:** An in-process cache reads `PRAGMA data_version`, performs its own writes, and expects the value to increase every time.
-- **Mechanism and observable signal:** `data_version` changes only when another connection commits; the connection's own commits leave it unchanged, so cache-invalidation logic either never invalidates on external writes (if misread) or thrashes on its own writes.
-- **Production practice and trade-off:** Compare `data_version` before serving cached data and invalidate when it changes; the check costs one cheap pragma per read but detects external commits without polling rows.
+- **Mechanism and observable signal:** `data_version` changes only when another connection commits; the connection's own commits leave it unchanged, so the cache keeps serving the old value after a write through its own connection.
+- **Production practice and trade-off:** Update or drop the cached entry in the code that writes, and compare `data_version` before serving to find the commits of others; the check costs one cheap pragma per read.
 
 **Case 3: A fixed-path `VACUUM INTO` backup fails on the second night**
 
@@ -445,41 +446,48 @@ All page-level schemes use the per-page **reserved bytes** for an IV and MAC, wh
 - **Previous module:** [Module 09: Concurrency in Applications](09-application-concurrency.md)
 - **Next module:** [Module 11: SQLite at the Edge and Distributed SQLite](11-edge-and-distributed-sqlite.md)
 - **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 10, durability, backups and operations.
-- **Cross-track ownership:** [data-systems · Module 06: Durability, WAL and Crash Recovery](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md) and [data-systems · Module 04 §5: Linux Storage Mechanics: The "fsyncgate" Flaw, O_DIRECT and io_uring](../../../architecture/data-systems/modules/04-buffer-management-and-operating-system-io.md#5-linux-storage-mechanics-the-fsyncgate-flaw-o_direct-and-io_uring) own crash-recovery and fsync theory; this track adds SQLite's durability chain, corruption catalogue, backup APIs, `user_version` migrations and changesets.
+- **More about the theory,** optional reading: [data-systems · Module 06: Durability, WAL and Crash Recovery](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md) and [data-systems · Module 04 §5: Linux Storage Mechanics: The "fsyncgate" Flaw, O_DIRECT and io_uring](../../../architecture/data-systems/modules/04-buffer-management-and-operating-system-io.md#5-linux-storage-mechanics-the-fsyncgate-flaw-o_direct-and-io_uring) own crash-recovery and fsync theory; this track adds SQLite's durability chain, corruption catalogue, backup APIs, `user_version` migrations and changesets.
 
 ## Interview Drill
 
 <details><summary>1. How do you back up a SQLite database that is being written to?</summary>
 
-Use `VACUUM INTO 'backup.db'`, which produces a consistent, compact, self-contained copy from one read transaction, or the online backup API, which copies pages incrementally. In WAL mode neither blocks writers for long. For continuous backups with point-in-time recovery, ship WAL frames with a tool like Litestream. Never `cp` the main file while it is in use: it misses WAL-only commits and can capture torn pages.
+Use `VACUUM INTO 'backup.db'`, which produces a consistent, compact, self-contained copy from one read transaction, or the online backup API, which copies pages incrementally. In WAL mode neither blocks writers for long. For continuous backups with point-in-time recovery, use a tool that ships the changes from the WAL, like Litestream. Never `cp` the main file while it is in use: it misses WAL-only commits and can capture torn pages. More in [3. Backing up a live database](#3-backing-up-a-live-database).
+
 </details>
 
 <details><summary>2. Why might an online backup never complete?</summary>
 
-If another connection writes to the source between steps, the backup restarts from the first page at the next step. With small steps on a busy database it can restart forever. Use large steps or a single step (`-1`), run it through the connection that does the writes (whose changes are mirrored instead), or use `VACUUM INTO`.
+If another connection writes to the source between steps, the backup restarts from the first page at the next step. With small steps on a busy database it can restart forever. Use large steps or a single step (`-1`), run it through the connection that does the writes (whose changes are mirrored instead), or use `VACUUM INTO`. More in [3.1 The online backup API](#31-the-online-backup-api).
+
 </details>
 
 <details><summary>3. <code>PRAGMA integrity_check</code> reports errors. What do you do?</summary>
 
-Stop writes and take a copy of the files as they are (including `-wal`). If only indexes are affected, `REINDEX` repairs them. Otherwise salvage with `.recover` into a new database, or restore from the last good backup. Then find the cause using the documented categories (stray writes, network filesystems, deleted journals, failing syncs or hardware), or the corruption will recur.
+Stop writes and take a copy of the files as they are (including `-wal`). If only indexes are affected, `REINDEX` repairs them. Otherwise salvage with `.recover` into a new database, or restore from the last good backup. Then find the cause using the documented categories (stray writes, network filesystems, deleted journals, failing syncs or hardware), or the corruption will recur. More in [2.1 Detecting and repairing corruption](#21-detecting-and-repairing-corruption).
+
 </details>
 
 <details><summary>4. Is a commit durable after <code>COMMIT</code> returns?</summary>
 
-Only as durable as the settings and hardware allow. With `synchronous=FULL` SQLite has called fsync, so the data survives power loss if the OS, hypervisor and drive honour flushes. On macOS that also requires `fullfsync`. With WAL and `synchronous=NORMAL`, the last commits can roll back after power loss, though the database stays consistent. A process crash alone never loses a committed transaction.
+Only as durable as the settings and hardware allow. With `synchronous=FULL` SQLite has called fsync, so the data survives power loss if the OS, hypervisor and drive honour flushes. On macOS that also requires `fullfsync`. With WAL and `synchronous=NORMAL`, the last commits can roll back after power loss, though the database stays consistent. A process crash alone never loses a committed transaction. More in [1. The durability chain](#1-the-durability-chain).
+
 </details>
 
 <details><summary>5. How would you implement schema migrations for an embedded SQLite database?</summary>
 
-Store the schema version in `PRAGMA user_version`. On startup, apply each pending migration in its own `BEGIN IMMEDIATE` transaction together with the version bump (DDL is transactional, so failures roll back cleanly), re-check the version under the write lock to avoid double application by concurrent processes, run `foreign_key_check`, and refuse to run when the database version is newer than the code knows. Table rebuilds need foreign keys toggled outside the transaction.
+Store the schema version in `PRAGMA user_version`. On startup, apply each pending migration in its own `BEGIN IMMEDIATE` transaction together with the version bump (DDL is transactional, so failures roll back cleanly), re-check the version under the write lock to avoid double application by concurrent processes, run `foreign_key_check` and roll back if it returns a row, and refuse to run when the database version is newer than the code knows. Table rebuilds need foreign keys toggled outside the transaction. More in [5. Schema migrations with `user_version`](#5-schema-migrations-with-user_version).
+
 </details>
 
 <details><summary>6. What is a changeset, and what is a conflict when applying one?</summary>
 
-A serialised record, produced by the session extension, of row-level changes to tables with primary keys: operation, primary key, old values and new values. When applied to another database, a change conflicts if the target row is missing, already exists, or its current values differ from the recorded old values. The conflict handler decides whether to omit the change, replace the row, or abort the whole application.
+A serialised record, produced by the session extension, of row-level changes to tables with primary keys: operation, primary key, old values and new values. When applied to another database, an insert conflicts if the row already exists, and an update or delete conflicts if the row is missing or its current values differ from the recorded old values. The conflict handler decides whether to omit the change, replace the row, or abort the whole application. More in [6. Sessions and changesets](#6-sessions-and-changesets).
+
 </details>
 
 <details><summary>7. How can an application cheaply detect that another process changed the database?</summary>
 
-`PRAGMA data_version` returns a value that changes whenever another connection commits, and not for the connection's own commits. Checking it before reading from an in-process cache allows precise invalidation without polling the data.
+`PRAGMA data_version` returns a value that changes whenever another connection commits, and not for the connection's own commits. Checking it before reading from an in-process cache allows precise invalidation without polling the data. More in [4. Monitoring](#4-monitoring).
+
 </details>

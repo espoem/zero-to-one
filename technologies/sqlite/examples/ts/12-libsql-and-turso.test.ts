@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { createClient, type Client } from '@libsql/client';
 import { connect, type Database } from '@tursodatabase/database';
 import { BUNDLED, tempDir } from './lib/helpers.ts';
+import { concurrentTx } from './lib/12-mvcc-retry.ts';
 import { mvccConflict } from './lib/12-mvcc.ts';
 
 const tmp = tempDir();
@@ -103,7 +104,7 @@ async function turso(path: string): Promise<Database> {
   return db;
 }
 
-describe('Turso Database (@tursodatabase/database 0.8.3, Rust rewrite)', () => {
+describe('Turso Database (@tursodatabase/database 0.8.4, Rust rewrite)', () => {
   test('MVCC: BEGIN CONCURRENT lets two connections commit disjoint rows at the same time', async () => {
     const path = tmp.file('mvcc.db');
     const a = await turso(path);
@@ -134,19 +135,57 @@ describe('Turso Database (@tursodatabase/database 0.8.3, Rust rewrite)', () => {
     // The conflict already ended b's transaction: an explicit ROLLBACK now fails.
     await assert.rejects(b.exec('ROLLBACK'), /no transaction is active/);
     await a.exec('COMMIT');
-    // The documented pattern: retry the whole transaction.
-    for (let attempt = 0; ; attempt++) {
-      try {
-        await b.exec('BEGIN CONCURRENT');
-        await b.exec('UPDATE h SET n = n + 1 WHERE id = 1');
-        await b.exec('COMMIT');
-        break;
-      } catch (e) {
-        await b.exec('ROLLBACK').catch(() => {});
-        if (attempt > 5 || !/conflict|busy/i.test(String(e))) throw e;
+    // The documented pattern: retry the whole transaction. The first attempt meets another conflict.
+    let runs = 0;
+    await concurrentTx(b, async (tx) => {
+      runs++;
+      if (runs === 1) {
+        await a.exec('BEGIN CONCURRENT');
+        await a.exec('UPDATE h SET n = n + 1 WHERE id = 1');
       }
-    }
-    assert.deepEqual(await a.get('SELECT n FROM h WHERE id = 1'), { n: 2 }, 'no lost update');
+      try {
+        await tx.exec('UPDATE h SET n = n + 1 WHERE id = 1');
+      } finally {
+        if (runs === 1) await a.exec('COMMIT');
+      }
+    });
+    assert.equal(runs, 2);
+    assert.deepEqual(await a.get('SELECT n FROM h WHERE id = 1'), { n: 3 }, 'no lost update');
+  });
+
+  test('negative: MVCC allows write skew, because the two transactions write different rows', async () => {
+    const path = tmp.file('skew.db');
+    const a = await turso(path);
+    await a.exec("PRAGMA journal_mode = 'mvcc'");
+    await a.exec('CREATE TABLE doctor(id INTEGER PRIMARY KEY, on_call INTEGER)');
+    await a.exec('INSERT INTO doctor VALUES (1, 1), (2, 1)');
+    const b = await turso(path);
+    const onCall = 'SELECT count(*) AS n FROM doctor WHERE on_call = 1';
+    await a.exec('BEGIN CONCURRENT');
+    await b.exec('BEGIN CONCURRENT');
+    // Each one checks the rule "somebody else stays on call" in its own snapshot.
+    assert.deepEqual(await a.get(onCall), { n: 2 });
+    assert.deepEqual(await b.get(onCall), { n: 2 });
+    await a.exec('UPDATE doctor SET on_call = 0 WHERE id = 1');
+    await b.exec('UPDATE doctor SET on_call = 0 WHERE id = 2');
+    await a.exec('COMMIT');
+    await b.exec('COMMIT');
+    assert.deepEqual(await a.get(onCall), { n: 0 }, 'nobody is on call');
+  });
+
+  test('concurrentTx rolls back and does not repeat after an error that is not a conflict', async () => {
+    const db = await turso(':memory:');
+    await db.exec("PRAGMA journal_mode = 'mvcc'");
+    await db.exec('CREATE TABLE h(id INTEGER PRIMARY KEY)');
+    let runs = 0;
+    const work = concurrentTx(db, async (tx) => {
+      runs++;
+      await tx.exec('INSERT INTO h VALUES (1)');
+      throw new Error('bug in the callback');
+    });
+    await assert.rejects(work, /bug in the callback/);
+    assert.equal(runs, 1);
+    assert.deepEqual(await db.get('SELECT count(*) AS n FROM h'), { n: 0 });
   });
 
   test('built-in CDC: capture_data_changes_conn records changes in turso_cdc', async () => {
@@ -173,6 +212,25 @@ describe('Turso Database (@tursodatabase/database 0.8.3, Rust rewrite)', () => {
       { d: 1 },
     );
     await assert.rejects(db.exec('CREATE VIRTUAL TABLE f USING fts5(a)'), /no such module: fts5/);
+  });
+
+  test('window functions, custom frames and FILTER run, although COMPAT.md lists them as missing', async () => {
+    const db = await connect(':memory:');
+    await db.exec('CREATE TABLE a(n INTEGER)');
+    await db.exec('INSERT INTO a VALUES (1), (2), (3), (4)');
+    const column = async (expr: string) =>
+      ((await db.all(`SELECT ${expr} AS x FROM a`)) as { x: number | null }[]).map((r) => r.x);
+    assert.deepEqual(await column('ntile(2) OVER (ORDER BY n)'), [1, 1, 2, 2]);
+    assert.deepEqual(await column('lag(n) OVER (ORDER BY n)'), [null, 1, 2, 3]);
+    assert.deepEqual(await column('lead(n) OVER (ORDER BY n)'), [2, 3, 4, null]);
+    assert.deepEqual(await column('cume_dist() OVER (ORDER BY n)'), [0.25, 0.5, 0.75, 1]);
+    assert.deepEqual(await column('percent_rank() OVER (ORDER BY n)'), [0, 1 / 3, 2 / 3, 1]);
+    assert.deepEqual(
+      await column('sum(n) OVER (ORDER BY n ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)'),
+      [1, 3, 5, 7],
+    );
+    assert.deepEqual(await column('count(*) FILTER (WHERE n > 1)'), [3]);
+    await db.close();
   });
 
   test('local encryption at rest: the file has no SQLite header and no plaintext', async () => {

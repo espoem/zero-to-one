@@ -1,6 +1,7 @@
 // Module 08: FTS5, R*Tree, virtual tables and application-defined functions.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import sqlite3InitModule from '@sqlite.org/sqlite-wasm';
 import { DatabaseSync } from 'node:sqlite';
 import { open, scalar, plan, errorCode, type Db } from './lib/helpers.ts';
 import { referenceBm25, fts5Structure, segmentCount, rowLengths } from './lib/fts5-internals.ts';
@@ -226,6 +227,11 @@ describe('application-defined functions, aggregates and table-valued functions',
       col(db, 'SELECT sumsq(x) OVER (ORDER BY x ROWS 1 PRECEDING) FROM s'),
       [1, 5, 13, 25],
     );
+    db.aggregate('plain', { start: 0, step: (acc: number, x: number) => acc + x });
+    assert.throws(
+      () => db.prepare('SELECT plain(x) OVER (ORDER BY x) FROM s'),
+      /may not be used as a window function/,
+    );
   });
 
   test('a table-valued function implemented in JavaScript (generate_series for library builds)', () => {
@@ -415,6 +421,7 @@ describe('trigram tokenizer details and Geopoly', () => {
     db.exec("INSERT INTO tg VALUES ('sqlite')");
     assert.equal(scalar(db, "SELECT count(*) FROM tg WHERE tg MATCH 'sq'"), 0);
     assert.equal(scalar(db, "SELECT count(*) FROM tg WHERE tg MATCH 'sql'"), 1);
+    assert.equal(scalar(db, "SELECT count(*) FROM tg WHERE x LIKE '%sq%'"), 1, 'full scan');
   });
 
   test('Geopoly: exact polygon predicates on top of the R*Tree bounding box', () => {
@@ -576,4 +583,17 @@ describe('external content: the delete command must receive the OLD values', () 
     db.exec("INSERT INTO f(f, rank) VALUES ('integrity-check', 1)");
     assert.deepEqual(col(db, "SELECT rowid FROM f WHERE f MATCH 'alpha'"), []);
   });
+});
+
+test('FTS5 secure-delete on a contentless-delete table: ignored before 3.55, an error since', async () => {
+  const { oo1 } = await sqlite3InitModule();
+  const wasm = new oo1.DB(':memory:', 'c');
+  const native = open();
+  const table = "CREATE VIRTUAL TABLE f USING fts5(x, content='', contentless_delete=1)";
+  const option = "INSERT INTO f(f, rank) VALUES ('secure-delete', 1)";
+  native.exec(table);
+  native.exec(option);
+  wasm.exec(table);
+  assert.throws(() => wasm.exec(option), /may not be used with a contentless_delete=1 table/);
+  wasm.close();
 });

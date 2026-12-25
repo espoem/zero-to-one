@@ -2,7 +2,7 @@
 
 SQLite's SQL has grown a great deal in the last eight years. Window functions arrived in 3.25 (2018), UPSERT in 3.24, `RETURNING` and `DROP COLUMN` in 3.35 (2021), the `->`/`->>` JSON operators in 3.38 (2022), `RIGHT` and `FULL OUTER JOIN` in 3.39, binary JSONB in 3.45 (2024), and `ALTER COLUMN ... SET NOT NULL` in 3.53 (2026). Tutorials written against older releases teach workarounds for problems that no longer exist. This module teaches the current dialect, explains the semantics where SQLite differs from PostgreSQL, and shows exactly which version introduced each feature, so that you can tell what an older binding will reject.
 
-> **Owned elsewhere.** Relational algebra and query-language theory: [data-systems Module 01](../../../architecture/data-systems/modules/01-data-models-and-query-languages.md). Window-function frame theory is covered for PostgreSQL in [technologies/postgres Module 04](../../postgres/modules/04-advanced-sql-ctes-and-window-functions.md); this module covers the SQLite surface and its differences.
+> **More about the theory,** optional reading. You do not need it for this track. Relational algebra and query-language theory: [data-systems Module 01](../../../architecture/data-systems/modules/01-data-models-and-query-languages.md). Window-function frame theory is covered for PostgreSQL in [technologies/postgres Module 04](../../postgres/modules/04-advanced-sql-ctes-and-window-functions.md); this module covers the SQLite surface and its differences.
 
 Proofs: [`examples/ts/03-sql-dialect-and-features.test.ts`](../examples/ts/03-sql-dialect-and-features.test.ts), including the 3.54 date modifiers on `node:sqlite`.
 
@@ -17,10 +17,75 @@ SQLite implements most of SQL-92 plus a large set of later standard features and
 | `GRANT` / `REVOKE` | No users. Access control is file permissions, or the authorizer callback for untrusted SQL. |
 | Stored procedures | The application _is_ the server; use application-defined functions ([Module 08](./08-extensions-fts5-rtree-and-virtual-tables.md#6-application-defined-functions-and-aggregates)). |
 | Writing to views | Only through `INSTEAD OF` triggers. |
-| Some `ALTER TABLE` forms | Changing a type or adding most constraints needs the 12-step rebuild (§ 7). |
+| Some `ALTER TABLE` forms | Changing a type or adding a `UNIQUE` or foreign key needs the 12-step rebuild (§ 7). |
 | `FOR UPDATE` row locks | Pointless with one writer. Use `BEGIN IMMEDIATE` ([Module 05](./05-transactions-locking-and-rollback-journal.md)). |
 
 And it adds things the standard lacks: `INSERT OR REPLACE` and the other conflict clauses ([Module 02](./02-type-system-and-schema.md#41-the-on-conflict-algorithms)), bare columns in aggregates (§ 8.1), `GLOB`, `iif()`, the `->>` operator, and optional `LIMIT` on `UPDATE`/`DELETE` (compile option `SQLITE_ENABLE_UPDATE_DELETE_LIMIT`, which better-sqlite3 enables).
+
+---
+
+## The order in which a query is evaluated
+
+SQL is written in one order and evaluated in another. The order below defines the result. The planner may do the work differently, as long as the result is the same.
+
+```mermaid
+flowchart TD
+    A["1. FROM and JOIN: combine rows"] --> B["2. WHERE: keep rows"]
+    B --> C["3. GROUP BY: one row per group"]
+    C --> D["4. HAVING: keep groups"]
+    D --> E["5. SELECT: compute columns and window functions"]
+    E --> F["6. DISTINCT, then UNION and the like"]
+    F --> G["7. ORDER BY: sort"]
+    G --> H["8. LIMIT and OFFSET: cut"]
+```
+
+Four rules follow from this list. The test `"WHERE sees SELECT aliases in SQLite, but no aggregates"` checks the first two:
+
+- `WHERE total > 100` with an alias `total` from `SELECT` is an error in standard SQL, because step 2 comes before step 5. SQLite accepts it: it replaces the alias with its expression. The query then fails when you move it to PostgreSQL, so repeat the expression.
+- `WHERE count(*) > 1` fails with "misuse of aggregate", because groups do not exist yet. A condition on an aggregate belongs in `HAVING`. A condition on a plain column belongs in `WHERE`, where it removes rows before the grouping work.
+- A window function cannot stand in `WHERE`. Wrap the query and filter outside (§ 6).
+- Without `ORDER BY` the order of the rows is undefined, also when it has always looked sorted.
+
+### What each join keeps
+
+| Join | Rows in the result |
+| --- | --- |
+| `INNER JOIN` | Pairs that match |
+| `LEFT JOIN` | The same pairs, and each left row without a match, with `NULL` on the right |
+| `RIGHT JOIN`, `FULL JOIN` | The same for the right side, or for both |
+| `CROSS JOIN` | Every pair |
+| `WHERE EXISTS (…)` | Each left row at most once, if a match exists (semi-join) |
+| `WHERE NOT EXISTS (…)` | Each left row without a match (anti-join) |
+
+Two mistakes give wrong numbers without an error.
+
+**A filter turns `LEFT JOIN` into `INNER JOIN`.** Customers with their paid orders, including customers without any:
+
+```sql
+-- Wrong: for a customer without orders o.status is NULL, and WHERE removes the row.
+SELECT c.name, o.id FROM customers c LEFT JOIN orders o ON o.customer_id = c.id
+WHERE o.status = 'paid';
+
+-- Right: the condition says which rows match, not which rows stay.
+SELECT c.name, o.id FROM customers c LEFT JOIN orders o ON o.customer_id = c.id AND o.status = 'paid';
+```
+
+**Two joins multiply rows.** An order with two lines and two payments gives four rows, so both sums are doubled:
+
+```sql
+-- Wrong: every line appears once per payment.
+SELECT o.id, sum(l.price), sum(p.amount)
+FROM orders o JOIN lines l ON l.order_id = o.id JOIN payments p ON p.order_id = o.id
+GROUP BY o.id;
+
+-- Right: aggregate each side first, then join one row to one row.
+SELECT o.id, l.total, p.paid
+FROM orders o
+LEFT JOIN (SELECT order_id, sum(price) AS total FROM lines GROUP BY order_id) l ON l.order_id = o.id
+LEFT JOIN (SELECT order_id, sum(amount) AS paid FROM payments GROUP BY order_id) p ON p.order_id = o.id;
+```
+
+`sum(DISTINCT price)` is no repair: two lines with the same price would count once. The tests `"a filter in WHERE drops the unmatched rows of a LEFT JOIN"` and `"joining two child tables doubles both sums"` show both mistakes.
 
 ---
 
@@ -34,23 +99,22 @@ A recursive CTE `WITH RECURSIVE r AS (initial UNION [ALL] recursive)` is evaluat
 
 ```text
 EVAL-RECURSIVE-CTE(initial, recursive, union_all)
-  // invariant: every row in R has been fed to `recursive` once, and UNION only enqueues unseen rows
+  // invariant: every row in R has been fed to `recursive` once; with UNION, no row is in R twice
   1  Q ← rows(initial)                        ▹ the queue
-  2  R ← ∅                                     ▹ the result
-  3  while Q ≠ ∅                               ▹ invariant: every row in R has been fed to `recursive` once
+  2  R ← ∅                                     ▹ the result: a list, because UNION ALL keeps duplicates
+  3  while Q ≠ ∅ and |R| < LIMIT                ▹ no LIMIT: ∞; invariant: every row in R has been fed to `recursive` once
   4      x ← extract one row from Q           ▹ FIFO, or by ORDER BY if the CTE has one
   5      if not union_all and x ∈ R: continue ▹ UNION discards duplicates, which ends cycles
   6      R ← R ∪ {x}
   7      Q ← Q ∪ rows(recursive with r bound to the single row x)
-  8      if LIMIT reached: break
-  9  return R
+  8  return R
 ```
 
 **Optimizations:** maintaining a deduplication set for `UNION` costs O(|R|) space but gives O(1) duplicate checks, turning cycle termination from exponential blow-up into one visit per distinct row; `UNION ALL` skips the set to save hashing space at the cost of needing a `LIMIT` or depth predicate. The queue is FIFO by default (breadth-first); an `ORDER BY` inside the recursive CTE makes extraction a priority-queue pop at O(log |Q|). Implemented in [`../examples/ts/lib/03-recursive-cte.ts`](../examples/ts/lib/03-recursive-cte.ts). Complexity: O((|R| + |E|) log |Q|) time in the worst case with ordering, O(|R| + |Q|) space.
 
 Two properties follow:
 
-- **`UNION` terminates on cyclic graphs** because a row already seen is discarded; `UNION ALL` on a cycle loops until a `LIMIT` or a `WHERE depth < n` stops it. The test walks a 3-node cycle with `UNION` and gets exactly three rows.
+- **`UNION` terminates on cyclic graphs** because a row already seen is discarded, as long as the row has no column that changes on every round, such as a depth or a path; `UNION ALL` on a cycle loops until a `LIMIT` or a `WHERE depth < n` stops it. The test walks a 3-node cycle with `UNION` and gets exactly three rows.
 - **The recursive step sees one row at a time**, so the recursive part may reference the CTE only once and cannot use aggregates over it.
 
 An `ORDER BY` inside the recursive CTE turns the queue into a priority queue. `ORDER BY depth DESC` gives depth-first traversal; the default FIFO order gives breadth-first. This is SQLite-specific behaviour, documented on the same page.
@@ -138,7 +202,7 @@ Every `json_*` function accepts either form as input. The `jsonb_*` variants ret
 | `doc ->> '$.a.b[#-1].c'` | indexing from the end with `#-N` | `'x'` |
 | `json_extract(doc, '$.a')` | SQL value for scalars, JSON text for containers |  |
 
-`->` and `->>` also accept a bare key or integer on the right (`doc ->> 'n'`, `arr -> 0`), matching PostgreSQL and MySQL.
+`->` and `->>` also accept a bare key or integer on the right (`doc ->> 'n'`, `arr -> 0`), as in PostgreSQL. MySQL accepts only a path such as `'$.n'`.
 
 ### 4.2 Table-valued and aggregate JSON
 
@@ -168,7 +232,7 @@ The query must use the _same expression_ as the index, written the same way ([Mo
 
 ## 5. Date and time
 
-SQLite has no date type ([Module 02](./02-type-system-and-schema.md#11-formal-model)). It has seven functions over three representations ([lang_datefunc](https://www.sqlite.org/lang_datefunc.html)): `date()`, `time()`, `datetime()`, `julianday()`, `unixepoch()`, `strftime()` and `timediff()`. Each takes a time value and zero or more modifiers.
+SQLite has no date type ([Module 02](./02-type-system-and-schema.md#11-formal-model)). It has seven functions over three representations ([lang_datefunc](https://www.sqlite.org/lang_datefunc.html)): `date()`, `time()`, `datetime()`, `julianday()`, `unixepoch()`, `strftime()` and `timediff()`. Most take a time value and zero or more modifiers; `strftime()` takes the format first, and `timediff()` takes two time values and no modifiers.
 
 | Representation | Example | Best for |
 | --- | --- | --- |
@@ -186,16 +250,16 @@ Rules that cause bugs:
 
 ### 5.1 New in 3.54.0
 
-| Modifier | Effect | Example (proven on `node:sqlite` 3.54.0) |
+| Modifier | Effect | Example (proven on `node:sqlite` 3.54.1) |
 | --- | --- | --- |
 | `end of month` / `end of year` / `end of day` | Shift forward to the last millisecond of the unit. | `date('2026-02-10', 'end of month')` → `'2026-02-28'`; `datetime('2026-02-10 08:00', 'end of day', 'subsec')` → `'2026-02-10 23:59:59.999'` |
 | `weekday -N` (N = 0..6) | Move **backward** to the most recent weekday N (0 = Sunday), or stay if already on it. | `date('2026-01-01', 'end of year', 'weekday -5')` → `'2026-12-25'`, the last Friday of 2026 |
 
-On better-sqlite3 (3.53.4) and libSQL (3.45.1) these return `NULL`. That is the canonical example of why this track asserts versions.
+On libSQL (3.45.1) these return `NULL`, as on every engine before 3.54. That is the canonical example of why this track asserts versions.
 
 ### 5.2 `timediff()` and `printf`
 
-`timediff(A, B)` (3.43+) returns a human-readable `±YYYY-MM-DD HH:MM:SS.SSS` such that `datetime(A) = datetime(B, timediff(A, B))`. It is not an exact day count: February and March both come out as "1 month". Use `julianday(B) - julianday(A)` for exact spans.
+`timediff(A, B)` (3.43+) returns a human-readable `±YYYY-MM-DD HH:MM:SS.SSS` such that `datetime(A) = datetime(B, timediff(A, B))`. It is not an exact day count: February and March both come out as "1 month". Use `julianday(A) - julianday(B)` for exact spans.
 
 `format()` (alias `printf()`) gained two conversions in 3.54.0 that render a value as a JSON string: `%j` escapes it without the surrounding quotes and `%J` produces a complete JSON string literal. The test shows `say "hi"` becoming `say \"hi\"` and `"say \"hi\""`. They are useful for building JSON with string formatting, although `json_quote()` and `json_object()` remain the safer tools.
 
@@ -229,10 +293,11 @@ The schema is stored as the original `CREATE` text ([Module 02](./02-type-system
 
 | Form | Since | Rewrites the table? | Restrictions |
 | --- | --- | --- | --- |
-| `RENAME TO new` | always | no | Since 3.26 references in triggers and views are rewritten. `legacy_alter_table=ON` restores the old behaviour. |
+| `RENAME TO new` | always | no | Since 3.25 references in triggers and views are rewritten, and since 3.26 always in foreign keys. `legacy_alter_table=ON` restores the old behaviour. |
 | `RENAME COLUMN a TO b` | 3.25.0 | no | Rewrites indexes, triggers and views that mention the column (proven). |
 | `ADD COLUMN` | always | no | No `PRIMARY KEY` or `UNIQUE`; no `STORED` generated column (proven in Module 02); a `NOT NULL` column needs a non-NULL default; added `CHECK` constraints are tested against existing rows (3.37+). |
 | `DROP COLUMN` | 3.35.0 | **yes** | Fails if the column is a primary key, `UNIQUE`, indexed, in a partial-index `WHERE`, in another column's `CHECK`, in a foreign key, in a generated column, or in a trigger or view. The error names the dependent object, for example "error in index t_a after drop column" (proven). |
+| `ADD CONSTRAINT n CHECK (...)` / `DROP CONSTRAINT n` | **3.53.0** | no (validates rows) | Only `CHECK` can be added, and it fails if an existing row breaks it (proven). |
 | `ALTER COLUMN c SET NOT NULL` / `DROP NOT NULL` | **3.53.0** | no (validates rows) | `SET` fails if existing rows hold NULL (proven); if the column is already NOT NULL, the new constraint replaces the old one, which may have a different conflict clause. |
 
 Everything else (changing a type, adding a `UNIQUE` or foreign key, making a table STRICT, changing the primary key) requires the **generalised 12-step procedure** from [lang_altertable § 7](https://www.sqlite.org/lang_altertable.html#otheralter):
@@ -241,14 +306,14 @@ Everything else (changing a type, adding a `UNIQUE` or foreign key, making a tab
 REBUILD-TABLE(X, new_definition)
   1  if foreign keys are enabled: PRAGMA foreign_keys = OFF     ▹ must happen OUTSIDE the transaction
   2  BEGIN
-  3  saved ← SELECT type, sql FROM sqlite_schema WHERE tbl_name = 'X' (indexes, triggers, views)
+  3  saved ← SELECT type, sql FROM sqlite_schema WHERE tbl_name = 'X' AND type IN ('index', 'trigger') AND sql IS NOT NULL
   4  CREATE TABLE new_X (new_definition)
   5  INSERT INTO new_X SELECT ... FROM X                       ▹ transform values here
   6  DROP TABLE X
   7  ALTER TABLE new_X RENAME TO X
   8  re-create every object in saved
-  9  re-create any views that referenced X
- 10  if foreign keys were enabled: PRAGMA foreign_key_check     ▹ must return no rows
+  9  drop and re-create the views on X that the change affects ▹ DROP TABLE does not drop views
+ 10  if foreign keys were enabled: PRAGMA foreign_key_check     ▹ any row: ROLLBACK
  11  COMMIT
  12  if foreign keys were enabled: PRAGMA foreign_keys = ON
 ```
@@ -291,7 +356,7 @@ All join types are supported since 3.39.0, including `RIGHT JOIN` and `FULL OUTE
 
 ### 8.5 Triggers and views
 
-Triggers fire `BEFORE`, `AFTER` or `INSTEAD OF` (views only), `FOR EACH ROW` only; there are no statement-level triggers. `RAISE(ABORT | FAIL | ROLLBACK | IGNORE, msg)` aborts from a trigger; since 3.47 the message can be any expression. Triggers are not recursive unless `PRAGMA recursive_triggers = ON`. TEMP triggers may reference main-schema tables since 3.53.0.
+Triggers fire `BEFORE`, `AFTER` or `INSTEAD OF` (views only), `FOR EACH ROW` only; there are no statement-level triggers. `RAISE(ABORT, msg)` stops the statement with an error and undoes its changes; `FAIL` keeps the changes made so far, and `ROLLBACK` ends the whole transaction; since 3.47 the message can be any expression. `RAISE(IGNORE)` takes no message and skips the current row without an error. Triggers are not recursive unless `PRAGMA recursive_triggers = ON`. TEMP triggers may reference main-schema tables since 3.53.0.
 
 Views are read-only stored queries; writing through them needs `INSTEAD OF` triggers. There are no materialised views: use a table refreshed by triggers or by a job.
 
@@ -312,7 +377,7 @@ The NULL-propagation of `||` is a classic bug in display-name expressions such a
 
 ### 8.7 Math, statistics and aggregates
 
-The math functions (`sqrt`, `pow`, `ln`, `log10`, `floor`, `ceil`, `pi`, trigonometry) exist only when the library is compiled with `SQLITE_ENABLE_MATH_FUNCTIONS`. The upstream amalgamation build enables them by default, and so do better-sqlite3 and `node:sqlite`. `median()`, `percentile()`, `percentile_cont()` and `percentile_disc()` were CLI-only from 3.47, and from 3.51 are part of the amalgamation behind `SQLITE_ENABLE_PERCENTILE`, which both Node bindings enable. `total()` is SQLite's NULL-safe sum: it returns `0.0` instead of NULL for an empty set, and it never overflows (it uses floating point). `group_concat(x, sep)` and its standard alias `string_agg()` (3.44) concatenate with an optional `ORDER BY` inside the call (3.44).
+The math functions (`sqrt`, `pow`, `ln`, `log10`, `floor`, `ceil`, `pi`, trigonometry) exist only when the library is compiled with `SQLITE_ENABLE_MATH_FUNCTIONS`. The amalgamation leaves this option off, but better-sqlite3 and `node:sqlite` set it. `median()`, `percentile()`, `percentile_cont()` and `percentile_disc()` were CLI-only from 3.47, and from 3.51 are part of the amalgamation behind `SQLITE_ENABLE_PERCENTILE`, which both Node bindings enable. `total()` is SQLite's NULL-safe sum: it returns `0.0` instead of NULL for an empty set, and it never overflows (it uses floating point). `group_concat(x, sep)` and its standard alias `string_agg()` (3.44) concatenate with an optional `ORDER BY` inside the call (3.44).
 
 ---
 
@@ -337,8 +402,10 @@ The math functions (`sqrt`, `pow`, `ln`, `log10`, `floor`, `ceil`, `pi`, trigono
 | `jsonb_each`, `jsonb_tree` | 3.51.0 | 2025-11 | No such function. |
 | `SET`/`DROP NOT NULL`, `json_array_insert`, `REINDEX EXPRESSIONS` | 3.53.0 | 2026-04 | Rebuild needed / no such function. |
 | `end of`, `weekday -N`, `%j` / `%J` | 3.54.0 | 2026-10 | **NULL** (modifiers) or empty output, silently. |
+| JSON5 keys such as `Infinity` without quotes | 3.55.0 | 2026-12 | "malformed JSON". |
+| `RENAME COLUMN` refuses a column that a view joins with `USING` | 3.55.0 | 2026-12 | An error as well, but one that names a broken view instead of the cause. |
 
-Reading the libSQL row of the README against this table explains most "works locally, fails on Turso" reports: its 3.45.1 base predates everything from 3.46 onward ([Module 12](./12-libsql-and-turso.md)).
+Reading the libSQL row of the README against this table explains most "works locally, fails on Turso Cloud" reports, because that platform runs libSQL: its 3.45.1 base predates everything from 3.46 onward ([Module 12](./12-libsql-and-turso.md)).
 
 ---
 
@@ -346,7 +413,7 @@ Reading the libSQL row of the README against this table explains most "works loc
 
 1. **Silent `NULL` from a date modifier** that your binding does not know, or that you misspelled. Proven. Guard with a `CHECK (col IS NOT NULL)` on derived dates, or validate in code.
 2. **Month-end arithmetic overflow.** Billing dates computed with `'+1 month'` on the 31st roll into the next-but-one month. Proven. Use `'floor'`, or anchor at `'start of month'`.
-3. **`DROP TABLE` during a migration deletes children**, because foreign keys were on. Proven. Follow the 12-step order exactly.
+3. **`DROP TABLE` during a migration deletes children**, because foreign keys were on and the reference says `ON DELETE CASCADE`. Proven. Follow the 12-step order exactly.
 4. **`INSERT OR REPLACE` used as an upsert** resets columns and fires cascades. Proven.
 5. **A huge `DELETE ... RETURNING` read with `.get()`.** All rows are deleted on the first step even if you read one result.
 6. **Running totals that jump on ties**, because the default frame is `RANGE` with peers. Proven. Use `ROWS` or a unique tiebreaker.
@@ -377,8 +444,8 @@ Reading the libSQL row of the README against this table explains most "works loc
 
 ## Expert and Niche Boundary Cases
 
-- **Default RANGE frame double-counts tied sort keys — Trigger:** `sum(amount) OVER (ORDER BY day)` runs on data where day 2 appears twice. **Observable signal:** Both day-2 rows show 35, the sum including both peers, while `ROWS BETWEEN 1 PRECEDING AND CURRENT ROW` yields 30 and 25 for the same rows. **Blast radius:** Running balances and financial rollups jump at every tie. **Decision/containment rule:** Use an explicit `ROWS` frame or add a unique tiebreaker to `ORDER BY` whenever peer rows exist. Proof: [`../examples/ts/03-sql-dialect-and-features.test.ts`](../examples/ts/03-sql-dialect-and-features.test.ts) › `"ROWS, RANGE and GROUPS frames differ on ties"` — asserts the three frame results `[10,30,25,35,45]`, `[10,35,35,55,45]` and `[10,35,35,55,45]`.
-- **Multiple ON CONFLICT clauses resolve in declared order — Trigger:** An upsert lists `ON CONFLICT(id) DO NOTHING` before `ON CONFLICT(email) DO UPDATE`, and the inserted row collides on both keys. **Observable signal:** Only row id 1 survives with `hits = 1`; the id-2 insert is discarded by the first clause and the second clause updates the existing email row instead of inserting id 2. **Blast radius:** Idempotent ingestion silently maps or drops rows depending on clause order. **Decision/containment rule:** Order conflict clauses from most specific to most general, keep at most one targetless fallback last, and test dual-conflict inputs explicitly. Proof: [`../examples/ts/03-sql-dialect-and-features.test.ts`](../examples/ts/03-sql-dialect-and-features.test.ts) › `"multiple ON CONFLICT clauses are tried in order (3.35+)"` — asserts the result row `[1, 1]` after a two-key conflict.
+- **Default RANGE frame double-counts tied sort keys — Trigger:** `sum(amount) OVER (ORDER BY day)` runs on data where day 2 appears twice. **Observable signal:** Both day-2 rows show 35, the sum including both peers, while `ROWS BETWEEN 1 PRECEDING AND CURRENT ROW` yields 30 and 25 for the same rows. **Blast radius:** Running balances and financial rollups jump at every tie. **Decision/containment rule:** Use an explicit `ROWS` frame or add a unique tiebreaker to `ORDER BY` whenever peer rows exist. Proof: [`../examples/ts/03-sql-dialect-and-features.test.ts`](../examples/ts/03-sql-dialect-and-features.test.ts) › `"ROWS, RANGE and GROUPS frames differ on ties"` — asserts the results of the three frames `BETWEEN 1 PRECEDING AND CURRENT ROW`: `[10,30,25,35,45]`, `[10,35,35,55,45]` and `[10,35,35,55,45]`.
+- **Multiple ON CONFLICT clauses resolve in declared order — Trigger:** An upsert lists `ON CONFLICT(id) DO NOTHING` before `ON CONFLICT(email) DO UPDATE`, and the new row (id 2) collides only on `email`. **Observable signal:** Only row id 1 survives with `hits = 1`; the first clause does not match, so the second clause updates the existing row instead of inserting id 2. **Blast radius:** Idempotent ingestion silently maps or drops rows depending on clause order. **Decision/containment rule:** Order conflict clauses from most specific to most general, keep at most one targetless fallback last, and test dual-conflict inputs explicitly. Proof: [`../examples/ts/03-sql-dialect-and-features.test.ts`](../examples/ts/03-sql-dialect-and-features.test.ts) › `"multiple ON CONFLICT clauses are tried in order (3.35+)"` — asserts the result row `[1, 1]` after a two-key conflict.
 - **`INSERT OR REPLACE` wipes unmentioned columns — Trigger:** A row with custom `note = 'custom'` is replaced by `INSERT OR REPLACE (k, n) VALUES ('a', 2)` that omits `note`. **Observable signal:** `note` reverts to its default `'kept'` because the old row was deleted and a new one inserted. **Blast radius:** Lost columns, changed rowids and foreign-key cascades on every "upsert". **Decision/containment rule:** Use `INSERT ... ON CONFLICT DO UPDATE` for in-place updates; reserve `OR REPLACE` for deliberate delete-plus-insert semantics. Proof: [`../examples/ts/03-sql-dialect-and-features.test.ts`](../examples/ts/03-sql-dialect-and-features.test.ts) › `"negative: INSERT OR REPLACE resets columns it does not mention"` — asserts `note` becomes `'kept'` after the replace.
 
 ## Continuity
@@ -386,41 +453,48 @@ Reading the libSQL row of the README against this table explains most "works loc
 - **Previous module:** [Module 02: Type System and Schema](02-type-system-and-schema.md)
 - **Next module:** [Module 04: The File Format and B-Trees](04-file-format-and-b-trees.md)
 - **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 3, SQL dialect and version-gated features.
-- **Cross-track ownership:** [postgres · Module 04 §5: Window Frames in Depth: `ROWS`, `RANGE` & `GROUPS`](../../postgres/modules/04-advanced-sql-ctes-and-window-functions.md#5-window-frames-in-depth-rows-range--groups) owns general window-frame theory; this track adds SQLite's frame behaviour, CTE fixpoint semantics and dialect version table.
+- **More about the theory,** optional reading: [postgres · Module 04 §5: Window Frames in Depth: `ROWS`, `RANGE` & `GROUPS`](../../postgres/modules/04-advanced-sql-ctes-and-window-functions.md#5-window-frames-in-depth-rows-range--groups) owns general window-frame theory; this track adds SQLite's frame behaviour, CTE fixpoint semantics and dialect version table.
 
 ## Interview Drill
 
 <details><summary>1. How does SQLite evaluate a recursive CTE, and why does <code>UNION</code> terminate on a cyclic graph while <code>UNION ALL</code> may not?</summary>
 
-It keeps a queue initialised with the non-recursive part's rows. It repeatedly removes one row, adds it to the result, and runs the recursive part with the CTE bound to that single row, appending the output to the queue. With `UNION`, a row already in the result is discarded, so a cycle stops producing new rows and the queue drains. With `UNION ALL` the same rows re-enter forever unless a `LIMIT` or a depth predicate stops it.
+It keeps a queue initialised with the non-recursive part's rows. It repeatedly removes one row, adds it to the result, and runs the recursive part with the CTE bound to that single row, appending the output to the queue. With `UNION`, a row already in the result is discarded, so a cycle stops producing new rows and the queue drains, unless a depth or path column makes each row different. With `UNION ALL` the same rows re-enter forever unless a `LIMIT` or a depth predicate stops it. More in [2.1 Semantics of a recursive CTE](#21-semantics-of-a-recursive-cte).
+
 </details>
 
 <details><summary>2. UPSERT versus <code>INSERT OR REPLACE</code>: three observable differences.</summary>
 
-UPSERT updates the existing row in place: unmentioned columns keep their values, the rowid stays the same, and no delete happens. `OR REPLACE` deletes the conflicting row and inserts a new one, so unmentioned columns revert to defaults, the rowid may change, and FK `ON DELETE` actions (and delete triggers, if recursive triggers are on) fire.
+UPSERT updates the existing row in place: unmentioned columns keep their values, the rowid stays the same, and no delete happens. `OR REPLACE` deletes the conflicting row and inserts a new one, so unmentioned columns revert to defaults, the rowid may change, and FK `ON DELETE` actions (with foreign keys on) and delete triggers (with recursive triggers on) fire. More in [3.1 UPSERT](#31-upsert).
+
 </details>
 
 <details><summary>3. Why might <code>DELETE ... RETURNING id</code> followed by reading one row delete a million rows?</summary>
 
-SQLite performs every modification during the first `sqlite3_step()` and buffers the `RETURNING` rows; subsequent steps only return buffered rows. Reading one row does not limit the work. Put a `LIMIT` in the statement (where enabled) or delete by key ranges.
+SQLite performs every modification during the first `sqlite3_step()` and buffers the `RETURNING` rows; subsequent steps only return buffered rows. Reading one row does not limit the work. Put a `LIMIT` in the statement (where enabled) or delete by key ranges. More in [3.2 RETURNING](#32-returning).
+
 </details>
 
 <details><summary>4. You need to change a column from TEXT to INTEGER in a table referenced by foreign keys. Outline the safe procedure and the trap.</summary>
 
-The 12-step rebuild: turn foreign keys off _before_ `BEGIN` (the pragma is a no-op inside a transaction), save the dependent index/trigger/view SQL, create `new_X`, copy with conversion, drop `X`, rename `new_X` to `X`, re-create dependants, run `PRAGMA foreign_key_check`, commit, and re-enable foreign keys. The trap: with foreign keys on, `DROP TABLE X` performs an implicit delete that cascades to children. Renaming the old table first is also wrong, because it rewrites references to point at the table you drop.
+The 12-step rebuild: turn foreign keys off _before_ `BEGIN` (the pragma is a no-op inside a transaction), save the SQL of the indexes and triggers, create `new_X`, copy with conversion, drop `X`, rename `new_X` to `X`, re-create them and every view that the change affects, run `PRAGMA foreign_key_check` and roll back if it returns a row, commit, and re-enable foreign keys. The trap: with foreign keys on, `DROP TABLE X` performs an implicit delete that cascades to children. Renaming the old table first is also wrong, because it rewrites references to point at the table you drop. More in [7. ALTER TABLE and the 12-step rebuild](#7-alter-table-and-the-12-step-rebuild).
+
 </details>
 
 <details><summary>5. JSON text versus JSONB: when would you store JSONB, and what do you lose?</summary>
 
-Store JSONB when documents are read and queried far more often than written: it avoids re-parsing on every `->>` and is usually a little smaller. You lose human readability in the raw column and portability: it is an SQLite-internal format, so other tools must go through `json()`. Every `json_*` function accepts both forms. It needs SQLite 3.45 or newer on every reader.
+Store JSONB when documents are read and queried far more often than written: it avoids re-parsing on every `->>` and is usually a little smaller. You lose human readability in the raw column and portability: it is an SQLite-internal format, so other tools must go through `json()`. Every `json_*` function accepts both forms. It needs SQLite 3.45 or newer on every reader. More in [4.1 Text JSON, JSONB, and the operators](#41-text-json-jsonb-and-the-operators).
+
 </details>
 
 <details><summary>6. A running total over <code>ORDER BY day</code> shows the same value for two rows. Explain.</summary>
 
-With `ORDER BY` and no frame, the default frame is `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`, which includes all peers of the current row (rows with the same `day`). Both tied rows see the sum including each other. Use `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` or add a unique tiebreaker to the `ORDER BY`.
+With `ORDER BY` and no frame, the default frame is `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`, which includes all peers of the current row (rows with the same `day`). Both tied rows see the sum including each other. Use `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` or add a unique tiebreaker to the `ORDER BY`. More in [6.1 Frames](#61-frames).
+
 </details>
 
 <details><summary>7. A report shows NULL for "last day of the month" on one server but works on another. What do you check?</summary>
 
-The SQLite version of each binding. The `'end of month'` modifier exists only from 3.54.0, and unknown modifiers make date functions return NULL instead of raising. Either upgrade the binding or use the portable idiom `date(x, 'start of month', '+1 month', '-1 day')`.
+The SQLite version of each binding. The `'end of month'` modifier exists only from 3.54.0, and unknown modifiers make date functions return NULL instead of raising. Either upgrade the binding or use the portable idiom `date(x, 'start of month', '+1 month', '-1 day')`. More in [5.1 New in 3.54.0](#51-new-in-3540).
+
 </details>

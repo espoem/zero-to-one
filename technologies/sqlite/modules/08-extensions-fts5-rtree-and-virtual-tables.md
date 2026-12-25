@@ -2,9 +2,9 @@
 
 SQLite's core is small, but it is built to be extended _in-process_. A **virtual table** looks like a table to SQL while its rows come from code. Application-defined **functions and aggregates** run your own code inside queries. **Loadable extensions** add both at run time from shared libraries. The full-text engine FTS5 and the R*Tree spatial index are themselves virtual tables that ship with the amalgamation. This module covers how those mechanisms work and where their sharp edges are, and it makes FTS5 production-ready: query syntax, BM25 ranking, tokenizers, external content, and index maintenance.
 
-> **Owned elsewhere.** Inverted indexes, TF-IDF and the BM25 formula: [data-systems Module 03 § 2](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#2-inverted-indexes-and-text-retrieval-tf-idf-and-bm25). R-trees: [§ 3](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#3-multidimensional-and-spatial-indexing-r-trees-and-bkd-trees). Vector ANN: [§ 4](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#4-vector-search-and-approximate-nearest-neighbors-ann). For full-text search in PostgreSQL, see [technologies/postgres Module 05](../../postgres/modules/05-json-jsonb-and-full-text-search.md).
+> **More about the theory,** optional reading. You do not need it for this track. Inverted indexes, TF-IDF and the BM25 formula: [data-systems Module 03 § 2](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#2-inverted-indexes-and-text-retrieval-tf-idf-and-bm25). R-trees: [§ 3](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#3-multidimensional-and-spatial-indexing-r-trees-and-bkd-trees). Vector ANN: [§ 4](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#4-vector-search-and-approximate-nearest-neighbors-ann). For full-text search in PostgreSQL, see [technologies/postgres Module 05](../../postgres/modules/05-json-jsonb-and-full-text-search.md).
 
-Proofs: [`examples/ts/08-extensions.test.ts`](../examples/ts/08-extensions.test.ts) (31 tests) and the helper [`examples/ts/fts5-internals.ts`](../examples/ts/lib/fts5-internals.ts), a reference BM25 and a segment-structure decoder that read only SQL-visible shadow tables.
+Proofs: [`examples/ts/08-extensions.test.ts`](../examples/ts/08-extensions.test.ts) (32 tests) and the helper [`examples/ts/lib/fts5-internals.ts`](../examples/ts/lib/fts5-internals.ts), a reference BM25 and a segment-structure decoder that read only SQL-visible shadow tables.
 
 ---
 
@@ -12,12 +12,12 @@ Proofs: [`examples/ts/08-extensions.test.ts`](../examples/ts/08-extensions.test.
 
 | Mechanism | What it is | better-sqlite3 13 | `node:sqlite` (Node 26) | Python `sqlite3` |
 | --- | --- | --- | --- | --- |
-| Built-in virtual tables | FTS5, R*Tree, Geopoly, `dbstat`, `json_each`/`json_tree`, `pragma_*` functions | FTS3/4/5, R*Tree, Geopoly, dbstat | FTS3/5, R*Tree, Geopoly, dbstat, session | build-dependent |
+| Built-in virtual tables | FTS5, R*Tree, Geopoly, `dbstat`, `json_each`/`json_tree`, `pragma_*` functions | FTS3/4/5, R*Tree, Geopoly, dbstat | FTS3/4/5, R*Tree, Geopoly, dbstat | build-dependent |
 | Scalar functions | `f(args) → value` in your language | `db.function()` | `db.function()` | `con.create_function()` |
-| Aggregate / window functions | `step`, `result`, optional `inverse` | `db.aggregate()` | `db.aggregate()` | `con.create_aggregate()`, `create_window_function()` |
+| Aggregate / window functions | `step`, `result` (Python: `finalize`), and `inverse` for windows | `db.aggregate()` | `db.aggregate()` | `con.create_aggregate()`, `create_window_function()` |
 | Table-valued functions | a virtual table that takes parameters | `db.table()` | not exposed | not exposed |
 | Collations | custom text ordering | not exposed | not exposed | `con.create_collation()` |
-| Loadable extensions | `.so`/`.dylib`/`.dll` with `sqlite3_extension_init` | `db.loadExtension()` | `loadExtension()` only with `allowExtension: true` at open (proven) | `enable_load_extension(True)` |
+| Loadable extensions | `.so`/`.dylib`/`.dll` with `sqlite3_extension_init` | `db.loadExtension()` | `loadExtension()` only with `allowExtension: true` at open (proven) | `enable_load_extension(True)`, then `load_extension(path)` |
 
 The compile options of each build decide what is "built in", as [Module 01](./01-what-sqlite-is-bindings-and-cli.md#4-compile-time-defaults-the-hidden-configuration) showed. Check `PRAGMA compile_options` for `ENABLE_FTS5`, `ENABLE_RTREE`, `ENABLE_GEOPOLY`, `ENABLE_DBSTAT_VTAB`, `ENABLE_SESSION` and `ENABLE_MATH_FUNCTIONS` before relying on any of them.
 
@@ -26,6 +26,8 @@ The compile options of each build decide what is "built in", as [Module 01](./01
 ## 2. FTS5 full-text search
 
 ### 2.1 Architecture
+
+A B-tree index cannot answer "which documents contain this word", because the word stands somewhere inside the text. A full-text index turns the relation around. A **tokenizer** cuts every text into terms, and an **inverted index** stores for each term the list of documents and positions where it occurs (its **postings**). A search for two words intersects two lists. The result is then **ranked**: a rare word says more than a frequent one, and a word that fills a short text says more than one mention in a long text. BM25 (§ 2.3) turns these two ideas into a number.
 
 `CREATE VIRTUAL TABLE doc USING fts5(title, body)` creates the virtual table plus **shadow tables** that hold the index ([fts5.html](https://www.sqlite.org/fts5.html)):
 
@@ -37,13 +39,13 @@ The compile options of each build decide what is "built in", as [Module 01](./01
 | `doc_docsize` | Token counts per column per row, needed by BM25 |
 | `doc_config` | Persistent configuration |
 
-Writes do not update one global index in place. Each transaction writes a new small **segment**, and segments are merged in the background of later writes. This is a log-structured design within an SQLite database, like an LSM tree ([data-systems Module 02 § 3](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#3-append-only-storage-engines-log-structured-merge-trees-lsm)). The merge policy is tunable:
+Writes do not update one global index in place. Each transaction writes a new small **segment**, and segments are merged as part of later writes; there is no background thread. This is a log-structured design within an SQLite database, like the log-structured merge trees of other databases: writes are cheap because they only append, and a search must look into every segment until a merge reduces their number. The merge policy is tunable:
 
 ```sql
 INSERT INTO doc(doc, rank) VALUES ('automerge', 8);    -- merge when 8 segments share a level (default 4)
 INSERT INTO doc(doc, rank) VALUES ('crisismerge', 16); -- force a merge at this many segments
 INSERT INTO doc(doc) VALUES ('optimize');              -- merge everything into one segment (slow; after bulk loads)
-INSERT INTO doc(doc) VALUES ('integrity-check');       -- verify the index against the content
+INSERT INTO doc(doc) VALUES ('integrity-check');       -- check the index (external content: with rank 1)
 ```
 
 Query cost grows with the number of segments, and `optimize` after a bulk load is the FTS5 equivalent of `VACUUM`.
@@ -83,7 +85,7 @@ To support "all of these words", split the input on whitespace, quote each word,
 
 ### 2.3 Ranking with BM25
 
-FTS5's built-in `bm25()` implements Okapi BM25 with *k*₁ = 1.2 and _b_ = 0.75 (formula in data-systems). Two SQLite-specific conventions catch people out:
+FTS5's built-in `bm25()` implements Okapi BM25 with *k*₁ = 1.2 and _b_ = 0.75 (formula in § 2.3.1). Two SQLite-specific conventions catch people out:
 
 - **Smaller is better.** `bm25()` returns the score multiplied by −1, so `ORDER BY bm25(doc)` ascending gives the best match first, and scores are negative (proven).
 - **Column weights** are extra arguments, in column order: `bm25(doc, 10.0, 1.0)` makes a title hit worth ten body hits. The test shows that the ranking changes.
@@ -106,7 +108,7 @@ avgdl     = (total tokens in the table) / N
 score(d)  = − Σ_q  idf(q) · f(q,d)·(k₁ + 1) / ( f(q,d) + k₁·(1 − b + b·|d| / avgdl) )      k₁ = 1.2, b = 0.75
 ```
 
-Three details differ from textbook BM25 and are worth knowing. (1) The **floor**: a term that occurs in more than about half of the rows has a negative textbook IDF, so SQLite substitutes `1e-6`. The test's word `common` appears in every row and every score it produces lies in (−1e-5, 0): such a term _cannot_ influence the ranking, which is the right behaviour for stop words but a surprise in a ten-row test table. (2) Column weights multiply the **term frequency**, not the final score, and they do not change |_d_|. (3) |_d_| and _avgdl_ are token counts across **all** columns, taken from `doc_docsize`: a varint per column per row, so `01 03` is one title token and three body tokens.
+Three details differ from textbook BM25 and are worth knowing. (1) The **floor**: a term that occurs in more than about half of the rows has a negative textbook IDF, so SQLite substitutes `1e-6`. The test's word `common` appears in every row and every score it produces lies in (−1e-5, 0): such a term has almost no influence on the ranking, which is the right behaviour for stop words but a surprise in a ten-row test table. (2) Column weights multiply the **term frequency**, not the final score, and they do not change |_d_|. (3) |_d_| and _avgdl_ are token counts across **all** columns, taken from `doc_docsize`: a varint per column per row, so `01 03` is one title token and three body tokens.
 
 <!-- algorithm: BM25-RANK lib=../examples/ts/lib/fts5-internals.ts#referenceBm25 -->
 
@@ -121,7 +123,7 @@ BM25-RANK(table, query)                       ▹ one pass over the rows that ma
   7  sort by score ascending                                   ▹ best (most negative) first
 ```
 
-**Optimizations:** `doc_docsize` keeps N and total length available without scanning text, and posting-list intersection skips non-matching rows, so scoring touches only matches; the trade-off is one posting scan per phrase plus an O(M log M) sort (avoided for `ORDER BY rank` top-N when FTS5 streams in rank order). Column weights multiply term frequency with no extra pass. Implemented in [`../examples/ts/lib/fts5-internals.ts`](../examples/ts/lib/fts5-internals.ts) and verified against `bm25()` to 1e-12.
+**Optimizations:** `doc_docsize` keeps N and total length available without scanning text, and posting-list intersection skips non-matching rows, so scoring touches only matches; the trade-off is one posting scan per phrase plus an O(M log M) sort, which `ORDER BY rank` moves into FTS5 but does not avoid. Column weights multiply term frequency with no extra pass. Implemented in [`../examples/ts/lib/fts5-internals.ts`](../examples/ts/lib/fts5-internals.ts) and verified against `bm25()` to 1e-12.
 
 The invariant that makes it testable: with _f_ ≥ 1 the fraction lies in (0, k₁+1), so every score is **strictly negative**, and monotone: more occurrences raise the magnitude, and extra length lowers it. [`referenceBm25()`](../examples/ts/lib/fts5-internals.ts) re-derives the scores from the `fts5vocab` tables and `doc_docsize` and agrees with `bm25()` to 1e-12, with and without column weights. If you need a different ranking (for example demoting old rows), compute it in SQL on top of `bm25()` and keep the sign in mind: `ORDER BY bm25(doc) / (1 + age_days)` shrinks an old row's negative score toward zero and so sorts it later in ascending order, while the same expression with `DESC` would invert the whole ranking.
 
@@ -136,7 +138,7 @@ The invariant that makes it testable: with _f_ ≥ 1 the fraction lies in (0, k�
 | `porter` | A wrapper that applies the Porter stemmer to another tokenizer's output | English: `writer` matches `writers` (proven) |
 | `trigram` (3.34+) | Indexes every 3-character sequence; `case_sensitive 0/1`, `remove_diacritics 0/1` (mutually exclusive with `case_sensitive 1`; available from 3.45 per an SQLite forum post, the release notes do not mention it) | Substring search: `LIKE '%lite%'` and `GLOB` are served from the index (proven) |
 
-The trigram tokenizer is the answer to the classic "how do I make `LIKE '%term%'` fast" question. It costs index size (roughly 3× the text), and a pattern needs at least three non-wildcard characters to use it. A one- or two-character `MATCH` query returns no rows at all rather than an error (proven), which is a silent failure in search boxes that fire on the first keystrokes. With `remove_diacritics 1` the substring `zlutou` finds `žluťoučký`, and a substring may cross a word boundary (`lis z` finds `příliš žluťoučký`), because the trigram tokenizer ignores word structure. Stemming is language-specific: Porter is English-only, and there is no built-in Czech stemmer, so Czech search usually relies on diacritics folding plus prefix queries (`kůň*`).
+The trigram tokenizer is the answer to the classic "how do I make `LIKE '%term%'` fast" question. It costs index size (roughly 3× the text), and a pattern needs a run of at least three characters without a wildcard to use it. A one- or two-character `MATCH` query returns no rows at all rather than an error (proven), which is a silent failure in search boxes that fire on the first keystrokes. With `remove_diacritics 1` the substring `zlutou` finds `žluťoučký`, and a substring may cross a word boundary (`lis z` finds `příliš žluťoučký`), because the trigram tokenizer ignores word structure. Stemming is language-specific: Porter is English-only, and there is no built-in Czech stemmer, so Czech search usually relies on diacritics folding plus prefix queries (`kůň*`).
 
 ### 2.5 Content options
 
@@ -182,11 +184,13 @@ The `row` form returns, per term, the number of documents and the total occurren
 
 ### 2.7 When to graduate to a search engine
 
-FTS5 handles millions of documents on one machine with millisecond queries. The ceiling is functional rather than scale: per-language analysers, synonyms, typo tolerance (fuzzy matching), faceting, and distributed indexing. FTS5 has none of these built in, although `spellfix1` and custom tokenizers can add some. The same graduation argument for PostgreSQL appears in [technologies/postgres Module 05](../../postgres/modules/05-json-jsonb-and-full-text-search.md).
+FTS5 handles millions of documents on one machine with millisecond queries. The ceiling is functional rather than scale: per-language analysers, synonyms, typo tolerance (fuzzy matching), faceting, and distributed indexing. FTS5 has none of these built in, although `spellfix1` and custom tokenizers can add some.
 
 ---
 
 ## 3. R*Tree and Geopoly
+
+A B-tree sorts by one key, but a place on a map has two coordinates. With an index on `x`, a search in a small rectangle still reads the whole vertical strip. An **R-tree** groups objects that lie close to each other and stores the smallest box around each group. A search skips every group whose box does not touch the rectangle.
 
 An [R*Tree virtual table](https://www.sqlite.org/rtree.html) indexes N-dimensional bounding boxes (1 to 5 dimensions):
 
@@ -244,12 +248,12 @@ The plan text `VIRTUAL TABLE INDEX <idxNum>:<idxStr>` is therefore the module's 
 
 | Module | `idxNum` | `idxStr` | Reading |
 | --- | --- | --- | --- |
-| FTS5 | bit mask: `MATCH` 0x1, `rank MATCH` 0x2, `rowid =` 0x4, `<=` 0x8, `>=` 0x10, `ORDER BY rank` 0x20, `ORDER BY rowid` 0x40, `DESC` 0x80 | one item per `argv`: `M<col>` MATCH on a column, `=` / `<` / `>` rowid constraints, `r` rank argument | `32:M2` is `MATCH` with the output already in `rank` order, so no sorter is needed; `64:M2` is rowid order |
+| FTS5 | bit mask: `MATCH` 0x1 (defined, but plans do not set it), `rank MATCH` 0x2, `rowid =` 0x4, `<=` 0x8, `>=` 0x10, `ORDER BY rank` 0x20, `ORDER BY rowid` 0x40, `DESC` 0x80 | one item per `argv`: `M<col>` MATCH on a column, `=` / `<` / `>` rowid constraints, `r` rank argument | `32:M2` is `MATCH` with the output already in `rank` order, so no sorter is needed; `64:M2` is rowid order |
 | R*Tree | 1 = rowid lookup, 2 = tree walk or full scan | two bytes per constraint: operator (`A` `=`, `B` `<=`, `C` `<`, `D` `>=`, `E` `>`, `F` `MATCH`) and coordinate column | `2:E0C1` is `min > ? AND max < ?` on the first and second coordinate columns |
 
-Seeing `ORDER BY rank` absorbed into the strategy (`32:…`) rather than a `USE TEMP B-TREE FOR ORDER BY` line is the practical check that FTS5 will stream the top-N results instead of sorting every match.
+Seeing `ORDER BY rank` absorbed into the strategy (`32:…`) rather than a `USE TEMP B-TREE FOR ORDER BY` line is the practical check that FTS5 delivers the rows in rank order. It still scores and sorts every match inside the module, so a `LIMIT` does not save that work.
 
-**Table-valued functions are nested loops too.** For `FROM t, series(1, t.n)` the outer row's `t.n` becomes an argument and `xFilter` runs again for every outer row: the test counts three generator starts for a three-row outer table. Rows are produced **lazily**: with `LIMIT 3` over `series(1, 1000000)` the generator is stepped exactly three times, because `ResultRow` suspends the VDBE ([Module 07 § 2.1](./07-query-planner-and-vdbe.md#21-model)). Called without its arguments, a table-valued function silently returns zero rows rather than raising an error (proven), so a typo in a parameter-passing join produces an empty result, not a failure.
+**Table-valued functions are nested loops too.** For `FROM t, series(1, t.n)` the outer row's `t.n` becomes an argument and `xFilter` runs again for every outer row: the test counts three generator starts for a three-row outer table. Rows are produced **lazily**: with `LIMIT 3` over `series(1, 1000000)` the generator is stepped exactly three times, because `ResultRow` suspends the VDBE ([Module 07 § 2.1](./07-query-planner-and-vdbe.md#21-model)). Called without its arguments, a table-valued function silently returns zero rows rather than raising an error (proven), so a forgotten argument produces an empty result, not a failure.
 
 ---
 
@@ -263,6 +267,7 @@ Seeing `ORDER BY rank` absorbed into the strategy (`32:…`) rather than a `USE 
 | JSON | `json1` extension | built in (3.38.0) |
 | `carray`, percentile | separate extension sources | in the amalgamation since 3.51 (opt-in) |
 | Space analysis | `sqlite3_analyzer` | `diskused()` extension and `.diskused` (3.54.0) |
+| `secure-delete` on a contentless-delete table | accepted without any effect (before 3.55.0) | an error, proven by `"FTS5 secure-delete on a contentless-delete table: ignored before 3.55, an error since"` |
 
 ---
 
@@ -294,7 +299,7 @@ Set `trusted_schema = OFF` when opening database files from untrusted sources. T
 
 ### 6.3 Aggregates and window functions
 
-An aggregate has `start` (initial state), `step` (fold one row), optional `result` (finalise), and optional `inverse` (remove one row). With `inverse`, the aggregate also works as a **sliding window function** in O(1) per row. The test registers `sumsq` and gets `[1, 5, 13, 25]` for a two-row sliding frame. Without `inverse`, SQLite can still use it as a window function only by re-running it over each whole frame (where the binding supports that).
+An aggregate has `start` (initial state), `step` (fold one row), optional `result` (finalise), and optional `inverse` (remove one row). With `inverse`, the aggregate also works as a **sliding window function** in O(1) per row. The test registers `sumsq` and gets `[1, 5, 13, 25]` for a two-row sliding frame. Without `inverse`, both Node bindings refuse it in an `OVER` clause: `sumsq() may not be used as a window function` (proven).
 
 ### 6.4 Table-valued functions in JavaScript
 
@@ -315,13 +320,14 @@ db.prepare('SELECT sum(value) FROM series(1, 100)').pluck().get(); // 5050
 
 ## 7. Loadable extensions and sqlite-vec
 
-A loadable extension is a shared library exporting `sqlite3_extension_init`. Loading native code into the database process is a privilege, so it is **off by default** at every layer:
+A loadable extension is a shared library exporting `sqlite3_extension_init`. Loading native code into the database process is a privilege, so no SQL text can do it by default:
 
 - The C API requires `sqlite3_enable_load_extension()` or `SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION`; the SQL function `load_extension()` stays disabled unless explicitly enabled.
+- better-sqlite3 has `db.loadExtension(path)`, which needs no switch; `SELECT load_extension()` answers `not authorized`.
 - `node:sqlite` requires `allowExtension: true` **at construction**; otherwise `loadExtension()` throws (proven).
 - Turso Database loads only its own extension format, not SQLite `.so` files ([Module 12](./12-libsql-and-turso.md)).
 
-Commonly used extensions include ICU (Unicode case folding and collations, which also disables the LIKE optimisation), `spellfix1` (fuzzy matching), `uuid`, `regexp`, and **sqlite-vec**. sqlite-vec adds vector columns and KNN search through a `vec0` virtual table, using brute-force or quantised search. ANN theory is covered in [data-systems Module 03 § 4](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#4-vector-search-and-approximate-nearest-neighbors-ann), and libSQL's built-in DiskANN vector index is proven in [Module 12](./12-libsql-and-turso.md). This track does not pin or test sqlite-vec. If you adopt it, pin the extension version alongside the SQLite version, because extensions are compiled against a specific API level.
+Commonly used extensions include ICU (Unicode case folding and collations, which also disables the LIKE optimisation), `spellfix1` (fuzzy matching), `uuid`, `regexp`, and **sqlite-vec**. sqlite-vec adds vector columns and KNN search through a `vec0` virtual table, using brute-force or quantised search. An **approximate** index (ANN) answers faster by looking at a part of the vectors, and it can miss a true neighbour. libSQL's built-in DiskANN vector index is proven in [Module 12](./12-libsql-and-turso.md). This track does not pin or test sqlite-vec. If you adopt it, pin the extension version alongside the SQLite version, so that every environment runs the combination that you tested. The extension API itself is backward compatible.
 
 ---
 
@@ -350,8 +356,8 @@ The last row is the quiet one. An index stores keys in the order the collation d
 6. **Opening untrusted database files with `trusted_schema = ON`** lets their triggers and views call your registered functions.
 7. **R\*Tree coordinates assumed exact.** They are 32-bit floats. Proven.
 8. **Extensions loaded in development but not in production**, or compiled against a different SQLite version.
-9. **Stop-word-only queries rank arbitrarily.** A term in at least half the rows gets the `1e-6` IDF floor, so a query consisting only of such terms returns every row with near-identical scores and an order decided by length alone. Proven. Filter out or down-weight such terms in the application.
-10. **One- and two-character queries on a trigram index return nothing**, silently. Proven. Fall back to a prefix query on a second, `unicode61` table or to `LIKE 'ab%'` on an indexed column for the first keystrokes.
+9. **Stop-word-only queries rank arbitrarily.** A term in at least half the rows gets the `1e-6` IDF floor, so a query consisting only of such terms returns every row that contains them with near-identical scores and an order decided by length alone. Proven. Filter out or down-weight such terms in the application.
+10. **One- and two-character `MATCH` queries on a trigram index return nothing**, silently. Proven. Fall back to a prefix query on a second, `unicode61` table or to `LIKE 'ab%'` on an indexed column for the first keystrokes; both match only the beginning of a word or value.
 11. **`detail=none` chosen for size, then a column filter is needed** (`title:x`). The query errors at run time, not at table creation. Proven.
 12. **`prefix=` lists copied from a tutorial** inflate the index for lengths nobody queries. Proven to cost over 50 % more space in the test corpus.
 
@@ -381,48 +387,55 @@ The last row is the quiet one. An index stores keys in the order the collation d
 
 - **External-content UPDATE trigger passing `new.*` leaves ghost postings — Trigger:** An `AFTER UPDATE` trigger issues the FTS5 `'delete'` command with `new.*` instead of `old.*`, then the row text changes. **Observable signal:** The old term still matches the row, the plain `'integrity-check'` passes, but `'integrity-check'` with `rank = 1` fails with `SQLITE_CORRUPT_VTAB`; `'rebuild'` repairs it. **Blast radius:** Phantom matches can join a ghost rowid to an unrelated newer row that reused the id. **Decision/containment rule:** Always pass `old.*` to `'delete'` in update/delete triggers and run the rank-1 integrity check in CI after migrations. Proof: [`../examples/ts/08-extensions.test.ts`](../examples/ts/08-extensions.test.ts) › `"negative: an UPDATE trigger that passes new.* to the delete command leaves stale tokens; integrity-check with rank 1 detects it"` — asserts the stale `alpha` match, the plain check passing, `SQLITE_CORRUPT_VTAB` from rank-1 check, and repair by rebuild.
 - **IDF floor neutralizes terms present in most rows — Trigger:** A query searches for a term that appears in more than half the rows (or every row of a small corpus). **Observable signal:** The textbook IDF is non-positive, so SQLite substitutes `1e-6`; every score lies in `(-1e-5, 0)` and the term barely moves the ranking, leaving order determined by other terms or length. **Blast radius:** Stop-word-heavy or common-term queries return near-arbitrary order. **Decision/containment rule:** Filter stop words or down-weight terms with the `1e-6` floor in the application, and test ranking on a representative corpus size. Proof: [`../examples/ts/08-extensions.test.ts`](../examples/ts/08-extensions.test.ts) › `"a term present in more than half of the rows gets the IDF floor of 1e-6, so it barely ranks anything"` — asserts that a term present in every row yields scores within the tiny floor range.
-- **Trigram index returns nothing for one- and two-character queries — Trigger:** A `MATCH` or `LIKE` substring query shorter than three characters hits an FTS5 table using the trigram tokenizer. **Observable signal:** The query returns zero rows without raising an error, so search-as-you-type results are blank until the third character. **Blast radius:** First-keystroke autocomplete appears broken; users see empty results with no error. **Decision/containment rule:** Enforce a minimum query length of three or fall back to a `unicode61` prefix table or an indexed `LIKE 'ab%'` for shorter input. Proof: [`../examples/ts/08-extensions.test.ts`](../examples/ts/08-extensions.test.ts) › `"a query shorter than three characters finds nothing in a trigram index"` — asserts the empty result for a short substring query on a trigram table.
+- **Trigram index returns nothing for one- and two-character queries — Trigger:** A `MATCH` query shorter than three characters hits an FTS5 table with the trigram tokenizer. **Observable signal:** The query returns zero rows without raising an error, so search-as-you-type results are blank until the third character. **Blast radius:** First-keystroke autocomplete appears broken; users see empty results with no error. **Decision/containment rule:** Enforce a minimum query length of three or fall back to a `unicode61` prefix table or to `LIKE '%ab%'`, which gives the right rows but scans the whole table (proven). Proof: [`../examples/ts/08-extensions.test.ts`](../examples/ts/08-extensions.test.ts) › `"a query shorter than three characters finds nothing in a trigram index"` — asserts the empty result for a short substring query on a trigram table.
 
 ## Continuity
 
 - **Previous module:** [Module 07: The Query Planner and the VDBE](07-query-planner-and-vdbe.md)
 - **Next module:** [Module 09: Concurrency in Applications](09-application-concurrency.md)
 - **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 8, extensions and virtual tables.
-- **Cross-track ownership:** [data-systems · Module 03 §2: Inverted Indexes and Text Retrieval: TF-IDF and BM25](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#2-inverted-indexes-and-text-retrieval-tf-idf-and-bm25) and [data-systems · §3: Multidimensional and Spatial Indexing: R-Trees and BKD-Trees](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#3-multidimensional-and-spatial-indexing-r-trees-and-bkd-trees) own inverted-index and R-tree theory; this track adds FTS5 segments, BM25 conventions, external-content triggers, R*Tree and virtual-table `xBestIndex` strategies.
+- **More about the theory,** optional reading: [data-systems · Module 03 §2: Inverted Indexes and Text Retrieval: TF-IDF and BM25](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#2-inverted-indexes-and-text-retrieval-tf-idf-and-bm25) and [data-systems · §3: Multidimensional and Spatial Indexing: R-Trees and BKD-Trees](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#3-multidimensional-and-spatial-indexing-r-trees-and-bkd-trees) own inverted-index and R-tree theory; this track adds FTS5 segments, BM25 conventions, external-content triggers, R*Tree and virtual-table `xBestIndex` strategies.
 
 ## Interview Drill
 
 <details><summary>1. How does FTS5 store its index, and why does it need periodic merging?</summary>
 
-As segment B-trees of term → postings (rowid, column, position) stored in shadow tables (`_data`, `_idx`), plus `_content` and `_docsize`. Each write transaction adds a new segment rather than updating one index in place, which is an LSM-like design. Queries must consult every segment, so automerge combines segments as they accumulate, and `optimize` merges everything after bulk loads.
+As segment B-trees of term → postings (rowid, column, position) stored in shadow tables (`_data`, `_idx`), plus `_content` and `_docsize`. Each write transaction adds a new segment rather than updating one index in place, which is an LSM-like design. Queries must consult every segment, so automerge combines segments as they accumulate, and `optimize` merges everything after bulk loads. More in [2.1 Architecture](#21-architecture).
+
 </details>
 
 <details><summary>2. Why is <code>bm25()</code> negative, and how do you rank title matches higher?</summary>
 
-FTS5 returns BM25 multiplied by −1 so that the natural ascending `ORDER BY bm25(t)` (or `ORDER BY rank`) puts the best matches first. Column weights are extra arguments in column order: `bm25(t, 10.0, 1.0)` weights the first column ten times more. The default rank function can be changed with the `'rank'` configuration command.
+FTS5 returns BM25 multiplied by −1 so that the natural ascending `ORDER BY bm25(t)` (or `ORDER BY rank`) puts the best matches first. Column weights are extra arguments in column order: `bm25(t, 10.0, 1.0)` weights the first column ten times more. The default rank function can be changed with the `'rank'` configuration command. More in [2.3 Ranking with BM25](#23-ranking-with-bm25).
+
 </details>
 
 <details><summary>3. How do you make <code>LIKE '%term%'</code> fast in SQLite?</summary>
 
-A B-tree index cannot help with a leading wildcard. Create an FTS5 table with the trigram tokenizer over the column. FTS5 then answers `LIKE` and `GLOB` substring patterns with at least three literal characters from the trigram index. The cost is index size, roughly three times the text.
+A B-tree index cannot help with a leading wildcard. Create an FTS5 table with the trigram tokenizer over the column. FTS5 then answers `LIKE` and `GLOB` substring patterns with at least three literal characters from the trigram index. The cost is index size, roughly three times the text. More in [2.4 Tokenizers](#24-tokenizers).
+
 </details>
 
 <details><summary>4. What is an external-content FTS5 table, and what goes wrong if you implement it naively?</summary>
 
-An FTS5 index whose text lives in an ordinary table (`content='note'`), so the text is stored once. FTS5 does not observe that table, so you must keep the index in sync with triggers; deletes and updates must pass the _old_ values with the `'delete'` command. Without them the index returns ghost rowids, which may now belong to unrelated rows. `'rebuild'` re-indexes from the content table.
+An FTS5 index whose text lives in an ordinary table (`content='note'`), so the text is stored once. FTS5 does not observe that table, so you must keep the index in sync with triggers; deletes and updates must pass the _old_ values with the `'delete'` command. Without them the index returns ghost rowids, which may now belong to unrelated rows. `'rebuild'` re-indexes from the content table. More in [2.5 Content options](#25-content-options).
+
 </details>
 
 <details><summary>5. What must be true for an application-defined function to be used in an index, and what is the operational risk?</summary>
 
-It must be registered as deterministic. The risk is that the schema now depends on code: any connection that has not registered the function (the CLI, migration tools, other services) gets "no such function" when writing to the table. In addition, functions callable from the schema should be marked innocuous or direct-only, and untrusted files should be opened with `trusted_schema = OFF`.
+It must be registered as deterministic. The risk is that the schema now depends on code: any connection that has not registered the function (the CLI, migration tools, other services) gets "no such function" when writing to the table. In addition, a function that the schema calls should be marked innocuous and every other one direct-only, and untrusted files should be opened with `trusted_schema = OFF`. More in [6.2 Security flags and `trusted_schema`](#62-security-flags-and-trusted_schema).
+
 </details>
 
 <details><summary>6. How does a virtual table cooperate with the query planner?</summary>
 
-Through `xBestIndex`: the planner offers the usable constraints and the requested order, and the module replies which constraints it consumes, an index number and string identifying its strategy, and an estimated cost and row count. The planner compares that with alternatives, and at execution time `xFilter` receives the chosen strategy and constraint values. Bad cost estimates lead to bad join orders.
+Through `xBestIndex`: the planner offers the usable constraints and the requested order, and the module replies which constraints it consumes, an index number and string identifying its strategy, and an estimated cost and row count. The planner compares that with alternatives, and at execution time `xFilter` receives the chosen strategy and constraint values. Bad cost estimates lead to bad join orders. More in [4.1 How the planner talks to a virtual table](#41-how-the-planner-talks-to-a-virtual-table).
+
 </details>
 
 <details><summary>7. What does an R*Tree index answer, and what does it not?</summary>
 
-It answers containment and overlap queries over N-dimensional bounding boxes, in logarithmic time, for example "which boxes intersect this window". It does not test exact geometry, so a second filter (Geopoly or application code) is needed for polygons. Coordinates are stored as 32-bit floats, rounded outward, unless `rtree_i32` is used.
+It answers containment and overlap queries over N-dimensional bounding boxes, in logarithmic time, for example "which boxes intersect this window". It does not test exact geometry, so a second filter (Geopoly or application code) is needed for polygons. Coordinates are stored as 32-bit floats, rounded outward, unless `rtree_i32` is used. More in [3. R*Tree and Geopoly](#3-rtree-and-geopoly).
+
 </details>
