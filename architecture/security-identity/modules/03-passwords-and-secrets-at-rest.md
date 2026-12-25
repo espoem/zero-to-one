@@ -149,6 +149,26 @@ sequenceDiagram
 
 _Step-by-step mechanics:_ (1) Argon2id fills its $19\text{ MiB}$ memory matrix using data-independent `Argon2i` addressing first to prevent cache-timing leaks, then switches to data-dependent `Argon2d` jumps to defeat GPU/ASIC cracking alongside a 16-byte CSPRNG salt and HSM pepper. (2) Before persisting, the app hashes candidate passwords locally with SHA-1 and sends only the 5-hex prefix (`8382E`) to the HIBP range API, scanning returned suffixes in memory without leaking the password.
 
+### Online Guessing: Throttling, Lockout and Challenges
+
+A slow hash protects a stolen database. It does not stop an attacker who sends guesses to the sign-in form. OWASP separates three forms of this attack. **Brute force** tests many passwords against one account. **Credential stuffing** replays pairs from the breach of another site. **Password spraying** tests one weak password against many accounts, so each account sees only one or two failures.
+
+| Control | What it stops | Limit |
+| :-- | :-- | :-- |
+| **Growing wait per account** | Brute force against one account, also from many addresses | It is a temporary lockout: the owner waits too. It does not see spraying |
+| **Hard lockout after a few failures** | The same | Anyone who knows the user name can lock the owner out |
+| **Limit per IP address** | Simple bots | Proxy networks spread the requests, and users behind one shared address block each other |
+| **CAPTCHA or bot challenge** | Cheap automation | Tools and paid services solve it, so it only raises the cost. Ask for it after some failures, not at every sign-in |
+| **Breached-password check** | Stuffing and common spray passwords | It does not see a password that leaks later, unless the check runs again at sign-in |
+| **Code or link by email** | Guessing, because there is no password | The account is as strong as the mailbox, and the link can be phished. NIST does not accept email as an out-of-band authenticator |
+| **Passkey** | All three attacks | There is nothing to guess, but recovery can be weaker ([Module 09 §6](09-passkeys-webauthn-and-mfa.md#account-recovery-the-second-sign-in-path)) |
+
+**The lockout trade-off.** A lockout is a denial-of-service tool for the attacker: a few wrong passwords for each known user name keep all these users out. [NIST SP 800-63B-4 §3.2.2](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#throttle) still requires an upper limit. After at most 100 consecutive failures the verifier disables that authenticator, and the user must bind it again. To keep an attacker from reaching this limit for the owner, NIST names a bot challenge before the attempt, a wait that grows for example from 30 seconds to one hour, and risk signals such as a known browser or address. After a successful sign-in the failure count goes back to zero.
+
+Example: allow three failures, then wait $\min(30 \cdot 2^{f-3}, 3600)$ seconds after failure $f$. Requests during a wait are refused without a password check and do not count. An attacker who wants to disable the password must wait 327,810 seconds in total, about 91 hours. A hard lockout after five failures needs five requests. The wait delays the permanent loss of the password, but it does not keep the owner signed in: after ten failures, one wrong guess per hour is enough to block a user who has only a password. Three additions help. Count a browser that signed in before separately from strangers, with the same limits. Or let a browser pass the wait after a bot challenge; each wrong guess still counts toward the 100. Throttle only the guessed authenticator, so that a passkey still works. Keep account recovery open while the password is blocked, with its own proofs and its own limit. The rule is in [`examples/lib/03-online-guessing.ts`](../examples/lib/03-online-guessing.ts) and its test is [`examples/03-online-guessing.test.ts`](../examples/03-online-guessing.test.ts).
+
+**Spraying needs a second counter.** Count the different accounts with a failed sign-in in a time window, and compare the number with the usual level. When it rises, ask for a challenge or a second factor on all sign-ins instead of locking accounts. Return the same error for a wrong password, an unknown user and a locked account, and count failures for unknown names too. Otherwise the form tells the attacker which names exist. Limiter algorithms are in [system-design · Module 08 §2](../../system-design/modules/08-rate-limiting-load-shedding-and-resilience.md#2-rate-limiting-algorithms-and-formal-proofs), and alerts on failed sign-ins in [Module 13](13-security-operations-and-detection.md).
+
 ---
 
 ## 5. Enterprise Secrets Management Architecture
@@ -187,6 +207,7 @@ For GitOps workflows where infrastructure configuration files must reside in Git
 | **Password Storage** | MD5 or single-round SHA-256 with static salts. | **Argon2id (RFC 9106)** with $m=19\text{ MiB}, t=2, p=1$ and KMS Pepper. |
 | **Length Limits** | bcrypt with silent 72-byte truncation ceiling. | **Unbounded Argon2id** supporting multi-sentence passphrases. |
 | **Breach Defense** | Enforcing arbitrary symbol/number rotation rules every 90 days. | **$k$-Anonymity Breached Database Checking** on selection; no forced expiration. |
+| **Online Guessing** | Hard lockout after a few failures. | **Growing waits, bot challenges and risk signals**, with a hard limit of at most 100 consecutive failures. |
 | **Secrets in Code** | Storing database passwords in local `.env` files checked into Git. | **Dynamic Secrets Managers (Vault)** and **SOPS-encrypted Age files** in GitOps. |
 | **Secret Rotation** | Annual manual password change spreadsheets. | **Automated Ephemeral Dynamic Credentials** with sub-hour TTLs. |
 
@@ -249,6 +270,7 @@ The prefix query leaks only an equivalence class of many passwords; matching the
 - **Distinct salts defeat identical-password correlation — Trigger:** Two accounts choose the same password and receive independently generated 16-byte salts. **Observable signal:** Their stored Argon2id hashes differ despite identical plaintext. **Blast radius:** A single rainbow table or cross-account hash comparison would otherwise expose shared passwords. **Decision/containment rule:** Generate salts from a CSPRNG per credential and never reuse them. Proof: [`../examples/03-passwords-and-secrets.test.ts`](../examples/03-passwords-and-secrets.test.ts) › `"property test: different salts always produce distinct Argon2id hashes for identical passwords"` — asserts distinct hashes for random salt pairs across generated passwords.
 - **Long passphrase beyond the 72-byte bcrypt ceiling — Trigger:** Two passphrases share their first 72 bytes and differ only after byte 72. **Observable signal:** Simulated bcrypt truncation produces an identical hash while Argon2id produces distinct hashes. **Blast radius:** Any bcrypt-backed credential with suffix-only entropy allows one password to authenticate as the other. **Decision/containment rule:** Use Argon2id for new credentials and reject or rehash legacy bcrypt beyond the ceiling. Proof: [`../examples/03-passwords-and-secrets.test.ts`](../examples/03-passwords-and-secrets.test.ts) › `"proves the bcrypt 72-byte truncation vulnerability vs Argon2id unbounded support"` — asserts equal truncated bcrypt hashes and unequal Argon2id hashes for the two long passwords.
 - **Breached password detection without plaintext leakage — Trigger:** A user submits a known-breached password while the breach corpus is held remotely. **Observable signal:** The k-anonymity lookup returns breached only for the compromised password and not for a unique passphrase. **Blast radius:** If the full hash or password were sent, the breach service would learn the credential; local matching prevents that. **Decision/containment rule:** Query only the 5-character prefix and compare suffixes locally. Proof: [`../examples/03-passwords-and-secrets.test.ts`](../examples/03-passwords-and-secrets.test.ts) › `"demonstrates k-Anonymity breached password defense without leaking plaintext password"` — asserts breached detection for `P@ssw0rd1` and non-detection for an unbreached passphrase.
+- **Password spraying under every per-account limit — Trigger:** One common password is tried once against 200 accounts within 20 seconds. **Observable signal:** Every account has one failure and its next attempt is allowed, while the number of accounts with a failure in the window rises to 200. **Blast radius:** Each account that uses the common password is opened without a lockout or a wait. **Decision/containment rule:** Keep a second counter over different accounts per time window and answer a rise with a challenge or a second factor, not with lockouts. Proof: [`../examples/03-online-guessing.test.ts`](../examples/03-online-guessing.test.ts) › `"shows password spraying only in the count across accounts"` — asserts that no per-account decision changes while the count across accounts reaches 200.
 
 ## Continuity
 
@@ -295,5 +317,17 @@ Empirical security research across millions of enterprise users demonstrated tha
 2. Checking passwords against breached credential databases on creation and change.
 3. Forcing password changes **only** upon confirmed evidence of account compromise.
 4. Mandating phishing-resistant multi-factor authentication (WebAuthn / Passkeys).
+
+</details>
+
+<details><summary>6. A team wants to lock every account for a day after five wrong passwords. What do you change, and why?</summary>
+
+The rule stops brute force, but it gives anyone who knows a user name a way to lock the owner out with five requests. It also misses password spraying, because spraying causes only one or two failures per account.
+
+1. Replace the early lockout with a wait that grows with each failure. This is still a temporary lockout, so let a known browser or a solved bot challenge pass the wait.
+2. Keep a hard limit. NIST SP 800-63B-4 requires that the authenticator is disabled after at most 100 consecutive failures.
+3. Throttle only the guessed authenticator, so that the owner can still sign in with a passkey, and keep account recovery open.
+4. Count the different accounts with failures per time window to see spraying.
+5. Return the same error for a wrong password, an unknown user and a locked account.
 
 </details>

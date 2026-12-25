@@ -25,7 +25,7 @@ This curriculum provides 100% full coverage for both official industry certifica
 - **Passing Score**: 750 / 900 (scaled score, ~83.3%).
 - **Coverage & Question Banks**:
   - **[exams/README.md](./exams/README.md)**: 100% full coverage matrix across all 5 CompTIA domains (1.0 General Security Concepts, 2.0 Threats/Vulnerabilities/Mitigations, 3.0 Security Architecture, 4.0 Security Operations, 5.0 Security Program Management and Oversight) with zero gaps.
-  - **[exams/sy0-701.md](./exams/sy0-701.md)**: 75 original practice questions categorized by domain and difficulty (1–3), plus a full 90-minute 90-question mock examination with scoring rubrics and distractor analysis.
+  - **[exams/sy0-701.md](./exams/sy0-701.md)**: 77 original practice questions categorized by domain and difficulty (1–3), plus a full 90-minute 90-question mock examination with scoring rubrics and distractor analysis.
 
 ### Staff / Principal Security Systems Engineering Technical Interview Loop
 
@@ -50,8 +50,8 @@ The curriculum is structured into 15 self-contained, progressive modules:
 
 ### [Module 03 — Passwords, Peppering & Secrets at Rest](./modules/03-passwords-and-secrets-at-rest.md)
 
-- **Concepts**: Why general-purpose hashes fail for passwords, memory-hard KDFs: Argon2id (RFC 9106), scrypt, and bcrypt, the bcrypt 72-byte silent truncation vulnerability, salts vs KMS peppers, compromised credential checking via k-Anonymity (Have I Been Pwned), HashiCorp Vault dynamic secrets, and automated credential rotation.
-- **Runnable Proof**: [`examples/03-passwords-and-secrets.test.ts`](./examples/03-passwords-and-secrets.test.ts)
+- **Concepts**: Why general-purpose hashes fail for passwords, memory-hard KDFs: Argon2id (RFC 9106), scrypt, and bcrypt, the bcrypt 72-byte silent truncation vulnerability, salts vs KMS peppers, compromised credential checking via k-Anonymity (Have I Been Pwned), controls against online guessing and the lockout trade-off, HashiCorp Vault dynamic secrets, and automated credential rotation.
+- **Runnable Proof**: [`examples/03-passwords-and-secrets.test.ts`](./examples/03-passwords-and-secrets.test.ts) and [`examples/03-online-guessing.test.ts`](./examples/03-online-guessing.test.ts)
 
 ### [Module 04 — Public Key Infrastructure, X.509 & Workload Identity](./modules/04-pki-x509-and-mtls.md)
 
@@ -80,8 +80,8 @@ The curriculum is structured into 15 self-contained, progressive modules:
 
 ### [Module 09 — Hardware-Backed MFA, WebAuthn & Passkeys](./modules/09-passkeys-webauthn-and-mfa.md)
 
-- **Concepts**: WebAuthn Level 3 and FIDO2/CTAP2 architecture, Registration and Authentication ceremonies, the mathematical proof of phishing resistance via `clientDataJSON` origin binding, `authenticatorData` binary flags bitfield (UP, UV, BE, BS), sign counters and synced passkeys, WebAuthn PRF extension for client-side encryption, RFC 6238 TOTP math, and mitigating MFA push fatigue.
-- **Runnable Proof**: [`examples/09-passkey-webauthn-math.test.ts`](./examples/09-passkey-webauthn-math.test.ts)
+- **Concepts**: WebAuthn Level 3 and FIDO2/CTAP2 architecture, Registration and Authentication ceremonies, the mathematical proof of phishing resistance via `clientDataJSON` origin binding, `authenticatorData` binary flags bitfield (UP, UV, BE, BS), sign counters and synced passkeys, WebAuthn PRF extension for client-side encryption, RFC 6238 TOTP math, mitigating MFA push fatigue, and account recovery (reset tokens, recovery codes, loss of the only passkey).
+- **Runnable Proof**: [`examples/09-passkey-webauthn-math.test.ts`](./examples/09-passkey-webauthn-math.test.ts) and [`examples/09-account-recovery.test.ts`](./examples/09-account-recovery.test.ts)
 
 ### [Module 10 — Authorization Models: RBAC, ABAC, ReBAC & Policy Engines](./modules/10-authorization-models.md)
 
@@ -133,7 +133,7 @@ The curriculum is structured into 15 self-contained, progressive modules:
 - **[GLOSSARY.md](./GLOSSARY.md)**: Exhaustive bilingual English ↔ Czech terminology dictionary covering over 100 security, cryptographic, identity, and operational terms.
 - **[CHEATSHEET.md](./CHEATSHEET.md)**: High-density quick-reference sheet for STRIDE tables, Argon2id parameters, X.509 fields, cookie flags, OAuth 2.1 PKCE formulas, WebAuthn bitfields, Zanzibar/Cedar syntax, and CLI tools.
 - **[exams/README.md](./exams/README.md)**: Complete CompTIA Security+ (SY0-701) objective-to-module coverage matrix.
-- **[exams/sy0-701.md](./exams/sy0-701.md)**: 75 original practice questions and full 90-question timed mock examination with scoring keys.
+- **[exams/sy0-701.md](./exams/sy0-701.md)**: 77 original practice questions and full 90-question timed mock examination with scoring keys.
 
 ---
 

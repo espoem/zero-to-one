@@ -55,6 +55,15 @@ KMS Pepper   = Optional 256-bit secret stored in KMS, passed as secret parameter
 | **PBKDF2** | **No** | **Zero** | Unbounded | Requires $>600,000$ iterations (HMAC-SHA256) |
 | **SHA-256/MD5** | **No** | **Zero** | Unbounded | **BANNED FOR PASSWORDS** |
 
+### Online Guessing Controls
+
+| Attack | What the counters show | First control |
+| :-- | :-- | :-- |
+| **Brute force** | Many failures on one account | Growing wait per account; disable the authenticator after at most 100 consecutive failures (NIST SP 800-63B-4 §3.2.2) |
+| **Credential stuffing** | One or two failures on many accounts, each with its own password | Breached-password check and MFA |
+| **Password spraying** | One or two failures on many accounts, with the same password | Count of accounts with failures per time window, then a challenge |
+| **Lockout as denial of service** | Failures on known names from strangers | No early hard lockout; keep a passkey usable |
+
 ---
 
 ## 4. X.509 v3 Certificate Layout & Verification
@@ -208,6 +217,17 @@ Compact JWS: <Base64URL Header>.<Base64URL Payload>.<Base64URL Signature>
 | `0x10` (Bit 4) | **BS** (Backup State) | Credential is currently backed up to user's cloud keychain. |
 | `0x40` (Bit 6) | **AT** (Attested Credential) | `attestedCredentialData` is included (registration ceremony). |
 | `0x80` (Bit 7) | **ED** (Extension Data) | Extension output CBOR map is appended. |
+
+### Account Recovery Rules (NIST SP 800-63B-4 §4.2)
+
+| Item | Rule |
+| :-- | :-- |
+| **Account with one factor** | One recovery code, saved or issued |
+| **Account with two factors** | Two codes by different methods, or one code and a remaining authenticator |
+| **Saved code** | At least 64 random bits, stored as a hash, replaced after use |
+| **Issued code or reset link** | Single use; at most 24 hours by email, 10 minutes by text message or voice |
+| **Reply to a reset request** | Same text, status and work for known and unknown accounts; the account does not change |
+| **After success** | Revoke the lost authenticator, all sessions and outstanding codes; notify all addresses |
 
 ---
 

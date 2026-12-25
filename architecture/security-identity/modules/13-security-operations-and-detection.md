@@ -178,6 +178,20 @@ flowchart LR
 4. **Eradication & Recovery**: Removing malicious artifacts, rebuilding containers from verified clean source commits, rotating master database credentials, and restoring from immutable backups.
 5. **Post-Incident Activity**: Conducting a blameless postmortem, documenting root cause, calculating Time-to-Detect (TTD) and Time-to-Remediate (TTR), and updating defensive policies.
 
+The list follows revision 2 of the guide, with its third phase split into two steps.
+
+**Then vs now.** [NIST SP 800-61r3](https://doi.org/10.6028/NIST.SP.800-61r3) replaced revision 2 in April 2025. The four-phase cycle is still common in runbooks, tools and exam material, but it is no longer the model of the current edition.
+
+|  | Revision 2 (2012 to April 2025) | Revision 3 (since April 2025) |
+| :-- | :-- | :-- |
+| **Structure** | Four phases: Preparation; Detection and Analysis; Containment, Eradication and Recovery; Post-Incident Activity | The six functions of the NIST Cybersecurity Framework 2.0 |
+| **Preparation** | The first phase of incident handling | Govern, Identify and Protect: part of all risk management, not only of the incident team |
+| **The incident itself** | Phases 2 and 3 | Detect, Respond and Recover |
+| **Lessons learned** | The last phase, after the incident | Improvement, a category of Identify that receives lessons from all functions at any time |
+| **Content** | Detailed handling steps | Recommendations for each CSF outcome; technical details are left to other guides |
+
+To migrate a runbook, keep its steps, map them to the CSF functions, and move the lessons learned from one final meeting to findings that are recorded during the work.
+
 ---
 
 ## 6. Emergency Rotation Drills: Keys, Secrets & Certificates

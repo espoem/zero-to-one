@@ -162,6 +162,54 @@ In Push-based MFA (e.g. Duo, Okta Verify), an attacker who steals a user's passw
 
 - **Mitigation: Number Matching**: The login screen displays a two-digit random number (e.g. `42`). The user must manually type `42` into their mobile authenticator app. An automated attacker cannot communicate the number, defeating push fatigue.
 
+### Account Recovery: The Second Sign-In Path
+
+Account recovery replaces an authenticator that the user lost. It is therefore a second way to sign in, and an attacker chooses the weaker of the two ways. A passkey does not protect an account whose passkey can be replaced with one emailed link. [NIST SP 800-63B-4 §4.2](https://pages.nist.gov/800-63-4/sp800-63b/events/#recovery) sets the number of proofs by the strongest sign-in that the account supports. One passkey is already two factors when the device checks a PIN or a biometric before it signs (`UV = 1`), so an account with a single passkey belongs in the second row. The table is for accounts without identity proofing:
+
+| Account can authenticate at | Proofs that recovery needs |
+| :-- | :-- |
+| At most one factor (AAL1) | One recovery code, saved or issued |
+| Two factors (AAL2) | Two codes that came by different methods, or one code and a remaining single-factor authenticator, such as the password |
+
+A **saved recovery code** is given to the user at enrollment and kept offline. It has at least 64 random bits, the server stores only a hash, and a used code is replaced with a new one. An **issued recovery code** is sent on request to an address that was verified before. It can be a link with a reset token. It is valid for at most 24 hours by email and 10 minutes by text message or voice. NIST also lets a trusted **recovery contact** receive an issued code, and an account that was identity-proofed can repeat the proofing. Attempts with any code are throttled as in [Module 03 §4](03-passwords-and-secrets-at-rest.md#online-guessing-throttling-lockout-and-challenges).
+
+**Loss of the only passkey.** A synced passkey survives the loss of one device, but not the loss of the account that syncs it. A device-bound passkey is lost with its device. Ask the user to register a second authenticator early, because with a second one no recovery is needed. If the only passkey is lost and the account has no password, the user needs the saved code and an issued code. If the user has neither, only an account that was identity-proofed can repeat the proofing. For any other account the recovery must fail, and the user creates a new account. A help desk that makes an exception is the weakest path of all.
+
+Rules for the reset flow, from the [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html):
+
+1. **No user enumeration.** Known and unknown accounts get the same text, status code and amount of work. Send the message from a queue, so that the mail server does not add time only for real accounts.
+2. **A request does not touch the sign-in.** It must not lock the account, remove the old password or end sessions, because anyone can type a known address into the form. Limit the number of messages per account.
+3. **Tokens are random, hashed at rest, single use and short-lived.** Check and consume the token in one atomic step, for example `UPDATE ... SET used_at = now() WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()`, and continue only when one row changed.
+4. **Build the link from a configured host name**, never from the request's `Host` header, and set `Referrer-Policy: no-referrer` on the reset page.
+5. **Success ends everything older.** Revoke the lost authenticator, all sessions and all outstanding codes. Notify every address on file, also the ones that were not used, so that the owner can object.
+
+<!-- algorithm: RECOVER_ACCOUNT lib=../examples/lib/09-account-recovery.ts#AccountRecovery -->
+
+```text
+RECOVER_ACCOUNT(account, proofs, now)
+1  valid ← 0
+2  for each kind of code (saved, issued) that proofs contain do
+3      stored ← hash of that kind on account, or a decoy hash if there is none
+4      // invariant: unknown accounts cost the same number of hash checks as known ones
+5      if code does not match stored or code is expired then mark the attempt invalid
+6      else valid ← valid + 1
+7  if account is unknown or the attempt is invalid then return FAILED
+8  if account is limited to one factor then enough ← valid ≥ 1
+9  else enough ← valid = 2 or (valid = 1 and a remaining authenticator was verified)
+10 if not enough then return FAILED
+11 // invariant: from here on no code of this recovery is accepted again
+12 replace the saved code, delete the issued code, increment the session epoch
+13 return the new saved code
+```
+
+Run lines 1 to 12 in one transaction that locks the account row, so that two requests cannot use the same code. The caller then revokes the lost authenticator, before it creates a session.
+
+Implementation: [`examples/lib/09-account-recovery.ts`](../examples/lib/09-account-recovery.ts), with tests in [`examples/09-account-recovery.test.ts`](../examples/09-account-recovery.test.ts). The bounded model `examples/tla/09-account-recovery.tla.ts` interleaves requests, expiry and attempts with old and new codes. Within its bounds no code works twice and one method is never enough. The tests compare the reply and the number of hash operations for known and unknown accounts. They do not measure response time, so check that on the deployed endpoint.
+
+**Complexity:** One recovery costs at most two hash checks and one new hash, with $O(1)$ state per account.
+
+**Optimizations:** One outstanding issued code per account keeps the state at $O(1)$ and makes the newest message the only valid one, but a repeated request invalidates a link that is still in transit. A stranger can also send such requests, which is one more reason for the limit per account. A session epoch revokes all sessions with one write instead of one delete per session, but each request must compare the epoch of its session.
+
 ---
 
 ## 7. Then vs Now: Evolution of Authentication Architecture
@@ -172,6 +220,7 @@ In Push-based MFA (e.g. Duo, Okta Verify), an attacker who steals a user's passw
 | **Phishing Posture** | Phishable via reverse-proxy MITM tools (Evilginx). | **Cryptographically Phishing-Resistant** via hardware origin binding. |
 | **Credential Portability** | Hardware security keys (YubiKeys) tied to single ports. | **Synced Passkeys (Apple/Google Keychains)** with `BE`/`BS` flags. |
 | **MFA Standards** | SMS codes (SIM-swapping risk) and basic TOTP. | **WebAuthn Level 3** or **Push with Number Matching**. |
+| **Account Recovery** | Security questions, or one emailed link that also removes the second factor. | **Two independent proofs** for an account with two factors, single-use codes and a notification. |
 | **Multi-Domain Login** | Complex cross-domain redirects and iframe cookies. | **WebAuthn Level 3 Related Origins** (`/.well-known/webauthn`). |
 
 ---
@@ -234,6 +283,7 @@ The counter floor partitions time into fixed windows and dynamic truncation extr
 - **Bitfield decoding of a synced biometric passkey — Trigger:** An assertion arrives with flags byte `0x1D` carrying UP, UV, BE, and BS bits. **Observable signal:** The decoder reports `up`, `uv`, `be`, `bs` true and `at`, `ed` false, while `0x01` reports only UP. **Blast radius:** Misreading BE/BS would either misclassify synced credentials as hardware-bound or reject legitimate biometric flags. **Decision/containment rule:** Decode each flag independently at its W3C bit position before policy decisions. Proof: [`../examples/09-passkey-webauthn-math.test.ts`](../examples/09-passkey-webauthn-math.test.ts) › `"unpacks WebAuthn authenticatorData flags bitfield accurately"` — asserts exact flag values for `0x1D` and `0x01`.
 - **Phishing origin in `clientDataJSON` — Trigger:** An assertion signed by the legitimate key is presented with a `clientDataJSON` origin rewritten to a phishing site. **Observable signal:** Signature verification over `authenticatorData || SHA-256(clientDataJSON)` returns false for the phishing origin and true for the registered origin. **Blast radius:** Accepting a mismatched origin would defeat WebAuthn's origin-binding phishing resistance. **Decision/containment rule:** Verify the assertion signature over both authenticator data and the browser-supplied client-data hash, then compare challenge, origin, and RP ID hash. Proof: [`../examples/09-passkey-webauthn-math.test.ts`](../examples/09-passkey-webauthn-math.test.ts) › `"verifies WebAuthn assertion signature over authenticatorData and clientDataJSON"` — asserts the valid signature verifies and the phishing-origin client data fails.
 - **RFC 6238 time-window determinism — Trigger:** The reference secret `"12345678901234567890"` is evaluated at time 59 and later at epoch 1111111109. **Observable signal:** Generation produces the published `287082` and `081804` vectors. **Blast radius:** An incorrect counter or truncation mismatch rejects all legitimate OTPs or accepts wrong windows. **Decision/containment rule:** Pin the time step and digits and validate against the RFC vectors when changing TOTP code. Proof: [`../examples/09-passkey-webauthn-math.test.ts`](../examples/09-passkey-webauthn-math.test.ts) › `"calculates deterministic RFC 6238 TOTP tokens matching reference test vector"` — asserts both RFC 6238 outputs.
+- **Emailed reset link against an account with a passkey — Trigger:** Someone who controls only the mailbox opens a valid, unexpired reset link for an account that signs in with a passkey. **Observable signal:** Recovery fails with the generic result, although the code itself is correct; the same proof succeeds for an account that never had more than one factor. **Blast radius:** If the link were enough, every passkey account would be only as strong as its mailbox. **Decision/containment rule:** Take the required number of proofs from the strongest sign-in of the account, not from the reset form that was used. Proof: [`../examples/09-account-recovery.test.ts`](../examples/09-account-recovery.test.ts) › `"refuses an emailed code alone when the account can use two factors"` — asserts failure at AAL2 and success at AAL1 with one issued code.
 
 ## Continuity
 
@@ -276,4 +326,12 @@ The PRF extension allows a web application to use the user's hardware passkey to
 <details><summary>5. How does MFA Number Matching defeat Push Notification Fatigue attacks?</summary>
 
 In an MFA Fatigue attack, an attacker spams a user with dozens of push notifications ("Approve Login? [Yes] [No]"), hoping the user will accidentally or impatiently tap "Yes" to silence their phone. In Number Matching, the login web page displays an unpredictable two-digit number (e.g. `74`). The push notification on the user's phone does not offer a simple "Yes/No" button; instead, it presents an input field requiring the user to look at the login screen and manually type `74` into the phone. Because the automated attacker cannot communicate the dynamic number to the user, the user cannot blindly approve the request, neutralizing push fatigue attacks.
+</details>
+
+<details><summary>6. A user of a passkey-only account lost the phone and asks support for a reset link by email. What should happen?</summary>
+
+First ask whether the passkey is synced. If the user can sign in to the sync account on another device, the passkey is still there and no recovery is needed. If it is gone, an emailed link alone is not enough, because the account could sign in with two factors and the link proves only control of the mailbox. NIST SP 800-63B-4 asks for two recovery codes by different methods, or one code and a remaining single-factor authenticator, or repeated identity proofing where the account was proofed before.
+
+A practical answer is the saved recovery code from enrollment and an issued code. After success, revoke the lost passkey, all sessions and all outstanding codes, issue a new saved code, notify all addresses on file and ask the user to register two authenticators. Support staff must not skip these proofs on request, because a caller with a good story is a common way to take over an account.
+
 </details>
