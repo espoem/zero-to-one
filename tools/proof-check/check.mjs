@@ -109,7 +109,7 @@ function linesOutsideFences(text) {
 }
 
 const TITLE_RE = /›\s*(?:`"([^"]+)"`|`'([\s\S]+?)'`|`([^`]+)`|"([^"]+)"|'([^']+)')/;
-const TEST_PATH_CORE = String.raw`(?:\.{0,2}\/)*[^\s\x60()]+\.test\.[cm]?[jt]sx?(?:#[^\s\x60()]*)?|(?:\.{0,2}\/)*(?:[^\s\x60()]*\/)?test_[A-Za-z0-9_]+\.py(?:#[^\s\x60()]*)?`;
+const TEST_PATH_CORE = String.raw`(?:\.{0,2}\/)*[^\s\x60()]+\.test\.[cm]?[jt]sx?(?:#[^\s\x60()]*)?|(?:\.{0,2}\/)*(?:[^\s\x60()]*\/)?test_[A-Za-z0-9_]+\.py(?:#[^\s\x60()]*)?|(?:\.{0,2}\/)*[^\s\x60()]+\.test\.scala(?:#[^\s\x60()]*)?`;
 const TEST_LINK_RE = new RegExp(
   String.raw`\[[^\]]*\]\((${TEST_PATH_CORE})(?:\s+(?:"[^"]*"|'[^']*'))?\)`,
   'g',
@@ -710,8 +710,17 @@ function declaredPytestTitles(testText) {
   return titles;
 }
 
+/** Titles of munit tests in the body of a class. A file that can skip a test proves nothing. */
+function declaredMunitTitles(testText) {
+  const source = testText.replace(/\/\*[\s\S]*?\*\//g, '');
+  if (/\bmunitIgnore\b|\bassume\(|@(?:\w+\.)*Ignore\b/.test(source)) return new Set();
+  const tests = source.matchAll(/^ {2}(?:test|property)\("([^"\n]+)"\)\s*\{/gm);
+  return new Set([...tests].map((match) => normalizeTitle(match[1])));
+}
+
 function declaredTitles(testText, path = '') {
   if (path.endsWith('.py')) return declaredPytestTitles(testText);
+  if (path.endsWith('.scala')) return declaredMunitTitles(testText);
   const titles = new Set();
   const aliases = new Map();
   for (const name of ['test', 'it']) aliases.set(name, { kind: 'test', disabled: false });
