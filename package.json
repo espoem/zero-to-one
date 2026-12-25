@@ -19,7 +19,7 @@
     "lint:standalone": "node --test tools/standalone-check/check.test.mjs tools/live-check/run.test.mjs && node tools/standalone-check/check.mjs .",
     "lint:svg": "node tools/svg-check/check.mjs .",
     "lint:proofs": "node --test tools/proof-check/check.test.mjs && node tools/proof-check/check.mjs .",
-    "lint:tla": "node tools/tla-check/run.mjs --repo .",
+    "lint:tla": "node --test tools/tla-check/results.test.mjs && node tools/tla-check/run.mjs --repo .",
     "lint:pseudocode": "node tools/pseudocode-check/check.mjs .",
     "lint:mirror": "node --test tools/language-mirror-check/check.test.mjs && node tools/language-mirror-check/check.mjs ."
   },
