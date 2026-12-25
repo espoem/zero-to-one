@@ -390,6 +390,34 @@ OVERLAY-MERGE-READDIR(upperDir, lowerDirs)
 - **Root Cause**: If a file exists in `lowerdir`, modifying the underlying host directory directly bypasses the active OverlayFS mount. The kernel VFS generates `inotify` events for the lower directory's inode, but these events do not bubble up or translate to inotify watchers attached to the `merged` directory mount inside the container.
 - **Remediation**: Never modify active `lowerdir` files directly on disk while an OverlayFS mount is active. Use direct bind mounts for files requiring real-time `inotify` event propagation.
 
+### 9.5 Triage of a Full Host Disk
+
+`No space left on device` on a container host has several causes that need different fixes. Find the filesystem and the cause before you delete anything. Engine data is under `/var/lib/docker`. With the containerd image store, the default for fresh installations of Docker Engine 29, images and container snapshots are under `/var/lib/containerd`. Run `du` on the mount point that `df` reports as full, because `-x` skips other filesystems.
+
+```bash
+df -h                                        # used space for each filesystem
+df -i                                        # used inodes for each filesystem
+sudo du -xh --max-depth=1 <mount-point> | sort -h        # largest directories
+sudo du -x --inodes --max-depth=1 <mount-point> | sort -n  # most inodes
+sudo lsof +L1                                # open files that have no name any more
+docker system df -v                          # images, containers and volumes
+docker inspect --format='{{.LogPath}}' <container>  # prints a path; check its size with: sudo ls -lh <path>
+```
+
+| Signal | Cause | Action |
+| :-- | :-- | :-- |
+| `df -h` shows a full filesystem | Data blocks are used up | Find the directory with `du`; `-x` stays on one filesystem |
+| `df -i` shows 100% with free space | Inodes are used up, usually by many small files | Find the directory with `du --inodes` and remove the source of the files |
+| `df` reports much more than `du` finds, and `lsof +L1` lists files | A deleted file is still open; its space is freed when the last descriptor closes | Restart the process that holds it, or make it reopen its file |
+| A container log file is large | The default `json-file` driver does not rotate logs (`max-size` is `-1`) | Set `max-size` and `max-file`, or use the `local` driver, then recreate the container |
+| `docker system df` shows much reclaimable space | Unused images, stopped containers, unused volumes | Prune one object type at a time; `docker buildx prune` removes build cache |
+
+The container size that `docker ps -s` reports does not count log files. Do not edit or truncate `json-file` logs with other tools: Docker states that only the daemon should access them. New logging defaults apply only to containers created after the daemon restart.
+
+`docker image prune -a` removes every image that no container uses, which can include the image for a rollback. `docker volume prune` removes unused anonymous volumes, and with `--all` also unused named volumes; the data in them is lost. Do not run a broad prune as the first step.
+
+Sources: [Docker daemon data directory](https://docs.docker.com/engine/daemon/), [`unlink(2)`](https://man7.org/linux/man-pages/man2/unlink.2.html), [`lsof(8)`](https://man7.org/linux/man-pages/man8/lsof.8.html), [`df(1)`](https://man7.org/linux/man-pages/man1/df.1.html), [`du(1)`](https://man7.org/linux/man-pages/man1/du.1.html), [JSON File logging driver](https://docs.docker.com/engine/logging/drivers/json-file/), [container size on disk](https://docs.docker.com/engine/storage/drivers/#container-size-on-disk), [prune unused objects](https://docs.docker.com/engine/manage-resources/pruning/).
+
 ---
 
 ## Study Cases: Common Failure Modes vs. Production Practice
@@ -487,4 +515,5 @@ The formal storage behaviors, OverlayFS directory resolution rules, and algorith
 - **OverlayFS Directory Traversal Simulation**: Tests execute the `OVERLAY-MERGE-READDIR` algorithm, validating that whiteout character devices (`0/0`) properly mask lower-layer files and verifying opaque directory cutoffs.
 - **Copy-Up Performance and Space Modeling**: Tests simulate the latency and storage amplification of synchronous copy-up operations on files of varying sizes, proving the necessity of external volume mounts for mutable database workloads.
 - **Idmapped Mount Translation Matrix**: Tests validate VFS mapping models, asserting that UID 1000 host permissions map bidirectionally to UID 0 container execution without physical inode modification.
+- **Unlinked Open File**: A test removes the name of an open file and asserts that the link count is 0 while the data stays allocated and readable until the descriptor closes. The shell commands in [§9.5](#95-triage-of-a-full-host-disk) are not executed.
 - **SELinux Context Validation**: Tests verify that `:z` and `:Z` label transformations correctly apply shared and exclusive category constraints, preventing host directory contamination.

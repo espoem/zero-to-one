@@ -1,6 +1,19 @@
 // Module 04: Filesystems and Storage: OverlayFS, Snapshotters, Volumes, and Idmapped Mounts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  mkdtempSync,
+  openSync,
+  readSync,
+  rmSync,
+  unlinkSync,
+  writeSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import fc from 'fast-check';
 import { OverlayFsResolver, type OverlayFileEntry } from './lib/containers-model.ts';
 
@@ -116,4 +129,27 @@ test('property-based test: overlayfs merged view always matches uppermost layer 
       assert.equal(overlay.getMergedFile(filename)?.content, content);
     }),
   );
+});
+
+test('gotcha: an unlinked file keeps its data until the last descriptor closes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'unlinked-open-'));
+  const path = join(dir, 'app.log');
+  const fd = openSync(path, 'w+');
+  try {
+    const payload = Buffer.alloc(64 * 1024, 'x');
+    writeSync(fd, payload);
+    unlinkSync(path);
+
+    assert.equal(existsSync(path), false);
+    const stat = fstatSync(fd);
+    assert.equal(stat.nlink, 0);
+    assert.equal(stat.size, payload.length);
+
+    const readBack = Buffer.alloc(payload.length);
+    assert.equal(readSync(fd, readBack, 0, readBack.length, 0), payload.length);
+    assert.deepEqual(readBack, payload);
+  } finally {
+    closeSync(fd);
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

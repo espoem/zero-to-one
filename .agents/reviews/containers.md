@@ -47,3 +47,9 @@
 - Modeled stateful specs: `02-pid1-signal-reaping`, `03-cgroup-subtree`, `03-memory-cgroup-limit`, `04-overlayfs-whiteout`, `05-oci-referrers`, `06-oci-lifecycle`, `07-distribution-upload`, `08-buildkit-cache`, `09-docker-firewall`, `11-compose-dag`.
 - TLA-ts triage: isolation/execution-chain helpers, UID/GID map parsing, cpu.max arithmetic, SHA-256/descriptor constructors, runtime comparisons, network/DNS helpers, API-version validators and planners, Compose deep-merge/profile/interpolation helpers, security/seccomp/Cosign predicates in `containers-model.ts` — tla: not applicable — pure stateless deterministic evaluators/bijections/planning helpers; stateful protocol semantics are modeled in the specs.
 - Residual: Module 08 has one intentional non-executable Expert proof (mtime-exclusion cache-key boundary) documented by prose anchor.
+
+## Instagram queue, sources 65 to 115
+
+| Gap                 | Sources  | Resolution                                           |
+| :------------------ | :------- | :--------------------------------------------------- |
+| G5 full disk triage | 103, 111 | M04 §9.5; test for an unlinked open file; Q-CONT-066 |

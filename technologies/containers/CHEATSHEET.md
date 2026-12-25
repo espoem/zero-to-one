@@ -131,6 +131,15 @@ volumes:
 
 ## 7. Container Exit Codes & Troubleshooting
 
+Full disk, in this order ([Module 04 §9.5](modules/04-filesystems-and-storage.md#95-triage-of-a-full-host-disk)):
+
+```bash
+df -h; df -i                    # space, then inodes
+sudo lsof +L1                   # deleted files that are still open
+docker system df -v             # images, containers and volumes
+docker inspect --format='{{.LogPath}}' <container>
+```
+
 | Exit Code | Meaning | Common Root Cause |
 | :-- | :-- | :-- |
 | **125** | Engine Command Failure | Docker/Podman daemon flag error or invalid syntax. |
