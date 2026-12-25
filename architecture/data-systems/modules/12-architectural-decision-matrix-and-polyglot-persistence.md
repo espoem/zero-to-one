@@ -238,7 +238,8 @@ graph TD
 ## Continuity
 
 - **Previous module:** [Module 11: Stream Processing, Event Logs, and Stream-Table Duality](11-stream-processing-and-event-logs.md)
-- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 12 of 12 (capstone) on the ordered route; synthesizes workload profiles, CAP/PACELC, and polyglot persistence across the entire track.
+- **Next module:** [Module 13: Analytical Modelling, Table Formats, Data Contracts, and dbt](13-analytical-modelling-table-formats-and-dbt.md)
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — Stop 12 of 13 on the ordered route; synthesizes workload profiles, CAP/PACELC, and polyglot persistence across the entire track.
 - **Cross-track ownership:** [distributed-systems · Module 01 §5: CAP Theorem: Formal Gilbert-Lynch Statement and PACELC](../../../architecture/distributed-systems/modules/01-system-models-and-impossibility.md#5-cap-theorem-formal-gilbert-lynch-statement-and-pacelc) owns formal Gilbert-Lynch CAP and FLP proofs; this track owns storage-engine selection and PACELC trade-off classification.
 - **Cross-track ownership:** [distributed-systems · Module 09 §2: Two-Phase Commit (2PC): Protocol and the Blocking Flaw](../../../architecture/distributed-systems/modules/09-distributed-transactions-and-atomic-commit.md#2-two-phase-commit-2pc-protocol-and-the-blocking-flaw) owns 2PC blocking and saga correctness; [distributed-systems · Module 12 §4: Formal Methods: TLA+ and PlusCal](../../../architecture/distributed-systems/modules/12-verification-testing-and-fault-injection.md#4-formal-methods-tla-and-pluscal) owns formal specification and bounded model checking (TLA+/TLA-ts).
 

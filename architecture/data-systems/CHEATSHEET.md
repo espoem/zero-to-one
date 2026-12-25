@@ -329,3 +329,26 @@ $$\text{If Partition }(P) \implies \text{Choose } [A \text{ vs } C] \quad \mathb
 | **PACELC Bias** | `PC/EC` (or single-node ACID) | Configurable (`PC/EC` majority default) | `PA/EL` (async replicas) | `PA/EL` (tunable $W+R>N$) | `PC/EC` | `PC/EC` (or object-storage decoupled) |
 | **Canonical Fit** | Ledgers, orders, complex relational invariants | Catalogs, user profiles, evolving schemas | Sessions, rate limits, hot read cache | High-write telemetry, time-series logs | Fraud rings, social/knowledge graphs | BI dashboards, petabyte aggregations |
 | **Examples** | PostgreSQL, MySQL, Spanner | MongoDB, DynamoDB (doc), Couchbase | Redis, Valkey, Memcached | Cassandra, ScyllaDB, Bigtable | Neo4j, Amazon Neptune | ClickHouse, DuckDB, Snowflake |
+
+---
+
+## 14. Analytical Tables
+
+| Question                          | Rule                                                         |
+| :-------------------------------- | :----------------------------------------------------------- |
+| What is one row?                  | Write the grain down, then test that its key is unique       |
+| Which version was valid?          | `day >= valid_from AND (day < valid_to OR valid_to IS NULL)` |
+| Can I join two fact tables?       | Aggregate both to the same grain first                       |
+| Commit conflict on an append      | Repeat the metadata step on the new version                  |
+| Commit conflict on a rewrite      | Read the input again                                         |
+| Regular jobs                      | Compact, expire snapshots, remove orphan files               |
+| Late rows in an incremental model | Read a window again, and run a full build regularly          |
+
+| dbt command | Purpose |
+| :-- | :-- |
+| `dbt build` | Seeds, snapshots, models and tests in the order of the graph |
+| `dbt build --select +model` | One model with everything before it |
+| `dbt build --full-refresh` | Rebuild incremental models. Snapshots keep their history |
+| `dbt test --select "test_type:unit"` | Only the unit tests |
+
+Details: [M13](modules/13-analytical-modelling-table-formats-and-dbt.md).

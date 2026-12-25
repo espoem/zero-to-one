@@ -1,0 +1,23 @@
+[project]
+name = "zero-to-one-data-systems-table-formats"
+version = "0.1.0"
+description = "Concurrent commits on real Iceberg and Delta Lake tables in a local folder"
+# PyIceberg 0.12.0 has no wheel for Python 3.15, so this project stays on 3.14.
+requires-python = "==3.14.*"
+dependencies = ["deltalake==1.7.0", "pyiceberg[pyarrow,sql-sqlite]==0.12.0"]
+
+[dependency-groups]
+dev = ["pytest>=9.2.0", "ruff>=0.17.3"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+addopts = "-p no:cacheprovider"
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]

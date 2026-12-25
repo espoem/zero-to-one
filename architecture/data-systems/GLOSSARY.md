@@ -173,3 +173,20 @@ This glossary provides authoritative English ↔ Czech definitions of core data 
 | **Online Analytical Processing (OLAP)** | **Analytické zpracování (OLAP)** | Workloads characterized by long-running complex aggregation queries scanning billions of records over a subset of columns, prioritizing columnar compression and vectorized execution. | Data Warehousing Architecture |
 | **Hybrid Transactional/Analytical Processing (HTAP)** | **Hybridní transakční a analytické zpracování (HTAP)** | An architecture combining row-based transactional consensus with asynchronous columnar analytical replicas in a single unified distributed system. | Gartner (2014) |
 | **Polyglot Persistence** | **Vícejazyčná persistence (polyglot persistence)** | The architectural practice of utilizing different specialized database storage engines within a single system to match distinct workload access patterns. | Martin Fowler (2011) |
+
+---
+
+## 13. Analytical Modelling, Table Formats & dbt
+
+| English Term | Czech Equivalent | Definition | Source |
+| :-- | :-- | :-- | :-- |
+| **Grain** | **Zrnitost (granularita) tabulky faktů** | The statement of what one row of a fact table represents; it determines the key of the table. | Kimball & Ross, _The Data Warehouse Toolkit_ |
+| **Fact Table** | **Tabulka faktů** | A table of measurements of events, with keys to the dimensions that describe them. | Kimball & Ross, _The Data Warehouse Toolkit_ |
+| **Dimension Table** | **Tabulka dimenzí** | A table that describes the participants of events, such as customers or products. | Kimball & Ross, _The Data Warehouse Toolkit_ |
+| **Star Schema** | **Hvězdicové schéma** | A fact table that refers directly to denormalised dimension tables. | Kimball & Ross, _The Data Warehouse Toolkit_ |
+| **Slowly Changing Dimension (SCD)** | **Pomalu se měnící dimenze (SCD)** | A dimension whose attributes change over time; its type says whether the old value is overwritten, kept in its own row or kept in a column. | Kimball & Ross, _The Data Warehouse Toolkit_ |
+| **Table Format** | **Tabulkový formát** | Metadata that says which immutable data files belong to each version of a table, so that commits are atomic. | Apache Iceberg Table Spec |
+| **Snapshot (Table Format)** | **Snímek tabulky** | The complete set of data files of a table at one commit. | Apache Iceberg Table Spec |
+| **Deletion Vector** | **Vektor smazaných řádků** | A bitmap of the deleted row positions of one data file, applied when the file is read. | Apache Iceberg Table Spec; Delta Transaction Log Protocol |
+| **Data Contract** | **Datový kontrakt** | A checked agreement between the producer and the consumers of a dataset about its schema, meaning, quality and freshness. | Open Data Contract Standard 3.2.0 |
+| **Incremental Model** | **Inkrementální model** | A dbt model that processes only new or changed rows and merges them into the existing table. | dbt documentation |

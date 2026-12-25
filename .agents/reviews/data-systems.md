@@ -78,3 +78,13 @@
   - `examples/lib/schema-evolution.ts` (`BinarySchemaSerializer`): tla: not applicable — stateless binary wire encoder/decoder (`DataView`/`TextEncoder`) with no finite state machine.
   - `examples/lib/vector-ann-hnsw.ts` (`InvertedIndexBM25`, `ToyHNSW`, `euclideanDistance`): tla: not applicable — floating-point BM25 scoring and approximate vector distance routines without discrete protocol state invariants.
   - `examples/lib/caching-and-deadlocks.ts` (`SingleFlightCache`): tla: not applicable — async Promise coalescer tested directly with concurrent microtask rejection/retry assertions (`BoundedPolicyCache` and `WaitForLockManager` in the same file are modeled).
+
+## Module 13, council of 2026-12-25
+
+Three readers of the Ember 1.1 council read the changes, and a fourth run judged their findings. It confirmed 15 findings. The author accepted 12 and fixed them. Three were rejected:
+
+| Finding | Why it was rejected |
+| :-- | :-- |
+| The band "< 12 correct" does not fit a bank of 70 questions | The table belongs to the mock exam with 20 questions |
+| A failed data test does not stop the models after it | The [reference of `dbt build`](https://docs.getdbt.com/reference/commands/build) says that such a failure skips the resources after it |
+| The anchor of the section about late rows has no number | The heading has no number, and the link check passes |

@@ -10,10 +10,11 @@
     "test:py": "cd examples/python && uv run --frozen --python 3.15.3 pytest -q",
     "test:scala": "scala test examples/scala",
     "test:tla": "node ../../tools/tla-check/run.mjs examples/tla",
+    "test:integration": "(cd examples/dbt && uv run --frozen --python 3.15.3 pytest -q) && (cd examples/table-formats && uv run --frozen --python 3.14 pytest -q)",
     "typecheck": "node ../../tools/tsc/run.mjs --noEmit -p tsconfig.json && (cd examples/python && uv run --frozen --python 3.15.3 mypy lib test_*.py) && scala compile --test examples/scala",
-    "lint": "oxlint -c ../../.oxlintrc.json . && (cd examples/python && uv run --frozen --python 3.15.3 ruff check .) && scala compile --test -Werror examples/scala",
-    "fmt": "oxfmt -c ../../.oxfmtrc.json . && (cd examples/python && uv run --frozen --python 3.15.3 ruff format .) && scala fmt examples/scala",
-    "fmt:check": "oxfmt -c ../../.oxfmtrc.json --check . && (cd examples/python && uv run --frozen --python 3.15.3 ruff format --check .) && scala fmt --check examples/scala"
+    "lint": "oxlint -c ../../.oxlintrc.json . && (cd examples/python && uv run --frozen --python 3.15.3 ruff check .) && scala compile --test -Werror examples/scala && (cd examples/dbt && uv run --frozen --python 3.15.3 ruff check .) && (cd examples/table-formats && uv run --frozen --python 3.14 ruff check .)",
+    "fmt": "oxfmt -c ../../.oxfmtrc.json . && (cd examples/python && uv run --frozen --python 3.15.3 ruff format .) && scala fmt examples/scala && (cd examples/dbt && uv run --frozen --python 3.15.3 ruff format .) && (cd examples/table-formats && uv run --frozen --python 3.14 ruff format .)",
+    "fmt:check": "oxfmt -c ../../.oxfmtrc.json --check . && (cd examples/python && uv run --frozen --python 3.15.3 ruff format --check .) && scala fmt --check examples/scala && (cd examples/dbt && uv run --frozen --python 3.15.3 ruff format --check .) && (cd examples/table-formats && uv run --frozen --python 3.14 ruff format --check .)"
   },
   "devDependencies": {
     "@types/node": "26.6.6",
