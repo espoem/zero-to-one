@@ -164,3 +164,9 @@
 - TLA-ts specs: 4 positive + 5 negative, 0 gate issues. Modeled: `buildPipelineDAG`, `resolveVariablePrecedence`, `simulateMergeTrainCascade`, `evaluateResourceGroup`.
 - Pseudocode markers: 12 (`CREATE-PIPELINE`, `CALCULATE-DORA-METRICS`, `SCHEDULE-DAG-JOBS`, `RESOLVE-VARIABLES`, `INTERPOLATE-SPEC-INPUTS`, `DEEP-MERGE-CONFIG`, `CONTRACT-GATE`, `EVALUATE-FLAKY-TEST-SCORE`, `GHA-WORKFLOW-POLICY`, `RESOURCE-GROUP-SCHEDULE`, `VERIFY-OIDC-TOKEN`, `COMPUTE-CRITICAL-PATH`); `tools/pseudocode-check` clean.
 - TLA-ts triage: pure/deterministic functions in `gitlab-ci-model.ts` (`calculateDORAMetrics`, `validateJobSyntax`, `evaluateDuplicatePipelineRisk`, `evaluateRulesChanges`, `resolveArtifactPropagation`, `validateCacheKey`, `validateArtifactConfig`, `validateComponentInputs`, `resolveReferencesAndExtends`, `generateDynamicChildPipeline`, `selectRunnerExecutor`, `auditContainerBuildSecurity`, `expandParallelMatrix`, `evaluateFlakyTestQuarantine`, SBOM/Sigstore/SLSA verifiers, `validateCloudFederationOIDC`, `detectVariableExfiltrationRisk`, `auditLogMaskingSafety`, `optimizeMonorepoDAG`, `evaluatePipelineInterruptibility`, `calculateCacheEfficiency`, `computeEnvironmentRollback`, `createGitOpsHandoffCommit`, `detectConcurrentDeployRaceWithoutResourceGroup`) and `contract-gate.ts` / `github-actions-policy.ts` — tla: not applicable — pure deterministic validators/estimators/serializers with no mutable state machine; stateful scheduler behavior is covered by `evaluateResourceGroup` and the DAG/merge-train/variable specs.
+
+## Instagram queue, sources 65 to 115
+
+| Gap | Sources | Resolution |
+| :-- | :-- | :-- |
+| G7 undo a merged change | 103 | M07 §7 subsection; two hermetic tests on temporary Git repositories; Q-GLCI-066 |

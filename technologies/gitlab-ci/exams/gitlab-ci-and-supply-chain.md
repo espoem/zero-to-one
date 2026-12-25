@@ -1,6 +1,6 @@
 # Certification Examination Question Bank: GitLab CI/CD, Runners, and Supply-Chain Security
 
-This question bank contains **65 original examination questions** (`Q-GLCI-001` through `Q-GLCI-065`) covering all six domains of the GitLab CI/CD and Software Supply-Chain Security curriculum, followed by a full timed **Mock Exam**.
+This question bank contains **66 original examination questions** (`Q-GLCI-001` through `Q-GLCI-066`) covering all six domains of the GitLab CI/CD and Software Supply-Chain Security curriculum, followed by a full timed **Mock Exam**.
 
 ---
 
@@ -1109,7 +1109,7 @@ Which command uses Cosign to verify a deployed image digest was signed by a spec
 
 ---
 
-## Domain 6: Continuous Deployment, Cloud OIDC Federation, Secrets & Monorepo Performance (11 Questions)
+## Domain 6: Continuous Deployment, Cloud OIDC Federation, Secrets & Monorepo Performance (12 Questions)
 
 ### Q-GLCI-055 · D6 · difficulty 2 · single
 
@@ -1332,16 +1332,38 @@ What is the primary purpose of defining deployment `environments` in GitLab?
 
 ---
 
+### Q-GLCI-066 · D6 · difficulty 2 · scenario
+
+A merge commit on `main` broke production. The team reverted it with `git revert -m 1`. The author then added one fix commit to the same branch and merged it again without squash. The fix is on `main`, but the rest of the feature is missing. Why?
+
+- A) `-m 1` named the wrong parent, so the revert removed the fix.
+- B) GitLab keeps a reverted branch locked until it is deleted.
+- C) The first merge is still in history, so Git merges only the changes made after it; the revert must itself be reverted.
+- D) The pipeline cache restored the reverted files.
+
+<details><summary>Answer</summary>
+
+**C.** A revert adds a commit that undoes file changes. It does not remove the merge from history, so the old branch commits count as merged.
+
+- Why not A: Parent 1 is the target branch, which is the correct mainline here, and the fix was made after the revert.
+- Why not B: GitLab has no such lock; the behaviour comes from Git.
+- Why not D: A CI cache does not change the commits of a branch.
+- Ref: [modules/07-deployments-environments-and-gitops-handoff.md](../modules/07-deployments-environments-and-gitops-handoff.md#reverting-a-merged-change-git-revert--m), https://docs.gitlab.com/user/project/merge_requests/revert_changes/
+
+</details>
+
+---
+
 ## Mock Examination
 
-- **Question count**: 50 questions selected from the 65-question bank, matching the GitLab Certified CI/CD Associate written assessment of 50 multiple-choice questions verified on 2026-12-20 (https://www.credly.com/org/gitlab/badge/gitlab-certified-ci-cd-associate.1).
+- **Question count**: 50 questions selected from the 66-question bank, matching the GitLab Certified CI/CD Associate written assessment of 50 multiple-choice questions verified on 2026-12-20 (https://www.credly.com/org/gitlab/badge/gitlab-certified-ci-cd-associate.1).
 - **Time limit**: not published on the certification page (unverified); set a practice timer appropriate to your own study plan.
 - **Passing score**: 75% (38 of 50 correct), matching the published 75% passing threshold.
 - **Mock blueprint by domain**: D1 9 questions (Q-GLCI-001–009); D2 8 questions (Q-GLCI-013–020); D3 8 questions (Q-GLCI-023–030); D4 7 questions (Q-GLCI-033–039); D5 10 questions (Q-GLCI-042–051); D6 8 questions (Q-GLCI-055–062). The mock mixes single, multi-select, scenario, and ordering items as harder practice; the published exam description lists multiple-choice questions.
 
 ### Scoring Key & Question Breakdown
 
-The scoring key covers the full 65-question bank; the `In Mock` column marks the 50 questions in the timed mock. Each row is generated from its question header and bold answer line, and `tools/check-questions.ts` validates that match.
+The scoring key covers the full 66-question bank; the `In Mock` column marks the 50 questions in the timed mock. Each row is generated from its question header and bold answer line, and `tools/check-questions.ts` validates that match.
 
 | Question ID    | Domain | Type     | Difficulty | Correct Answer | Target Module | In Mock |
 | :------------- | :----- | :------- | :--------- | :------------- | :------------ | :------ |
@@ -1410,6 +1432,7 @@ The scoring key covers the full 65-question bank; the `In Mock` column marks the
 | **Q-GLCI-063** | D6     | Multi    | 2          | B, C, D        | Module 09     | No      |
 | **Q-GLCI-064** | D6     | Scenario | 3          | A              | Module 07     | No      |
 | **Q-GLCI-065** | D6     | Single   | 1          | D              | Module 07     | No      |
+| **Q-GLCI-066** | D6     | Scenario | 2          | C              | Module 07     | No      |
 
 ### Per-Domain Score Breakdown & Remediation
 
@@ -1422,6 +1445,6 @@ GitLab publishes no official domain weights for the certification; the track wei
 | **Domain 3: Runner Architecture & Autoscaling** | 16% | 10 | 8 | $\ge 6 / 8$ | Module 04 |
 | **Domain 4: Quality Gates & Merge Trains** | 14% | 9 | 7 | $\ge 5 / 7$ | Module 05 |
 | **Domain 5: Supply-Chain Security & Cosign** | 20% | 13 | 10 | $\ge 8 / 10$ | Module 06 |
-| **Domain 6: Deployment, OIDC & Performance** | 16% | 11 | 8 | $\ge 6 / 8$ | Modules 07, 08, 09 |
+| **Domain 6: Deployment, OIDC & Performance** | 16% | 12 | 8 | $\ge 6 / 8$ | Modules 07, 08, 09 |
 
 Mock passing targets sum to 38 of 50 (75%).

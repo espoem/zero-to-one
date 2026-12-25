@@ -410,12 +410,12 @@ In GitLab Project Settings, environments can be marked as **Protected**:
 
 ## 7. Rollback Strategies: Automated vs. Git-Revert vs. API
 
-When a production incident occurs post-deployment, systems must restore stability within minimal Mean Time to Recovery (MTTR). Three primary rollback mechanisms exist:
+When a production incident occurs post-deployment, systems must restore stability within minimal Mean Time to Recovery (MTTR). Three primary rollback mechanisms exist (how `git revert` treats a merge commit and a later second merge is optional reading in [Git · Module 05 §5](../../git/modules/05-rewriting-history.md#5-revert)):
 
 ```mermaid
 flowchart TD
     subgraph Strategy1 ["1. Git-Revert (Preferred GitOps Rollback)"]
-        RevertCommit["git revert HEAD (Creates new forward commit)"]
+        RevertCommit["git revert (new forward commit, -m 1 for a merge commit)"]
         RevertPush["Push to GitOps Repo"]
         ArgoSync["Argo CD rolls back cluster state"]
         RevertCommit --> RevertPush --> ArgoSync
@@ -546,6 +546,34 @@ The algorithm maintains mutual exclusion ($|active\_jobs| \le 1$) while, in `NEW
 - **Detection**: Thousands of pipelines spawned in seconds; runner queues exhausted; GitLab API rate limiting triggered.
 - **Remediation**: Ensure the Git bot commit message includes `[skip ci]` or configure `workflow:rules` in the GitOps repository to ignore commits authored by `ci-bot@example.com`.
 
+### Reverting a Merged Change (`git revert -m`)
+
+A merge commit has two or more parents, so Git cannot tell which side to keep. A plain `git revert <merge>` fails. `-m <parent-number>` names the parent that is the mainline. After `git merge` on `main`, parent 1 is `main`; in a GitLab merge commit it is the target branch. Check the parents with `git show -s --pretty=%P <merge>`.
+
+```bash
+git switch -c revert-feature main
+git revert -m 1 <merge-commit>   # new commit that removes what the merge brought in
+git push -u origin revert-feature   # then open a merge request
+```
+
+The GitLab **Revert** button on a merged merge request creates such a revert. It needs the merge commit method, or, for fast-forwarded commits, a squashed or single-commit merge request.
+
+The revert changes files, not history. After a merge without squash, the branch commits remain ancestors of `main`, so Git treats them as already merged:
+
+| Action after the revert | Result on `main` |
+| :-- | :-- |
+| Merge the unchanged branch again | `Already up to date`; the feature stays removed |
+| Add a fix commit to the branch and merge | Only the changes made after the first merge arrive, not the original feature |
+| Revert the revert (`git revert <revert-commit>`), then merge the branch with the fix | The original feature and the fix arrive |
+
+If the fix commit edits a file that the feature added, the second row does not merge: Git stops with a modify/delete conflict.
+
+Revert the revert when the branch is fixed by new commits on top of the old ones. If the branch was rebuilt as new commits (for example with `git rebase --no-ff <original-base>`), merge the rebuilt branch and do not revert the revert.
+
+A fast-forward merge creates no merge commit: revert the commits of the change without `-m`, the newest first. `git revert <first>^..<last>` uses this order. If the merge request was squashed, the original branch commits were never added to `main`, so merging the branch again after a revert applies the change again.
+
+Sources: [`git revert`](https://git-scm.com/docs/git-revert#Documentation/git-revert.txt--mparent-number), [How to revert a faulty merge](https://github.com/git/git/blob/master/Documentation/howto/revert-a-faulty-merge.adoc), [GitLab merge methods](https://docs.gitlab.com/user/project/merge_requests/methods/), [GitLab revert changes](https://docs.gitlab.com/user/project/merge_requests/revert_changes/).
+
 ---
 
 ## Study Cases: Common Failure Modes vs. Production Practice
@@ -675,5 +703,6 @@ The resource-group queue, environment rollback, and GitOps handoff behavior cove
 - **Resource Group Queue Scheduling**: Tests detect concurrent deployments racing without `resource_group`, assert a running job serializes queued jobs, and verify `newest_first` selects the highest `pipelineId` among waiting jobs without dropping older waiting jobs; a property test confirms the same selection when `createdAt` disagrees.
 - **Environment Rollback**: Tests verify rollback targets the previous verified deployment digest.
 - **GitOps Handoff**: Tests verify the handoff creates an immutable digest commit and rejects mutable tags.
+- **Reverting a Merge**: Tests build temporary Git repositories and assert that a revert without `-m` fails, that a later merge of the reverted branch does not restore the feature, that reverting the revert does, and that a reverted squash commit does not block the next merge.
 
 Not executed in this suite: `environment:on_stop` review-app lifecycle hooks and DNS slug generation, Kustomize `newTag` patching with `[skip ci]`, Terraform HTTP backend `LockID` mutex acquisition and HTTP 423 conflict handling, and protected-environment approval quorum gates are conceptual workflows.

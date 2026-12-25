@@ -1,6 +1,10 @@
 // Module 07: Continuous Deployment Mechanics: Environments, Resource Groups, Review Apps, and GitOps Handoff
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import fc from 'fast-check';
 import {
   evaluateResourceGroup,
@@ -173,4 +177,92 @@ test('property test: newest_first always picks the highest pipelineId even when 
     ),
     { numRuns: 30 },
   );
+});
+
+// A temporary repository that ignores the caller's Git configuration and environment. Git hooks
+// export GIT_DIR and friends, which would otherwise redirect these commands to the real repository.
+const withTempRepo = (
+  run: (git: (...args: string[]) => string, commit: (file: string) => void, dir: string) => void,
+): void => {
+  const dir = mkdtempSync(join(tmpdir(), 'revert-merge-'));
+  const env: NodeJS.ProcessEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
+  );
+  Object.assign(env, {
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 'Test',
+    GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'Test',
+    GIT_COMMITTER_EMAIL: 'test@example.com',
+    LC_ALL: 'C',
+  });
+  const git = (...args: string[]): string =>
+    execFileSync('git', args, { cwd: dir, env, encoding: 'utf8', stdio: 'pipe' }).trim();
+  const commit = (file: string): void => {
+    writeFileSync(join(dir, file), `${file}\n`);
+    git('add', file);
+    git('commit', '-m', `add ${file}`);
+  };
+  try {
+    git('init', '-b', 'main');
+    commit('base.txt');
+    git('switch', '-c', 'feature');
+    commit('feature.txt');
+    git('switch', 'main');
+    commit('other.txt');
+    run(git, commit, dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+test('gotcha: a reverted merge stays in history, so merging the branch again restores nothing', () => {
+  withTempRepo((git, commit, dir) => {
+    const has = (file: string): boolean => existsSync(join(dir, file));
+    git('merge', '--no-ff', '--no-edit', 'feature');
+    const merge = git('rev-parse', 'HEAD');
+
+    assert.throws(() => git('revert', '--no-edit', merge), /is a merge but no -m option/);
+    git('revert', '--no-edit', '-m', '1', merge);
+    const revert = git('rev-parse', 'HEAD');
+    assert.equal(has('feature.txt'), false);
+    assert.equal(has('other.txt'), true);
+
+    assert.match(git('merge', '--no-ff', '--no-edit', 'feature'), /Already up to date/);
+    assert.equal(has('feature.txt'), false);
+
+    git('switch', 'feature');
+    commit('fix.txt');
+    git('switch', '-c', 'merge-fix-only', 'main');
+    git('merge', '--no-ff', '--no-edit', 'feature');
+    assert.equal(has('fix.txt'), true);
+    assert.equal(has('feature.txt'), false);
+
+    git('switch', '-c', 'edit-removed-file', 'feature');
+    writeFileSync(join(dir, 'feature.txt'), 'fixed\n');
+    git('commit', '-am', 'fix feature.txt');
+    git('switch', '-c', 'merge-conflict', 'main');
+    assert.throws(() => git('merge', '--no-ff', '--no-edit', 'edit-removed-file'));
+    assert.match(git('status', '--porcelain'), /^DU feature\.txt$/m);
+    git('merge', '--abort');
+
+    git('switch', 'main');
+    git('revert', '--no-edit', revert);
+    git('merge', '--no-ff', '--no-edit', 'feature');
+    assert.equal(has('feature.txt'), true);
+    assert.equal(has('fix.txt'), true);
+  });
+});
+
+test('a reverted squash commit leaves the branch unmerged, so the next merge applies it again', () => {
+  withTempRepo((git, _commit, dir) => {
+    git('merge', '--squash', 'feature');
+    git('commit', '-m', 'squash feature');
+    git('revert', '--no-edit', 'HEAD');
+    assert.equal(existsSync(join(dir, 'feature.txt')), false);
+
+    git('merge', '--no-ff', '--no-edit', 'feature');
+    assert.equal(existsSync(join(dir, 'feature.txt')), true);
+  });
 });
