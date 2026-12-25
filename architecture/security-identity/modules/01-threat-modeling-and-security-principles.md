@@ -97,7 +97,7 @@ Data Store       |   | X | X | X | X |   |
 Data Flow        |   | X |   | X | X |   |
 ```
 
-Social engineering attacks exploit human trust rather than protocol flaws: **phishing** reaches victims by email, **smishing** by SMS, and **vishing** (voice phishing) by phone call, often impersonating IT helpdesk or management to extract credentials or push an MFA approval.
+Social engineering attacks exploit human trust rather than protocol flaws: **phishing** reaches victims by email, **smishing** by SMS, and **vishing** (voice phishing) by phone call, often impersonating IT helpdesk or management to extract credentials or push an MFA approval. [Module 15 §1](15-security-vocabulary-primitives.md#1-identity-and-access) adds **pretexting** and **baiting**.
 
 ---
 

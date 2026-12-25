@@ -69,3 +69,19 @@ All findings resolved before final gate. Track is verified, tested, fully docume
 - Completed mastery layers in all 15 modules (30 Study Cases, 45 Expert bullets), added `STUDY-PATH.md`, 28 pseudocode markers linked to `examples/lib/`, 6 positive + 6 negative TLA-ts specs with faithful mutants, anchored all 75 exam `Ref:` lines with official URLs and a complete 75-row scoring key. Track gates and scoped root checks passed (68 TS tests + 5 Python tests + `test:tla` 0 issues).
 - Modeled stateful specs: `03-breached-password-db`, `05-csrf-token-manager`, `06-refresh-token-rotation`, `07-federated-account-linking`, `10-rebac-authorization`, `14-crypto-shredding`.
 - TLA-ts triage: `01-threat-model.ts`, `02-crypto-primitives.ts`, `03-passwords.ts` (crypto wrappers; breach index modeled), `04-pki.ts`, `05-sessions.ts`, `06-oauth.ts`, `07-oidc.ts`, `08-jwt-dpop.ts`, `09-webauthn.ts`, `10-authorization.ts` (`CedarEngine`, `getInvoiceSecure`; `ReBACEngine` modeled), `11-vulnerability.ts`, `12-supply-chain.ts`, `13-secops.ts`, `14-envelope.ts` (key lifecycle modeled), `15-express-auth-bff.ts`, `16-defender-linux-triage.ts`, `python/auth_service.py` — tla: not applicable — stateless pure helpers, crypto/HTTP integration wrappers, or mirrored secondary-language harness with no discrete mutable state beyond modeled gaps.
+
+## Instagram queue, sources 65 to 115
+
+| Gap | Sources | Resolution |
+| :-- | :-- | :-- |
+| G1 account recovery | 75 | Module 09 §6, new subsection "Account Recovery: The Second Sign-In Path", `examples/lib/09-account-recovery.ts`, 7 tests, 1 positive and 2 negative TLA-ts specs. Facts from NIST SP 800-63B-4 §4.2 and the OWASP Forgot Password Cheat Sheet. |
+| G2 online guessing | 75 | Module 03 §4, new subsection "Online Guessing: Throttling, Lockout and Challenges", `examples/lib/03-online-guessing.ts`, 3 tests. Facts from NIST SP 800-63B-4 §3.2.2 and the OWASP Authentication and Credential Stuffing Prevention cheat sheets. The cost figures of the source are not used. |
+| G6 social engineering, evil twin, spraying | 89 | Module 15 §1 and §4, glossary, Q-SY0-701-076 and Q-SY0-701-077. |
+
+- Objectives check: the CompTIA SY0-701 objectives, version 5.0, name pretexting (2.2), spraying (2.4), social engineering and removable media (5.6). They do not name baiting or evil twin. `exams/README.md` says so. No NIST, CISA or ENISA text that was opened calls a dropped USB drive baiting, so Module 15 keeps the two apart.
+- Password spraying had a mock question (M-24) that pointed to Module 03 §4, where the term was missing. The new subsection is under that heading, so the reference is now correct.
+- The two bank questions are in Domain 5.0 (objective 5.6), so no existing question number changed.
+- Seeded changes that the recovery tests or models detect: issued code kept after success, one method enough at AAL2, expiry off by one, early return for unknown accounts, sessions kept after recovery.
+- Not proven: equal response time for known and unknown accounts. The test counts hash operations only, and the module says so.
+- TLA-ts triage: `09-account-recovery.ts` is modeled. `03-online-guessing.ts` — tla: not applicable — pure functions without state.
+- The implementations are in TypeScript only, like the other state machines of this track.
