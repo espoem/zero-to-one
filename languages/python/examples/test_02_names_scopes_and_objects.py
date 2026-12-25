@@ -6,6 +6,9 @@ LEGB resolution, closures, and modern annotationlib mechanics.
 
 import annotationlib
 import sys
+from dataclasses import dataclass
+from http import HTTPStatus
+from typing import Any
 
 import pytest
 
@@ -162,3 +165,61 @@ def test_annotationlib_deferred_annotations() -> None:
     fwd_annos = annotationlib.get_annotations(Person, format=annotationlib.Format.FORWARDREF)
     assert fwd_annos["name"] is str
     assert fwd_annos["friend"] is not None
+
+
+def test_match_bare_name_captures_instead_of_comparing() -> None:
+    """A bare name in a pattern binds the subject; it never reads the constant."""
+    source = """
+NOT_FOUND = 404
+
+
+def label(status):
+    match status:
+        case NOT_FOUND:
+            return NOT_FOUND
+"""
+    namespace: dict[str, Any] = {}
+    exec(compile(source, "<trap>", "exec"), namespace)
+    assert namespace["label"](200) == 200  # matched, and the local name holds the subject
+    assert namespace["NOT_FOUND"] == 404  # the module constant was never read or changed
+
+    with pytest.raises(SyntaxError, match="makes remaining patterns unreachable"):
+        compile(source + "        case _:\n            return 0\n", "<trap>", "exec")
+
+    early_read = source.replace("    match status:", "    early = NOT_FOUND\n    match status:")
+    exec(compile(early_read, "<trap>", "exec"), namespace)
+    with pytest.raises(UnboundLocalError):
+        namespace["label"](200)
+
+
+def test_match_value_class_mapping_and_sequence_patterns() -> None:
+    """Dotted names compare by ==; class, mapping, sequence patterns and guards."""
+
+    @dataclass
+    class Move:
+        x: int
+        y: int
+
+    def describe(event: object) -> str:
+        match event:
+            case HTTPStatus.NOT_FOUND:
+                return "missing"
+            case Move(x=0, y=0):
+                return "no-op"
+            case Move(x, y) if x == y:
+                return "diagonal"
+            case {"type": "quit", **rest}:
+                return f"quit, {len(rest)} more keys"
+            case [_, *others]:
+                return f"sequence of {1 + len(others)}"
+            case _:
+                return "unknown"
+
+    assert describe(404) == "missing"
+    assert describe(200) == "unknown"
+    assert describe(Move(0, 0)) == "no-op"
+    assert describe(Move(2, 2)) == "diagonal"
+    assert describe(Move(1, 2)) == "unknown"
+    assert describe({"type": "quit", "code": 1}) == "quit, 1 more keys"
+    assert describe([1, 2, 3]) == "sequence of 3"
+    assert describe("abc") == "unknown"

@@ -4,7 +4,7 @@ Comprehensive preparation question bank covering the **Python Institute PCAP™ 
 
 ---
 
-## Question Bank (80 Questions)
+## Question Bank (82 Questions)
 
 ### Q-PYTHON-001 · Execution Model & Tooling · difficulty 1 · single
 
@@ -1658,6 +1658,48 @@ A security review finds a FastAPI service configured with `CORSMiddleware(allow_
 
 </details>
 
+### Q-PYTHON-081 · Names, Scopes & Objects · difficulty 2 · single
+
+The module defines `LIMIT = 10`. A function contains only `match n:` with one block, `case LIMIT: return "at limit"`, followed by `return "other"`. What does the call with `n = 3` return?
+
+- A) `"other"`, because `3 != 10`.
+- B) `"at limit"`, because `LIMIT` in the pattern is a capture pattern that binds `3`.
+- C) It raises `SyntaxError` when the module is compiled.
+- D) It raises `NameError`.
+
+<details><summary>Answer</summary>
+
+**B.** A bare name in a pattern matches every value and binds a new local name. A dotted name such as `Limits.MAX` is compared with `==`.
+
+- Why not A: No comparison with the module constant takes place.
+- Why not C: The compiler raises `SyntaxError` only when more `case` blocks follow the irrefutable one.
+- Why not D: The pattern binds the name; it does not look it up.
+- Ref: [modules/02-names-scopes-and-objects.md](../modules/02-names-scopes-and-objects.md#8-structural-pattern-matching-and-the-capture-name-trap-match), https://docs.python.org/3/reference/compound_stmts.html#capture-patterns
+
+</details>
+
+### Q-PYTHON-082 · Iteration, Generators & Context Managers · difficulty 2 · single
+
+`for chunk in batched(range(5), 2, strict=True): send(chunk)` runs. What happens?
+
+- A) `ValueError` is raised before the first `send`.
+- B) `send` runs for `(0, 1)` and `(2, 3)`, then `ValueError` is raised.
+- C) `send` runs three times; the last tuple is `(4,)`.
+- D) `send` runs twice and the loop ends without an error.
+
+<details><summary>Answer</summary>
+
+**B.** `batched` reads the input lazily, so it finds the short batch only after it has yielded the full ones.
+
+- Why not A: The length of the input is not checked in advance.
+- Why not C: That is the behaviour with `strict=False`.
+- Why not D: `strict=True` does not drop the short batch silently.
+- Ref: [modules/05-iteration-generators-and-context-managers.md](../modules/05-iteration-generators-and-context-managers.md#7-itertoolsbatched-and-itertoolspairwise), https://docs.python.org/3/library/itertools.html#itertools.batched
+
+</details>
+
+---
+
 ## Complete Question Bank Scoring Key
 
 | Question ID | Domain | Type | Difficulty | Answer | Module |
@@ -1742,6 +1784,8 @@ A security review finds a FastAPI service configured with `CORSMiddleware(allow_
 | Q-PYTHON-078 | FastAPI & ASGI | single | 1 | B | Module 15 |
 | Q-PYTHON-079 | FastAPI & ASGI | multi | 2 | A, B | Module 15 |
 | Q-PYTHON-080 | FastAPI & ASGI | scenario | 2 | B | Module 15 |
+| Q-PYTHON-081 | Names, Scopes & Objects | single | 2 | B | Module 02 |
+| Q-PYTHON-082 | Iteration, Generators & Context Managers | single | 2 | B | Module 05 |
 
 ## Timed Mock Examination: Staff Python Engineer Loop
 

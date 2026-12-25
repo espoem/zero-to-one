@@ -251,6 +251,52 @@ Available `annotationlib.Format` formats:
 
 ---
 
+## 8. Structural Pattern Matching and the Capture-Name Trap (`match`)
+
+`match` compares one subject with the patterns of its `case` blocks, from top to bottom, and runs the first block that matches. A pattern describes a shape and can bind names. It is not an expression that is compared with `==`. An optional `if` guard is checked after the pattern succeeds.
+
+```python
+from dataclasses import dataclass
+
+
+@dataclass
+class Move:
+    x: int
+    y: int
+
+
+def describe(event: object) -> str:
+    match event:
+        case Move(x=0, y=0):  # class pattern: isinstance check, then attributes
+            return "no-op"
+        case Move(x, y) if x == y:  # positional form uses Move.__match_args__; then the guard
+            return "diagonal"
+        case {"type": "quit", **rest}:  # mapping pattern: extra keys do not prevent a match
+            return f"quit, {len(rest)} more keys"
+        case [first, *others]:  # sequence pattern: str, bytes and bytearray never match it
+            return f"sequence of {1 + len(others)}"
+        case _:  # wildcard: binds nothing
+            return "unknown"
+```
+
+A bare name in a pattern is a **capture pattern**. It matches every value and binds it to that name. It never reads an existing variable or constant of the same name.
+
+```python
+NOT_FOUND = 404
+
+
+def label(status: int) -> str:
+    match status:
+        case NOT_FOUND:  # WRONG: binds a new local name; 200 matches too
+            return "missing"
+```
+
+If more `case` blocks follow such a pattern, the compiler raises `SyntaxError`, because they are unreachable. If it is the last block, or the only one, nothing reports the error and the block takes every value. Use a dotted name, which is a **value pattern** compared with `==`, for example `case HTTPStatus.NOT_FOUND:`. A literal (`case 404:`) or a guard (`case code if code == NOT_FOUND:`) also works. The capture makes the name local to the whole function, so an earlier read of `NOT_FOUND` in that function raises `UnboundLocalError`.
+
+Source: [Python reference: the `match` statement](https://docs.python.org/3.15/reference/compound_stmts.html#the-match-statement). Proof: [`../examples/test_02_names_scopes_and_objects.py`](../examples/test_02_names_scopes_and_objects.py).
+
+---
+
 ## Study Cases: Common Failure Modes vs. Production Practice
 
 **Case 1: Deferred annotations forced through `Format.VALUE` at runtime**

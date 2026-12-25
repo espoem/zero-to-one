@@ -241,6 +241,24 @@ except* KeyError as eg:
 
 ---
 
+## 7. `itertools.batched` and `itertools.pairwise`
+
+`batched(iterable, n)` (Python 3.12+) yields tuples of `n` items. `pairwise(iterable)` (Python 3.10+) yields overlapping pairs of neighbours. Both consume the input lazily, so they work on generators and on input that does not fit in memory.
+
+```python
+from itertools import batched, pairwise
+
+assert list(batched("ABCDE", 2)) == [("A", "B"), ("C", "D"), ("E",)]
+assert list(pairwise([1, 4, 9])) == [(1, 4), (4, 9)]
+assert list(pairwise([1])) == []  # fewer than two items give no pair
+```
+
+The last batch can be shorter than `n`. With `strict=True` (Python 3.13+), `batched` raises `ValueError` for a short last batch. It raises only when it reaches that batch, so the caller has already processed the earlier batches. If the whole input must be valid before the first side effect, build all batches first with `batches = list(batched(data, n, strict=True))`. That needs memory for the whole input.
+
+Source: [Python documentation: `itertools`](https://docs.python.org/3.15/library/itertools.html#itertools.batched).
+
+---
+
 ## Study Cases: Common Failure Modes vs. Production Practice
 
 **Case 1: Generator cleanup left to garbage collection**

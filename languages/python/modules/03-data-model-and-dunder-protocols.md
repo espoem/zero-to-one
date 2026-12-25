@@ -20,6 +20,21 @@ flowchart TD
 - **`__repr__(self) -> str`**: Intended for developers, loggers, and interactive debugging. It must be unambiguous and, whenever practical, should look like valid Python source code that could recreate the object (e.g., `Point(x=10, y=20)`). If a class defines `__repr__` but omits `__str__`, Python falls back to `__repr__` for all string conversions.
 - **`__str__(self) -> str`**: Intended for end-users. It returns a readable, informative presentation of the object's value. If `__repr__` is omitted, Python falls back to the default `object.__repr__`, which outputs `<ClassName object at 0x...>`.
 
+### 1.1 `lstrip` Removes a Set of Characters, Not a Prefix
+
+The argument of `str.lstrip(chars)` is a set of characters. Python removes leading characters while each one is in the set. The order in the argument has no meaning. `rstrip` and `strip` work the same way. `removeprefix(prefix)` (Python 3.9+) removes the exact prefix once, or returns the string unchanged.
+
+```python
+name = "test_settings.py"
+assert name.lstrip("test_") == "ings.py"  # WRONG: also removes the "s", "e", "t", "t"
+assert name.removeprefix("test_") == "settings.py"
+assert "latest.py".removeprefix("test_") == "latest.py"
+```
+
+The bug stays hidden while the first character after the prefix is not in the set: `"test_auth.py".lstrip("test_")` returns the expected `"auth.py"`. Use `removesuffix` for suffixes such as file extensions.
+
+Source: [Python documentation: `str.lstrip`](https://docs.python.org/3.15/library/stdtypes.html#str.lstrip).
+
 ---
 
 ## 2. Equality, Identity & the Hashing Invariant

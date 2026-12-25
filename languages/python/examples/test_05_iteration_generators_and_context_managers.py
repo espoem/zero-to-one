@@ -7,6 +7,7 @@ bidirectional coroutines, yield from delegation, context managers, and Exception
 import inspect
 from collections.abc import Generator
 from contextlib import ExitStack
+from itertools import batched, pairwise
 from typing import Any
 
 import pytest
@@ -228,3 +229,24 @@ def test_exception_groups_and_except_star() -> None:
 
     assert caught_values == ["err_val_1", "err_val_2"]
     assert caught_keys == ["err_key"]
+
+
+def test_batched_and_pairwise_are_lazy_and_strict_fails_late() -> None:
+    """strict=True raises only at the short batch, after earlier batches were handed out."""
+    pulled: list[int] = []
+
+    def source() -> Generator[int]:
+        for item in range(5):
+            pulled.append(item)
+            yield item
+
+    assert list(batched("ABCDE", 2)) == [("A", "B"), ("C", "D"), ("E",)]
+    assert list(pairwise([1, 4, 9])) == [(1, 4), (4, 9)]
+    assert list(pairwise([1])) == []
+
+    batches = batched(source(), 2, strict=True)
+    assert next(batches) == (0, 1)
+    assert pulled == [0, 1]
+    assert next(batches) == (2, 3)
+    with pytest.raises(ValueError, match="incomplete batch"):
+        next(batches)

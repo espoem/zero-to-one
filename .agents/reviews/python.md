@@ -72,3 +72,12 @@ All findings resolved before final gate. Track is verified, tested, fully docume
 - Removed TLA-ts mirrors: the five former TS mirror specs (`05-generator-state`, `07-import-cache`, `10-queue-shutdown`, `14-orchestrator-drain`, `15-request-lifecycle`) and their mutants were deleted because TLA-ts cannot import Python; pytest/Hypothesis is the proof for those state machines.
 - TLA-ts triage: `c3_mro.py`, `cyclic_gc.py`, `safe_path.py`, `asgi_boundary.py` — tla: not applicable — pure deterministic/stateless helpers; stateful Python modules (`import_machinery.py`, `queue_state.py`, `orchestrator.py`, generator/request lifecycles) are triaged as `tla: not applicable — TLA-ts cannot import Python; stateful semantics covered by pytest/Hypothesis` and tested by pytest.
 - Tooling note: `pseudocode-check` parses Python definitions directly after comment stripping; the former shim comments and TS mirrors were removed.
+
+## Instagram queue, sources 65 to 115
+
+| Gap | Sources | Resolution |
+| :-- | :-- | :-- |
+| G3 structural pattern matching | 112 | M02 §8 with the capture-name trap; two tests in `test_02`; Q-PYTHON-081 |
+| G4 `itertools.batched` and `pairwise` | 112 | M05 §7; one test in `test_05`; Q-PYTHON-082 |
+| G4 `typing.override` | 112 | M06 §8; test runs mypy on a snippet with a misspelled override |
+| G4 `lstrip` character set | 112 | M03 §1.1; one test in `test_03` |

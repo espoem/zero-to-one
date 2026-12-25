@@ -50,6 +50,7 @@ This glossary defines standard technical terms used throughout the `languages/py
 | **Metaclass** | **Metatřída** | The "class of a class"; a type that defines how classes themselves are constructed, instantiated, and modified during class definition evaluation. | Python Data Model |
 | **LEGB Rule** | **Pravidlo LEGB (rozsahy platnosti)** | The lexical variable lookup order in Python: Local $\to$ Enclosing $\to$ Global $\to$ Builtins. | Python Execution Model |
 | **Late-Binding Closure** | **Uzávěra s pozdní vazbou** | The behavior where closures look up variable names at invocation time rather than binding the variable's value at closure definition time. | Python Programming FAQ |
+| **Capture Pattern** | **Vzor zachytávající hodnotu (capture pattern)** | A bare name in a `case` pattern; it matches any subject and binds it. It does not compare with an existing name. | PEP 634 |
 
 ---
 
@@ -84,6 +85,7 @@ This glossary defines standard technical terms used throughout the `languages/py
 | **`TypeGuard[T]`** | **Uživatelský strážce typu (`TypeGuard`)** | A legacy typing construct (PEP 647) that narrows a type only in the positive `True` branch, leaving the `False` branch un-narrowed. | PEP 647 |
 | **Structural Typing (Protocol)** | **Strukturální typování (`typing.Protocol`)** | Static duck-typing (PEP 544) where type compatibility is determined by an object's methods and attributes rather than explicit class inheritance. | PEP 544 |
 | **`ParamSpec`** | **Specifikace parametrů (`ParamSpec`)** | A type variable (PEP 612) that captures callable parameter packs, enabling static typing of decorators with signature preservation. | PEP 612 |
+| **`@override`** | **Dekorátor `@override`** | A marker that makes a type checker report a method that overrides nothing; no runtime check. | PEP 698 |
 | **Deferred Annotations** | **Odložené vyhodnocování anotací** | The mechanism (PEP 649/749) compiling type annotations into a lazy `__annotate__` code object rather than evaluating them at module import time. | PEP 649 / PEP 749 |
 
 ---

@@ -5,7 +5,10 @@ TypeIs bidirectional narrowing, and @overload dispatch.
 """
 
 from collections.abc import Callable
-from typing import Literal, ParamSpec, Protocol, TypeIs, TypeVar, overload, runtime_checkable
+from pathlib import Path
+from typing import Any, Literal, ParamSpec, Protocol, TypeIs, TypeVar, overload, runtime_checkable
+
+from mypy import api
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -147,3 +150,32 @@ def test_overload_runtime_execution() -> None:
 
     binary_result: bytes = parse_payload(raw_bytes, binary=True)
     assert binary_result == b"Hello Python 3.15"
+
+
+def test_override_is_checked_by_mypy_and_not_at_runtime(tmp_path: Path) -> None:
+    """A misspelled override still runs; only the type checker rejects it."""
+    source = """
+from typing import override
+
+
+class Handler:
+    def on_close(self) -> str:
+        return "base"
+
+
+class Audit(Handler):
+    @override
+    def on_closed(self) -> str:
+        return "audit"
+"""
+    namespace: dict[str, Any] = {"__name__": "snippet"}
+    exec(compile(source, "<snippet>", "exec"), namespace)
+    audit = namespace["Audit"]
+    assert audit().on_close() == "base"
+    assert audit.on_closed.__override__ is True
+
+    snippet = tmp_path / "snippet.py"
+    snippet.write_text(source)
+    report, _, status = api.run(["--strict", "--cache-dir", str(tmp_path / "cache"), str(snippet)])
+    assert status == 1
+    assert "no base method was found" in report
