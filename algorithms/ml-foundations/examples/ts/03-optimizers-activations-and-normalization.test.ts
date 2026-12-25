@@ -7,8 +7,11 @@ import {
   layerNorm,
   lifFirstSpikeTime,
   maxPool2d,
+  ridgeFit,
   sigmoid,
   sigmoidDerivative,
+  type Sample,
+  withInputNoise,
 } from './lib/03-optimizers-activations-and-normalization.ts';
 
 describe('Neural-network foundations: sigmoid, LIF, optimizers, normalization, pooling', () => {
@@ -110,5 +113,37 @@ describe('Neural-network foundations: sigmoid, LIF, optimizers, normalization, p
       [14, 16],
     ]);
     assert.deepEqual(maxPool2d(input, 2, 2).length, Math.floor((4 - 2) / 2) + 1);
+  });
+
+  it('balanced input noise gives the ridge solution and a smaller error on new points', () => {
+    const train: Sample[] = [
+      { x: [1, 1.1], y: 2.3 },
+      { x: [2, 1.9], y: 3.7 },
+      { x: [3, 3.1], y: 6.3 },
+      { x: [4, 3.9], y: 7.7 },
+    ];
+    const unseen: Sample[] = [
+      { x: [1, 1], y: 2 },
+      { x: [2, 2.4], y: 4.4 },
+      { x: [3, 2.6], y: 5.6 },
+      { x: [4, 4], y: 8 },
+    ];
+    const error = ([a, b]: [number, number], samples: Sample[]) =>
+      samples.reduce((sum, { x, y }) => sum + (a * x[0] + b * x[1] - y) ** 2, 0) / samples.length;
+
+    for (const sigma of [0.1, 0.3, 1]) {
+      const noisy = ridgeFit(withInputNoise(train, sigma));
+      const penalized = ridgeFit(train, train.length * sigma ** 2);
+      assert.ok(Math.abs(noisy[0] - penalized[0]) < 1e-9);
+      assert.ok(Math.abs(noisy[1] - penalized[1]) < 1e-9);
+    }
+    const plain = ridgeFit(train);
+    const some = ridgeFit(withInputNoise(train, 0.3));
+    const much = ridgeFit(withInputNoise(train, 1));
+    assert.ok(error(plain, train) < 1e-9);
+    assert.equal(error(plain, unseen).toFixed(4), '0.3200');
+    assert.equal(error(some, unseen).toFixed(4), '0.0051');
+    assert.equal(error(much, unseen).toFixed(4), '0.1394');
+    assert.throws(() => ridgeFit([{ x: [1, 1], y: 2 }]), /linearly dependent/);
   });
 });

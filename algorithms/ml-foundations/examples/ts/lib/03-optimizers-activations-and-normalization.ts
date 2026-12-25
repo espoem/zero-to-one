@@ -97,3 +97,32 @@ export function maxPool2d(
   }
   return output;
 }
+
+/** Two input features and one target. */
+export type Sample = { x: readonly [number, number]; y: number };
+
+/** Minimizes the sum of squared errors plus `penalty` times the squared length of the weights. */
+export function ridgeFit(samples: readonly Sample[], penalty = 0): [number, number] {
+  let [a, b, c, p, q] = [penalty, 0, penalty, 0, 0];
+  for (const { x, y } of samples) {
+    a += x[0] * x[0];
+    b += x[0] * x[1];
+    c += x[1] * x[1];
+    p += x[0] * y;
+    q += x[1] * y;
+  }
+  const determinant = a * c - b * b;
+  if (determinant === 0) throw new Error('the features are linearly dependent; add a penalty');
+  return [(c * p - b * q) / determinant, (a * q - b * p) / determinant];
+}
+
+/** Four noisy copies of each sample. Per feature their noise has mean 0 and variance `sigma ** 2`. */
+export function withInputNoise(samples: readonly Sample[], sigma: number): Sample[] {
+  const step = sigma * Math.SQRT2;
+  return samples.flatMap(({ x: [u, v], y }): Sample[] => [
+    { x: [u + step, v], y },
+    { x: [u - step, v], y },
+    { x: [u, v + step], y },
+    { x: [u, v - step], y },
+  ]);
+}
