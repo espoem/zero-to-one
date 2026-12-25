@@ -1,0 +1,27 @@
+{
+  "name": "zero-to-one-fastapi",
+  "version": "0.168.4",
+  "private": true,
+  "description": "Executable proofs for the zero-to-one FastAPI 0.168 track",
+  "type": "module",
+  "scripts": {
+    "test": "npm run test:ts && npm run test:py && npm run test:scala && npm run test:tla",
+    "test:ts": "node --test \"examples/*.test.ts\"",
+    "test:py": "cd examples/python && uv run --frozen --python 3.15.3 pytest -q -m 'not integration'",
+    "test:scala": "scala test examples/scala",
+    "test:tla": "node ../../tools/tla-check/run.mjs examples/tla",
+    "test:integration": "cd examples/python && uv run --frozen --python 3.15.3 pytest -q -m integration",
+    "demo:e2e": "cd examples/python && uv run --frozen --python 3.15.3 python -m demo.e2e",
+    "typecheck": "node ../../tools/tsc/run.mjs --noEmit -p tsconfig.json && (cd examples/python && uv run --frozen --python 3.15.3 mypy .) && scala compile --test examples/scala",
+    "lint": "oxlint -c ../../.oxlintrc.json . && (cd examples/python && uv run --frozen --python 3.15.3 ruff check .) && scala compile --test -Werror examples/scala",
+    "fmt": "oxfmt -c ../../.oxfmtrc.json . && (cd examples/python && uv run --frozen --python 3.15.3 ruff format .) && scala fmt examples/scala",
+    "fmt:check": "oxfmt -c ../../.oxfmtrc.json --check . && (cd examples/python && uv run --frozen --python 3.15.3 ruff format --check .) && scala fmt --check examples/scala"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "fast-check": "4.10.3"
+  },
+  "engines": {
+    "node": ">=26"
+  }
+}

@@ -314,6 +314,22 @@
     "www.cisa.gov"
   ],
   "technologies/elasticsearch": ["www.elastic.co"],
+  "technologies/fastapi": [
+    "alembic.sqlalchemy.org",
+    "asgi.readthedocs.io",
+    "datatracker.ietf.org",
+    "docs.pydantic.dev",
+    "docs.python.org",
+    "docs.sqlalchemy.org",
+    "fastapi.tiangolo.com",
+    "github.com",
+    "html.spec.whatwg.org",
+    "opentelemetry.io",
+    "starlette.dev",
+    "uvicorn.dev",
+    "www.postgresql.org",
+    "www.psycopg.org"
+  ],
   "technologies/gcp": ["cloud.google.com"],
   "technologies/gitlab-ci": [
     "cyclonedx.org",

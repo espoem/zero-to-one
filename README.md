@@ -18,7 +18,7 @@ zero-to-one/
 ├── .agents/           # Multi-agent coordination: PLAN, OWNERSHIP, STATUS, briefs, reviews, research
 ├── languages/         # typescript · javascript · python · css · scala
 ├── technologies/      # react · solidjs · panda-css · postgres · nodejs · sqlite · redis · elasticsearch ·
-│                      # kafka · valkey · mongodb · nestjs ·
+│                      # kafka · valkey · mongodb · nestjs · fastapi ·
 │                      # containers · kubernetes · argocd · terraform · gitlab-ci · observability ·
 │                      # aws · gcp · azure · cloudflare
 ├── algorithms/        # dsa · ml-foundations
@@ -62,6 +62,7 @@ All tooling is pinned per track with [mise](https://mise.jdx.dev/) (`.mise.toml`
 | `technologies/` | **Valkey** | Valkey 9.2: types and encodings, expiry & eviction, caching with leases, functions, streams, locks & rate limits, JSON/Bloom/search bundle, forkless snapshots, Sentinel, atomic slot migration, roles, flash-sale demo | 🟢 Complete | [technologies/valkey/](./technologies/valkey/) |
 | `technologies/` | **MongoDB** | MongoDB 9.0: BSON, modeling, indexes & ESR, query plans, aggregation, transactions, elections & rollback, sharding, change streams, time series, search & vectors, queryable encryption, point-in-time restore, catalogue demo | 🟢 Complete | [technologies/mongodb/](./technologies/mongodb/) |
 | `technologies/` | **NestJS** | NestJS 12: dependency injection, modules, request pipeline, validation, configuration, persistence & outbox, authentication, queues & resilience, transports, OpenAPI, WebSockets, GraphQL, deployment, booking demo | 🟢 Complete | [technologies/nestjs/](./technologies/nestjs/) |
+| `technologies/` | **FastAPI** | FastAPI 0.168: ASGI & request path, parameters, Pydantic models, dependencies & lifetimes, async boundaries, SQLAlchemy & Alembic, OAuth2 scopes, limits, SSE & WebSockets, background jobs, OpenAPI clients, deployment, document demo | 🟢 Complete | [technologies/fastapi/](./technologies/fastapi/) |
 | `technologies/` | **Apache Kafka** | Kafka 4.4: log & storage, producers, consumer groups, KRaft, transactions, share groups, schemas, Connect & Debezium, Streams, security, operations, tiered storage, two exam banks, order demo | 🟢 Complete | [technologies/kafka/](./technologies/kafka/) |
 | `technologies/` | **SQLite** | SQLite 3.55, libSQL & Turso: bindings & CLI, type affinity & `STRICT` tables, 4 KB page format & B-trees, rollback journal vs WAL & `wal-index`, NGQP & VDBE bytecode, FTS5/R-Tree/JSONB, concurrency, backups, OPFS/Litestream & Turso MVCC, offline sync demo | 🟢 Complete | [technologies/sqlite/](./technologies/sqlite/) |
 | `technologies/` | **Containers** | OCI runtime/image/distribution specs, Linux namespaces, cgroups v2, rootless execution, containerd, Docker 29, and Podman 6 | 🟢 Complete | [technologies/containers/](./technologies/containers/) |
@@ -107,6 +108,7 @@ To bridge technical English documentation with accurate, established Czech acade
 - **[Valkey Glossary](./technologies/valkey/GLOSSARY.md)** covers the terms of the standalone Valkey track.
 - **[MongoDB Glossary](./technologies/mongodb/GLOSSARY.md)** covers the terms of the standalone MongoDB track.
 - **[NestJS Glossary](./technologies/nestjs/GLOSSARY.md)** covers the terms of the standalone NestJS track.
+- **[FastAPI Glossary](./technologies/fastapi/GLOSSARY.md)** covers the terms of the standalone FastAPI track.
 - **[Kafka Glossary](./technologies/kafka/GLOSSARY.md)** covers the terms of the standalone Kafka track.
 - **[SQLite, libSQL & Turso Glossary](./technologies/sqlite/GLOSSARY.md)** covers storage classes and type affinity, B-tree page and cell layouts, rollback journals, WAL frames and `wal-index`, NGQP and VDBE opcodes, FTS5 and R-Tree virtual tables, Online Backup API, OPFS, WAL shipping, and embedded replicas.
 - **[Containers and OCI Runtimes Glossary](./technologies/containers/GLOSSARY.md)** covers Linux namespaces, cgroups v2, OverlayFS, OCI specifications, rootless containers, and containerd architecture.

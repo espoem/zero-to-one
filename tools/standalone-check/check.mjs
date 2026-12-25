@@ -11,6 +11,7 @@ const STANDALONE_TRACKS = [
   'technologies/valkey',
   'technologies/mongodb',
   'technologies/nestjs',
+  'technologies/fastapi',
   'technologies/redis',
   'technologies/postgres',
   'technologies/sqlite',
