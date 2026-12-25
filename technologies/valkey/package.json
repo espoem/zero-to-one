@@ -1,0 +1,30 @@
+{
+  "name": "zero-to-one-valkey",
+  "version": "9.2.2",
+  "private": true,
+  "description": "Executable proofs for the zero-to-one Valkey 9.2 track",
+  "type": "module",
+  "scripts": {
+    "test": "npm run test:ts && npm run test:py && npm run test:scala && npm run test:tla",
+    "test:ts": "node --test \"examples/*.test.ts\"",
+    "test:py": "cd examples/python && uv run --frozen --python 3.15.3 pytest -q -m 'not integration'",
+    "test:scala": "scala test examples/scala",
+    "test:tla": "node ../../tools/tla-check/run.mjs examples/tla",
+    "test:integration": "node --test --test-concurrency=1 --test-timeout=60000 \"examples/integration/*.test.ts\"",
+    "demo:e2e": "node examples/demo/e2e.ts",
+    "typecheck": "node ../../tools/tsc/run.mjs --noEmit -p tsconfig.json && (cd examples/python && uv run --frozen --python 3.15.3 mypy lib test_*.py) && scala compile --test examples/scala",
+    "lint": "oxlint -c ../../.oxlintrc.json . && (cd examples/python && uv run --frozen --python 3.15.3 ruff check .) && scala compile --test -Werror examples/scala",
+    "fmt": "oxfmt -c ../../.oxfmtrc.json . && (cd examples/python && uv run --frozen --python 3.15.3 ruff format .) && scala fmt examples/scala",
+    "fmt:check": "oxfmt -c ../../.oxfmtrc.json --check . && (cd examples/python && uv run --frozen --python 3.15.3 ruff format --check .) && scala fmt --check examples/scala"
+  },
+  "dependencies": {
+    "@valkey/valkey-glide": "2.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "fast-check": "4.10.3"
+  },
+  "engines": {
+    "node": ">=26"
+  }
+}
