@@ -28,6 +28,7 @@
 | **Provenance** | Provenance | Cryptographic attestation detailing the exact build inputs, source repository, commit hash, and build toolchain used to create an artifact. | SLSA Framework |
 | **Resource Group** | Skupina prostředků | A concurrency control mechanism that locks deployment jobs per environment to enforce serialized deployments. | GitLab Resource Groups |
 | **Review App** | Recenzní aplikace | Ephemeral dynamically provisioned environments spun up per merge request to preview code changes live. | GitLab Review Apps |
+| **Revert of a Merge** | Revert slučovacího commitu (`git revert -m`) | A new commit that undoes the changes of a merge relative to the chosen mainline parent; the merged history stays. | `git-revert` documentation |
 | **Rootless BuildKit** | Rootless BuildKit | A container image builder running without root privileges, enhancing container build security on shared worker nodes. | BuildKit Security |
 | **Runner** | Runner | A lightweight Go daemon that polls GitLab instances for pending jobs, executes them in configured environments, and reports status. | GitLab Runner |
 | **SAST** | SAST | Static Application Security Testing; automated scanning of source code for vulnerabilities and insecure coding patterns. | DevSecOps Standards |

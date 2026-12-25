@@ -69,6 +69,14 @@ Variables are evaluated from highest to lowest precedence (earlier overrides lat
 
 ## 5. Security & Supply-Chain CLI Cheatsheet
 
+### Git (Revert a Merged Change)
+
+```bash
+git show -s --pretty=%P <merge-commit>   # parents; parent 1 is the target branch
+git revert -m 1 <merge-commit>           # undo the merge's changes, not its history
+git revert <revert-commit>               # run before merging the fixed branch again
+```
+
 ### Syft (SBOM Generation)
 
 ```bash
