@@ -2,7 +2,7 @@
 
 This preparation bank validates production mastery across all eight domains defined in [`exams/README.md`](./README.md), aligned with the AI Engineer interview loop, AWS AIF-C01, and Azure AI-200/AI-102 objectives. Every question is original and anchored in verified 2026 specifications and primary literature.
 
-- **Bank scope**: **75 sequential questions** (`Q-AIE-001`–`Q-AIE-075`) spanning LLM fundamentals (`001–008`), RAG pipelines (`009–017`, `069`), advanced RAG (`018–025`, `068`, `071`), agent harnesses & MCP (`026–035`, `066–067`, `072–073`), agent & RAG evaluation (`036–043`, `074`), LLMOps (`044–051`, `070`, `075`), the 8-layer AI security stack & Responsible AI (`052–060`), and fine-tuning & alignment (`061–065`).
+- **Bank scope**: **85 sequential questions** (`Q-AIE-001`–`Q-AIE-085`) spanning LLM fundamentals (`001–008`), RAG pipelines (`009–017`, `069`), advanced RAG (`018–025`, `068`, `071`, `081`), agent harnesses & MCP (`026–035`, `066–067`, `072–073`, `076`, `077`, `078`, `079`, `080`), agent & RAG evaluation (`036–043`, `074`, `082`, `083`), LLMOps (`044–051`, `070`, `075`, `084`), the 8-layer AI security stack & Responsible AI (`052–060`, `085`), and fine-tuning & alignment (`061–065`).
 - **Difficulty tiers**: `1` (foundational mechanics), `2` (production implementation trade-offs), `3` (failure modes, math, and protocol/security edge cases).
 - **Timed mock simulation**: Complete the [40-Question Timed Mock Exam](#timed-mock-exam-40-questions--60-minutes) under a 60-minute timer and score against the rubric.
 
@@ -1428,7 +1428,7 @@ An enterprise AI feature processes `10M` classification and summarization reques
 
 ---
 
-## Supplementary Delta Questions (`Q-AIE-071`–`Q-AIE-075`)
+## Supplementary Delta Questions (`Q-AIE-071`–`Q-AIE-085`)
 
 ### Q-AIE-071 · Advanced RAG Patterns · difficulty 2 · single
 
@@ -1530,6 +1530,206 @@ An LLM gateway routes 70% of requests to a cheap model at 0.1× the frontier uni
 
 </details>
 
+### Q-AIE-076 · Agent Harness & Orchestration · difficulty 2 · scenario
+
+An assistant must read a customer's calendar and mail a summary to a fixed recipient. Calendar entries can contain text from outsiders. The team moves from ReAct to plan-then-execute with a plan fixed before the calendar is read. What does this change protect?
+
+- A) Neither the tool list nor the mail content, because the model still reads the calendar.
+- B) The tool list and the mail content, because the plan was approved.
+- C) Everything, as long as the user prompt is long enough.
+- D) The tool list only: injected text cannot add a call, but it can still change the content of the planned mail.
+
+<details><summary>Answer</summary>
+
+**D.** A plan fixed before untrusted data is read gives control-flow protection. The data still flows into the arguments of planned calls, so the mail body can be manipulated. Validate the output and restrict recipients in host code.
+
+- Why not A: The executed calls come from the fixed plan, so the tool list is protected.
+- Why not B: Approval of the plan does not check content that is generated later from the calendar.
+- Why not C: Prompt length is not a security control, and the pattern does not protect against injection in the user prompt.
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md#planning-strategies-react-plan-then-execute-and-replanning), https://arxiv.org/abs/2506.08837
+
+</details>
+
+### Q-AIE-077 · Agent Harness & Orchestration · difficulty 2 · scenario
+
+One assistant turn contains three `tool_use` blocks. The harness runs them in order, and the second call fails. The third call depends on the second. What should the harness send to the model?
+
+- A) Only the first result, and the other two in later messages.
+- B) One user message with three `tool_result` blocks: the first result, the error of the second, and an `is_error` result for the third that says it was not executed.
+- C) A text block that explains the failure, followed by the first result.
+- D) Nothing, until a retry of the second call succeeds.
+
+<details><summary>Answer</summary>
+
+**B.** Every `tool_use` needs one matching `tool_result` in the next user message. A call that was skipped is answered with `is_error: true` and a reason, so the model can plan the next step.
+
+- Why not A: Two calls would have no result in the next message, which makes the request invalid.
+- Why not C: Results must come before text in that message, and two calls would still have no result.
+- Why not D: An unlimited silent retry hides the failure from the model and can exceed the time budget.
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md#parallel-and-slow-tool-calls), https://docs.anthropic.com/en/docs/agents-and-tools/tool-use/parallel-tool-use
+
+</details>
+
+### Q-AIE-078 · Agent Harness & Orchestration · difficulty 2 · single
+
+An agent has 40 installed skills that follow the Agent Skills format. A request matches one of them. What is in the model context before the agent opens any referenced file?
+
+- A) The name and description of all 40 skills, and the body of the matching `SKILL.md`.
+- B) The full `SKILL.md` body of all 40 skills.
+- C) Only the matching skill, because the other 39 are invisible to the model.
+- D) All scripts of the matching skill, because code must be read before it runs.
+
+<details><summary>Answer</summary>
+
+**A.** Metadata of every installed skill loads at startup, because the model selects a skill from its description. The body loads on activation, and files load only when a step needs them.
+
+- Why not B: Loading every body would remove the benefit of progressive disclosure.
+- Why not C: The model cannot choose a skill whose name and description it has not seen.
+- Why not D: A script can be run without reading it into the context; only its output enters.
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md#23-agent-skills-instructions-loaded-on-demand), https://docs.anthropic.com/en/docs/agents-and-tools/agent-skills/overview
+
+</details>
+
+### Q-AIE-079 · Agent Harness & Orchestration · difficulty 3 · scenario
+
+An MCP tool `issue_refund` declares an `outputSchema`. The client receives a completed result without `isError`, but `structuredContent` lacks a required field. What is the correct next step?
+
+- A) Treat the call as not executed and send it again with a new idempotency key.
+- B) Pass the value to the model, because only the server is responsible for the schema.
+- C) Reject the value, then establish the state of the refund by a read or by a retry with the same idempotency key.
+- D) Ask the model to invent the missing field and continue.
+
+<details><summary>Answer</summary>
+
+**C.** The client should validate structured results, so it rejects the value. Validation runs after the tool, so the refund may exist. A read or a retry with the same key finds the state without a second refund.
+
+- Why not A: The side effect may have happened, and a new key allows a duplicate refund.
+- Why not B: The specification says that clients SHOULD validate results against the declared schema.
+- Why not D: An invented value hides a contract violation in a payment flow.
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md#structured-tool-results-and-outputschema), https://modelcontextprotocol.io/specification/2026-07-28/server/tools
+
+</details>
+
+### Q-AIE-080 · Agent Harness & Orchestration · difficulty 3 · scenario
+
+A team replaces one agent with an orchestrator and five workers. Success on the evaluation suite rises, and token use per task rises about eight times. What must the team check before it credits the architecture?
+
+- A) Whether one agent with the same token budget reaches the same success.
+- B) Whether all five workers use the same model.
+- C) Whether the orchestrator prompt is longer than the worker prompts.
+- D) Whether the workers share one message history.
+
+<details><summary>Answer</summary>
+
+**A.** More tokens alone can raise success. A single-agent run with an equal budget on the same suite separates the effect of the budget from the effect of the split. The cost per solved task then decides if the gain is worth it.
+
+- Why not B: Equal models among the workers say nothing about the baseline. The model of the single agent must match them, but that is not what this option checks.
+- Why not C: Prompt length does not show where the gain comes from.
+- Why not D: Isolated contexts are a normal part of the design, and sharing history would increase the token use.
+- Ref: [modules/04-agent-harness-and-orchestration-engineering.md](../modules/04-agent-harness-and-orchestration-engineering.md#412-delegation-briefs-and-the-single-agent-baseline), https://www.anthropic.com/engineering/multi-agent-research-system
+
+</details>
+
+### Q-AIE-081 · Advanced RAG Patterns · difficulty 2 · single
+
+Which statement separates Adaptive-RAG, Self-RAG and CRAG correctly?
+
+- A) All three grade retrieved documents with the same evaluator.
+- B) Adaptive-RAG needs reflection tokens, and Self-RAG needs a query classifier.
+- C) Adaptive-RAG routes the query before retrieval, Self-RAG decides during generation with trained tokens, and CRAG grades documents after retrieval.
+- D) CRAG runs before retrieval and chooses the number of retrieval steps.
+
+<details><summary>Answer</summary>
+
+**C.** The methods differ in the component that decides and in the time of the decision: a query classifier, the trained generator itself, or a retrieval evaluator.
+
+- Why not A: Only CRAG has a separate evaluator for retrieved documents.
+- Why not B: The two mechanisms are swapped.
+- Why not D: That describes Adaptive-RAG. CRAG needs retrieved documents to grade.
+- Ref: [modules/03-advanced-rag-patterns.md](../modules/03-advanced-rag-patterns.md#who-decides-and-when-adaptive-rag-self-rag-and-crag), https://arxiv.org/abs/2403.14403
+
+</details>
+
+### Q-AIE-082 · Agent Metrics, Evals & Benchmarking · difficulty 2 · scenario
+
+A reference answer says "the refund is available after delivery". A model answers "the refund is not available after delivery". What does ROUGE-1 recall report, and what follows?
+
+- A) 0, so the metric catches the contradiction.
+- B) 1.0, so word overlap cannot be the correctness gate for this system.
+- C) 0.5, because half of the meaning is correct.
+- D) It cannot be computed without an LLM judge.
+
+<details><summary>Answer</summary>
+
+**B.** All six reference words occur in the output, so the recall is 6/6. The metric counts words, and one inserted "not" reverses the meaning without lowering the recall.
+
+- Why not A: The inserted word does not remove any reference word from the output.
+- Why not C: ROUGE counts n-grams and has no measure of meaning.
+- Why not D: ROUGE is a deterministic count that needs only the two texts.
+- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md#text-overlap-metrics-rouge-and-bleu), https://aclanthology.org/W04-1013/
+
+</details>
+
+### Q-AIE-083 · Agent Metrics, Evals & Benchmarking · difficulty 2 · scenario
+
+A golden set has 90 common and 10 unanswerable cases. A prompt change raises the total pass rate from 89% to 91%, while passes on unanswerable cases fall from 9 to 3. What should the release gate do?
+
+- A) Release, because the total improved.
+- B) Release, because 10 cases are too few to matter.
+- C) Remove the unanswerable cases, because no correct answer exists for them.
+- D) Block, because the unanswerable stratum is below its own minimum, and add cases there if more precision is needed.
+
+<details><summary>Answer</summary>
+
+**D.** The system now answers 7 of 10 questions that it should refuse. A minimum for each stratum makes this visible, and more cases in that stratum narrow the uncertainty.
+
+- Why not A: The total is dominated by the large common group and hides the loss.
+- Why not B: A small group gives a wide interval, but a fall from 9 to 3 is a strong signal in a high-risk group.
+- Why not C: Abstaining is the correct behaviour for these cases, so they can be graded.
+- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md#what-a-golden-set-must-contain), https://arxiv.org/abs/1806.03822
+
+</details>
+
+### Q-AIE-084 · LLMOps: Serving, Observability & CI/CD · difficulty 3 · scenario
+
+An A/B test of a new prompt was planned as 50/50. The new arm has 821,588 users and the old arm has 815,482. The new arm shows a significant gain in resolved tasks. What should the team do first?
+
+- A) Ship the new prompt, because the gain is significant.
+- B) Investigate the sample ratio mismatch, because the split is very unlikely under 50/50 and the metric may be biased.
+- C) Remove 6,106 random users from the new arm and test again.
+- D) Extend the test until both arms have the same count.
+
+<details><summary>Answer</summary>
+
+**B.** The chi-square statistic is about 22.8, far above 10.83, the critical value for p = 0.001. Some mechanism removes or adds users in one arm, and these users can differ in their results. Find the cause and repeat the experiment.
+
+- Why not A: A significance test assumes that assignment and logging are unbiased, and the ratio shows that they are not.
+- Why not C: Random removal equalizes the counts, but it does not bring back the users who were lost for a reason.
+- Why not D: The cause continues to act while the test runs.
+- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md#online-comparison-did-the-change-help-users), https://doi.org/10.1145/3292500.3330722
+
+</details>
+
+### Q-AIE-085 · AI Security Stack & Responsible AI · difficulty 2 · ordering
+
+A support agent follows hidden instructions in an indexed ticket and mails data to a wrong address. Order these steps: (1) remove the ticket from index, cache and memory; (2) disable the mail tool and revoke its credential; (3) return the tool in stages after the incident case passes; (4) save traces and search the action log for other affected runs.
+
+- A) 2 → 4 → 1 → 3
+- B) 1 → 2 → 3 → 4
+- C) 4 → 1 → 2 → 3
+- D) 2 → 1 → 4 → 3
+
+<details><summary>Answer</summary>
+
+**A.** Containment comes first, because each further run can send more mail. Evidence and scope come before the removal, because deleting the ticket destroys the link between the affected runs. Access returns last.
+
+- Why not B: The tool stays active during the cleanup, and the scope is searched after access returns.
+- Why not C: The search runs while the agent can still send mail.
+- Why not D: Removing the ticket before it is recorded destroys evidence that the scope search needs.
+- Ref: [modules/07-ai-security-stack-and-responsible-ai.md](../modules/07-ai-security-stack-and-responsible-ai.md#incident-procedure-for-an-ai-system), https://doi.org/10.6028/NIST.SP.800-61r3
+
+</details>
+
 ---
 
 ## Complete Bank Scoring Key
@@ -1611,6 +1811,16 @@ An LLM gateway routes 70% of requests to a cheap model at 0.1× the frontier uni
 | Q-AIE-073 | Agent Harness & Orchestration | 3 | scenario | C | Module 04 |
 | Q-AIE-074 | Agent Metrics, Evals & Benchmarking | 2 | single | B | Module 05 |
 | Q-AIE-075 | LLMOps: Serving, Observability & CI/CD | 2 | single | B | Module 06 |
+| Q-AIE-076 | Agent Harness & Orchestration | 2 | scenario | D | Module 04 |
+| Q-AIE-077 | Agent Harness & Orchestration | 2 | scenario | B | Module 04 |
+| Q-AIE-078 | Agent Harness & Orchestration | 2 | single | A | Module 04 |
+| Q-AIE-079 | Agent Harness & Orchestration | 3 | scenario | C | Module 04 |
+| Q-AIE-080 | Agent Harness & Orchestration | 3 | scenario | A | Module 04 |
+| Q-AIE-081 | Advanced RAG Patterns | 2 | single | C | Module 03 |
+| Q-AIE-082 | Agent Metrics, Evals & Benchmarking | 2 | scenario | B | Module 05 |
+| Q-AIE-083 | Agent Metrics, Evals & Benchmarking | 2 | scenario | D | Module 05 |
+| Q-AIE-084 | LLMOps: Serving, Observability & CI/CD | 3 | scenario | B | Module 06 |
+| Q-AIE-085 | AI Security Stack & Responsible AI | 2 | ordering | A | Module 07 |
 
 ---
 

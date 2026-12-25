@@ -95,6 +95,19 @@ User queries in conversational apps are often ambiguous, terse, or multi-part. T
 | **Least-to-Most Decomposition** | Breaks multi-hop queries (`arXiv:2205.10625`) into ordered sub-questions where answer $i$ informs query $i+1$ | Multi-hop comparison/dependency questions | Sequential retrieval hops (`2–4×` latency) |
 | **HyDE (Hypothetical Doc Embeddings)** | (Gao et al., `arXiv:2212.10496`) Prompts LLM to draft a hypothetical answer $z$, embeds $z$, and searches real corpus ($p(y\|x) \approx \sum_z p(y\|z) p(z\|x)$) | Zero-shot vocabulary mismatch between terse questions and formal technical prose | `+1` generation + embed; risk of hallucinated terms steering retrieval off-domain |
 | **Agentic RAG** | (`arXiv:2501.09136`) Iterative `retrieve → reflect → refine` loop with tool-routing across vector/SQL/graph/web tools and Corrective RAG fallback | Ambiguous or low-confidence first-pass results | Unbounded unless wrapped in step/cost caps (Module 04) |
+| **Adaptive-RAG** | (Jeong et al., `arXiv:2403.14403`) A small classifier reads the query **before** retrieval and picks a route: no retrieval, one retrieval step, or several steps | One fixed pipeline is wasteful for simple queries and too weak for multi-hop queries | `+1` small classifier call; saves retrieval on easy queries |
+| **Self-RAG** | (Asai et al., `arXiv:2310.11511`) A model trained with reflection tokens decides **during** generation when to retrieve, and grades the passages and its own text | Retrieval on every query, and answers that the passages do not support | Needs a fine-tuned model; extra decoding for several candidate passages |
+
+#### Who Decides, and When: Adaptive-RAG, Self-RAG, and CRAG
+
+Three methods adapt retrieval, but the decision is made by a different component at a different time. CRAG ([§5.2](#52-corrective-rag-crag-retrieval-quality-gate)) grades documents **after** retrieval.
+
+- **Adaptive-RAG** labels each query A (answer without retrieval), B (one step) or C (multi-step). The authors create training labels automatically: a query gets the simplest strategy that answered it correctly, and the remaining queries take the label from their dataset type (single-hop or multi-hop).
+- **Self-RAG** adds four kinds of tokens to the vocabulary of the model. `Retrieve` says if a passage is needed, `ISREL` if the passage is relevant, `ISSUP` if the passage supports the text, and `ISUSE` how useful the answer is. An application can change the retrieval threshold at inference. A prompt that asks a normal model to "reflect" is not Self-RAG, because that model has no trained tokens and no calibrated threshold.
+
+**Failure:** a router error is silent. If a multi-hop query gets label A, the model answers from its weights, fluently and without sources, and no retrieval metric records the problem. In the paper's confusion matrix, the classifier labelled about 31% of the multi-step queries as one-step, so treat the route as a prediction. Example: "What is our refund window for orders from resellers?" looks like a simple question, but the answer exists only in a private document.
+
+**Controls:** log the route with each answer. Do not allow the no-retrieval route for questions about private or changing facts. Evaluate each route separately, and compare the router with the plain baseline that always retrieves once. When the evidence is weak after a B route, let the CRAG gate escalate instead of answering.
 
 ### 5.1 RAG over Structured Data (`Text-to-SQL`)
 

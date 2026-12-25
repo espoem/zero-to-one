@@ -12,6 +12,8 @@ import {
   computeFaithfulness,
   computeContextRecall,
   computeContextPrecisionAtK,
+  rougeNRecall,
+  modifiedPrecision,
 } from './lib/01-rag-retrieval.ts';
 
 describe('RAG Hybrid Search, Filtering Selectivity & Ragas Metrics', () => {
@@ -138,5 +140,24 @@ describe('RAG Hybrid Search, Filtering Selectivity & Ragas Metrics', () => {
     // (1/4 + 2/5) / 2 = 0.325
     assert.ok(Math.abs(bottomRanked - 0.325) < 1e-9);
     assert.ok(topRanked > bottomRanked);
+  });
+
+  it('ROUGE and BLEU overlap ranks a negated answer above a correct paraphrase', () => {
+    const reference = 'the refund is available after delivery';
+    const negated = 'the refund is not available after delivery';
+    const paraphrase = 'you can return the item for money once it arrives';
+
+    assert.equal(rougeNRecall(negated, reference, 1), 1);
+    assert.equal(rougeNRecall(paraphrase, reference, 1), 1 / 6);
+    assert.equal(modifiedPrecision(negated, reference, 1), 6 / 7);
+    assert.equal(modifiedPrecision(paraphrase, reference, 1), 1 / 10);
+    // Bigrams notice the inserted word, but the wrong answer still wins.
+    assert.equal(rougeNRecall(negated, reference, 2), 4 / 5);
+    assert.equal(rougeNRecall(paraphrase, reference, 2), 0);
+  });
+
+  it('BLEU clipping stops a repeated word from scoring full precision', () => {
+    const repeated = 'the the the the the the the';
+    assert.equal(modifiedPrecision(repeated, 'the cat is on the mat', 1), 2 / 7);
   });
 });

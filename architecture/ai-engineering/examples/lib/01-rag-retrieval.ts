@@ -167,3 +167,36 @@ export function computeContextPrecisionAtK(relevanceMask: readonly (0 | 1)[]): n
   }
   return weightedPrecisionSum / totalRelevant;
 }
+
+function ngramCounts(text: string, n: number): Map<string, number> {
+  if (!Number.isInteger(n) || n < 1) throw new RangeError('n must be a positive integer');
+  const tokens = tokenize(text);
+  const counts = new Map<string, number>();
+  for (let i = 0; i + n <= tokens.length; i++) {
+    const gram = tokens.slice(i, i + n).join(' ');
+    counts.set(gram, (counts.get(gram) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/** Share of the n-grams in `text` that also occur in `other`, clipped to their count there. */
+function clippedOverlap(text: string, other: string, n: number): number {
+  const otherCounts = ngramCounts(other, n);
+  let total = 0;
+  let matched = 0;
+  for (const [gram, count] of ngramCounts(text, n)) {
+    total += count;
+    matched += Math.min(count, otherCounts.get(gram) ?? 0);
+  }
+  return total === 0 ? 0 : matched / total;
+}
+
+/** ROUGE-N recall against one reference. */
+export function rougeNRecall(candidate: string, reference: string, n: number): number {
+  return clippedOverlap(reference, candidate, n);
+}
+
+/** BLEU modified n-gram precision against one reference, without the brevity penalty. */
+export function modifiedPrecision(candidate: string, reference: string, n: number): number {
+  return clippedOverlap(candidate, reference, n);
+}

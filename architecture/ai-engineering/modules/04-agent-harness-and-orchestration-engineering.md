@@ -68,6 +68,25 @@ The invariant holds before and after every step because step, cost, and deadline
 
 **Optimizations:** Checking budgets before dispatching each step avoids paying for an overrun call before terminating, while canonicalizing and hashing `(toolName, sortedArgs)` detects identical cycles in $O(1)$ amortized lookup time; the trade-off is requiring every step to supply an upper-bound `stepCostUsd` estimate (actual token billing can still deviate if providers bill post-hoc) and persisting `seen` counts across crashes if cycle detection must survive resume. Implemented in [`examples/lib/02-agent-harness-core.ts`](../examples/lib/02-agent-harness-core.ts) (`runBoundedAgentLoopWith`).
 
+#### Planning Strategies: ReAct, Plan-Then-Execute, and Replanning
+
+The loop above does not say when the plan is made. Three strategies are common, and they differ in cost, in recovery, and in what untrusted tool output can change:
+
+| Strategy | When the next action is chosen | Model calls for $n$ tool steps | Recovery from a wrong assumption | What injected tool output can change |
+| :-- | :-- | :-- | :-- | :-- |
+| **ReAct** (Yao et al., `arXiv:2210.03629`) | After every observation | About $n + 1$, each with a longer transcript | Good: the next thought sees the failed result | The choice of the next tool, its arguments, and the answer |
+| **Plan-then-execute** (Beurer-Kellner et al., `arXiv:2506.08837`) | Once, before any untrusted data is read | `1` for the plan, plus calls inside steps that need a model | None: a fixed plan continues or stops | Arguments and content of planned calls, but not which tools run |
+| **Replan on failure** | Once, then again when a step fails its check | `1` plus one per replan, plus calls inside steps that need a model | Good at the failed step, with completed steps kept | The same as ReAct at each replan that reads tool output |
+
+- **When ReAct fails:** it can repeat the same thought and action without progress. In the paper's HotpotQA failure analysis, reasoning errors, which include this repetition, are 47% of the sampled ReAct failures. The cycle hash and the step cap in `RUN_BOUNDED_AGENT_LOOP` are the control.
+- **When a fixed plan fails:** the choice of a later call depends on an earlier result, for example "open the ticket that the search returns, then act on its type". Such a task needs a branch in the plan or a replan.
+- **What the security claim covers:** a fixed plan protects control flow only. For the request "send today's schedule to my boss", an injection in a calendar entry cannot add a new tool call, but it can change the text of the mail. It also does not protect against an injection in the user prompt.
+- **Rule for replanning:** a replan that reads tool output gives that output influence over the plan again. Limit the number of replans, validate every new step against the original tool allow-list, and ask for approval again when a new step writes. An approval is bound to one action hash, so it does not carry over to a changed step.
+
+**Plan-and-Solve** (Wang et al., `arXiv:2305.04091`) is related but different. It is a prompt that asks the model to write a plan and then solve a reasoning problem within its own text. It executes no tools and gives no control-flow protection.
+
+Choose plan-then-execute when the steps are known and the data is untrusted, ReAct when each step depends on the last result, and replanning when most runs follow the plan but some steps fail.
+
 ---
 
 ## 2. Tool Design & Memory Architecture
@@ -80,6 +99,36 @@ Poorly designed tools cause more agent failures than weak models. Enforce four e
 - **Idempotency & Safe Retries**: Mutating tools must accept an `idempotency_key` so transient network retries never double-charge or duplicate tickets.
 - **Model-Recoverable Error Surfaces**: Return structured hints (`{ isError: true, code: "NOT_FOUND", hint: "Verify order_id format ORD-XXXX" }`) rather than opaque HTTP 500 strings or stack traces.
 - **Read/Write Separation**: Split read-only lookup tools from mutating tools so authorization and HITL gates wrap writes cleanly.
+
+#### Parallel and Slow Tool Calls
+
+One assistant turn can contain several `tool_use` blocks. The provider does not run them, so the harness chooses the execution order. The rules below follow the [Claude tool-use documentation](https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use); check the pairing rules of any other provider.
+
+1. **Order of execution:** run independent reads concurrently. Run calls one after another when they write, share state, or depend on each other. Two parallel writes to one record are a race even when each call has its own `idempotency_key`, because the key removes duplicates and does not order different writes.
+2. **Pairing:** return exactly one `tool_result` for each `tool_use`, all in the next user message, and put them before any text. The `tool_use_id` makes the match, so completion order does not matter. Separate user messages for each result teach the model to stop making parallel calls.
+3. **Partial failure:** when an early call in a sequential batch fails, still answer the calls that did not run, with `is_error: true` and a reason such as `Not executed: the preceding call failed`. A missing result makes the next request invalid.
+
+```ts
+// Calls in one turn: write_file (a), run_tests (b). The write fails, so the tests do not run.
+[
+  { type: 'tool_result', tool_use_id: 'a', is_error: true, content: 'EACCES: read-only path' },
+  {
+    type: 'tool_result',
+    tool_use_id: 'b',
+    is_error: true,
+    content: 'Not executed: a preceding call failed.',
+  },
+];
+```
+
+**Slow tools** need a handle instead of a blocked call. Two mechanisms exist at different layers:
+
+- **MCP Tasks** is an extension between client and server. The client declares `io.modelcontextprotocol/tasks` in its request capabilities. The server may then answer with `resultType: "task"`, a `taskId`, a TTL and a poll interval. The client stores the `taskId`, calls `tasks/get` until the status is `completed`, `failed` or `cancelled`, and answers `input_required` with `tasks/update`.
+- **Claude async tools** work between the application and the model. The first `tool_result` has `status: "running"`, the model continues with other work, and the final result arrives in a later `tool_result` with the same id.
+
+Three failures are specific to slow tools. First, `tasks/cancel` is cooperative, so a cancelled task may still complete. Treat its write as unknown, also after the status `cancelled`, until you have read the state back. Second, while a call is open, text in another tool's output can look like its result. A risky step must therefore check the approval in the application's own records, not in the conversation. Third, the compaction invariant in §2.2 describes ordinary calls with one result. An async call stays open after its `running` result, so keep the call and all its results until the final one arrives.
+
+[`examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts) proves the pairing rule for results that finish out of order and for a batch that stops at the first failure.
 
 ### 2.2 Memory Architecture
 
@@ -130,6 +179,37 @@ Because `complete_ids` contains only matched pairs and each iteration deletes _b
 
 **Optimizations:** Filtering backwards from `|result| - 1` down to `0` lets empty messages be spliced safely without shifting unvisited indices, and collecting `all_results` into a hash set makes pair classification $O(1)$ per block; the trade-off is $O(P \cdot B)$ worst-case block scanning when compacting huge uncompacted histories (batching evicted IDs into one `Set` pass reduces time to $O(B)$ at the expense of allocating that set). Implemented in [`examples/lib/06-production-patterns.ts`](../examples/lib/06-production-patterns.ts) (`compactToolPairs`).
 
+### 2.3 Agent Skills: Instructions Loaded on Demand
+
+An **agent skill** is a directory with a `SKILL.md` file: YAML frontmatter, then Markdown instructions. It can also hold scripts, reference documents and templates. The format is an open specification at [agentskills.io](https://agentskills.io/specification). It is one concrete form of the procedural tier in §2.2. Two other uses of the word differ: the reusable functions in §3.4 are code that the agent saved, and the skills in an A2A Agent Card describe what a remote agent offers.
+
+```markdown
+---
+name: refund-review
+description: Checks a refund request against policy and drafts the decision. Use when a ticket asks for money back.
+---
+
+1. Run `scripts/fetch_order.py <order_id>` and read its output.
+2. If the order is older than the return window, read `references/exceptions.md`.
+3. Draft the decision. Do not call the refund tool. A person approves it.
+```
+
+A skill saves context because its parts load at three different times:
+
+| Level | Content | When it enters the context | Size guidance in the specification |
+| :-: | :-- | :-- | :-- |
+| 1 | `name` and `description` of every installed skill | At startup, always | About 100 tokens per skill |
+| 2 | The body of `SKILL.md` | When the skill is activated | Under 5,000 tokens recommended, under 500 lines |
+| 3 | Files in `scripts/`, `references/`, `assets/` | When a step needs them; for a script that the agent runs, only its output | No fixed limit |
+
+- **Skill, tool, or system prompt:** a tool gives the agent an action, and a skill explains how to do a task with the actions it already has. A rule that applies to every request belongs in the system prompt, because a skill that is not activated has no effect.
+- **When it fails to load:** the model chooses from the description alone. "Helps with refunds" matches poorly. State what the skill does and when to use it, and test this with requests that should activate the skill and similar requests that should not.
+- **When it loads too much:** a long body stays in the context after activation. Move rare branches to reference files and link them directly from `SKILL.md`.
+- **Permissions:** the optional `allowed-tools` field lists tools that are approved in advance. It is experimental, support varies between agents, and it comes from the author of the skill. The host allow-list and the approval gates in §5 still decide.
+- **Supply chain:** a skill is instructions plus code that run with the access of the agent. The [Claude documentation](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview#security-considerations) advises using only trusted sources and treating a skill like installed software. Review every file, pin a version, and review again after each change. A skill that fetches instructions from a URL can change after the review. See [Module 07 Layer 4](07-ai-security-stack-and-responsible-ai.md#layer-4-model-scanning--supply-chain-serialization).
+
+MCP servers can also publish skills through the `io.modelcontextprotocol/skills` extension. An entry carries a manifest with the size and SHA-256 digest of each file. The host must verify each file before use and must ask for approval again when the manifest changes. The digest proves that the file matches the manifest of the server; it does not prove that the content is safe.
+
 ---
 
 ## 3. Model Context Protocol (MCP 2026-07-28)
@@ -146,12 +226,31 @@ MCP (verified against spec **2026-07-28**, TypeScript SDK `1.32.2`, official Pyt
 
 1. **Stateless `_meta` Envelope**: Every JSON-RPC 2.0 request carries `_meta` containing `io.modelcontextprotocol/protocolVersion` (required), `clientInfo`, `clientCapabilities` (required), and optional `logLevel` plus W3C `traceparent`/`tracestate`/`baggage`. Missing required metadata returns `-32602` + HTTP `400`.
 2. **Reserved MCP Error Codes**: `-32020` `HeaderMismatch`, `-32021` `MissingRequiredClientCapability`, `-32022` `UnsupportedProtocolVersion` (JSON-RPC core uses `-32700…-32603`; `-32002` resource-not-found is retired, though clients should still accept it).
-3. **Multi-Round-Trip Requests (MRTR)**: Results carry `resultType`: `"complete"` (default if omitted) or `"input_required"`. Returning `"input_required"` with `requestState` drives MRTR (pairing with `elicitation/create` in form or URL mode); the client's retry sends `inputResponses` + `requestState` and **must** allocate a fresh JSON-RPC `id`.
+3. **Multi-Round-Trip Requests (MRTR)**: Results carry `resultType`: `"complete"` (default if omitted) or `"input_required"`; the Tasks extension adds `"task"`. Returning `"input_required"` with `requestState` drives MRTR (pairing with `elicitation/create` in form or URL mode); the client's retry sends `inputResponses` + `requestState` and **must** allocate a fresh JSON-RPC `id`.
 4. **2026-07-28 Spec Deltas & Security Rules**:
    - **Deprecated**: `sampling`, `roots`, and `logging` capabilities are deprecated in favor of host-controlled flows.
    - **New**: `server/discover`, unified `subscriptions/listen` (replaces `resources/subscribe`), response caching (`ttlMs`, `cacheScope`), and extensions (`Tasks`, `Skills`, `MCP Apps`).
-   - **Deterministic Caching**: `tools/list` must return tools in deterministic order across pagination pages so prompt prefix caches stay intact.
+   - **Deterministic Caching**: `tools/list` should return tools in the same order while the tool set is unchanged, so clients can cache the list and prompt prefix caches stay intact.
    - **Schema & Handle Security**: JSON Schema defaults to **2020-12**; servers must **never** auto-dereference remote `$ref` URIs (SSRF/DoS) and must bound `anyOf`/`$defs` recursion depth. Because MCP is per-request stateless, stateful operations must issue **explicit opaque handles** whose authorization is re-validated on every call with a bounded TTL. Tool annotations (`readOnlyHint`, `destructiveHint`) are **untrusted** unless the server itself is trusted.
+
+#### Structured Tool Results and `outputSchema`
+
+A tool result can carry two forms of the same answer. `content` is a list of items for the model: `text`, `image`, `audio`, `resource_link` or an embedded `resource`. `structuredContent` is one JSON value for code, and it can be an object, an array, a string, a number, a boolean or `null`. A tool may declare `outputSchema`, a JSON Schema for that value:
+
+```json
+{
+  "resultType": "complete",
+  "content": [{ "type": "text", "text": "{\"order_id\":\"ORD-1\",\"total_cents\":1999}" }],
+  "structuredContent": { "order_id": "ORD-1", "total_cents": 1999 }
+}
+```
+
+- **Duties:** with an `outputSchema`, the server MUST return conforming structured results, and the client SHOULD validate them. For older clients, the server SHOULD also put the serialized JSON in a `text` item.
+- **Order of checks in the client:** read `resultType` first, because an `input_required` result or a task handle has no final output. Then read `isError`. Validate `structuredContent` only for a completed call without an error.
+- **Two error channels:** an unknown tool or a malformed request is a JSON-RPC protocol error. A failed API call, a value out of range or a business rule is a normal result with `isError: true`, and the client SHOULD show it to the model so that it can correct the call.
+- **What a valid result does not prove:** the schema checks shape, not truth or safety. A string field can still contain an injected instruction, so a valid result remains untrusted data. This field is also unrelated to the structured outputs of [Module 01 §4.2](01-llm-fundamentals-prompt-and-context-engineering.md#42-structured-outputs-cfgfsm-vs-runtime-validation-zod--pydantic), which constrain what a model generates.
+
+**Failure to plan for:** validation happens after the call. If a refund tool returns a result with a missing field, the client rejects the result, but the refund may already exist. Read the state back or retry with the same `idempotency_key`; do not treat the validation error as "nothing happened". The test `test_client_rejects_result_that_breaks_output_schema_after_the_tool_ran` in [`examples/python/test_mcp_python_realisations.py`](../examples/python/test_mcp_python_realisations.py) shows this with SDK `2.4.0`: the client raises an error, and the side effect has been recorded.
 
 ### 3.3 MCP Transports, Remote OAuth 2.1 (RFC 9728), A2A & Dynamic Tool Search
 
@@ -280,6 +379,30 @@ The invariant holds at each iteration top because the `iteration == max_iter` gu
 
 The critic must be **independent of the generator's blind spot**: a deterministic checker/test suite or rubric, a different model family, or a blinded rubric is a strong critic; re-prompting the same model with "critique and improve" is the weak form and does not remove correlated blind spots. Rubric thresholds must be explicit before the loop starts, and the loop shares the hard ceilings in [`system-design` M25 §4.4](../../system-design/modules/25-reliable-ai-systems.md#44-bounded-agent-loops-tool-boundary-authorization-and-owasp-llm-top-102025-mapping) (`S_max`, `C_max`, wall-clock). Failure modes: **oscillation** (fixing criterion A breaks B; detect repeated drafts or verdicts), **false reject** (an overly strict critic rejects acceptable drafts forever and burns budget), **critic injection** (untrusted generator output attempts to manipulate the critic prompt; isolate data from instructions and require structured verdicts), and **self-approval** (same-model critic with no external signal). [`examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts) proves early acceptance, hard `maxIter` enforcement, early termination when the draft stops changing, and rejection of non-positive budgets.
 
+#### 4.1.2 Delegation Briefs and the Single-Agent Baseline
+
+A worker with its own context sees only what the orchestrator sends. The brief is therefore the whole interface. [Anthropic's report on its multi-agent research system](https://www.anthropic.com/engineering/multi-agent-research-system) names four parts: an objective, an output format, guidance on tools and sources, and clear task boundaries. This track adds the reason for the task, so that the worker can judge unclear cases, and a stop rule:
+
+```yaml
+objective: List the breaking changes between SDK 3.x and 4.0 that affect our retry wrapper.
+reason: We decide this week whether the upgrade fits into one release.
+sources: Official changelog and migration guide only.
+tools: [fetch_page, read_file, write_artifact]
+boundaries: Do not review the auth module. Another worker owns it. Write only to artifacts/.
+output: A table with change, affected file, required action, source URL. Write it to artifacts/sdk-4.md and return the path.
+stop: At most 12 tool calls. If the changelog does not answer a point, return it as "unknown".
+```
+
+- **Vague brief:** the same report describes workers that got short instructions such as "research the semiconductor shortage". They duplicated each other's searches and left gaps. Give each worker a part of the question that no other worker has.
+- **Lossy hand-off:** a summary of a summary loses facts. Let the worker store the full result as an artifact and return a reference with a short summary.
+- **Too many workers:** early versions of that system started 50 subagents for simple queries. Put the number of workers and calls for each task size into the orchestrator prompt, and enforce the maximum in host code.
+
+**Measure one agent first.** In Anthropic's data, agents used about 4 times the tokens of a chat, and multi-agent systems about 15 times. Their multi-agent system beat a single agent by 90.2% on an internal research evaluation, which consisted of broad questions that split into independent parts. The same report says that tasks where all agents need the same context, or where the parts depend on each other, are a poor fit. The result therefore does not transfer to your task without a test:
+
+1. Run one agent with good tools on the evaluation suite. Record success, cost per task, and latency.
+2. Give the single agent the same token budget as the multi-agent version. Otherwise the comparison measures the extra tokens and not the architecture.
+3. Keep the multi-agent version only if it wins on success by more than the noise of the suite ([Module 05 §4.2](05-agent-metrics-evaluations-and-benchmarking.md#42-eval-detection-sensitivity-confidence-intervals-and-statistical-power)) and the extra cost per solved task is acceptable.
+
 ### 4.2 LangGraph 1.x Runtime Mechanics
 
 **LangGraph** (`1.2.24` Python / `1.7.5` `@langchain/langgraph`) models stateful workflows as directed cyclic graphs executed via **Pregel / Bulk Synchronous Parallel (BSP) supersteps**:
@@ -287,6 +410,19 @@ The critic must be **independent of the generator's blind spot**: a deterministi
 - **`StateGraph(State)`**: Nodes read shared typed state channels and return partial updates merged via **reducers** (e.g., appending messages or reducing counts deterministically across parallel branches).
 - **Dynamic Control (`Send` & `Command`)**: `Send(node, payload)` fans out dynamic parallel map-reduce branches (ideal for GraphRAG or per-file sub-tasks), while `Command(goto=..., update=...)` unifies state mutation and conditional routing inside a single node return.
 - **Durable Execution**: Compiling with a checkpointer (`langgraph-checkpoint>=4.3.0`, configuring `durability="exit"|"async"|"sync"`) snapshots state at superstep boundaries for crash recovery, time-travel replay, and cross-thread `BaseStore` persistence.
+- **Subgraphs**: a compiled graph can be a node of another graph. It sees only the state keys that both schemas share, so a private draft of a worker does not reach the parent. With different keys, call the subgraph inside a node function and map the state yourself. By default it inherits the checkpointer, and the parent stores one checkpoint for the whole subgraph: time travel cannot start between two of its nodes. Compile it with `checkpointer=True` if you need that.
+- **Retry per node**: `add_node("fetch", fetch, retry_policy=RetryPolicy(max_attempts=3))` repeats one node instead of the whole run. The count includes the first attempt. A repeated node runs from its beginning, so its writes need an `idempotency_key`.
+- **Streaming**: `stream_mode="values"` sends the full state after each step, `"updates"` only the change of each node, `"messages"` the tokens of the model, and `"custom"` your own progress data. Steps inside a subgraph appear only with `subgraphs=True`; without it, a long worker looks frozen.
+
+**Do not rely on the default retry rule.** We ran `default_retry_on` of version `1.2.24` with common network errors:
+
+| Error           | `requests`       | `httpx`      |
+| :-------------- | :--------------- | :----------- |
+| HTTP 404 or 429 | Repeated         | Not repeated |
+| HTTP 503        | Repeated         | Repeated     |
+| Timeout         | **Not repeated** | Repeated     |
+
+The built-in `TimeoutError` and `requests.ConnectionError` are not repeated either: the rule excludes `OSError` and its subclasses, except the built-in `ConnectionError` family. The 404 of `requests` is repeated because the rule tests the response object itself, which is false for every error status. Pass your own `retry_on` that names the temporary errors, and handle a 429 inside the node: `RetryPolicy` waits by its own interval and does not read `Retry-After`.
 
 ---
 
