@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const STANDALONE_TRACKS = [
   'technologies/kafka',
+  'technologies/valkey',
   'technologies/redis',
   'technologies/postgres',
   'technologies/sqlite',

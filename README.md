@@ -18,7 +18,7 @@ zero-to-one/
 ├── .agents/           # Multi-agent coordination: PLAN, OWNERSHIP, STATUS, briefs, reviews, research
 ├── languages/         # typescript · javascript · python · css · scala
 ├── technologies/      # react · solidjs · panda-css · postgres · nodejs · sqlite · redis · elasticsearch ·
-│                      # kafka ·
+│                      # kafka · valkey ·
 │                      # containers · kubernetes · argocd · terraform · gitlab-ci · observability ·
 │                      # aws · gcp · azure · cloudflare
 ├── algorithms/        # dsa · ml-foundations
@@ -59,6 +59,7 @@ All tooling is pinned per track with [mise](https://mise.jdx.dev/) (`.mise.toml`
 | `technologies/` | **Elasticsearch** | Elasticsearch 9.5 & Lucene 10: inverted index & BM25, Zen2 & NRT lifecycle, mappings, text analysis, Query DSL, ES\|QL, aggregations, ILM/DSL, HNSW/BBQ vector & hybrid RRF search, routing, operations & codecs | 🟢 Complete | [technologies/elasticsearch/](./technologies/elasticsearch/) |
 | `technologies/` | **Node.js** | Node.js 26 LTS: V8 & libuv event loop, CJS/ESM/type-stripping loaders, streams & backpressure, child processes, HTTP/undici & Fastify services, worker threads, V8 GC & diagnostics, `node:test`, security & containers | 🟢 Complete | [technologies/nodejs/](./technologies/nodejs/) |
 | `technologies/` | **Redis** | Redis 8.12: reactor & RESP3, listpack/intset/skiplist encodings, TTL & LFU/LRM eviction, caching & stampede defense, Lua/Functions, Streams & PEL, GCRA & locks, Query Engine & Vector Sets, RDB/MP-AOF, Sentinel & Cluster, game league demo | 🟢 Complete | [technologies/redis/](./technologies/redis/) |
+| `technologies/` | **Valkey** | Valkey 9.2: types and encodings, expiry & eviction, caching with leases, functions, streams, locks & rate limits, JSON/Bloom/search bundle, forkless snapshots, Sentinel, atomic slot migration, roles, flash-sale demo | 🟢 Complete | [technologies/valkey/](./technologies/valkey/) |
 | `technologies/` | **Apache Kafka** | Kafka 4.4: log & storage, producers, consumer groups, KRaft, transactions, share groups, schemas, Connect & Debezium, Streams, security, operations, tiered storage, two exam banks, order demo | 🟢 Complete | [technologies/kafka/](./technologies/kafka/) |
 | `technologies/` | **SQLite** | SQLite 3.55, libSQL & Turso: bindings & CLI, type affinity & `STRICT` tables, 4 KB page format & B-trees, rollback journal vs WAL & `wal-index`, NGQP & VDBE bytecode, FTS5/R-Tree/JSONB, concurrency, backups, OPFS/Litestream & Turso MVCC, offline sync demo | 🟢 Complete | [technologies/sqlite/](./technologies/sqlite/) |
 | `technologies/` | **Containers** | OCI runtime/image/distribution specs, Linux namespaces, cgroups v2, rootless execution, containerd, Docker 29, and Podman 6 | 🟢 Complete | [technologies/containers/](./technologies/containers/) |
@@ -101,6 +102,7 @@ To bridge technical English documentation with accurate, established Czech acade
 - **[Elasticsearch Glossary](./technologies/elasticsearch/GLOSSARY.md)** covers inverted indices, BM25 and norms, NRT refresh/flush/translog, mappings, analyzers, Query DSL, ES\|QL, aggregations, ILM, HNSW/BBQ vector search, routing, and Lucene codecs.
 - **[Node.js Glossary](./technologies/nodejs/GLOSSARY.md)** covers V8 isolates, libuv handles and event-loop phases, CJS/ESM loaders and type stripping, Buffers and stream backpressure, child processes, HTTP/Fastify lifecycle, worker pools, V8 GC, and the permission model.
 - **[Redis & Valkey Glossary](./technologies/redis/GLOSSARY.md)** covers RESP2/RESP3 framing, internal encodings (`listpack`, `intset`, `quicklist`, span skiplist), active/lazy expiry and LFU/LRM eviction, stampede mitigation, Lua scripts, Streams and consumer groups, GCRA rate limiting, RDB/MP-AOF persistence, Sentinel, and Redis Cluster hash slots.
+- **[Valkey Glossary](./technologies/valkey/GLOSSARY.md)** covers the terms of the standalone Valkey track.
 - **[Kafka Glossary](./technologies/kafka/GLOSSARY.md)** covers the terms of the standalone Kafka track.
 - **[SQLite, libSQL & Turso Glossary](./technologies/sqlite/GLOSSARY.md)** covers storage classes and type affinity, B-tree page and cell layouts, rollback journals, WAL frames and `wal-index`, NGQP and VDBE opcodes, FTS5 and R-Tree virtual tables, Online Backup API, OPFS, WAL shipping, and embedded replicas.
 - **[Containers and OCI Runtimes Glossary](./technologies/containers/GLOSSARY.md)** covers Linux namespaces, cgroups v2, OverlayFS, OCI specifications, rootless containers, and containerd architecture.

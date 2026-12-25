@@ -1,0 +1,27 @@
+# The infrastructure of the demo. `npm run demo:e2e` starts it, runs the test and removes it.
+# Not a production configuration: one server without a replica and without a password.
+services:
+  valkey:
+    image: valkey/valkey:9.2.2-alpine
+    container_name: zto-demo-valkey
+    ports: ['127.0.0.1:6399:6379']
+    mem_limit: 256m
+    # Orders are data and not a cache: nothing may be evicted, and a restart must not lose them.
+    command:
+      [
+        'valkey-server',
+        '--appendonly',
+        'yes',
+        '--maxmemory',
+        '100mb',
+        '--maxmemory-policy',
+        'noeviction',
+      ]
+    volumes: ['data:/data']
+    healthcheck:
+      test: ['CMD', 'valkey-cli', 'ping']
+      interval: 1s
+      retries: 20
+
+volumes:
+  data:
