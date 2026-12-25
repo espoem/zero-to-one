@@ -1,0 +1,51 @@
+apiVersion: scaffolder.backstage.io/v1beta3
+kind: Template
+metadata:
+  name: new-service
+  title: New service
+  description: Creates a service with an owner, documentation and a catalog entry
+spec:
+  owner: platform
+  type: service
+  parameters:
+    - title: Service
+      required: [name, owner]
+      properties:
+        name:
+          type: string
+          title: Name
+          pattern: '^[a-z][a-z0-9-]{1,40}$'
+        owner:
+          type: string
+          title: Owner
+          ui:field: OwnerPicker
+        withDatabase:
+          type: boolean
+          title: With a database
+          default: false
+  steps:
+    - id: fetch
+      name: Fill the skeleton
+      action: fetch:template
+      input:
+        url: ./content
+        values:
+          name: ${{ parameters.name }}
+          owner: ${{ parameters.owner }}
+    - id: database
+      name: Add the database
+      if: ${{ parameters.withDatabase }}
+      action: fetch:template
+      input:
+        url: ./database
+        values:
+          name: ${{ parameters.name }}
+    - id: publish
+      name: Publish
+      action: shop:publish:folder
+      input:
+        name: ${{ parameters.name }}
+  output:
+    links:
+      - title: Repository
+        url: ${{ steps.publish.output.remoteUrl }}

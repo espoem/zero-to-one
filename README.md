@@ -18,7 +18,7 @@ zero-to-one/
 ├── .agents/           # Multi-agent coordination: PLAN, OWNERSHIP, STATUS, briefs, reviews, research
 ├── languages/         # typescript · javascript · python · css · scala
 ├── technologies/      # react · solidjs · panda-css · postgres · nodejs · sqlite · redis · elasticsearch ·
-│                      # kafka · valkey · mongodb · nestjs · fastapi · git · ansible · jenkins ·
+│                      # kafka · valkey · mongodb · nestjs · fastapi · git · ansible · jenkins · backstage ·
 │                      # containers · kubernetes · argocd · terraform · gitlab-ci · observability ·
 │                      # aws · gcp · azure · cloudflare
 ├── algorithms/        # dsa · ml-foundations
@@ -68,6 +68,7 @@ All tooling is pinned per track with [mise](https://mise.jdx.dev/) (`.mise.toml`
 | `technologies/` | **Git** | Git 2.98 and the way to 3.0: object model, index and undo, refs, merging, rewriting, force pushes, bisect and recovery, workflows, hooks and signing, large repositories, team demo | 🟢 Complete | [technologies/git/](./technologies/git/) |
 | `technologies/` | **Ansible** | ansible-core 2.22: inventory, precedence, templates, handlers, roles and collections, rolling updates, Vault and masking, lint and Molecule, own modules, EX294 practice, release demo | 🟢 Complete | [technologies/ansible/](./technologies/ansible/) |
 | `technologies/` | **Jenkins** | Jenkins 2.580 LTS: controller and agents, declarative pipeline, matrix, multibranch, credentials, tested shared libraries, CPS and sandbox, lock and milestone, configuration as code, security, operation | 🟢 Complete | [technologies/jenkins/](./technologies/jenkins/) |
+| `technologies/` | **Backstage** | Backstage 1.58: catalog model and life of an entity, software templates, TechDocs and search, own backend and frontend plugins, permissions, operation, CBA preparation, portal demo | 🟢 Complete | [technologies/backstage/](./technologies/backstage/) |
 | `technologies/` | **SQLite** | SQLite 3.55, libSQL & Turso: bindings & CLI, type affinity & `STRICT` tables, 4 KB page format & B-trees, rollback journal vs WAL & `wal-index`, NGQP & VDBE bytecode, FTS5/R-Tree/JSONB, concurrency, backups, OPFS/Litestream & Turso MVCC, offline sync demo | 🟢 Complete | [technologies/sqlite/](./technologies/sqlite/) |
 | `technologies/` | **Containers** | OCI runtime/image/distribution specs, Linux namespaces, cgroups v2, rootless execution, containerd, Docker 29, and Podman 6 | 🟢 Complete | [technologies/containers/](./technologies/containers/) |
 | `technologies/` | **Kubernetes** | Kubernetes 1.37 control plane, workloads, Services & CNI, Gateway API, Storage, RBAC, CRDs/operators, and CKA/CKAD/CKS exam preparation | 🟢 Complete | [technologies/kubernetes/](./technologies/kubernetes/) |
@@ -118,6 +119,7 @@ To bridge technical English documentation with accurate, established Czech acade
 - **[Git Glossary](./technologies/git/GLOSSARY.md)** covers the terms of the standalone Git track.
 - **[Ansible Glossary](./technologies/ansible/GLOSSARY.md)** covers the terms of the standalone Ansible track.
 - **[Jenkins Glossary](./technologies/jenkins/GLOSSARY.md)** covers the terms of the standalone Jenkins track.
+- **[Backstage Glossary](./technologies/backstage/GLOSSARY.md)** covers the terms of the standalone Backstage track.
 - **[SQLite, libSQL & Turso Glossary](./technologies/sqlite/GLOSSARY.md)** covers storage classes and type affinity, B-tree page and cell layouts, rollback journals, WAL frames and `wal-index`, NGQP and VDBE opcodes, FTS5 and R-Tree virtual tables, Online Backup API, OPFS, WAL shipping, and embedded replicas.
 - **[Containers and OCI Runtimes Glossary](./technologies/containers/GLOSSARY.md)** covers Linux namespaces, cgroups v2, OverlayFS, OCI specifications, rootless containers, and containerd architecture.
 - **[Kubernetes Glossary](./technologies/kubernetes/GLOSSARY.md)** covers control plane components, etcd transactions, Pod lifecycle, Services and CNI networking, Gateway API, StorageClasses, and RBAC.

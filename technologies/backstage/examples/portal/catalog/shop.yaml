@@ -1,0 +1,55 @@
+apiVersion: backstage.io/v1alpha1
+kind: System
+metadata:
+  name: web-shop
+  description: Everything that customers use to buy
+spec:
+  owner: shop
+---
+apiVersion: backstage.io/v1alpha1
+kind: API
+metadata:
+  name: orders
+  description: Create and read orders
+spec:
+  type: openapi
+  lifecycle: production
+  owner: shop
+  system: web-shop
+  definition: |
+    openapi: 3.1.0
+    info: { title: Orders, version: 1.0.0 }
+    paths: {}
+---
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: order-service
+  description: Stores orders
+  annotations:
+    backstage.io/techdocs-ref: dir:.
+spec:
+  type: service
+  lifecycle: production
+  owner: shop
+  system: web-shop
+  providesApis: [orders]
+  dependsOn: [resource:orders-db]
+---
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata:
+  name: orders-db
+spec:
+  type: database
+  owner: platform
+  system: web-shop
+---
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: old-report
+spec:
+  type: service
+  lifecycle: deprecated
+  owner: team-that-left
