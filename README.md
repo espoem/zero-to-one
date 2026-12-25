@@ -134,6 +134,8 @@ npm ci
 npm run check
 ```
 
+The bounded models of a track (`npm run test:tla`, part of its `npm test`) use these tools too, so install them once at the root before you test a track.
+
 `npm run check` runs, in order: `oxfmt --check` (formatting), `oxlint` (0 errors), then the Markdown gates `tools/wrap-check` (no hard-wrapped prose), `tools/table-check`, `tools/link-check` (links to planned tracks are allowed), `tools/mermaid-check` (install its dependencies once with `cd tools/mermaid-check && npm ci`), and `tools/language-mirror-check` (mirrored TypeScript/Python/Scala source and test layout for the three algorithm tracks). Run it before every commit; the `language-mirror` `hk.pkl` pre-commit hook runs the same mirror check early.
 
 Each Node track also exposes `npm run lint`, `npm run fmt` and `npm run fmt:check` next to `npm test` and `npm run typecheck`; the Python track uses `ruff check` and `ruff format --check`. See the "Running" section of each track's README.

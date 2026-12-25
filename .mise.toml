@@ -1,4 +1,4 @@
 # Repository-wide tooling (formatter, linter, Markdown gates, git hooks). Each track pins its own runtimes.
 [tools]
-node = "26"
+node = "26.15.1"
 hk = "2.18.0"

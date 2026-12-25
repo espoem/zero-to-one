@@ -54,7 +54,7 @@ Severity: **P0** = wrong now (a false claim, a failing test, a removed API taugh
 
 ## E. Dedupe and terminology
 
-- [ ] Concepts owned by another track (`.agents/OWNERSHIP.md`) are cross-linked, not re-explained. Only the track's delta is present.
+- [ ] Concepts owned by another track (`.agents/OWNERSHIP.md`) are cross-linked, not re-explained. Only the track's delta is present. A standalone technology track instead explains what its reader needs, and every link that leaves it says `optional reading`.
 - [ ] Newly introduced cross-cutting concepts are registered in `OWNERSHIP.md`.
 - [ ] Glossary terms shared with the root `GLOSSARY.md` reuse its English definition and Czech term verbatim. Czech terms are established, not invented.
 - [ ] Code languages follow AGENTS.md § Code Example Languages: CLRS-style ` ```text ` pseudocode with ALL-CAPS `NAME(...)` signature, stated invariants and `**Optimizations:**`, the `<!-- algorithm: ... -->` marker, TypeScript primary implementation in `examples/lib/`, and secondary languages only with a stated reason.

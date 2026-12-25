@@ -17,7 +17,9 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, '../..');
-const TLA_BIN = resolve(REPO_ROOT, 'node_modules/.bin/tla');
+const TLA_BIN = resolve(REPO_ROOT, 'node_modules/tla/dist/cli.js');
+// tla 0.0.25 on Node 26.14 and older misses states of async models and still exits 0.
+const MIN_NODE = [26, 15, 1];
 const DEFAULT_TIMEOUT_MS = 120_000;
 
 const NEGATIVE_SUFFIXES = [
@@ -306,6 +308,26 @@ function checkBoundsDirectives(file, errors, display) {
   }
 }
 
+let tlaNode;
+
+/** The Node of the repository root, because a track may pin an older one. Without mise: this Node. */
+function findTlaNode() {
+  if (tlaNode) return tlaNode;
+  const pinned = spawnSync('mise', ['-C', REPO_ROOT, 'which', 'node'], { encoding: 'utf8' });
+  const node = pinned.status === 0 ? pinned.stdout.trim() : process.execPath;
+  const { stdout } = spawnSync(node, ['--version'], { encoding: 'utf8' });
+  const version = (stdout ?? '').trim().replace(/^v/, '').split('.').map(Number);
+  const differing = MIN_NODE.findIndex((part, i) => version[i] !== part);
+  if (differing !== -1 && !(version[differing] > MIN_NODE[differing])) {
+    console.error(
+      `tla-check: needs Node ${MIN_NODE.join('.')} or newer, found ${version.join('.')}; run mise install at the repository root`,
+    );
+    process.exit(1);
+  }
+  tlaNode = node;
+  return node;
+}
+
 function runTla(file, { checkDeadlock = false, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   if (!existsSync(TLA_BIN)) {
     return {
@@ -316,7 +338,7 @@ function runTla(file, { checkDeadlock = false, timeoutMs = DEFAULT_TIMEOUT_MS } 
   }
   const args = [file, '-noGenerateSpecTE', '-workers', '1', '-strictThrows'];
   if (checkDeadlock) args.push('-checkDeadlock');
-  const result = spawnSync(TLA_BIN, args, {
+  const result = spawnSync(findTlaNode(), [TLA_BIN, ...args], {
     cwd: dirname(file),
     encoding: 'utf8',
     timeout: timeoutMs,
@@ -369,7 +391,8 @@ function checkPositive(file, errors, timeoutMs) {
     fail(errors, display, `expected exit 0, got ${run.status}${tail ? ` (${tail})` : ''}`);
     return;
   }
-  const distinct = run.output.match(/(\d+) distinct states found/);
+  // Progress lines have the same words, but numbers such as 2,001.
+  const distinct = run.output.match(/^\d+ states generated, (\d+) distinct states found/m);
   const count = distinct ? Number(distinct[1]) : 0;
   if (count < 2) {
     fail(
