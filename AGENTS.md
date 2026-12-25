@@ -86,7 +86,7 @@ Apply these requirements when creating or updating any topic module:
 1. **One formatter, one linter, repository-wide.** `oxfmt` formats code (JS/TS/JSX/TSX), Markdown, JSON, YAML, TOML and CSS. `oxlint` lints JS/TS. Both are pinned in the root `package.json` (tooling only) and configured once in `.oxfmtrc.json` and `.oxlintrc.json`. Python uses `ruff format` and `ruff check`. Rust (`cargo fmt`, `cargo clippy`) and Nim (`nimpretty`) use their native tools.
 2. **No hard-wrapped prose.** Every paragraph, list item and blockquote paragraph is one source line (`proseWrap: "never"`). `tools/wrap-check` enforces this and `--fix` repairs it. GitHub alerts keep their marker alone on its line (`> [!NOTE]`).
 3. **Every track exposes the same scripts:** `lint`, `fmt` and `fmt:check` (run against the root configs), next to `test` and `typecheck`.
-4. **Gate:** run `npm run check` at the repository root (format check, lint, wrap/table/link/Mermaid checks) before committing. Never commit unformatted files or lint errors.
+4. **Gate:** run `npm run check` at the repository root (format check, lint, wrap/table/link/Mermaid checks) before committing. The gate runs only models and diagrams whose inputs changed since they last passed; `node tools/tla-check/run.mjs --no-cache --repo .` runs all models. Of the track tests, run those that the change can affect. Never commit unformatted files or lint errors.
 5. **Deliberate anti-patterns.** Examples that demonstrate an anti-pattern on purpose are exempted by a scoped override in `.oxlintrc.json`, or by `// oxlint-disable-next-line <rule> -- <why>`. Never exempt by disabling a rule repository-wide.
 
 ## Version Currency

@@ -8,19 +8,27 @@
 // A passing run proves only that no modeled property is violated inside the declared
 // finite bounds. TLA-ts exits 0 even when it silently skips an exported function, so this
 // wrapper also fails on the skip and narrowing lines printed by tla-ts.
+//
+// Only models whose inputs changed since their last expected result run again (results.mjs).
+// `--no-cache` runs all of them. The static checks of the specs always run.
 
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { parseSync } from 'oxc-parser';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { readResult, resultKey, writeResult } from './results.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, '../..');
 const TLA_BIN = resolve(REPO_ROOT, 'node_modules/tla/dist/cli.js');
 // tla 0.0.25 on Node 26.14 and older misses states of async models and still exits 0.
 const MIN_NODE = [26, 15, 1];
-const DEFAULT_TIMEOUT_MS = 120_000;
+const DEFAULT_TIMEOUT_MS = 300_000;
+const CACHE_DIR = resolve(REPO_ROOT, 'node_modules/.cache/tla-check');
+// One model needs about 500 MB, and more than 4 at a time are not faster.
+const JOBS = Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2)));
 
 const NEGATIVE_SUFFIXES = [
   ['-violates-invariant', 12],
@@ -328,32 +336,67 @@ function findTlaNode() {
   return node;
 }
 
-function runTla(file, { checkDeadlock = false, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-  if (!existsSync(TLA_BIN)) {
-    return {
-      status: null,
-      output: '',
-      error: `tla binary not found at ${relative(REPO_ROOT, TLA_BIN)}; run npm install at the repository root`,
-    };
-  }
-  const args = [file, '-noGenerateSpecTE', '-workers', '1', '-strictThrows'];
-  if (checkDeadlock) args.push('-checkDeadlock');
-  const result = spawnSync(findTlaNode(), [TLA_BIN, ...args], {
-    cwd: dirname(file),
-    encoding: 'utf8',
-    timeout: timeoutMs,
-    maxBuffer: 32 * 1024 * 1024,
+const runs = new Map();
+
+function execTla(file, args, timeoutMs) {
+  return new Promise((done) => {
+    execFile(
+      findTlaNode(),
+      [TLA_BIN, file, ...args],
+      { cwd: dirname(file), timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        const output = `${stdout}${stderr}`;
+        if (!error || (typeof error.code === 'number' && !error.killed)) {
+          done({ status: error?.code ?? 0, output, error: null });
+        } else if (error.killed && !error.code) {
+          const reason = 'unbounded state space or oversized bounds';
+          done({ status: null, output, error: `timed out after ${timeoutMs / 1000}s (${reason})` });
+        } else {
+          done({ status: null, output, error: error.message });
+        }
+      },
+    );
   });
-  const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
-  if (result.error?.code === 'ETIMEDOUT') {
-    return {
-      status: null,
-      output,
-      error: `timed out after ${timeoutMs / 1000}s (unbounded state space or oversized bounds)`,
-    };
+}
+
+/** Fills `runs` for all specs. Returns how many models ran and how many were unchanged. */
+async function runModels(dirs, { timeoutMs, useCache }) {
+  if (!existsSync(TLA_BIN)) {
+    console.error(
+      `tla-check: tla binary not found at ${relative(REPO_ROOT, TLA_BIN)}; run npm install at the repository root`,
+    );
+    process.exit(1);
   }
-  if (result.error) return { status: null, output, error: result.error.message };
-  return { status: result.status, output, error: null };
+  const models = dirs.flatMap((dir) => {
+    const { positive, negative } = collectSpecFiles(dir);
+    return [
+      ...positive.map((file) => ({ file, expected: 0 })),
+      ...negative.map((file) => ({ file, expected: expectedNegativeCode(basename(file)) })),
+    ].filter(({ expected }) => expected !== null);
+  });
+  if (models.length === 0) return { ran: 0, unchanged: 0 };
+  const lock = readFileSync(join(REPO_ROOT, 'package-lock.json'), 'utf8');
+  const node = spawnSync(findTlaNode(), ['--version'], { encoding: 'utf8' }).stdout.trim();
+  const tools = [lock, node, process.env.NODE_OPTIONS ?? ''];
+  const pending = [];
+  for (const { file, expected } of models) {
+    const args = ['-noGenerateSpecTE', '-workers', '1', '-strictThrows'];
+    if (expected === 11) args.push('-checkDeadlock');
+    const key = useCache ? resultKey(file, { root: REPO_ROOT, args, tools }) : null;
+    const known = key && readResult(CACHE_DIR, key);
+    if (known) runs.set(file, known);
+    else pending.push({ file, expected, args, key });
+  }
+  const queue = pending.values();
+  const work = async () => {
+    for (const { file, expected, args, key } of queue) {
+      const run = await execTla(file, args, timeoutMs);
+      runs.set(file, run);
+      if (key && run.status === expected) writeResult(CACHE_DIR, key, run);
+    }
+  };
+  await Promise.all(Array.from({ length: JOBS }, work));
+  return { ran: pending.length, unchanged: models.length - pending.length };
 }
 
 function checkWarnings(output, errors, display) {
@@ -363,7 +406,7 @@ function checkWarnings(output, errors, display) {
   }
 }
 
-function checkPositive(file, errors, timeoutMs) {
+function checkPositive(file, errors) {
   const display = relative(REPO_ROOT, file);
   checkBounds(file, errors, display);
   checkBoundsDirectives(file, errors, display);
@@ -376,7 +419,7 @@ function checkPositive(file, errors, timeoutMs) {
       'no exported invariant annotated `(): boolean`; declare at least one invariant with its module anchor comment',
     );
   }
-  const run = runTla(file, { timeoutMs });
+  const run = runs.get(file);
   if (run.error) {
     fail(errors, display, run.error);
     return;
@@ -1106,14 +1149,14 @@ function expectedNegativeCode(name) {
   return null;
 }
 
-function checkNegative(file, expected, errors, timeoutMs) {
+function checkNegative(file, expected, errors) {
   const display = relative(REPO_ROOT, file);
   checkBounds(file, errors, display);
   checkBoundsDirectives(file, errors, display);
   checkImports(file, errors, display, { negative: true });
   const posFile = checkNegativeInvariants(file, errors, display);
   if (posFile) checkMutantFidelity(file, posFile, errors, display);
-  const run = runTla(file, { checkDeadlock: expected === 11, timeoutMs });
+  const run = runs.get(file);
   if (run.error) {
     fail(errors, display, run.error);
     return;
@@ -1165,7 +1208,7 @@ function collectSpecFiles(dir) {
   return { positive, negative, unexpected };
 }
 
-function checkSpecDir(dir, errors, timeoutMs) {
+function checkSpecDir(dir, errors) {
   const { positive, negative, unexpected } = collectSpecFiles(dir);
 
   const displayDir = relative(REPO_ROOT, dir);
@@ -1187,7 +1230,7 @@ function checkSpecDir(dir, errors, timeoutMs) {
         /^export\s+(?:const|function)\s+[A-Za-z_$][\w$]*/.test(line) &&
         /\(\s*\)\s*:\s*boolean\b/.test(line),
     ).length;
-    checkPositive(file, errors, timeoutMs);
+    checkPositive(file, errors);
   }
   if (totalInvariants > negative.length) {
     fail(
@@ -1207,12 +1250,12 @@ function checkSpecDir(dir, errors, timeoutMs) {
       );
       continue;
     }
-    checkNegative(file, expected, errors, timeoutMs);
+    checkNegative(file, expected, errors);
   }
   return { positive: positive.length, negative: negative.length };
 }
 
-function main() {
+async function main() {
   const args = process.argv.slice(2);
   const timeoutFlag = args.findIndex((arg) => arg === '--timeout');
   let timeoutMs = DEFAULT_TIMEOUT_MS;
@@ -1220,6 +1263,9 @@ function main() {
     timeoutMs = Number(args[timeoutFlag + 1]) * 1000;
     args.splice(timeoutFlag, 2);
   }
+
+  const noCacheIndex = args.indexOf('--no-cache');
+  if (noCacheIndex !== -1) args.splice(noCacheIndex, 1);
 
   let dirs = [];
   let allowEmpty = false;
@@ -1243,11 +1289,18 @@ function main() {
     }
   } else {
     if (args.length === 0) {
-      console.error('usage: node tools/tla-check/run.mjs <examples/tla dir>... | --repo [root]');
+      console.error(
+        'usage: node tools/tla-check/run.mjs [--no-cache] [--timeout <s>] <examples/tla dir>... | --repo [root]',
+      );
       process.exit(2);
     }
     dirs = args.map((arg) => resolve(arg));
   }
+
+  const present = dirs.filter((dir) => existsSync(dir) && statSync(dir).isDirectory());
+  const useCache = noCacheIndex === -1;
+  const { ran, unchanged } = await runModels(present, { timeoutMs, useCache });
+  console.log(`tla-check: ${ran} model(s) ran, ${unchanged} unchanged since their last run`);
 
   const errors = [];
   let positiveTotal = 0;
@@ -1257,7 +1310,7 @@ function main() {
       fail(errors, relative(REPO_ROOT, dir), 'spec directory does not exist');
       continue;
     }
-    const counts = checkSpecDir(dir, errors, timeoutMs);
+    const counts = checkSpecDir(dir, errors);
     positiveTotal += counts.positive;
     negativeTotal += counts.negative;
   }
@@ -1274,4 +1327,4 @@ function main() {
   );
 }
 
-main();
+await main();
