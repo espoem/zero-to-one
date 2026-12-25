@@ -8,7 +8,7 @@ A bank of 65 original practice questions for the **Redis Certified Associate Dev
 
 ## 1. Scope, version and integrity
 
-- **Product version.** Questions teach **Redis Open Source 8.x** behaviour. Valkey is mentioned only where a module marks a difference (for example `DELEX` versus `DELIFEQ`). Facts newer than 8.0 are tagged with their version (for example "8.4+") and appear only as part of harder, difficulty 3 reasoning, never as the only thing a question tests. The exam page names no product version, so treat 8.2+ features as beyond the exam ([exams/README.md § 1](README.md#1-exam-status-verified-2026-11-06)).
+- **Product version.** Questions teach **Redis Open Source 8.x** behaviour. Valkey is mentioned only where a module marks a difference (for example `DELEX` versus `DELIFEQ`). Facts newer than 8.0 are tagged with their version (for example "8.4+") and appear only as part of harder, difficulty 3 reasoning, never as the only thing a question tests. The exam page names no product version, so treat 8.2+ features as beyond the exam ([exams/README.md § 1](README.md#1-exam-status-verified-2026-12-24)).
 - **Domain weights.** Verified 2026-11-06 against the official Redis Certified Associate Developer exam guide (`guide-b.pdf` hosted on `cdn.sanity.io` / Redis University). The official guide defines 5 domains: Data Modeling with Redis data structures (46 %, ~30 Qs), Caching strategies and expiration (20 %, ~13 Qs), Persistence, key lifecycle, and operational commands (15 %, ~10 Qs), Client library usage and connection management (11 %, ~7 Qs), and Concurrency, transactions, and atomicity (8 %, ~5 Qs). The bank maps the curriculum across these domains with detailed breakdown below ([exams/README.md § 3](README.md#3-domain--module-coverage-matrix)).
 - **Originality.** All questions were written from this track's modules and the public redis.io documentation. None reproduces or paraphrases real exam content or the official practice questions.
 - **Question IDs.** `Q-RCAD-<NNN>`; header fields are domain, difficulty (1 = recall, 2 = application, 3 = harder than the exam: multi-step reasoning, failure modes, version-specific detail) and type.
@@ -58,10 +58,10 @@ Which sorted-set command runs in O(1) time?
 
 <details><summary>Answer</summary>
 
-**D.** A large sorted set keeps a dict from member to score next to the skiplist, so `ZSCORE` is a single hash lookup.
+**D.** A large sorted set has a hash table over its members next to the ordered structure, so `ZSCORE` finds the member without a search through the order.
 
-- Why not A: `ZRANK` is O(log N); it walks the skiplist and sums the spans along the search path.
-- Why not B: `ZADD` must position the member in the skiplist: O(log N).
+- Why not A: `ZRANK` is O(log N); it walks down the ordered structure (B+ tree since 8.12, skiplist before) and adds up member counts.
+- Why not B: `ZADD` must put the member in its place in the order: O(log N).
 - Why not C: a range by index is O(log N + M), where M is the number of elements returned.
 - Ref: [modules/02-core-data-types-encodings-and-complexity.md](../modules/02-core-data-types-encodings-and-complexity.md#2-complexity-what-a-command-really-costs), https://redis.io/docs/latest/commands/zscore/
 
@@ -130,20 +130,20 @@ A team stores each user's feature flags in a hash. Most hashes have under 100 sh
 
 ### Q-RCAD-006 · D1 Data Modeling with Redis data structures · difficulty 2 · single
 
-`SETBIT visits 4000000000 1` is executed on a key that does not exist yet. What happens?
+`SETBIT visits 4000000000 1` is executed on a key that does not exist yet. The server has its default settings. What happens?
 
 - A) Redis stores a single set bit in a sparse structure; the key uses a few bytes
 - B) Redis allocates a string of about 500 MB at once, with all lower bits zero
 - C) The command is rejected with an offset out of range error because bitmaps are limited to 2^31 bits
-- D) Redis creates a `bitmap` type with 4 billion sparse entries
+- D) Redis creates a compressed value whose `TYPE` is `bitmap`
 
 <details><summary>Answer</summary>
 
-**B.** Bitmaps are ordinary strings, so a high offset allocates the whole string up to that byte: 4 × 10^9 bits is 500 MB, allocated immediately (a memory and latency event). A bitmap keyed by user ID costs `max_id / 8` bytes, so sparse large IDs waste memory.
+**B.** By default, bitmaps are ordinary strings, so a high offset allocates the whole string up to that byte: 4 × 10^9 bits is 500 MB, allocated immediately (a memory and latency event). A bitmap keyed by user ID costs `max_id / 8` bytes, so sparse large IDs waste memory.
 
-- Why not A: strings are dense; there is no sparse representation.
+- Why not A: strings are dense.
 - Why not C: the offset is within the 512 MB string limit, so it is accepted.
-- Why not D: there is no `bitmap` type; the key's `TYPE` is `string`.
+- Why not D: this happens only since 8.12 and only with `bitmap-default-roaring yes`; the default is `no`, and `TYPE` says `string`.
 - Ref: [modules/02-core-data-types-encodings-and-complexity.md](../modules/02-core-data-types-encodings-and-complexity.md#4-strings-beyond-strings-counters-bitmaps-bitfields), https://redis.io/docs/latest/commands/setbit/
 
 </details>
@@ -179,7 +179,7 @@ A game uses 64-bit IDs larger than 2^53 as sorted-set scores so that players sor
 
 <details><summary>Answer</summary>
 
-**A.** Scores are float64. Integers above 2^53 lose precision, so neighbouring IDs collapse to the same score and then order by member bytes. A lexicographic sorted set (all scores equal, `BYLEX` ranges) or zero-padded string members avoids the loss; store money in integer minor units for the same reason.
+**A.** Scores are float64. Integers above 2^53 lose precision, so neighbouring IDs collapse to the same score and then order by member bytes. A lexicographic sorted set (all scores equal, `BYLEX` ranges) of zero-padded string members avoids the loss; store money in integer minor units for the same reason.
 
 - Why not B: scores are 64-bit floats, not 32-bit integers, and `GT` only controls updates of an existing member.
 - Why not C: the rounding happens in the double representation on the primary, not in replication, and `WAIT` is unrelated.
@@ -213,13 +213,13 @@ On Redis 8, a document was stored with `JSON.SET doc $ '{"a":1,"b":[1,2]}'`. Wha
 A raffle picks the winner with `SRANDMEMBER entrants` on a set of 5 million members stored as a `hashtable`. A reviewer says the draw is not fair. Which statement is correct?
 
 - A) The draw is fair: `SRANDMEMBER` is uniform for every encoding
-- B) On a `hashtable` set Redis picks a random non-empty bucket and then a random element of its chain, so the distribution is not perfectly uniform; for fairness-critical sampling shuffle client-side or use a sorted set with random scores
+- B) On a `hashtable` set Redis collects a small window of neighbouring entries and picks one of them, so the distribution is not perfectly uniform; for fairness-critical sampling shuffle client-side or use a sorted set with random scores
 - C) The draw is biased only when `SRANDMEMBER` is called with a negative count
 - D) The draw is biased because `SRANDMEMBER` always prefers the lexicographically smallest members
 
 <details><summary>Answer</summary>
 
-**B.** The bucket-then-chain selection favours members in short chains, so the distribution is only approximately uniform when chain lengths differ. That is fine for sampling for display, not for a lottery.
+**B.** `dictGetFairRandomKey` collects up to 15 entries from consecutive buckets and returns one of them. This smooths out the effect of different chain lengths, but the draw is still only approximately uniform. That is fine for sampling for display, not for a lottery.
 
 - Why not A: that assumption is exactly what the documentation of this behaviour warns against.
 - Why not C: a negative count only allows repeats; it does not create the bias.
@@ -258,8 +258,6 @@ What are the two observed results?
 
 ---
 
-## Domain 2: Data modeling and patterns
-
 ### Q-RCAD-012 · D1 Data Modeling with Redis data structures · difficulty 1 · single
 
 A game needs "top 10 players" and "my rank" with constant updates. Which design fits best?
@@ -285,7 +283,7 @@ A game needs "top 10 players" and "my rank" with constant updates. Which design 
 A scheduler must run millions of jobs at their due time. Which Redis design is the most appropriate?
 
 - A) A key per job with a TTL, listening to `expired` keyspace events to start the job
-- B) A sorted set scored by due timestamp, polled with `ZRANGE … BYSCORE -inf now LIMIT 0 100` and claimed atomically (for example `ZPOPMIN` with a check, or a script)
+- B) A sorted set scored by due timestamp, polled with `ZRANGE jobs -inf <now> BYSCORE LIMIT 0 100` and moved to a work queue atomically by a script
 - C) A stream trimmed with `MAXLEN`, where consumers sleep until each entry is due
 - D) One list per minute, popped at the start of each minute
 
@@ -322,7 +320,7 @@ A search service builds `"@city:{" + userInput + "}"` for `FT.SEARCH`. A user su
 
 ### Q-RCAD-015 · D1 Data Modeling with Redis data structures · difficulty 3 · single
 
-Size a Bloom filter for 50 million user IDs at a 0.1 % false-positive rate (`BF.RESERVE users 0.001 50000000`). Which estimate is right?
+Size a Bloom filter for 50 million user IDs at a 0.1 % false-positive rate (`BF.RESERVE users 0.001 50000000 NONSCALING`). Which estimate is right?
 
 - A) About 60 MB with 7 hash functions
 - B) About 12 KB, fixed regardless of the number of IDs
@@ -331,7 +329,7 @@ Size a Bloom filter for 50 million user IDs at a 0.1 % false-positive rate (`BF.
 
 <details><summary>Answer</summary>
 
-**C.** Bits per element = -ln(p) / (ln 2)^2 = 14.4 for p = 0.001, so 50 M × 14.4 / 8 ≈ 90 MB, with k = ceil(-log2 p) = 10 hash functions. A set of the same IDs costs hundreds of megabytes to gigabytes. Reserve the real cardinality up front, because filters grow by chaining sub-filters (`NONSCALING` makes `BF.ADD` fail when full instead).
+**C.** Bits per element = -ln(p) / (ln 2)^2 = 14.4 for p = 0.001, so 50 M × 14.4 / 8 ≈ 90 MB, with k = ceil(-log2 p) = 10 hash functions. A set of the same IDs costs hundreds of megabytes to gigabytes. Reserve the real cardinality up front, because `BF.ADD` fails when a `NONSCALING` filter is full. Without this option the filter grows by adding sub-filters; to keep the total rate, the first one is built for half of the rate, which costs about 99 MB and 11 hash functions here.
 
 - Why not A: 9.59 bits and 7 hash functions are the figures for a 1 % rate.
 - Why not B: 12 KB is the HyperLogLog bound; a Bloom filter grows with the number of elements.
@@ -361,8 +359,6 @@ Two features are planned. (1) "Similar items" among 2 million catalog items, wit
 </details>
 
 ---
-
-## Domain 3: Performance
 
 ### Q-RCAD-017 · D1 Data Modeling with Redis data structures · difficulty 1 · single
 
@@ -471,7 +467,7 @@ A service calls only `EVALSHA`. After a failover to a replica, every script call
 A Lua script has been looping for 30 seconds. Every other client receives `-BUSY`. An operator runs `SCRIPT KILL` and gets `-UNKILLABLE`. What does this mean and what are the options?
 
 - A) Retry `SCRIPT KILL`; it always succeeds on the second attempt
-- B) The script has already performed a write, and killing it would leave a half-applied operation, so Redis refuses; wait for it to finish, or `SHUTDOWN NOSAVE` and lose data since the last persistence point, then fail over. Prevent it by bounding the work scripts do
+- B) The script has already performed a write, and killing it would leave a half-applied operation, so Redis refuses; wait for it to finish, or `SHUTDOWN NOSAVE` and lose what is neither saved nor replicated, then fail over. Prevent it by bounding the work scripts do
 - C) Raise `busy-reply-threshold` so the script is allowed to finish
 - D) Run `FLUSHALL` to remove the data the script is iterating over
 
@@ -481,7 +477,7 @@ A Lua script has been looping for 30 seconds. Every other client receives `-BUSY
 
 - Why not A: the answer depends on whether a write happened, not on the number of attempts.
 - Why not C: the threshold only decides when `BUSY` replies start; it never kills anything.
-- Why not D: while a script runs only `SCRIPT KILL` and `SHUTDOWN NOSAVE` are accepted; `FLUSHALL` is refused with `-BUSY`.
+- Why not D: while a script runs, only a few commands such as `SCRIPT KILL` and `SHUTDOWN NOSAVE` are accepted; `FLUSHALL` is refused with `-BUSY`.
 - Ref: [modules/05-transactions-scripting-and-functions.md](../modules/05-transactions-scripting-and-functions.md#5-blocking-risk-busy-scripts-and-script-kill), https://redis.io/docs/latest/commands/script-kill/
 
 </details>
@@ -507,8 +503,6 @@ Many application instances must decrement a stock counter only while it is posit
 </details>
 
 ---
-
-## Domain 7: Messaging
 
 ### Q-RCAD-024 · D1 Data Modeling with Redis data structures · difficulty 1 · scenario
 
@@ -593,7 +587,7 @@ What does `XPENDING` show for the entry?
 
 - Why not A: the entry was idle for longer than 100 ms, so it was claimed by `c2`.
 - Why not C: claiming increments the delivery count (1 on the first delivery, 2 after the claim).
-- Why not D: an entry leaves the pending list only with `XACK`, `XACKDEL` or when its stream entry is trimmed away.
+- Why not D: delivery puts the entry into the pending list; it leaves with `XACK` or `XACKDEL`, not with a delivery.
 - Verification: [examples/ts/integration/06-messaging.test.ts](../examples/ts/integration/06-messaging.test.ts) › `XAUTOCLAIM transfers a dead consumer's entries and bumps the delivery count`; hermetic model: [examples/ts/06-messaging.test.ts](../examples/ts/06-messaging.test.ts).
 - Ref: [modules/06-messaging-pubsub-streams-and-queues.md](../modules/06-messaging-pubsub-streams-and-queues.md#23-recovering-stuck-entries-xclaim-and-xautoclaim), https://redis.io/docs/latest/commands/xautoclaim/
 
@@ -626,13 +620,13 @@ Producers append with `XADD events MAXLEN ~ 100000 …`. A reporting service rea
 - A) `XAUTOCLAIM` has a bug that drops entries; replace it with `XCLAIM`
 - B) `XACK` deleted the unprocessed entries; stop acknowledging
 - C) The group was created with `$`; recreate it with `0`
-- D) Trimming removes entries whether or not groups have consumed them; the lagging group's pending entries pointed at trimmed (deleted) entries. Size `MAXLEN` for the worst-case lag and alert on the group's `lag` in `XINFO GROUPS`
+- D) Trimming removes entries whether or not groups have consumed them; entries that the lagging group had not read yet were gone when it came back. Size `MAXLEN` for the worst-case lag and alert on the group's `lag` in `XINFO GROUPS`
 
 <details><summary>Answer</summary>
 
-**D.** `MAXLEN`/`MINID` trimming ignores consumer groups. A group that falls behind the trim point silently loses entries (`XAUTOCLAIM` reports their IDs as deleted and, since 7.0, removes them from the pending list).
+**D.** `MAXLEN`/`MINID` trimming ignores consumer groups. A group that falls behind the trim point silently loses entries. `XAUTOCLAIM` reports as deleted only those that were delivered before and not acknowledged.
 
-- Why not A: `XAUTOCLAIM` only _reports_ the entries the trim already removed.
+- Why not A: `XAUTOCLAIM` drops nothing from the stream; it only reports pending entries that the trim already removed.
 - Why not B: acknowledging removes pending-list entries only; it does not touch the stream.
 - Why not C: `$` affects where a new group starts reading; the entries were trimmed after being appended.
 - Ref: [modules/06-messaging-pubsub-streams-and-queues.md](../modules/06-messaging-pubsub-streams-and-queues.md#24-trimming-and-memory), https://redis.io/docs/latest/commands/xinfo-groups/
@@ -660,6 +654,10 @@ A worker `w` uses a list-based reliable queue. Put the events of a crash and rec
 - Ref: [modules/06-messaging-pubsub-streams-and-queues.md](../modules/06-messaging-pubsub-streams-and-queues.md#3-lists-as-queues-and-the-reliable-queue-pattern), https://redis.io/docs/latest/commands/blmove/
 
 </details>
+
+---
+
+## Domain 2: Caching strategies and expiration
 
 ### Q-RCAD-031 · D2 Caching strategies and expiration · difficulty 1 · single
 
@@ -809,7 +807,7 @@ A payments API must not charge twice when clients retry with an `Idempotency-Key
 - A) Store `idem:K` with `SET … NX EX 86400` after the charge succeeds; Redis is the only record
 - B) `GET idem:K`; if absent, charge and then `SET idem:K` without `NX`
 - C) Hold a lock for the request timeout and re-execute every retry
-- D) Claim the key first with `SET idem:K "processing|<fingerprint>" NX EX 86400`, replay the stored response for duplicates, reject a reused key with a different request fingerprint, and also enforce a unique constraint on the key in the same database transaction as the charge
+- D) Claim the key first with `SET idem:K "processing|<fingerprint>" NX EX 86400`, replay the stored response for duplicates, reject a reused key with a different request fingerprint, and also enforce a unique constraint on the key in the database transaction that records the charge
 
 <details><summary>Answer</summary>
 
@@ -926,8 +924,6 @@ Under `allkeys-lfu` with the default `lfu-log-factor 10` and `lfu-decay-time 1`,
 
 ---
 
-## Domain 4: Debugging and observability
-
 ## Domain 3: Persistence, key lifecycle, and operational commands
 
 ### Q-RCAD-044 · D3 Persistence, key lifecycle, and operational commands · difficulty 2 · scenario
@@ -941,7 +937,7 @@ Clients report 200 ms latency spikes, but `SLOWLOG GET` is empty with default se
 
 <details><summary>Answer</summary>
 
-**A.** The slow log excludes network and queueing time, so a stalled server with only fast commands shows nothing. `LATENCY` samples events such as `fork`, `aof-fsync-always`, `expire-cycle` and `eviction-cycle` once `latency-monitor-threshold` is set (default 0 = off); `redis-cli --intrinsic-latency` measures stalls caused by the host.
+**A.** The slow log excludes network and queueing time, so a stalled server with only fast commands shows nothing. `LATENCY` samples events such as `fork`, `aof-fsync-always`, `expire-cycle` and `eviction-cycle` once `latency-monitor-threshold` is set (default 0 = off); `redis-cli --intrinsic-latency <seconds>`, run on the server, measures stalls caused by the host.
 
 - Why not B: AOF has no effect on the slow log.
 - Why not C: reads and writes are recorded alike when they exceed the threshold.
@@ -1070,7 +1066,7 @@ A primary writes about 5 MB/s. Replicas sometimes lose their link for up to 60 s
 
 <details><summary>Answer</summary>
 
-**A.** A reconnecting replica asks `PSYNC <replid> <offset+1>`; the primary continues only if those bytes are still in the circular backlog. Otherwise it answers `+FULLRESYNC`, and large write-heavy instances can even fall into a full-resync loop.
+**A.** A reconnecting replica asks `PSYNC <replid> <offset+1>`; the primary continues only if those bytes are still in the backlog. Otherwise it answers `+FULLRESYNC`, and large write-heavy instances can even fall into a full-resync loop.
 
 - Why not B: a growing `sync_full` means the backlog is too small or replicas are being dropped.
 - Why not C: 5 MB covers one second, not the 60-second outage.
@@ -1103,16 +1099,16 @@ A client gets `+OK` for a `SET` on the primary. The primary crashes before the w
 
 With `appendonly yes` and `appendfsync everysec`, what can be lost in each of two failures: the Redis process is killed with `kill -9` while the operating system stays up, versus a power loss?
 
-- A) Process kill: essentially nothing that was already written to the kernel; power loss: about the last second, up to about two seconds if the disk is slow
+- A) Process kill: nothing that was already written to the kernel, so usually nothing; power loss: about the last second, up to about two seconds if the disk is slow
 - B) Process kill: up to one second; power loss: up to one second
 - C) Process kill: everything since the last RDB snapshot; power loss: everything since the last snapshot
 - D) Nothing in both cases, because every write is synced before the reply
 
 <details><summary>Answer</summary>
 
-**A.** The main thread `write()`s the AOF buffer before sleeping, so a process crash loses nothing already handed to the kernel page cache; the background thread `fsync()`s once a second, so a machine crash loses about a second, and Redis delays writes only after an fsync has been pending for two seconds. Asynchronous replicas can additionally miss writes after a failover.
+**A.** The main thread `write()`s the AOF buffer before sleeping, so a process crash loses nothing already handed to the kernel page cache; the background thread `fsync()`s once a second, so a machine crash loses about a second. While an fsync still runs, Redis postpones its `write()` for up to two seconds and goes on answering; a process crash in this time loses these writes too. Asynchronous replicas can additionally miss writes after a failover.
 
-- Why not B: a process crash does not lose data in the page cache.
+- Why not B: a process crash does not lose data in the page cache; only writes that a slow fsync holds back are lost.
 - Why not C: that describes RDB-only persistence.
 - Why not D: syncing every write is `appendfsync always`, not `everysec`.
 - Ref: [modules/09-persistence-rdb-aof-and-backup.md](../modules/09-persistence-rdb-aof-and-backup.md#31-write-path-and-appendfsync), https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/
@@ -1182,8 +1178,6 @@ After a Sentinel failover, one service logs `-READONLY You can't write against a
 </details>
 
 ---
-
-## Domain 5: Clustered and highly available code
 
 ### Q-RCAD-056 · D4 Client library usage and connection management · difficulty 2 · hands-on
 
@@ -1296,8 +1290,6 @@ Which sequence of replies is observed?
 
 ---
 
-## Domain 6: Atomicity and programmability
-
 ## Domain 5: Concurrency, transactions, and atomicity
 
 ### Q-RCAD-061 · D5 Concurrency, transactions, and atomicity · difficulty 2 · scenario
@@ -1307,7 +1299,7 @@ Worker A takes a lock with `SET lock:report <tokenA> NX PX 30000`, runs for 40 s
 - A) Nothing: `DEL` only removes the caller's own lock
 - B) Replace `SET … NX PX` with `SETNX` followed by `EXPIRE`
 - C) Raise the TTL to one hour and keep the unconditional `DEL`
-- D) A's `DEL` removes B's lock; release must be an atomic compare-and-delete on the token (a Lua script, or `DELEX … IFEQ` on Redis 8.4+; Valkey has `DELIFEQ` instead)
+- D) A's `DEL` removes B's lock; release must be an atomic compare-and-delete on the token (a Lua script, or `DELEX … IFEQ` on Redis 8.4+; Valkey has `DELIFEQ` since 9.0 and `DELEX` since 9.2)
 
 <details><summary>Answer</summary>
 
@@ -1322,7 +1314,7 @@ Worker A takes a lock with `SET lock:report <tokenA> NX PX 30000`, runs for 40 s
 
 ### Q-RCAD-062 · D5 Concurrency, transactions, and atomicity · difficulty 3 · scenario
 
-A job runner guards a non-idempotent write to object storage with `SET lock NX PX 10000`. Client 1 stalls for 15 seconds in a garbage-collection pause, the lease expires, client 2 acquires the lock and writes, then client 1 wakes up and writes too. How do you guarantee that a stale holder cannot overwrite the newer write?
+A job runner guards a non-idempotent write to object storage with `SET lock <random> NX PX 10000`. Client 1 stalls for 15 seconds in a garbage-collection pause, the lease expires, client 2 acquires the lock and writes, then client 1 wakes up and writes too. How do you guarantee that a stale holder cannot overwrite the newer write?
 
 - A) Use a longer TTL, such as 60 seconds
 - B) Run Redlock on five instances instead of one
@@ -1331,7 +1323,7 @@ A job runner guards a non-idempotent write to object storage with `SET lock NX P
 
 <details><summary>Answer</summary>
 
-**C.** No lock service can stop a paused holder from acting after its lease expired; only the protected resource can, by checking a monotonic fencing token (for example a conditional `UPDATE … WHERE fence < $token`).
+**C.** No lock service can stop a paused holder from acting after its lease expired; only the protected resource can, by checking a monotonic fencing token (for example a conditional `UPDATE … WHERE fence <= $token`).
 
 - Why not A: any TTL can be exceeded by a pause or a slow network.
 - Why not B: Redlock depends on the same timing assumptions (bounded pauses, delays and clock drift) and provides no fencing token.

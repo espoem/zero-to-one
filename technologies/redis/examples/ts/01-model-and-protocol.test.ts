@@ -180,6 +180,7 @@ test('negative: non-numeric lengths and integers are rejected', () => {
   assert.throws(() => parseAll('$x\r\n'), RespProtocolError);
   assert.throws(() => parseAll(':12a\r\n'), RespProtocolError);
   assert.throws(() => parseAll('#y\r\n'), RespProtocolError);
+  assert.throws(() => parseAll(',toString\r\n'), RespProtocolError);
 });
 
 test('negative: bulk length above proto-max-bulk-len is refused before buffering it', () => {

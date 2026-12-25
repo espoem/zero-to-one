@@ -3,7 +3,7 @@
 Beyond caching, Redis is the default "coordination store" of many backends: rate limiters at the API gateway, locks around jobs, idempotency keys for payment APIs, leaderboards and sessions. Each pattern relies on one property from earlier modules (single-command atomicity, scripts, TTLs), and each has a well-known way to get it subtly wrong. This module treats rate limiters formally, takes the distributed-lock debate seriously (including Redlock and fencing tokens), and shows how to build idempotency keys that actually prevent double charges.
 
 > [!NOTE]
-> Leases, fencing and the general distributed-lock problem, including the Kleppmann–Sanfilippo debate, are owned by [distributed-systems M08](../../../architecture/distributed-systems/modules/08-distributed-coordination-and-locks.md#3-the-redlock-critique-kleppmann-vs-redis). Idempotency theory is owned by [distributed-systems M10](../../../architecture/distributed-systems/modules/10-messaging-logs-and-delivery-semantics.md#3-delivery-semantics-and-exactly-once-processing). Rate limiters as system-design components belong to `architecture/system-design`. This module covers the Redis realisation and its delta.
+> **Three words that this module uses.** A **lease** is a lock with an end time, so that a crashed owner does not block everybody forever. A **fencing token** is a number that grows with every new lease; the protected system refuses a write with an older number. An operation is **idempotent** if doing it twice has the same result as doing it once.
 
 **Executable proofs:** [`examples/ts/07-coordination.test.ts`](../examples/ts/07-coordination.test.ts) with [`lib/coordination.ts`](../examples/ts/lib/coordination.ts) and the Lua files [`sliding_window.lua`](../examples/lua/sliding_window.lua) and [`token_bucket.lua`](../examples/lua/token_bucket.lua); [`examples/ts/integration/07-coordination.test.ts`](../examples/ts/integration/07-coordination.test.ts).
 
@@ -39,40 +39,39 @@ The Generic Cell Rate Algorithm (ITU-T Recommendation I.371) formulates a leaky 
 
 - **Parameters**:
   - Emission interval $T = 1/r$: The theoretical time interval separating two consecutive requests at steady-state rate $r$.
-  - Burst tolerance limit $\tau = B \times T$: The maximum allowable time debt corresponding to capacity $B$.
-- **State variable**: A single 64-bit integer timestamp $\text{TAT}$ (Theoretical Arrival Time), representing when the next request is expected to arrive.
+  - Burst tolerance $\tau = (B - 1) \times T$: how far $\text{TAT}$ may lie in the future when a request is still admitted. The request itself uses one interval, so $B - 1$ and not $B$: with $B \times T$ the limiter would admit $B + 1$ requests at once.
+- **State variable**: A single timestamp $\text{TAT}$ (Theoretical Arrival Time), representing when the next request is expected to arrive.
 - **State transition derivation**: When a request arrives at wall-clock time $t$: The earliest permissible arrival time under burst allowance $\tau$ is $\text{TAT} - \tau$.
 
   1. **Rejection criterion**: $$\text{If } t < \text{TAT} - \tau$$ The request arrives before the allowable burst boundary. The request is **rejected**. The required wait time before a retry can succeed is: $$\Delta_{\text{wait}} = (\text{TAT} - \tau) - t$$ The state $\text{TAT}$ remains unmodified.
 
   2. **Admission criterion**: $$\text{If } t \ge \text{TAT} - \tau$$ The request is **admitted**. The updated Theoretical Arrival Time becomes: $$\text{TAT}_{\text{new}} = \max(t, \text{TAT}) + T$$
 
-Why GCRA is superior in Redis: Standard token buckets require an $O(1)$ Hash storing both `tokens` and `last_updated`, requiring two floating-point conversions per check. GCRA requires only **one key holding a single integer string** ($\text{TAT}$ in milliseconds). Key expiration is simply `PEXPIREAT key TAT`.
+Why GCRA is superior in Redis: Standard token buckets require an $O(1)$ Hash storing both `tokens` and `last_updated`, requiring two floating-point conversions per check. GCRA requires only **one key holding a single number** ($\text{TAT}$ in milliseconds). Key expiration is simply `PEXPIREAT key TAT`.
 
-#### Trace of GCRA execution ($T = 100\text{ ms}, \tau = 300\text{ ms} \implies B = 3$ burst)
+#### Trace of GCRA execution ($T = 100\text{ ms}$, $B = 3$, so $\tau = 200\text{ ms}$)
 
 | Step | Arrival Time $t$ | Prior $\text{TAT}$ | Earliest Permitted ($\text{TAT} - \tau$) | Condition ($t \ge \text{TAT} - \tau$) | Result | New $\text{TAT}$ |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 0 ms | 0 ms (init) | −300 ms | $0 \ge -300$ (True) | **Admitted** | $\max(0, 0) + 100 = 100\text{ ms}$ |
-| 2 | 0 ms | 100 ms | −200 ms | $0 \ge -200$ (True) | **Admitted** | $\max(0, 100) + 100 = 200\text{ ms}$ |
-| 3 | 0 ms | 200 ms | −100 ms | $0 \ge -100$ (True) | **Admitted** | $\max(0, 200) + 100 = 300\text{ ms}$ |
-| 4 | 0 ms | 300 ms | 0 ms | $0 \ge 0$ (True) | **Admitted** | $\max(0, 300) + 100 = 400\text{ ms}$ |
-| 5 | 0 ms | 400 ms | 100 ms | $0 \ge 100$ (False) | **Rejected** | Unchanged ($400\text{ ms}$; retry in $100\text{ ms}$) |
-| 6 | 150 ms | 400 ms | 100 ms | $150 \ge 100$ (True) | **Admitted** | $\max(150, 400) + 100 = 500\text{ ms}$ |
+| 1 | 0 ms | 0 ms (init) | −200 ms | $0 \ge -200$ (True) | **Admitted** | $\max(0, 0) + 100 = 100\text{ ms}$ |
+| 2 | 0 ms | 100 ms | −100 ms | $0 \ge -100$ (True) | **Admitted** | $\max(0, 100) + 100 = 200\text{ ms}$ |
+| 3 | 0 ms | 200 ms | 0 ms | $0 \ge 0$ (True) | **Admitted** | $\max(0, 200) + 100 = 300\text{ ms}$ |
+| 4 | 0 ms | 300 ms | 100 ms | $0 \ge 100$ (False) | **Rejected** | Unchanged ($300\text{ ms}$; retry in $100\text{ ms}$) |
+| 5 | 150 ms | 300 ms | 100 ms | $150 \ge 100$ (True) | **Admitted** | $\max(150, 300) + 100 = 400\text{ ms}$ |
 
 #### Production GCRA Lua script
 
 ```lua
 -- KEYS[1]: rate limit key holding TAT in milliseconds
 -- ARGV[1]: rate (requests per second)
--- ARGV[2]: burst capacity (maximum cell burst debt)
+-- ARGV[2]: burst capacity (requests admitted at once)
 -- ARGV[3]: now (current Unix time in milliseconds)
 local rate = tonumber(ARGV[1])
 local burst = tonumber(ARGV[2])
 local now = tonumber(ARGV[3])
 
 local emission_interval = 1000.0 / rate
-local burst_tolerance = burst * emission_interval
+local burst_tolerance = (burst - 1) * emission_interval
 
 local tat = tonumber(redis.call('GET', KEYS[1]))
 if not tat then
@@ -86,7 +85,7 @@ if now < earliest_permitted then
 else
   local new_tat = math.max(now, tat) + emission_interval
   local ttl_ms = math.ceil(new_tat - now)
-  redis.call('SET', KEYS[1], tostring(math.ceil(new_tat)), 'PX', ttl_ms)
+  redis.call('SET', KEYS[1], string.format('%.3f', new_tat), 'PX', ttl_ms) -- keep the fraction: rounding up would lower the rate
   return {1, 0} -- Admitted
 end
 ```
@@ -129,14 +128,14 @@ end
 - `ENX` sets the expiry only if the key has none, so the window is anchored at the first request; without an expiry option the TTL is preserved.
 - The fixed-window limiter becomes one command: `INCREX rl:{u} BYINT 1 UBOUND 100 EX 60 ENX`; rejected iff the applied increment is 0.
 
-The hermetic model follows the command reference (skip vs saturate, `ENX` anchoring, option validation); the integration test is **gated to Redis ≥ 8.8** and was not executed while authoring. Notes from the reference: `INCREX` is not available on Redis Cloud at the time of writing, and in Active-Active deployments each replica enforces bounds locally, so merged values can exceed `UBOUND`. Valkey 9.2 release candidates list an `INCREX` too; do not assume identical semantics until it is GA.
+The hermetic model follows the command reference (skip vs saturate, `ENX` anchoring, option validation); the integration test runs on Redis ≥ 8.8 and on Valkey ≥ 9.2. Notes from the reference: `INCREX` is not available on Redis Cloud at the time of writing, and in Active-Active deployments each replica enforces bounds locally, so merged values can exceed `UBOUND`. Valkey has the same command since 9.2.
 
 ### 1.4 Operating rate limiters
 
 - **Key design**: `rl:{<identity>}:<rule>`; the hash tag keeps an identity's keys in one Cluster slot so scripts may touch them all.
 - **Clock**: pass `now` from one authority, or use `redis.call('TIME')` inside the script (allowed since effects replication; [module 05](05-transactions-scripting-and-functions.md#34-determinism-replication-and-the-sandbox)). Mixing client clocks across hosts with skew lets fast clocks drain buckets.
 - **Fail open or closed?** If Redis is unreachable, most APIs fail open (admit) with a local in-memory limiter as a backstop; security-sensitive limits (login attempts) fail closed.
-- **Hot identities** (one tenant generating most traffic) make one key hot: shard the counter (`rl:{u}:<n>` for $n \in 0..k-1$, each with limit $L/k$) at the cost of accuracy.
+- **Hot identities** (one tenant generating most traffic) make one key hot: shard the counter (`rl:{u:<n>}` for a random $n \in 0..k-1$, each with limit $L/k$) at the cost of accuracy. The number must be inside the braces, or all shards lie in one slot.
 
 ---
 
@@ -180,15 +179,15 @@ sequenceDiagram
     Note over S: without fencing both writes land#59; with fencing 33 < 34 is rejected
 ```
 
-Without fencing, both writes are accepted and client 1 clobbers client 2. **No lock service can prevent this on its own**; only the resource being protected can, by checking a **fencing token**: a number that increases with every acquisition, carried with every write, and rejected if lower than one already seen. In Redis, generate it atomically with the acquisition (`SET … NX PX` then `INCR lock:fence` in one script; integration test `lock with fencing token`). The storage must enforce it (a conditional `UPDATE … WHERE fence < $token` in SQL, a compare-and-set in the object store). Theory: [distributed-systems M08 on fencing tokens](../../../architecture/distributed-systems/modules/08-distributed-coordination-and-locks.md#4-fencing-tokens-storage-level-mutual-exclusion).
+Without fencing, both writes are accepted and client 1 clobbers client 2. **No lock service can prevent this on its own**; only the resource being protected can, by checking a **fencing token**: a number that increases with every acquisition, carried with every write, and rejected if lower than one already seen. In Redis, generate it atomically with the acquisition (`SET … NX PX` then `INCR lock:fence` in one script; integration test `lock with fencing token`). The storage must enforce it (a conditional `UPDATE … WHERE fence <= $token` in SQL, a compare-and-set in the object store). Optional reading: [distributed-systems M08 on fencing tokens](../../../architecture/distributed-systems/modules/08-distributed-coordination-and-locks.md#4-fencing-tokens-storage-level-mutual-exclusion).
 
 #### Atomic fencing token acquisition and storage validation
 
 To make lease-based locks safe against process pauses and VM migration stalls, the lock acquisition must atomically yield a monotonically increasing fencing token:
 
 ```lua
--- KEYS[1]: lock:resource
--- KEYS[2]: lock:resource:fence
+-- KEYS[1]: lock:{resource}
+-- KEYS[2]: lock:{resource}:fence (the hash tag keeps both keys in one Cluster slot)
 -- ARGV[1]: client_identifier_token
 -- ARGV[2]: lease_duration_ms
 if redis.call('SET', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[2]) then
@@ -199,7 +198,7 @@ else
 end
 ```
 
-The protected storage subsystem must reject any incoming write whose fencing token is less than or equal to the maximum token it has previously committed:
+The protected storage subsystem must reject any incoming write whose fencing token is lower than the maximum token it has previously committed. An equal token is the same holder writing again:
 
 ```sql
 -- Storage-level mutual exclusion using monotonic fencing tokens
@@ -207,10 +206,12 @@ UPDATE bank_accounts
 SET balance = balance - :amount,
     last_fencing_token = :fencing_token
 WHERE account_id = :account_id
-  AND last_fencing_token < :fencing_token;
+  AND last_fencing_token <= :fencing_token;
 ```
 
-If Client 1 pauses for 15 seconds, its lease expires, and Client 2 acquires the lock with fencing token 34 and commits to storage. When Client 1 resumes and attempts to commit using stale token 33, the database condition `last_fencing_token < 33` evaluates to false (`34 < 33` is false), safely rejecting the write and preventing silent data corruption.
+If Client 1 pauses for 15 seconds, its lease expires, and Client 2 acquires the lock with fencing token 34 and commits to storage. When Client 1 resumes and attempts to commit using stale token 33, the condition `last_fencing_token <= 33` is false for the stored value 34, so no row changes. The client must check the number of changed rows.
+
+The counter itself lives in Redis. A failover can lose the last `INCR`, and then two holders get the same number ([§ 2.4](#24-failover-makes-single-instance-locks-unsafe-too)). Where that is not acceptable, take the number from the database or a consensus store.
 
 ### 2.3 Redlock and the debate
 
@@ -235,14 +236,14 @@ In February 2016, distributed systems researcher Martin Kleppmann published a fo
    - **The Pause Hazard**: Even with synchronized clocks, a garbage-collection pause or VM hypervisor descheduling occurring _after_ acquiring Redlock but _before_ writing to storage invalidates the lease. Because Redlock returns an opaque random token without monotonic ordering, storage cannot differentiate stale writers from fresh ones.
 
 2. **Operational defenses and monotonicity (Sanfilippo)**:
-   - **Monotonic physical clocks**: Linux kernels provide `clock_gettime(CLOCK_MONOTONIC)`, which is unaffected by NTP time steps. Redis uses monotonic time for all internal expiration timers.
+   - **Monotonic clocks**: `clock_gettime(CLOCK_MONOTONIC)` is not affected by time steps. Sanfilippo agreed that Redis should use it and announced the change, but it never came for TTLs: 8.12 still compares expiry times with the wall clock (`gettimeofday`), so a clock step still ends a lock early.
    - **Clock slewing configuration**: Production NTP daemons should be configured with `slewing` (`adjtime`) rather than stepping (`settimeofday`), preventing sudden clock discontinuities.
    - **Validity window conservatism**: The Redlock validity formula explicitly discounts a 1 % drift factor plus a 2 ms margin: $$V = \text{TTL} - (t_1 - t_0) - (\text{TTL} \times 0.01 + 2\text{ms})$$
-   - **Fencing consensus**: Antirez acknowledged that if a client pauses between lease verification and storage mutation, external storage-level verification is strictly required regardless of whether the lock originated from Redis, ZooKeeper, or etcd.
+   - **Pauses after the check**: he answered that a pause after the last validity check hurts every lock with automatic release, not only Redlock. He called growing tokens unrealistic for most resources and proposed check-and-set with the random token of the lock instead.
 
 3. **Engineering synthesis**:
    - **Locks for efficiency**: When two workers executing the same task is merely wasteful (e.g. rendering an avatar or pre-calculating a recommendation cache), a single Redis instance with `SET NX PX` and owner-checked release provides excellent performance and operational simplicity.
-   - **Locks for correctness**: When dual execution causes irrevocable corruption (charging a credit card, updating financial balances, writing unversioned files), distributed locks without fencing tokens are mathematically insufficient. Monotonic fencing tokens checked at the storage layer are mandatory.
+   - **Locks for correctness**: When dual execution causes irrevocable corruption (charging a credit card, updating financial balances, writing unversioned files), a lock without a check at the storage is not enough. Use fencing tokens, or a condition in the database.
 
 ### 2.4 Failover makes single-instance locks unsafe too
 
@@ -255,9 +256,9 @@ Distributed coordination primitives in Redis have evolved from multi-step script
 | Operation | **Then** (Classic Pattern) | **Now** (Modern Redis / Valkey) | Failure Mode Eliminated |
 | --- | --- | --- | --- |
 | Mutex lease acquisition | `SETNX key token` followed by `EXPIRE key ttl` (two commands) | `SET key token NX PX ttl` (2.6.12+) or `SET ... NX PX ... GET` (7.0+) | Process crash between `SETNX` and `EXPIRE` created immortal un-expirable locks. |
-| Owner-checked lock release | Lua script: `if redis.call('GET', k) == v then return redis.call('DEL', k) else return 0 end` | Native `DELEX key IFEQ token` (Redis 8.4+) or `DELIFEQ key token` (Valkey 8.0+) | Client-side `GET` + `DEL` had a race window allowing deletion of a successor client's newly acquired lock. |
-| Bounded counter rate limiting | `MULTI` + `INCR` + `EXPIRE NX` or custom Lua scripts | Native `INCREX key BYINT 1 UBOUND L EX W ENX` (Redis 8.8+) | Eliminates script cache dependency (`NOSCRIPT`) and script execution overhead on hot gateway paths. |
-| Per-field lease management | Separate top-level string keys per field (`user:1:lock`, `user:2:lock`) | Hash-field expiration: `HEXPIRE key ttl FIELDS n f1...` and `HSETEX` (Redis 7.4+) | Drastically reduces keyspace overhead and memory fragmentation for multi-tenant coordination leases. |
+| Owner-checked lock release | Lua script: `if redis.call('GET', k) == v then return redis.call('DEL', k) else return 0 end` | Native `DELEX key IFEQ token` (Redis 8.4+) or `DELIFEQ key token` (Valkey 9.0+; Valkey 9.2 also has `DELEX`) | Client-side `GET` + `DEL` had a race window allowing deletion of a successor client's newly acquired lock. |
+| Bounded counter rate limiting | `MULTI` + `INCR` + `EXPIRE NX` or custom Lua scripts | Native `INCREX key BYINT 1 UBOUND L EX W ENX` (Redis 8.8+, Valkey 9.2+) | Eliminates script cache dependency (`NOSCRIPT`) and script execution overhead on hot gateway paths. |
+| Per-field lease management | Separate top-level string keys per field (`user:1:lock`, `user:2:lock`) | Hash-field expiration: `HEXPIRE key ttl FIELDS n f1...` (Redis 7.4+) and `HSETEX` (Redis 8.0+); both in Valkey 9.0+ | Drastically reduces keyspace overhead and memory fragmentation for multi-tenant coordination leases. |
 
 ---
 
@@ -267,34 +268,37 @@ Sorted sets give $O(\log N)$ updates and rank queries ([module 02](02-core-data-
 
 - `ZINCRBY lb:{season} delta player`; top-$k$: `ZRANGE lb:{season} 0 k-1 REV WITHSCORES`; my rank: `ZREVRANK lb:{season} player` (add `WITHSCORE`, 7.2+, to get the score in the same call).
 - "Around me": rank $r$, then `ZRANGE … REV` from $r-5$ to $r+5$.
-- Ties: equal scores order by member bytes. For "first to reach wins", encode a time component into the score within $2^{53}$.
+- Ties: equal scores order by member bytes. For "first to reach wins", put the time into the score ([§ 3.1](#31-ties-and-the-usual-queries)).
 - Time-bucketed boards: daily keys with TTL, `ZUNIONSTORE lb:week 7 lb:d1 … lb:d7 AGGREGATE SUM` for weekly views (expensive; precompute off-peak).
 - `ZADD … GT` only raises scores (personal bests), atomically.
 
-### 3.1 Leaderboard query patterns and sub-millisecond tie-breaking
+### 3.1 Ties and the usual queries
 
-Sorted sets implement high-throughput leaderboards using a concurrent-safe skiplist paired with a hash table (`server.h`, `t_zset.c`). The skiplist maintains forward pointers with an explicit `span` integer at each level, enabling $O(\log N)$ rank lookups (`ZREVRANK`, `ZRANK`) without traversing all preceding members.
+Two players with the same score are ordered by the bytes of their names, and `REV` turns this order round, so `bob` always stands before `ada`. Most games want something else: whoever reached the score first ranks higher. The time must then be part of the score.
 
-#### Sub-millisecond tie-breaking formula
+A score is a double, and a double is exact only for whole numbers up to $2^{53}$. So divide the 53 bits: the upper 30 for the points, the lower 23 for the time.
 
-When two players earn identical scores $S$, Redis sorts equal scores lexicographically by raw member byte strings. In competitive systems where "first player to achieve score $S$ ranks higher", the completion timestamp $t$ (Unix seconds or milliseconds) must be embedded directly into the double-precision float score without exceeding IEEE-754 53-bit integer precision ($2^{53} - 1 \approx 9.007 \times 10^{15}$):
+$$\text{score} = \text{points} \cdot 2^{23} + (2^{23} - 1 - t)$$
 
-$$\text{Composite Score} = S + \left(1 - \frac{t - t_0}{10^{12}}\right)$$
+Here $t$ is the number of seconds since the season began. An earlier time gives a larger number, and that ranks higher with `REV`. This allows about 1 billion points and a season of 97 days. The functions `encodeScore` and `decodeScore` in [`lib/leaderboard.ts`](../examples/ts/lib/leaderboard.ts) check both limits.
 
-where $t_0$ is the competition epoch baseline. Because $t - t_0$ is strictly increasing, earlier timestamps yield a fractional value closer to $1.0$, awarding the higher rank to the earlier achiever while preserving integer score magnitude $S$.
+> [!WARNING]
+> A formula that is often seen adds the time as a fraction: `points + (1 - ms / 1e12)`. It works in a test with small numbers and fails in production. With one million points, a double has too few bits left for the fraction, and two times that are one millisecond apart become the same score. The test `negative: points plus a fraction for the time loses the time for large scores` shows it.
+
+`ZINCRBY` no longer works with such a score, because the time must change too. Read, calculate and write in one script, or keep the points in a hash as well.
 
 | Leaderboard Access Pattern | Redis Command | Algorithmic Complexity |
 | --- | --- | --- |
-| Record or increment score | `ZINCRBY lb:{season} delta player` | $O(\log N)$ |
+| Record or increment score, without the time in it | `ZINCRBY lb:{season} delta player` | $O(\log N)$ |
 | Fetch Top-$K$ global leaders | `ZRANGE lb:{season} 0 K-1 REV WITHSCORES` | $O(\log N + K)$ |
 | Fetch player rank and score | `ZREVRANK lb:{season} player WITHSCORE` (7.2+) | $O(\log N)$ |
-| Fetch contextual "around me" window | `ZRANGE lb:{season} rank-5 rank+5 REV WITHSCORES` | $O(\log N + M)$ |
-| Enforce personal-best ceiling | `ZADD lb:{season} GT score player` (6.2+) | $O(\log N)$ |
+| Fetch contextual "around me" window | `ZRANGE lb:{season} rank-5 rank+5 REV WITHSCORES`; a start below 0 must become 0 | $O(\log N + M)$ |
+| Keep only the personal best | `ZADD lb:{season} GT score player` (6.2+) | $O(\log N)$ |
 | Multi-period roll-up (daily to weekly) | `ZUNIONSTORE lb:week 7 lb:d1...lb:d7 AGGREGATE SUM` | $O(N \log N)$ (precompute off-peak) |
 
 ## 4. Sessions
 
-- A hash per session `sess:<id>` with fields (user, roles, CSRF token), `EXPIRE` for absolute lifetime, `GETEX`-style sliding refresh (or `HGETEX … EX` on 8.0+ for a single field).
+- A hash per session `sess:<id>` with fields (user, roles, CSRF token), `EXPIRE` once for a fixed lifetime, or again on every access for a sliding one.
 - Index sessions per user (`SADD user:42:sessions <id>`) to support "log out everywhere"; clean the index lazily, because the set does not expire with the sessions.
 - Never store sessions in an instance with an `allkeys-*` eviction policy: eviction logs users out at random ([module 03](03-keys-expiry-eviction-and-memory.md#35-choosing-a-policy)).
 - Session IDs are bearer secrets: 128+ bits from a CSPRNG, and never log them.
@@ -305,7 +309,7 @@ Web sessions require secure token generation, fast validation, and clean evictio
 
 - **Token generation**: Session identifiers must be generated from a Cryptographically Secure Pseudo-Random Number Generator (CSPRNG) with at least 128 bits of entropy (e.g. 32-character hexadecimal or 22-character base64url strings).
 - **Storage layout**: Store session state in a dedicated Hash key `sess:<token>` storing fields `user_id`, `role`, `created_at`, `csrf_token`.
-- **Sliding expiration**: Update TTL upon access without rewriting unmodified session payload. In Redis 6.2+, use `GETEX sess:<token> EX 1800`; in Redis 8.0+, use `HGETEX sess:<token> EX 1800 FIELDS 1 user_id` to read the authenticated subject and extend the lease in a single round-trip.
+- **Sliding expiration**: Update TTL upon access without rewriting unmodified session payload. Send `HGETALL sess:<token>` and `EXPIRE sess:<token> 1800` together in `MULTI`. Two commands look right here and are not: `GETEX` works only on strings and answers `WRONGTYPE` for a hash, and `HGETEX … EX` sets the TTL of the named _fields_, so `user_id` would disappear and the rest of the session would stay.
 - **Global logout ("Revoke all devices")**: Maintain a secondary set per user `user:<user_id>:sessions` holding active session tokens. On password reset, iterate `SMEMBERS`, invoke `UNLINK`, and delete the set.
 
 ## 5. Idempotency keys
@@ -316,32 +320,34 @@ An **idempotency key** lets a client retry a non-idempotent request (create paym
 HANDLE(request with header Idempotency-Key: K, body B):
   fp ← SHA-256(B)
   if SET idem:K "processing|fp" NX EX 86400 = OK then          ▷ we own K
-     try r ← EXECUTE(request); SET idem:K "done|fp|r" XX KEEPTTL; return r
-     catch: DELEX idem:K IFEQ "processing|fp"; raise          ▷ allow a retry to proceed
-  v ← GET idem:K
+     try r ← EXECUTE(request)
+     catch NoEffect: DELEX idem:K IFEQ "processing|fp"; raise ▷ surely no effect: allow a retry
+     SET idem:K "done|fp|r" XX KEEPTTL; return r              ▷ if this fails, the claim stays
+  v ← GET idem:K; if v = null then start again                 ▷ released or expired meanwhile
   if v.fp ≠ fp then return 422 "key reused with a different request"
   if v.status = processing then return 409 "in progress, retry later"
   return v.r                                                   ▷ replay
 ```
 
-Design points, each covered by a hermetic test:
+Design points; hermetic tests cover the first two and the release:
 
 - **Claim before executing** with `SET … NX`, so concurrent duplicates see "in progress" instead of executing twice.
 - **Store a fingerprint** of the request: a reused key with a different body is a client bug and must be rejected, not replayed.
-- **Release on failure** so the client's retry can proceed; keep the claim if the outcome is unknown (timeout towards a payment provider) and reconcile instead.
+- **Release on failure** so the client's retry can proceed, but only if the work surely had no effect. Keep the claim if the outcome is unknown (timeout towards a payment provider) and reconcile instead. Keep it also if the work succeeded and only storing the answer failed: one `catch` around both steps would free the claim, and the next retry would charge again at once.
+- **Own the claim.** If the claim can expire while the work still runs, a second worker can claim the same key. Put a random owner ID into the value, and complete or release only if the value is still yours (`SET … IFEQ`, `DELEX … IFEQ`, 8.4+, or a script).
 - **TTL** bounds storage (Stripe-style APIs keep keys for about 24 hours).
 - **The side effect and the key are not atomic**: if the process dies after charging but before storing `done`, a retry after the claim's TTL would charge again. For money, record the idempotency key in the same database transaction as the side effect (a unique constraint), and use Redis only as the fast path.
 
 ### 5.1 Idempotency state machine and transitions
 
-A production-grade idempotency layer transitions through explicit states to guarantee that a non-idempotent operation (such as a financial charge) executes exactly once:
+A production-grade idempotency layer transitions through explicit states so that a non-idempotent operation (such as a financial charge) does not run twice in normal operation. A crash between the effect and the record still needs the database rule above:
 
 ```mermaid
 stateDiagram-v2
     direction LR
     [*] --> InProgress: "SET idem:K IN_PROGRESS:fp NX EX 60"
     InProgress --> Completed: "SET idem:K COMPLETED:fp:body XX EX 86400"
-    InProgress --> None: "Transient error: DELEX idem:K IFEQ IN_PROGRESS:fp"
+    InProgress --> None: "Failed without effect: DELEX idem:K IFEQ IN_PROGRESS:fp"
     InProgress --> None: "Worker crash: lease_ttl expires"
     None --> [*]
     Completed --> [*]: "Replay cached response"
@@ -353,7 +359,7 @@ stateDiagram-v2
 | **`IN_PROGRESS`** | Concurrent duplicate request with identical $fp$ | Detect concurrent execution; do not duplicate work | **`IN_PROGRESS`** | `409 Conflict` or `503 Retry-After: 5` |
 | **`IN_PROGRESS`** | Request arrives with mismatched fingerprint $fp' \ne fp$ | Client reused idempotency key with different payload | **`IN_PROGRESS`** | `422 Unprocessable Entity` |
 | **`IN_PROGRESS`** | Execution completes successfully with response payload $R$ | Store terminal result: `SET idem:K COMPLETED:fp:200:R XX EX 86400` | **`COMPLETED`** | Return response to client |
-| **`IN_PROGRESS`** | Worker encounters transient failure (network timeout) | Release lease immediately: `DELEX idem:K IFEQ IN_PROGRESS:fp` | **`NONE`** | `502 Bad Gateway` / `500 Error` |
+| **`IN_PROGRESS`** | The operation failed and certainly had no effect (for example connection refused). After a timeout the result is unknown: keep the claim and check with the provider | Release the claim: `DELEX idem:K IFEQ IN_PROGRESS:fp` | **`NONE`** | `502 Bad Gateway` / `500 Error` |
 | **`IN_PROGRESS`** | Worker crashes or VM terminates unexpectedly | Key expires passively after lease TTL (e.g. 60 s) | **`NONE`** | Retry succeeds after lease expiry |
 | **`COMPLETED`** | Duplicate retry arrives with matching fingerprint $fp$ | Read cached response and headers; replay immediately | **`COMPLETED`** | Replayed original response (e.g. `200 OK`) |
 | **`COMPLETED`** | Duplicate retry arrives with differing fingerprint $fp'$ | Payload mismatch against previously completed transaction | **`COMPLETED`** | `422 Unprocessable Entity` |
@@ -375,8 +381,9 @@ HANDLE-IDEMPOTENT-REQUEST(req):
       payload ← SERIALIZE(res.status, res.headers, res.body)
       redis.set("idem:" + key, "COMPLETED:" + fp + ":" + payload, "XX", "EX", 86400)
       return res
-    catch NetworkException as e:
-      // Transient error: release claim so caller can immediately retry
+    catch NotExecutedException as e:
+      // Certainly no effect (connection refused, validation): release, so that the caller can retry.
+      // After a timeout the effect is unknown: keep the claim and check with the provider.
       redis.eval(RELEASE_LUA, 1, "idem:" + key, "IN_PROGRESS:" + fp)
       throw e
     catch BusinessException as e:
@@ -421,7 +428,7 @@ HANDLE-IDEMPOTENT-REQUEST(req):
 | Fixed window admits 2× at a boundary; sliding log is exact | `negative: a fixed window …`, `sliding log is exact …` | `fixed window with INCR + EXPIRE NX …` |
 | Sliding-window counter weighting | `sliding-window counter (Lua) …` | `sliding-window counter script on a real server` |
 | GCRA burst and rate | `GCRA allows a burst …` | — |
-| `INCREX` semantics | three `INCREX …` tests (model from the command reference) | `INCREX (8.8+) …` (**integration-only on 8.8+, not executed while authoring**) |
+| `INCREX` semantics | three `INCREX …` tests (model from the command reference) | `INCREX (8.8+) …` (**integration-only, 8.8+**) |
 | Owner-checked release | Lua test in module 05 | `lock: SET NX PX …`; `DELEX IFEQ (8.4+) …` (**8.4+ only**) |
 | Leases without fencing allow two writers; fencing rejects the stale one | `negative: without fencing …`, `fencing tokens …` | `lock with fencing token …` |
 | Redlock quorum and validity | `Redlock arithmetic …` | — (multi-instance Redlock is not run; it needs five independent servers) |
@@ -523,15 +530,15 @@ The invariant holds because the claim, completion and abort transitions preserve
 
 - **Fencing rejects the paused lease holder's stale write — Trigger:** Client 1 acquires a lock with token 1, pauses past the TTL while client 2 acquires token 2 and writes, then client 1 resumes and writes. **Observable signal:** The fencing storage rejects client 1's stale token, so only client 2's write is recorded. **Blast radius:** Without storage-side fencing both writers commit and an old value can overwrite a newer one. **Decision/containment rule:** Use locks with fencing tokens for correctness-critical resources and storage-enforced monotonic tokens; never assume a TTL alone prevents dual writers. Proof: [`../examples/ts/07-coordination.test.ts`](../examples/ts/07-coordination.test.ts) › `"fencing tokens: the storage rejects the paused client's stale token"` — asserts only `client-2` appears in the written history after the pause scenario.
 - **Reusing an idempotency key with a different request body is a conflict — Trigger:** A client retries a request key that is already stored but sends a different body fingerprint. **Observable signal:** `begin` returns `conflict` instead of in-progress, replay, or proceed. **Blast radius:** Silently replaying an old response for a different request hides client bugs and can confirm the wrong operation. **Decision/containment rule:** Always hash the request body and reject mismatches as a client error rather than replaying. Proof: [`../examples/ts/07-coordination.test.ts`](../examples/ts/07-coordination.test.ts) › `"negative: reusing an idempotency key with a different request body is a conflict"` — asserts the second call with a different body returns `conflict`.
-- **GCRA admits a burst and then enforces the sustained interval — Trigger:** A GCRA limiter configured for a fixed rate and burst receives a burst of requests at the same timestamp and one shortly after. **Observable signal:** Exactly the burst capacity is admitted at t = 0 and the next request is rejected until the emission interval elapses. **Blast radius:** Misconfigured burst tolerance either rejects legitimate bursts or allows sustained above-rate traffic. **Decision/containment rule:** Set burst from product traffic shape and derive tolerance as `burst × interval`; keep a single `now` source. Proof: [`../examples/ts/07-coordination.test.ts`](../examples/ts/07-coordination.test.ts) › `"GCRA allows a burst, then exactly the sustained rate"` — asserts the burst count and subsequent steady-state rejections.
+- **GCRA admits a burst and then enforces the sustained interval — Trigger:** A GCRA limiter configured for a fixed rate and burst receives a burst of requests at the same timestamp and one shortly after. **Observable signal:** Exactly the burst capacity is admitted at t = 0 and the next request is rejected until the emission interval elapses. **Blast radius:** Misconfigured burst tolerance either rejects legitimate bursts or allows sustained above-rate traffic. **Decision/containment rule:** Set burst from product traffic shape and derive tolerance as `(burst − 1) × interval`; keep a single `now` source. Proof: [`../examples/ts/07-coordination.test.ts`](../examples/ts/07-coordination.test.ts) › `"GCRA allows a burst, then exactly the sustained rate"` — asserts the burst count and subsequent steady-state rejections.
 
 ## Continuity
 
 - **Previous module:** [Module 06: Pub/Sub, Streams and List Queues](06-messaging-pubsub-streams-and-queues.md)
 - **Next module:** [Module 08: Query Engine, JSON, Vectors and Probabilistic Structures](08-query-engine-json-vectors-and-probabilistic.md)
 - **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 7 (rate limiters, locks and Redlock, fencing, leaderboards, sessions, idempotency keys).
-- **Cross-track ownership:** [distributed-systems · Module 08 §2: The Lease Mechanism and the GC Pause Trap](../../../architecture/distributed-systems/modules/08-distributed-coordination-and-locks.md#2-the-lease-mechanism-and-the-gc-pause-trap) owns leases, GC pauses and fencing theory; this track adds Redis `SET NX PX` tokens and Redlock arithmetic.
-- **Cross-track ownership:** [system-design · Module 08 §2: Rate Limiting Algorithms and Formal Proofs](../../../architecture/system-design/modules/08-rate-limiting-load-shedding-and-resilience.md#2-rate-limiting-algorithms-and-formal-proofs) owns rate-limiter proofs; this track adds atomic Redis/Lua realisations (GCRA, sliding log, token bucket, `INCREX`).
+- **More about the theory,** optional reading: [distributed-systems · Module 08 §2: The Lease Mechanism and the GC Pause Trap](../../../architecture/distributed-systems/modules/08-distributed-coordination-and-locks.md#2-the-lease-mechanism-and-the-gc-pause-trap), about leases, GC pauses and fencing theory.
+- **More about the theory,** optional reading: [system-design · Module 08 §2: Rate Limiting Algorithms and Formal Proofs](../../../architecture/system-design/modules/08-rate-limiting-load-shedding-and-resilience.md#2-rate-limiting-algorithms-and-formal-proofs), about rate-limiter proofs.
 
 ---
 
@@ -539,35 +546,42 @@ The invariant holds because the claim, completion and abort transitions preserve
 
 <details><summary>1. Design a rate limiter of 100 requests per minute per API key on Redis.</summary>
 
-Token bucket or sliding-window counter in a Lua script keyed by `rl:{apiKey}` (one hash or two counters with a hash tag), returning allow/deny and retry-after; or on 8.8+ `INCREX rl:{k} BYINT 1 UBOUND 100 EX 60 ENX` for a fixed window if boundary bursts are acceptable. Pass `now` from one clock or use `TIME` in the script. Fail open with a local limiter if Redis is down, except for security limits.
+Token bucket or sliding-window counter in a Lua script keyed by `rl:{apiKey}` (one hash or two counters with a hash tag), returning allow/deny and retry-after; or on 8.8+ `INCREX rl:{k} BYINT 1 UBOUND 100 EX 60 ENX` for a fixed window if boundary bursts are acceptable. Pass `now` from one clock or use `TIME` in the script. Fail open with a local limiter if Redis is down, except for security limits. See [§ 1.2](#12-redis-implementations-and-their-costs) and [§ 1.3](#13-increx-redis-88).
+
 </details>
 
 <details><summary>2. Why is `SET key value NX PX 30000` better than `SETNX` followed by `EXPIRE`?</summary>
 
-It is one atomic command. With two commands, a crash or connection loss after `SETNX` leaves a lock with no TTL that never expires.
+It is one atomic command. With two commands, a crash or connection loss after `SETNX` leaves a lock with no TTL that never expires. See [§ 2.1](#21-single-instance-lock).
+
 </details>
 
 <details><summary>3. Is a Redis lock safe for mutual exclusion?</summary>
 
-It is a lease. A paused holder can outlive it while another client acquires it, and asynchronous replication can lose it on failover. It is fine for efficiency (avoid duplicate work). For correctness, the protected resource must check a fencing token, and the lock should come from a consensus system or the database itself.
+It is a lease. A paused holder can outlive it while another client acquires it, and asynchronous replication can lose it on failover. It is fine for efficiency (avoid duplicate work). For correctness, the protected resource must check a fencing token, and the lock should come from a consensus system or the database itself. See [§ 2.2](#22-why-a-lease-is-not-mutual-exclusion-the-pause-problem).
+
 </details>
 
 <details><summary>4. Explain Redlock and the main criticism.</summary>
 
-Acquire the same key with a random token on a majority of N independent primaries within a time budget; validity = TTL − elapsed − drift. Criticism: correctness depends on bounded pauses, network delays and clock behaviour, and it provides no fencing token, so a paused client or a clock jump can produce two holders. Use it neither for efficiency (one instance suffices) nor alone for correctness.
+Acquire the same key with a random token on a majority of N independent primaries within a time budget; validity = TTL − elapsed − drift. Criticism: correctness depends on bounded pauses, network delays and clock behaviour, and it provides no fencing token, so a paused client or a clock jump can produce two holders. Use it neither for efficiency (one instance suffices) nor alone for correctness. See [§ 2.3](#23-redlock-and-the-debate).
+
 </details>
 
 <details><summary>5. How would you implement idempotent payment creation with Redis?</summary>
 
-Claim the idempotency key with `SET idem:K processing|fingerprint NX EX 86400`; on success execute and store the response; duplicates see "in progress" or get the stored response replayed; a different body under the same key is rejected. Because Redis can lose the key on failover, also enforce uniqueness of the key in the payments table within the same transaction as the charge.
+Claim the idempotency key with `SET idem:K processing|fingerprint NX EX 86400`; on success execute and store the response; duplicates see "in progress" or get the stored response replayed; a different body under the same key is rejected. Because Redis can lose the key on failover, also enforce uniqueness of the key in the payments table in the transaction that records the charge, and pass the same key to the payment provider. See [§ 5](#5-idempotency-keys).
+
 </details>
 
 <details><summary>6. Fixed window vs sliding window: what's the practical difference?</summary>
 
-A fixed window resets at boundaries, so a client can send L requests at the end of one window and L at the start of the next: 2L in a short span. A sliding log is exact but costs memory per request; a sliding-window counter approximates with two counters and smooths the boundary.
+A fixed window resets at boundaries, so a client can send L requests at the end of one window and L at the start of the next: 2L in a short span. A sliding log is exact but costs memory per request; a sliding-window counter approximates with two counters and smooths the boundary. See [§ 1.2](#12-redis-implementations-and-their-costs).
+
 </details>
 
 <details><summary>7. How does GCRA eliminate the memory and conversion overhead of token buckets?</summary>
 
-A token bucket stores two fields (tokens and last_refill_timestamp), requiring an $O(1)$ Hash and multiple string-to-float conversions in Lua. GCRA maps the leaky-bucket model to a single 64-bit integer timestamp: the Theoretical Arrival Time (TAT). A request at time $t$ is admitted iff $t \ge \text{TAT} - \tau$ (where $\tau = B \times T$ is burst tolerance), setting $\text{TAT}_{\text{new}} = \max(t, \text{TAT}) + T$. It needs only a single string key per client.
+A token bucket stores two fields (tokens and last_refill_timestamp), requiring an $O(1)$ Hash and multiple string-to-float conversions in Lua. GCRA maps the leaky-bucket model to a single timestamp: the Theoretical Arrival Time (TAT). A request at time $t$ is admitted iff $t \ge \text{TAT} - \tau$ (where $\tau = (B - 1) \times T$ is the burst tolerance), setting $\text{TAT}_{\text{new}} = \max(t, \text{TAT}) + T$. It needs only a single string key per client. See [§ 1.2](#12-redis-implementations-and-their-costs).
+
 </details>

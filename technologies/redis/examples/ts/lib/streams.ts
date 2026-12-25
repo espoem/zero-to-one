@@ -121,13 +121,13 @@ export class Stream {
     const deleted: string[] = [];
     for (const [id, p] of g.pel) {
       if (claimed.length >= count) break;
-      if (this.now - p.deliveredAt < minIdle) continue;
       const e = this.entries.find((x) => fmt(x.id) === id);
       if (!e) {
         g.pel.delete(id);
         deleted.push(id);
         continue;
       }
+      if (this.now - p.deliveredAt < minIdle) continue;
       p.consumer = consumer;
       p.deliveredAt = this.now;
       p.deliveries++;

@@ -6,7 +6,7 @@ import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createClient, createCluster } from 'redis';
-import { getServer, shutdown, type Server } from './harness.ts';
+import { cmp, getServer, needVersion, shutdown, type Server } from './harness.ts';
 import { keySlot } from '../lib/cluster.ts';
 
 after(shutdown);
@@ -15,6 +15,9 @@ function make(url: string) {
   return createClient({ url, RESP: 2 });
 }
 type C = ReturnType<typeof make>;
+
+/** Since 8.12, a node without TLS on the bus does not start unless this is allowed. */
+const refusesOpenBus = (s: Server) => s.flavour === 'redis' && cmp(s.version, '8.12.0') >= 0;
 
 let nodes: Server[] = [];
 let clients: C[] = [];
@@ -28,7 +31,13 @@ before(async () => {
     return void (skipReason = 'needs REDIS_SERVER_BIN to spawn three cluster nodes');
   nodes = await Promise.all(
     [0, 1, 2].map(() =>
-      s.spawnExtra!(['--cluster-enabled', 'yes', '--cluster-node-timeout', '2000']),
+      s.spawnExtra!([
+        '--cluster-enabled',
+        'yes',
+        '--cluster-node-timeout',
+        '2000',
+        ...(refusesOpenBus(s) ? ['--cluster-bus-port-protected-mode', 'no'] : []),
+      ]),
     ),
   );
   clients = await Promise.all(
@@ -151,6 +160,47 @@ test('ASK during a manual slot migration, then MOVED after the slot is reassigne
   assert.equal(await dst.sendCommand(['GET', key]), 'v');
 });
 
+test('CLUSTER MIGRATION (8.4+): a slot moves in one step while clients keep writing', async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  if (!needVersion(t, nodes[0]!, '8.4.0')) return;
+  const cluster = createCluster({ rootNodes: [{ url: nodes[0]!.url }], RESP: 2 });
+  cluster.on('error', () => {});
+  await cluster.connect();
+  t.after(() => cluster.destroy());
+  const slot = keySlot('{move}');
+  const owner = async () => {
+    const line = String(await clients[0]!.sendCommand(['CLUSTER', 'NODES']))
+      .split('\n')
+      .find((l) =>
+        l
+          .split(' ')
+          .slice(8)
+          .some((r) => {
+            const [from, to = from] = r.split('-').map(Number);
+            return from! <= slot && slot <= to!;
+          }),
+      );
+    return line?.split(' ')[0];
+  };
+  const before = await owner();
+  const ids = await Promise.all(
+    clients.map(async (c) => String(await c.sendCommand(['CLUSTER', 'MYID']))),
+  );
+  const target = clients[(ids.indexOf(before!) + 1) % 3]!;
+  for (let i = 0; i < 200; i++) await cluster.set(`{move}:${i}`, 'x'.repeat(1000));
+
+  await target.sendCommand(['CLUSTER', 'MIGRATION', 'IMPORT', String(slot), String(slot)]);
+  let acknowledged = 0;
+  for (let i = 0; i < 2000; i++) {
+    acknowledged = await cluster.incr('{move}:counter');
+    if (i % 50 === 0 && (await owner()) !== before) break;
+  }
+  for (let i = 0; i < 100 && (await owner()) === before; i++) await sleep(50);
+  assert.notEqual(await owner(), before);
+  assert.equal(Number(await target.sendCommand(['GET', '{move}:counter'])), acknowledged);
+  assert.equal(await target.sendCommand(['CLUSTER', 'COUNTKEYSINSLOT', String(slot)]), 201);
+});
+
 test('a cluster client follows redirections transparently', async (t) => {
   if (skipReason) return t.skip(skipReason);
   const cluster = createCluster({ rootNodes: [{ url: nodes[0]!.url }], RESP: 2 });
@@ -159,4 +209,10 @@ test('a cluster client follows redirections transparently', async (t) => {
   t.after(() => cluster.destroy());
   for (let i = 0; i < 50; i++) await cluster.set(`routed:${i}`, String(i));
   for (let i = 0; i < 50; i++) assert.equal(await cluster.get(`routed:${i}`), String(i));
+});
+
+test('negative: since 8.12, a cluster node does not start with an open bus', async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  if (!needVersion(t, nodes[0]!, '8.12.0')) return;
+  await assert.rejects(nodes[0]!.spawnExtra!(['--cluster-enabled', 'yes']), /could not start/);
 });

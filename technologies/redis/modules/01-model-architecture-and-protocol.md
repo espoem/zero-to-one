@@ -3,7 +3,11 @@
 Redis is usually introduced as "an in-memory cache". That description is wrong in a way that costs money in production. Redis is a **data-structure server**: a single process that holds typed values (strings, lists, hashes, sorted sets, streams, JSON documents, vector sets …) in RAM and exposes a few hundred commands that operate on them _atomically_, one command at a time, over a simple text-framed protocol called RESP. Persistence, replication and clustering are layered on top of that core. This module builds the mental model every later module depends on: what runs on which thread, why one slow command hurts every client, what the wire protocol looks like byte by byte, and which "Redis" you are actually running in 2026.
 
 > [!NOTE]
-> Theory owned elsewhere is linked rather than repeated: linearizability ([distributed-systems M04](../../../architecture/distributed-systems/modules/04-consistency-models-and-linearizability.md#1-linearizability-formal-herlihy-wing-definition)), TCP behaviour such as Nagle and delayed ACKs ([networking M06](../../../architecture/networking/modules/06-tcp-internals.md#6-nagles-algorithm-vs-delayed-acks-the-40-ms-deadlock)), and hash tables in general ([dsa M03](../../../algorithms/dsa/modules/03-hashing-and-hash-tables.md#2-collision-resolution-chaining-vs-open-addressing)). This module covers how Redis realises them.
+> **Three ideas that this module uses.**
+>
+> - **Linearizable** means: every operation seems to happen at one moment between its start and its answer, and everybody sees the same order. A read that starts after a write has been answered must see this write.
+> - **TCP may wait before it sends.** With Nagle's algorithm, the sender holds back a small packet until the previous one is confirmed. The receiver may delay this confirmation for up to 40 ms. Together they can add 40 ms to a tiny request, so Redis and its clients switch Nagle off (`TCP_NODELAY`).
+> - **A hash table** finds an entry by calculating its position from the key. This takes about the same time for ten entries and for ten million.
 
 **Executable proofs:** [`examples/ts/01-model-and-protocol.test.ts`](../examples/ts/01-model-and-protocol.test.ts) (hermetic RESP2/RESP3 parser and encoder, property tests, latency model) and [`examples/ts/integration/01-protocol.test.ts`](../examples/ts/integration/01-protocol.test.ts) (the same parser talking to a real server).
 
@@ -12,7 +16,7 @@ Redis is usually introduced as "an in-memory cache". That description is wrong i
 ## 1. Definitions
 
 - **Keyspace.** A Redis _database_ is a map $K \to V$ from binary-safe keys (byte strings up to 512 MB) to typed values. A standalone server has 16 numbered databases by default (`databases 16`, selected with `SELECT`); Redis Cluster supports only database 0 (see [module 11](11-redis-cluster.md#1-the-slot-space)).
-- **Command.** A named operation `C(k₁…kₙ, args) → reply` that reads and/or writes the values at a set of keys. Each command declares its keys (key specs), its ACL categories and flags such as `write`, `readonly`, `fast`, `noscript`. `COMMAND INFO GET` and `COMMAND DOCS GET` return this metadata.
+- **Command.** A named operation `C(k₁…kₙ, args) → reply` that reads and/or writes the values at a set of keys. Each command declares its keys (key specs), its ACL categories and flags such as `write`, `readonly`, `fast`, `noscript`. `COMMAND INFO GET` returns this metadata, and `COMMAND DOCS GET` the description, the complexity and the arguments.
 - **Atomicity of a command.** The server executes a command from start to finish without interleaving any other client's command. Formally: let $H$ be the sequence of commands the main thread executes. $H$ is a total order, and each command's effects are applied in one step of $H$. This is the single most important property of Redis.
 - **Single-node linearizability.** Because each command takes effect at one instant between the server reading it and writing its reply, the history observed by clients of _one_ Redis process is linearizable (Herlihy–Wing). Replicas break this: reading from a replica can return stale data, and asynchronous replication can lose acknowledged writes on failover ([module 10](10-replication-and-sentinel.md#2-replication-is-asynchronous-and-what-that-loses)).
 - **RESP (REdis Serialization Protocol).** The wire format between clients and server. RESP2 has five types; RESP3 (opt-in with `HELLO 3`, Redis ≥ 6.0) adds ten more, including maps, sets, doubles, booleans, a real null, and _push_ messages for out-of-band data.
@@ -46,18 +50,15 @@ flowchart TD
 
 Redis ships its own small event library, `ae`, that wraps `epoll` on Linux and `kqueue` on BSD/macOS (with `select` as a fallback). One iteration of the reactor loop executes five distinct phases in order:
 
-1. **`beforeSleep` lifecycle hooks**:
-   - `handleClientsWithPendingWritesUsingThreads()`: flushes buffered client replies. When I/O threading is enabled (`io-threads > 1`), pending socket writes are distributed across worker threads; on single-threaded runs, replies are written directly.
-   - `flushAppendOnlyFile()`: transfers commands from the server AOF buffer into kernel page cache via `write(2)`. If `appendfsync everysec` is configured, it notifies the `bio` background fsync thread if a second has elapsed.
+1. **`beforeSleep`**, in this order:
+   - `blockedBeforeSleep()`: processes clients unblocked by earlier operations (such as keys pushed for `BLPOP`, `BLMOVE`, or `XREADGROUP ... BLOCK`).
    - Fast active expiry (`activeExpireCycle(ACTIVE_EXPIRE_CYCLE_FAST)`): spends a capped duration (typically 1 000 µs) sampling keys with TTLs to reclaim memory without waiting for `serverCron`.
-   - `handleUnblockedClients()`: processes clients unblocked by earlier operations (such as keys pushed for `BLPOP`, `BLMOVE`, or `XREADGROUP ... BLOCK`).
-   - Server-assisted client tracking: flushes invalidation push messages (`CLIENT TRACKING`) to invalidate client caches before new replies are sent.
-   - Module hooks: fires `REDISMODULE_EVENT_BEFORE_SLEEP` for loaded extensions.
+   - Module hooks: fires `REDISMODULE_EVENT_EVENTLOOP` with the subevent `BEFORE_SLEEP`.
+   - Client tracking in `BCAST` mode: sends the collected invalidation messages. The default mode sends them after each command.
+   - `flushAppendOnlyFile()`: writes the AOF buffer into the kernel page cache with `write(2)`. With `appendfsync always` it also calls `fsync` here; with `everysec` it hands the `fsync` to a `bio` thread if a second has elapsed.
+   - `handleClientsWithPendingWrites()` and `sendPendingClientsToIOThreads()`: only now are the replies sent, by the main thread or by the I/O threads (`io-threads > 1`). This order is what makes `appendfsync always` safe: no client sees `OK` before its write is on disk.
 2. **`aeApiPoll` (I/O multiplexing)**: executes `epoll_wait(2)` or `kevent(2)` with a timeout equal to the duration until the earliest registered timer event.
-3. **`afterSleep` lifecycle hooks**:
-   - Executed immediately when polling wakes up, before file event callbacks run.
-   - `handleClientsWithPendingReadsUsingThreads()`: assigns readable client sockets across worker threads to perform `read(2)` and parse raw input streams into client command vectors (`client->argv`).
-   - Module hooks: fires `REDISMODULE_EVENT_AFTER_SLEEP`.
+3. **`afterSleep`**: runs immediately when polling wakes up, before file event callbacks. Module hooks fire here with the subevent `AFTER_SLEEP`.
 4. **Command execution**: for each client whose query buffer contains a complete command, the main thread runs `processCommand()` sequentially. Atomicity is guaranteed because only the main thread mutates the keyspace.
 5. **Time events (`serverCron`)**: runs `hz` times per second (default `hz 10`, dynamically scaled with `dynamic-hz yes`). It drives slow active expiry (`ACTIVE_EXPIRE_CYCLE_SLOW`), incremental dictionary rehashing (`dictRehashMilliseconds(1)`), client timeout checks, replication reconnects and heartbeats, cluster bus gossip, and initiates scheduled background rewrites (`BGSAVE`, `BGREWRITEAOF`).
 
@@ -71,13 +72,13 @@ Because steps 4 and 5 run on one thread, a command that takes 200 ms delays ever
 | Freeing large values (`UNLINK`, `FLUSHALL ASYNC`, `lazyfree-lazy-*`) | `bio` lazy-free thread | Freeing a 10-million-element set walks every element; done inline it blocks ([module 03](03-keys-expiry-eviction-and-memory.md#6-deleting-big-keys-del-vs-unlink-and-lazy-free)). |
 | `fsync` of the AOF with `appendfsync everysec` | `bio` AOF thread | The main thread `write()`s; the background thread `fsync()`s once a second ([module 09](09-persistence-rdb-aof-and-backup.md#3-aof-the-command-log)). |
 | `close()` of an old file after rewrite | `bio` close thread | `close()` of a large unlinked file can block. |
-| RDB snapshot, AOF rewrite, disk-backed replica sync | A **forked child** | The child sees a copy-on-write snapshot of memory at fork time. The fork itself and COW page copies are main-thread costs ([module 09](09-persistence-rdb-aof-and-backup.md#2-rdb-snapshots-fork-and-copy-on-write)). |
+| RDB snapshot, AOF rewrite, snapshot for a replica | A **forked child** | The child sees a copy-on-write snapshot of memory at fork time. The fork itself and COW page copies are main-thread costs ([module 09](09-persistence-rdb-aof-and-backup.md#2-rdb-snapshots-fork-and-copy-on-write)). |
 | Query Engine workers (`search-workers`) | Search thread pool | `FT.SEARCH`/`FT.AGGREGATE` can run off the main thread on Redis 8 when configured ([module 08](08-query-engine-json-vectors-and-probabilistic.md#3-the-redis-query-engine-ft)). |
 
 > [!IMPORTANT]
 > "Redis is single-threaded" is shorthand for "**command execution** is single-threaded". It has been multi-threaded for I/O since 6.0, Redis 8.0 shipped a new I/O-threading implementation, and Valkey 8.0 shipped its own redesign. Interviewers like this distinction.
 
-In Redis 6 and 7, I/O threading operated under a rigid barrier model: the main thread dispatched socket lists to worker threads and blocked (`pthread_cond_wait`) until all threads finished their batch before resuming execution. Straggler sockets or uneven parsing workloads caused barrier stalls. Redis 8.0 overhauled I/O threading with asynchronous lock-free ring buffers and hardware prefetching, allowing I/O worker threads to continuously stage parsed command buffers for the main thread without synchronous stop-the-world barriers.
+In Redis 6 and 7, I/O threading operated under a rigid barrier model: the main thread dispatched socket lists to worker threads and waited in a busy loop until all threads finished their batch before resuming execution. Straggler sockets or uneven parsing workloads caused barrier stalls. Since Redis 8.0, each I/O thread has its own event loop and its own clients. It reads and parses requests, passes the clients to the main thread through a queue, and gets them back to write the replies, so nobody waits for the slowest thread. Later releases added memory prefetching.
 
 ### 2.3 Why it is fast anyway
 
@@ -135,7 +136,7 @@ sequenceDiagram
 - **Unbounded pipelines.** A client that queues 10 million commands before reading replies holds all of them in its own memory, and the server holds the replies in the client's output buffer. Use windows (e.g. 1 000 commands) and await each.
 - **Offline queues and reconnect replay.** `node-redis` queues commands while disconnected unless `disableOfflineQueue: true`; `ioredis` has `enableOfflineQueue` and retries in-flight commands on reconnect by default (`autoResendUnfulfilledCommands`). A non-idempotent `INCR` sent just before a connection reset may be executed twice: once before the reset (reply lost) and once after reconnect. Treat writes as at-least-once unless you make them idempotent ([module 07](07-coordination-rate-limits-locks-and-idempotency.md#5-idempotency-keys)).
 - **Blocking commands on a shared connection.** `BLPOP` with a 30 s timeout on a multiplexed connection stalls every other command pipelined behind it on that connection. Use a dedicated connection (`client.duplicate()` in node-redis).
-- **Nagle's algorithm.** Clients must set `TCP_NODELAY`; Redis sets it on its side. See [networking M06](../../../architecture/networking/modules/06-tcp-internals.md#the-solution-tcp_nodelay).
+- **Nagle's algorithm.** Clients must set `TCP_NODELAY`; Redis sets it on its side (optional reading: [networking M06](../../../architecture/networking/modules/06-tcp-internals.md#the-solution-tcp_nodelay)).
 
 ### 3.3 Bandwidth-Delay Product (BDP) and pipeline sizing
 
@@ -143,19 +144,19 @@ Pipelining maximizes throughput by keeping the network pipe saturated between cl
 
 $$\text{BDP} = B \times \text{RTT}$$
 
-where $B$ is transmission bandwidth in bytes per second and $\text{RTT}$ is round-trip time in seconds. Let $S_{\text{req}}$ be the average request payload size (e.g. 64 bytes for `GET key`) and $S_{\text{reply}}$ be the average response payload size (e.g. 128 bytes). Total byte volume transmitted per command round-trip is $S_{\text{cmd}} = S_{\text{req}} + S_{\text{reply}}$. The minimum pipeline window $w^*$ required to fully saturate the link bandwidth without client idling is:
+where $B$ is transmission bandwidth in bytes per second and $\text{RTT}$ is round-trip time in seconds. Let $S_{\text{req}}$ be the average request payload size (e.g. 64 bytes for `GET key`) and $S_{\text{reply}}$ be the average response payload size (e.g. 128 bytes). A link is full duplex: requests and replies do not share its bandwidth, so the larger of the two decides. The minimum pipeline window $w^*$ that keeps the busier direction full is:
 
-$$w^* \ge \frac{\text{BDP}}{S_{\text{cmd}}} = \frac{B \times \text{RTT}}{S_{\text{req}} + S_{\text{reply}}}$$
+$$w^* \ge \frac{\text{BDP}}{\max(S_{\text{req}}, S_{\text{reply}})}$$
 
 **Production calculation:** on a 10 Gbps network link ($B = 1.25 \times 10^9\text{ B/s}$) with inter-rack latency $\text{RTT} = 0.5\text{ ms} = 0.0005\text{ s}$:
 
 $$\text{BDP} = 1.25 \times 10^9 \times 0.0005 = 625\,000\text{ bytes} \approx 625\text{ KB}$$
 
-For 192-byte command cycles ($S_{\text{cmd}} = 192$), saturating the network interface requires:
+With 128-byte replies, filling the reply direction requires:
 
-$$w^* = \frac{625\,000}{192} \approx 3\,255\text{ commands}$$
+$$w^* = \frac{625\,000}{128} \approx 4\,883\text{ commands}$$
 
-If a client pipelines only 50 commands per batch, it achieves less than 2 % of achievable link capacity because the connection spends most of its time idling between windows. Conversely, exceeding $w^*$ by an order of magnitude (e.g. $w = 100\,000$) exhausts socket buffers (`SO_SNDBUF`, `SO_RCVBUF`), inflates server query buffers (`qbuf`), and risks exceeding `client-output-buffer-limit normal`, causing server-side client termination. Production pipelines size windows between 500 and 2 000 commands to maximize BDP saturation without buffer bloat.
+If a client pipelines only 50 commands per batch, it achieves less than 2 % of achievable link capacity because the connection spends most of its time idling between windows. Conversely, exceeding $w^*$ by an order of magnitude (e.g. $w = 100\,000$) exhausts socket buffers (`SO_SNDBUF`, `SO_RCVBUF`), inflates server query buffers (`qbuf`), and lets the output buffer of the client grow, because `client-output-buffer-limit normal` has no limit by default. In practice the command thread is the limit long before the link: 10 Gbps of 128-byte replies would be almost 10 million commands per second. Windows of 500 to 2 000 commands remove nearly all of the round-trip cost without large buffers.
 
 ---
 
@@ -205,10 +206,12 @@ PARSE(buf, pos):                                 ▷ returns (value, nextPos) or
                   require buf[p+n .. p+n+2] = CRLF        ▷ otherwise protocol error
                   return (blob(t, buf[p .. p+n]), p+n+2)
     '*','~','>' → n ← INT(line); items ← []
-                  for i ← 1 to n do (v, p) ← PARSE(buf, p); items.append(v)
+                  if n = -1 and t = '*' then return (NULL-ARRAY, p)
+                  for i ← 1 to n do (v, p) ← PARSE(buf, p); items.append(v)   ▷ INCOMPLETE propagates
                   return (aggregate(t, items), p)
-    '%','|'     → n ← INT(line); read 2n values as n (key, value) pairs
-                  if t = '|' then (real, p) ← PARSE(buf, p); attach pairs to real
+    '%','|'     → n ← INT(line); read 2n values as n (key, value) pairs, p moves on
+                  if t = '|' then (real, p) ← PARSE(buf, p); return (real with pairs, p)
+                  return (map(pairs), p)
     otherwise → protocol error
 ```
 
@@ -226,11 +229,11 @@ PARSE(buf, pos):                                 ▷ returns (value, nextPos) or
 | Null value | `$-1\r\n` (bulk null) or `*-1\r\n` (null array) | `_\r\n` | Unambiguous null token replacing overloaded negative length sentinels. |
 | Boolean True / False | `:1\r\n` / `:0\r\n` | `#t\r\n` / `#f\r\n` | First-class boolean types distinguished from integer 1 and 0. |
 | Floating point (Double) | `$4\r\n3.14\r\n` (bulk string) | `,3.14\r\n` (also `,inf\r\n`, `,-inf\r\n`) | First-class double precision type avoiding string serialization round trips. |
-| Associative Map / Hash | `*4\r\n$1\r\nk1\r\n$2\r\nv1\r\n$1\r\nk2\r\n$2\r\nv2\r\n` (flat array) | `%2\r\n$1\r\nk1\r\n$2\r\nv1\r\n$1\r\nk2\r\n$2\r\nv2\r\n` | Native key-value pairs preserved without client-side array pairing heuristics. |
+| Associative Map / Hash | `*4\r\n$2\r\nk1\r\n$2\r\nv1\r\n$2\r\nk2\r\n$2\r\nv2\r\n` (flat array) | `%2\r\n$2\r\nk1\r\n$2\r\nv1\r\n$2\r\nk2\r\n$2\r\nv2\r\n` | Native key-value pairs preserved without client-side array pairing heuristics. |
 | Set | `*2\r\n$1\r\na\r\n$1\r\nb\r\n` (array) | `~2\r\n$1\r\na\r\n$1\r\nb\r\n` | Unordered unique collection distinguished from ordered lists. |
-| Big number | `$40\r\n<digits>\r\n` (bulk string) | `(<digits>\r\n` | Arbitrary-precision integer token for large counters. |
-| Error | `-ERR syntax error\r\n` | `!21\r\nSYNTAX syntax error\r\n` | Bulk errors support binary payloads and multi-line error strings. |
-| Push message | Not supported on request-reply connection | `>2\r\n+invalidate\r\n*1\r\n$3\r\nkey\r\n` | Asynchronous multiplexed server-to-client out-of-band notifications. |
+| Big number | `$43\r\n<digits>\r\n` (bulk string) | `(<digits>\r\n` | Arbitrary-precision integer token for large counters. |
+| Error | `-ERR syntax error\r\n` | `!19\r\nSYNTAX syntax error\r\n` | Bulk errors support binary payloads and multi-line error strings. |
+| Push message | Not supported on request-reply connection | `>2\r\n$10\r\ninvalidate\r\n*1\r\n$3\r\nkey\r\n` | Asynchronous multiplexed server-to-client out-of-band notifications. |
 
 Push frames (`>`) allow out-of-band notifications (Pub/Sub broadcasts and client-side tracking invalidations) to share a standard connection with request-reply commands without corrupting client parsing state. The frame begins with `>` followed by the element count, and client drivers dispatch it to background notification handlers:
 
@@ -288,7 +291,7 @@ A server-side **client object** exists per connection. It carries the query buff
 | `cmd` | Last command | Finds the offender behind an `omem` spike. |
 | `flags` | `N` normal, `M` master, `S` replica, `P` pubsub, `x` in MULTI, `b` blocked, `t` tracking … | A replica connection with growing `omem` is a replication backlog problem. |
 | `resp` | 2 or 3 | Mixed fleets during a client-library upgrade. |
-| `lib-name` / `lib-ver` | Set by `CLIENT SETINFO` (7.2+) | Which service and client version owns the connection. |
+| `lib-name` / `lib-ver` | Set by `CLIENT SETINFO` (7.2+) | Which client library, and which version of it, opened the connection. |
 
 Operational client commands:
 
@@ -318,10 +321,10 @@ Standalone Redis has `databases 16` by default, selected per connection with `SE
 
 ### 6.1 The landscape in 2026
 
-| Product | What it is | Licence | Latest stable (verified 2026-11-04) |
+| Product | What it is | Licence | Latest stable (verified 2026-12-24) |
 | --- | --- | --- | --- |
-| **Redis Open Source** (formerly Redis Community Edition) | The upstream server from Redis Ltd., with Query Engine, JSON, TimeSeries and probabilistic types built in since 8.0 | RSALv2 **or** SSPLv1 **or** AGPLv3 (your choice) | 8.10.3 (2026-10-26); maintained lines 8.8.4, 8.6.8, 8.4.8, 8.2.11, 7.4.12, 7.2.17 |
-| **Valkey** | Linux Foundation fork of Redis 7.2.4 | BSD-3-Clause | 9.1.3 (2026-10-26); 9.0.7; 9.2.0 release candidates in progress |
+| **Redis Open Source** (formerly Redis Community Edition) | The upstream server from Redis Ltd., with Query Engine, JSON, TimeSeries and probabilistic types built in since 8.0 | RSALv2 **or** SSPLv1 **or** AGPLv3 (your choice) | 8.12.2 (2026-12-08) |
+| **Valkey** | Linux Foundation fork of Redis 7.2.4 | BSD-3-Clause | 9.2.2 |
 | **Redis Software / Redis Cloud** | Redis Ltd.'s commercial self-managed and managed products | Commercial | Out of scope beyond feature-availability notes. |
 | **Managed services** (AWS ElastiCache/MemoryDB, Google Memorystore, Azure Managed Redis …) | Vendor-operated Redis or Valkey | Vendor terms | Feature sets lag upstream and differ; always check which engine and version you are on. |
 | **Dragonfly, KeyDB** | Independent RESP-compatible servers (multi-threaded designs) | BSL / BSD | Context only; behaviour differs in corner cases. |
@@ -332,7 +335,7 @@ Standalone Redis has `databases 16` by default, selected per connection with `SE
 flowchart LR
     A["≤ 7.2 (to 2024)<br/>BSD-3 core<br/>modules separate<br/>(Redis Stack bundle)"] --> B["7.4.x (from mid-2024)<br/>RSALv2 / SSPLv1 only<br/>not OSI open source"]
     B --> C["8.0 (May 2025)<br/>RSALv2 / SSPLv1 / AGPLv3<br/>Search, JSON, TimeSeries,<br/>probabilistic types in core"]
-    A --> V["Valkey (fork of 7.2.4, 2024)<br/>BSD-3 · 8.0 → 9.0 → 9.1"]
+    A --> V["Valkey (fork of 7.2.4, 2024)<br/>BSD-3 · 8.0 → 9.0 → 9.2"]
 ```
 
 |  | **Then** (Redis ≤ 7.2) | **Then** (Redis 7.4.x) | **Now** (Redis ≥ 8.0) |
@@ -342,14 +345,14 @@ flowchart LR
 | How you get JSON on Docker | `redis/redis-stack-server` image | Same | `redis:8.x` (the official image includes them) |
 | Product name | Redis (later "Community Edition") | Redis Community Edition | Redis Open Source |
 
-**Why it changed.** In March 2024 Redis Ltd. moved the core from BSD to a source-available dual licence (RSALv2/SSPLv1), aimed at cloud providers offering Redis as a service. Within weeks the Linux Foundation launched **Valkey** from the last BSD release (7.2.4), backed by several of those providers. With Redis 8.0 (GA May 2025) Redis Ltd. added **AGPLv3** as a third option, which is an OSI-approved open-source licence, and folded the former Stack modules into the server.
+**Why it changed.** In March 2024 Redis Ltd. moved the core from BSD to a source-available dual licence (RSALv2/SSPLv1), aimed at cloud providers offering Redis as a service. Eight days later the Linux Foundation launched **Valkey** from the last BSD release (7.2.4), backed by several of those providers. With Redis 8.0 (GA May 2025) Redis Ltd. added **AGPLv3** as a third option, which is an OSI-approved open-source licence, and folded the former Stack modules into the server.
 
 **The licensing evolution (2009 to 2026):**
 
 1. **2009–2018 (Permissive BSD era)**: Salvatore Sanfilippo created Redis under the 3-Clause BSD licence. The open-source project flourished with hyperscaler contributions and broad commercial adoption.
 2. **2018–2022 (Module licensing restrictions)**: Redis Labs (later Redis Ltd.) applied the Commons Clause, and subsequently the Redis Source Available License (RSALv1), to standalone add-on modules (RediSearch, RedisJSON, RedisGraph, RedisBloom). The core server remained BSD-3-Clause.
 3. **March 2024 (Core source-available switch)**: Redis Ltd. relicensed the Redis core engine starting from 7.4 under a dual RSALv2 and SSPLv1 license. This prohibited cloud providers from offering hosted Redis services without commercial licensing arrangements.
-4. **April 2024 (The Valkey fork)**: In response, the Linux Foundation, with backing from AWS, Google Cloud, Oracle, Ericsson, and Heroku, forked Redis from the last BSD-3-Clause release (7.2.4) under the project name **Valkey**. Valkey remains strictly 3-Clause BSD.
+4. **28 March 2024 (The Valkey fork)**: In response, the Linux Foundation, with backing from AWS, Google Cloud, Oracle, Ericsson, and Snap, forked Redis from the last BSD-3-Clause release (7.2.4) under the project name **Valkey**. Valkey remains strictly 3-Clause BSD.
 5. **May 2025 (Redis 8.0 AGPLv3 tri-license)**: With the GA release of Redis 8.0, Redis Ltd. introduced GNU AGPLv3 as a third licensing option alongside RSALv2 and SSPLv1, returning Redis to an OSI-approved open-source license while simultaneously integrating Search, JSON, TimeSeries, and probabilistic modules directly into core.
 
 | Licence | OSI Approved | Commercial SaaS / Managed Service Clause | Network Copyleft Trigger (§ 13) | Explicit Patent Grant | Upstream Codebase |
@@ -365,7 +368,7 @@ flowchart LR
 
 1. From Redis 7.2 to Redis 8: data files are forward compatible (RDB written by 7.2 loads in 8.x); re-audit ACL rules, because in 8.0 the existing categories `@read`, `@write`, `@dangerous`, `@admin`, `@slow`, `@fast` now include the Query Engine/JSON/TimeSeries/probabilistic commands ([module 12](12-operations-security-observability-and-valkey.md#2-acls)).
 2. From Redis Stack to Redis 8: replace `redis-stack-server` images with `redis:8.x`; module commands keep their names (`FT.*`, `JSON.*`, `TS.*`, `BF.*` …), but module versions now equal the server version.
-3. From Redis 7.2 to Valkey: drop-in for core commands and RDB files. **Do not assume Valkey can load an RDB written by Redis ≥ 7.4**: 7.4 raised the RDB version and added opcodes (hash-field expiration), and Valkey users report `Can't handle foreign type or opcode … in RDB with version …` errors (valkey-io/valkey issue #645). Migrate with a logical export (`SCAN` + `DUMP`/`RESTORE` of keys that use only 7.2-era features, or a tool such as RIOT) ([module 12](12-operations-security-observability-and-valkey.md#7-valkey-9x-delta)).
+3. From Redis 7.2 to Valkey: drop-in for core commands and RDB files. **Do not assume Valkey can load an RDB written by Redis ≥ 7.4**: 7.4 raised the RDB version and added opcodes (hash-field expiration), and Valkey users report `Can't handle foreign type or opcode … in RDB with version …` errors (valkey-io/valkey issue #645). Migrate with a logical export (a tool that reads values and writes commands; `RESTORE` in Valkey refuses a `DUMP` payload of Redis ≥ 7.4 because of its version number, unless `rdb-version-check` is `relaxed`) ([module 12](12-operations-security-observability-and-valkey.md#7-valkey-9x-delta)).
 4. Mixing clients: both `node-redis` and `ioredis` work against Valkey for core commands; Valkey also publishes its own clients (`iovalkey`, Valkey GLIDE).
 
 ---
@@ -375,9 +378,9 @@ flowchart LR
 1. **One slow command stalls everyone.** Symptom: p99 latency spikes for all clients; `SLOWLOG GET` shows `KEYS`, `HGETALL`, `ZRANGE 0 -1`, `SMEMBERS`, `DEL` of a big key, or `EVAL`. Fix: `SCAN` family, `UNLINK`, paginate, cap collection sizes ([module 03](03-keys-expiry-eviction-and-memory.md#5-scan-vs-keys-and-the-reverse-binary-cursor)).
 2. **Fork stalls.** On a 50 GB instance, `fork()` copies page tables (≈ 100 MB of them) and can take hundreds of milliseconds; transparent huge pages make COW copy 2 MB pages instead of 4 KB. Fix: disable THP, keep instances smaller, watch `latest_fork_usec` ([module 09](09-persistence-rdb-aof-and-backup.md#2-rdb-snapshots-fork-and-copy-on-write)).
 3. **Connection storms.** A deploy restarts 2 000 pods that each open 50 connections with `AUTH` and `HELLO`: connection setup is main-thread work. Fix: connection pools with jittered back-off, `maxclients` headroom, TLS session reuse.
-4. **Reply buffer blow-up.** `HGETALL` of a 1 GB hash or a slow Pub/Sub subscriber grows the client output buffer until `client-output-buffer-limit` disconnects the client or `maxmemory` is hit ([module 06](06-messaging-pubsub-streams-and-queues.md#14-slow-subscribers-and-output-buffer-limits)).
+4. **Reply buffer blow-up.** `HGETALL` of a 1 GB hash or a slow Pub/Sub subscriber grows the client output buffer until `client-output-buffer-limit` disconnects the client; for normal clients the default is no limit, so the server can run out of memory ([module 06](06-messaging-pubsub-streams-and-queues.md#14-slow-subscribers-and-output-buffer-limits)).
 5. **Replayed writes after reconnect.** See § 3.2: offline queues plus non-idempotent commands give duplicates.
-6. **Version drift.** The sandbox used to author this track ships `redis-server` 7.0.15 from its OS package manager; Redis 8 commands such as `HGETEX` or `INCREX` do not exist there. This is why the track pins `redis:8.10.3` for integration tests and why the harness skips version-gated tests with an explicit message instead of failing.
+6. **Version drift.** The package manager of an operating system often installs an old server, for example 7.0. Redis 8 commands such as `HGETEX` or `INCREX` do not exist there. This is why the tests use a pinned `redis:8.12.2` image, and why a test that needs a newer server than the one it found is skipped with a message.
 
 ### 7.1 Then vs now: threading
 
@@ -405,7 +408,7 @@ Migration pitfalls: enabling `io-threads` on a 2-vCPU VM usually makes things _s
 | Errors do not poison the connection | — | `negative: a wrong-arity command is an error reply …` (**integration-only**) |
 | Pipelining divides only the RTT term | `latency model …` | — (timing is not asserted against a server: non-deterministic) |
 
-Integration tests in this module run unchanged on Redis 7.x, so they were executed while authoring against a local 7.0.15 binary; on the pinned `redis:8.10.3` image they are expected to behave identically.
+Integration tests in this module run unchanged on Redis 7.x, so they also pass on old servers. They ran on Redis 8.12.2 and Valkey 9.2.2.
 
 ---
 
@@ -423,16 +426,16 @@ RESP_FRAME(buffer, pos, depth, maxBulk, maxDepth)
 4   if line is incomplete then return INCOMPLETE
 5   // invariant: every returned frame is syntactically complete, and no incomplete parse consumes bytes
 6   if prefix = '*' or prefix = '~' or prefix = '>' or prefix = '%' then
-7       count ← PARSE_INT(line); children ← empty list
+7       count ← PARSE_INT(line), doubled if prefix = '%'; children ← empty list; next ← line.end
 8       for i ← 1 to count do
-9           child ← RESP_FRAME(buffer, nextPos, depth + 1, maxBulk, maxDepth)
+9           child ← RESP_FRAME(buffer, next, depth + 1, maxBulk, maxDepth)
 10          if child = INCOMPLETE then return INCOMPLETE
-11          append child.value to children
-12      return (typed aggregate, child.end)
+11          append child.value to children; next ← child.end
+12      return (typed aggregate, or null array if count = -1, next)
 13  if prefix = '$' then
 14      len ← PARSE_INT(line)
 15      if len > maxBulk then error 'bulk length exceeds limit'
-16      if len < 0 then return (null bulk, line.end)
+16      if len = -1 then return (null bulk, line.end)
 17      if buffer has fewer than line.end + len + 2 bytes then return INCOMPLETE
 18      require bytes after payload equal CRLF else error 'payload not terminated'
 19      return (bulk payload, line.end + len + 2)
@@ -469,7 +472,7 @@ The invariant holds because the parser only advances past bytes after a complete
 
 - **Next module:** [Module 02: Core Data Types, Internal Encodings and Complexity](02-core-data-types-encodings-and-complexity.md)
 - **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 1 (execution model, RESP wire protocol, licensing).
-- **Cross-track ownership:** [distributed-systems · Module 12 §4: Formal Methods: TLA+ and PlusCal](../../../architecture/distributed-systems/modules/12-verification-testing-and-fault-injection.md#4-formal-methods-tla-and-pluscal) owns formal specification and bounded model checking; this track adds Redis execution-model failure modes and the RESP2/RESP3 parser proofs.
+- **More about the theory,** optional reading: [distributed-systems · Module 12 §4: Formal Methods: TLA+ and PlusCal](../../../architecture/distributed-systems/modules/12-verification-testing-and-fault-injection.md#4-formal-methods-tla-and-pluscal), about formal specification and bounded model checking.
 
 ---
 
@@ -477,35 +480,42 @@ The invariant holds because the parser only advances past bytes after a complete
 
 <details><summary>1. "Redis is single-threaded, so why is it fast, and when is that a problem?"</summary>
 
-Command execution runs on one thread, so there are no locks or cross-core contention on data structures; data is in RAM in compact encodings; `epoll`-based multiplexing serves many sockets per thread; and most commands are $O(1)$/$O(\log N)$. I/O (read/parse/write) can use I/O threads since 6.0, and Redis 8.0 replaced that implementation. The problem appears with $O(N)$ commands or long scripts, which block every other client (head-of-line blocking), and with throughput needs above one core, which require replicas or Cluster shards.
+Command execution runs on one thread, so there are no locks or cross-core contention on data structures; data is in RAM in compact encodings; `epoll`-based multiplexing serves many sockets per thread; and most commands are $O(1)$/$O(\log N)$. I/O (read/parse/write) can use I/O threads since 6.0, and Redis 8.0 replaced that implementation. The problem appears with $O(N)$ commands or long scripts, which block every other client (head-of-line blocking), and with throughput needs above one core, which require replicas or Cluster shards. See [§ 2.3](#23-why-it-is-fast-anyway) and [§ 7](#7-production-failure-modes-rooted-in-the-execution-model).
+
 </details>
 
 <details><summary>2. What is the difference between pipelining and MULTI/EXEC?</summary>
 
-Pipelining is client-side batching: fewer round trips, no atomicity, and other clients' commands can interleave. `MULTI/EXEC` queues commands and runs them back to back without interleaving (isolation), but does not roll back if one fails at runtime. You often pipeline a `MULTI … EXEC` block to get both.
+Pipelining is client-side batching: fewer round trips, no atomicity, and other clients' commands can interleave. `MULTI/EXEC` queues commands and runs them back to back without interleaving (isolation), but does not roll back if one fails at runtime. You often pipeline a `MULTI … EXEC` block to get both. See [§ 3.1](#31-pipelining-vs-multi-vs-scripts-vs-multi-key-commands).
+
 </details>
 
 <details><summary>3. Walk me through the bytes of `SET k v` and its reply.</summary>
 
-`*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$1\r\nv\r\n`; reply `+OK\r\n`. Commands are always arrays of bulk strings; bulk strings are length-prefixed, so values are binary safe.
+`*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$1\r\nv\r\n`; reply `+OK\r\n`. Commands are always arrays of bulk strings; bulk strings are length-prefixed, so values are binary safe. See [§ 4.1](#41-operational-semantics-of-the-parser).
+
 </details>
 
 <details><summary>4. What does RESP3 give you that RESP2 does not?</summary>
 
-Typed replies (maps, sets, doubles, booleans, big numbers, one null), attributes, verbatim strings and, most importantly, push messages. Push lets Pub/Sub messages and client-side-caching invalidations share a connection with normal replies. You enable it with `HELLO 3`; the server downgrades replies for RESP2 connections.
+Typed replies (maps, sets, doubles, booleans, big numbers, one null), attributes, verbatim strings and, most importantly, push messages. Push lets Pub/Sub messages and client-side-caching invalidations share a connection with normal replies. You enable it with `HELLO 3`; the server downgrades replies for RESP2 connections. See [§ 4.2](#42-resp2-vs-resp3-in-practice).
+
 </details>
 
 <details><summary>5. Is a single Redis instance linearizable? Is a Redis deployment?</summary>
 
-A single process applies each command atomically at one point in a total order, so its history is linearizable. A deployment with asynchronous replicas is not: replica reads can be stale, and acknowledged writes can be lost when a replica is promoted. `WAIT` narrows the window but does not provide linearizability.
+A single process applies each command atomically at one point in a total order, so its history is linearizable. A deployment with asynchronous replicas is not: replica reads can be stale, and acknowledged writes can be lost when a replica is promoted. `WAIT` narrows the window but does not provide linearizability. See [module 10, § 2](10-replication-and-sentinel.md#2-replication-is-asynchronous-and-what-that-loses).
+
 </details>
 
 <details><summary>6. Your Node service saw duplicate increments after a network blip. Why?</summary>
 
-The client library queued or retried commands across the reconnect. An `INCR` whose reply was lost was executed by the server and then resent. Fixes: disable the offline queue for non-idempotent writes, use idempotency keys or `SET … NX` guards, or make the operation naturally idempotent (`SET` absolute values, `HSET` instead of `HINCRBY`).
+The client library queued or retried commands across the reconnect. An `INCR` whose reply was lost was executed by the server and then resent. Fixes: disable the offline queue for non-idempotent writes, use idempotency keys or `SET … NX` guards, or make the operation naturally idempotent (`SET` absolute values, `HSET` instead of `HINCRBY`). See [§ 3.2](#32-client-side-traps).
+
 </details>
 
 <details><summary>7. Explain the Redis vs Valkey licensing story in one minute, and how it affects a migration.</summary>
 
-Redis was BSD through 7.2. 7.4 moved to RSALv2/SSPLv1; the Linux Foundation forked 7.2.4 as Valkey (BSD). Redis 8.0 added AGPLv3 as an option and bundled Search, JSON, TimeSeries and probabilistic types. Using unmodified Redis is unrestricted in practice; modifying it and serving it over a network triggers AGPL source-offer obligations, and RSAL forbids offering it as a managed service. Migration caveat: RDB files written by Redis ≥ 7.4 use a newer RDB version that Valkey cannot be assumed to load, and module commands differ.
+Redis was BSD through 7.2. 7.4 moved to RSALv2/SSPLv1; the Linux Foundation forked 7.2.4 as Valkey (BSD). Redis 8.0 added AGPLv3 as an option and bundled Search, JSON, TimeSeries and probabilistic types. Using unmodified Redis is unrestricted in practice; modifying it and serving it over a network triggers AGPL source-offer obligations, and RSAL forbids offering it as a managed service. Migration caveat: RDB files written by Redis ≥ 7.4 use a newer RDB version that Valkey cannot be assumed to load, and module commands differ. See [§ 6.2](#62-then-vs-now-the-licence-and-module-bundling-change).
+
 </details>

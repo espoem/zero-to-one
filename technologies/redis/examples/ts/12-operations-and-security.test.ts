@@ -7,9 +7,9 @@ const GB = 2 ** 30;
 
 test('INFO parsing: sections, key:value pairs and nested db lines', () => {
   const info = parseInfo(
-    '# Server\r\nredis_version:8.10.3\r\n\r\n# Keyspace\r\ndb0:keys=10,expires=2,avg_ttl=0\r\n',
+    '# Server\r\nredis_version:8.12.2\r\n\r\n# Keyspace\r\ndb0:keys=10,expires=2,avg_ttl=0\r\n',
   );
-  assert.equal(info.server!.redis_version, '8.10.3');
+  assert.equal(info.server!.redis_version, '8.12.2');
   assert.deepEqual(parseNested(info.keyspace!.db0!), { keys: '10', expires: '2', avg_ttl: '0' });
 });
 

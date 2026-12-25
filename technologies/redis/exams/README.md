@@ -4,7 +4,7 @@ This directory holds the exam coverage matrix for the Redis track and the prepar
 
 ---
 
-## 1. Exam status (verified 2026-11-06)
+## 1. Exam status (verified 2026-12-24)
 
 | Exam | Vendor | Status | Format | Product version |
 | --- | --- | --- | --- | --- |
@@ -21,7 +21,7 @@ This directory holds the exam coverage matrix for the Redis track and the prepar
 4. **D4 Client library usage and connection management**: 11 % (~7 questions)
 5. **D5 Concurrency, transactions, and atomicity**: 8 % (~5 questions)
 
-**Exam delta.** The exam page names no Redis version. Core commands follow 7.x/8.x semantics. Features newer than 8.0 (8.2 `BITOP` operators and `XDELEX`/`XACKDEL`, 8.4 `DELEX`/`DIGEST`/`MSETEX`/`CLUSTER MIGRATION`, 8.6 `HOTKEYS`/LRM/`IDMP`, 8.8 Array/`INCREX`/`XNACK`, 8.10 compact hashes/`LMOVEM`/`SUNIONCARD`) are treated as unlikely to appear on standard exam forms. Questions on them belong in the bank only as harder-than-exam items, tagged as such.
+**Exam delta.** The exam page names no Redis version. Core commands follow 7.x/8.x semantics. Features newer than 8.0 (8.2 `BITOP` operators and `XDELEX`/`XACKDEL`, 8.4 `DELEX`/`DIGEST`/`MSETEX`/`CLUSTER MIGRATION`, 8.6 `HOTKEYS`/LRM/`IDMP`, 8.8 Array/`INCREX`/`XNACK`, 8.10 compact hashes/`LMOVEM`/`SUNIONCARD`, 8.12 B+ tree/`SEXPIRE`/`BLESS`/roaring bitmaps) are treated as unlikely to appear on standard exam forms. Questions on them belong in the bank only as harder-than-exam items, tagged as such.
 
 **Interview-format fallback.** For roles that do not care about the certificate, the same bank doubles as preparation for the **backend engineer system-design interview** on Redis: system-design follow-ups (caching, rate limiting, locks, queues), data-structure selection, and failure-mode questions. Each module's Interview Drill is the oral-interview counterpart of the bank.
 
@@ -104,9 +104,9 @@ All 5 official domains are fully covered (0 ❌, 0 🟡).
 **Rules for the drafter:**
 
 1. **Original questions only.** Do not reproduce, paraphrase or seek real exam content or the official practice questions. Base every question on the modules and on redis.io documentation.
-2. **Every fact must come from a module of this track** (cite the module and an existing heading anchor: run `node tools/link-check/check.mjs technologies/redis`) plus one official doc URL. Do not use facts the modules mark as unverified (`IDMP` syntax, `BACKUP`, `CLUSTER MIGRATION` syntax, Array commands, `INCREX` on Valkey) except as explicitly flagged difficulty-3 "beyond the exam" items.
+2. **Every fact must come from a module of this track** (cite the module and an existing heading anchor: run `node tools/link-check/check.mjs technologies/redis`) plus one official doc URL. Use features newer than 8.0 only in difficulty-3 questions, with their version.
 3. **Distractors** must be plausible and each needs a one-line "Why not X". Prefer the misconceptions the modules name (e.g. "MULTI rolls back", "SCAN never returns duplicates", "volatile-lru evicts any key", "Pub/Sub stores messages for offline subscribers", "Redlock gives correctness", "ASK updates the slot map").
-4. **Hands-on tasks** (at least 3, in D1, D5, D6): each must point to an existing runnable test in `examples/ts/` or `examples/ts/integration/` that verifies the answer (for example the `CLUSTER KEYSLOT`, `WATCH` or `XAUTOCLAIM` tests). Do not create new test files; list any test you would need in the review file instead.
+4. **Hands-on tasks** (at least 3, in D1, D4, D5): each must point to an existing runnable test in `examples/ts/` or `examples/ts/integration/` that verifies the answer (for example the `CLUSTER KEYSLOT`, `WATCH` or `XAUTOCLAIM` tests). Do not create new test files; list any test you would need in the review file instead.
 5. **Mock exam section** at the end: 65 questions in 90 minutes, domain mix as in the table, listing question IDs per domain, a scoring key (pass at 46/65 ≈ 70 %), and a per-domain score breakdown template.
 6. Respect Markdown gates: escape `|` inside table cells as `\|`, no Mermaid needed, relative links only.
 7. Tag version-specific facts with the version ("since 7.0", "8.4+").

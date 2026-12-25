@@ -3,7 +3,7 @@
 A single Redis command is atomic. Real operations rarely fit in one command: "decrement stock if positive and record the order", "release the lock if I still own it", "refill a token bucket and take a token". Redis offers three tools for grouping work: `MULTI/EXEC` transactions, optimistic concurrency with `WATCH`, and server-side code (Lua scripts with `EVAL`, and since 7.0 Functions). This module gives their exact semantics, which differ from SQL transactions in ways that cause real bugs, and the operational risks of running code on the single command thread.
 
 > [!NOTE]
-> Isolation levels and the anomaly taxonomy are owned by [data-systems M05](../../../architecture/data-systems/modules/05-transactions-acid-and-isolation-levels.md). In those terms, `MULTI/EXEC` and scripts are _serial_ executions on one node (trivially serializable), but provide **no atomicity in the "all or nothing" sense** on runtime errors and no durability beyond the persistence settings ([module 09](09-persistence-rdb-aof-and-backup.md#5-durability-guarantees-and-data-loss-windows)).
+> **How this fits to the word "transaction".** In SQL, a transaction either happens completely or not at all, and isolation levels say what parallel transactions may see of each other. In Redis, `MULTI/EXEC` and scripts run one after the other on one thread, so they never see each other half done. But an error in the middle does **not** undo the commands before it, and whether the result survives a crash depends only on the persistence settings ([module 09](09-persistence-rdb-aof-and-backup.md#5-durability-guarantees-and-data-loss-windows)).
 
 **Executable proofs:** [`examples/ts/05-transactions-and-scripting.test.ts`](../examples/ts/05-transactions-and-scripting.test.ts) runs a `MULTI/WATCH` model ([`lib/multi.ts`](../examples/ts/lib/multi.ts)) and the track's Lua files ([`examples/lua/`](../examples/lua/)) inside an embedded Lua interpreter ([`lib/lua.ts`](../examples/ts/lib/lua.ts)); [`examples/ts/integration/05-transactions-scripting.test.ts`](../examples/ts/integration/05-transactions-scripting.test.ts) runs the same scripts with `EVAL` on a real server.
 
@@ -34,7 +34,7 @@ Inside the Redis C codebase (`server.h`, `multi.c`), the command queue and trans
 - **Queueing vs Dispatch**: When `c->flags & CLIENT_MULTI` is set, incoming commands are not executed immediately. The server parses arguments and verifies command existence and arity against the global command table. If valid, Redis allocates a `multiCmd` slot, references the argument `robj` pointers, and responds with `+QUEUED`.
 - **The dirty execution flag (`CLIENT_DIRTY_EXEC`)**: If command lookup fails (unknown command) or argument arity is invalid, Redis sets `c->flags |= CLIENT_DIRTY_EXEC` on the client and replies with an error immediately. When `EXEC` is subsequently called, Redis inspects this flag. If set, execution is aborted unconditionally with `-EXECABORT Transaction discarded because of previous errors.`, dropping all queued operations.
 - **The dirty CAS flag (`CLIENT_DIRTY_CAS`)**: When any key watched by this client is modified by a concurrent write, expiry, or eviction, the server sets `c->flags |= CLIENT_DIRTY_CAS`. On `EXEC`, if this flag is present, the queue is cleared without executing any commands and returns a null reply (RESP2 `*-1\r\n`, RESP3 `_\r\n`).
-- **Memory impact of large queues**: Queued commands hold live references to argument objects in RAM. An unconstrained pipeline generating millions of queued writes inside `MULTI` inflates both client query memory (`qbuf`) and output reply memory (`omem`), risking disconnection via `client-output-buffer-limit normal`.
+- **Memory impact of large queues**: Queued commands hold live references to argument objects in RAM. An unconstrained pipeline generating millions of queued writes inside `MULTI` fills the memory of the server. `CLIENT LIST` shows it as `multi-mem`; only `maxmemory-clients` limits it.
 
 ### 1.2 What you get and what you do not
 
@@ -46,7 +46,7 @@ Inside the Redis C codebase (`server.h`, `multi.c`), the command queue and trans
 | Reading inside the transaction | No: queued commands return `QUEUED`; you cannot branch on a value read in the same transaction | Yes |
 | Durability | Whatever `appendfsync` gives; `EXEC` is written to the AOF as one `MULTI…EXEC` block, and a truncated block is discarded on load | WAL fsync at commit |
 
-The hermetic test and the integration test both show `SET a; INCR <string>; SET b`: `a` and `b` are set, the middle command returns an error inside the `EXEC` reply. Client libraries differ in how they surface this: `node-redis`'s `multi().exec()` rejects on the first error reply, which _hides that the other commands were applied_. The integration test therefore reads the raw `EXEC` reply with the track's own RESP parser.
+The hermetic test and the integration test both show `SET a; INCR <string>; SET b`: `a` and `b` are set, the middle command returns an error inside the `EXEC` reply. Client libraries differ in how they surface this: `multi().exec()` of `node-redis` rejects with a `MultiErrorReply` when any command failed, which is easily read as "nothing was applied". The other replies are in its fields `replies` and `errorIndexes`. The integration test therefore reads the raw `EXEC` reply with the track's own RESP parser.
 
 Redis's omission of transaction rollback is a deliberate architectural trade-off grounded in three principles:
 
@@ -96,7 +96,7 @@ Modification events that trigger `touchWatchedKey`:
 1. **Direct writes and increments**: Any `SET`, `INCR`, `HSET`, `LPUSH`, or `ZADD` modifying the key.
 2. **Key expiration**: Both active expiration (`serverCron` / fast cycle) and lazy passive expiration on access trigger `touchWatchedKey`. Since Redis 6.0.9, an expired key touched before `EXEC` reliably aborts the transaction.
 3. **Memory eviction**: When memory reaches `maxmemory` and an eviction policy frees a watched key, `touchWatchedKey` is triggered.
-4. **Administrative flush and renames**: `FLUSHDB`, `FLUSHALL`, and `SWAPDB` invalidate all watched keys. `RENAME src dst` touches both the source and destination keys.
+4. **Administrative flush and renames**: `FLUSHDB`, `FLUSHALL`, and `SWAPDB` invalidate the watched keys that exist (for `SWAPDB`, in either database). `RENAME src dst` touches both the source and destination keys.
 5. **Non-existent keys**: If a client runs `WATCH missing_key` and a concurrent client subsequently creates `missing_key`, `touchWatchedKey` fires and aborts the waiting transaction.
 
 ---
@@ -139,38 +139,30 @@ The hermetic conversion test checks the four that cause bugs: `false` comes back
 
 ### 3.3 `EVALSHA` and the script cache
 
-`SCRIPT LOAD src` returns the SHA-1 of the source; `EVALSHA sha …` runs it without resending the body. The cache is **volatile**: it is emptied on restart and by `SCRIPT FLUSH`, and a replica promoted after failover or a newly added Cluster node may not have it. Clients must handle `-NOSCRIPT` by falling back to `EVAL` (or `SCRIPT LOAD` then retry). The integration test shows `NOSCRIPT` before loading and the SHA equal to `sha1(source)`. Most clients implement this fallback (`node-redis` `defineScript`, `ioredis` `defineCommand`).
+`SCRIPT LOAD src` returns the SHA-1 of the source; `EVALSHA sha …` runs it without resending the body. The cache is **volatile**: it is emptied on restart and by `SCRIPT FLUSH`, it keeps only the last 500 scripts that came with `EVAL` (since 7.4; scripts from `SCRIPT LOAD` stay), and a replica promoted after failover or a newly added Cluster node may not have it. Clients must handle `-NOSCRIPT` by falling back to `EVAL` (or `SCRIPT LOAD` then retry). The integration test shows `NOSCRIPT` before loading and the SHA equal to `sha1(source)`. Most clients implement this fallback (`node-redis` `defineScript`, `ioredis` `defineCommand`).
 
 ### 3.4 Determinism, replication and the sandbox
 
 **Then vs now: script replication.** Up to Redis 4, scripts were replicated _verbatim_: replicas and the AOF re-executed the script, so scripts had to be deterministic (no `TIME`, no `SRANDMEMBER` before writes, sorted output from set commands). Redis 3.2 introduced _effects replication_ (`redis.replicate_commands()`), 5.0 made it the default, and **7.0 removed verbatim replication**: the write commands a script performs are propagated wrapped in `MULTI/EXEC`. Consequence: scripts may call `TIME` and random commands freely today; but passing `now` as an argument (as `token_bucket.lua` does) still makes scripts testable and keeps a single clock authority.
 
-The sandbox forbids global variables (creating one raises an error), exposes only safe libraries (`base`, `table`, `string`, `math`, `struct`, `cjson`, `cmsgpack`, `bit`), and freezes time for expiry checks during execution ([module 03](03-keys-expiry-eviction-and-memory.md#13-time-inside-scripts-and-transactions)).
+The sandbox forbids global variables (creating one raises an error), exposes only safe libraries (`base`, `table`, `string`, `math`, `struct`, `cjson`, `cmsgpack`, `bit`, `os.clock`), and freezes time for expiry checks during execution ([module 03](03-keys-expiry-eviction-and-memory.md#13-time-inside-scripts-and-transactions)).
 
 #### Sandbox isolation and global variable protection
 
-Redis initializes an isolated Lua 5.1 VM instance (`luaCreateInterpreter`). Dangerous standard libraries (`os`, `io`, `debug`, and dynamic loading via `package.loadlib`) are expunged from the environment. To prevent scripts from polluting the global state across invocations, Redis installs metatable guards on the global environment table `_G`:
+Redis initializes an isolated Lua 5.1 VM instance (`luaCreateInterpreter`). Dangerous standard libraries (`io`, `debug`, and dynamic loading via `package.loadlib`) are expunged from the environment. Of `os`, only `os.clock` is left. Two guards keep scripts from changing the global state for the next call:
 
-```lua
-setmetatable(_G, {
-  __newindex = function(_, n)
-    error("Script attempted to create global variable '" .. tostring(n) .. "'", 2)
-  end,
-  __index = function(_, n)
-    error("Script attempted to access nonexistent global variable '" .. tostring(n) .. "'", 2)
-  end
-})
-```
+- The table of globals is read-only since 7.0. `count = 0` without `local` fails with `Attempt to modify a readonly table`.
+- Reading a name that does not exist fails with `Script attempted to access nonexistent global variable 'count'`.
 
-Every variable used within a script must be explicitly declared `local` (e.g. `local count = 0`). Attempting to assign `count = 0` triggers an immediate runtime error and halts execution.
+Every variable used within a script must be explicitly declared `local` (e.g. `local count = 0`).
 
 #### PRNG determinism and random seeds
 
-To prevent non-deterministic random state propagation during replication, Redis overrides Lua's native `math.random` and `math.randomseed`. The sandbox uses a distinct pseudo-random sequence seeded consistently. While modern command-effects replication has relaxed the need for deterministic script outputs, avoiding unseeded client-side random state ensures scripts produce predictable, auditable side effects.
+Redis replaces Lua's `math.random` and `math.randomseed` with its own generator. It starts from a fixed value, so after a restart the numbers come in the same order again. Never use it for tokens, passwords or a fair draw. Create such values in the client and pass them in `ARGV`.
 
 ### 3.5 Read-only scripts and script flags
 
-- `EVAL_RO`/`EVALSHA_RO` (7.0+) run scripts that must not write; they can be routed to replicas and pass `@read`-only ACLs.
+- `EVAL_RO`/`EVALSHA_RO` (7.0+) run scripts that must not write; they can be routed to replicas. They do **not** belong to the ACL category `@read`: a user needs `@scripting` or the command itself (`+eval_ro`), plus the commands that the script calls.
 - A **shebang** first line declares flags: `#!lua flags=no-writes,allow-stale`. Flags tell the server whether the script may run on a replica, under `maxmemory` pressure (`allow-oom`), or across slots in Cluster (`allow-cross-slot-keys`, discouraged).
 
 ---
@@ -199,7 +191,7 @@ redis.register_function{function_name = 'peek', callback = function(keys) return
 | Code sharing | None | Functions in one library share local helpers |
 | Cluster | Per node, on demand | Must be loaded on **every** primary (and is then replicated) |
 
-**Migration from `EVAL` to Functions**: wrap each script's body in a `register_function` callback (`KEYS` → `keys`, `ARGV` → `args`), load the library in the deployment pipeline (idempotently with `REPLACE`), switch callers to `FCALL`, and keep the library under version control with a version in its name or a `version()` function. Pitfall: during a rolling deploy old clients still `EVALSHA` the old scripts; keep both paths until the rollout completes. Valkey supports Functions with the same commands (it forked after 7.0).
+**Migration from `EVAL` to Functions**: wrap each script's body in a `register_function` callback (`KEYS` → `keys`, `ARGV` → `args`), load the library in the deployment pipeline (idempotently with `REPLACE`), switch callers to `FCALL`, and keep the library under version control, with its version in a `version()` function. The library name stays the same: `REPLACE` works by this name, and two libraries cannot register the same function. Pitfall: during a rolling deploy old clients still `EVALSHA` the old scripts; keep both paths until the rollout completes. Valkey supports Functions with the same commands (it forked after 7.0).
 
 The integration test loads a one-function library and calls it (7.0+).
 
@@ -207,7 +199,7 @@ The integration test loads a one-function library and calls it (7.0+).
 
 When registering functions inside a library, developers declare configuration flags in `redis.register_function`:
 
-- **`no-writes`**: Declares that the function performs only read operations. Enforced strictly at runtime: invoking any write command inside raises `-ERR Write commands not allowed from read-only scripts`. Functions declaring `no-writes` can be executed on read-only replicas using `FCALL_RO` and pass read-only ACL checks (`@read`).
+- **`no-writes`**: Declares that the function performs only read operations. Enforced strictly at runtime: invoking any write command inside raises `-ERR Write commands are not allowed from read-only scripts.` Functions declaring `no-writes` can be executed on read-only replicas using `FCALL_RO`.
 - **`allow-oom`**: Authorizes the function to execute even when Redis exceeds its configured `maxmemory` limit under a `noeviction` policy. Essential for data cleanup, compaction, and key pruning routines that must reclaim memory without being rejected by out-of-memory guards.
 - **`allow-stale`**: Permits function execution on replicas that are currently disconnected from their master or in an inconsistent synchronization state.
 - **`no-cluster`**: Restricts the function to standalone deployments, preventing unintended invocation in Redis Cluster environments.
@@ -217,7 +209,7 @@ When registering functions inside a library, developers declare configuration fl
 | Command | Purpose | Production Notes |
 | --- | --- | --- |
 | `FUNCTION LOAD [REPLACE] <code>` | Compiles and registers a new function library | Use `REPLACE` during deployment pipelines to update function definitions atomically. |
-| `FUNCTION LIST [LIBRARYNAME name] [WITHCODE]` | Inspects loaded libraries and exported function names | Returns engine version, description, and source code. |
+| `FUNCTION LIST [LIBRARYNAME name] [WITHCODE]` | Inspects loaded libraries and exported function names | Returns library name, engine, functions with their flags, and with `WITHCODE` the source code. |
 | `FUNCTION STATS` | Reports active running function, elapsed duration, and engine metrics | Used to detect running functions during incidents. |
 | `FUNCTION DELETE <library-name>` | Unloads a library and removes all its registered functions | Replicated to all replicas and appended to AOF. |
 | `FUNCTION DUMP` / `FUNCTION RESTORE` | Exports and imports binary serialized library definitions | Used for offline backups and cross-cluster migration. |
@@ -248,22 +240,22 @@ stateDiagram-v2
 
 - `SCRIPT KILL` (or `FUNCTION KILL`) stops a script **only if it has not written yet**: killing a script after a write would leave a half-applied operation, breaking the atomicity guarantee. Once it has written, the reply is `-UNKILLABLE`, and the only way out is waiting or `SHUTDOWN NOSAVE` (losing everything since the last persistence point).
 - The integration test lowers `busy-reply-threshold` to 100 ms on a dedicated server, shows other clients getting `BUSY`, kills a read-only loop, and shows `UNKILLABLE` for a loop that wrote first.
-- Sentinel and Cluster health checks also see `BUSY`; a long script can trigger a failover ([module 10](10-replication-and-sentinel.md#5-sentinel-quorum-failover-and-configuration-epochs)).
+- The pings of Sentinel also get `BUSY`; a long script can trigger a failover ([module 10](10-replication-and-sentinel.md#5-sentinel-quorum-failover-and-configuration-epochs)).
 
 ### 5.1 The script timeout hook and cooperative polling
 
 Redis enforces `busy-reply-threshold` (or `lua-time-limit`) by installing a Lua debug execution hook (`lua_sethook`). Every 100 000 Lua VM instructions, the hook evaluates elapsed execution time:
 
-1. **Threshold detection**: When running time exceeds `busy-reply-threshold`, Redis sets `server.script_caller->flags |= CLIENT_BLOCKED`.
+1. **Threshold detection**: When running time exceeds `busy-reply-threshold`, Redis sets the flag `SCRIPT_TIMEDOUT` in the run context of the script.
 2. **Cooperative polling (`processEventsWhileBlocked`)**: Rather than halting the Lua interpreter directly, the hook calls `processEventsWhileBlocked()` to process incoming network traffic on the event loop.
 3. **Rejection of regular commands**: All standard commands arriving from clients receive `-BUSY Redis is busy running a script. You can only call SCRIPT KILL or SHUTDOWN NOSAVE.`.
-4. **The `CLIENT_SCRIPT_HAS_WRITTEN` barrier**:
+4. **The `SCRIPT_WRITE_DIRTY` barrier**:
    - If the script has not performed any write commands (`redis.call` with mutating operations), `SCRIPT KILL` or `FUNCTION KILL` calls `lua_error` to terminate the script, returns an error reply to the script's caller, and restores normal server processing.
-   - If the script has executed even a single write mutation, Redis marks `server.script_caller->flags |= CLIENT_SCRIPT_HAS_WRITTEN`. Any invocation of `SCRIPT KILL` is rejected with:
+   - If the script has executed even a single write mutation, Redis sets the flag `SCRIPT_WRITE_DIRTY` in the run context. Any invocation of `SCRIPT KILL` is rejected with:
      ```text
      -UNKILLABLE Sorry the script already executed write commands against the dataset. You can either wait the script to finish or use SHUTDOWN NOSAVE.
      ```
-5. **Why rollback is impossible**: Because Redis does not maintain an undo log, killing a script after a write would leave the keyspace partially modified, corrupting application-level invariants. Furthermore, because write commands are propagated to replicas and the AOF only upon successful completion, killing the script would cause master and replica data to permanently diverge. The only remediation when a runaway write script hangs is issuing `SHUTDOWN NOSAVE`, discarding in-memory modifications and triggering a failover to a replica.
+5. **Why rollback is impossible**: Because Redis does not maintain an undo log, killing a script after a write would leave the keyspace partially modified, corrupting application-level invariants. The replicas and the AOF would receive the same half: the writes that ran are propagated also when a script ends with an error. The only remediation when a runaway write script hangs is issuing `SHUTDOWN NOSAVE`, discarding in-memory modifications and triggering a failover to a replica.
 
 Rules: keep scripts $O(1)$ or $O(\log N)$ in the data they touch; never loop over `KEYS`/`SMEMBERS` of unbounded collections inside a script; pass bounded batches from the client instead.
 
@@ -280,7 +272,7 @@ Rules: keep scripts $O(1)$ or $O(\log N)$ in the data they touch; never loop ove
 | Logic shared across services, deployed centrally | Function library |
 | Multi-key atomicity across Cluster slots | Not possible: co-locate keys with hash tags, or redesign ([module 11](11-redis-cluster.md#2-hash-tags-and-multi-key-operations)) |
 
-**Then vs now: single-command replacements.** Many classic scripts became commands: compare-and-delete → `DELEX key IFEQ v` (8.4); bounded increment with TTL → `INCREX` (8.8); `GET` + `EXPIRE` → `GETEX` (6.2); set-if-greater on a zset → `ZADD … GT` (6.2); conditional hash writes with TTL → `HSETEX` (8.0). Prefer commands where available (no script cache, visible in `SLOWLOG` and `COMMANDSTATS` by name), but keep script fallbacks if you also run Valkey or older Redis.
+**Then vs now: single-command replacements.** Many classic scripts became commands: compare-and-delete → `DELEX key IFEQ v` (8.4); bounded increment with TTL → `INCREX` (8.8); `GET` + `EXPIRE` → `GETEX` (6.2); set-if-greater on a zset → `ZADD … GT` (6.2); conditional hash writes with TTL → `HSETEX` (8.0). Prefer commands where available (no script cache, visible in `SLOWLOG` and `COMMANDSTATS` by name), but keep script fallbacks if you also run older servers. Valkey 9.2 has all of these.
 
 ### 6.1 Worked production atomic patterns
 
@@ -325,15 +317,15 @@ else
   last_ts = now
 end
 
+local allowed = 0
 if tokens >= requested then
   tokens = tokens - requested
-  redis.call('HMSET', KEYS[1], 'tokens', tokens, 'ts', last_ts)
-  redis.call('EXPIRE', KEYS[1], math.ceil(capacity / rate))
-  return {1, tostring(tokens)}
-else
-  redis.call('HMSET', KEYS[1], 'tokens', tokens, 'ts', last_ts)
-  return {0, tostring(tokens)}
+  allowed = 1
 end
+-- Write and expire in both cases, or a first request that is refused leaves a key without a TTL.
+redis.call('HSET', KEYS[1], 'tokens', tokens, 'ts', last_ts)
+redis.call('EXPIRE', KEYS[1], math.ceil(capacity / rate))
+return {allowed, tostring(tokens)}
 ```
 
 #### Pattern 3: Atomic balance transfer with negative balance protection
@@ -343,13 +335,18 @@ end
 -- KEYS[2]: destination account key
 -- ARGV[1]: transfer amount
 local amount = tonumber(ARGV[1])
-if amount <= 0 then
-  return redis.error_reply("Transfer amount must be positive")
+if not amount or amount <= 0 or amount % 1 ~= 0 then
+  return redis.error_reply("ERR amount must be a positive whole number")
 end
 
 local from_balance = tonumber(redis.call('GET', KEYS[1]) or "0")
 if from_balance < amount then
-  return redis.error_reply("Insufficient funds")
+  return redis.error_reply("ERR insufficient funds")
+end
+-- Check the destination too: if INCRBY failed, DECRBY would already be applied.
+local to_balance = tonumber(redis.call('GET', KEYS[2]) or "0")
+if not to_balance or to_balance % 1 ~= 0 then
+  return redis.error_reply("ERR destination is not a whole number")
 end
 
 redis.call('DECRBY', KEYS[1], amount)
@@ -384,10 +381,10 @@ end
 
 ## 7. Production failure modes
 
-1. **Silent partial transactions.** A client library that throws on the first error inside `EXEC` makes developers believe the transaction rolled back. It did not.
+1. **Silent partial transactions.** A client library that throws when there is an error inside `EXEC` makes developers believe the transaction rolled back. It did not.
 2. **Hidden `NOSCRIPT` outages.** After a failover, every `EVALSHA` fails until clients reload scripts; a client without fallback turns a 2-second failover into an outage.
 3. **`BUSY` cascade.** An unbounded loop in a script (iterating a collection that grew) blocks the server; health checks fail; Sentinel fails over; the new primary receives the same script from retries.
-4. **Undeclared keys in Cluster.** A script building key names from `ARGV` works in development (standalone) and fails with `CROSSSLOT` or, worse, touches keys on the wrong node in production.
+4. **Undeclared keys in Cluster.** A script building key names from `ARGV` works in development (standalone) and fails in Cluster with `Script attempted to access a non local key`. With plain `EVAL` it even works while both slots lie on one node, and fails after the next resharding.
 5. **Float truncation.** A script returning a computed rate `0.75` returns `0`. Return strings.
 6. **`WATCH` on a pooled connection.** `WATCH` on one connection and `MULTI` on another: the watch has no effect; the transaction always commits.
 
@@ -445,7 +442,7 @@ The invariant holds because both abort conditions are checked before the queue i
 ```text
 EVAL_SCRIPT(db, source, keys, args)
 1   load script into the Lua state with redis.call and redis.pcall bound to db
-2   // invariant: Redis→Lua conversions are lossy in documented ways: false is nil, true is 1, numbers truncate
+2   // invariant: conversions lose information: a null reply becomes false in Lua; returned to Redis, false is null, true is 1, numbers truncate
 3   result ← pcall(script, keys, args)
 4   if result is a Lua error then return RESP error reply (already-executed writes are not rolled back)
 5   // invariant: Lua→Redis conversion truncates numbers to integers and stops an array at the first nil
@@ -483,7 +480,7 @@ The invariants hold because the bridge functions perform explicit type conversio
 - **Previous module:** [Module 04: Caching Patterns](04-caching-patterns.md)
 - **Next module:** [Module 06: Pub/Sub, Streams and List Queues](06-messaging-pubsub-streams-and-queues.md)
 - **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 5 (MULTI/EXEC isolation, WATCH, Lua scripts, Functions, blocking risk).
-- **Cross-track ownership:** [data-systems · Module 05 §4: Concurrency Control Mechanisms](../../../architecture/data-systems/modules/05-transactions-acid-and-isolation-levels.md#4-concurrency-control-mechanisms) owns isolation and concurrency-control theory; this track adds Redis `MULTI`/`EXEC` without rollback, `WATCH` optimistic concurrency and Lua/Functions execution.
+- **More about the theory,** optional reading: [data-systems · Module 05 §4: Concurrency Control Mechanisms](../../../architecture/data-systems/modules/05-transactions-acid-and-isolation-levels.md#4-concurrency-control-mechanisms), about isolation and concurrency-control theory.
 
 ---
 
@@ -491,35 +488,42 @@ The invariants hold because the bridge functions perform explicit type conversio
 
 <details><summary>1. Does Redis `MULTI/EXEC` roll back if a command fails?</summary>
 
-No. Queue-time errors (unknown command, wrong arity) abort the whole transaction with `EXECABORT`. Runtime errors (wrong type, not an integer) are returned in the `EXEC` reply for that command, and all other commands, before and after it, are applied. It provides isolation (no interleaving), not all-or-nothing atomicity.
+No. Queue-time errors (unknown command, wrong arity) abort the whole transaction with `EXECABORT`. Runtime errors (wrong type, not an integer) are returned in the `EXEC` reply for that command, and all other commands, before and after it, are applied. It provides isolation (no interleaving), not all-or-nothing atomicity. See [§ 1.1](#11-operational-semantics).
+
 </details>
 
 <details><summary>2. How do you implement "decrement stock only if it is positive"?</summary>
 
-Simplest: a Lua script (`if tonumber(redis.call('GET', k)) > 0 then return redis.call('DECR', k) end return -1`). Alternatively `WATCH` + `GET` + `MULTI DECR EXEC` with a retry loop. Not `DECR` then "check and `INCR` back", which exposes negative values to other readers.
+Simplest: a Lua script (`if tonumber(redis.call('GET', KEYS[1]) or '0') > 0 then return redis.call('DECR', KEYS[1]) end return -1`; without `or '0'` a missing key raises an error). Alternatively `WATCH` + `GET` + `MULTI DECR EXEC` with a retry loop. Not `DECR` then "check and `INCR` back", which exposes negative values to other readers. See [§ 6.1](#61-worked-production-atomic-patterns).
+
 </details>
 
 <details><summary>3. What is the difference between `EVAL` scripts and Functions?</summary>
 
-Scripts are anonymous, cached by SHA-1, lost on restart, and shipped by every client (`NOSCRIPT` fallback needed). Functions (7.0+) are named libraries loaded once with `FUNCTION LOAD`, persisted in RDB/AOF and replicated, called with `FCALL`, and can share code; in Cluster they must be loaded on every primary.
+Scripts are anonymous, cached by SHA-1, lost on restart, and shipped by every client (`NOSCRIPT` fallback needed). Functions (7.0+) are named libraries loaded once with `FUNCTION LOAD`, persisted in RDB/AOF and replicated, called with `FCALL`, and can share code; in Cluster they must be loaded on every primary. See [§ 4](#4-functions-redis-70).
+
 </details>
 
 <details><summary>4. A script has been running for 10 seconds and every client gets `BUSY`. What can you do?</summary>
 
-`SCRIPT KILL` if the script has not written anything yet. If it has, the reply is `UNKILLABLE`: wait for it to finish, or `SHUTDOWN NOSAVE` and lose data since the last save, then fail over. Prevent it by bounding the work scripts do.
+`SCRIPT KILL` if the script has not written anything yet. If it has, the reply is `UNKILLABLE`: wait for it to finish, or `SHUTDOWN NOSAVE` and lose what is neither saved nor replicated, then fail over. Prevent it by bounding the work scripts do. See [§ 5](#5-blocking-risk-busy-scripts-and-script-kill).
+
 </details>
 
 <details><summary>5. Why must all keys be passed in `KEYS`?</summary>
 
-The server and Cluster clients use `KEYS` to route the script to the node that owns the keys and to check they share a slot; ACL key permissions are checked against them. Scripts that compute key names internally break in Cluster.
+The server and Cluster clients use `KEYS` to route the script to the node that owns the keys and to check they share a slot; ACL key permissions are checked against them. Scripts that compute key names internally break in Cluster. See [§ 3.1](#31-semantics).
+
 </details>
 
 <details><summary>6. Can a Lua script call `TIME` or `SRANDMEMBER` and then write?</summary>
 
-Yes on modern Redis: since 7.0 only effects replication exists, so replicas receive the resulting writes, not the script. Before 5.0 (verbatim replication by default) it was forbidden because replicas would compute different results.
+Yes on modern Redis: since 7.0 only effects replication exists, so replicas receive the resulting writes, not the script. Before 5.0 (verbatim replication by default) it was forbidden because replicas would compute different results. See [§ 3.4](#34-determinism-replication-and-the-sandbox).
+
 </details>
 
 <details><summary>7. When is `WATCH` a bad choice?</summary>
 
-Under high contention on the watched key (constant retries), when the transaction must read many keys (each must be watched), or when you use a connection pool and cannot pin `WATCH` and `EXEC` to one connection. A script avoids all three.
+Under high contention on the watched key (constant retries), when the transaction must read many keys (each must be watched), or when you use a connection pool and cannot pin `WATCH` and `EXEC` to one connection. A script avoids all three. See [§ 2](#2-watch-optimistic-concurrency-check-and-set).
+
 </details>

@@ -139,3 +139,34 @@ test('WAITAOF (7.2+) confirms local fsync of the write', async (t) => {
   const r = (await c.sendCommand(['WAITAOF', '1', '0', '2000'])) as number[];
   assert.equal(r[0], 1); // fsynced locally
 });
+
+test('BACKUP (8.10+): writes after START and before SEAL are in the restored server', async (t) => {
+  const s = await getServer();
+  if (typeof s === 'string') return t.skip(s);
+  if (!needVersion(t, s, '8.10.0')) return;
+  if (!s.spawnExtra) return t.skip('needs REDIS_SERVER_BIN to start a second server');
+  const source = await s.spawnExtra(['--appendonly', 'no', '--save', '']);
+  t.after(() => source.stop());
+  const c = createClient({ url: source.url, RESP: 2 });
+  c.on('error', () => {});
+  await c.connect();
+  t.after(() => c.destroy());
+  await c.sendCommand(['SET', 'before', '1']);
+  await c.sendCommand(['BACKUP', 'START']);
+  await waitFor(async () =>
+    /incrementing/.test(JSON.stringify(await c.sendCommand(['BACKUP', 'STATUS']))),
+  );
+  await c.sendCommand(['SET', 'during', '1']);
+  await c.sendCommand(['BACKUP', 'SEAL']);
+  await c.sendCommand(['SET', 'after', '1']);
+  const files = (await c.sendCommand(['BACKUP', 'LIST'])) as unknown as string[];
+  const manifest = JSON.stringify(files).match(/[^"]+\.manifest/)![0];
+
+  const restored = await s.spawnExtra(['--preload-file', `aof:${manifest}`]);
+  t.after(() => restored.stop());
+  const r = createClient({ url: restored.url, RESP: 2 });
+  r.on('error', () => {});
+  await r.connect();
+  t.after(() => r.destroy());
+  assert.deepEqual(await r.sendCommand(['MGET', 'before', 'during', 'after']), ['1', '1', null]);
+});

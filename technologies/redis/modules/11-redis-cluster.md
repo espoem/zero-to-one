@@ -3,9 +3,9 @@
 Redis Cluster shards one keyspace across several primaries, each with replicas, without a proxy and without an external coordinator. Clients talk directly to the node that owns a key; nodes gossip over a cluster bus, detect failures, and promote replicas. The design is deliberately simple: a fixed set of 16 384 hash slots, asynchronous replication, "last failover wins". This module explains the slot space and hash tags, the `MOVED`/`ASK` redirection protocol and how clients use it, resharding (including atomic slot migration in Redis 8.4+ and Valkey 9.0), failover, and the consistency the design deliberately does not give.
 
 > [!NOTE]
-> Partitioning theory (hash vs range, consistent hashing, rebalancing, request routing) is owned by [data-systems M08](../../../architecture/data-systems/modules/08-partitioning-sharding-and-routing.md); consistent-hashing algorithms by [dsa M13](../../../algorithms/dsa/modules/13-probabilistic-data-structures-and-randomized-algorithms.md#5-consistent-hashing-algorithms). Redis Cluster uses neither consistent hashing nor a ring: it uses a fixed slot table, a form of the "fixed number of partitions" strategy.
+> **Two ways to spread keys over servers.** With **consistent hashing**, servers and keys are placed on a ring, and a key belongs to the next server on it. With a **fixed number of partitions**, a key belongs to one of many partitions, and a table says which server holds which partition. Redis Cluster does the second: 16 384 slots and a table that every node knows.
 
-**Executable proofs:** [`examples/ts/11-cluster.test.ts`](../examples/ts/11-cluster.test.ts) with [`lib/cluster.ts`](../examples/ts/lib/cluster.ts) (CRC16, hash tags, a simulated cluster with migration and a redirect-following client); [`examples/ts/integration/11-cluster.test.ts`](../examples/ts/integration/11-cluster.test.ts) (builds a real 3-node cluster from spawned processes; ran green on 7.0.15). [`docker-compose.yml`](../docker-compose.yml) has a 6-node profile for the owner's machine.
+**Executable proofs:** [`examples/ts/11-cluster.test.ts`](../examples/ts/11-cluster.test.ts) with [`lib/cluster.ts`](../examples/ts/lib/cluster.ts) (CRC16, hash tags, a simulated cluster with migration and a redirect-following client); [`examples/ts/integration/11-cluster.test.ts`](../examples/ts/integration/11-cluster.test.ts) (builds a real 3-node cluster from spawned processes). [`docker-compose.yml`](../docker-compose.yml) has a profile with 6 nodes.
 
 ---
 
@@ -39,9 +39,9 @@ The table below catalogs standard test vectors verified across Redis implementat
 | --- | --- | --- | --- |
 | `""` (empty string) | `0x0000` | 0 | 0 |
 | `"123456789"` (standard check) | `0x31C3` | 12739 | 12739 |
-| `"redis"` | `0xA39E` | 41886 | 9118 |
-| `"foobar"` | `0xBD73` | 48499 | 15731 |
-| `"user:1000"` | `0x7E15` | 32277 | 15893 |
+| `"redis"` | `0x047F` | 1151 | 1151 |
+| `"foobar"` | `0xB025` | 45093 | 12325 |
+| `"user:1000"` | `0x4671` | 18033 | 1649 |
 
 The table below contrasts the 16 384 fixed-slot partition strategy with traditional consistent-hashing rings:
 
@@ -103,10 +103,10 @@ sequenceDiagram
     participant S as Source Node (Owner)
     participant T as Target Node (Importing)
 
-    Note over S,T: Slot 3999 is migrating from Source to Target
+    Note over S,T: Slot 2200 is migrating from Source to Target
     C->>S: GET order:3999
     Note over S: Key already migrated to Target!
-    S-->>C: -ASK 3999 127.0.0.1:7001
+    S-->>C: -ASK 2200 127.0.0.1:7001
     Note over C: Client sends ASKING one-time flag before command
     C->>T: ASKING
     T-->>C: +OK
@@ -115,7 +115,7 @@ sequenceDiagram
     Note over C: Client retains original slot map pointing to Source!
 ```
 
-If the client omitted `ASKING` in step 3, Node T would observe that it is not yet the authoritative owner of slot 3999 and would reply `-MOVED 3999 127.0.0.1:7000`, creating an infinite redirection loop.
+If the client omitted `ASKING` in step 3, Node T would observe that it is not yet the authoritative owner of slot 2200 and would reply `-MOVED 2200 127.0.0.1:7000`, creating an infinite redirection loop.
 
 ### 3.2 Client algorithm
 
@@ -144,11 +144,11 @@ CLUSTER-EXECUTE(cmd, key):
          asking ← true              ▷ Set flag for target node only; DO NOT update SLOT-MAP
          continue
      if r is -TRYAGAIN:
-         sleep(10ms * attempts)     ▷ Multi-key operation split across migrating boundaries
+         sleep(10ms * attempts); node ← SLOT-MAP[slot]     ▷ Multi-key operation split across migrating boundaries
          continue
      if r is -CLUSTERDOWN:
          sleep(50ms)
-         refresh SLOT-MAP via seed nodes
+         refresh SLOT-MAP via seed nodes; node ← SLOT-MAP[slot]
          continue
      return r
 ```
@@ -188,7 +188,7 @@ sequenceDiagram
     Op->>S: CLUSTER SETSLOT 1234 MIGRATING <target-id>
     loop until the slot is empty
         Op->>S: CLUSTER GETKEYSINSLOT 1234 100
-        Op->>S: MIGRATE <target> 0 "" 5000 KEYS k1 … k100
+        Op->>S: MIGRATE <host> <port> "" 0 5000 KEYS k1 … k100
         Note over S,T: each MIGRATE is DUMP + RESTORE + DEL, atomic per key, blocking both nodes
     end
     Op->>T: CLUSTER SETSLOT 1234 NODE <target-id>
@@ -203,11 +203,19 @@ Detailed state progression during key-by-key migration:
 2. Source is set to `MIGRATING`: If a requested key in slot 1234 exists locally, it executes normally; if missing, it replies `-ASK 1234 <target>`.
 3. Keys are extracted in batches using `CLUSTER GETKEYSINSLOT 1234 100`.
 4. `MIGRATE` executes: Source serializes value via `DUMP`, transmits payload over socket, Target runs `RESTORE`, Target ACKs, Source runs `DEL`. Both event loops block during the exchange.
-5. Final cutover: `CLUSTER SETSLOT 1234 NODE <target-id>` is broadcast, incrementing the target's `configEpoch`.
+5. Final cutover: `CLUSTER SETSLOT 1234 NODE <target-id>` goes to the target first, which raises its `configEpoch` and tells the others over the bus, and then to the source.
 
 ### 4.2 Atomic slot migration (Redis 8.4+, Valkey 9.0)
 
-Redis 8.4 added `CLUSTER MIGRATION` and Valkey 9.0 independently added atomic slot migration. Instead of moving keys one by one with redirections, the source streams the whole slot (Valkey describes it as using the AOF format and sending large collections item by item rather than as one blob) while keeping ownership; ownership flips once, when the target has everything. Clients see no `ASK` redirections, big keys no longer block, and an interrupted migration does not leave half-moved slots. Redis 8.10 made `redis-cli --cluster reshard` and `rebalance` use the server-side mechanism. Caveat from the 8.4 notes: Query Engine and multi-series time-series queries (`FT.SEARCH`, `FT.AGGREGATE`, `TS.MRANGE` …) may return partial results or duplicates while a migration runs. The exact command syntax differs between Redis and Valkey; this track does not execute either (the local server is 7.0.15), so treat them as **unverified by execution**.
+Redis 8.4 added `CLUSTER MIGRATION` and Valkey 9.0 independently added atomic slot migration. Instead of moving keys one by one with redirections, the source streams the whole slot (Valkey describes it as using the AOF format and sending large collections item by item rather than as one blob) while keeping ownership; ownership flips once, when the target has everything. Clients see no `ASK` redirections, big keys no longer block, and an interrupted migration does not leave half-moved slots. Redis 8.10 made `redis-cli --cluster reshard` and `rebalance` use the server-side mechanism. Caveat from the 8.4 notes: Query Engine and multi-series time-series queries (`FT.SEARCH`, `FT.AGGREGATE`, `TS.MRANGE` …) may return partial results or duplicates while a migration runs.
+
+```text
+# On the node that should get the slots:
+CLUSTER MIGRATION IMPORT 0 1000                # answers with the ID of the task
+CLUSTER MIGRATION STATUS ID <task>             # "completed" at the end
+```
+
+The commands of Redis and Valkey differ. The integration test `CLUSTER MIGRATION (8.4+): a slot moves in one step while clients keep writing` moves a slot while a client increments a counter in it, and finds every confirmed increment on the new node.
 
 ---
 
@@ -217,18 +225,18 @@ Redis 8.4 added `CLUSTER MIGRATION` and Valkey 9.0 independently added atomic sl
 
 Nodes monitor one another over the cluster bus (default: data port + 10 000, e.g. 16379, or configured via `cluster-port`). Nodes communicate using a binary framing protocol rather than RESP.
 
-The packet layout on the cluster bus begins with a fixed 436-byte header:
+Every packet begins with a fixed header of 2 256 bytes. Most of it is the slot bitmap (the fields are shown in order, some small ones are left out):
 
 ```text
 +-------------------+--------------------+--------------------+--------------------+
-| Magic: "RCmb"     | Total Length (u32) | Message Type (u16) | Port (u16)         |
-| (4 bytes ASCII)   | (Big Endian)       | (PING/PONG/MEET)   | (TCP data port)    |
+| Magic: "RCmb"     | Total Length (u32) | Version, Port      | Message Type (u16) |
+| (4 bytes ASCII)   | (Big Endian)       | (u16 each)         | (PING/PONG/MEET)   |
 +-------------------+--------------------+--------------------+--------------------+
-| Sender Node ID    | Sender configEpoch | Sender currentEpoch| Sender Flags       |
-| (40 bytes hex)    | (u64 Big Endian)   | (u64 Big Endian)   | (u16 bitmask)      |
+| currentEpoch      | configEpoch        | Replication Offset | Sender Node ID     |
+| (u64 Big Endian)  | (u64 Big Endian)   | (u64 Big Endian)   | (40 bytes hex)     |
 +-------------------+--------------------+--------------------+--------------------+
-| Slot Bitmap       | Cluster Bus Port   | Gossip Payload     | Optional Signature |
-| (2 048 bytes)     | (u16 Big Endian)   | (Array of entries) | (TLS / Auth)       |
+| Slot Bitmap       | Primary ID, own IP | Bus Port, Flags,   | Payload, for       |
+| (2 048 bytes)     | (40 + 46 bytes)    | Cluster State      | example gossip     |
 +-------------------+--------------------+--------------------+--------------------+
 ```
 
@@ -243,15 +251,16 @@ The table below catalogs primary packet types exchanged over the cluster bus:
 | `CLUSTERMSG_TYPE_PUBLISH` | 4 | Legacy cluster-wide Pub/Sub message propagation |
 | `CLUSTERMSG_TYPE_FAILOVER_AUTH_REQUEST` | 5 | Replica requesting master votes for failover promotion |
 | `CLUSTERMSG_TYPE_FAILOVER_AUTH_ACK` | 6 | Master granting vote to requesting replica |
-| `CLUSTERMSG_TYPE_UPDATE` | 7 | Broadcast forcing a node to adopt a higher configEpoch |
+| `CLUSTERMSG_TYPE_UPDATE` | 7 | Sent to one node that claims slots with an old epoch, with the newer owner |
 | `CLUSTERMSG_TYPE_MFSTART` | 8 | Coordinated manual failover initiation |
+| `CLUSTERMSG_TYPE_PUBLISHSHARD` | 10 | Sharded Pub/Sub message, sent only inside the shard |
 
 Each gossip section entry is 104 bytes and contains the observed state of a peer:
 
 - Peer Node ID (40 bytes).
-- Current IP and Port (16 bytes).
-- PFAIL / FAIL flags (2 bytes).
-- Ping and Pong timestamps (16 bytes).
+- Times of the last ping and pong (4 bytes each).
+- IP address (46 bytes), data port and bus port (2 bytes each).
+- Flags, among them PFAIL and FAIL (2 bytes), a second data port (2 bytes) and 2 unused bytes.
 
 Failure detection and promotion proceed through precise algorithmic steps:
 
@@ -307,7 +316,7 @@ Redis Cluster uses asynchronous replication, so the spec is explicit that it **d
 - **Replica migration**: `cluster-migration-barrier` lets surplus replicas move to orphaned primaries automatically.
 - **Hot slots**: `CLUSTER SLOT-STATS` (8.2+) shows per-slot CPU and traffic; move hot slots to a less loaded node, or fix the key design.
 - **Per-node features**: keyspace notifications, client tracking, script cache, Functions (must be loaded on every primary), `KEYS`/`SCAN` (per node) and `FLUSHALL` are per node; tools must iterate all primaries.
-- **Security**: the cluster bus has no authentication unless `tls-cluster` is enabled. The September 2026 security releases (8.10.2 and back-ports) added `cluster-bus-port-protected-mode` (default `no`) to require TLS authentication on the bus; keep the bus port on a private network either way ([module 12](12-operations-security-observability-and-valkey.md#3-tls)).
+- **Security**: the cluster bus has no authentication unless `tls-cluster` is enabled. Any host that reaches the bus port can join and change the slot map. Since 8.12, a node therefore does not start in cluster mode without `tls-cluster yes`. If a private network protects the bus, say so with `cluster-bus-port-protected-mode no`; from 8.10.2 to the end of 8.10 this option existed but was `no` by default. Plan this step before an upgrade, otherwise the first restarted node stays down (test `negative: since 8.12, a cluster node does not start with an open bus`) ([module 12](12-operations-security-observability-and-valkey.md#3-tls)).
 
 CLI administrative runbook reference:
 
@@ -329,7 +338,7 @@ redis-cli --cluster reshard 127.0.0.1:7000 --cluster-from <node-a-id> --cluster-
 
 ## 7. Sentinel vs Cluster vs a proxy
 
-| Architectural property | Sentinel + replicas | Redis Cluster | Proxy (Envoy, twemproxy, AWS MemoryDB proxy) |
+| Architectural property | Sentinel + replicas | Redis Cluster | Proxy (Envoy, twemproxy) |
 | --- | --- | --- | --- |
 | Sharding support | None (single primary keyspace) | Built in (16 384 fixed hash slots) | Yes (consistent hashing or range sharding) |
 | Multi-key atomicity | Unrestricted across entire keyspace | Restricted strictly to single hash slot (`-CROSSSLOT`) | Usually single backend shard only |
@@ -337,7 +346,7 @@ redis-cli --cluster reshard 127.0.0.1:7000 --cluster-from <node-a-id> --cluster-
 | Failover coordinator | External quorum of Sentinel daemons | Internal majority election via cluster bus | Managed by external orchestrator or proxy |
 | Network latency penalty | Zero additional network hops | Zero additional hops on cache hit; 1 hop on `MOVED` | +1 network hop on every request |
 | Numbered databases | 16 databases (`SELECT 0..15`) | Database 0 only (Valkey 9 supports numbered DBs) | Usually database 0 only |
-| Pub/Sub scaling | Broadcast across all nodes | Sharded Pub/Sub (`SPUBLISH`, `SSUBSCRIBE`) in 7.0+ | Broadcast across all proxy backends |
+| Pub/Sub scaling | One primary and its replicas | Sharded Pub/Sub (`SPUBLISH`, `SSUBSCRIBE`) in 7.0+ | Depends on the proxy; twemproxy has no Pub/Sub |
 
 Pick Sentinel while the dataset and write load fit one primary; Cluster beyond that; a proxy when clients cannot be cluster-aware.
 
@@ -345,7 +354,7 @@ Pick Sentinel while the dataset and write load fit one primary; Cluster beyond t
 
 ## 8. Valkey 9: atomic slot migration and numbered databases in cluster mode
 
-Valkey 9.0 (announced October 2025) shipped two cluster features Redis does not have in the same form: **atomic slot migration** (§ 4.2) and **numbered databases in cluster mode** (so `SELECT` works and applications that used multiple DBs can move to a cluster without rewriting keys). Valkey's announcement also claims clusters of up to 2 000 nodes and over 1 billion requests per second; treat vendor scale numbers as marketing until reproduced. Valkey 9.2 release candidates add prioritisation of cluster and replication traffic and optional replication throttling. The integration test that asserts `SELECT` is refused skips itself on Valkey for this reason.
+Valkey 9.0 (announced October 2025) shipped two cluster features Redis does not have in the same form: **atomic slot migration** (§ 4.2) and **numbered databases in cluster mode** (so `SELECT` works and applications that used multiple DBs can move to a cluster without rewriting keys). Valkey's announcement also claims clusters of up to 2 000 nodes and over 1 billion requests per second; treat vendor scale numbers as marketing until reproduced. Valkey 9.2 adds prioritisation of cluster and replication traffic and optional replication throttling. The integration test that asserts `SELECT` is refused skips itself on Valkey for this reason.
 
 ---
 
@@ -355,14 +364,14 @@ Valkey 9.0 (announced October 2025) shipped two cluster features Redis does not 
 2. **Hot slot from an over-broad hash tag** (§ 2).
 3. **Big keys block migration**: `MIGRATE` of a multi-GB key stalls two nodes; split big keys first, or use atomic slot migration.
 4. **Clients behind NAT** receive unreachable addresses in `MOVED`; configure announce addresses or hostnames.
-5. **Full-coverage outage**: one shard with no healthy replica takes the whole cluster down under `cluster-require-full-coverage yes`.
+5. **Full-coverage outage**: one shard that loses its primary and has no healthy replica takes the whole cluster down under `cluster-require-full-coverage yes`.
 6. **Stale slot maps** in clients that do not refresh on `MOVED`: every request pays a redirection.
 7. **Lost writes after partitions** longer than `cluster-node-timeout`.
 8. **Unprotected cluster bus**: any host reaching the bus port can join the cluster unless TLS cluster authentication is enforced.
 9. **Cluster bus broadcast storm**: On large clusters (> 500 nodes), aggressive ping rates or frequent link flapping cause gossip bus CPU and network bandwidth saturation.
 10. **Split-brain election failure during symmetric network cuts**: Replicas cannot gather votes from a majority of primaries, leaving slots uncovered and triggering `CLUSTERDOWN`.
 11. **Redirection storm after mass failover**: Multiple nodes failing simultaneously cause thousands of concurrent client reconnections and `CLUSTER SHARDS` floods, exhausting server CPU.
-12. **Half-migrated slots left orphaned**: A resharding script terminated with `SIGKILL` leaves the source node in `MIGRATING` and target in `IMPORTING`, rejecting multi-key queries with `-TRYAGAIN` until repaired via `redis-cli --cluster fix`.
+12. **Half-migrated slots left orphaned**: A resharding script terminated with `SIGKILL` leaves the source node in `MIGRATING` and target in `IMPORTING`, rejecting multi-key queries with `-TRYAGAIN` until repaired via `redis-cli --cluster fix <host>:<port>`.
 
 ---
 
@@ -376,8 +385,8 @@ Valkey 9.0 (announced October 2025) shipped two cluster features Redis does not 
 | `MOVED` updates the map, `ASK` does not; `ASKING` required | `MOVED updates …`, `ASK during migration …` | `negative: … MOVED …`, `ASK during a manual slot migration …` |
 | `SELECT` refused in Redis Cluster | — | `negative: SELECT is refused …` (**integration-only**) |
 | Cluster clients route transparently | simulated client | `a cluster client follows redirections …` |
-| Election delay, last failover wins | two tests | — (automatic failover and write loss under partition: **compose cluster profile + network partition, not executed**) |
-| Atomic slot migration (8.4+/Valkey 9) | — | **not executed** (needs 8.4+) |
+| Election delay, last failover wins | two tests | — (automatic failover and write loss under partition: **needs a network partition, not tested here**) |
+| Atomic slot migration (8.4+/Valkey 9) | — | `CLUSTER MIGRATION (8.4+) …` (Redis only) |
 
 ---
 
@@ -416,7 +425,7 @@ CLUSTER_ROUTE(cluster, client, cmd, key, value)
 3       // invariant: MOVED permanently updates map[slot] to the target, while ASK redirects one request
 4       //            with ASKING and leaves the cached slot map unchanged
 5       reply ← node.EXEC(cmd, key, value, asking); asking ← false
-6       if reply starts with 'MOVED' then map[slot] ← target; node ← target; continue
+6       if reply starts with 'MOVED' then client.map[slot] ← target; node ← target; continue
 7       if reply starts with 'ASK' then node ← target; asking ← true; continue
 8       return reply
 9   error 'too many redirections'
@@ -453,8 +462,8 @@ The invariant holds because the client updates the slot map only on a permanent 
 - **Previous module:** [Module 10: Replication and Sentinel](10-replication-and-sentinel.md)
 - **Next module:** [Module 12: Operations, Security, Observability and Valkey Delta](12-operations-security-observability-and-valkey.md)
 - **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 11 (16 384 slots, hash tags, MOVED/ASK, resharding, failover, Valkey 9 cluster delta).
-- **Cross-track ownership:** [data-systems · Module 08 §1: Partitioning Strategies: Range, Hash, and Consistent Hashing](../../../architecture/data-systems/modules/08-partitioning-sharding-and-routing.md#1-partitioning-strategies-range-hash-and-consistent-hashing) owns partitioning and sharding theory; this track adds the fixed slot space, hash tags and `MOVED`/`ASK`.
-- **Cross-track ownership:** [data-systems · Module 08 §4: Request Routing Architectures](../../../architecture/data-systems/modules/08-partitioning-sharding-and-routing.md#4-request-routing-architectures) owns routing architecture theory; this track adds cluster-aware client slot maps and migration redirection.
+- **More about the theory,** optional reading: [data-systems · Module 08 §1: Partitioning Strategies: Range, Hash, and Consistent Hashing](../../../architecture/data-systems/modules/08-partitioning-sharding-and-routing.md#1-partitioning-strategies-range-hash-and-consistent-hashing), about partitioning and sharding theory.
+- **More about the theory,** optional reading: [data-systems · Module 08 §4: Request Routing Architectures](../../../architecture/data-systems/modules/08-partitioning-sharding-and-routing.md#4-request-routing-architectures), about routing architecture theory.
 
 ---
 
@@ -462,35 +471,42 @@ The invariant holds because the client updates the slot map only on a permanent 
 
 <details><summary>1. How does Redis Cluster decide which node stores a key?</summary>
 
-`CRC16(key) mod 16384` (XMODEM CRC16), hashing only the hash tag between the first `{` and the following `}` if present and non-empty. Each of the 16 384 slots is owned by one primary; clients cache the slot map and send commands directly to the owner.
+`CRC16(key) mod 16384` (XMODEM CRC16), hashing only the hash tag between the first `{` and the following `}` if present and non-empty. Each of the 16 384 slots is owned by one primary; clients cache the slot map and send commands directly to the owner. See [§ 1](#1-the-slot-space).
+
 </details>
 
 <details><summary>2. Why 16 384 slots and not consistent hashing?</summary>
 
-The heartbeat carries a bitmap of owned slots: 16 384 bits is 2 KB per message, while 65 536 would be 8 KB; 16 384 is ample granularity for up to ~1 000 primaries. A fixed slot table makes ownership explicit and rebalancing a matter of moving whole slots.
+The heartbeat carries a bitmap of owned slots: 16 384 bits is 2 KB per message, while 65 536 would be 8 KB; 16 384 is ample granularity for up to ~1 000 primaries. A fixed slot table makes ownership explicit and rebalancing a matter of moving whole slots. See [§ 1](#1-the-slot-space).
+
 </details>
 
 <details><summary>3. MOVED vs ASK?</summary>
 
-`MOVED`: the slot permanently lives elsewhere; retry there and update the slot map. `ASK`: the slot is mid-migration and this key is on the target; send this one request there preceded by `ASKING`, and do not update the map.
+`MOVED`: the slot permanently lives elsewhere; retry there and update the slot map. `ASK`: the slot is mid-migration and this key is on the target; send this one request there preceded by `ASKING`, and do not update the map. See [§ 3.1](#31-the-protocol).
+
 </details>
 
 <details><summary>4. How do you do an atomic transfer between two accounts in Redis Cluster?</summary>
 
-Put both keys in one slot with a hash tag (`acct:{user42}:a`, `acct:{user42}:b`) and use a script or `MULTI`. If the accounts belong to different users and cannot share a tag, Cluster cannot do it atomically: use a database transaction, or a saga with idempotent steps.
+Put both keys in one slot with a hash tag (`acct:{user42}:a`, `acct:{user42}:b`) and use a script or `MULTI`. If the accounts belong to different users and cannot share a tag, Cluster cannot do it atomically: use a database transaction, or a saga with idempotent steps. See [§ 2](#2-hash-tags-and-multi-key-operations).
+
 </details>
 
 <details><summary>5. Can Redis Cluster lose acknowledged writes?</summary>
 
-Yes: asynchronous replication means a promoted replica may miss recent writes, and a primary on the minority side of a partition accepts writes until `cluster-node-timeout`, which are discarded if its slots fail over. `WAIT` narrows but does not close the window.
+Yes: asynchronous replication means a promoted replica may miss recent writes, and a primary on the minority side of a partition accepts writes until `cluster-node-timeout`, which are discarded if its slots fail over. `WAIT` narrows but does not close the window. See [§ 5.2](#52-what-can-be-lost).
+
 </details>
 
 <details><summary>6. What changed with atomic slot migration?</summary>
 
-Redis 8.4 (`CLUSTER MIGRATION`) and Valkey 9.0 move a whole slot as a stream while the source keeps serving it, then flip ownership once: no `ASK` redirections, no per-key `MIGRATE` stalls on big keys, no half-migrated slots after an operator crash. Search and multi-series queries may see partial results during the move on Redis 8.4.
+Redis 8.4 (`CLUSTER MIGRATION`) and Valkey 9.0 move a whole slot as a stream while the source keeps serving it, then flip ownership once: no `ASK` redirections, no per-key `MIGRATE` stalls on big keys, no half-migrated slots after an operator crash. Search and multi-series queries may see partial results during the move on Redis 8.4. See [§ 4.2](#42-atomic-slot-migration-redis-84-valkey-90).
+
 </details>
 
 <details><summary>7. Your cluster is `CLUSTER DOWN` although only one shard failed. Why?</summary>
 
-`cluster-require-full-coverage yes` (default) stops all queries when any slot is uncovered (a primary with no replica able to take over). Set it to `no` to keep serving the covered slots, add replicas, and spread them across failure domains.
+`cluster-require-full-coverage yes` (default) stops all queries when any slot is uncovered (a failed primary with no replica able to take over). Set it to `no` to keep serving the covered slots, add replicas, and spread them across failure domains. See [§ 6](#6-operating-a-cluster).
+
 </details>

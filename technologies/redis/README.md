@@ -1,21 +1,21 @@
 # Redis 8 (with Valkey 9 deltas)
 
-> **Verified against Redis Open Source 8.10.3 (2026-10-26; Docker `redis:8.10.3`), Valkey 9.1.3 (2026-10-26; `valkey/valkey:9.1.3`), node-redis (`redis` on npm) 6.3.1, testcontainers 12.2.1, TypeScript 7.1.2, Node 26.12.1 on 2026-12-21.** Integration tests were executed while authoring against a local Redis 7.0.15 binary only; tests that need 7.2+/8.x skip with a message there and must be run against the pinned 8.10.3 image (see [Running the examples](#running-the-examples)).
+> **Verified against Redis Open Source 8.12.2, Valkey 9.2.2, node-redis (`redis` on npm) 6.4.0, testcontainers 12.2.3, TypeScript 7.1.2, Node 26.15.1 on 2026-12-24.** All integration tests ran against both servers. On Redis none is skipped; on Valkey the tests of Redis-only features are skipped.
 
 Redis is a single-threaded, in-memory **data-structure server**: typed values, atomic commands, a simple wire protocol, with persistence, replication and clustering layered on top. Since 8.0, Redis Open Source also includes the former Redis Stack modules (Query Engine, JSON, time series, probabilistic types) and Vector Sets, under a choice of RSALv2, SSPLv1 or AGPLv3. Valkey is the BSD-licensed Linux Foundation fork of Redis 7.2.4. This track teaches Redis 8.x as one progressive narrative from the execution model to production operations, and marks every place where Valkey 9.x differs.
 
 ## Prerequisites
 
 - TypeScript/Node.js basics (the examples are TypeScript run by `node --test`).
-- Hash tables, skip lists and probabilistic structures at the level of [`algorithms/dsa`](../../algorithms/dsa/README.md); replication, partitioning and caching theory at the level of [`architecture/data-systems`](../../architecture/data-systems/README.md); locks, leases and delivery semantics from [`architecture/distributed-systems`](../../architecture/distributed-systems/README.md). This track links to them instead of repeating them.
+- Nothing else: every module explains the ideas it needs. The links to other tracks are extras.
 
 ## Syllabus
 
 | # | Module | Core topics |
 | --- | --- | --- |
 | 01 | [Execution model, architecture, RESP, licensing](modules/01-model-architecture-and-protocol.md) | Event loop, what runs off the main thread, latency model, pipelining, RESP2/RESP3 byte by byte, connections and key specs, Redis vs Valkey licensing (Then vs now 7.2 → 7.4 → 8.0) |
-| 02 | [Data types, encodings, complexity](modules/02-core-data-types-encodings-and-complexity.md) | Type system, Big-O per command, SDS/listpack/intset/dict/skiplist with spans, thresholds and the one-way rule, bitmaps, HLL, geo, hash-field TTL, 8.x additions, modelling guide |
-| 03 | [Keys, expiry, eviction, memory](modules/03-keys-expiry-eviction-and-memory.md) | TTL semantics, lazy and active expiry, approximated LRU and LFU, 8.6 LRM, memory accounting, `SCAN`'s reverse-binary cursor, `UNLINK` and lazy free |
+| 02 | [Data types, encodings, complexity](modules/02-core-data-types-encodings-and-complexity.md) | Type system, Big-O per command, SDS/listpack/intset/dict, B+ tree and skiplist, thresholds and the one-way rule, bitmaps, HLL, geo, hash-field TTL, 8.x additions, modelling guide |
+| 03 | [Keys, expiry, eviction, memory](modules/03-keys-expiry-eviction-and-memory.md) | TTL semantics, lazy and active expiry, approximated LRU and LFU, 8.6 LRM, 8.12 `BLESS`, memory accounting, `SCAN`'s reverse-binary cursor, `UNLINK` and lazy free |
 | 04 | [Caching patterns](modules/04-caching-patterns.md) | Cache-aside done properly, stampede protection, negative caching, XFetch, dual-write races, client-side caching with `CLIENT TRACKING` |
 | 05 | [Transactions, Lua and Functions](modules/05-transactions-scripting-and-functions.md) | `MULTI/EXEC` without rollback, `WATCH`, `EVAL`/`EVALSHA`, conversions, effects replication, Functions, `BUSY`/`SCRIPT KILL` |
 | 06 | [Pub/Sub, Streams, list queues](modules/06-messaging-pubsub-streams-and-queues.md) | Delivery semantics, sharded Pub/Sub, consumer groups and the PEL, `XAUTOCLAIM`, trimming, 8.6 idempotent production, `BLMOVE` reliable queues, keyspace notifications, vs Kafka |
@@ -24,7 +24,7 @@ Redis is a single-threaded, in-memory **data-structure server**: typed values, a
 | 09 | [Persistence and backups](modules/09-persistence-rdb-aof-and-backup.md) | RDB and `fork()`/copy-on-write, AOF and `appendfsync`, multi-part AOF (7.0), loss windows, backups, 8.10 `BACKUP` |
 | 10 | [Replication and Sentinel](modules/10-replication-and-sentinel.md) | PSYNC/PSYNC2, backlog sizing, asynchronous loss, `WAIT`/`WAITAOF`, Sentinel quorum vs majority, split brain and `min-replicas-to-write` |
 | 11 | [Redis Cluster](modules/11-redis-cluster.md) | 16 384 slots, hash tags, `CROSSSLOT`, `MOVED`/`ASK`, resharding and atomic slot migration, failover and lost writes, Valkey 9 cluster features |
-| 12 | [Operations, security, observability, Valkey delta](modules/12-operations-security-observability-and-valkey.md) | Exposure, ACLs, TLS, latency diagnosis, hot/big keys, kernel settings, alerts, Redis 8.10 vs Valkey 9.1 matrix, version history |
+| 12 | [Operations, security, observability, Valkey delta](modules/12-operations-security-observability-and-valkey.md) | Exposure, ACLs, TLS, latency diagnosis, hot/big keys, kernel settings, alerts, Redis 8.12 vs Valkey 9.2 matrix, version history |
 
 **Out of scope:** Redis Cloud and Redis Software administration (commercial products with their own operator exams); Redis modules development (`RM_*` C API); Active-Active (CRDT) geo-replication, which is a Redis Software feature; Dragonfly and KeyDB beyond context.
 
@@ -50,9 +50,17 @@ mise exec -- npm run typecheck
 
 1. `REDIS_URL=redis://host:port` — an existing server (add `ZTO_DEDICATED=1` if it is a throwaway server, so tests that change `maxmemory` or flush data run);
 2. `REDIS_SERVER_BIN=/path/to/redis-server` — spawns private servers on free ports (required for the multi-process tests: replica, Sentinel, 3-node Cluster, `kill -9` recovery);
-3. Docker via testcontainers with the pinned `redis:8.10.3` image (`REDIS_IMAGE=valkey/valkey:9.1.3` runs the suite against Valkey);
+3. Docker via testcontainers with the pinned `redis:8.12.2` image (`REDIS_IMAGE=valkey/valkey:9.2.2` runs the suite against Valkey);
 4. otherwise every integration test skips with the reason.
 
-Tests that need a newer server than the one found skip with "needs Redis >= x.y". Multi-node labs for Docker are in [docker-compose.yml](docker-compose.yml) (profiles `sentinel`, `cluster`, `valkey`).
+The simplest way needs only Docker. It builds an image with Node.js and Redis, and runs every test, also the ones that kill a server:
+
+```bash
+docker compose run --rm --build tests
+```
+
+Tests that need a newer server than the one found skip with "needs Redis >= x.y". Multi-node labs for Docker are in [docker-compose.yml](docker-compose.yml) (profiles `sentinel`, `cluster`, `valkey`); all ports are open on this computer only.
+
+**The demo.** [A game league](examples/demo/README.md) puts the modules together: a leaderboard, sessions, a limit and a search with vectors, tested end to end with a crash of Redis in the middle. Run it with `mise exec -- npm run demo:e2e`.
 
 Each module ends with a **Proof map** listing which claims are proven hermetically and which only by integration tests.

@@ -194,3 +194,21 @@ test('keyspace notifications publish key events when enabled', async (t) => {
   assert.ok(events.some((e) => e.endsWith(`:set|${key}`)));
   assert.ok(events.some((e) => e.endsWith(`:expired|${key}`)));
 });
+
+test('XADD … IDMP (8.6+): a repeated send returns the first ID, until the window has passed', async (t) => {
+  const h = await connect(t);
+  if (!h || !needVersion(t, h.server, '8.6.0')) return;
+  const { c } = h;
+  const s = k(t, 'orders');
+  await c.sendCommand(['DEL', s]);
+  const add = (id: string, value: string) =>
+    c.sendCommand(['XADD', s, 'IDMP', 'producer-1', id, '*', 'order', value]);
+  const first = await add('order-7', 'a');
+  assert.equal(await add('order-7', 'changed'), first);
+  assert.equal(await c.sendCommand(['XLEN', s]), 1);
+  // negative: only one ID is remembered, so the older one is written a second time.
+  await c.sendCommand(['XCFGSET', s, 'IDMP-MAXSIZE', '1']);
+  await add('order-8', 'b');
+  assert.notEqual(await add('order-7', 'a'), first);
+  assert.equal(await c.sendCommand(['XLEN', s]), 3);
+});

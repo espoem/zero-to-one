@@ -36,7 +36,7 @@ export const setAddLong = () => {
 export const zsetAddLong = () => {
   if (steps >= 4) return;
   zset.zadd(longMember, 1);
-  if (zset.encoding === 'skiplist') zsetWide = true;
+  if (zset.encoding === 'btree') zsetWide = true;
   steps += 1;
 };
 
@@ -46,10 +46,10 @@ export const zsetRemLong = () => {
   steps += 1;
 };
 
-// Invariant: [Module 02 §3](../../../modules/02-core-data-types-encodings-and-complexity.md#3-internal-encodings) — encoding conversions (intset/listpack to hashtable, listpack to skiplist) are one-way while a key lives; once widened, an encoding never returns to a compact form.
+// Invariant: [Module 02 §3](../../../modules/02-core-data-types-encodings-and-complexity.md#3-internal-encodings) — encoding conversions (intset/listpack to hashtable, listpack to btree) are one-way while a key lives; once widened, an encoding never returns to a compact form.
 export const encodingsNeverDowngrade = (): boolean =>
   (!hashWide || hash.encoding === 'hashtable') &&
   (!setWide || set.encoding === 'hashtable') &&
-  (!zsetWide || zset.encoding === 'skiplist') &&
+  (!zsetWide || zset.encoding === 'btree') &&
   hash.size >= 0 &&
   set.size >= 0;

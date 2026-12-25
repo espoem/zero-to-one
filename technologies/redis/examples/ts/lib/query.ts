@@ -83,8 +83,8 @@ export function bloomBytes(capacity: number, p: number): number {
 
 /**
  * Scalable Bloom filter (BF.RESERVE … EXPANSION e): when a sub-filter fills up, a new one is
- * added with capacity × e and a tighter error rate (× r, r = 0.5), so the compound error stays
- * below p / (1 - r) = 2p. Returns the error bound and memory after `inserted` elements.
+ * added with capacity × e and a tighter error rate (× r, r = 0.5). RedisBloom gives the first
+ * sub-filter p × r, not p, so the compound error stays below p × r / (1 - r) = p. Returns the error bound and memory after `inserted` elements.
  */
 export function scalableBloom(
   capacity: number,
@@ -94,7 +94,7 @@ export function scalableBloom(
   r = 0.5,
 ) {
   let cap = capacity;
-  let err = p;
+  let err = p * r;
   let remaining = inserted;
   let filters = 0;
   let bytes = 0;

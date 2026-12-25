@@ -1,30 +1,48 @@
-# Tier-2 labs for modules 10-12. Images are pinned by exact tag (verified on Docker Hub 2026-11-04):
-#   redis:8.10.3      sha256:10b9c2c0711fdeb667f4bcbf5b1175d9dc926674479c9c9f83d7675e98cd89cb (linux/amd64)
-#   valkey/valkey:9.1.3
+# The servers for the live tests, for the demo and for trying things out.
+# Not a production configuration: no password, no TLS, and DEBUG is allowed. The ports are
+# open on this computer only.
 #
-# Single server for `npm run test:integration` (REDIS_URL=redis://localhost:6379 ZTO_DEDICATED=1):
-#   docker compose up -d redis
-# Replication + Sentinel (module 10):
+# All live tests, with servers that the tests start and kill themselves:
+#   docker compose run --rm --build tests
+# One server for trying things out:
+#   docker compose up -d --wait redis
+# Replication and Sentinel (module 10):
 #   docker compose --profile sentinel up -d
-#   docker compose kill primary          # watch: docker compose exec sentinel-1 redis-cli -p 26379 SENTINEL GET-MASTER-ADDR-BY-NAME mymaster
-# Cluster, 3 primaries + 3 replicas (module 11):
-#   docker compose --profile cluster up -d && docker compose --profile cluster run --rm cluster-init
+#   docker compose kill primary    # then: docker compose exec sentinel-1 redis-cli -p 26379 SENTINEL GET-MASTER-ADDR-BY-NAME mymaster
+# Cluster, 3 primaries and 3 replicas (module 11):
+#   docker compose --profile cluster up -d
+#   docker compose --profile cluster exec node-1 redis-cli cluster info   # cluster_state:ok after a few seconds
 # Valkey side by side (module 12):
-#   docker compose --profile valkey up -d valkey   # REDIS_URL=redis://localhost:6380
+#   docker compose --profile valkey up -d --wait valkey
+# Afterwards: docker compose --profile '*' down -v
 x-redis: &redis
-  image: redis:8.10.3
+  image: redis:8.12.2@sha256:1a83f8503a70bf0197c8a1dbf96a12ade5954714e9170955cc6e9159431b7a71
+  mem_limit: 512m
   restart: 'no'
 
 services:
+  tests:
+    build: examples/ts/integration
+    profiles: ['tests']
+    volumes: ['.:/track:ro']
+
   redis:
     <<: *redis
-    ports: ['6379:6379']
+    ports: ['127.0.0.1:6379:6379']
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 1s
+      retries: 30
     command: ['redis-server', '--enable-debug-command', 'yes', '--save', '', '--appendonly', 'no']
 
   valkey:
-    image: valkey/valkey:9.1.3
+    image: valkey/valkey:9.2.2@sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d
     profiles: ['valkey']
-    ports: ['6380:6379']
+    ports: ['127.0.0.1:6380:6379']
+    healthcheck:
+      test: ['CMD', 'valkey-cli', 'ping']
+      interval: 1s
+      retries: 30
     command: ['valkey-server', '--enable-debug-command', 'yes', '--save', '']
 
   primary:
@@ -66,8 +84,7 @@ services:
   node-1: &node
     <<: *redis
     profiles: ['cluster']
-    command:
-      [
+    command: [
         'redis-server',
         '--cluster-enabled',
         'yes',
@@ -75,6 +92,10 @@ services:
         '3000',
         '--appendonly',
         'yes',
+        # Since 8.12, a node without TLS on the bus starts only with this line. Here, the
+        # network of the containers protects the bus.
+        '--cluster-bus-port-protected-mode',
+        'no',
       ]
   node-2: *node
   node-3: *node

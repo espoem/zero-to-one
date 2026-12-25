@@ -84,18 +84,18 @@ test('Bloom sizing: 1 % error needs ~9.6 bits and 7 hashes per element', () => {
   assert.ok(mb > 16 && mb < 18, `${mb} MB`);
 });
 
-test('scalable Bloom: overflowing capacity adds sub-filters; compound error stays below 2p', () => {
+test('scalable Bloom: overflowing capacity adds sub-filters; compound error stays below p', () => {
   const r = scalableBloom(1_000, 0.01, 2, 15_000);
   assert.equal(r.filters, 4); // 1k + 2k + 4k + 8k >= 15k
-  assert.ok(r.compoundErrorBound < 0.02);
-  assert.ok(r.compoundErrorBound > 0.01);
+  assert.ok(r.compoundErrorBound < 0.01);
+  assert.ok(r.compoundErrorBound > 0.005); // the first sub-filter alone
   fc.assert(
     fc.property(
       fc.integer({ min: 1, max: 1e6 }),
       fc.double({ min: 1e-4, max: 0.1, noNaN: true }),
       fc.integer({ min: 2, max: 4 }),
       (n, p, e) => {
-        assert.ok(scalableBloom(1_000, p, e, n).compoundErrorBound < 2 * p);
+        assert.ok(scalableBloom(1_000, p, e, n).compoundErrorBound < p);
       },
     ),
   );

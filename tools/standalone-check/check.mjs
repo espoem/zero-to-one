@@ -6,7 +6,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const STANDALONE_TRACKS = ['technologies/postgres', 'technologies/sqlite'];
+const STANDALONE_TRACKS = ['technologies/redis', 'technologies/postgres', 'technologies/sqlite'];
 const IGNORED = new Set(['node_modules', '.venv']);
 
 /** Returns the 1-based lines whose links leave `trackDir` without the required words. */

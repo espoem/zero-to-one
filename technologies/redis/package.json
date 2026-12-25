@@ -1,12 +1,13 @@
 {
   "name": "zero-to-one-redis",
-  "version": "8.10.3",
+  "version": "8.12.2",
   "private": true,
-  "description": "Executable proofs for the zero-to-one Redis Open Source 8.x track (with Valkey 9.x deltas)",
+  "description": "Executable proofs for the zero-to-one Redis Open Source 8.12 track (with differences to Valkey 9.2)",
   "type": "module",
   "scripts": {
     "test": "node --test --test-reporter=spec \"examples/ts/*.test.ts\" && npm run test:tla",
     "test:integration": "node --test --test-concurrency=1 --test-reporter=spec \"examples/ts/integration/*.test.ts\"",
+    "demo:e2e": "node examples/demo/e2e.ts",
     "typecheck": "node ../../tools/tsc/run.mjs --noEmit -p tsconfig.json",
     "lint": "oxlint -c ../../.oxlintrc.json .",
     "fmt": "oxfmt -c ../../.oxfmtrc.json .",
@@ -17,8 +18,8 @@
     "@types/node": "26.6.6",
     "fast-check": "4.10.3",
     "fengari": "0.1.5",
-    "redis": "6.3.1",
-    "testcontainers": "12.2.1"
+    "redis": "6.4.0",
+    "testcontainers": "12.2.3"
   },
   "engines": {
     "node": ">=26"

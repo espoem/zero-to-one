@@ -152,13 +152,13 @@ test('set: intset -> listpack on the first non-integer (7.2+), -> hashtable past
   assert.equal(big.encoding, 'hashtable'); // 513 integers: past both intset and listpack limits
 });
 
-test('zset: listpack -> skiplist at 129 members or a 65-byte member', () => {
+test('zset: listpack -> btree (8.12+) at 129 members or a 65-byte member', () => {
   const z = new ZSetModel();
   for (let i = 0; i < 128; i++) z.zadd(`m${i}`, i);
   assert.equal(z.encoding, 'listpack');
   z.zadd('m128', 128);
-  assert.equal(z.encoding, 'skiplist');
+  assert.equal(z.encoding, 'btree');
   const z2 = new ZSetModel();
   z2.zadd('x'.repeat(65), 1);
-  assert.equal(z2.encoding, 'skiplist');
+  assert.equal(z2.encoding, 'btree');
 });

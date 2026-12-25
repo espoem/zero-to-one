@@ -113,9 +113,13 @@ export class RespParser {
         if (text !== 't' && text !== 'f') throw new RespProtocolError(`invalid boolean: ${text}`);
         return { v: { type: 'boolean', value: text === 't' }, end: next };
       case ',': {
-        const map: Record<string, number> = { inf: Infinity, '-inf': -Infinity, nan: NaN };
-        const d = text in map ? map[text]! : Number(text);
-        if (!(text in map) && (text === '' || Number.isNaN(d)))
+        const special = new Map([
+          ['inf', Infinity],
+          ['-inf', -Infinity],
+          ['nan', NaN],
+        ]);
+        const d = special.get(text) ?? Number(text);
+        if (!special.has(text) && (text === '' || Number.isNaN(d)))
           throw new RespProtocolError(`invalid double: ${text}`);
         return { v: { type: 'double', value: d }, end: next };
       }
