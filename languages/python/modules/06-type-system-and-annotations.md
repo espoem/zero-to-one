@@ -271,6 +271,34 @@ raw: bytes = read_data(True)
 
 ---
 
+## 8. Checked Overrides: `@typing.override` (PEP 698)
+
+Without a marker, a type checker cannot know that a method is meant to override another. If the base method is renamed, the subclass method stays as a new, unused method, and the program calls the base implementation. `@override` (Python 3.12+) states the intent, and the type checker reports an error when no base class has that member.
+
+```python
+from typing import override
+
+
+class Handler:
+    def on_close(self) -> str:
+        return "base"
+
+
+class Audit(Handler):
+    @override
+    def on_closed(self) -> str:  # type error: there is no `on_closed` in a base class
+        return "audit"
+
+
+assert Audit().on_close() == "base"  # no runtime check: the class is created and runs
+```
+
+At runtime the decorator only tries to set `__override__ = True`. The check needs a type checker in CI. It finds a wrong `@override`, not a missing one. With mypy, add `--enable-error-code explicit-override` to require the decorator on every override.
+
+Source: [Python documentation: `typing.override`](https://docs.python.org/3.15/library/typing.html#typing.override), [mypy error codes](https://mypy.readthedocs.io/en/stable/error_code_list2.html#check-that-override-is-used-when-overriding-a-base-class-method-explicit-override).
+
+---
+
 ## Study Cases: Common Failure Modes vs. Production Practice
 
 **Case 1: Runtime protocol checks that ignore method signatures**

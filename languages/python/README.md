@@ -68,7 +68,7 @@ This curriculum provides comprehensive coverage for the primary industry certifi
 | --- | --- | --- | --- | --- | --- |
 | **PCAP™ (Exam PCAP-31-03)** | OpenEDG Python Institute | [PCAP-31-03 Guide](https://pythoninstitute.org/pcap) · Active | Python 3.x | 40 Single/Multiple choice · 65 min | 70% |
 | **PCPP1™ (Exam PCPP-32-101)** | OpenEDG Python Institute | [PCPP-32-101 Guide](https://pythoninstitute.org/pcpp1) · Active | Python 3.x | 45 Single/Multiple choice · 65 min | 70% |
-| **Staff Python Engineering Loop** | Tier-1 Tech (Google, Meta, Bloomberg) | [Interview Bank & Mock Exam](exams/interview.md) · Active | Python 3.15+ | 80 Qs + 90-min Hands-on Coding Mock | Staff Bar |
+| **Staff Python Engineering Loop** | Tier-1 Tech (Google, Meta, Bloomberg) | [Interview Bank & Mock Exam](exams/interview.md) · Active | Python 3.15+ | 82 Qs + 90-min Hands-on Coding Mock | Staff Bar |
 
 ### Prerequisites
 

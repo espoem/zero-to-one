@@ -212,3 +212,11 @@ def test_init_subclass_plugin_registration() -> None:
 
         class DuplicateS3(PluginBase, plugin_name="s3"):
             pass
+
+
+def test_lstrip_removes_a_character_set_removeprefix_removes_a_prefix() -> None:
+    """lstrip's argument is a set of characters, so it can remove characters after the prefix."""
+    assert "test_settings.py".lstrip("test_") == "ings.py"
+    assert "test_auth.py".lstrip("test_") == "auth.py"  # the bug stays hidden here
+    assert "test_settings.py".removeprefix("test_") == "settings.py"
+    assert "latest.py".removeprefix("test_") == "latest.py"

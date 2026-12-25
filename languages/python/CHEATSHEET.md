@@ -168,6 +168,22 @@ except* KeyError as eg:
     print(f"Handled KeyError group: {eg}")
 ```
 
+```python
+from itertools import batched, pairwise
+
+list(batched("ABCDE", 2))  # [('A', 'B'), ('C', 'D'), ('E',)]; strict=True raises at the short batch
+list(pairwise([1, 4, 9]))  # [(1, 4), (4, 9)]
+
+"test_settings.py".lstrip("test_")  # 'ings.py': a set of characters
+"test_settings.py".removeprefix("test_")  # 'settings.py'
+
+match status:
+    case HTTPStatus.NOT_FOUND:  # dotted name: compared with ==
+        ...
+    case other:  # bare name: captures anything, never compares
+        ...
+```
+
 ---
 
 ## 6. Asyncio & Structured Concurrency
