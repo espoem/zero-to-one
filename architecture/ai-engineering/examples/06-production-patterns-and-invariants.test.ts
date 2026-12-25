@@ -8,6 +8,16 @@ import {
   type HistoryMessage,
   compactToolPairs,
   toolHistoryIsValid,
+  type ToolBatchCall,
+  type ToolBatchResult,
+  type ToolOutcome,
+  toolBatchResults,
+  runSequentialToolBatch,
+  type GoldenCaseResult,
+  passRateByStratum,
+  failingStrata,
+  srmChiSquare,
+  SRM_CRITICAL_001,
   runEvaluatorOptimizer,
   ILLUSTRATIVE_CALL_ESTIMATES,
   blendedModelCost,
@@ -433,6 +443,56 @@ describe('Tool-pair compaction invariant', () => {
   });
 });
 
+describe('Parallel tool-call batch', () => {
+  const calls: ToolBatchCall[] = [
+    { id: 'a', name: 'write_file' },
+    { id: 'b', name: 'run_tests' },
+    { id: 'c', name: 'deploy' },
+  ];
+  const asHistory = (results: ToolBatchResult[]): HistoryMessage[] => [
+    { role: 'assistant', blocks: calls.map(({ id }) => ({ type: 'tool_use', id })) },
+    {
+      role: 'user',
+      blocks: results.map(({ toolUseId }) => ({ type: 'tool_result', toolUseId })),
+    },
+  ];
+
+  it('pairs results by id when parallel calls finish out of order', () => {
+    const finished = new Map<string, ToolOutcome>([
+      ['c', { ok: true, content: 'third' }],
+      ['a', { ok: true, content: 'first' }],
+      ['b', { ok: false, error: 'timeout' }],
+    ]);
+    const results = toolBatchResults(calls, finished);
+    assert.deepEqual(
+      results.map(({ toolUseId, content, isError }) => [toolUseId, content, isError]),
+      [
+        ['a', 'first', false],
+        ['b', 'timeout', true],
+        ['c', 'third', false],
+      ],
+    );
+    assert.equal(toolHistoryIsValid(asHistory(results)), true);
+  });
+
+  it('answers every call when a sequential batch stops at the first failure', () => {
+    const executed: string[] = [];
+    const results = runSequentialToolBatch(calls, ({ id }) => {
+      executed.push(id);
+      return id === 'b' ? { ok: false, error: '2 tests failed' } : { ok: true, content: 'done' };
+    });
+    assert.deepEqual(executed, ['a', 'b']);
+    assert.deepEqual(
+      results.map(({ isError }) => isError),
+      [false, true, true],
+    );
+    assert.match(results[2]?.content ?? '', /^Not executed/);
+    assert.equal(toolHistoryIsValid(asHistory(results)), true);
+    // Counterexample: a skipped call without a result leaves an unpaired tool_use.
+    assert.equal(toolHistoryIsValid(asHistory(results.slice(0, 2))), false);
+  });
+});
+
 describe('Evaluator-optimizer bounded loop', () => {
   it('stops on the first passing rubric and returns the accepted draft', () => {
     let generateCalls = 0;
@@ -601,5 +661,77 @@ describe('Evaluation detection sensitivity', () => {
     assert.equal(pairs, 1568);
     assert.ok(pairs * 4 < twoProportionSampleSizePerGroup(0.9, 0.88, 0.02, Z_80, Z_95) * 2);
     assert.throws(() => pairedProportionSampleSizePairs(0.0004, 0.02), RangeError);
+  });
+});
+
+describe('Golden set strata', () => {
+  const run = (common: number, unanswerable: number): GoldenCaseResult[] => [
+    ...Array.from({ length: 90 }, (_, i) => ({ stratum: 'common', passed: i < common })),
+    ...Array.from({ length: 10 }, (_, i) => ({
+      stratum: 'unanswerable',
+      passed: i < unanswerable,
+    })),
+  ];
+  const minimums = { common: 0.85, unanswerable: 0.8 };
+  const total = (results: GoldenCaseResult[]) =>
+    results.filter(({ passed }) => passed).length / results.length;
+
+  it('a rising total can hide a failing unanswerable stratum', () => {
+    const before = run(80, 9);
+    const after = run(88, 3);
+    assert.equal(total(before), 0.89);
+    assert.equal(total(after), 0.91);
+    assert.equal(passRateByStratum(before).get('unanswerable'), 0.9);
+    assert.equal(passRateByStratum(after).get('unanswerable'), 0.3);
+    assert.deepEqual(failingStrata(after, minimums), ['unanswerable']);
+  });
+
+  it('a required stratum without cases fails the gate', () => {
+    const onlyCommon = run(90, 0).filter(({ stratum }) => stratum === 'common');
+    assert.deepEqual(failingStrata(onlyCommon, minimums), ['unanswerable']);
+  });
+});
+
+describe('Sample ratio mismatch', () => {
+  it('a 50.2/49.8 split of 1.6 million users is a sample ratio mismatch', () => {
+    const statistic = srmChiSquare(821_588, 815_482);
+    assert.ok(Math.abs(statistic - 22.77) < 0.01);
+    assert.ok(statistic > SRM_CRITICAL_001);
+  });
+
+  it('the same shares in a small experiment are not a mismatch', () => {
+    assert.ok(srmChiSquare(502, 498) < SRM_CRITICAL_001);
+  });
+
+  it('a planned 90/10 split is compared with 90/10 and not with 50/50', () => {
+    assert.ok(srmChiSquare(9_010, 990, 0.9) < SRM_CRITICAL_001);
+    assert.ok(srmChiSquare(9_010, 990) > SRM_CRITICAL_001);
+    assert.throws(() => srmChiSquare(1, 1, 1), RangeError);
+    assert.throws(() => srmChiSquare(-1, 5), RangeError);
+    assert.throws(() => srmChiSquare(Number.NaN, 5), RangeError);
+  });
+});
+
+describe('Failures inside the checks', () => {
+  it('an exception in a tool still gives one result for each call', () => {
+    const calls = ['a', 'b', 'c'].map((id) => ({ id })) as ToolBatchCall[];
+    const results = runSequentialToolBatch(calls, ({ id }) => {
+      if (id === 'b') throw new Error('connection lost');
+      return { ok: true, content: id };
+    });
+    assert.deepEqual(
+      results.map(({ toolUseId, isError }) => [toolUseId, isError]),
+      [
+        ['a', false],
+        ['b', true],
+        ['c', true],
+      ],
+    );
+    assert.equal(results[1]!.content, 'connection lost');
+  });
+
+  it('an invalid minimum is refused and does not let the stratum pass', () => {
+    const failed = [{ stratum: 'refunds', passed: false }];
+    assert.throws(() => failingStrata(failed, { refunds: Number.NaN }), RangeError);
   });
 });

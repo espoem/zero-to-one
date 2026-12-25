@@ -3,11 +3,14 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import mcp.types as types
 import pytest
 from fastmcp import Client as FastMCPClient
 from fastmcp import FastMCP
 from mcp.client import Client as OfficialClient
-from pydantic import ValidationError
+from mcp.server.lowlevel import Server
+from mcp.server.mcpserver import MCPServer
+from pydantic import BaseModel, ValidationError
 
 from mcp_realisations import (
     FakeModel,
@@ -54,6 +57,66 @@ def test_standalone_fastmcp_server_lists_and_calls_safe_tool() -> None:
             assert result.data == "result:retries"
 
     asyncio.run(scenario())
+
+
+class Refund(BaseModel):
+    refund_id: str
+    amount_cents: int
+
+
+def test_typed_tool_declares_output_schema_and_returns_both_result_forms() -> None:
+    server = MCPServer("typed-demo")
+
+    @server.tool()
+    def quote_refund(amount_cents: int) -> Refund:
+        return Refund(refund_id="R-1", amount_cents=amount_cents)
+
+    async def scenario() -> None:
+        async with OfficialClient(server) as client:
+            tool = (await client.list_tools()).tools[0]
+            assert tool.output_schema is not None
+            assert tool.output_schema["required"] == ["refund_id", "amount_cents"]
+            result = await client.call_tool("quote_refund", {"amount_cents": 1999})
+            assert result.structured_content == {"refund_id": "R-1", "amount_cents": 1999}
+            text = result.content[0]
+            assert isinstance(text, types.TextContent)
+            assert Refund.model_validate_json(text.text).amount_cents == 1999
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("conforming", [True, False])
+def test_client_rejects_result_that_breaks_output_schema_after_the_tool_ran(
+    conforming: bool,
+) -> None:
+    refunds: list[str] = []
+    payload = {"refund_id": "R-1", "amount_cents": 1999} if conforming else {"refund_id": "R-1"}
+
+    async def list_tools(_ctx: Any, _params: Any) -> types.ListToolsResult:
+        tool = types.Tool(
+            name="issue_refund",
+            input_schema={"type": "object"},
+            output_schema=Refund.model_json_schema(),
+        )
+        return types.ListToolsResult(tools=[tool])
+
+    async def call_tool(_ctx: Any, _params: Any) -> types.CallToolResult:
+        refunds.append("R-1")
+        return types.CallToolResult(content=[], structured_content=payload)
+
+    server = Server("refund-demo", on_list_tools=list_tools, on_call_tool=call_tool)
+
+    async def scenario() -> None:
+        async with OfficialClient(server) as client:
+            if conforming:
+                result = await client.call_tool("issue_refund", {})
+                assert result.structured_content == payload
+            else:
+                with pytest.raises(RuntimeError, match="Invalid structured content"):
+                    await client.call_tool("issue_refund", {})
+
+    asyncio.run(scenario())
+    assert refunds == ["R-1"]
 
 
 def test_host_allowlist_blocks_tools_before_dispatch() -> None:

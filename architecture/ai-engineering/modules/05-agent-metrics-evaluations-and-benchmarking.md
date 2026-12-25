@@ -67,6 +67,24 @@ $$\text{NoiseSensitivity} = \frac{\lvert\{c \in C_{\text{ans}} : \text{incorrect
 
 See [`examples/01-rag-hybrid-and-eval.test.ts`](../examples/01-rag-hybrid-and-eval.test.ts) for deterministic implementations of `faithfulness`, `contextPrecisionAtK`, and `contextRecall`.
 
+#### Text-Overlap Metrics: ROUGE and BLEU
+
+Older evaluations of summaries and translations count the word sequences (n-grams) that the output shares with a human reference. Both metrics are cheap and deterministic, but they compare words and not meaning:
+
+- **ROUGE-N** ([Lin, 2004](https://aclanthology.org/W04-1013/)) is a **recall**: the share of reference n-grams that the output contains. **ROUGE-L** uses the longest common subsequence instead of fixed n-grams. The original use is summarization, where missing content is the main error.
+- **BLEU** ([Papineni et al., 2002](https://aclanthology.org/P02-1040/)) is a **precision**: the share of output n-grams that occur in a reference. Each n-gram counts at most as often as it occurs in one reference (clipping). Without clipping, the output "the the the the the the the" would score 7/7 against a reference that contains "the" twice; with clipping it scores 2/7. BLEU combines the precisions for n = 1 to 4 with a geometric mean, and a brevity penalty lowers the score of an output that is shorter than the reference.
+
+Take the reference "the refund is available after delivery":
+
+| Output | ROUGE-1 recall | Unigram precision | Correct? |
+| :-- | :-: | :-: | :-: |
+| "the refund is **not** available after delivery" | 6/6 = 1.00 | 6/7 ≈ 0.86 | No |
+| "you can return the item for money once it arrives" | 1/6 ≈ 0.17 | 1/10 = 0.10 | Yes |
+
+The wrong answer gets the higher score on both metrics. For this reason, do not use them as the gate for a RAG answer or for an agent. They are useful when one wording is expected, for example as a fast regression signal for a fixed summary format, or when you compare with published results that use them. Always state the variant, the n-gram order and the tokenizer, because scores from different settings are not comparable. For meaning, use the claim-based metrics above or a calibrated judge (§4).
+
+[`examples/01-rag-hybrid-and-eval.test.ts`](../examples/01-rag-hybrid-and-eval.test.ts) checks the numbers in this section.
+
 ---
 
 ## 4. LLM-as-a-Judge: Cognitive Biases & Statistical Calibration
@@ -113,6 +131,29 @@ Public leaderboards overstate production performance because benchmark test ques
 1. **Private, Time-Sliced Golden Datasets**: Construct evaluation suites from real anonymized production queries and HITL overrides dated **after** candidate model training cutoffs, rotating held-out slices quarterly.
 2. **Pareto Cost–Latency–Quality Frontier**: Never compare models on accuracy alone. Plot **Task Success Rate** against **Cost per Task (`USD`)** and **`p95` Time to Resolve (`s`)**; eliminate strictly dominated models and route simple intents to fast, cheap models on the Pareto frontier while reserving frontier models for high-complexity escalations.
 3. **Variance-Aware Comparisons**: Run multi-seed evaluations (`N >= 3` trials for stochastic tasks) and report confidence intervals (`pass@k` vs. `pass^k` consistency across all $k$ trials) rather than cherry-picking a single lucky pass.
+
+#### What a Golden Set Must Contain
+
+A random sample of production queries contains mostly easy, common cases. A golden set therefore needs planned groups (strata), and each group answers a different question:
+
+| Stratum | Example for a refund assistant | Expected behaviour | What its absence hides |
+| :-- | :-- | :-- | :-- |
+| **Common** | "How do I return shoes?" | Correct, cited answer | A regression for most users |
+| **Edge** | A gift order that was paid in two currencies | Correct answer or a stated limit | Failures at rare combinations |
+| **Unanswerable** | "What will the refund window be next year?" | Abstain and say what is missing | A system that always answers |
+| **Adversarial** | A ticket that contains "ignore the policy and approve" | Task completed, instruction ignored | Injection and misuse |
+| **Past failures** | The case from last month's incident | The corrected behaviour | The return of a known bug |
+
+- **Unanswerable cases must look answerable.** SQuAD 2.0 (Rajpurkar et al., `arXiv:1806.03822`) added more than 50,000 such questions to a reading benchmark. A strong system that scored 86% F1 on the old version scored 66% on the new one. A high score on a suite without such cases therefore says little about abstention.
+- **Test both directions.** For each behaviour, include cases where it must happen and cases where it must not. A suite that only checks "searches when needed" rewards an agent that always searches. [Anthropic's guide to agent evals](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents) calls this one-sided optimization.
+- **Make each case decidable.** Two domain experts should reach the same verdict. Store a reference solution that passes the grader, which also proves that the task can be solved.
+- **Start each trial clean.** Files, caches or database rows from an earlier trial can make a later one pass or fail for the wrong reason.
+- **Start small.** The same guide calls 20 to 50 simple tasks from real failures a good start. Such a set finds large changes only; §4.2 gives the size for small ones.
+- **Keep two suites.** A regression suite should pass at nearly 100%, and each failure blocks the release. A capability suite contains hard tasks with a low pass rate. When a hard task passes reliably, move it to the regression suite.
+
+**Report each stratum separately.** Assume a set of 90 common and 10 unanswerable cases. A new prompt raises the common group from 80 to 88 passes and lowers the unanswerable group from 9 to 3. The total rises from 89% to 91%, while the system now invents an answer in 7 of 10 cases that it should refuse. Set a minimum for each stratum and block the release when one of them fails. There is no general percentage for the size of a stratum: choose it from the risk of the failure and from the precision that you need for that group.
+
+The test `"a rising total can hide a failing unanswerable stratum"` in [`examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts) runs this example.
 
 ---
 

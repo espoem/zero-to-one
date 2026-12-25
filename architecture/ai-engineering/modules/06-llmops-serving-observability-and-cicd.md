@@ -105,6 +105,34 @@ flowchart LR
 3. **Canary & Instant Rollback**: Roll out to `1% → 10% → 50% → 100%` traffic gated on automated error-budget burn alerts (`finish_reason: "length"` spikes, `guardrail_hit_rate` surge, `p95 TPOT` breaches), keeping the prior immutable quadruple warm for instant rollback.
 4. **Closed-Loop Dataset Curation**: Feed every production HITL override and user thumbs-down bug back into the versioned golden dataset so resolved failures permanently become regression tests.
 
+#### Online Comparison: Did the Change Help Users?
+
+Shadow mode and canary do not answer this question. Each stage shows something different:
+
+| Stage | What it can show | What it cannot show |
+| :-- | :-- | :-- |
+| **Shadow** | Latency, cost, and output differences on real queries | How users react, because they never see the output |
+| **Canary** | Serious harm, early enough to roll back | A small improvement, because the group is small and the decision is quick |
+| **A/B test** | The effect of the change on user outcomes | Why the effect exists |
+
+An A/B test assigns units at random to the old and the new version during the same period. The [system-design vocabulary](../../system-design/modules/30-design-vocabulary-ii-product-interface-ux.md) defines guardrail metrics and the novelty effect, and [`system-design` M11 §7](../../system-design/modules/11-reliability-slos-observability-and-dr.md#7-progressive-delivery-canary-blue-green-shadowing-and-feature-flags) explains how to run a canary and calculate its size. For an LLM application, decide these points before the start:
+
+1. **One decision metric.** Kohavi et al. ([2009](https://ai.stanford.edu/~ronnyk/2009controlledExperimentsOnTheWebSurvey.pdf)) call it the overall evaluation criterion and recommend one that reflects long-term value. For a support assistant, "resolved without a new contact within 7 days" is better than thumbs-up or messages per session, because a worse assistant can cause more messages. Cost per resolved task, latency and safety blocks are guardrails.
+2. **Unit of assignment.** Assign by user. Assign by conversation only if users are anonymous, because one user can then meet both versions. Assignment by request mixes two prompts in one conversation, and the history from one version then influences the other. Analyse with the same unit, because several requests of one user are not independent.
+3. **One change.** Pin the full quadruple in both arms. Keep semantic caches and agent memory separate for each arm; otherwise one arm can serve answers that the other arm produced.
+4. **Size and duration.** Compute the sample size from the smallest effect that matters ([Module 05 §4.2](05-agent-metrics-evaluations-and-benchmarking.md#42-eval-detection-sensitivity-confidence-intervals-and-statistical-power)).
+
+Two mistakes make the result invalid even when the dashboard looks clear:
+
+- **Stopping at the first significant result.** A normal p-value is valid for one look at a planned sample size. Repeated looks raise the false-positive rate (Johari et al., `arXiv:1512.04922`). Wait for the planned size, or use a sequential test that is designed for continuous monitoring. Stopping early because a guardrail shows harm is still correct.
+- **Sample ratio mismatch (SRM).** With a planned 50/50 split, the observed counts must agree with 50/50. [Fabijan et al. (2019)](https://www.exp-platform.com/Documents/2019_KDDFabijanGupchupFuptaOmhoverVermeerDmitriev.pdf) describe an experiment with 821,588 and 815,482 users. The shares look equal (50.2% and 49.8%), but a fair split gives such a difference in fewer than 1 of 500,000 experiments. Something removed users from one arm, for example timeouts of the slower version that were never logged. The users who remain are then no longer comparable between the arms.
+
+Check the ratio before you read any metric. For counts $a$ and $b$ with an expected share $s$ for the first arm and $N = a + b$:
+
+$$\chi^2 = \frac{(a - sN)^2}{sN} + \frac{(b - (1-s)N)^2}{(1-s)N}$$
+
+With one degree of freedom, a value above 10.83 has a probability below 0.001. The example gives about 22.8. If the check fails, find the cause and repeat the experiment; do not correct the numbers afterwards. The test `"a 50.2/49.8 split of 1.6 million users is a sample ratio mismatch"` in [`examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts) computes it.
+
 ---
 
 ## 5. Illustrative Composite Case Study: Solving Decode Tail Latency & Invisible Alias Drift

@@ -47,7 +47,7 @@ No single vendor-neutral professional certification exists for end-to-end AI Eng
 | **AWS Certified AI Practitioner (AIF-C01)** | Amazon Web Services | [Official AIF-C01 Guide](https://aws.amazon.com/certification/certified-ai-practitioner/) | GenAI fundamentals, FM selection, Bedrock/RAG, Responsible AI & Governance (Active) | 65 questions (multiple choice / response / matching), 90 minutes, passing score 700/1000 |
 | **Microsoft Certified: Azure AI Engineer Associate (AI-200 / AI-102 successor alignment)** | Microsoft Azure | [Microsoft Learn AI Credentials](https://learn.microsoft.com/en-us/credentials/) | GenAI solutions, RAG indexing, agent orchestration, content safety & evaluation (Active) | 40–60 questions (multiple choice, case studies), 100 minutes, passing score 700/1000 |
 
-For the domain-to-module coverage matrix, the 75-question preparation bank (`Q-AIE-001`–`Q-AIE-075`), and the timed 40-question mock exam, see **[exams/README.md](./exams/README.md)**.
+For the domain-to-module coverage matrix, the 85-question preparation bank (`Q-AIE-001`–`Q-AIE-085`), and the timed 40-question mock exam, see **[exams/README.md](./exams/README.md)**.
 
 **Foundational vendor literacy courses (not professional certifications):** Short vendor literacy courses and introductory generative-AI paths are awareness-level learning rather than professional certifications, and their credential names, formats, durations, and pass rules are not consistently published as exam contracts. They are therefore excluded from the certification table and have no module or question bank; only credentials with a primary vendor exam guide, a published format and pass rule, and an active status belong in the table above.
 

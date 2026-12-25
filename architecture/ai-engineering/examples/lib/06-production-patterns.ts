@@ -186,6 +186,59 @@ export function toolHistoryIsValid(history: HistoryMessage[], allowPendingTail =
   );
 }
 
+export interface ToolBatchCall {
+  id: string;
+  name: string;
+}
+
+export interface ToolBatchResult {
+  type: 'tool_result';
+  toolUseId: string;
+  isError: boolean;
+  content: string;
+}
+
+export type ToolOutcome = { ok: true; content: string } | { ok: false; error: string };
+
+/** Builds the single result message for one assistant turn; calls without an outcome were not run. */
+export function toolBatchResults(
+  calls: readonly ToolBatchCall[],
+  outcomes: ReadonlyMap<string, ToolOutcome>,
+): ToolBatchResult[] {
+  return calls.map(({ id }) => {
+    const outcome = outcomes.get(id) ?? {
+      ok: false,
+      error: 'Not executed: a preceding call failed.',
+    };
+    return {
+      type: 'tool_result',
+      toolUseId: id,
+      isError: !outcome.ok,
+      content: outcome.ok ? outcome.content : outcome.error,
+    };
+  });
+}
+
+/** Runs dependent calls in order and stops at the first failure. */
+export function runSequentialToolBatch(
+  calls: readonly ToolBatchCall[],
+  execute: (call: ToolBatchCall) => ToolOutcome,
+): ToolBatchResult[] {
+  const outcomes = new Map<string, ToolOutcome>();
+  for (const call of calls) {
+    let outcome: ToolOutcome;
+    try {
+      outcome = execute(call);
+    } catch (error) {
+      // An exception must also become a result, or the next request has a call without an answer.
+      outcome = { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+    outcomes.set(call.id, outcome);
+    if (!outcome.ok) break;
+  }
+  return toolBatchResults(calls, outcomes);
+}
+
 export interface OptimizerResult {
   passed: boolean;
   draft: string;
@@ -309,6 +362,54 @@ export const Z_80 = 0.8416212335729143;
 
 export function normalCiHalfWidth(proportion: number, n: number, z: number = Z_95): number {
   return z * Math.sqrt((proportion * (1 - proportion)) / n);
+}
+
+/** Chi-square statistic (one degree of freedom) for a two-arm sample ratio mismatch check. */
+export function srmChiSquare(countA: number, countB: number, expectedShareA = 0.5): number {
+  if (!(expectedShareA > 0 && expectedShareA < 1)) {
+    throw new RangeError('expectedShareA must be between 0 and 1');
+  }
+  if (![countA, countB].every((count) => Number.isInteger(count) && count >= 0)) {
+    throw new RangeError('counts must be non-negative integers');
+  }
+  const total = countA + countB;
+  if (total === 0) throw new RangeError('at least one unit is required');
+  const expectedA = total * expectedShareA;
+  const expectedB = total - expectedA;
+  return (countA - expectedA) ** 2 / expectedA + (countB - expectedB) ** 2 / expectedB;
+}
+
+/** Critical value for p = 0.001 with one degree of freedom. */
+export const SRM_CRITICAL_001 = 10.828;
+
+export interface GoldenCaseResult {
+  stratum: string;
+  passed: boolean;
+}
+
+export function passRateByStratum(results: readonly GoldenCaseResult[]): Map<string, number> {
+  const tally = new Map<string, { passed: number; total: number }>();
+  for (const { stratum, passed } of results) {
+    const entry = tally.get(stratum) ?? { passed: 0, total: 0 };
+    entry.total += 1;
+    if (passed) entry.passed += 1;
+    tally.set(stratum, entry);
+  }
+  return new Map([...tally].map(([stratum, { passed, total }]) => [stratum, passed / total]));
+}
+
+/** Strata below their minimum; a required stratum without any case also fails. */
+export function failingStrata(
+  results: readonly GoldenCaseResult[],
+  minimums: Readonly<Record<string, number>>,
+): string[] {
+  if (!Object.values(minimums).every((minimum) => minimum >= 0 && minimum <= 1)) {
+    throw new RangeError('each minimum must be between 0 and 1');
+  }
+  const rates = passRateByStratum(results);
+  return Object.entries(minimums)
+    .filter(([stratum, minimum]) => (rates.get(stratum) ?? -1) < minimum)
+    .map(([stratum]) => stratum);
 }
 
 export function twoProportionSampleSizePerGroup(

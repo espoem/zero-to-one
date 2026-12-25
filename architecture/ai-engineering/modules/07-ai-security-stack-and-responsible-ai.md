@@ -35,7 +35,7 @@ Loading untrusted model weights is a remote code execution vector (`OWASP LLM03`
   1. **Prefer `safetensors`**: Stores raw tensor buffers and JSON header metadata only — **zero executable code paths**.
   2. **Require `weights_only=True`**: Default in PyTorch `>= 2.6`; restricts unpickling to safe tensor types.
   3. **ModelScan (`0.8.8`, Python `>=3.10,<3.13`)**: Performs static **byte-level opcode/signature inspection without unpickling** across Pickle/Cloudpickle/Dill/Joblib, H5/HDF5, Keras v3, and TensorFlow SavedModel (`modelscan -p model.pkl -r json`). Exit codes: `0` clean, `1` findings (`CRITICAL`/`HIGH`/`MEDIUM`/`LOW`), `2` scan error, `3` unsupported input, `4` usage error.
-  4. **Adjacent Supply-Chain Threats**: Audit GGUF chat-template Jinja injections, HuggingFace hub namespace reuse/rug-pulls (`ATLAS CS0064`/`CS0065`), and malicious MCP tool descriptors (`AML.T0110`).
+  4. **Adjacent Supply-Chain Threats**: Audit GGUF chat-template Jinja injections, HuggingFace hub namespace reuse/rug-pulls (`ATLAS CS0064`/`CS0065`), malicious MCP tool descriptors (`AML.T0110`), and third-party agent skills, whose instructions and scripts run with the access of the agent ([Module 04 §2.3](04-agent-harness-and-orchestration-engineering.md#23-agent-skills-instructions-loaded-on-demand)).
 
 <!-- algorithm: SCAN_PICKLE_OPCODES lib=../examples/lib/03-ai-security.ts#scanPickleOpcodes -->
 
@@ -75,6 +75,35 @@ The invariant tracks every global symbol resolution and callable-invocation opco
 ### Layer 7: Security Monitoring & Anomaly Telemetry
 
 - Emit OpenTelemetry GenAI spans (`NO_CONTENT` default, Module 06) tracking `guardrail_hit_rate` by `policy_id`, tool-scope drift (`AML.M0038`), unexpected `gen_ai.response.model` mismatches, and abnormal token/step spikes indicating **Cost Harvesting** (`AML.T0034`) or unbounded consumption (`AML.M0024`).
+
+#### Incident Procedure for an AI System
+
+The general process is in [`security-identity` M13 §5](../../security-identity/modules/13-security-operations-and-detection.md#5-incident-response-lifecycle-nist-sp-800-61r2). The current NIST edition is [SP 800-61r3](https://doi.org/10.6028/NIST.SP.800-61r3) (April 2025), which replaces revision 2 and orders the work by the functions of the Cybersecurity Framework 2.0. This section adds what is specific to a model that reads untrusted text and calls tools. The [NIST Generative AI Profile](https://doi.org/10.6028/NIST.AI.600-1) asks for the same preparation: deactivation criteria that are reviewed regularly, a communication plan, and a review after each incident.
+
+**Prepare before the first incident.** Each switch needs an owner, a tested command, and a known effect on users: disable one tool, make the agent read-only, disable one agent, block one tenant or source, and return to a workflow without the model. Write down the condition for each switch in advance, for example "a tool call outside the tenant scope succeeded once".
+
+**Declare and rank.** NIST asks for criteria that decide when an event becomes an incident, for triage with an estimated severity, and for escalation when needed. One named person leads the response and may use every switch without further approval. The levels below are this track's adaptation:
+
+| Level | Condition | First action |
+| :-- | :-- | :-- |
+| **High** | An irreversible write, disclosed data, or more than one affected tenant | Disable the agent, revoke its credentials, call the security and privacy owners |
+| **Medium** | A reversible wrong action, or an attack that a control stopped only at the last step | Disable the affected tool or make the agent read-only, call the feature owner |
+| **Low** | Wrong or unsafe text without an action or disclosure | Block the source or return to the earlier version, review on the same working day |
+
+If the level is unclear, use the higher one until the scope is known.
+
+| Step | Action for an AI system | Common mistake |
+| :-- | :-- | :-- |
+| **1. Contain** | Disable the affected tool or agent. Revoke its credentials. Stop running and queued tasks, because a new configuration does not affect a run that has already started | Changing only the prompt while the agent keeps its write access |
+| **2. Preserve evidence** | Save trace ids, the action log, the quadruple, the retrieved document ids and the memory entries. Restrict access, because traces can contain personal data | Deleting the poisoned document before it is recorded |
+| **3. Find the scope** | Search the action log for all runs with the same document, tool, memory entry or version. Establish the state of each write | Reviewing only the conversation that a user reported |
+| **4. Remove the cause** | If a version caused the incident, roll back the whole quadruple ([Module 06 §4](06-llmops-serving-observability-and-cicd.md#4-cicd-for-llm-applications)). Then delete poisoned documents, index entries, cached answers and memory. Reverse or correct wrong actions | Treating the rollback as complete: old versions still read the poisoned data |
+| **5. Recover** | Verify the restored data, run the incident case and the regression suite, and return access in stages with closer monitoring | Enabling every tool at once |
+| **6. Learn** | Add the case to the golden set, update the switch conditions, and record near misses too | Closing with "the model made an error" and no changed control |
+
+**Example.** A support agent mails order details to a wrong address after it reads a ticket with hidden instructions. Data was disclosed, so the level is High: the team disables the agent, revokes its credentials and calls the security and privacy owners. The log search for the ticket's document id finds three more runs. The prompt had not changed, so a rollback alone would not help. The team removes the ticket from the index and from two memory records, limits recipients to the verified customer address in host code, and adds the ticket as an adversarial case. The case then runs against a test mailbox with `send_email` enabled. After it passes, the agent returns as read-only first, and `send_email` returns for a small group while the team watches refused recipients. The privacy owner decides about notifications.
+
+**Define the end.** Close the incident when stated criteria hold: the cause is removed, all affected actions are listed and corrected, the new test passes, and each follow-up has an owner. A quiet dashboard is not a criterion.
 
 ### Layer 8: Security Frameworks & Threat Taxonomies (2025–2026)
 

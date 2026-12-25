@@ -36,6 +36,8 @@ Pipeline stages: `Ingest → Chunk → Embed → Store → Retrieve → Generate
 | 16 | **HyDE & Agentic RAG** | HyDE embeds synthetic doc $z$; Agentic loops `retrieve → reflect → refine` | HyDE bridges vocabulary mismatch; Agentic RAG adds latency, requiring strict loop caps. |
 | 17 | **Corrective RAG (CRAG)** | Three-way grade with upper/lower thresholds: `Correct` → knowledge-strip refinement; `Ambiguous` → refined internal + external source; `Incorrect` → discard and retrieve external; production adaptation abstains after budget | Zero generation calls when evidence fails; grader calls count in budget; every retry changes query or source to ensure progress. |
 
+**Adaptive retrieval, by time of decision:** Adaptive-RAG routes the query before retrieval (none, one step, several steps); Self-RAG decides during generation with trained tokens; CRAG grades documents after retrieval. A wrong no-retrieval route fails silently, so log and evaluate each route.
+
 ## 3. Agent Harness, Loop & 8 Operational Metrics
 
 Harness flow: `User Goal → Harness (Sandbox, Budgets, Policy) → Agent Loop (Plan → Act → Observe → Learn) → Tools + Resources → Output`
@@ -51,6 +53,13 @@ Harness flow: `User Goal → Harness (Sandbox, Budgets, Policy) → Agent Loop (
 | 7 | **Cost Per Task** | $\frac{1}{N}\sum (T_{\text{in}} p_{\text{in}} + T_{\text{out}} p_{\text{out}} + N_{\text{tool}} p_{\text{tool}})$ | Enforce hard `maxCostUsd` per run and atomic tenant `RPM + TPM + USD` caps. |
 | 8 | **Time to Resolve** | Wall-clock p50 / p90 from first turn to terminal state | Report autonomous execution latency separately from queued HITL wait time. |
 
+- **Planning strategy**: ReAct chooses after every observation (about $n + 1$ calls, recovers well, injection can redirect tools); plan-then-execute chooses once (injection can change arguments, not the tool list); a replan that reads tool output reopens the plan to injection, so cap it and check the allow-list again.
+- **Parallel tool calls**: one `tool_result` per `tool_use`, all in the next user message, before any text; answer skipped calls with `is_error: true`. Run writes to shared state one after another.
+- **Delegation**: a worker brief states objective, reason, sources, boundaries, output format and stop rule. Compare with one agent at the same token budget before you add agents.
+- **Slow tools**: MCP Tasks return a `taskId` to poll with `tasks/get`; cancellation is cooperative, so the write is unknown until a terminal status.
+- **ROUGE and BLEU**: ROUGE-N is n-gram recall against a reference, BLEU is clipped n-gram precision with a brevity penalty. Both miss negation and punish a correct paraphrase, so do not gate RAG answers or agents on them.
+- **Golden set**: common, edge, unanswerable, adversarial and past-failure cases, each with its own minimum. A rising total can hide a stratum that failed.
+
 ## 4. MCP 2026-07-28 Protocol Quick Reference
 
 - **Topology**: **Host** (policy, consent, $N$ clients) $\to$ **Client** (1:1 isolation) $\to$ **Server** (tools, resources, prompts). Servers never see full conversation or peer servers.
@@ -58,6 +67,8 @@ Harness flow: `User Goal → Harness (Sandbox, Budgets, Policy) → Agent Loop (
 - **Reserved Error Codes**: `-32020` `HeaderMismatch`, `-32021` `MissingRequiredClientCapability`, `-32022` `UnsupportedProtocolVersion`.
 - **Multi-Round-Trip Requests (MRTR)**: Tool/request returns `resultType: "input_required"` + `requestState`; retry sends `inputResponses` + `requestState` with a **new** JSON-RPC `id`.
 - **2026-07-28 Lifecycle**: Deprecated `sampling`, `roots`, `logging`; added `server/discover`, unified `subscriptions/listen`, caching (`ttlMs`, `cacheScope`). JSON Schema dialect defaults to `2020-12` (block remote `$ref` SSRF).
+- **Structured results**: `outputSchema` declares the shape of `structuredContent`; the server MUST conform, the client SHOULD validate. Check `resultType`, then `isError`, then the schema. A schema error does not undo the side effect of the call.
+- **Agent skills**: `SKILL.md` with `name` and `description` always in context (about 100 tokens each), body on activation, files on demand. `allowed-tools` is not host authorization; review third-party skills like software.
 
 ## 5. AI Security Stack (8 Layers)
 
@@ -71,6 +82,9 @@ Harness flow: `User Goal → Harness (Sandbox, Budgets, Policy) → Agent Loop (
 | **6. Policy + Access** | Session-bound `tenantId`, ABAC/ReBAC ACL pre-filters, OPA/Cedar gates | `OWASP LLM02` / `LLM08:2025` / `LLM09:2026`, `OWASP ASI03` |
 | **7. Monitoring** | OTel GenAI spans (`invoke_agent {agent}` → `chat {model}` → `execute_tool {tool}`), `NO_CONTENT` default | `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT`, `AML.M0024` |
 | **8. Governance Frameworks** | Risk mapping, continuous measurement, and compliance accountability | **OWASP LLM 2025/2026**, **OWASP Agentic 2026**, **NIST AI RMF 1.0 + 600-1**, **MITRE ATLAS v2026.11** |
+
+- **Incident order**: contain (disable tool or agent, revoke credentials, stop running tasks) → preserve evidence → find all affected runs → remove the cause (rollback **and** poisoned documents, index, cache, memory) → recover in stages → add the case to the golden set.
+- **Online comparison**: shadow shows no user reaction, canary detects harm, an A/B test measures the effect. Assign by user or conversation, fix one decision metric and the sample size, and check the sample ratio first ($\chi^2 > 10.83$ means $p < 0.001$).
 
 ## 6. Fine-Tuning, Alignment, A2A & Production Cost Quick Reference
 
