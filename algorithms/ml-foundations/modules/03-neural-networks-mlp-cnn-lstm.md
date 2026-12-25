@@ -96,8 +96,19 @@ Time complexity: $\mathcal{O}(d)$ for feature dimension $d$; space complexity: $
 **Optimizations:** Fused Welford single-pass mean/variance kernels cut global-memory reads in half on GPU SRAM (eliminating a second sweep over `vector`); trade-off is slightly trickier parallel tree-reduction bookkeeping across warps.
 
 - **Early stopping**: monitor validation loss each epoch, stop after a patience window without improvement, and restore the best checkpoint; it trades a little training bias for variance reduction and avoids overfitting when no validation signal returns.
+- **Input noise and data augmentation**: train on changed copies of each sample whose label stays valid, for example shifted images or added noise. For small Gaussian noise this acts like a penalty on the slope of the output ([Bishop, 1995](https://doi.org/10.1162/neco.1995.7.1.108)). For linear regression with squared error it is exact: the squared error, averaged over noise with variance $\sigma^2$ on every input of $n$ samples, has its minimum at the ridge solution with $\lambda = n\sigma^2$.
 
-Property tests in [`examples/ts/03-optimizers-activations-and-normalization.test.ts`](../examples/ts/03-optimizers-activations-and-normalization.test.ts) verify the sigmoid identities and $4^{-L}$ bound, the LIF analytic inter-spike interval, quadratic GD convergence/divergence regimes, and the LayerNorm-vs-BatchNorm batch-dependence counterexample.
+The example fits $y \approx x_1 + x_2$ to four samples with two almost equal features. Each sample is replaced by four copies with balanced noise, so the result does not depend on chance. The numbers are our own run:
+
+| $\sigma$ | Same as $\lambda$ | Weights     | Training error | Error on new points |
+| -------: | ----------------: | :---------- | -------------: | ------------------: |
+|        0 |                 0 | −1.00, 3.00 |         0.0000 |              0.3200 |
+|      0.3 |              0.36 | 0.89, 1.09  |         0.0362 |              0.0051 |
+|        1 |                 4 | 0.92, 0.94  |         0.1551 |              0.1394 |
+
+Without noise the fit is perfect on the training data and wrong elsewhere. Too much noise makes both errors larger, so choose $\sigma$ on validation data like any other hyperparameter. An augmentation that changes the meaning adds wrong labels: a rotation by 180 degrees turns a 6 into a 9. Augment only the training split, after the split, or copies of one sample end up on both sides.
+
+Property tests in [`examples/ts/03-optimizers-activations-and-normalization.test.ts`](../examples/ts/03-optimizers-activations-and-normalization.test.ts) verify the sigmoid identities and $4^{-L}$ bound, the LIF analytic inter-spike interval, quadratic GD convergence/divergence regimes, the LayerNorm-vs-BatchNorm batch-dependence counterexample, and the equality of input noise and the ridge penalty.
 
 ---
 
@@ -203,6 +214,21 @@ $$\mathbf{r}_t = \sigma(W_r\mathbf{x}_t + U_r\mathbf{h}_{t-1} + \mathbf{b}_r), \
 $$\tilde{\mathbf{h}}_t = \tanh\!\big(W_h\mathbf{x}_t + U_h(\mathbf{r}_t \odot \mathbf{h}_{t-1}) + \mathbf{b}_h\big), \qquad \mathbf{h}_t = (1-\mathbf{z}_t)\odot \mathbf{h}_{t-1} + \mathbf{z}_t \odot \tilde{\mathbf{h}}_t$$
 
 The reset gate $\mathbf{r}_t$ controls how much previous state enters the candidate; the update gate $\mathbf{z}_t$ interpolates old hidden state and candidate. With input dimension $d_{\text{in}}$ and hidden size $d_h$, a GRU has three affine parameter blocks (two gate matrices plus candidate) versus four in an LSTM, reducing parameters and sequential state complexity while retaining gated long-range flow.
+
+### Text Preprocessing before Word Vectors and Transformers
+
+Classic text models count words, so the text is first reduced to a small set of terms. [Manning, Raghavan and Schütze, chapter 2](https://nlp.stanford.edu/IR-book/html/htmledition/the-term-vocabulary-and-postings-lists-1.html) describe these steps:
+
+| Step | What it does | What it can destroy |
+| :-- | :-- | :-- |
+| **Tokenization** | Splits text into units | `C++`, `co-op` or a product number, if the rule splits at punctuation |
+| **Normalization** | Maps variants to one form, such as lower case | `US` becomes `us` |
+| **Stop-word removal** | Drops very frequent words | "not good" becomes "good"; "to be or not to be" disappears |
+| **Stemming** | Cuts endings by rule, fast | Different words meet: the Porter stemmer maps `universal` and `university` to `univers` |
+| **Lemmatization** | Finds the dictionary form with the word class | Needs a dictionary and more time; `saw` is `see` or `saw` |
+| **Named entity recognition** | Marks names of people, places and organizations | It is a model with its own error rate, not a cleaning step |
+
+A Transformer does not want these steps. Its tokenizer splits text into subwords from a fixed vocabulary, and the model learned from full sentences with stop words and endings. Removing them makes the input unlike the training data. Use the tokenizer that belongs to the model. The classic steps still matter for keyword search, where the query and the documents must pass through the same steps ([data-systems · Module 03 §2](../../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md#2-inverted-indexes-and-text-retrieval-tf-idf-and-bm25)).
 
 ---
 
