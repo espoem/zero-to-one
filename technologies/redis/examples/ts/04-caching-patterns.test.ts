@@ -44,6 +44,26 @@ test('cross-process lock (SET NX PX): ten independent workers, one database load
   assert.equal(await kv.get('lock:product:1'), null); // released
 });
 
+test('lock: a caller that gets the lock after the holder has filled the key does not load again', async () => {
+  const kv = new FakeKV();
+  const real = kv.set.bind(kv);
+  // Between our miss and our SET NX, another worker fills the key and releases its lock.
+  kv.set = async (key, value, ttlMs, opts) => {
+    if (key === 'lock:k') await real('k', JSON.stringify('from-other'), 60_000);
+    return real(key, value, ttlMs, opts);
+  };
+  let loads = 0;
+  const r = await getWithLock(kv, 'k', async () => (loads++, 'again'), {
+    ttlMs: 60_000,
+    lockTtlMs: 5_000,
+    sleep,
+    token: 'me',
+  });
+  assert.deepEqual(r, { value: 'from-other', loaded: false });
+  assert.equal(loads, 0);
+  assert.equal(await kv.get('lock:k'), null); // released
+});
+
 test('negative: a lock holder that dies leaves waiters stuck until the lock TTL expires', async () => {
   const kv = new FakeKV();
   await kv.set('lock:k', 'dead-worker', 5_000, { nx: true }); // crashed holder

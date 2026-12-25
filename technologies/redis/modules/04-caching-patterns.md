@@ -1,6 +1,6 @@
 # Module 04 — Caching Patterns with Redis
 
-Caching is the most common reason teams adopt Redis, and the most common source of subtle production bugs: stale data that never heals, stampedes that take the database down at the exact moment the cache is cold, and "cache penetration" by keys that do not exist. The _theory_ (topologies, hit-ratio math, the dual-write race, XFetch) is owned by [data-systems M09](../../../architecture/data-systems/modules/09-caching-theory-and-consistency.md). This module is the Redis realisation: which commands implement each pattern atomically, what Redis gives you that a plain key-value cache does not (server-assisted client-side caching, `GETEX`, `SET … NX PX`, eviction policies), and the failure modes specific to running caches on Redis.
+Caching is the most common reason teams adopt Redis, and the most common source of subtle production bugs: stale data that never heals, stampedes that take the database down at the exact moment the cache is cold, and "cache penetration" by keys that do not exist. This module shows which commands implement each pattern atomically, what Redis gives you that a plain key-value cache does not (server-assisted client-side caching, `GETEX`, `SET … NX PX`, eviction policies), and the failure modes specific to running caches on Redis.
 
 **Executable proofs:** [`examples/ts/04-caching-patterns.test.ts`](../examples/ts/04-caching-patterns.test.ts) with [`lib/cache.ts`](../examples/ts/lib/cache.ts) (single flight, lock-based stampede protection, negative caching, XFetch, scripted dual-write interleavings), and [`examples/ts/integration/04-caching.test.ts`](../examples/ts/integration/04-caching.test.ts) (the same code on a real server, plus `CLIENT TRACKING` in RESP2 and RESP3).
 
@@ -8,17 +8,19 @@ Caching is the most common reason teams adopt Redis, and the most common source 
 
 ## 1. Definitions and the Redis command for each pattern
 
+The **source of truth** (SoT) is the database that holds the real data. The cache holds copies, and a copy can be old. Every pattern below answers the same two questions: who fills the cache, and what happens to the copy when the data changes? Optional reading about the theory: [data-systems · Module 09](../../../architecture/data-systems/modules/09-caching-theory-and-consistency.md).
+
 - **Source of truth (SoT)**: the system whose data is authoritative (usually a relational database).
 - **Cache entry**: a key whose value is a derived copy of SoT data, with a TTL that bounds staleness.
 - **Staleness bound**: the maximum time a reader can observe a value that the SoT has already replaced. For pure TTL-based caching it is the TTL; invalidation shortens the typical case but, because of the races in § 4, **only the TTL bounds the worst case**.
 
-| Pattern ([theory](../../../architecture/data-systems/modules/09-caching-theory-and-consistency.md#1-caching-topologies-and-access-patterns)) | Read path in Redis | Write path in Redis |
+| Pattern | Read path in Redis | Write path in Redis |
 | --- | --- | --- |
 | Cache-aside (lazy loading) | `GET k` → miss → load from SoT → `SET k v EX ttl` | Write SoT, then `DEL k` (or `UNLINK k`) |
 | Read-through | A library or proxy does the cache-aside read for you | — |
 | Write-through | `GET k` | Write SoT and `SET k v EX ttl` in the same code path |
-| Write-behind (write-back) | `GET k` | `SET k v`, append to a stream (`XADD`), a worker writes the SoT later ([module 06](06-messaging-pubsub-streams-and-queues.md#2-streams)) |
-| [Write-around](../../../architecture/data-systems/modules/09-caching-theory-and-consistency.md#4-write-around-no-write-allocate) (no-write-allocate) | Same as cache-aside read (cache populated only on miss) | Write SoT directly and bypass cache; `DEL k` only if a stale cached entry may already exist |
+| Write-behind (write-back) | `GET k` | `SET k v` and `XADD` to a stream in one `MULTI`, a worker writes the SoT later ([module 06](06-messaging-pubsub-streams-and-queues.md#2-streams)) |
+| Write-around (no-write-allocate) | Same as cache-aside read (cache populated only on miss) | Write SoT directly and bypass cache; `DEL k` only if a stale cached entry may already exist |
 | Refresh-ahead | `GET k`, and if the remaining TTL is short or XFetch fires, recompute in the background | — |
 
 Redis-specific helpers:
@@ -57,7 +59,7 @@ Each step answers a specific failure:
 
 1. **Envelope.** Store the value with metadata (`delta` = recompute time, `expiry`). It enables XFetch (§ 3.3) and makes "known to be absent" representable.
 2. **Negative caching** stores "not found" for a short TTL. Without it, requests for non-existent IDs (bots, enumeration attacks, deleted records) always miss and hit the SoT: _cache penetration_. The hermetic tests show 50 lookups of a missing user cause 1 database query with negative caching and 50 without it.
-3. **TTL jitter** (`ttl · (1 ± 10 %)`) spreads the expiry of keys written together (a warm-up job, a deploy) so they do not all expire in the same second ([data-systems M09 on stampedes](../../../architecture/data-systems/modules/09-caching-theory-and-consistency.md#4-cache-stampede-thundering-herd-and-the-xfetch-algorithm)).
+3. **TTL jitter** (`ttl · (1 ± 10 %)`) spreads the expiry of keys written together (a warm-up job, a deploy) so they do not all expire in the same second (optional reading: [data-systems M09 on stampedes](../../../architecture/data-systems/modules/09-caching-theory-and-consistency.md#4-cache-stampede-thundering-herd-and-the-xfetch-algorithm)).
 4. **Serialization**: JSON is convenient; MessagePack or Protobuf halve the size; for objects read field by field, a hash (`HSET`/`HMGET`) avoids reading and rewriting the whole value. Version your encoding (`v2:` prefix or a field) so a rolling deploy can read both formats.
 5. **Never block on the cache**: set client timeouts (tens of milliseconds), treat Redis errors as misses, and add a circuit breaker so a Redis outage degrades to "slower" rather than "down".
 
@@ -97,17 +99,17 @@ return p;
 
 Invariants the tests rely on. (I1) `inflight` holds at most one promise per key, and an entry is removed in `finally`, so a rejected load does not poison later calls (the failed load is retried by the next caller). (I2) A value is written with `ttl > 0` only: a miss with `negativeTtlMs` unset is not cached, which is the default and the safe choice when "not found" can become "found" quickly after a create. (I3) The stored `expiry` is the logical expiry; the Redis TTL is the same number, so XFetch needs no extra `PTTL` round trip. (I4) The loader's duration `delta` is measured around the load only, so queueing delay inside the process does not inflate the early-recompute window. A `get(key, false)` call disables coalescing and exists for the test that counts the loads without it.
 
-**Hit ratio arithmetic for sizing.** The source of truth sees $(1-h) \cdot R$ reads per second for a hit ratio $h$ and a read rate $R$. At $R = 50\,000$/s: $h = 0.90$ sends 5 000/s to the database, $h = 0.99$ sends 500/s, $h = 0.999$ sends 50/s. Each extra nine is a tenfold reduction, which is why a few hundred hot keys that become permanently resident (§ 3.5) matter more than a bigger `maxmemory`. Measure $h$ from `INFO stats`: $h = \text{keyspace-hits} / (\text{keyspace-hits} + \text{keyspace-misses})$ using the difference between two samples, because the counters are cumulative since the last `CONFIG RESETSTAT`; note that `GET` of an absent negative-cache entry counts as a hit.
+**Hit ratio arithmetic for sizing.** The source of truth sees $(1-h) \cdot R$ reads per second for a hit ratio $h$ and a read rate $R$. At $R = 50\,000$/s: $h = 0.90$ sends 5 000/s to the database, $h = 0.99$ sends 500/s, $h = 0.999$ sends 50/s. Each extra nine is a tenfold reduction, which is why a few hundred hot keys that become permanently resident (§ 3.5) matter more than a bigger `maxmemory`. Measure $h$ from `INFO stats`: $h = \text{keyspace-hits} / (\text{keyspace-hits} + \text{keyspace-misses})$ using the difference between two samples, because the counters are cumulative since the last `CONFIG RESETSTAT`; note that a `GET` that returns a cached "not found" counts as a hit.
 
 ### 2.1 Failing open: the circuit breaker as a state machine
 
-"Treat Redis errors as misses" needs a bound, or every request pays the client timeout before falling through. A circuit breaker is a three-state machine: **closed** (calls go to Redis; consecutive failures are counted and any success resets the count), **open** (after $N$ consecutive failures, calls skip Redis for a cool-down of $T$ ms and go straight to the source of truth), and **half-open** (after $T$, exactly one probe call is admitted; success closes the breaker, failure re-opens it for another $T$, and all other callers keep failing fast). [`CircuitBreaker`](../examples/ts/lib/cachepatterns.ts) implements the transitions and the tests pin the three subtle points: a success in the middle of failures resets the counter, the probe is single (`allow()` returns false to everyone else), and a threshold below 1 is rejected. The invariant that matters operationally is that **the breaker protects the source of truth, not Redis**: when it opens, the database receives the full read load, so it must be paired with load shedding or the stampede protection of § 3 on the fall-through path.
+"Treat Redis errors as misses" needs a bound, or every request pays the client timeout before falling through. A circuit breaker is a three-state machine: **closed** (calls go to Redis; consecutive failures are counted and any success resets the count), **open** (after $N$ consecutive failures, calls skip Redis for a cool-down of $T$ ms and go straight to the source of truth), and **half-open** (after $T$, exactly one probe call is admitted; success closes the breaker, failure re-opens it for another $T$, and all other callers keep failing fast). [`CircuitBreaker`](../examples/ts/lib/cachepatterns.ts) implements the transitions and the tests pin the three subtle points: a success in the middle of failures resets the counter, the probe is single (`allow()` returns false to everyone else), and a threshold below 1 is rejected. What matters operationally is that **the breaker protects the callers from timeouts, not the source of truth**: when it opens, the database receives the full read load, so it must be paired with load shedding or the stampede protection of § 3 on the fall-through path.
 
 ---
 
 ## 3. Stampede protection in Redis
 
-A _stampede_ (thundering herd, dog-piling) happens when a hot key expires or is evicted and many concurrent requests miss at once, all recomputing the same value against the SoT. Three layers, from cheapest to strongest:
+A _stampede_ (thundering herd, dog-piling) happens when a hot key expires or is evicted and many concurrent requests miss at once, all recomputing the same value against the SoT. Five methods:
 
 ### 3.1 In-process request coalescing (single flight)
 
@@ -120,7 +122,8 @@ GET-WITH-LOCK(key):
   loop
      v ← GET key; if v ≠ NIL then return v
      if SET lock:key <token> NX PX lockTtl = OK then
-        try v ← LOAD(); SET key v PX ttl; return v
+        try v ← GET key; if v ≠ NIL then return v       ▷ the last holder may have filled it just now
+            v ← LOAD(); SET key v PX ttl; return v
         finally RELEASE-IF-OWNER(lock:key, token)          ▷ DELEX … IFEQ token (8.4+) or a Lua script
      sleep(short, jittered); if waited too long then return LOAD()   ▷ availability fallback
 ```
@@ -128,18 +131,19 @@ GET-WITH-LOCK(key):
 Why each piece matters:
 
 - **`NX` and `PX` in one command.** The negative test shows that a "lock" built from `GET` then `SET` across two round trips lets several workers win, because another worker's `GET` runs between them. `SET … NX PX` is a single atomic command. (`SETNX` followed by `EXPIRE` is the pre-2.6.12 form with a crash window between the two commands that leaves a lock without TTL forever.)
-- **A unique token and owner-checked release.** If the holder outlives the lock TTL (GC pause, slow query), its unconditional `DEL` would delete the _next_ holder's lock. Release with `DELEX lock:key IFEQ token` on 8.4+, or the compare-and-delete script on older Redis and Valkey ([module 05](05-transactions-scripting-and-functions.md#3-lua-scripting-eval-and-evalsha)).
+- **A unique token and owner-checked release.** If the holder outlives the lock TTL (GC pause, slow query), its unconditional `DEL` would delete the _next_ holder's lock. Release with `DELEX lock:key IFEQ token` on 8.4+, or the compare-and-delete script on older servers ([module 05](05-transactions-scripting-and-functions.md#3-lua-scripting-eval-and-evalsha)).
+- **A second read under the lock.** A caller can miss, and the holder can fill the cache and release the lock before this caller asks for it. Without the second `GET` it would load again.
 - **Bounded waiting.** If the holder crashes, waiters would otherwise spin until the lock TTL expires; the hermetic test shows the bounded-wait fallback loading after a few attempts. Here a stampede-protection lock is an _efficiency_ lock: a duplicate load is acceptable, a stall is not. Correctness locks are a different problem ([module 07](07-coordination-rate-limits-locks-and-idempotency.md#2-distributed-locks)).
 
 The integration test runs 10 separate connections against a real server and observes exactly one load.
 
 ### 3.3 Probabilistic early recomputation (XFetch)
 
-Recompute _before_ expiry with a probability that rises as expiry approaches, scaled by how long recomputation takes: recompute if $\text{now} - \delta \cdot \beta \cdot \ln(\text{rand}()) \ge \text{expiry}$ ([derivation](../../../architecture/data-systems/modules/09-caching-theory-and-consistency.md#the-xfetch-mathematical-formulation)). The hermetic test measures the trigger rate with $\delta = 100$ ms and $\beta = 1$: under 0.1 % a minute before expiry, over 30 % in the last 100 ms, 100 % at expiry. In Redis you need $\delta$ and the expiry in the stored value (the envelope), or `PTTL` in the same pipeline as the `GET`.
+Recompute _before_ expiry with a probability that rises as expiry approaches, scaled by how long recomputation takes: recompute if $\text{now} - \delta \cdot \beta \cdot \ln(\text{rand}()) \ge \text{expiry}$ (optional reading: [derivation](../../../architecture/data-systems/modules/09-caching-theory-and-consistency.md#the-xfetch-mathematical-formulation)). The hermetic test measures the trigger rate with $\delta = 100$ ms and $\beta = 1$: under 0.1 % a minute before expiry, over 30 % in the last 100 ms, 100 % at expiry. In Redis you need $\delta$ and the expiry in the stored value (the envelope), or `PTTL` in the same pipeline as the `GET`.
 
 ### 3.4 Serving stale while one caller refreshes (stale-while-revalidate)
 
-Stampede protection that makes waiters wait still adds latency for them. If a slightly stale value is acceptable, split the lifetime in two: a **soft expiry** stored in the envelope (`softExpiry`) and a **hard TTL** on the Redis key that is several times longer. A read before the soft expiry returns immediately. A read between the two returns the stale value immediately and, if it wins `SET lock:k token NX PX …`, starts one refresh in the background. A read after the hard TTL has no value and must wait for a load (and takes the usual lock). [`lib/swr.ts`](../examples/ts/lib/swr.ts) models it: 50 concurrent readers after the soft expiry all receive the stale value and cause exactly one extra load (`stale-while-revalidate: 50 concurrent soft-expired readers cause one refresh …`); after the hard TTL the reader waits (`negative: past the hard TTL …`); a hard TTL not greater than the soft TTL is rejected. The Redis cost is memory (values live for the hard TTL) and a larger staleness bound: the effective worst case is `softTtl + refresh latency` for the refreshed key and the whole hard TTL if refreshes keep failing, so alert on refresh failures. The HTTP `Cache-Control: stale-while-revalidate` directive (RFC 5861) has the same shape.
+Stampede protection that makes waiters wait still adds latency for them. If a slightly stale value is acceptable, split the lifetime in two: a **soft expiry** stored in the envelope (`softExpiry`) and a **hard TTL** on the Redis key that is several times longer. A read before the soft expiry returns immediately. A read between the two returns the stale value immediately and, if it wins `SET lock:k token NX PX …`, starts one refresh in the background. A read after the hard TTL has no value and must wait for a load (and takes the usual lock). [`lib/swr.ts`](../examples/ts/lib/swr.ts) models it: 50 concurrent readers after the soft expiry all receive the stale value and cause exactly one extra load (`stale-while-revalidate: 50 concurrent soft-expired readers cause one refresh …`); after the hard TTL the reader waits (`negative: past the hard TTL …`); a hard TTL not greater than the soft TTL is rejected. The Redis cost is memory (values live for the hard TTL) and a larger staleness bound: with steady reads the worst case is `softTtl + refresh latency`; for a key that is read rarely, or if refreshes keep failing, it is the whole hard TTL, so alert on refresh failures. The HTTP `Cache-Control: stale-while-revalidate` directive (RFC 5861) has the same shape.
 
 ### 3.5 Never letting hot keys expire
 
@@ -171,11 +175,11 @@ Practical defences, in order of cost:
 
 | Defence | How in Redis | Remaining risk |
 | --- | --- | --- |
-| Short TTL on every entry | `SET … EX` always, never persistent cache keys | Bounded staleness = TTL. |
+| Short TTL on every entry | `SET … EX` always, no persistent cache keys except those of § 3.5 | Bounded staleness = TTL. |
 | Delete after commit, not before | Run `DEL` in the DB transaction's after-commit hook | Race 2 above. |
 | Delayed double delete | `DEL` now and again after ~1 s (a delayed job or a `ZADD` scheduler) | Reduces race 2 to readers slower than the delay. |
 | Versioned writes | Store `{version, value}`; write with a Lua/Redis Function script that refuses to overwrite a higher version (`SET … IFDEQ` on 8.4+ does optimistic CAS on the exact old value digest) | Needs a monotonic version from the SoT (row version, `xmin`, updated-at). |
-| Change data capture | A CDC consumer (e.g. Debezium on the PostgreSQL WAL) deletes or updates cache keys in commit order | Lag, and one more system to operate ([data-systems M07](../../../architecture/data-systems/modules/07-replication-mechanics-and-consensus.md#4-physical-versus-logical-replication-and-change-data-capture-cdc)). |
+| Change data capture | A CDC consumer (e.g. Debezium on the PostgreSQL WAL) deletes or updates cache keys in commit order | Lag, one more system to operate, and the slow reader can still write the old value after the delete (optional reading: [data-systems M07](../../../architecture/data-systems/modules/07-replication-mechanics-and-consensus.md#4-physical-versus-logical-replication-and-change-data-capture-cdc)). |
 
 The honest interview answer: with cache-aside you get _eventual_ consistency with a staleness bound equal to the TTL, and invalidation makes stale reads rare, not impossible. If a read must be fresh (balances, permissions), read the SoT.
 
@@ -234,7 +238,7 @@ The integration test `node-redis clientSideCache (RESP3): the second GET is serv
 
 ### 5.2.1 What the options do, as observed on a server
 
-The following were checked with raw RESP3 sockets against a real server (integration file `04b-tracking.test.ts`, run on 7.0.15):
+The following were checked with raw RESP3 sockets against a real server (integration file `04b-tracking.test.ts`):
 
 - **Default mode forgets the key after the first invalidation.** The server removes the key from the client's tracking entry when it sends the invalidation, so a client must read the key again to receive the next one. A near cache that re-reads on a miss does this naturally; one that refreshes values from write events does not, and silently stops hearing about the key.
 - **`NOLOOP`** suppresses the invalidation for the client's own writes (`NOLOOP: a tracking client is not told about its own write …`) but not for other clients'. Without it, `SET` from a tracking client invalidates its own cached entry, which is correct if the client does not update the near cache on write and wasteful if it does.
@@ -242,7 +246,7 @@ The following were checked with raw RESP3 sockets against a real server (integra
 - **`OPTIN`**: only the command immediately after `CLIENT CACHING yes` is tracked. `CLIENT CACHING` outside OPTIN/OPTOUT tracking mode is an error.
 - **`FLUSHALL`/`FLUSHDB`** send an invalidation with a `null` key list to every tracking client (the "flush your whole near cache" signal).
 - `CLIENT TRACKINGINFO` reports `flags` (`on`, `optin`, `noloop`, …), the redirect target and the BCAST prefixes, which is the quickest way to debug "my client is not receiving invalidations".
-- `tracking-table-max-keys` defaults to 1 000 000 (checked in `config.c`). When the table grows past it the server evicts the oldest tracked keys and sends invalidations for them, so a near cache sees spurious invalidations (extra misses), never a missed one. `INFO stats` reports `tracking_total_keys`, `tracking_total_items` and `tracking_total_prefixes` for sizing.
+- `tracking-table-max-keys` defaults to 1 000 000 (checked in `config.c`). When the table grows past it the server drops randomly chosen tracked keys and sends invalidations for them, so a near cache sees spurious invalidations (extra misses), never a missed one. `INFO stats` reports `tracking_total_keys`, `tracking_total_items` and `tracking_total_prefixes` for sizing.
 
 ### 5.2.2 A protocol model and the pending rule
 
@@ -265,7 +269,7 @@ The following were checked with raw RESP3 sockets against a real server (integra
 
 ### 5.5 Caches in Redis Cluster
 
-A cache read of several entities (`MGET` of a page's twenty products) works on a single node but fails in Cluster with `-CROSSSLOT Keys in request don't hash to the same slot` when the keys live in different slots ([module 11](11-redis-cluster.md#2-hash-tags-and-multi-key-operations)). There are two designs, and they trade in opposite directions. **Group by slot on the client:** compute each key's slot, send one `MGET` per group in parallel, and merge. `groupBySlot` in the example does the grouping; for 100 untagged keys it yields more than 50 groups (about one round trip per key, which is what a pipelined `GET` would cost anyway), so this design costs no more than N pipelined `GET`s and keeps the load spread. **Co-locate with a hash tag** (`product:{catalog}:17`): a single `MGET` of any number of such keys is one round trip, but every tagged key lands in one slot and therefore on one node, so a hot catalogue becomes a hot shard. The test `hash-tagged cache keys concentrate load …` shows 1 000 keys in one slot. Tag only at a granularity that is both small enough to spread (per user, per order) and large enough to be read together. Client-side caching tracks per node (§ 5.3), so a near cache in Cluster registers tracking on each node it reads from, and a resharding that moves a slot sends the client back through `MOVED` with a cold near cache for those keys. Reading from replicas (`READONLY`) multiplies read capacity at the cost of replication lag on top of cache staleness; it suits caches, not locks.
+A cache read of several entities (`MGET` of a page's twenty products) works on a single node but fails in Cluster with `-CROSSSLOT Keys in request don't hash to the same slot` when the keys live in different slots ([module 11](11-redis-cluster.md#2-hash-tags-and-multi-key-operations)). There are two designs, and they trade in opposite directions. **Group by slot on the client:** compute each key's slot, send one `MGET` per group in parallel, and merge. `groupBySlot` in the example does the grouping; for 100 untagged keys it yields more than 50 groups (about one command per key, as with single `GET`s; the client sends the commands for one node together), so this design costs no more than N pipelined `GET`s and keeps the load spread. **Co-locate with a hash tag** (`product:{catalog}:17`): a single `MGET` of any number of such keys is one round trip, but every tagged key lands in one slot and therefore on one node, so a hot catalogue becomes a hot shard. The test `hash-tagged cache keys concentrate load …` shows 1 000 keys in one slot. Tag only at a granularity that is both small enough to spread (per user, per order) and large enough to be read together. Client-side caching tracks per node (§ 5.3), so a near cache in Cluster registers tracking on each node it reads from, and a resharding that moves a slot sends the client back through `MOVED` with a cold near cache for those keys. Reading from replicas (`READONLY`) multiplies read capacity at the cost of replication lag on top of cache staleness; it suits caches, not locks.
 
 ## 6. Running caches on Redis: configuration checklist
 
@@ -284,7 +288,7 @@ A cache read of several entities (`MGET` of a page's twenty products) works on a
 
 ## 6.1 Then vs now: cache primitives
 
-| Need | Then (Redis ≤ 7.4, Valkey) | Now (Redis 8.4+) |
+| Need | Then (Redis ≤ 7.4) | Now (Redis 8.4+) |
 | --- | --- | --- |
 | Release a lock only if you own it | Lua `if redis.call('get',K)==ARGV[1] then return redis.call('del',K) end` | `DELEX k IFEQ token` |
 | Write several keys with one TTL atomically | `MULTI` + `SET … EX` × N, or a script | `MSETEX` |
@@ -292,7 +296,7 @@ A cache read of several entities (`MGET` of a page's twenty products) works on a
 | Client-side caching | hand-written RESP3/redirect handling | built into `node-redis` 6 with `RESP: 3`; the protocol rules of § 5.3 still apply to custom clients |
 | Per-field expiry in a cached object | key per field, or an expiry zset and a sweeper | `HSETEX`/`HGETEX` (8.0), `HEXPIRE` (7.4) |
 
-Mixed fleets (some nodes on Valkey or Redis < 8.4) keep the Lua forms; select them at start-up from `INFO server`, not per call. Valkey spells the digest compare-and-delete `DELIFEQ` ([module 12](12-operations-security-observability-and-valkey.md#7-valkey-9x-delta)).
+Mixed fleets (some nodes older than Redis 8.4) keep the Lua forms; select them at start-up from `INFO server`, not per call. Valkey 9.0 spells the compare-and-delete `DELIFEQ`; 9.2 also has `DELEX` ([module 12](12-operations-security-observability-and-valkey.md#7-valkey-9x-delta)).
 
 **What to watch on a cache instance** (all from `INFO`, so no extra tooling):
 
@@ -309,12 +313,12 @@ Mixed fleets (some nodes on Valkey or Redis < 8.4) keep the Lua forms; select th
 ## 7. Production failure modes
 
 1. **Cold-start stampede.** After a cache flush or failover to an empty replica, every request misses and the database falls over. Mitigations: coalescing + locks (§ 3), pre-warming hot keys before shifting traffic, keeping RDB persistence for warm restarts, and admission control on the SoT.
-2. **Hot-key overload.** One key (a celebrity profile, a global config) gets 30 % of traffic and saturates one Redis core or one Cluster shard. Use client-side caching, replicas for reads, or key splitting (`hot:{1..N}` copies read at random) ([data-systems M08 on hot partitions](../../../architecture/data-systems/modules/08-partitioning-sharding-and-routing.md#1-celebrity--hot-key-partition-saturation)).
+2. **Hot-key overload.** One key (a celebrity profile, a global config) gets 30 % of traffic and saturates one Redis core or one Cluster shard. Use client-side caching, replicas for reads, or key splitting (`hot:{1..N}` copies read at random) (optional reading: [data-systems M08 on hot partitions](../../../architecture/data-systems/modules/08-partitioning-sharding-and-routing.md#1-celebrity--hot-key-partition-saturation)).
 3. **Unbounded staleness.** A cache key written without TTL by one code path is never refreshed when invalidation is missed. Enforce TTLs in the cache wrapper; alert on `keys` vs `expires` in `INFO keyspace` for cache instances.
 4. **Cache penetration** by non-existent keys (§ 2). Negative caching, or a Bloom filter of existing IDs in front of the SoT ([module 08](08-query-engine-json-vectors-and-probabilistic.md#6-probabilistic-structures-redis-realisation)).
 5. **Serialization drift** during rolling deploys: new code writes a format old code cannot read. Version keys or values.
 6. **Large values.** Caching 5 MB JSON blobs makes every hit a 5 MB transfer on the main thread and in the client. Cache smaller projections, compress, or split.
-7. **Retry storms against a slow Redis.** Aggressive client timeouts plus retries multiply load exactly when Redis is struggling ([distributed-systems on retry amplification](../../../architecture/distributed-systems/modules/02-networks-rpc-and-failure-detection.md)). Use budgets and back-off, and fail open to the SoT with rate limits.
+7. **Retry storms against a slow Redis.** Aggressive client timeouts plus retries multiply load exactly when Redis is struggling (optional reading: [distributed-systems on retry amplification](../../../architecture/distributed-systems/modules/02-networks-rpc-and-failure-detection.md)). Use budgets and back-off, and fail open to the SoT with rate limits.
 
 8. **Caching an error as "not found".** A loader that returns `null` on any exception turns a database timeout into a cached absence, and every caller for the negative TTL sees "does not exist". Distinguish absence (a definitive answer from the source of truth) from failure (an exception that must propagate). The test `a loader error is not cached: the next caller retries …` shows the exception passing through single flight without leaving a poisoned entry.
 9. **Negative caching of keys that get created.** A miss is cached for `negativeTtl`; if the record is created a moment later (sign-up followed by an immediate read) the reader sees "not found" until that TTL ends (`negative: caching "not found" for a key that is created a moment later …`). Keep the negative TTL to seconds, and delete the negative entry in the create path.
@@ -338,11 +342,11 @@ Mixed fleets (some nodes on Valkey or Redis < 8.4) keep the Lua forms; select th
 | Both invalidation orders have a race; TTL bounds staleness | two `dual-write race …` tests (scripted interleavings) | — |
 | All interleavings of the dual-write race: 1 of 6 bad with the recommended order, 4 of 6 with the wrong one | `update DB then delete cache: exactly 1 of 6 …`, `delete cache then update DB: 4 of 6 …`, `delayed double delete …`, `write-through: 1 of 6 …` | — |
 | The pending rule keeps a near cache consistent; its absence does not | `property: with the pending rule …`, `negative: without the pending rule …`, `near cache: without the pending rule an in-flight reply …` | — |
-| `NOLOOP`, `BCAST`, `OPTIN`, `FLUSHALL` null invalidation, option conflicts, `tracking-table-max-keys` default | `NOLOOP: the writer is not told …`, `tracking table limit …` | `04b-tracking.test.ts`: eight tests (ran green on 7.0.15) |
+| `NOLOOP`, `BCAST`, `OPTIN`, `FLUSHALL` null invalidation, option conflicts, `tracking-table-max-keys` default | `NOLOOP: the writer is not told …`, `tracking table limit …` | `04b-tracking.test.ts`: eight tests |
 | Stale-while-revalidate: one refresh for N readers | `stale-while-revalidate: 50 concurrent soft-expired readers …`, `negative: past the hard TTL …` | — |
 | Circuit breaker transitions | `breaker: opens after N consecutive failures …`, `breaker: after the cool-down exactly one probe …` | — |
 | Write-behind coalescing, loss window, backpressure; namespace versioning | `write-behind …` (3 tests), `namespace versioning: bump invalidates every key …` | `default tracking forgets a key …`, `namespace versioning on a real server …` |
-| Tracking invalidations (RESP2 redirect, RESP3 push) | — | **integration-only**: `CLIENT TRACKING (RESP2, REDIRECT) …`, `CLIENT TRACKING (RESP3) …` (ran green on 7.0.15) |
+| Tracking invalidations (RESP2 redirect, RESP3 push) | — | **integration-only**: `CLIENT TRACKING (RESP2, REDIRECT) …`, `CLIENT TRACKING (RESP3) …` |
 
 ---
 
@@ -393,7 +397,7 @@ NEAR_CACHE_ON_MESSAGE(msg)
 
 The invariant holds because `beginRead` registers a pending entry before the request is sent and invalidation flips its flag; the reply handler drops any reply whose pending entry was flagged. Per-reply work is $O(1)$. Implemented in [`../examples/ts/lib/nearcache.ts`](../examples/ts/lib/nearcache.ts).
 
-**Optimizations:** per-in-flight-read pending entries keep multiple reads of one key independent (trade-off: pending memory scales with concurrency); connection loss clears the cache because missed invalidations cannot be trusted (trade-off: cold cache after reconnect); the tracking table caps entries and drops oldest trackers (trade-off: dropped clients must re-read).
+**Optimizations:** per-in-flight-read pending entries keep multiple reads of one key independent (trade-off: pending memory scales with concurrency); connection loss clears the cache because missed invalidations cannot be trusted (trade-off: cold cache after reconnect); the tracking table caps its entries (the model drops the oldest key, the server a random one; trade-off: dropped clients must re-read).
 
 ### Circuit-breaker admission
 
@@ -412,7 +416,7 @@ CIRCUIT_BREAKER_ALLOW()
 
 The invariant holds because the single `probing` flag is set before returning `true` and cleared only by `success` or `failure`, keeping all other half-open callers on the fail-fast path. Time and space are $O(1)$. Implemented in [`../examples/ts/lib/cachepatterns.ts`](../examples/ts/lib/cachepatterns.ts).
 
-**Optimizations:** the breaker fails open to the source of truth after a bounded cool-down instead of issuing doomed cache calls (trade-off: full load reaches the source of truth, so pair with load shedding); resetting on any success prevents isolated errors from accumulating (trade-off: error bursts separated by a success open more slowly).
+**Optimizations:** while the breaker is open, calls go to the source of truth and skip the cache, and after the cool-down one probe tests the cache again (trade-off: full load reaches the source of truth, so pair with load shedding); resetting on any success prevents isolated errors from accumulating (trade-off: error bursts separated by a success open more slowly).
 
 ---
 
@@ -422,7 +426,7 @@ The invariant holds because the single `probing` flag is set before returning `t
 
 - **Naive assumption / failure mode:** A writer adds one delayed `DEL` after updating the database and treats the cache as guaranteed fresh.
 - **Mechanism and observable signal:** In the interleaving model a reader that read the old row before the update and writes its cache entry after both deletes still leaves `cache = old` while `DB = new` (one of ten unconstrained schedules); version checks do not help a delete-based writer because the deleted key carries no newer version, and the signal is a stale hit whose age matches the reader pause.
-- **Production practice and trade-off:** Use versioned write-through or CDC-driven invalidation when the application requires tight freshness, and keep a TTL as a bounded backstop; the trade-off is write-path complexity and version bookkeeping against a rare but real stale window.
+- **Production practice and trade-off:** Use versioned writes when the application requires tight freshness (a delete that comes from CDC has the same race), and keep a TTL as a bounded backstop; the trade-off is write-path complexity and version bookkeeping against a rare but real stale window.
 
 **Case 2: An open circuit breaker shifts the entire miss load onto the database**
 
@@ -441,8 +445,8 @@ The invariant holds because the single `probing` flag is set before returning `t
 - **Previous module:** [Module 03: Keys, Expiry, Eviction and Memory](03-keys-expiry-eviction-and-memory.md)
 - **Next module:** [Module 05: Transactions, Lua and Functions](05-transactions-scripting-and-functions.md)
 - **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 4 (cache-aside, stampede protection, dual-write races, client-side caching, write-behind and breakers).
-- **Cross-track ownership:** [data-systems · Module 09 §3: The Invalidation Conundrum: The Dual-Write Race Condition](../../../architecture/data-systems/modules/09-caching-theory-and-consistency.md#3-the-invalidation-conundrum-the-dual-write-race-condition) owns dual-write theory; this track adds Redis interleaving proofs and concrete invalidation patterns.
-- **Cross-track ownership:** [data-systems · Module 09 §4: Cache Stampede (Thundering Herd) and the XFetch Algorithm](../../../architecture/data-systems/modules/09-caching-theory-and-consistency.md#4-cache-stampede-thundering-herd-and-the-xfetch-algorithm) owns stampede mechanics and XFetch math; this track adds `SET NX PX` locks, stale-while-revalidate envelopes and client-tracking invalidation.
+- **More about the theory,** optional reading: [data-systems · Module 09 §3: The Invalidation Conundrum: The Dual-Write Race Condition](../../../architecture/data-systems/modules/09-caching-theory-and-consistency.md#3-the-invalidation-conundrum-the-dual-write-race-condition), about dual-write theory.
+- **More about the theory,** optional reading: [data-systems · Module 09 §4: Cache Stampede (Thundering Herd) and the XFetch Algorithm](../../../architecture/data-systems/modules/09-caching-theory-and-consistency.md#4-cache-stampede-thundering-herd-and-the-xfetch-algorithm), about stampede mechanics and XFetch math.
 
 ---
 
@@ -450,35 +454,42 @@ The invariant holds because the single `probing` flag is set before returning `t
 
 <details><summary>1. Design caching for a product page backed by PostgreSQL, 50 k reads/s, prices change a few times a day.</summary>
 
-Cache-aside with `SET product:{id} <json> EX 600` plus ±10 % jitter; invalidate with `DEL` in the after-commit hook of price updates (plus delayed second delete or versioned writes if a stale price for up to 10 minutes is unacceptable). Single-flight in each process and a `SET NX PX` lock for cross-process stampede protection; negative-cache unknown IDs for 30 s. Hot items via client-side caching with `CLIENT TRACKING`. `allkeys-lfu`, no persistence or RDB only, separate instance from durable data.
+Cache-aside with `SET product:{id} <json> EX 600` plus ±10 % jitter; invalidate with `DEL` in the after-commit hook of price updates (plus delayed second delete or versioned writes if a stale price for up to 11 minutes is unacceptable). Single-flight in each process and a `SET NX PX` lock for cross-process stampede protection; negative-cache unknown IDs for 30 s. Hot items via client-side caching with `CLIENT TRACKING`. `allkeys-lfu`, no persistence or RDB only, separate instance from durable data. See [§ 2](#2-cache-aside-done-properly) and [§ 4](#4-consistency-with-the-database-the-dual-write-problem-in-redis-terms).
+
 </details>
 
 <details><summary>2. Why "update the DB, then delete the cache" and not the reverse? Is it race-free?</summary>
 
-Deleting first lets a concurrent reader re-cache the old value between the delete and the update, which is likely. Updating first narrows the race to a reader whose DB read happened before the update but whose cache write lands after the delete; rarer, but possible. TTLs bound the damage; versioned writes or CDC-driven invalidation close it further.
+Deleting first lets a concurrent reader re-cache the old value between the delete and the update, which is likely. Updating first narrows the race to a reader whose DB read happened before the update but whose cache write lands after the delete; rarer, but possible. TTLs bound the damage; versioned writes close it; CDC only makes sure that the delete is not lost. See [§ 4.1](#41-model-checking-the-interleavings).
+
 </details>
 
 <details><summary>3. How do you prevent a cache stampede when a hot key expires?</summary>
 
-Coalesce in-process; use `SET lock:k token NX PX` so one process recomputes while others briefly wait and re-read (with a bounded wait); recompute early probabilistically (XFetch) or refresh hot keys in the background so they never expire; add TTL jitter so many keys do not expire together.
+Coalesce in-process; use `SET lock:k token NX PX` so one process recomputes while others briefly wait and re-read (with a bounded wait); recompute early probabilistically (XFetch) or refresh hot keys in the background so they never expire; add TTL jitter so many keys do not expire together. See [§ 3](#3-stampede-protection-in-redis).
+
 </details>
 
 <details><summary>4. Why must the lock release check the token?</summary>
 
-If the holder runs past the lock TTL, the lock expires and another worker acquires it. An unconditional `DEL` from the first worker would then delete the second worker's lock. Release with `DELEX key IFEQ token` (8.4+) or a compare-and-delete Lua script.
+If the holder runs past the lock TTL, the lock expires and another worker acquires it. An unconditional `DEL` from the first worker would then delete the second worker's lock. Release with `DELEX key IFEQ token` (8.4+) or a compare-and-delete Lua script. See [§ 3.2](#32-cross-process-lock-with-set-nx-px).
+
 </details>
 
 <details><summary>5. What is client-side caching in Redis 6+, and what can go wrong?</summary>
 
-The server tracks keys a client read (or prefixes in BCAST mode) and pushes invalidations when they change; the client keeps a local near cache. Pitfalls: invalidations lost while disconnected (flush on reconnect), a race between an in-flight read and its invalidation, server memory for the tracking table, and per-node tracking in Cluster.
+The server tracks keys a client read (or prefixes in BCAST mode) and pushes invalidations when they change; the client keeps a local near cache. Pitfalls: invalidations lost while disconnected (flush on reconnect), a race between an in-flight read and its invalidation, server memory for the tracking table, and per-node tracking in Cluster. See [§ 5.3](#53-correctness-rules).
+
 </details>
 
 <details><summary>6. What is cache penetration and how does Redis help?</summary>
 
-Requests for keys that do not exist in the SoT always miss and hit the database. Cache the negative result briefly, or keep a Bloom filter (`BF.ADD`/`BF.EXISTS`, built into Redis 8) of existing IDs and reject definite misses without touching the database.
+Requests for keys that do not exist in the SoT always miss and hit the database. Cache the negative result briefly, or keep a Bloom filter (`BF.ADD`/`BF.EXISTS`, built into Redis 8) of existing IDs and reject definite misses without touching the database. See [§ 7](#7-production-failure-modes).
+
 </details>
 
 <details><summary>7. A cache instance is at `maxmemory` with `noeviction`. Symptoms and fix?</summary>
 
-Writes fail with `-OOM command not allowed`; if the application treats Redis errors as misses, every request now loads from the SoT, and the DB load spikes. Switch to `allkeys-lfu`/`allkeys-lru` (it is a cache), add memory, and alert at 80 % of `maxmemory`.
+Writes fail with `-OOM command not allowed`; if the application treats Redis errors as misses, every miss loads from the SoT and cannot be stored, and the DB load rises as the cached keys expire. Switch to `allkeys-lfu`/`allkeys-lru` (it is a cache), add memory, and alert at 80 % of `maxmemory`. See [§ 6](#6-running-caches-on-redis-configuration-checklist).
+
 </details>

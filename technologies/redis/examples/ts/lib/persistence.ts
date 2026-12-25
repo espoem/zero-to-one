@@ -106,7 +106,8 @@ export type Policy =
 /**
  * Worst-case seconds of acknowledged writes lost on a crash of the *machine* (power loss),
  * ignoring replication. A process crash (kill -9) with the OS alive loses less: data already
- * written to the kernel survives even without fsync.
+ * written to the kernel survives even without fsync. With everysec, writes that wait for a slow
+ * fsync (up to 2 s) are still in the memory of the process and are lost.
  */
 export function worstCaseLossSeconds(p: Policy, osFlushSec = 30): number {
   switch (p.kind) {

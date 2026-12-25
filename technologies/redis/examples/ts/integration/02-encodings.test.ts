@@ -2,8 +2,8 @@
 // hash field expiration (7.4+) and HGETEX (8.0+).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { connect, needVersion, k, shutdown } from './harness.ts';
-import { HashModel, SetModel, ZSetModel } from '../lib/encoding.ts';
+import { cmp, connect, needDedicated, needVersion, k, shutdown } from './harness.ts';
+import { DEFAULTS, HashModel, SetModel, ZSetModel } from '../lib/encoding.ts';
 
 after(shutdown);
 
@@ -88,12 +88,14 @@ test('set: intset -> listpack (7.2+) -> hashtable', async (t) => {
   assert.equal(await h.c.sendCommand(['OBJECT', 'ENCODING', key]), 'hashtable');
 });
 
-test('zset: listpack -> skiplist at 129 members', async (t) => {
+test('zset: listpack -> btree (8.12+) or skiplist at 129 members', async (t) => {
   const h = await connect(t);
   if (!h) return;
   const key = k(t, 'z');
   await h.c.sendCommand(['DEL', key]);
-  const m = new ZSetModel();
+  // Valkey uses a B+ tree since 9.2, Redis since 8.12.
+  const tree = cmp(h.server.version, h.server.flavour === 'valkey' ? '9.2.0' : '8.12.0') >= 0;
+  const m = new ZSetModel(DEFAULTS, tree ? 'btree' : 'skiplist');
   const args: string[] = [];
   for (let i = 0; i < 128; i++) {
     args.push(String(i), `m${i}`);
@@ -102,7 +104,8 @@ test('zset: listpack -> skiplist at 129 members', async (t) => {
   await h.c.sendCommand(['ZADD', key, ...args]);
   assert.equal(await h.c.sendCommand(['OBJECT', 'ENCODING', key]), 'listpack');
   await h.c.sendCommand(['ZADD', key, '999', 'm128']);
-  assert.equal(await h.c.sendCommand(['OBJECT', 'ENCODING', key]), 'skiplist');
+  m.zadd('m128', 999);
+  assert.equal(await h.c.sendCommand(['OBJECT', 'ENCODING', key]), m.encoding);
   // Ties order by member bytes.
   await h.c.sendCommand(['ZADD', key, '5000', 'b', '5000', 'a']);
   assert.deepEqual(await h.c.sendCommand(['ZRANGE', key, '-2', '-1']), ['a', 'b']);
@@ -156,4 +159,59 @@ test('HGETEX (8.0+) reads a field and sets its TTL atomically', async (t) => {
   assert.deepEqual(await h.c.sendCommand(['HGETEX', key, 'EX', '100', 'FIELDS', '1', 'f']), ['v']);
   const ttl = (await h.c.sendCommand(['HTTL', key, 'FIELDS', '1', 'f'])) as number[];
   assert.ok(ttl[0]! > 0 && ttl[0]! <= 100);
+});
+
+test('set member expiration: SEXPIRE (8.12+) removes one member, and SADD keeps the TTL', async (t) => {
+  const h = await connect(t);
+  if (!h || !needVersion(t, h.server, '8.12.0')) return;
+  const key = k(t, 'online');
+  const run = (...args: string[]) => h.c.sendCommand([args[0]!, key, ...args.slice(1)]);
+  await h.c.sendCommand(['DEL', key]);
+  await run('SADD', 'ada', 'bob');
+  assert.deepEqual(await run('SPEXPIRE', '60', 'MEMBERS', '2', 'ada', 'nobody'), [1, -2]);
+  assert.equal(await run('SADD', 'ada'), 0); // unlike HSET on a hash field, this keeps the TTL
+  await new Promise((r) => setTimeout(r, 120));
+  assert.deepEqual(await run('SMEMBERS'), ['bob']);
+  // SADDEX writes the member and its TTL together, also for a member that is already there.
+  await run('SADDEX', 'EX', '100', 'MEMBERS', '1', 'bob');
+  const [ttl] = (await run('STTL', 'MEMBERS', '1', 'bob')) as unknown as number[];
+  assert.ok(ttl! > 0 && ttl! <= 100);
+  assert.deepEqual(await run('SPERSIST', 'MEMBERS', '1', 'bob'), [1]);
+});
+
+test('ZMOVE (8.12+) takes due members into another sorted set in one step', async (t) => {
+  const h = await connect(t);
+  if (!h || !needVersion(t, h.server, '8.12.0')) return;
+  const [due, running] = [k(t, 'due'), k(t, 'running')];
+  await h.c.sendCommand(['DEL', due, running]);
+  await h.c.sendCommand(['ZADD', due, '10', 'a', '20', 'b', '99', 'later']);
+  const moved = await h.c.sendCommand(['ZMOVE', due, running, 'BYSCORE', '-inf', '50']);
+  assert.deepEqual(moved, [
+    ['a', '10'],
+    ['b', '20'],
+  ]);
+  assert.deepEqual(await h.c.sendCommand(['ZRANGE', due, '0', '-1']), ['later']);
+  assert.deepEqual(await h.c.sendCommand(['ZRANGE', running, '0', '-1']), ['a', 'b']);
+  assert.equal(await h.c.sendCommand(['ZMOVE', due, running, 'BYSCORE', '-inf', '50']), null);
+});
+
+test('a roaring bitmap (8.12+) stores one far bit in little memory, and it is no string', async (t) => {
+  const h = await connect(t);
+  if (!h || !needDedicated(t, h.server) || !needVersion(t, h.server, '8.12.0')) return;
+  const { c, defer } = h;
+  const [plain, roaring] = [k(t, 'plain'), k(t, 'roaring')];
+  await c.sendCommand(['DEL', plain, roaring]);
+  await c.sendCommand(['SETBIT', plain, '80000000', '1']);
+  assert.equal(await c.sendCommand(['TYPE', plain]), 'string');
+  assert.ok(Number(await c.sendCommand(['MEMORY', 'USAGE', plain])) > 10_000_000);
+  await c.sendCommand(['CONFIG', 'SET', 'bitmap-default-roaring', 'yes']);
+  defer(() => c.sendCommand(['CONFIG', 'SET', 'bitmap-default-roaring', 'no']));
+  await c.sendCommand(['SETBIT', roaring, '80000000', '1']);
+  assert.equal(await c.sendCommand(['TYPE', roaring]), 'bitmap');
+  assert.ok(Number(await c.sendCommand(['MEMORY', 'USAGE', roaring])) < 1_000);
+  await assert.rejects(c.sendCommand(['GET', roaring]), /WRONGTYPE/);
+  // The next write converts the old string in place.
+  await c.sendCommand(['SETBIT', plain, '1', '1']);
+  assert.equal(await c.sendCommand(['TYPE', plain]), 'bitmap');
+  assert.deepEqual(await c.sendCommand(['BITRANGEINTARRAY', plain, '0', '-1']), [1, 80_000_000]);
 });

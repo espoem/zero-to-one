@@ -1,9 +1,13 @@
 # Module 02 — Core Data Types, Internal Encodings and Complexity
 
-Choosing the right Redis type is most of Redis data modelling. Each type is an abstract data type with a precise command set and documented complexity, and each is backed by one of several _encodings_ that Redis switches between as the value grows. This module defines the types formally, opens up the encodings (SDS, listpack, intset, quicklist, dict, skiplist, radix tree), shows how to reason about the cost of a command, and ends with a modelling guide for the questions interviewers actually ask ("leaderboard", "dedupe", "who is online").
+Choosing the right Redis type is most of Redis data modelling. Each type is an abstract data type with a precise command set and documented complexity, and each is backed by one of several _encodings_ that Redis switches between as the value grows. This module defines the types formally, opens up the encodings (SDS, listpack, intset, quicklist, dict, B+ tree, skiplist, radix tree), shows how to reason about the cost of a command, and ends with a modelling guide for the questions interviewers actually ask ("leaderboard", "dedupe", "who is online").
 
 > [!NOTE]
-> Generic data-structure theory is owned by `algorithms/dsa`: hash tables and collision resolution ([dsa M03](../../../algorithms/dsa/modules/03-hashing-and-hash-tables.md#2-collision-resolution-chaining-vs-open-addressing)), skip lists ([dsa M13](../../../algorithms/dsa/modules/13-probabilistic-data-structures-and-randomized-algorithms.md#skip-lists)), and HyperLogLog math ([dsa M13](../../../algorithms/dsa/modules/13-probabilistic-data-structures-and-randomized-algorithms.md#3-hyperloglog-cardinality-estimation)). This module covers only Redis's realisation, limits and defaults.
+> **Three structures that this module uses.**
+>
+> - **Hash table with chaining:** a function turns the key into the number of a bucket. Keys that fall into the same bucket form a short list. When the table gets too full, it is replaced by a larger one.
+> - **Skip list:** a sorted linked list with express lanes. Each entry gets a random height, and high entries are linked to each other directly. A search starts in the highest lane and goes down, so it needs about $\log N$ steps.
+> - **HyperLogLog:** counts different values without storing them. It hashes each value and remembers the longest run of zero bits at the start. A long run is rare, so it suggests that many different values were seen. Many small registers make the guess precise.
 
 **Executable proofs:** [`examples/ts/02-data-types-and-encodings.test.ts`](../examples/ts/02-data-types-and-encodings.test.ts) (span-augmented skiplist with property tests against a sorted-array model; an encoding-transition model) and [`examples/ts/integration/02-encodings.test.ts`](../examples/ts/integration/02-encodings.test.ts) (`OBJECT ENCODING` on a real server).
 
@@ -17,21 +21,22 @@ Every key maps to exactly one value of one type. `TYPE key` names it; `OBJECT EN
 | --- | --- | --- | --- |
 | String | Byte array ≤ 512 MB; also used as integer, float, bitmap, bitfield, HyperLogLog | `int`, `embstr`, `raw` | 1.0 |
 | List | Sequence of strings with O(1) push/pop at both ends | `listpack` (small, 7.2+), `quicklist` | 1.0 |
-| Set | Finite set of unique strings | `intset`, `listpack` (7.2+), `hashtable` | 1.0 |
-| Sorted set (zset) | Set of unique members, each with a float64 score, totally ordered by (score, member bytes) | `listpack`, `skiplist` (skiplist + dict) | 1.2 |
+| Set | Finite set of unique strings | `intset`, `listpack` (7.2+), `hashtable`, `listpackex` (members with a TTL, 8.12+) | 1.0 |
+| Sorted set (zset) | Set of unique members, each with a float64 score, totally ordered by (score, member bytes) | `listpack`, `btree` (8.12+), before that `skiplist` (skiplist + dict) | 1.2 |
 | Hash | Map field → value (both strings), optional per-field TTL (7.4+) | `listpack`, `listpackex` (fields with TTL), `hashtable` | 2.0 |
 | Stream | Append-only log of entries with monotonically increasing IDs and field/value bodies, plus consumer groups | `stream` (radix tree of listpacks) | 5.0 |
-| Geo | A zset whose score is a 52-bit interleaved geohash | `listpack`/`skiplist` | 3.2 |
+| Geo | A zset whose score is a 52-bit interleaved geohash | The encodings of a sorted set | 3.2 |
 | HyperLogLog | A string holding 16 384 6-bit registers, sparse or dense | `raw` (string) | 2.8.9 |
 | JSON, Time series, Bloom/Cuckoo/CMS/Top-K/t-digest | Former Redis Stack modules, now in Redis Open Source | module types | 8.0 in core ([module 08](08-query-engine-json-vectors-and-probabilistic.md#1-what-redis-8-bundled-and-why-it-matters)) |
 | Vector set | Set of members with a vector each, HNSW-indexed for similarity search | `vectorset` | 8.0 |
 | Array | Sparse, index-addressable sequence of strings | (new) | 8.8 |
+| Bitmap | Set of bit positions, compressed as a roaring bitmap; off by default | `roaring` | 8.12 |
 
 **Key invariants that surprise people:**
 
-1. **Aggregates never exist empty.** When the last element of a list, set, zset, hash or stream entry set… is removed, the key is deleted. (Streams are the exception: an empty stream can exist, because it carries consumer groups and a last ID.) `EXISTS` returns 0 afterwards; proven by the integration test `negative: an empty collection does not exist`.
+1. **Aggregates never exist empty.** When the last element of a list, set, zset or hash is removed, the key is deleted. (Streams are the exception: an empty stream can exist, because it carries consumer groups and a last ID.) `EXISTS` returns 0 afterwards; proven by the integration test `negative: an empty collection does not exist`.
 2. **Writes to a non-existent key create it with the right type**, so `LPUSH`, `SADD`, `HSET` never need an "init" step.
-3. **A command on the wrong type fails** with `-WRONGTYPE Operation against a key holding the wrong kind of value`, and arithmetic on a non-numeric string fails with `-ERR value is not an integer or out of range`.
+3. **A command on the wrong type fails** with `-WRONGTYPE Operation against a key holding the wrong kind of value`, and integer arithmetic on a non-numeric string fails with `-ERR value is not an integer or out of range`.
 4. **Scores are IEEE-754 doubles.** Integers are exact only up to $2^{53}$; `ZINCRBY` by 0.1 accumulates float error. Store money in integer minor units.
 
 ---
@@ -46,7 +51,7 @@ Redis documents the complexity of every command (`COMMAND DOCS <cmd>` → `compl
 |  | `GETRANGE`, `SETRANGE` | $O(N)$ in bytes touched | `SETRANGE` beyond the end zero-pads, possibly allocating up to 512 MB. |
 |  | `MGET`, `MSET` | $O(N)$ keys | One atomic step. |
 | List | `LPUSH`/`RPUSH`/`LPOP`/`RPOP` | $O(1)$ per element |  |
-|  | `LINDEX`, `LSET`, `LINSERT` | $O(N)$ | Walks from the nearer end. |
+|  | `LINDEX`, `LSET`, `LINSERT` | $O(N)$ | By index: from the nearer end. `LINSERT` searches its pivot from the head. |
 |  | `LRANGE start stop` | $O(S+N)$: $S$ = offset from the nearer end, $N$ = elements returned | `LRANGE 0 -1` on a 10 M list is a latency incident. |
 |  | `LTRIM` | $O(N)$ removed |  |
 |  | `BLMOVE` | $O(1)$ | Reliable-queue building block ([module 06](06-messaging-pubsub-streams-and-queues.md#3-lists-as-queues-and-the-reliable-queue-pattern)). |
@@ -56,15 +61,15 @@ Redis documents the complexity of every command (`COMMAND DOCS <cmd>` → `compl
 |  | `SMEMBERS` | $O(N)$ |  |
 |  | `SINTER` | $O(N \cdot M)$ worst: $N$ = smallest set, $M$ = number of sets | Redis iterates the smallest set and probes the others. |
 |  | `SUNION`, `SDIFF` | $O(N)$ total elements | `SINTERCARD … LIMIT` (7.0) and `SUNIONCARD`/`SDIFFCARD` (8.10) count without materialising. |
-| Sorted set | `ZADD`, `ZREM`, `ZINCRBY`, `ZRANK` | $O(\log N)$ | `ZRANK` uses skiplist spans (§ 3.5). |
+| Sorted set | `ZADD`, `ZREM`, `ZINCRBY`, `ZRANK` | $O(\log N)$ | `ZRANK` adds up counts on its way down the tree (§ 3.5, § 3.9). |
 |  | `ZSCORE` | $O(1)$ | Via the member → score dict. |
 |  | `ZRANGE … BYSCORE`/`BYLEX`/by index | $O(\log N + M)$ | $M$ = elements returned. |
-|  | `ZUNIONSTORE`/`ZINTERSTORE` | $O(N) + O(M \log M)$ | Can be very expensive; schedule off-peak or bound inputs. |
+|  | `ZUNIONSTORE`/`ZINTERSTORE` | $O(N) + O(M \log M)$ / $O(N \cdot K) + O(M \log M)$ | Union: $N$ = all input members. Intersection: $N$ = smallest of $K$ inputs. $M$ = result. Can be very expensive; schedule off-peak or bound inputs. |
 | Keyspace | `DEL` of an aggregate | $O(N)$ elements freed | Use `UNLINK` ([module 03](03-keys-expiry-eviction-and-memory.md#6-deleting-big-keys-del-vs-unlink-and-lazy-free)). |
 |  | `KEYS pattern` | $O(N)$ keys in the database | Never in production; `SCAN`. |
 |  | `SCAN` | $O(1)$ per call, $O(N)$ for a full iteration | ([module 03](03-keys-expiry-eviction-and-memory.md#5-scan-vs-keys-and-the-reverse-binary-cursor)) |
 
-**Reasoning pattern for an interview.** State the complexity in terms of the variable that matters (elements returned vs collection size), then translate into time: at ~10–50 ns per element-touch on the main thread, an $O(N)$ command over 1 M elements costs tens of milliseconds, which is tens of milliseconds of added latency for every concurrent client. Then name the mitigation: paginate (`ZRANGE … LIMIT`, `*SCAN`), cap the collection (`LTRIM`, `XTRIM`), precompute, or split the key.
+**Reasoning pattern for an interview.** State the complexity in terms of the variable that matters (elements returned vs collection size), then translate into time: at ~10–50 ns per element-touch on the main thread, an $O(N)$ command over 1 M elements costs tens of milliseconds, which is tens of milliseconds of added latency for every concurrent client. Then name the mitigation: paginate (`ZRANGE` by rank, `*SCAN`), cap the collection (`LTRIM`, `XTRIM`), precompute, or split the key.
 
 ---
 
@@ -126,7 +131,7 @@ Consequences for cost: a listpack lookup is a linear scan over `n` entries that 
 
 ### 3.3 Thresholds and the one-way rule
 
-| Type | Compact encoding | Converts when | Default thresholds (8.10.3) |
+| Type | Compact encoding | Converts when | Default thresholds (8.12.2) |
 | --- | --- | --- | --- |
 | Hash | `listpack` | more than `hash-max-listpack-entries` fields, or any field/value longer than `hash-max-listpack-value` bytes | 512 / 64 |
 | Set | `intset` | a non-integer member is added, or more than `set-max-intset-entries` members | 512 |
@@ -163,7 +168,10 @@ _Animated trace of Redis `dict` incremental rehashing stepping `rehashidx` acros
 
 ### 3.5 Sorted sets: skiplist + dict, and spans
 
-A large zset uses two structures that share the member strings:
+> [!IMPORTANT]
+> Since Redis 8.12, a large sorted set is a B+ tree, see [§ 3.9](#39-the-b-tree-behind-large-sorted-sets-812). This section describes servers up to 8.10. It is still worth reading: the order, the counting of ranks and all costs in O-notation are the same, and most servers in production are older than 8.12.
+
+Up to 8.10, a large zset uses two structures that share the member strings:
 
 - a **dict** member → score, for $O(1)$ `ZSCORE` and membership;
 - a **skiplist** ordered by (score, member bytes), for range queries.
@@ -198,11 +206,11 @@ $$(m_1, s_1) \prec (m_2, s_2) \iff s_1 < s_2 \;\lor\; (s_1 = s_2 \land m_1 <_{\t
 
 where $<_{\text{bytes}}$ is `memcmp` order with the shorter string first on a common prefix. Operational semantics of the main commands: `ZADD m s` sets $D(m) \leftarrow s$ (the old position, if any, disappears: a member exists once); `ZRANK m` is $|\{m' \in \text{dom } D : (m', D(m')) \prec (m, D(m))\}|$; `ZRANGE a b` returns the elements whose rank lies in $[a, b]$. The two backing structures must satisfy:
 
-1. **Same domain.** The dict and the skiplist contain exactly the same members, and $D(m)$ read from the dict equals the score stored in $m$'s skiplist node. Every write updates both; a crash between the two is impossible because a command runs to completion on the main thread.
+1. **Same domain.** The dict and the skiplist contain exactly the same members, and $D(m)$ read from the dict equals the score stored in $m$'s skiplist node. Every write updates both; no client can see only one of the two updates, because a command runs to completion on the main thread.
 2. **Order.** Following level-0 forward pointers from the header visits nodes in strictly increasing $\prec$ order, and each backward pointer is the inverse of the level-0 forward pointer.
 3. **Spans.** For a node $x$ with forward pointer $y$ at level $i$, $\text{span}_i(x) = \text{rank}(y) - \text{rank}(x)$ with $\text{rank}(\text{header}) = 0$; a link with no successor carries the number of nodes after $x$, which keeps insertion arithmetic uniform. `SortedSet.checkInvariants` verifies (3) at every level, and the property test `property: rank, byRank, range and rangeByScore agree with a sorted-array model` calls it after each random add and remove.
 
-**Proof sketch that `ZRANK` is correct.** Let $x_j$ be the node reached after the $j$-th forward step of SKIPLIST-RANK and $r_j$ the accumulated sum of spans. By induction on $j$: $r_0 = 0 = \text{rank}(\text{header})$; a forward step from $x$ to $y$ adds $\text{span}_i(x) = \text{rank}(y) - \text{rank}(x)$, so $r_{j+1} = \text{rank}(x_{j+1})$. The search only moves forward to a node whose key is $\preceq$ the target, and descends a level otherwise; it terminates at level 0 on the largest node $\preceq$ target. If that node is the target member, its rank is $r$; otherwise the member is absent. **Expected cost** (Pugh 1990): the number of levels of a node is geometric with parameter $p$, so the expected number of nodes at level $\ge k$ is $n p^{k-1}$. Walking a search path backwards from the target, each step goes up with probability $p$ and left with probability $1-p$; the path climbs at most $L = \log_{1/p} n$ levels, giving an expected $L / p$ horizontal steps plus $L$ vertical ones plus a constant. For $p = 1/4$ and $n = 10^5$ that is $\approx 4 \cdot 8.3 = 33$, the order of magnitude that the test `ZRANK is O(log N): counting rank via spans visits far fewer nodes than N` measures.
+**Proof sketch that `ZRANK` is correct.** Let $x_j$ be the node reached after the $j$-th forward step of SKIPLIST-RANK and $r_j$ the accumulated sum of spans. By induction on $j$: $r_0 = 0 = \text{rank}(\text{header})$; a forward step from $x$ to $y$ adds $\text{span}_i(x) = \text{rank}(y) - \text{rank}(x)$, so $r_{j+1} = \text{rank}(x_{j+1})$. The search only moves forward to a node whose key is $\preceq$ the target, and descends a level otherwise; it terminates at level 0 on the largest node $\preceq$ target. If that node is the target member, its rank is $r$; otherwise the member is absent. **Expected cost** (Pugh 1990): the number of levels of a node is geometric with parameter $p$, so the expected number of nodes at level $\ge k$ is $n p^{k-1}$. Walking a search path backwards from the target, each step goes up with probability $p$ and left with probability $1-p$; the path climbs at most $L = \log_{1/p} n$ levels, giving an expected $L / p$ steps in total ($L$ of them vertical) plus a constant. For $p = 1/4$ and $n = 10^5$ that is $\approx 4 \cdot 8.3 = 33$, the order of magnitude that the test `ZRANK is O(log N): counting rank via spans visits far fewer nodes than N` measures.
 
 **Why equal scores need the byte order.** Without the tie-break, $\prec$ would not be total, and `ZRANK` for two members with the same score would be ill-defined. The tie-break also makes `ZRANGE … BYLEX` meaningful when all scores are equal, which is the supported way to build a sorted _string_ index (autocomplete: add `ZADD idx 0 "alpha" 0 "alps"`, then `ZRANGE idx "[al" "[al\xff" BYLEX`).
 
@@ -220,7 +228,36 @@ The hermetic test `intset: width is the smallest that fits every member` and the
 
 ### 3.8 What changed in Redis 8 for the encodings
 
-Nothing in the encodings above changed in 8.0 to 8.10 except additions: `listpackex` (7.4) for hashes with field TTLs, compact hashes in 8.10 (§ 6.1). Treat any per-key byte count in this module as a measurement on a named version (§ 6.4 says 7.0.15) and re-measure with `MEMORY USAGE` on the version you run; the thresholds, not the byte counts, are the stable contract. The test suite pins only the thresholds and the bytes of the stable formats, never the allocator-dependent `MEMORY USAGE` values.
+Until 8.10 there were only additions: `listpackex` (7.4) for hashes with field TTLs and compact hashes in 8.10 (§ 6.1). Redis 8.12 replaced the skiplist of large sorted sets with a B+ tree (§ 3.9), added `listpackex` for sets, and added a compressed bitmap (§ 4). Treat any per-key byte count in this module as a measurement on a named version (§ 6.4 says 7.0.15) and re-measure with `MEMORY USAGE` on the version you run; the thresholds, not the byte counts, are the stable contract. The test suite pins only the thresholds and the bytes of the stable formats, never the allocator-dependent `MEMORY USAGE` values.
+
+### 3.9 The B+ tree behind large sorted sets (8.12)
+
+A skiplist is simple, but every member is a separate block of memory with several pointers. A search jumps from block to block, and nearly every jump waits for memory. Redis 8.12 therefore keeps a large sorted set in a **B+ tree** (`zset_btree.c`). `OBJECT ENCODING` says `btree`. The change from `listpack` still happens at the same limits, 128 members or 64 bytes.
+
+```mermaid
+flowchart TD
+    I["Inner page<br/>per child: highest score, number of members"] --> L1["Leaf 1<br/>up to 4095 bytes<br/>score, member, score, member …"]
+    I --> L2["Leaf 2"]
+    I --> L3["Leaf 3"]
+    L1 <--> L2 <--> L3
+    H["Member index (hash table)<br/>member → number of its leaf"] -.-> L2
+```
+
+- **Leaves** hold the members themselves, in the order (score, member bytes). About a hundred short members share one block, and only the difference between two scores is stored. Leaves are linked in both directions, so a range is read from neighbouring memory.
+- **Inner pages** hold two numbers per child: its highest score, to find a score, and its number of members, to count a rank. This count does the work of the spans in the skiplist, so `ZRANK` stays $O(\log N)$.
+- **The member index** replaces the dict. It stores only a small tag and the number of the leaf, not the member. `ZSCORE` finds the leaf there and then searches inside it.
+
+Measured with `MEMORY USAGE … SAMPLES 0` on one computer (arm64, jemalloc):
+
+| Sorted set | 8.10.3, skiplist | 8.12.2, B+ tree |
+| --- | --- | --- |
+| 100 members `player:<i>` | 1 320 bytes, `listpack` | 1 320 bytes, `listpack` |
+| 100 000 members, random scores | 8 510 933 bytes, 85 per member | 2 640 901 bytes, 26 per member |
+| 1 000 000 members, scores 1, 2, 3 … | 77 724 325 bytes, 78 per member | 27 808 645 bytes, 28 per member |
+
+**Then vs now.** Until 8.10, people split a large sorted set into many small ones to stay below the listpack limit and save memory. With 8.12 this rarely pays: a large set now costs only about twice as much per member as a `listpack`, and you lose the rank over all members when you split. Nothing in the commands changed, and an RDB file from an older server is converted while it loads. Two things to check after an upgrade: monitoring that looks for the word `skiplist` in `OBJECT ENCODING`, and capacity plans that assume about 80 bytes per member. Valkey made the same change in 9.2.
+
+The integration test `zset: listpack -> btree (8.12+) or skiplist at 129 members` proves the limit and the name on the server that it finds.
 
 ---
 
@@ -228,20 +265,21 @@ Nothing in the encodings above changed in 8.0 to 8.10 except additions: `listpac
 
 - **Counters**: `INCR`/`INCRBY`/`DECRBY` on a canonical integer, `INCRBYFLOAT` on a decimal string (stored back as a string, so float precision artefacts appear in the value). 8.8 added `INCREX`, an increment with bounds and expiry in one command, aimed at window rate limiting ([module 07](07-coordination-rate-limits-locks-and-idempotency.md#1-rate-limiters)).
 - **Bitmaps**: `SETBIT key offset 1`, `GETBIT`, `BITCOUNT` (with `BIT` or `BYTE` ranges), `BITPOS`, `BITOP AND|OR|XOR|NOT`. Redis 8.2 added `BITOP DIFF`, `DIFF1`, `ANDOR` and `ONE`. A bitmap for daily active users keyed by integer user ID costs `max_id / 8` bytes: 12.5 MB for 100 M IDs. The trap: `SETBIT key 4000000000 1` allocates 500 MB immediately.
-- **Bitfields**: `BITFIELD key INCRBY u8 #3 1 OVERFLOW SAT` packs many small counters into one string with wrap, saturate or fail overflow semantics. Formally a field type is `i<b>` (1 to 64 bits) or `u<b>` (1 to 63 bits; `u64` is rejected because replies are signed 64-bit integers), with value range $[-2^{b-1}, 2^{b-1}-1]$ or $[0, 2^b-1]$. An `INCRBY` computes $v' = v + \delta$ in unbounded arithmetic and then applies the mode in force: `WRAP` returns $v' \bmod 2^b$ reinterpreted in the type's range, `SAT` clamps to the nearest bound, and `FAIL` replies nil and leaves the field unchanged. `OVERFLOW` affects only the `INCRBY` sub-commands that follow it, and `#n` addresses the $n$-th field of that width (offset $n \cdot b$). The model `bitfieldIncrBy` in [`lib/listpack.ts`](../examples/ts/lib/listpack.ts) is checked against the server for five type/value/delta combinations in all three modes, plus the two negative cases (`u64`, an unknown overflow mode). A common production use is a bank of per-minute counters in one key (`u16` fields addressed by `#minuteOfDay`), which costs 2 bytes per counter instead of one key (tens of bytes of overhead) each.
+- **Roaring bitmaps (8.12)**: a bitmap can now be compressed. With `bitmap-default-roaring yes`, `SETBIT` creates a value of the type `bitmap` that needs little memory when only few bits are set. One bit at position 80 000 000 takes 10 MB as a string and less than 1 KB as a roaring bitmap. `BITRANGEINTARRAY key 0 -1` lists the positions. The setting is **off** by default for a good reason: string commands such as `GET` then answer `WRONGTYPE`, and with the setting on, the next `SETBIT` converts an existing string bitmap too. Switch it on only when no program reads its bitmaps with `GET`. The integration test `a roaring bitmap (8.12+) …` shows all of this.
+- **Bitfields**: `BITFIELD key OVERFLOW SAT INCRBY u8 #3 1` packs many small counters into one string with wrap, saturate or fail overflow semantics. Formally a field type is `i<b>` (1 to 64 bits) or `u<b>` (1 to 63 bits; `u64` is rejected because replies are signed 64-bit integers), with value range $[-2^{b-1}, 2^{b-1}-1]$ or $[0, 2^b-1]$. An `INCRBY` computes $v' = v + \delta$ in unbounded arithmetic and then applies the mode in force: `WRAP` returns $v' \bmod 2^b$ reinterpreted in the type's range, `SAT` clamps to the nearest bound, and `FAIL` replies nil and leaves the field unchanged. `OVERFLOW` affects only the `INCRBY` sub-commands that follow it, and `#n` addresses the $n$-th field of that width (offset $n \cdot b$). The model `bitfieldIncrBy` in [`lib/listpack.ts`](../examples/ts/lib/listpack.ts) is checked against the server for five type/value/delta combinations in all three modes, plus the two negative cases (`u64`, an unknown overflow mode). A common production use is a bank of per-minute counters in one key (`u16` fields addressed by `#minuteOfDay`), which costs 2 bytes per counter instead of one key (tens of bytes of overhead) each.
 - **Compare-and-set on strings (8.4)**: `DIGEST key` returns an XXH3 hex digest; `DELEX key IFEQ v | IFNE v | IFDEQ d | IFDNE d` deletes conditionally; `SET` accepts `IFDEQ`/`IFDNE` digest conditions; `MSETEX` sets several keys and their expiry atomically. `DELEX … IFEQ` makes the classic "release lock only if I own it" script unnecessary on 8.4+ ([module 07](07-coordination-rate-limits-locks-and-idempotency.md#2-distributed-locks)).
 
 ## 5. HyperLogLog and Geo: Redis-specific realisation
 
-**HyperLogLog** (`PFADD`, `PFCOUNT`, `PFMERGE`). Redis uses $m = 2^{14} = 16\,384$ registers of 6 bits each: 12 288 bytes of registers plus a 16-byte header, 12 KB per key regardless of cardinality, with a standard error of $1.04/\sqrt{m} \approx 0.81\%$. Small HLLs use a **sparse** run-length representation and are promoted to **dense** once they exceed `hll-sparse-max-bytes` (default 3000). The value is an ordinary string (`TYPE` says `string`), so you can `GET`/`SET` it to move it between instances. `PFCOUNT` of several keys merges on the fly; `PFCOUNT` caches its last result in the header, so the documentation calls it "technically a write command": it can modify the key as a side effect. The estimator math is owned by [dsa M13](../../../algorithms/dsa/modules/13-probabilistic-data-structures-and-randomized-algorithms.md#core-principle-harmonic-mean).
+**HyperLogLog** (`PFADD`, `PFCOUNT`, `PFMERGE`). Redis uses $m = 2^{14} = 16\,384$ registers of 6 bits each: 12 288 bytes of registers plus a 16-byte header, 12 KB per key regardless of cardinality, with a standard error of $1.04/\sqrt{m} \approx 0.81\%$. Small HLLs use a **sparse** run-length representation and are promoted to **dense** once they exceed `hll-sparse-max-bytes` (default 3000). The value is an ordinary string (`TYPE` says `string`), so you can `GET`/`SET` it to move it between instances. `PFCOUNT` of several keys merges on the fly; `PFCOUNT` caches its last result in the header, so the documentation calls it "technically a write command": it can modify the key as a side effect. Optional reading about the mathematics: [dsa M13](../../../algorithms/dsa/modules/13-probabilistic-data-structures-and-randomized-algorithms.md#core-principle-harmonic-mean).
 
-**Geo** (`GEOADD`, `GEOSEARCH`, `GEODIST`). Longitude/latitude are interleaved into a 52-bit geohash stored as the zset score; 52 bits fit exactly in a double's 53-bit mantissa. `GEOSEARCH … BYRADIUS | BYBOX` scans the 9 geohash cells that cover the area and filters by true distance (haversine on a sphere of radius 6 372 797.560856 m). Precision is about 0.6 mm, but the spherical model is off by up to ~0.5 % versus WGS-84. Coordinates beyond ±85.05112878° latitude are rejected (the Web-Mercator limit). Valkey 9.0 added geospatial search by polygon; Redis 8.10 has radius and box search only.
+**Geo** (`GEOADD`, `GEOSEARCH`, `GEODIST`). Longitude/latitude are interleaved into a 52-bit geohash stored as the zset score; 52 bits fit exactly in a double's 53-bit mantissa. `GEOSEARCH … BYRADIUS | BYBOX` scans the 9 geohash cells that cover the area and filters by true distance (haversine on a sphere of radius 6 372 797.560856 m). A cell of 26 bits per axis is about 0.6 m wide at the equator, so a stored position is off by up to about 0.3 m. The spherical model adds an error of up to ~0.5 % versus WGS-84. Coordinates beyond ±85.05112878° latitude are rejected (the Web-Mercator limit). Valkey 9.0 added geospatial search by polygon; Redis 8.12 has radius and box search only.
 
 ---
 
 ## 6. Hashes with per-field TTL
 
-Redis 7.4 added **hash field expiration**: `HEXPIRE key seconds FIELDS n f1 …`, `HPEXPIRE`, `HEXPIREAT`, `HPEXPIREAT`, `HTTL`, `HPTTL`, `HEXPIRETIME`, `HPEXPIRETIME`, `HPERSIST`. Redis 8.0 added `HGETEX` (read and set/clear TTL), `HSETEX` (write with TTL, optionally only if all/none of the fields exist) and `HGETDEL` (read and delete). Valkey added the same family in 9.0.
+Redis 7.4 added **hash field expiration**: `HEXPIRE key seconds FIELDS n f1 …`, `HPEXPIRE`, `HEXPIREAT`, `HPEXPIREAT`, `HTTL`, `HPTTL`, `HEXPIRETIME`, `HPEXPIRETIME`, `HPERSIST`. Redis 8.0 added `HGETEX` (read and set/clear TTL), `HSETEX` (write with TTL, optionally only if all/none of the fields exist) and `HGETDEL` (read and delete). Valkey added the same family in 9.0, and `HGETDEL` in 9.1.
 
 |  | **Then** (≤ 7.2) | **Now** (7.4+, `HGETEX`/`HSETEX` 8.0+) |
 | --- | --- | --- |
@@ -255,7 +293,7 @@ Exact forms, from the command definitions in `src/commands/` of the 8.0 branch: 
 
 ### 6.1 Redis 8.10 compact hashes
 
-8.10 introduced _compact hashes_: hashes that share the same set of field names can share one template, so the field names are stored once. They are controlled by `hash-min-template-entries`/`hash-max-template-entries` (0 = disabled by default in `redis.conf` 8.10.3) and load-time conversion knobs (`hash-rdb-load-min-template-entries`, `hash-rdb-load-max-template-entries`, `hash-rdb-load-template-disassembly-threshold`), with `HIMPORT` for bulk insertion and `hash_templates`/`used_memory_hash_templates` metrics. Treat it as an opt-in memory optimisation for millions of identically shaped hashes; it is new and has little production history.
+8.10 introduced _compact hashes_: hashes that share the same set of field names can share one template, so the field names are stored once. They are controlled by `hash-min-template-entries`/`hash-max-template-entries` (0 = disabled by default) and load-time conversion knobs (`hash-rdb-load-min-template-entries`, `hash-rdb-load-max-template-entries`, `hash-rdb-load-template-disassembly-threshold`), with `HIMPORT` for bulk insertion and `hash_templates`/`used_memory_hash_templates` metrics. Treat it as an opt-in memory optimisation for millions of identically shaped hashes; it is new and has little production history.
 
 ---
 
@@ -273,7 +311,7 @@ Exact forms, from the command definitions in `src/commands/` of the 8.0 branch: 
 
 - `SPOP key [count]` removes random members; `SRANDMEMBER key count` returns them without removing (a negative count allows repeats). On a `hashtable`-encoded set the naive method (`dictGetRandomKey`: pick a random non-empty bucket, then a random element of its chain) favours members in short chains. Redis calls `dictGetFairRandomKey` instead (`setTypeRandomElement` in `t_set.c`), which collects up to 15 consecutive entries with `dictGetSomeKeys` and returns one of them uniformly, smoothing out chain-length differences. It is fairer, but it samples a _window_ of the table, so the result is still not an exactly uniform draw. Do not use it for fairness-critical sampling (lotteries, audited raffles); shuffle client-side or use a zset with random scores.
 - `SMISMEMBER` (6.2+) checks several members in one round trip.
-- `SINTERCARD numkeys k1 k2 … [LIMIT n]` (7.0+) stops counting at `n`, which bounds the work.
+- `SINTERCARD numkeys k1 k2 … [LIMIT n]` (7.0+) stops counting at `n`. If there are fewer common members, it still reads the whole smallest set.
 
 ## 6.3 The Array type (8.8)
 
@@ -313,8 +351,30 @@ OK
 | 8.4 | `DELEX`, `DIGEST`, `SET` digest conditions, `MSETEX` | compare-and-delete Lua scripts | `DELEX key IFEQ value` |
 | 8.8 | Array type, `INCREX`, `XNACK` | `INCR` + `EXPIRE` scripts | `INCREX … UBOUND … EX … ENX` |
 | 8.10 | Compact hashes, `LMOVEM`/`BLMOVEM`, `SUNIONCARD`/`SDIFFCARD` | `SUNIONSTORE` + `SCARD` + `DEL` | `SUNIONCARD` |
+| 8.12 | B+ tree for large sorted sets, TTL per set member, `ZMOVE`, roaring bitmaps | A script that reads due members and moves them; a sorted set of last-seen times | `ZMOVE due running BYSCORE -inf <now>`; `SADDEX` |
 
-The old commands (`ZRANGEBYSCORE`, `RPOPLPUSH` …) still work and are marked deprecated in `COMMAND DOCS`; mixing them in one codebase is harmless but makes reviews harder. When migrating to 8.4's `DELEX`, keep the Lua fallback for Valkey and older Redis, selected by a version check at start-up rather than per call.
+The old commands (`ZRANGEBYSCORE`, `RPOPLPUSH` …) still work and are marked deprecated in `COMMAND DOCS`; mixing them in one codebase is harmless but makes reviews harder. When migrating to `DELEX` (Redis 8.4, Valkey 9.2), keep the Lua fallback for older servers, selected by a version check at start-up rather than per call.
+
+## 6.6 Members of a set with a TTL (8.12)
+
+Since 8.12, a single member of a set can expire as well. The most common use is a list of who is online.
+
+```text
+SADDEX online EX 60 MEMBERS 1 ada      # add ada, or give her 60 more seconds
+STTL online MEMBERS 1 ada              # 1) 60
+SMEMBERS online                        # only members that have not expired
+SPERSIST online MEMBERS 1 ada          # remove the TTL
+```
+
+`SEXPIRE`, `SPEXPIRE`, `SEXPIREAT` and `SPEXPIREAT` set a TTL on members that exist, with the same answers per member as `HEXPIRE`: −2 no such member, 0 condition not met, 1 set.
+
+|  | **Then** (≤ 8.10) | **Now** (8.12+) |
+| --- | --- | --- |
+| Who is online | Sorted set with the time as score, `ZREMRANGEBYSCORE` before each read | `SADDEX online EX 60 MEMBERS 1 ada` |
+| Who deletes the old entries | Your program | The server |
+| Order by last visit | Yes | No, a set has no order |
+
+**Pitfalls:** `SADD` on a member that exists **keeps** its TTL, while `HSET` on a hash field **removes** it. `SCARD` may count members that have expired but are not deleted yet; use `SMEMBERS` when the number must be exact. Valkey 9.2 has no such commands. The integration test `set member expiration: SEXPIRE (8.12+) …` proves the behaviour.
 
 ---
 
@@ -323,8 +383,8 @@ The old commands (`ZRANGEBYSCORE`, `RPOPLPUSH` …) still work and are marked de
 | Requirement | Structure | Why | Watch out for |
 | --- | --- | --- | --- |
 | Object with fields, partial updates | Hash (`HSET user:42 name … plan …`) | $O(1)$ per field, listpack-compact when small | Don't `HGETALL` huge hashes; `HINCRBY` for counters. |
-| Leaderboard, top-N, rank lookup | Sorted set | $O(\log N)$ update and rank, `ZRANGE … REV LIMIT` | Ties order by member bytes; scores are doubles. |
-| Time-ordered index / delayed jobs | Sorted set with timestamp scores | `ZRANGE … BYSCORE` for "due before now" | Pop atomically (`ZPOPMIN`, or a script) to avoid double processing. |
+| Leaderboard, top-N, rank lookup | Sorted set | $O(\log N)$ update and rank, `ZRANGE 0 9 REV` | Ties order by member bytes; scores are doubles. |
+| Time-ordered index / delayed jobs | Sorted set with timestamp scores | `ZRANGE … BYSCORE` for "due before now" | Move due jobs with a script (or `ZMOVE`, 8.12) to avoid double processing. `ZPOPMIN` also removes a job that is not due. |
 | Deduplication, membership | Set (exact) or Bloom filter (approximate, fixed memory) | $O(1)$ `SADD` returns whether the element was new | A 100 M-member set costs gigabytes; consider Bloom ([module 08](08-query-engine-json-vectors-and-probabilistic.md#6-probabilistic-structures-redis-realisation)). |
 | Unique visitors per day | HyperLogLog | 12 KB per key, 0.81 % error, `PFMERGE` for weekly rollups | Cannot list members or remove one. |
 | Daily active users by integer ID | Bitmap | 1 bit per ID; `BITOP AND` for retention cohorts | Sparse large IDs waste memory. |
@@ -340,10 +400,10 @@ The old commands (`ZRANGEBYSCORE`, `RPOPLPUSH` …) still work and are marked de
 
 ## 8. Production failure modes
 
-1. **Big keys.** A single hash with 20 M fields or a 300 MB string: every full read is a latency spike, replication of a single write ships a lot of data, migration in Cluster blocks, and eviction of the key frees a lot at once. Detect with `redis-cli --bigkeys` / `--memkeys`, `MEMORY USAGE key SAMPLES 0`, and on 8.6+ the `key-memory-histograms` metrics ([module 12](12-operations-security-observability-and-valkey.md#5-hot-keys-and-big-keys)). Fix by sharding the key (`user:42:events:{yyyymmdd}`) and capping growth.
+1. **Big keys.** A single hash with 20 M fields or a 300 MB string: every full read is a latency spike, each `SET` of the string is sent whole to every replica, migration in Cluster blocks, and eviction of the key frees a lot at once. Detect with `redis-cli --bigkeys` / `--memkeys`, `MEMORY USAGE key SAMPLES 0`, and on 8.6+ the `key-memory-histograms` metrics ([module 12](12-operations-security-observability-and-valkey.md#5-hot-keys-and-big-keys)). Fix by sharding the key (`user:42:events:<yyyymmdd>`) and capping growth.
 2. **Hot keys.** One key receiving most requests saturates one thread (and one Cluster shard). Detect with `HOTKEYS` (8.6+), `redis-cli --hotkeys` (LFU policy required), or client-side metrics. Mitigate with client-side caching or read replicas for hot reads, and by splitting counters across N keys and summing.
 3. **Encoding cliff.** A workload that grows hashes from 500 to 600 fields moves them from listpack to hashtable and memory per key jumps several-fold. The one-way rule means it never comes back down.
-4. **Float scores.** Using a zset score for a 64-bit ID loses precision above $2^{53}$; use a lexicographic zset (`ZRANGE … BYLEX` with all scores 0) or zero-padded string members.
+4. **Float scores.** Using a zset score for a 64-bit ID loses precision above $2^{53}$; use a lexicographic zset (`ZRANGE … BYLEX`) with all scores 0 and zero-padded members.
 5. **`WRONGTYPE` in production.** Two services writing different types under the same key prefix. Enforce naming conventions and ACL key patterns per service.
 
 ---
@@ -352,15 +412,16 @@ The old commands (`ZRANGEBYSCORE`, `RPOPLPUSH` …) still work and are marked de
 
 | Claim | Hermetic proof | Integration proof (real server) |
 | --- | --- | --- |
-| Zset order is (score, member bytes); ZADD re-positions | `ties on score …`, `ZADD on an existing member …` | `zset: listpack -> skiplist …` (tie order) |
+| Zset order is (score, member bytes); ZADD re-positions | `ties on score …`, `ZADD on an existing member …` | `zset: listpack -> btree (8.12+) or skiplist …` (tie order) |
 | Span-augmented skiplist gives correct, $O(\log N)$ rank | property test, `ZRANK is O(log N) …` | — |
 | `int` / `embstr` (≤ 44 B) / `raw` | `string encodings …` | `string encodings match the model …` |
 | Hash/set/zset thresholds and the one-way rule | `hash: …`, `set: …`, `zset: …` (model) | `hash: listpack -> hashtable at 513 fields …`; `set: intset -> listpack (7.2+) …` (**7.2+ only**) |
 | Small lists are listpack | — | `list: small lists are listpack (7.2+) …` (**integration-only, 7.2+**) |
 | `WRONGTYPE`, empty aggregates vanish | — | `negative: WRONGTYPE …`, `negative: an empty collection …` (**integration-only**) |
-| Listpack byte layout, back-length, no cascade; intset width upgrade | `listpack: the worked example …`, `property: forward and reverse decoding agree …`, `intset: width is the smallest …` | `hash listpack: DUMP carries exactly the bytes …`, `zset listpack: members and scores alternate …`, `intset: width upgrades 2 -> 4 -> 8 …` (run on 7.0.15) |
-| `BITFIELD` overflow modes and type limits | `BITFIELD: WRAP, SAT and FAIL differ …` | `BITFIELD OVERFLOW matches the model …`, `negative: BITFIELD rejects unsigned 64-bit fields …` (run on 7.0.15) |
-| Hash field TTL, `HGETEX` | — | **integration-only, 7.4+ / 8.0+**: not executed while authoring (local server 7.0.15); run on the pinned 8.10.3 image |
+| Listpack byte layout, back-length, no cascade; intset width upgrade | `listpack: the worked example …`, `property: forward and reverse decoding agree …`, `intset: width is the smallest …` | `hash listpack: DUMP carries exactly the bytes …`, `zset listpack: members and scores alternate …`, `intset: width upgrades 2 -> 4 -> 8 …` |
+| `BITFIELD` overflow modes and type limits | `BITFIELD: WRAP, SAT and FAIL differ …` | `BITFIELD OVERFLOW matches the model …`, `negative: BITFIELD rejects unsigned 64-bit fields …` |
+| Hash field TTL, `HGETEX` | — | `hash field expiration: HEXPIRE (7.4+) …` |
+| Set member TTL, roaring bitmap, `ZMOVE` | — | `set member expiration: SEXPIRE (8.12+) …`, `a roaring bitmap (8.12+) …`, `ZMOVE (8.12+) …` |
 
 ---
 
@@ -385,7 +446,7 @@ LISTPACK_DECODE(buf)
 11  return out
 ```
 
-The invariant holds because each entry encodes its own total length in the trailing back-length bytes, so forward decoding skips exactly one entry at a time and the terminal marker is reached exactly after the declared element count. Complexity is $O(B)$ in total encoded bytes $B$ and $O(n)$ output space; reverse decoding walks back-lengths from the tail in $O(n)$ without scanning the whole buffer. Implemented in [`../examples/ts/lib/listpack.ts`](../examples/ts/lib/listpack.ts).
+The invariant holds because each entry stores the length of its encoding and data in the trailing back-length bytes, so forward decoding skips exactly one entry at a time and the terminal marker is reached exactly after the declared element count. Complexity is $O(B)$ in total encoded bytes $B$ and $O(n)$ output space; reverse decoding walks back-lengths from the tail in $O(n)$ without scanning the whole buffer. Implemented in [`../examples/ts/lib/listpack.ts`](../examples/ts/lib/listpack.ts).
 
 **Optimizations:** variable-width integer encodings (7, 13, 16, 24, 32, 64 bits) store small integers in few bytes (trade-off: decoding branches on encoding byte), and the trailing back-length removes the ziplist cascade on update (trade-off: each entry pays its own length bytes); contiguous storage is cache-friendly (trade-off: insertions move later entries).
 
@@ -430,23 +491,23 @@ The invariant maintains `span(u → v) = rank0(v) − rank0(u)` on every level, 
 
 **Case 2: `PFCOUNT` mutates a HyperLogLog during an apparently read-only report**
 
-- **Naive assumption / failure mode:** Reporting code treats `PFCOUNT` as a pure read and routes it through read-only ACL users or assumes replication offsets cannot advance.
-- **Mechanism and observable signal:** `PFCOUNT` caches its last cardinality in the HLL header, so it can modify the key as a side effect and is classified accordingly; the signal is an ACL denial for a read-only user or a write flag/offset change where the application expected no mutation.
-- **Production practice and trade-off:** Treat `PFCOUNT` as a write-capable command in ACLs and audit/export paths, or copy/snapshot the HLL before reporting; the trade-off is a cached estimate speedup against surprising permission and replication behaviour.
+- **Naive assumption / failure mode:** Reporting code treats `PFCOUNT` as a pure read and assumes that it cannot change the key, the AOF or the replication offset.
+- **Mechanism and observable signal:** `PFCOUNT` caches its last cardinality in the HLL header, so the first count after a `PFADD` changes the key, and the server writes the command to the AOF and to the replicas. The signal is a `master_repl_offset` that grows during a report. Permissions do not show it: the command has the flag `readonly`, so a user with `+@read` may run it.
+- **Production practice and trade-off:** Expect this traffic, or run reports on a replica; with several keys `PFCOUNT` stores nothing, but it merges all of them on each call. The trade-off is a fast repeated count against a hidden write.
 
 ## Expert and Niche Boundary Cases
 
 - **No back-length cascade on entry growth — Trigger:** One listpack entry's encoded value grows enough to need more back-length bytes than before. **Observable signal:** Updating that entry rewrites only its own bytes; every other entry's encoded bytes stay identical. **Blast radius:** A ziplist-style cascade would turn a single update into an $O(N)$ write and shape worst-case latency under concurrent writes to large listpacks. **Decision/containment rule:** Keep listpack-only structures below the entry/value thresholds and treat one-way conversion as the guard against huge listpacks. Proof: [`../examples/ts/02b-layouts.test.ts`](../examples/ts/02b-layouts.test.ts) › `"property: an entry whose back-length grows does not change any other entry (no cascade)"` — asserts other encoded entries are byte-identical after one entry's back-length grows.
-- **Set encoding transitions are one-way past 128 members or a long member — Trigger:** A set starts as `intset`, receives its first non-integer (moving to listpack on 7.2+) and then grows past 128 members or receives a member over 64 bytes. **Observable signal:** `SetModel` reports `intset -> listpack -> hashtable` at the documented thresholds and never returns to a compact encoding. **Blast radius:** A workload that flips many sets across the threshold permanently raises per-key memory and reduces eviction headroom. **Decision/containment rule:** Keep small sets under configured thresholds or expect hashtable memory; measure with `OBJECT ENCODING`. Proof: [`../examples/ts/02-data-types-and-encodings.test.ts`](../examples/ts/02-data-types-and-encodings.test.ts) › `"set: intset -> listpack on the first non-integer (7.2+), -> hashtable past 128 members"` — asserts each encoding transition at the exact member and byte thresholds.
-- **Rank in $O(\log N)$ via spans — Trigger:** Computing `ZRANK` for a member at the end of a large sorted set. **Observable signal:** The ranked lookup visits far fewer nodes than a linear traversal because it sums level spans. **Blast radius:** Without span maintenance, rank queries on a million-member leaderboard become an $O(N)$ head-of-line stall on the single command thread. **Decision/containment rule:** Keep the span-augmented skiplist (not a plain sorted array) for rank/range workloads and validate structural invariants after score updates. Proof: [`../examples/ts/02-data-types-and-encodings.test.ts`](../examples/ts/02-data-types-and-encodings.test.ts) › `"ZRANK is O(log N): counting rank via spans visits far fewer nodes than N"` — asserts the span-based rank matches the sorted-array rank while visiting far fewer nodes than $N$.
+- **Encoding transitions of a set with strings are one-way past 128 members or a long member — Trigger:** A set starts as `intset`, receives its first non-integer (moving to listpack on 7.2+) and then grows past 128 members or receives a member over 64 bytes. **Observable signal:** `SetModel` reports `intset -> listpack -> hashtable` at the documented thresholds and never returns to a compact encoding. **Blast radius:** A workload that flips many sets across the threshold permanently raises per-key memory and reduces eviction headroom. **Decision/containment rule:** Keep small sets under configured thresholds or expect hashtable memory; measure with `OBJECT ENCODING`. Proof: [`../examples/ts/02-data-types-and-encodings.test.ts`](../examples/ts/02-data-types-and-encodings.test.ts) › `"set: intset -> listpack on the first non-integer (7.2+), -> hashtable past 128 members"` — asserts each encoding transition at the exact member and byte thresholds.
+- **Rank in $O(\log N)$ via spans — Trigger:** Computing `ZRANK` for a member at the end of a large sorted set. **Observable signal:** The ranked lookup visits far fewer nodes than a linear traversal because it sums level spans. **Blast radius:** Without span maintenance, rank queries on a million-member leaderboard become an $O(N)$ head-of-line stall on the single command thread. **Decision/containment rule:** Use `ZRANK` for ranks and do not count members in the client; a structure of your own needs such counts too. Since 8.12 the B+ tree keeps them per branch. Proof: [`../examples/ts/02-data-types-and-encodings.test.ts`](../examples/ts/02-data-types-and-encodings.test.ts) › `"ZRANK is O(log N): counting rank via spans visits far fewer nodes than N"` — asserts the span-based rank matches the sorted-array rank while visiting far fewer nodes than $N$.
 
 ## Continuity
 
 - **Previous module:** [Module 01: Execution Model, Architecture, RESP and the Licensing Story](01-model-architecture-and-protocol.md)
 - **Next module:** [Module 03: Keys, Expiry, Eviction and Memory](03-keys-expiry-eviction-and-memory.md)
 - **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 2 (type system, encodings, complexity, modelling guide).
-- **Cross-track ownership:** [algorithms/dsa · Module 13 §6: Reservoir Sampling and Skip Lists](../../../algorithms/dsa/modules/13-probabilistic-data-structures-and-randomized-algorithms.md#6-reservoir-sampling-and-skip-lists) owns skip-list theory; this track adds Redis's span-augmented skiplist and $O(\log N)$ rank realisation.
-- **Cross-track ownership:** [algorithms/dsa · Module 03 §2: Collision Resolution: Chaining vs Open Addressing](../../../algorithms/dsa/modules/03-hashing-and-hash-tables.md#2-collision-resolution-chaining-vs-open-addressing) owns hash-table collision theory; this track adds dict/listpack/intset thresholds and one-way encoding conversions.
+- **More about the theory,** optional reading: [algorithms/dsa · Module 13 §6: Reservoir Sampling and Skip Lists](../../../algorithms/dsa/modules/13-probabilistic-data-structures-and-randomized-algorithms.md#6-reservoir-sampling-and-skip-lists), about skip-list theory.
+- **More about the theory,** optional reading: [algorithms/dsa · Module 03 §2: Collision Resolution: Chaining vs Open Addressing](../../../algorithms/dsa/modules/03-hashing-and-hash-tables.md#2-collision-resolution-chaining-vs-open-addressing), about hash-table collision theory.
 
 ---
 
@@ -454,35 +515,42 @@ The invariant maintains `span(u → v) = rank0(v) − rank0(u)` on every level, 
 
 <details><summary>1. Design a real-time game leaderboard with "top 10" and "my rank".</summary>
 
-Sorted set `lb:{season}` with `ZADD lb score player` (or `ZINCRBY`). Top 10: `ZRANGE lb 0 9 REV WITHSCORES`, $O(\log N + 10)$. My rank: `ZREVRANK lb player`, $O(\log N)$ thanks to skiplist spans. Ties break by member bytes, so if "earlier achiever wins", encode time into the score (e.g. `score * 1e6 + (MAX_TS - ts)` within $2^{53}$). For multiple seasons, one key per season, and expire old ones.
+Sorted set `lb:{season}` with `ZADD lb score player` (or `ZINCRBY`). Top 10: `ZRANGE lb 0 9 REV WITHSCORES`, $O(\log N + 10)$. My rank: `ZREVRANK lb player`, $O(\log N)$, because the tree stores how many members each branch holds. Ties break by member bytes, so if "earlier achiever wins", encode time into the score: `score * 2^23 + (2^23 - 1 - secondsIntoSeason)`, for seasons up to 97 days and scores below $2^{30}$ (see [`lib/leaderboard.ts`](../examples/ts/lib/leaderboard.ts)). For multiple seasons, one key per season, and expire old ones. See [§ 7](#7-modelling-guide) and [§ 3.9](#39-the-b-tree-behind-large-sorted-sets-812).
+
 </details>
 
 <details><summary>2. Why does `OBJECT ENCODING` report `listpack` for a small hash and `hashtable` for a big one? What is the trade-off?</summary>
 
-Small collections are stored as one contiguous listpack: very low memory overhead and cache-friendly scans, but $O(N)$ lookups and $O(N)$ inserts (`memmove`). Past `hash-max-listpack-entries` (512) or `hash-max-listpack-value` (64 bytes) Redis converts to a dict with $O(1)$ operations and much higher per-entry overhead. The conversion is one-way while the key lives.
+Small collections are stored as one contiguous listpack: very low memory overhead and cache-friendly scans, but $O(N)$ lookups and $O(N)$ inserts (`memmove`). Past `hash-max-listpack-entries` (512) or `hash-max-listpack-value` (64 bytes) Redis converts to a dict with $O(1)$ operations and much higher per-entry overhead. The conversion is one-way while the key lives. See [§ 3.3](#33-thresholds-and-the-one-way-rule).
+
 </details>
 
 <details><summary>3. What is the complexity of `ZRANK`, and how is it achieved?</summary>
 
-$O(\log N)$ expected. The skiplist stores on each forward pointer the number of level-0 nodes it skips (span). Searching for the member while summing spans yields its rank.
+$O(\log N)$. Since 8.12, each inner page of the B+ tree stores the number of members below each child, and the search adds up the numbers of the children it passes. Before 8.12, the skiplist did the same with spans: it stores on each forward pointer the number of level-0 nodes it skips (span). Searching for the member while summing spans yields its rank. See [§ 3.9](#39-the-b-tree-behind-large-sorted-sets-812) and [§ 3.5](#35-sorted-sets-skiplist--dict-and-spans).
+
 </details>
 
 <details><summary>4. Why is a string ≤ 44 bytes encoded differently from a longer one?</summary>
 
-`embstr` allocates the object header and the SDS string in one 64-byte allocation (16 + 3 + 44 + 1 NUL in Redis 7; coupled as $k_{\text{len}} + v_{\text{len}} \le 41$ bytes in Redis 8 kvobj), one jemalloc size class and one cache line, with one fewer allocation and pointer dereference. It is immutable; modifications convert it to `raw`.
+`embstr` allocates the object header and the SDS string in one 64-byte allocation (16 + 3 + 44 + 1 NUL in Redis 7; coupled as $k_{\text{len}} + v_{\text{len}} \le 41$ bytes in Redis 8 kvobj), one jemalloc size class and one cache line, with one fewer allocation and pointer dereference. It is immutable; modifications convert it to `raw`. See [§ 3.1](#31-objects-and-sds-strings).
+
 </details>
 
 <details><summary>5. You need unique daily visitors for 500 pages, kept for a year. Which structure, and what does it cost?</summary>
 
-One HyperLogLog per page per day: 500 × 365 × 12 KB ≈ 2.2 GB if all were dense; most low-traffic pages stay sparse and much smaller. 0.81 % standard error; weekly or monthly uniques via `PFCOUNT` over several keys or `PFMERGE`. If exact counts are required, use a set per page per day, at far higher memory cost.
+One HyperLogLog per page per day: 500 × 365 × 12 KB ≈ 2.2 GB if all were dense; most low-traffic pages stay sparse and much smaller. 0.81 % standard error; weekly or monthly uniques via `PFCOUNT` over several keys or `PFMERGE`. If exact counts are required, use a set per page per day, at far higher memory cost. See [§ 5](#5-hyperloglog-and-geo-redis-specific-realisation).
+
 </details>
 
 <details><summary>6. What happened to the ziplist, and does it affect your configuration?</summary>
 
-Redis 7.0 replaced ziplist with listpack because inserting into a ziplist could trigger cascading updates of the `prevlen` fields ($O(N^2)$ worst case). Config keys were renamed to `*-listpack-*`; the old names are aliases. RDB files with ziplists convert on load.
+Redis 7.0 replaced ziplist with listpack because inserting into a ziplist could trigger cascading updates of the `prevlen` fields ($O(N^2)$ worst case). Config keys were renamed to `*-listpack-*`; the old names are aliases. RDB files with ziplists convert on load. See [§ 3.2](#32-listpack-and-why-ziplist-is-gone).
+
 </details>
 
 <details><summary>7. Why is `SINTER` of a 10-element set and a 10-million-element set cheap, and `SUNION` of them not?</summary>
 
-`SINTER` iterates the smallest set and probes the others in $O(1)$: about 10 probes. `SUNION` must touch every element of every set: $O(N)$ with $N$ = 10 M, and it materialises the result. For counts only, use `SINTERCARD`, or on 8.10+ `SUNIONCARD`.
+`SINTER` iterates the smallest set and probes the others in $O(1)$: about 10 probes. `SUNION` must touch every element of every set: $O(N)$ with $N$ = 10 M, and it materialises the result. For counts only, use `SINTERCARD`, or on 8.10+ `SUNIONCARD`. See [§ 2](#2-complexity-what-a-command-really-costs) and [§ 6.2](#62-lists-and-sets-the-operations-people-misuse).
+
 </details>

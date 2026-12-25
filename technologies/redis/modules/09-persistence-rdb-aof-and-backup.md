@@ -3,7 +3,7 @@
 Redis serves from memory, but it can persist to disk in two ways: **RDB** point-in-time snapshots and the **AOF** (append-only file) command log, usually combined. The choice decides how much acknowledged data you lose in a crash, how long restarts take, how much extra memory you need, and whether the disk can stall the server. This module explains both mechanisms down to `fork()` and `fsync()`, the multi-part AOF introduced in 7.0, backups and restores, and the durability guarantees you can honestly promise.
 
 > [!NOTE]
-> Write-ahead logging, fsync policies and crash recovery in general (ARIES, group commit, torn pages) are owned by [data-systems M06](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md). Redis's AOF is a _redo log of commands_ applied after the fact, not a WAL in the ARIES sense: the command is executed in memory first and logged afterwards.
+> **How this differs from other databases.** Most databases write a change to a log first and apply it afterwards (a write-ahead log). After a crash, they repeat the log and undo what was not finished. Redis does it the other way round: it changes the memory first and writes the command to the AOF afterwards. So there is nothing to undo, but a crash in between loses the command. A write to a file is also not safe at once: the operating system keeps it in memory until `fsync` forces it to the disk.
 
 **Executable proofs:** [`examples/ts/09-persistence.test.ts`](../examples/ts/09-persistence.test.ts) with [`lib/persistence.ts`](../examples/ts/lib/persistence.ts) (AOF replay with torn tails and unfinished transactions, manifest parsing, loss windows, copy-on-write cost) and [`examples/ts/integration/09-persistence.test.ts`](../examples/ts/integration/09-persistence.test.ts) (BGSAVE, multi-part AOF on disk, `kill -9` recovery).
 
@@ -39,14 +39,14 @@ sequenceDiagram
     C-->>M: exit status (rdb_last_bgsave_status)
 ```
 
-`BGSAVE` (and automatic `save <seconds> <changes>` rules; Redis 8.10.3's commented default is `save 3600 1 300 100 60 10000`) forks. The child sees a frozen copy of memory and writes it out; the parent continues. `SAVE` writes synchronously on the main thread and blocks every client for the whole dump: use it only on shutdown or in tests. On shutdown with snapshots configured, Redis saves before exiting (unless `SHUTDOWN NOSAVE`).
+`BGSAVE` (and automatic `save <seconds> <changes>` rules; Redis 8.12's commented default is `save 3600 1 300 100 60 10000`) forks. The child sees a frozen copy of memory and writes it out; the parent continues. `SAVE` writes synchronously on the main thread and blocks every client for the whole dump: use it only on shutdown or in tests. On shutdown with snapshots configured, Redis saves before exiting (unless `SHUTDOWN NOSAVE`).
 
 `BGSAVE SCHEDULE` queues a snapshot if an AOF rewrite is currently executing, executing the snapshot as soon as the rewrite child finishes. Redis prevents simultaneous execution of an RDB child and an AOF rewrite child to protect disk bandwidth and prevent copy-on-write page exhaustion.
 
 ### 2.2 The two costs of `fork()`
 
 1. **Fork latency.** `fork()` copies the parent's page tables: about 2 MB of page tables per GB of RSS with 4 KB pages, so tens to hundreds of milliseconds for large instances, during which the main thread is stopped. Watch `latest_fork_usec` in `INFO stats` (the integration test reads it after a `BGSAVE`). On some virtualised platforms fork is much slower.
-2. **Copy-on-write memory.** Every page the parent modifies while the child runs is duplicated. With uniformly random writes, the expected number of distinct pages touched by $W$ writes over $P$ pages is $P(1 - (1 - 1/P)^W)$. The hermetic test applies that to a 20 GB dataset receiving 50 000 writes during a snapshot: about **190 MB** copied with 4 KB pages but about **20 GB** with 2 MB transparent huge pages, roughly 100× more, which is why **THP must be disabled** (`echo never > /sys/kernel/mm/transparent_hugepage/enabled`; Redis logs a warning at start-up when it is on). With enough writes the worst case is a full second copy of the dataset.
+2. **Copy-on-write memory.** Every page the parent modifies while the child runs is duplicated. With uniformly random writes, the expected number of distinct pages touched by $W$ writes over $P$ pages is $P(1 - (1 - 1/P)^W)$. The hermetic test applies that to a 20 GB dataset receiving 50 000 writes during a snapshot: about **190 MB** copied with 4 KB pages but about **20 GB** with 2 MB transparent huge pages, roughly 100× more, which is why **THP must be off for Redis**. Since 6.2 the server turns it off for its own process (`disable-thp yes`, the default). Set it on the host as well (`echo never > /sys/kernel/mm/transparent_hugepage/enabled`). Linux 5.8 and newer split the huge page and copy only 4 KB, so the big difference shows on older kernels. With enough writes the worst case is a full second copy of the dataset.
 
 Hence the operational rules: keep instances moderately sized (tens of GB, not hundreds), keep `maxmemory` well below RAM on instances that persist or have replicas, set `vm.overcommit_memory = 1` so `fork()` does not fail with `Cannot allocate memory` when the kernel's heuristic thinks the child could need a full copy, and schedule snapshots on replicas rather than primaries where possible.
 
@@ -56,15 +56,16 @@ RDB files are compact (integers and small collections are stored in their compac
 
 The table below lists historical RDB version numbers and their defining architectural milestones:
 
-| RDB version | Redis release   | Defining feature introducing format incompatibility              |
-| ----------- | --------------- | ---------------------------------------------------------------- |
-| `0006`      | Redis 2.8       | String LZF compression, auxiliary fields                         |
-| `0007`      | Redis 3.2       | Quicklist encoding for lists, 64-bit integer lengths             |
-| `0008`      | Redis 4.0       | Module data serialisation types, LFU frequency counters          |
-| `0009`      | Redis 5.0       | Stream radix tree (`rax`) data type persistence                  |
-| `0010`      | Redis 7.0       | Listpack encodings replacing ziplists for hashes and sorted sets |
-| `0011`      | Redis 7.2       | Listpack sets, function library metadata payloads                |
-| `0012`      | Redis 7.4 / 8.x | Hash field-level expiration timestamps (`HEXPIRE`, `HPEXPIRE`)   |
+| RDB version | Redis release | Defining feature introducing format incompatibility            |
+| ----------- | ------------- | -------------------------------------------------------------- |
+| `0006`      | Redis 2.6–3.0 | CRC64 checksum at the end (since version 5)                    |
+| `0007`      | Redis 3.2     | Quicklist encoding for lists, auxiliary fields                 |
+| `0008`      | Redis 4.0     | Module values, sorted set scores in binary form                |
+| `0009`      | Redis 5.0     | Streams, LRU and LFU data per key                              |
+| `0010`      | Redis 7.0     | Listpacks instead of ziplists, function libraries              |
+| `0011`      | Redis 7.2     | Sets as listpacks                                              |
+| `0012`      | Redis 7.4–8.4 | Hash field-level expiration timestamps (`HEXPIRE`, `HPEXPIRE`) |
+| `0013`+     | Redis 8.6+    | New types and fields; 8.12 writes version 17                   |
 
 ### 2.4 Binary wire format of RDB files
 
@@ -80,7 +81,7 @@ An RDB file consists of a 9-byte magic header, followed by optional metadata aux
 +-------------------+----------------+----------------+
 ```
 
-Every database block and entry in the stream begins with a control opcode byte:
+These opcodes mark the sections and the properties of a key; an entry itself begins with the type byte of its value:
 
 | Opcode | Hex value | Name | Wire encoding semantics |
 | --- | --- | --- | --- |
@@ -116,21 +117,16 @@ When LZF compression is triggered (`0xC3`), the wire payload encodes:
 
 Value types are encoded with dedicated type opcodes before each key:
 
-- `0x00`: Raw string (or inline integer).
-- `0x01`: List (linked list or quicklist).
-- `0x02`: Set (hash table).
-- `0x03`: Sorted set.
-- `0x04`: Hash map.
-- `0x09`: Zipmap (legacy).
-- `0x0A`: Ziplist (legacy).
-- `0x0B`: Intset (compact integer array).
-- `0x0C`: Sorted set encoded in ziplist.
-- `0x0D`: Hashmap encoded in ziplist.
-- `0x0E`: Quicklist (linked list of ziplists).
-- `0x0F`: Stream (`rax` tree with stream packets).
-- `0x10`: Listpack (replacing ziplists in 7.0+).
-- `0x11`: Quicklist 2 (quicklist containing listpacks).
-- `0x12`: Hashmap encoded in listpack with field-level TTLs (7.4+).
+- `0x00`–`0x04`: string, list, set, sorted set and hash in their plain forms.
+- `0x05`: sorted set with binary scores.
+- `0x07`: module value.
+- `0x09`–`0x0D`: old compact forms (zipmap, ziplists) and the intset (`0x0B`). They are still read, not written, except for the intset.
+- `0x0E`, `0x12`: quicklist of ziplists (old) and of listpacks (7.0+).
+- `0x0F`, `0x13`, `0x15`: streams. Each version added fields for consumer groups.
+- `0x10`, `0x11`, `0x14`: hash, sorted set and set as a listpack.
+- `0x18`, `0x19`: hash with field TTLs, as a table and as a listpack (7.4+).
+
+Newer types have higher numbers. The full list is in `src/rdb.h`.
 
 ### 2.5 Linux page-table mechanics and Transparent Huge Pages
 
@@ -140,38 +136,38 @@ $$\text{PTE count} = \frac{64 \times 1024^3 \text{ bytes}}{4096 \text{ bytes}} =
 
 $$\text{Page table memory} = 16\,777\,216 \times 8 \text{ bytes} \approx 134.2 \text{ MB}$$
 
-Duplicating 134 MB of page table structures in kernel space halts the parent process execution loop for 20 ms to 150 ms depending on CPU clock and memory bus contention. This pause is directly reported by Redis in `INFO stats` as `latest_fork_usec`.
+Duplicating 134 MB of page table structures in kernel space stops the main thread. The Redis documentation measured about 10 to 13 ms per GB on physical machines and good virtual machines, so expect more than half a second for 64 GB. This pause is directly reported by Redis in `INFO stats` as `latest_fork_usec`.
 
-Transparent Huge Pages (THP) introduces severe latency degradation during copy-on-write. Under standard operation with 4 KB pages, the first write to a shared memory page triggers a minor page fault; the kernel allocates one 4 KB frame, copies 4 096 bytes, updates the parent's PTE to read-write, and resumes execution.
+Transparent Huge Pages (THP) make copy-on-write slower. This section describes kernels before 5.8. Under standard operation with 4 KB pages, the first write to a shared memory page triggers a minor page fault; the kernel allocates one 4 KB frame, copies 4 096 bytes, updates the parent's PTE to read-write, and resumes execution.
 
-With THP enabled (`/sys/kernel/mm/transparent_hugepage/enabled = always` or `madvise`), the kernel maps memory using 2 MB contiguous pages (Page Middle Directory entries directly referencing 2 MB blocks). When Redis modifies a single 8-byte pointer inside a listpack:
+With THP enabled (`/sys/kernel/mm/transparent_hugepage/enabled = always`; with `madvise` only programs that ask for it get huge pages, and Redis does not), the kernel maps memory using 2 MB contiguous pages (Page Middle Directory entries directly referencing 2 MB blocks). When Redis changes a few bytes:
 
 1. The kernel traps the write fault across the entire 2 MB huge page.
-2. The kernel must allocate a contiguous 2 MB physical frame. If memory is fragmented, the main thread blocks while `khugepaged` triggers direct memory reclamation or memory compaction.
+2. The kernel must allocate a contiguous 2 MB physical frame. If memory is fragmented, the main thread waits while the kernel frees or compacts memory.
 3. The kernel copies all 2 097 152 bytes from the shared page to the newly allocated frame.
-4. The write operation that should have taken 2 microseconds takes 2 to 12 milliseconds, causing sudden application-level timeout spikes.
+4. A write that should take a few microseconds takes hundreds of microseconds, or milliseconds when the kernel must compact memory first.
 
 ```mermaid
 flowchart TD
     subgraph StandardPages["Standard 4 KB Pages (THP Disabled)"]
         A1["Parent writes 8 bytes"] --> B1["Minor Page Fault: 4 KB"]
         B1 --> C1["Kernel copies 4 096 bytes"]
-        C1 --> D1["Latency: ~1.5 µs"]
+        C1 --> D1["Latency: microseconds"]
     end
     subgraph HugePages["Transparent Huge Pages (2 MB)"]
         A2["Parent writes 8 bytes"] --> B2["Huge Page Fault: 2 MB"]
         B2 --> C2["Kernel allocates 2 MB contiguous block"]
         C2 --> D2["Kernel copies 2 097 152 bytes (512x amplification)"]
-        D2 --> E2["Latency: 2 000 µs - 15 000 µs (latency spike)"]
+        D2 --> E2["Latency: hundreds of µs, or ms with compaction"]
     end
 ```
 
-To guarantee sub-millisecond p99 execution, disable THP permanently on the host OS:
+Turn THP off on the host:
 
 ```bash
 # Verify current kernel setting
 cat /sys/kernel/mm/transparent_hugepage/enabled
-# Temporary runtime disable
+# Until the next reboot; put it into a boot service to keep it, and restart Redis
 echo never > /sys/kernel/mm/transparent_hugepage/enabled
 echo never > /sys/kernel/mm/transparent_hugepage/defrag
 ```
@@ -187,10 +183,10 @@ After executing a write command, Redis appends its _effect_ (for example `SET`, 
 | `appendfsync` | When `fsync()` happens | Loss window on machine crash | Cost |
 | --- | --- | --- | --- |
 | `always` | After every write batch, before replies are sent | ~0 (group-commits the batch of commands from one event-loop iteration) | Every write waits for the disk; throughput limited by fsync latency |
-| `everysec` (default) | Once a second, in the `bio` background thread | ~1 s; up to ~2 s if the disk is slow | If an fsync takes longer than 2 s, the main thread **delays writes** (`aof_delayed_fsync` counts this) to bound the window |
+| `everysec` (default) | Once a second, in the `bio` background thread | ~1 s; up to ~2 s if the disk is slow | If a write has waited 2 s for a running fsync, the main thread writes anyway and may block (`aof_delayed_fsync` counts this) |
 | `no` | When the kernel flushes dirty pages (typically within ~30 s) | Up to the kernel's flush interval | Cheapest |
 
-A **process crash** (`kill -9`, segfault) with the OS still running loses nothing that was already `write()`ten, even with `everysec` or `no`, because the data is in the kernel page cache. The integration test kills a server with `appendfsync always` after 100 `INCR`s and finds all 100 after restart; the companion test kills an RDB-only server and shows that writes after the last `SAVE` are gone.
+A **process crash** (`kill -9`, segfault) with the OS still running loses nothing that was already `write()`ten, even with `everysec` or `no`, because the data is in the kernel page cache. With `everysec` there is an exception: while an fsync still runs, Redis keeps new writes in its own memory for up to 2 s and goes on answering, so a process crash in this time loses them. `aof_delayed_fsync` rises only after the 2 s. The integration test kills a server with `appendfsync always` after 100 `INCR`s and finds all 100 after restart; the companion test kills an RDB-only server and shows that writes after the last `SAVE` are gone.
 
 `no-appendfsync-on-rewrite yes` skips fsyncs while a rewrite or snapshot child is running (to avoid disk contention) at the price of a loss window as large as the rewrite.
 
@@ -200,6 +196,7 @@ At start-up Redis replays the AOF through a fake client. The hermetic `loadAof` 
 
 - **Torn tail**: a crash in the middle of an append leaves an incomplete last command. With `aof-load-truncated yes` (default) Redis logs a warning, truncates the file to the last complete command and starts; with `no` it refuses to start until you run `redis-check-aof --fix`.
 - **Unfinished transaction**: a `MULTI` block with no `EXEC` before the end of the file is not applied, preserving the all-or-nothing replay of `EXEC` blocks.
+- **Corruption at the end** (wrong bytes, not missing ones) is fatal by default. `aof-load-corrupt-tail-max-size <bytes>` lets the server cut off that much by itself.
 - **Corruption in the middle** of the file is always fatal; `redis-check-aof` can truncate the file at the corruption point, which loses everything after it.
 
 ### 3.3 Rewrite and multi-part AOF (7.0+)
@@ -221,7 +218,7 @@ appendonlydir/
   appendonly.aof.manifest            ▷ "file appendonly.aof.3.base.rdb seq 3 type b" …
 ```
 
-Load order: exactly one base, then incrementals in increasing sequence; history entries are ignored. The hermetic tests parse manifests and reject one without a base file; the integration test enables AOF at runtime on a spawned server and checks the manifest on disk. Migration step from 6.x: on first start with 7.x and `appendonly yes`, Redis converts the old single file into the directory layout automatically; backup scripts that copied `appendonly.aof` must be updated to copy the directory.
+Load order: exactly one base, then incrementals in increasing sequence; history entries are ignored. The hermetic tests parse manifests. The model is stricter than the server: it rejects a manifest without a base file, while Redis also loads incremental files alone; the integration test enables AOF at runtime on a spawned server and checks the manifest on disk. Migration step from 6.x: on first start with 7.x and `appendonly yes`, Redis converts the old single file into the directory layout automatically; backup scripts that copied `appendonly.aof` must be updated to copy the directory.
 
 `aof-timestamp-enabled` (7.0, default `no`) adds timestamp annotations that allow truncating an AOF to a point in time with `redis-check-aof --truncate-to-timestamp`; enabling it changes the format for third-party parsers.
 
@@ -235,10 +232,10 @@ flowchart TD
     M2 -->|"No"| M3["write(aof_fd, aof_buf)"]
     M3 --> M4["Dispatch BIO_AOF_FSYNC job to bio thread if 1s elapsed"]
     M4 --> M5["Return to event loop (non-blocking)"]
-    M2 -->|"Yes"| M6{"Has fsync been running > 2 seconds?"}
-    M6 -->|"No (running <= 2s)"| M7["Postpone write(2) to next beforeSleep()"]
-    M7 --> M8["Return to event loop; increments aof_delayed_fsync"]
-    M6 -->|"Yes (running > 2s)"| M9["BLOCK main thread in write(2) until disk flushes!"]
+    M2 -->|"Yes"| M6{"Has the write already waited 2 seconds?"}
+    M6 -->|"No"| M7["Postpone write(2) to next beforeSleep()"]
+    M7 --> M8["Return to event loop"]
+    M6 -->|"Yes"| M9["Count aof_delayed_fsync, then write(2): may BLOCK the main thread"]
     M9 --> M10["Severe Latency Spike: All clients frozen"]
 ```
 
@@ -247,16 +244,16 @@ The detailed state machine in `aof.c` executes as follows:
 1. When `appendfsync everysec` is active, the main thread writes `aof_buf` to the kernel buffer cache using `write(2)` during `beforeSleep()`.
 2. If one second has passed since the last sync, a job of type `BIO_AOF_FSYNC` is pushed onto the `bio` queue, where a worker thread invokes `fsync(aof_fd)`.
 3. If an `fsync()` job is already pending in the `bio` thread, the main thread refuses to invoke `write(2)` immediately, because on Linux, calling `write(2)` on a file descriptor actively undergoing `fsync(2)` on the same underlying inode blocks the caller until the ongoing flush finishes.
-4. If the ongoing background `fsync()` completes within 2 seconds, the main thread skips `write(2)` during that iteration and retries on the next event loop tick. Redis logs this event by incrementing `aof_delayed_fsync` in `INFO persistence`.
-5. If the disk queue remains saturated and the background `fsync()` takes longer than 2 full seconds, Redis can no longer guarantee the bounded 2-second data-loss window without writing. The main thread forcibly calls `write(2)`.
+4. For up to 2 seconds after the first postponed write, the main thread skips `write(2)` and tries again on the next event loop tick. Nothing is counted.
+5. If the `fsync()` still runs after these 2 seconds, Redis stops waiting. The clock starts with the first postponed write and not with the `fsync()`. The main thread adds 1 to `aof_delayed_fsync` (`INFO persistence`), logs `Asynchronous AOF fsync is taking too long`, and calls `write(2)`.
 6. Because the kernel page cache for that inode is currently flushing dirty blocks to disk, this `write(2)` call blocks the main Redis thread synchronously. Every connected client experiences multi-second latency spikes.
 
 ### 3.5 Multi-Part AOF manifest grammar and atomic rotation
 
-In Redis 7.0+, the manifest file `appendonly.aof.manifest` coordinates atomic file rotation without blocking command ingestion. The file syntax conforms to a strict grammar:
+In Redis 7.0+, the manifest file `appendonly.aof.manifest` coordinates atomic file rotation without blocking command ingestion. Each line has this form; newer servers add the replication offsets of incremental files:
 
 ```text
-file <filename> seq <sequence_number> type <file_type>
+file <filename> seq <sequence_number> type <file_type> [startoffset <n>] [endoffset <n>]
 ```
 
 Where:
@@ -265,26 +262,27 @@ Where:
 - `type`: a 1-character identifier:
   - `b`: Base file (e.g., `appendonly.aof.1.base.rdb` or `.base.aof`). At most one active base file exists in a valid manifest.
   - `i`: Incremental file (e.g., `appendonly.aof.1.incr.aof`). Captures writes emitted while or after the base file was generated.
-  - `h`: Historical file (e.g., `appendonly.aof.1.history.aof`). Old base or incremental files retained temporarily during rotation.
+  - `h`: Historical file. An old base or incremental file that waits for deletion; it keeps its name, only the type in the manifest changes.
 
 The atomic rotation lifecycle during `BGREWRITEAOF` executes in five phases:
 
 ```text
 Phase 1: Operator or auto-rewrite triggers BGREWRITEAOF.
          Main thread opens a new incremental file: appendonly.aof.(N+1).incr.aof.
-         Main thread updates in-memory manifest state.
+         Main thread writes the manifest with the new file to disk.
 Phase 2: Redis forks the rewrite child process.
          Child reads memory snapshot and writes new base: temp-rewriteaof-bg-<pid>.aof.
 Phase 3: Parent routes all subsequent incoming write commands to incr file (N+1).
 Phase 4: Child completes base write and exits with 0.
-         Parent creates new manifest file on disk: appendonly.aof.manifest.tmp.
+         Parent renames the temporary base to appendonly.aof.(M+1).base.rdb.
+         Parent creates new manifest file on disk: temp-appendonly.aof.manifest.
          Old base file and incr files 1..N are marked type 'h' (history).
          New base file is declared type 'b'.
-         Parent calls fsync() on manifest.tmp and atomically executes rename(manifest.tmp, manifest).
+         Parent calls fsync() on the temporary manifest and renames it to appendonly.aof.manifest (atomic).
 Phase 5: Background bio thread unlinks and frees all files marked type 'h'.
 ```
 
-If the server crashes at any moment prior to the atomic `rename()` in Phase 4, the original manifest remains intact on disk. Upon recovery, Redis parses the unchanged manifest, replays the original base and incrementals, and ignores the orphaned temporary base file left behind by the child.
+If the server crashes at any moment prior to the atomic `rename()` in Phase 4, the manifest of phase 1 remains intact on disk. Upon recovery, Redis replays the original base and all incremental files, also the new one, and ignores the orphaned temporary base file left behind by the child.
 
 ---
 
@@ -308,7 +306,7 @@ What can be lost, by failure:
 
 | Failure | RDB only | AOF `everysec` | AOF `always` | + async replica, failover |
 | --- | --- | --- | --- | --- |
-| Process crash, OS alive | Since last snapshot | ~0 (data in page cache) | 0 | Writes not yet replicated |
+| Process crash, OS alive | Since last snapshot | ~0 (data in page cache); up to ~2 s while a slow fsync runs | 0 | Writes not yet replicated |
 | Machine crash / power loss | Since last snapshot | ~1–2 s | ~0 (if the disk honours fsync) | Writes not yet replicated |
 | Disk lost | Everything not in a backup | Same | Same | Replica has a copy up to its lag |
 
@@ -316,7 +314,7 @@ The hermetic `worstCaseLossSeconds` encodes the single-node part. **Replication 
 
 ### 5.1 Synchronous durability barriers: `WAIT` vs `WAITAOF`
 
-Standard Redis writes return immediately after modifying in-memory state. To enforce cross-boundary durability before acknowledging a client, Redis provides two barrier primitives:
+Unless `appendfsync` is `always`, a write returns before it is safe on the disk. To enforce cross-boundary durability before acknowledging a client, Redis provides two barrier primitives:
 
 ```text
 WAIT numreplicas timeout
@@ -333,26 +331,43 @@ The table below contrasts their synchronous verification guarantees:
 | Replica disk durability | None (replicas store write in memory buffer) | Verified: blocks until `numreplicas` confirm AOF `fsync()` to disk |
 | Return value | Integer count of replicas acknowledging offset | Two-element array: `[numlocal_fsynced, numreplicas_fsynced]` |
 | Behavior on timeout | Returns count reached; does NOT rollback write | Returns count reached; does NOT rollback write |
-| Failover protection | High probability against node crash; zero against power loss | High probability against node crash AND simultaneous power loss |
+| Failover protection | High probability against node crash; zero if the replicas lose power too | High probability against node crash AND simultaneous power loss |
 
 Step-by-step wire exchange for `WAITAOF 1 1 5000`:
 
 1. Client issues `SET order:999 paid` followed immediately by `WAITAOF 1 1 5000`.
 2. Main thread writes `SET` to keyspace, appends RESP payload to `aof_buf`, and copies write to replication backlog buffer.
-3. Main thread triggers local AOF write and dispatches `BIO_AOF_FSYNC`.
+3. Main thread writes the AOF buffer. The fsync follows `appendfsync`: with `everysec`, `WAITAOF` can wait about one second for it.
 4. Main thread sends `REPLCONF GETACK *` down replica TCP sockets.
-5. Replica receives payload, appends to its own AOF, executes `fsync()`, and replies with `REPLCONF ACK <offset>`.
+5. Replica receives payload, appends to its own AOF, runs `fsync()` by its own `appendfsync` policy, and replies with `REPLCONF ACK <offset> FACK <fsynced offset>`.
 6. Once the local bio thread reports fsync completion (`numlocal == 1`) AND at least one replica reports fsync completion at or beyond `<offset>` (`numreplicas == 1`), `WAITAOF` unblocks and returns `[1, 1]`.
+
+`numlocal` is 0 or 1. With 1, the primary needs `appendonly yes`; otherwise `WAITAOF` returns an error.
 
 ---
 
 ## 6. Backups and restores
 
 - **RDB as the backup artefact**: `BGSAVE`, wait for `LASTSAVE` to change (and `rdb_bgsave_in_progress:0`), copy `dump.rdb` off the host. Snapshot files are complete and safe to copy once renamed. Take them on a replica to keep fork costs off the primary.
-- **AOF directory**: copy the whole `appendonlydir/` while no rewrite is in progress (check `aof_rewrite_in_progress:0`, or temporarily `CONFIG SET auto-aof-rewrite-percentage 0`).
-- **Restore**: stop the server, place `dump.rdb` (and remove or replace `appendonlydir/`, because with `appendonly yes` Redis loads the AOF and ignores the RDB), start. Verify with `DBSIZE` and spot checks.
-- **Redis 8.10 incremental backup**: a node-side `BACKUP` command built on multi-part AOF provides backup and restore driven by the server. It is new in 8.10; follow its command page for syntax and treat it as **not verified by execution** in this track.
-- **Logical export** for migrations between incompatible versions (Redis ≥ 7.4 to Valkey, for example): `SCAN` + `DUMP`/`RESTORE` (same RDB version family only), or a tool that reads keys and writes commands.
+- **AOF directory**: copy the whole `appendonlydir/` while no rewrite runs: `CONFIG SET auto-aof-rewrite-percentage 0`, wait for `aof_rewrite_in_progress:0`, copy, and set the old value again.
+- **Restore an RDB file**: stop the server, place `dump.rdb`, move `appendonlydir/` away, and start with `appendonly no`. Verify with `DBSIZE` and spot checks. Then `CONFIG SET appendonly yes` writes a new AOF from memory, and only then set `appendonly yes` in `redis.conf`.
+
+  > [!WARNING]
+  > With `appendonly yes`, Redis never reads `dump.rdb` at start, also when `appendonlydir/` is missing. It then starts **empty** and writes an empty AOF, and the next snapshot replaces the `dump.rdb` that you wanted to restore. Keep a copy.
+
+- **`BACKUP` (8.10)**: the server makes the files, and writes go on. It works with and without AOF.
+
+  ```text
+  BACKUP START      # a new snapshot, then every later write is recorded as well
+  BACKUP STATUS     # wait for the state "incrementing"
+  BACKUP SEAL       # ends the backup: everything up to this moment is in it
+  BACKUP LIST       # the files to copy: snapshot, later writes, manifest
+  BACKUP CLEANUP    # after the copy
+  ```
+
+  Restore with the start option `preload-file aof:<path of the manifest>`; the server then ignores its usual files. In a cluster, start the backups one after the other, so that not all nodes fork at once. A sealed backup keeps its disk space until `BACKUP CLEANUP`, or until `backup-sealed-ttl` seconds have passed (default 0, never).
+
+- **Logical export** for migrations between incompatible versions (Redis ≥ 7.4 to Valkey, for example): `SCAN` + `DUMP`/`RESTORE` (only if the target accepts the RDB version of the source), or a tool that reads keys and writes commands.
 - Test restores regularly; a backup you have never restored is a hope.
 
 ### 6.1 Disaster-recovery runbooks and point-in-time recovery
@@ -370,13 +385,14 @@ redis-cli -p 6379 SHUTDOWN NOSAVE
 # Find the epoch timestamp (e.g. 1773052800) corresponding to 1 second before the FLUSHALL
 INCIDENT_TIMESTAMP=1773052799
 
-# Step 3: Run the AOF point-in-time truncation tool on the append directory
+# Step 3: Copy the directory, then cut the AOF. The tool can cut only the last file;
+# it stops if the timestamp lies in an earlier one (a rewrite ran after the incident)
+cp -a /var/lib/redis/appendonlydir /var/lib/redis/appendonlydir.before-pitr
 cd /var/lib/redis/appendonlydir
 redis-check-aof --truncate-to-timestamp $INCIDENT_TIMESTAMP appendonly.aof.manifest
 
-# Step 4: Verify the truncated files
-cat appendonly.aof.manifest
-# Confirm that the last entry in the latest incremental file is before the FLUSHALL
+# Step 4: Look at the end of the last incremental file: the FLUSHALL must be gone
+tail -c 300 "$(ls -t *.incr.aof | head -1)"
 
 # Step 5: Start Redis and verify restored keyspace size
 systemctl start redis-server
@@ -398,12 +414,12 @@ cp -a /var/lib/redis/appendonlydir /var/lib/redis/appendonlydir.corrupt.$(date +
 cd /var/lib/redis/appendonlydir
 redis-check-aof --fix appendonly.aof.manifest
 
-# Step 4: Inspect diffs between corrupt backup and repaired manifest
-diff -u /var/lib/redis/appendonlydir.corrupt.*/appendonly.aof.manifest ./appendonly.aof.manifest
+# Step 4: See how much was cut off (the manifest itself does not change)
+ls -l /var/lib/redis/appendonlydir.corrupt.*/ ./
 
 # Step 5: Restart the daemon and monitor recovery progress in logs
 systemctl start redis-server
-tail -f /var/log/redis/redis-server.log | grep -E "DB loaded from append only file|ready to accept connections"
+tail -f /var/log/redis/redis-server.log | grep -E "DB loaded from append only file|Ready to accept connections"
 ```
 
 ---
@@ -415,7 +431,7 @@ tail -f /var/log/redis/redis-server.log | grep -E "DB loaded from append only fi
 3. **Latency spikes every few minutes**: fork latency of large instances, or `appendfsync everysec` with a slow disk causing delayed writes (`aof_delayed_fsync` increasing). Faster disks, separate volumes, `no-appendfsync-on-rewrite yes`.
 4. **Disk full**: AOF writes fail; Redis returns errors to writes. Monitor `aof_last_write_status`.
 5. **Empty primary wipes replicas** after an automatic restart without persistence (§ 4).
-6. **Restore ignored**: placing `dump.rdb` while `appendonly yes` and an AOF directory exists; Redis loads the AOF and the restore silently does nothing.
+6. **Restore ignored**: placing `dump.rdb` while `appendonly yes`; Redis loads the AOF, or starts empty when there is none, and the restore silently does nothing (§ 6).
 7. **Backup copies a half-rewritten AOF**: copy only when no rewrite is in progress, and copy the manifest with its files.
 8. **fsync starvation on EBS/cloud volumes**: burst I/O credits expire on cloud block volumes, causing `BIO_AOF_FSYNC` to take $> 2$ seconds. The main thread blocks in `write(2)` and health checks fail. Provision dedicated IOPS or move AOF to high-performance local NVMe storage.
 
@@ -431,7 +447,8 @@ tail -f /var/log/redis/redis-server.log | grep -E "DB loaded from append only fi
 | Multi-part AOF manifest and load order | manifest tests | `enabling AOF at runtime writes a multi-part AOF directory …` (spawned server) |
 | Loss windows per policy | `data-loss windows …` | `kill -9 with appendfsync always …`, `negative: kill -9 with RDB only …` (**need `REDIS_SERVER_BIN`**) |
 | COW cost and THP amplification | `copy-on-write …` | `BGSAVE forks a child …` (fork time only; COW at scale is **not provable locally**) |
-| `WAITAOF` | — | `WAITAOF (7.2+) …` (**7.2+, not executed while authoring**) |
+| `WAITAOF` | — | `WAITAOF (7.2+) …` (**7.2+**) |
+| `BACKUP` holds everything up to `SEAL` | — | `BACKUP (8.10+): writes after START and before SEAL are in the restored server` |
 
 ---
 
@@ -458,7 +475,7 @@ LOAD_AOF(bytes, loadTruncated)
 13  return (out, truncatedBytes = tail)
 ```
 
-The invariant holds because parsing completes before replay, corruption throws inside the parser, and a trailing unfinished transaction is dropped rather than half-applied. Time is $O(B)$ over AOF bytes $B$; space is $O(\text{commands})$ for the parsed command list. Implemented in [`../examples/ts/lib/persistence.ts`](../examples/ts/lib/persistence.ts).
+The invariant holds because parsing completes before replay, corruption throws inside the parser, and a trailing unfinished transaction is dropped rather than half-applied. Time is $O(B)$ over AOF bytes $B$; space is also $O(B)$, because the parsed commands keep their arguments. Implemented in [`../examples/ts/lib/persistence.ts`](../examples/ts/lib/persistence.ts).
 
 **Optimizations:** loading the whole file before applying prevents partial startup after corruption (trade-off: memory for large AOFs), and multi-part AOF avoids rewriting one huge file (trade-off: manifest validation); logging TTLs as absolute `PEXPIREAT` keeps expiry correct across replay (trade-off: larger command args).
 
@@ -478,7 +495,7 @@ LOAD_ORDER(entries)
 
 The invariant holds because the single-base check rejects missing or ambiguous bases and the strict-increase check rejects duplicate sequence numbers, yielding one deterministic replay order. Sorting dominates at $O(E \log E)$ for $E$ manifest entries. Implemented in [`../examples/ts/lib/persistence.ts`](../examples/ts/lib/persistence.ts).
 
-**Optimizations:** separating base and incremental files lets `BGREWRITEAOF` produce a new base without copying history (trade-off: manifest must be updated atomically); history entries are ignored during load while retained for replicas (trade-off: disk space until cleanup).
+**Optimizations:** separating base and incremental files lets `BGREWRITEAOF` produce a new base without copying history (trade-off: manifest must be updated atomically); history entries are ignored during load and deleted later in the background (trade-off: disk space until cleanup).
 
 ### Copy-on-write expectation
 
@@ -494,7 +511,7 @@ EXPECTED_COW_BYTES(datasetBytes, writes, pageBytes)
 
 The invariant follows from each write independently touching a uniformly random page and the complement probability that a page is never touched. It is $O(1)$ arithmetic. Implemented in [`../examples/ts/lib/persistence.ts`](../examples/ts/lib/persistence.ts).
 
-**Optimizations:** the formula shows why transparent huge pages multiply COW cost ~100x for the same write count (trade-off: disabling THP may reduce TLB coverage); snapshotting on a replica moves fork/COW memory pressure off the primary (trade-off: replica capacity and sync cost).
+**Optimizations:** the formula shows why huge pages multiply the COW cost (up to 512 times for few scattered writes) (trade-off: disabling THP may reduce TLB coverage); snapshotting on a replica moves fork/COW memory pressure off the primary (trade-off: replica capacity and sync cost).
 
 ---
 
@@ -503,14 +520,14 @@ The invariant follows from each write independently touching a uniformly random 
 **Case 1: A malformed manifest after upgrade blocks startup or replays the wrong base**
 
 - **Naive assumption / failure mode:** After changing multi-part AOF configuration, operators assume Redis will pick the newest base file and ignore extra manifest lines.
-- **Mechanism and observable signal:** `LOAD_ORDER` requires exactly one base entry and strictly increasing incremental `seq` numbers; a duplicate sequence, missing base, or unreadable line throws during startup instead of guessing, and the signal is a failed Redis start with a manifest error while the files still exist on disk.
+- **Mechanism and observable signal:** `LOAD_ORDER` requires one base entry and strictly increasing incremental `seq` numbers. The server also stops at a second base (`Found duplicate base file information`), a sequence that does not grow, or an unreadable line, instead of guessing; the signal is a failed Redis start with a manifest error while the files still exist on disk.
 - **Production practice and trade-off:** Validate the manifest and back up the whole `appendonlydir/` before configuration changes, and test restores; the trade-off is strict startup failure versus silently replaying a partial or wrong history.
 
 **Case 2: A restored RDB is silently ignored when AOF is enabled**
 
 - **Naive assumption / failure mode:** An operator stops Redis, drops the backup `dump.rdb` into the data directory, starts the server, and assumes the restored data is live because no error appeared.
-- **Mechanism and observable signal:** When `appendonly yes` and `appendonlydir/` exists, startup loads the AOF and ignores the RDB, so the service starts healthy with the old AOF state; the signal is `DBSIZE` and spot checks not matching the backup while `INFO persistence` reports AOF loaded.
-- **Production practice and trade-off:** Restore by replacing the matching artifact set (remove or replace `appendonlydir/` when restoring an RDB) and verify `DBSIZE`/spot checks after every restore; the trade-off is an explicit restore runbook step against silent stale data.
+- **Mechanism and observable signal:** With `appendonly yes`, startup reads only the AOF and never the RDB. The service starts healthy with the old AOF state, or empty when `appendonlydir/` is missing; the signal is `DBSIZE` and spot checks not matching the backup.
+- **Production practice and trade-off:** Restore an RDB with `appendonly no`, check `DBSIZE`, and turn the AOF on at runtime afterwards; the trade-off is an explicit restore runbook step against silent stale data.
 
 ## Expert and Niche Boundary Cases
 
@@ -523,8 +540,8 @@ The invariant follows from each write independently touching a uniformly random 
 - **Previous module:** [Module 08: Query Engine, JSON, Vectors and Probabilistic Structures](08-query-engine-json-vectors-and-probabilistic.md)
 - **Next module:** [Module 10: Replication and Sentinel](10-replication-and-sentinel.md)
 - **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 9 (RDB fork/COW, AOF/multi-part manifests, fsync policies, loss windows, backups).
-- **Cross-track ownership:** [data-systems · Module 06 §2: The Write-Ahead Logging (WAL) Protocol](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md#2-the-write-ahead-logging-wal-protocol) owns WAL and durability theory; this track adds Redis AOF formats, fsync policies and RDB fork/COW costs.
-- **Cross-track ownership:** [data-systems · Module 06 §3: The ARIES Recovery Algorithm](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md#3-the-aries-recovery-algorithm) owns crash-recovery algorithms; this track adds Redis AOF truncation/loading rules and RDB restore boundaries.
+- **More about the theory,** optional reading: [data-systems · Module 06 §2: The Write-Ahead Logging (WAL) Protocol](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md#2-the-write-ahead-logging-wal-protocol), about WAL and durability theory.
+- **More about the theory,** optional reading: [data-systems · Module 06 §3: The ARIES Recovery Algorithm](../../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md#3-the-aries-recovery-algorithm), about crash-recovery algorithms.
 
 ---
 
@@ -532,35 +549,42 @@ The invariant follows from each write independently touching a uniformly random 
 
 <details><summary>1. RDB vs AOF: trade-offs?</summary>
 
-RDB: compact, fast restarts, good for backups, but loses everything since the last snapshot and needs `fork()` (latency, copy-on-write memory). AOF: logs every write, loss window set by `appendfsync` (~1 s with `everysec`), larger files and slower replay (mitigated by the RDB preamble and rewrites). Most durable setups use AOF with RDB preamble plus periodic RDB backups.
+RDB: compact, fast restarts, good for backups, but loses everything since the last snapshot and needs `fork()` (latency, copy-on-write memory). AOF: logs every write, loss window set by `appendfsync` (~1 s with `everysec`), larger files and slower replay (mitigated by the RDB preamble and rewrites). Most durable setups use AOF with RDB preamble plus periodic RDB backups. See [§ 4](#4-choosing-a-configuration).
+
 </details>
 
 <details><summary>2. With `appendfsync everysec`, what exactly can you lose?</summary>
 
-On a process crash with the OS alive: essentially nothing already written to the kernel. On a machine crash: about the last second, up to about 2 seconds if the disk is slow, because Redis only delays writes once an fsync has been pending for 2 s. Plus anything not yet replicated if a replica is promoted.
+On a process crash with the OS alive: nothing that was already written to the kernel. Only while a slow fsync runs, the answered writes of up to 2 s are still in the memory of Redis and are lost. On a machine crash: about the last second, up to about 2 seconds if the disk is slow, because Redis postpones its writes for up to 2 s while an fsync is still running. Plus anything not yet replicated if a replica is promoted. See [§ 3.1](#31-write-path-and-appendfsync) and [§ 5](#5-durability-guarantees-and-data-loss-windows).
+
 </details>
 
 <details><summary>3. Why does Redis need extra memory during BGSAVE, and how much?</summary>
 
-`fork()` shares pages copy-on-write; every page modified by the parent while the child writes is duplicated. It ranges from almost nothing (read-heavy) to a full second copy (write-heavy). Transparent huge pages make each copy 2 MB instead of 4 KB. Budget headroom, disable THP, set `vm.overcommit_memory = 1`.
+`fork()` shares pages copy-on-write; every page modified by the parent while the child writes is duplicated. It ranges from almost nothing (read-heavy) to a full second copy (write-heavy). Transparent huge pages make each copy 2 MB instead of 4 KB. Budget headroom, disable THP, set `vm.overcommit_memory = 1`. See [§ 2.2](#22-the-two-costs-of-fork).
+
 </details>
 
 <details><summary>4. What changed in AOF with Redis 7.0?</summary>
 
-Multi-part AOF: a directory with a base file (RDB format by default), incremental AOF files and a manifest. During a rewrite new writes go to a new incremental file instead of an in-memory rewrite buffer, and the manifest switches atomically. Backups must copy the whole directory.
+Multi-part AOF: a directory with a base file (RDB format by default), incremental AOF files and a manifest. During a rewrite new writes go to a new incremental file instead of an in-memory rewrite buffer, and the manifest switches atomically. Backups must copy the whole directory. See [§ 3.3](#33-rewrite-and-multi-part-aof-70).
+
 </details>
 
 <details><summary>5. A primary without persistence restarts automatically. What can happen?</summary>
 
-It comes back empty, its replicas resynchronise from it, and the whole dataset is erased across the replication group. Enable persistence on the primary or disable automatic restarts so Sentinel fails over to a replica instead.
+It comes back empty, its replicas resynchronise from it, and the whole dataset is erased across the replication group. Enable persistence on the primary or disable automatic restarts so Sentinel fails over to a replica instead. See [§ 7](#7-production-failure-modes).
+
 </details>
 
 <details><summary>6. Your Redis returns `-MISCONF`. What does it mean?</summary>
 
-The last background save failed (disk full, permissions, fork failure) and `stop-writes-on-bgsave-error yes` makes the server refuse writes to avoid silently running without persistence. Check `rdb_last_bgsave_status` and the log, fix the cause, then `BGSAVE` again.
+The last background save failed (disk full, permissions, fork failure) and `stop-writes-on-bgsave-error yes` makes the server refuse writes to avoid silently running without persistence. Check `rdb_last_bgsave_status` and the log, fix the cause, then `BGSAVE` again. See [§ 7](#7-production-failure-modes).
+
 </details>
 
 <details><summary>7. Explain the bio thread fsync stall: how can appendfsync everysec block the main thread?</summary>
 
-When `appendfsync everysec` is used, the main thread writes to the page cache in `beforeSleep()` and dispatches `fsync()` to a background `bio` thread. If a previous background `fsync()` is still executing, the main thread delays `write(2)`. However, if the background `fsync()` has been running for longer than 2 seconds, Redis forces the main thread to call `write(2)` directly. Because Linux locks inode metadata during active `fsync(2)`, this `write(2)` blocks synchronously on the main thread, freezing all clients.
+When `appendfsync everysec` is used, the main thread writes to the page cache in `beforeSleep()` and dispatches `fsync()` to a background `bio` thread. If a previous background `fsync()` is still executing, the main thread delays `write(2)`. However, once the write has waited for 2 seconds, the main thread calls `write(2)` anyway. Because Linux locks inode metadata during active `fsync(2)`, this `write(2)` blocks synchronously on the main thread, freezing all clients. See [§ 3.1](#31-write-path-and-appendfsync).
+
 </details>

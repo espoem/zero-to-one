@@ -1,0 +1,29 @@
+# The infrastructure of the demo. `npm run demo:e2e` starts it, runs the test and removes it.
+# Not a production configuration: one server without a replica and without a password.
+services:
+  redis:
+    # The start script of the image also loads JSON and search.
+    image: redis:8.12.2@sha256:1a83f8503a70bf0197c8a1dbf96a12ade5954714e9170955cc6e9159431b7a71
+    container_name: zto-demo-redis
+    ports: ['127.0.0.1:6398:6379']
+    mem_limit: 512m
+    # Points and sessions are data and not a cache: nothing may be evicted, and a restart must
+    # not lose them.
+    command:
+      [
+        'redis-server',
+        '--appendonly',
+        'yes',
+        '--maxmemory',
+        '200mb',
+        '--maxmemory-policy',
+        'noeviction',
+      ]
+    volumes: ['data:/data']
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 1s
+      retries: 30
+
+volumes:
+  data:

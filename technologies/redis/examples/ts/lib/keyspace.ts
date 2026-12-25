@@ -1,6 +1,6 @@
 // Models of Redis keyspace maintenance: active expiry, approximated LRU with an eviction pool,
 // the LFU logarithmic counter, eviction-candidate rules, and the SCAN reverse-binary cursor.
-// Constants follow expire.c / evict.c (Redis 7.x/8.x) and redis.conf 8.10.3.
+// Constants follow expire.c / evict.c (Redis 7.x/8.x) and redis.conf 8.12.2.
 
 export type Rng = () => number;
 
@@ -291,7 +291,7 @@ export const LAZYFREE_THRESHOLD = 64;
 export type FreeShape =
   | { type: 'list'; encoding: 'quicklist'; nodes: number }
   | { type: 'set' | 'hash'; encoding: 'hashtable'; entries: number }
-  | { type: 'zset'; encoding: 'skiplist'; length: number }
+  | { type: 'zset'; encoding: 'btree' | 'skiplist'; length: number }
   | { type: 'stream'; radixNodes: number; groups: number; firstGroupPel: number }
   | { type: 'other' }; // strings, listpack, intset, ...: one allocation
 

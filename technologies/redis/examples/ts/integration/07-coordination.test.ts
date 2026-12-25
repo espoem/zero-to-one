@@ -78,7 +78,7 @@ test('lock with fencing token: INCR a counter on acquisition', async (t) => {
 
 test('DELEX IFEQ (8.4+) replaces the compare-and-delete script', async (t) => {
   const h = await connect(t);
-  if (!h || !needVersion(t, h.server, '8.4.0')) return;
+  if (!h || !needVersion(t, h.server, '8.4.0', { valkey: '9.2.0' })) return;
   const lock = k(t, 'lock');
   await h.c.sendCommand(['SET', lock, 'token-A']);
   assert.equal(await h.c.sendCommand(['DELEX', lock, 'IFEQ', 'token-B']), 0);
@@ -87,7 +87,7 @@ test('DELEX IFEQ (8.4+) replaces the compare-and-delete script', async (t) => {
 
 test('INCREX (8.8+) window limiter: UBOUND rejects with applied increment 0', async (t) => {
   const h = await connect(t);
-  if (!h || !needVersion(t, h.server, '8.8.0')) return;
+  if (!h || !needVersion(t, h.server, '8.8.0', { valkey: '9.2.0' })) return;
   const key = k(t, 'rl');
   await h.c.sendCommand(['DEL', key]);
   const applied: number[] = [];

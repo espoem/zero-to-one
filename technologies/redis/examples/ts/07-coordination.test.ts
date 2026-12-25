@@ -1,6 +1,8 @@
 // Module 07: rate limiters, INCREX semantics, locks, Redlock arithmetic, fencing, idempotency.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fc from 'fast-check';
+import { decodeScore, encodeScore, MAX_POINTS } from './lib/leaderboard.ts';
 import {
   FixedWindow,
   SlidingLog,
@@ -127,4 +129,25 @@ test('idempotency: a failed attempt releases the key so the client can retry', (
   st.begin('idem:k', 'b');
   st.abort('idem:k');
   assert.equal(st.begin('idem:k', 'b'), 'proceed');
+});
+
+test('leaderboard score: more points win, then the earlier time; both can be read back', () => {
+  const points = fc.integer({ min: 0, max: MAX_POINTS });
+  const seconds = fc.integer({ min: 0, max: 2 ** 23 - 1 });
+  fc.assert(
+    fc.property(points, seconds, points, seconds, (p1, t1, p2, t2) => {
+      const [a, b] = [encodeScore(p1, t1), encodeScore(p2, t2)];
+      assert.equal(Math.sign(a - b), Math.sign(p1 - p2) || Math.sign(t2 - t1));
+      assert.deepEqual(decodeScore(a), { points: p1, secondsIntoSeason: t1 });
+      assert.ok(Number.isSafeInteger(a));
+    }),
+  );
+  assert.throws(() => encodeScore(MAX_POINTS + 1, 0), RangeError);
+  assert.throws(() => encodeScore(1, 2 ** 23), RangeError);
+});
+
+test('negative: points plus a fraction for the time loses the time for large scores', () => {
+  const naive = (points: number, ms: number) => points + (1 - ms / 1e12);
+  assert.ok(naive(100, 1) > naive(100, 2)); // one millisecond apart, small score: correct
+  assert.equal(naive(1_000_000, 1), naive(1_000_000, 2)); // large score: now it is a tie
 });

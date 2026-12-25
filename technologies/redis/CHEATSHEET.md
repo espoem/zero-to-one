@@ -1,6 +1,6 @@
 # Redis 8.x Cheatsheet
 
-Fast lookup for the rules taught in [modules/](modules/). Defaults are those of Redis Open Source 8.10.3 as stated in the modules (verified 2026-11-04). Valkey differences appear only where a module marks them.
+Fast lookup for the rules taught in [modules/](modules/). Defaults are those of Redis Open Source 8.12.2 as stated in the modules (verified 2026-12-24). Valkey differences appear only where a module marks them.
 
 ## Command complexity ([02](modules/02-core-data-types-encodings-and-complexity.md#2-complexity-what-a-command-really-costs))
 
@@ -9,14 +9,14 @@ Fast lookup for the rules taught in [modules/](modules/). Defaults are those of 
 | String | `GET`, `SET`, `INCR`, `APPEND` | O(1) | `APPEND` is amortised O(1). |
 | String | `GETRANGE`, `SETRANGE`, `MGET`, `MSET` | O(N) | `SETRANGE` far beyond the end can allocate up to 512 MB. |
 | List | `LPUSH`, `RPUSH`, `LPOP`, `RPOP`, `BLMOVE` | O(1) per element | Blocking commands block the connection, not the server. |
-| List | `LINDEX`, `LSET`, `LINSERT`, `LTRIM` | O(N) | `LINDEX`/`LSET`/`LINSERT` walk from the nearer end. |
+| List | `LINDEX`, `LSET`, `LINSERT`, `LTRIM` | O(N) | `LINDEX`/`LSET` walk from the nearer end, `LINSERT` from the head. |
 | List | `LRANGE s e` | O(S+N) | `LRANGE 0 -1` on a huge list is a latency incident. |
 | Hash | `HGET`, `HSET`, `HDEL`, `HINCRBY` | O(1) per field |  |
 | Hash | `HGETALL`, `HKEYS`, `HVALS` | O(N) | Prefer `HSCAN` or `HMGET`. |
 | Set | `SADD`, `SREM`, `SISMEMBER`, `SCARD` | O(1) |  |
 | Set | `SMEMBERS`, `SUNION`, `SDIFF` | O(N) |  |
 | Set | `SINTER` | O(N·M) worst | Iterates the smallest set. `SINTERCARD … LIMIT` (7.0) bounds the work. |
-| Sorted set | `ZADD`, `ZREM`, `ZINCRBY`, `ZRANK` | O(log N) | `ZRANK` uses skip-list spans. |
+| Sorted set | `ZADD`, `ZREM`, `ZINCRBY`, `ZRANK` | O(log N) | `ZRANK` adds up member counts (B+ tree since 8.12, skip list before). |
 | Sorted set | `ZSCORE` | O(1) | Member to score dict. |
 | Sorted set | `ZRANGE` (index, `BYSCORE`, `BYLEX`) | O(log N + M) | M = elements returned. |
 | Sorted set | `ZUNIONSTORE`, `ZINTERSTORE` | O(N) + O(M log M) | Expensive; bound inputs. |
@@ -29,7 +29,7 @@ Fast lookup for the rules taught in [modules/](modules/). Defaults are those of 
 
 | Type | Compact encoding | Converts when | Defaults |
 | --- | --- | --- | --- |
-| String | `int` / `embstr` / `raw` | `embstr` up to 44 bytes; canonical 64-bit integer is `int` | `APPEND`/`SETRANGE` make `raw` |
+| String | `int` / `embstr` / `raw` | `embstr` while key and value together have at most 41 bytes (Redis 7: value up to 44 bytes); canonical 64-bit integer is `int` | `APPEND`/`SETRANGE` make `raw` |
 | Hash | `listpack` | more than `hash-max-listpack-entries`, or a value over `hash-max-listpack-value` | 512 / 64 |
 | Set | `intset` | non-integer member, or more than `set-max-intset-entries` | 512 |
 | Set | `listpack` (7.2+) | more than `set-max-listpack-entries`, or a member over `set-max-listpack-value` | 128 / 64 |
@@ -74,7 +74,7 @@ Policies: `allkeys-lru`, `volatile-lru`, `allkeys-lfu`, `volatile-lfu` (4.0+), `
 
 ## Redis + Caching Handbook ([04](modules/04-caching-patterns.md))
 
-| Pattern ([theory](../../architecture/data-systems/modules/09-caching-theory-and-consistency.md#1-caching-topologies-and-access-patterns)) | Read / Write Mechanics in Redis | Primary Trade-Off |
+| Pattern | Read / Write Mechanics in Redis | Primary Trade-Off |
 | --- | --- | --- |
 | **Cache-aside** | Read: `GET k` → miss → load SoT → `SET k v EX ttl`; Write: commit SoT, then `DEL k` / `UNLINK k` | Resilient; 1 of 6 dual-write schedules can re-install stale data (bounded by TTL) |
 | **Read-through / Write-through** | Proxy/library loads on miss (`Read-Through`) or writes SoT + `SET k v EX ttl` (`Write-Through`) | Simpler app callers; adds DB latency to writes and caches cold writes |
@@ -127,7 +127,7 @@ RESP: `+` simple string, `-` error, `:` integer, `$` bulk string, `*` array, and
 | Create group | `XGROUP CREATE key g $ \| 0 [MKSTREAM]` |
 | Read as consumer | `XREADGROUP GROUP g c COUNT n [BLOCK ms] STREAMS key >` (`>` new entries; `0` own pending) |
 | Acknowledge | `XACK key g id…` (does not delete the entry) |
-| Inspect | `XPENDING key g [IDLE ms] - + n`, `XINFO GROUPS key` (`lag`, `pel-count`) |
+| Inspect | `XPENDING key g [IDLE ms] - + n`, `XINFO GROUPS key` (`lag`, `pending`) |
 | Recover | `XAUTOCLAIM key g c min-idle start [COUNT n]` (6.2+, bumps delivery count) |
 | Trim | `XTRIM key MAXLEN [~ \| =] n`; `~` removes whole nodes only |
 | Pub/Sub | `PUBLISH`, `SUBSCRIBE`, `PSUBSCRIBE`; sharded `SPUBLISH`, `SSUBSCRIBE` (7.0+) |
@@ -157,15 +157,15 @@ Pub/Sub is at-most-once with nothing stored; streams with groups and list queues
 | Queries | Escape TAG values; pass `DIALECT 2`; `LIMIT` defaults to 10 |
 | Vectors | Little-endian FLOAT32 blobs in `PARAMS`; `COSINE` is a distance (0 identical, 2 opposite) |
 | Vector sets (8.0+) | `VADD`, `VSIM … FILTER`, 8-bit quantisation by default |
-| Bloom | `BF.RESERVE k err cap`; bits per element = -ln p / (ln 2)²; k = ceil(-log2 p); 1 % is 9.6 bits and 7 hashes |
+| Bloom | `BF.RESERVE k err cap`; bits per element = -ln p / (ln 2)²; k = ceil(-log2 p); 1 % is 9.6 bits and 7 hashes with `NONSCALING`, about 11 bits without it |
 
 ## Persistence ([09](modules/09-persistence-rdb-aof-and-backup.md))
 
 | Setting | Default / rule |
 | --- | --- |
-| `save` | commented default `3600 1 300 100 60 10000` (8.10.3); `BGSAVE` forks |
+| `save` | commented default `3600 1 300 100 60 10000` ; `BGSAVE` forks |
 | `appendonly` | `no`; with `yes`, multi-part AOF directory `appendonlydir/` (7.0+) |
-| `appendfsync` | `everysec`: about 1 s loss on machine crash (up to about 2 s); `always` about 0; `no` kernel-flush interval |
+| `appendfsync` | `everysec`: about 1 s loss on machine crash (up to about 2 s), on process crash only what a slow fsync holds back (up to 2 s); `always` about 0; `no` kernel-flush interval |
 | `aof-use-rdb-preamble` | `yes` |
 | `auto-aof-rewrite-percentage` / `-min-size` | 100 / 64mb |
 | `aof-load-truncated` | `yes` (torn tail truncated) |
@@ -173,7 +173,7 @@ Pub/Sub is at-most-once with nothing stored; streams with groups and list queues
 | `stop-writes-on-bgsave-error` | `yes` (`-MISCONF` on failed save) |
 | `rdbcompression` / `rdbchecksum` | `yes` / `yes` |
 
-Process crash with the OS alive loses nothing already written to the kernel. Restore: stop, place `dump.rdb`, remove `appendonlydir/` if `appendonly yes`, start. Kernel: THP `never`, `vm.overcommit_memory = 1`, no swap. `WAITAOF numlocal numreplicas timeout` (7.2+).
+Process crash with the OS alive loses nothing already written to the kernel. Restore an RDB: stop, place `dump.rdb`, move `appendonlydir/` away, start with `appendonly no`, check, then `CONFIG SET appendonly yes`. With `appendonly yes` the server never reads `dump.rdb`. Kernel: THP `never`, `vm.overcommit_memory = 1`, no swap. `WAITAOF numlocal numreplicas timeout` (7.2+).
 
 ## Replication and Sentinel ([10](modules/10-replication-and-sentinel.md))
 
@@ -235,13 +235,15 @@ Process crash with the OS alive loses nothing already written to the kernel. Res
 | `-BUSYGROUP` | `XGROUP CREATE` on an existing group | [06](modules/06-messaging-pubsub-streams-and-queues.md#22-consumer-groups-and-the-pel) |
 | `-NOGROUP` | `XREADGROUP` on a missing key or group | [06](modules/06-messaging-pubsub-streams-and-queues.md#22-consumer-groups-and-the-pel) |
 
-## Redis 8.10 versus Valkey 9.1 ([12](modules/12-operations-security-observability-and-valkey.md#71-feature-matrix-redis-8103-vs-valkey-913-verified-2026-11-04))
+## Redis 8.12 versus Valkey 9.2 ([12](modules/12-operations-security-observability-and-valkey.md#71-feature-matrix))
 
 | Area | Redis | Valkey |
 | --- | --- | --- |
 | Licence | RSALv2 / SSPLv1 / AGPLv3 | BSD-3-Clause |
-| Compare-and-delete | `DELEX k IFEQ v` (8.4) | `DELIFEQ k v` (9.0) |
-| Bounded increment | `INCREX` (8.8) | `INCREX` only in 9.2 release candidates |
+| Compare-and-delete | `DELEX k IFEQ v` (8.4) | `DELIFEQ k v` (9.0), `DELEX` (9.2) |
+| Bounded increment | `INCREX` (8.8) | `INCREX` (9.2) |
+| TTL per set member, `ZMOVE`, `BLESS`, roaring bitmaps | 8.12 | No |
+| Cluster bus without TLS | Refused since 8.12, unless `cluster-bus-port-protected-mode no` | Allowed |
 | JSON, Search, Bloom | Built in | Modules in `valkey-bundle` |
 | Time series, vector sets, Array | Yes | No |
 | Cluster `SELECT` | No | Yes (9.0) |
@@ -261,4 +263,5 @@ Process crash with the OS alive loses nothing already written to the kernel. Res
 | 8.4 | `DELEX`, `DIGEST`, `MSETEX`, `CLUSTER MIGRATION`, `FT.HYBRID` |
 | 8.6 | `IDMP`, LRM eviction, `HOTKEYS` |
 | 8.8 | Array type, `INCREX`, `XNACK` |
-| 8.10 | Compact hashes, `LMOVEM`, `SUNIONCARD` |
+| 8.10 | Compact hashes, `BACKUP`, `LMOVEM`, `SUNIONCARD` |
+| 8.12 | B+ tree for large sorted sets, `SEXPIRE`/`SADDEX`, `ZMOVE`, `BLESS`, roaring bitmaps, protected cluster bus |

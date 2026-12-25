@@ -193,3 +193,31 @@ test('LRM eviction policies exist on Redis 8.6+', async (t) => {
     assert.equal(await cfg(c, 'maxmemory-policy'), p);
   }
 });
+
+test('BLESS (8.12+) keeps a key that allkeys-lru would evict', async (t) => {
+  const h = await connect(t);
+  if (!h || !needDedicated(t, h.server) || !needVersion(t, h.server, '8.12.0')) return;
+  const { c } = h;
+  await c.sendCommand(['FLUSHALL']);
+  const [memory, policy] = [await cfg(c, 'maxmemory'), await cfg(c, 'maxmemory-policy')];
+  h.defer(async () => {
+    await c.sendCommand(['CONFIG', 'SET', 'maxmemory', memory]);
+    await c.sendCommand(['CONFIG', 'SET', 'maxmemory-policy', policy]);
+    await c.sendCommand(['FLUSHALL']);
+  });
+  const keep = Array.from({ length: 50 }, (_, i) => `keep:${i}`);
+  for (const key of keep) {
+    await c.sendCommand(['SET', key, 'x'.repeat(1000)]);
+    assert.equal(await c.sendCommand(['BLESS', 'SET', key, 'NO-EVICT']), 1);
+  }
+  const used = Number(
+    /used_memory:(\d+)/.exec(String(await c.sendCommand(['INFO', 'memory'])))![1],
+  );
+  await c.sendCommand(['CONFIG', 'SET', 'maxmemory-policy', 'allkeys-lru']);
+  await c.sendCommand(['CONFIG', 'SET', 'maxmemory', String(used + 500_000)]);
+  for (let i = 0; i < 3000; i++) await c.sendCommand(['SET', `cache:${i}`, 'x'.repeat(1000)]);
+  const stats = String(await c.sendCommand(['INFO', 'stats']));
+  assert.ok(Number(/evicted_keys:(\d+)/.exec(stats)![1]) > 1000);
+  assert.match(stats, /blessed_keys:50/);
+  assert.equal(await c.sendCommand(['EXISTS', ...keep]), 50);
+});

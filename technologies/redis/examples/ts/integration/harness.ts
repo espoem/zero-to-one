@@ -19,8 +19,8 @@ import { Socket } from 'node:net';
 import { createClient } from 'redis';
 import { RespParser, encodeCommand, type RespValue } from '../lib/resp.ts';
 
-export const PINNED_IMAGE = 'redis:8.10.3';
-export const PINNED_VALKEY_IMAGE = 'valkey/valkey:9.1.3';
+export const PINNED_IMAGE = 'redis:8.12.2';
+export const PINNED_VALKEY_IMAGE = 'valkey/valkey:9.2.2';
 
 function makeClient(url: string, resp: 2 | 3) {
   return createClient({ url, RESP: resp });
@@ -46,7 +46,8 @@ async function freePort(): Promise<number> {
     srv.listen(0, '127.0.0.1', () => {
       const addr = srv.address();
       if (addr === null || typeof addr === 'string') return reject(new Error('no port'));
-      srv.close(() => resolve(addr.port));
+      // A cluster node also needs the port + 10 000 for its bus.
+      srv.close(() => resolve(addr.port <= 55_535 ? addr.port : freePort()));
     });
   });
 }

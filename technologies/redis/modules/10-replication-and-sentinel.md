@@ -3,9 +3,9 @@
 A single Redis process is a single point of failure. Replication copies a primary's dataset to replicas, which serve reads and stand ready to take over; **Sentinel** watches primaries, decides when one is dead, promotes a replica, and tells clients where the new primary is. Both are asynchronous by design, so the questions that matter are precise ones: which acknowledged writes can a failover lose, when does a reconnecting replica need a full copy, and what stops two primaries from accepting writes at once.
 
 > [!NOTE]
-> Leader/follower replication, replication-lag anomalies and split brain in general are owned by [data-systems M07](../../../architecture/data-systems/modules/07-replication-mechanics-and-consensus.md); failure detection and consensus by [distributed-systems M02](../../../architecture/distributed-systems/modules/02-networks-rpc-and-failure-detection.md) and [M07](../../../architecture/distributed-systems/modules/07-raft-consensus-deep-dive.md). This module is Redis's realisation.
+> **Three ideas that this module uses.** With **asynchronous** replication, the primary answers the client before the replicas have the write. The time in between is the **lag**; a read from a replica can be old by that much. **Split brain** means that two servers both believe to be the primary and both accept writes. A **majority** prevents that two groups choose a new primary at the same time: of five voters, only one group can have three.
 
-**Executable proofs:** [`examples/ts/10-replication-and-sentinel.test.ts`](../examples/ts/10-replication-and-sentinel.test.ts) with [`lib/replication.ts`](../examples/ts/lib/replication.ts) (PSYNC decisions, promotion with `replid2`, backlog sizing, `min-replicas-to-write`, Sentinel quorum and majority, replica selection); [`examples/ts/integration/10-replication-sentinel.test.ts`](../examples/ts/integration/10-replication-sentinel.test.ts) (spawns a primary, a replica and three Sentinels; ran green against a local 7.0.15 binary).
+**Executable proofs:** [`examples/ts/10-replication-and-sentinel.test.ts`](../examples/ts/10-replication-and-sentinel.test.ts) with [`lib/replication.ts`](../examples/ts/lib/replication.ts) (PSYNC decisions, promotion with `replid2`, backlog sizing, `min-replicas-to-write`, Sentinel quorum and majority, replica selection); [`examples/ts/integration/10-replication-sentinel.test.ts`](../examples/ts/integration/10-replication-sentinel.test.ts) (spawns a primary, a replica and three Sentinels).
 
 ---
 
@@ -15,11 +15,11 @@ A single Redis process is a single point of failure. Replication copies a primar
 
 - **Replication ID (`replid`)**: a 40-character pseudo-random hexadecimal string naming one unbroken execution history of the dataset. A primary mints a new `replid` on cold startup without persistence or whenever it is promoted from replica to primary.
 - **Secondary Replication ID (`replid2`)**: the `replid` of the previous primary from which a newly promoted primary was replicating before failover occurred.
-- **Second Replication Offset (`second_repl_offset`)**: the master replication offset up to which `replid2` is valid. Any replica requesting synchronization for `replid2` at an offset $\le$ `second_repl_offset` is considered part of the shared history.
-- **Replication offset (`master_repl_offset`)**: an unsigned 64-bit monotonically increasing byte counter indicating the cumulative volume of replication stream bytes produced by the primary. Replicas maintain a matching `slave_repl_offset`.
-- **Replication backlog**: a fixed-size circular ring buffer allocated in memory on the primary (`repl-backlog-size`, default 1 MB) storing recent stream bytes so disconnected replicas can resume with a partial resynchronisation.
+- **Second Replication Offset (`second_repl_offset`)**: the first offset after the shared history (offset at the promotion plus 1). Any replica requesting synchronization for `replid2` at an offset $\le$ `second_repl_offset` is considered part of the shared history.
+- **Replication offset (`master_repl_offset`)**: a 64-bit byte counter that only grows, indicating the cumulative volume of replication stream bytes produced by the primary. Replicas maintain a matching `slave_repl_offset`.
+- **Replication backlog**: the last bytes of the stream, kept in memory on the primary (`repl-backlog-size`, default 1 MB) so disconnected replicas can resume with a partial resynchronisation.
 - **Dual-stream replication**: the architectural enhancement introduced in Redis 8.0 that decouples bulk snapshot streaming from ongoing command streaming over separate channels to prevent output buffer exhaustion.
-- **Replication backlog window**: the interval $[\text{repl-backlog-first-byte-offset}, \text{master-repl-offset}]$ currently held in the primary's ring buffer.
+- **Replication backlog window**: the interval $[\text{repl-backlog-first-byte-offset}, \text{master-repl-offset}]$ currently held in the primary's backlog.
 
 ### 1.2 The handshake
 
@@ -52,23 +52,23 @@ sequenceDiagram
 
 The handshake proceeds through a deterministic sequence of wire commands:
 
-1. Replica establishes a TCP connection to the primary and issues `PING`, expecting `+PONG`.
+1. Replica establishes a TCP connection to the primary and issues `PING`, expecting `+PONG` or an authentication error.
 2. If `masterauth` is configured, replica sends `AUTH <password>`, receiving `+OK`.
 3. Replica communicates its listening port and capabilities via `REPLCONF`:
    - `REPLCONF listening-port <port>`: Informs primary of replica port for cluster/Sentinel topology discovery.
    - `REPLCONF ip-address <ip>`: Optional announcement when NAT or container port-forwarding obscures source IP.
    - `REPLCONF capa eof`: Announces support for EOF-delimited socket streaming.
-   - `REPLCONF capa psync2`: Announces support for chained PSYNC2 failover semantics.
+   - `REPLCONF capa psync2`: Announces that the replica understands `+CONTINUE` with a new replication ID.
 4. Replica sends `PSYNC <replid> <offset+1>`. On cold startup without prior state, it sends `PSYNC ? -1`.
 
 The decision matrix executed on the primary evaluates the requested tuple against its memory buffers:
 
 | Primary condition | Replication ID match | Requested offset evaluation | Action taken | Primary wire response |
 | --- | --- | --- | --- | --- |
-| Normal reconnection | `requested_replid == master_replid` | `offset >= repl_backlog_first_byte_offset` AND `offset <= master_repl_offset` | Partial Resync | `+CONTINUE <master_replid>` followed by missing bytes |
+| Normal reconnection | `requested_replid == master_replid` | `offset >= repl_backlog_first_byte_offset` AND `offset <= master_repl_offset + 1` | Partial Resync | `+CONTINUE <master_replid>` followed by missing bytes |
 | Sibling failover | `requested_replid == master_replid2` | `offset <= second_repl_offset` AND `offset >= repl_backlog_first_byte_offset` | Partial Resync | `+CONTINUE <master_replid>` followed by missing bytes |
 | Cold replica | `requested_replid == "?"` | `offset == -1` | Full Resync | `+FULLRESYNC <master_replid> <master_repl_offset>` |
-| Backlog overflow | Any matching ID | `offset < repl_backlog_first_byte_offset` (overwritten in circular buffer) | Full Resync | `+FULLRESYNC <master_replid> <master_repl_offset>` |
+| Backlog overflow | Any matching ID | `offset < repl_backlog_first_byte_offset` (already dropped from the backlog) | Full Resync | `+FULLRESYNC <master_replid> <master_repl_offset>` |
 | Divergent history | Unrecognized ID | Any offset | Full Resync | `+FULLRESYNC <master_replid> <master_repl_offset>` |
 
 ### 1.3 Full resync costs and diskless replication
@@ -106,16 +106,16 @@ Writes that arrive during the transfer accumulate in the replica's output buffer
 
 - A replica that loses its link briefly reconnects and asks for `offset+1`. If the bytes are still in the backlog, the primary sends only the missing tail. The integration test kills the replica link with `CLIENT KILL TYPE replica`, writes 100 more keys, and checks that `sync_partial_ok` increased while `sync_full` did not.
 - **Backlog sizing**: to survive a disconnect of $T$ seconds at $w$ bytes/s of writes, `repl-backlog-size` ≥ $w \cdot T$. At 5 MB/s and 60 s that is 300 MB, far above the 1 MB default (hermetic test).
-- **`PSYNC2` (4.0+)**: on promotion, a replica keeps the old ID as `replid2` valid up to its offset and mints a new `replid`. Sibling replicas of the old primary can then _partially_ resync from the newly promoted one instead of each paying a full resync (hermetic test `after failover, other replicas can continue …`). A replica restarted from its RDB/AOF also remembers its `replid` and offset, so it can partially resync after a restart.
+- **`PSYNC2` (4.0+)**: on promotion, a replica keeps the old ID as `replid2` valid up to its offset and mints a new `replid`. Sibling replicas of the old primary can then _partially_ resync from the newly promoted one instead of each paying a full resync (hermetic test `after failover, other replicas can continue …`). A replica that restarts from an RDB file also remembers its `replid` and offset, so it can partially resync after a restart.
 
-#### Replication backlog ring-buffer sizing derivation
+#### Replication backlog sizing derivation
 
-The replication backlog is maintained as a contiguous ring buffer in memory. The primary exposes its state via `INFO replication`:
+Before 7.0 the backlog was one ring buffer. Since 7.0 it is a list of blocks that the output buffers of the replicas share, so the same bytes are not stored once per replica. The primary exposes its state via `INFO replication`:
 
 - `repl_backlog_active`: 1 if active, 0 if no replicas connected and backlog timer expired (`repl-backlog-ttl`, default 3600 seconds).
 - `repl_backlog_size`: Configured maximum buffer capacity in bytes.
 - `repl_backlog_first_byte_offset`: The lowest replication stream offset still stored in the buffer. Any request for an offset below this threshold triggers `+FULLRESYNC`.
-- `repl_backlog_histlen`: Current accumulated byte count stored in the ring buffer ($\le \text{repl-backlog-size}$).
+- `repl_backlog_histlen`: Current accumulated byte count stored in the backlog ($\le \text{repl-backlog-size}$).
 
 To guarantee that network partitions, Sentinel failovers, or rolling upgrades never degrade into full resynchronisations, calculate minimum backlog capacity using the following formula:
 
@@ -123,7 +123,7 @@ $$\text{Backlog Size} = R_{\text{write}} \times (T_{\text{reconnect}} + T_{\text
 
 Where:
 
-- $R_{\text{write}}$: Peak write volume in bytes per second (measured via `instantaneous_output_kbps` on primary).
+- $R_{\text{write}}$: Peak write volume in bytes per second (the growth of `master_repl_offset` per second; `instantaneous_output_kbps` also counts replies to clients).
 - $T_{\text{reconnect}}$: Maximum expected transient network partition duration (e.g. 60 seconds).
 - $T_{\text{failover}}$: Worst-case Sentinel consensus and promotion duration (e.g. 15 seconds).
 - $T_{\text{catchup}}$: Time required for replica to drain network backlog over available link bandwidth.
@@ -149,11 +149,11 @@ Step 1: P crashes at offset 100 000.
         R2 has processed up to offset 98 000 (2 000 bytes lag).
 Step 2: Sentinel promotes R1.
         R1 mints master_replid = B.
-        R1 records master_replid2 = A and second_repl_offset = 100 000.
+        R1 records master_replid2 = A and second_repl_offset = 100 001.
 Step 3: R2 connects to R1 and issues: PSYNC A 98001.
 Step 4: R1 checks condition:
         Does requested replid A match replid2? Yes.
-        Is requested offset 98 001 <= second_repl_offset (100 000)? Yes.
+        Is requested offset 98 001 <= second_repl_offset (100 001)? Yes.
         Is 98 001 >= repl_backlog_first_byte_offset? Yes.
 Step 5: R1 replies: +CONTINUE B.
         R1 streams bytes 98 001 to 100 000, and R2 smoothly aligns with history B.
@@ -175,7 +175,7 @@ Step 5: R1 replies: +CONTINUE B.
 The primary replies to the client **before** replicas acknowledge. Therefore:
 
 1. **Acknowledged writes can be lost on failover.** If the primary dies after replying but before the write reached the promoted replica, the write is gone, regardless of the primary's AOF (the old primary's history is discarded when it rejoins as a replica).
-2. **Reads from replicas can be stale** by the replication lag (usually sub-millisecond, unbounded under load or partitions). Read-your-writes requires reading from the primary or using `WAIT` before the read ([data-systems on lag anomalies](../../../architecture/data-systems/modules/07-replication-mechanics-and-consensus.md#3-replication-lag-anomalies)).
+2. **Reads from replicas can be stale** by the replication lag (usually sub-millisecond, unbounded under load or partitions). Read-your-writes requires reading from the primary or using `WAIT` before the read (optional reading: [data-systems on lag anomalies](../../../architecture/data-systems/modules/07-replication-mechanics-and-consensus.md#3-replication-lag-anomalies)).
 3. **Split brain** (§ 6): a partitioned old primary keeps accepting writes from clients on its side, all of which are discarded after the partition heals.
 
 The integration-only part of this claim (actual write loss on failover) needs a network partition, which a local run cannot simulate faithfully; it is the reason the Docker setup in `docker-compose.yml` exists. The hermetic models prove the decision rules that bound it.
@@ -195,15 +195,15 @@ The table below catalogs primary and replica metrics exposed in `INFO replicatio
 | `master_repl_offset` | Primary | Cumulative bytes generated in replication stream | Monotonically increasing |
 | `slave_repl_offset` | Replica | Cumulative bytes acknowledged and processed | `master_repl_offset - slave_repl_offset < 1MB` |
 | `master_link_status` | Replica | Health of link to primary (`up` vs `down`) | Strictly `up` |
-| `master_last_io_seconds_ago` | Replica | Seconds elapsed since last TCP packet from primary | `< 10` seconds |
-| `repl_backlog_histlen` | Primary | Active byte count stored in circular buffer | `< repl_backlog_size` |
-| `second_repl_offset` | Primary | Offset up to which previous `replid2` is valid | Valid during PSYNC2 failover |
+| `master_last_io_seconds_ago` | Replica | Seconds elapsed since last TCP packet from primary | Up to about 10 seconds (`repl-ping-replica-period`) |
+| `repl_backlog_histlen` | Primary | Bytes stored in the backlog | Grows to `repl_backlog_size` and stays there |
+| `second_repl_offset` | Primary | First offset for which `replid2` is no longer valid | Valid during PSYNC2 failover |
 
 Key metrics to scrape and calculate:
 
 ```text
 Replication lag (bytes):   master_repl_offset - slave_repl_offset
-Replication lag (seconds): Reported directly by primary in slaveX: ... lag=N
+Seconds since the last acknowledgement: slaveX: ... lag=N on the primary (0 or 1 is normal, also with a data lag)
 Backlog fill ratio:        repl_backlog_histlen / repl_backlog_size
 Partial resync success %:  sync_partial_ok / (sync_partial_ok + sync_partial_err)
 ```
@@ -269,17 +269,17 @@ Each receiving Sentinel evaluates the voting request under strict invariant cons
 2. If the receiver has already cast a vote for `<current-epoch>`, it returns the Run ID of the candidate it previously voted for.
 3. If the receiver has not yet voted in `<current-epoch>`, it grants its vote to candidate `<runid>`, increments its local epoch to match, and locks its vote for that epoch.
 4. Candidate $S_i$ collects votes. If it obtains $\ge \text{majority}$ ($\lfloor N/2 \rfloor + 1$) AND $\ge \text{quorum}$, it is elected leader.
-5. If no candidate reaches the threshold within `failover-timeout`, the election aborts. Candidates back off for a randomized delay ($2 \times \text{failover-timeout} + \text{rand}(0..1000)\text{ ms}$) before attempting election in epoch $E + 1$.
+5. If no candidate reaches the threshold within 10 seconds (or `failover-timeout`, if that is shorter), the election aborts. The next attempt, in epoch $E + 1$, may start $2 \times \text{failover-timeout}$ after the start of this one; each start has a random delay of up to 1000 ms.
 
 #### Monotonic `config-epoch` and collision resolution
 
-Sentinel maintains consensus state via monotonic 64-bit unsigned integers termed `config-epoch`:
+Every configuration has a number that only grows, the `config-epoch`:
 
 - Every failover attempt increments the global `current-epoch`.
 - When a leader Sentinel promotes a replica, it assigns the promoted primary a `config-epoch` equal to the election epoch.
-- All configuration messages broadcast via Pub/Sub or gossip include the `config-epoch`.
+- The messages on the `__sentinel__:hello` channel include the `config-epoch`.
 - Rule: If a Sentinel receives a master advertisement with a `config-epoch` strictly higher than its local record, it updates its master mapping unconditionally.
-- If two Sentinels ever advertise conflicting primaries with identical `config-epoch` (epoch collision), the Sentinel with the lexicographically smaller Run ID yields and increments the epoch counter to break the tie deterministically.
+- Two failovers cannot get the same epoch, because each Sentinel votes only once per epoch and a leader needs a majority. The rule for equal epochs, where the node with the smaller ID takes a new one, belongs to Redis Cluster ([module 11](11-redis-cluster.md#5-failover-and-the-consistency-it-does-not-give)).
 
 ### 5.3 Clients and Sentinel
 
@@ -323,11 +323,11 @@ The primary refuses writes with `-NOREPLICAS` unless at least one replica acknow
 
 #### Staleness window derivation formula
 
-The exact upper bound on write loss $\Delta t_{\text{loss}}$ under an unacknowledged partition is governed by the replica ping frequency:
+How long an isolated primary still accepts writes depends on the allowed lag and on how often it checks:
 
 $$\Delta t_{\text{loss}} = \text{min-replicas-max-lag} + T_{\text{ack-interval}}$$
 
-Because replicas issue `REPLCONF ACK` during each `serverCron` cycle (1 second interval):
+Replicas send `REPLCONF ACK` once a second, and the primary counts its good replicas once a second (`replicationCron`):
 
 $$\Delta t_{\text{loss}} = 10\text{ s} + 1\text{ s} = 11\text{ seconds}$$
 
@@ -363,7 +363,7 @@ Migration pitfalls: tooling that greps `INFO` for `slave` keeps working, tooling
 7. **Clients pinned to an IP**: after failover they keep writing to the demoted primary (now read-only replica: `-READONLY` errors) until restarted. Use Sentinel-aware clients.
 8. **Primary without persistence and auto-restart** wipes replicas ([module 09](09-persistence-rdb-aof-and-backup.md#4-choosing-a-configuration)).
 9. **Long script or `DEBUG SLEEP`** makes Sentinel see the primary as down and fail over while it is merely busy ([module 05](05-transactions-scripting-and-functions.md#5-blocking-risk-busy-scripts-and-script-kill)).
-10. **Asymmetric network partitions**: Sentinel A and B reach the primary, but replica C loses connectivity; Sentinel fails to trigger failover while clients reading from replica C receive stale or aborted reads.
+10. **Asymmetric network partitions**: the Sentinels reach the primary, but the clients or a replica do not. Sentinel sees no failure and does nothing, while writes fail or reads from this replica are old.
 11. **DNS caching in Sentinel-unaware clients**: Client libraries resolve the primary hostname once at boot and cache the IP address; upon Sentinel failover, the client remains pointed at the demoted primary indefinitely.
 12. **Sentinel flapping under CPU starvation**: When Redis Sentinel processes share CPU cores with heavily loaded workloads, timer events lag, leading to spurious `SDOWN` declarations and repeated unnecessary failover elections.
 
@@ -378,7 +378,7 @@ Migration pitfalls: tooling that greps `INFO` for `slave` keeps working, tooling
 | Replicas are read-only; `WAIT` counts acks | — | `replication: WAIT reports …` |
 | `min-replicas-to-write` refuses writes; bounds split brain | `min-replicas-to-write …`, `split brain …` | `negative: min-replicas-to-write …` |
 | Quorum for ODOWN, majority for failover; selection order | `Sentinel: quorum …`, `negative: a quorum larger …`, `replica selection …` | `Sentinel: killing the primary promotes the replica …` |
-| Acknowledged writes lost on failover, split-brain write loss | model only | **needs a real network partition** (Docker network disconnect or toxiproxy); not executed |
+| Acknowledged writes lost on failover, split-brain write loss | model only | needs a real network partition (Docker network disconnect or toxiproxy), not tested here |
 
 ---
 
@@ -402,7 +402,7 @@ PSYNC_DECISION(state, replid, offset)
 
 The invariant holds because all three conditions must pass before partial streaming is chosen; otherwise a full resync ships a snapshot. The decision is $O(1)$; memory for the backlog is sized by write rate × tolerated disconnect. Implemented in [`../examples/ts/lib/replication.ts`](../examples/ts/lib/replication.ts).
 
-**Optimizations:** keeping a circular backlog avoids full resyncs after short blips (trade-off: RAM proportional to backlog size), and `replid2` lets sibling replicas continue from a promoted replica up to the old offset (trade-off: limited to that offset once new writes occur).
+**Optimizations:** keeping a backlog avoids full resyncs after short blips (trade-off: RAM proportional to backlog size), and `replid2` lets sibling replicas continue from a promoted replica up to the old offset (trade-off: limited to that offset once new writes occur).
 
 ### Sentinel failover quorum and majority check
 
@@ -428,14 +428,14 @@ The invariant holds because both the detection threshold and the election reacha
 **Case 1: `min-replicas-to-write` cannot stop stale reads from an isolated replica**
 
 - **Naive assumption / failure mode:** After enabling `min-replicas-to-write 1` and `min-replicas-max-lag 10`, teams assume clients can never see stale or aborted reads during a network partition.
-- **Mechanism and observable signal:** The setting stops the isolated primary from accepting writes after roughly 11 seconds, but a replica on the minority side separated from the primary can answer read traffic with stale data or aborts depending on topology; the signal is client reads on the minority replica diverging from the majority primary while the primary log shows `-NOREPLICAS` only after the lag window.
+- **Mechanism and observable signal:** The setting stops the isolated primary from accepting writes after roughly 11 seconds, but a replica on the minority side separated from the primary can answer read traffic with stale data or aborts depending on topology; the signal is client reads on the minority replica diverging from the majority primary while clients of the primary get `-NOREPLICAS` only after the lag window.
 - **Production practice and trade-off:** Route reads with consistency requirements to the primary or use `WAIT`-aware sessions, and treat replica reads as eventually consistent; the trade-off is read scaling and availability against stale reads during partitions.
 
-**Case 2: Manual failover with an outdated configuration epoch is overwritten**
+**Case 2: Sentinel takes back a manual promotion**
 
-- **Naive assumption / failure mode:** An operator promotes a replica manually and assumes the cluster accepts the change because the replica is healthy.
-- **Mechanism and observable signal:** Sentinel propagates the highest `config-epoch`; a lower-epoch configuration is replaced when the majority's higher epoch arrives, so the promoted node can be demoted back and clients flip; the signal is `+switch-master` churn and `SENTINEL masters` epoch mismatches.
-- **Production practice and trade-off:** Perform failover through Sentinel or increment the epoch consistently across the majority, and monitor `config-epoch`; the trade-off is giving up ad-hoc manual promotion for deterministic single-leader ownership.
+- **Naive assumption / failure mode:** An operator sends `REPLICAOF NO ONE` to a replica and assumes that Sentinel accepts the new primary because it is healthy.
+- **Mechanism and observable signal:** The Sentinels did not run this failover, so in their view the old primary is still the primary. After some seconds they make the promoted node a replica again, and the writes that it accepted are lost; the signal is `+convert-to-slave` in the Sentinel log.
+- **Production practice and trade-off:** Use `SENTINEL FAILOVER <name>`, which promotes the replica and informs all Sentinels; the trade-off is that a Sentinel must be reachable, and you cannot choose the replica except through `replica-priority`.
 
 ## Expert and Niche Boundary Cases
 
@@ -448,8 +448,8 @@ The invariant holds because both the detection threshold and the election reacha
 - **Previous module:** [Module 09: Persistence, RDB, AOF and Backup](09-persistence-rdb-aof-and-backup.md)
 - **Next module:** [Module 11: Redis Cluster](11-redis-cluster.md)
 - **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 10 (PSYNC/backlog, asynchronous loss, WAIT/WAITAOF, Sentinel quorum and split brain).
-- **Cross-track ownership:** [distributed-systems · Module 05 §1: Primary-Backup Replication](../../../architecture/distributed-systems/modules/05-replication-protocols-and-quorums.md#1-primary-backup-replication) owns primary-backup replication theory; this track adds PSYNC2 backlog rules, `WAIT`/`WAITAOF` and Sentinel quorum versus majority.
-- **Cross-track ownership:** [data-systems · Module 07 §1: Replication Architectures: Single-Leader, Multi-Leader, and Leaderless](../../../architecture/data-systems/modules/07-replication-mechanics-and-consensus.md#1-replication-architectures-single-leader-multi-leader-and-leaderless) owns replication architecture taxonomy; this track adds Redis asynchronous loss windows and `min-replicas-to-write`.
+- **More about the theory,** optional reading: [distributed-systems · Module 05 §1: Primary-Backup Replication](../../../architecture/distributed-systems/modules/05-replication-protocols-and-quorums.md#1-primary-backup-replication), about primary-backup replication theory.
+- **More about the theory,** optional reading: [data-systems · Module 07 §1: Replication Architectures: Single-Leader, Multi-Leader, and Leaderless](../../../architecture/data-systems/modules/07-replication-mechanics-and-consensus.md#1-replication-architectures-single-leader-multi-leader-and-leaderless), about replication architecture taxonomy.
 
 ---
 
@@ -457,35 +457,42 @@ The invariant holds because both the detection threshold and the election reacha
 
 <details><summary>1. Can Redis lose a write that it acknowledged?</summary>
 
-Yes. Replication is asynchronous: the primary replies before replicas receive the write. If it fails and a replica that had not received the write is promoted, the write is lost. Locally, the loss window also depends on `appendfsync`. `WAIT`/`WAITAOF` reduce the probability for chosen writes but give no strong consistency.
+Yes. Replication is asynchronous: the primary replies before replicas receive the write. If it fails and a replica that had not received the write is promoted, the write is lost. Locally, the loss window also depends on `appendfsync`. `WAIT`/`WAITAOF` reduce the probability for chosen writes but give no strong consistency. See [§ 2](#2-replication-is-asynchronous-and-what-that-loses).
+
 </details>
 
 <details><summary>2. What is the difference between a full and a partial resync?</summary>
 
-Partial: the replica asks for `replid` + offset; if the primary knows the history and the offset is still in its backlog, it streams just the missing bytes. Full: the primary forks, sends a complete RDB snapshot, and the replica reloads from scratch. Size `repl-backlog-size` to write rate × the disconnects you want to survive.
+Partial: the replica asks for `replid` + offset; if the primary knows the history and the offset is still in its backlog, it streams just the missing bytes. Full: the primary forks, sends a complete RDB snapshot, and the replica reloads from scratch. Size `repl-backlog-size` to write rate × the longest disconnect that you want to survive. See [§ 1.4](#14-partial-resync-and-psync2).
+
 </details>
 
 <details><summary>3. Explain quorum in Sentinel.</summary>
 
-Quorum is how many Sentinels must agree the primary is down (ODOWN). Performing the failover additionally requires a leader elected by a majority of all Sentinels in a new epoch. So a minority can detect but not act, which prevents a partitioned minority from promoting a second primary.
+Quorum is how many Sentinels must agree the primary is down (ODOWN). Performing the failover additionally requires a leader elected by a majority of all Sentinels in a new epoch. So a minority can detect but not act, which prevents a partitioned minority from promoting a second primary. See [§ 5.2](#52-from-down-to-a-new-primary).
+
 </details>
 
 <details><summary>4. How do you limit split brain in a Sentinel deployment?</summary>
 
-`min-replicas-to-write 1` and `min-replicas-max-lag 10` on the primary: an isolated primary stops accepting writes once no replica has acknowledged for 10 s, bounding the writes that will be discarded. Combine with at least three Sentinels on separate failure domains and Sentinel-aware clients.
+`min-replicas-to-write 1` and `min-replicas-max-lag 10` on the primary: an isolated primary stops accepting writes once no replica has acknowledged for 10 s, bounding the writes that will be discarded. Combine with at least three Sentinels on separate failure domains and Sentinel-aware clients. See [§ 6](#6-split-brain-and-min-replicas-to-write).
+
 </details>
 
 <details><summary>5. Sentinel or Cluster?</summary>
 
-Sentinel provides high availability for one primary's dataset (no sharding): simple, works with all commands and multi-key operations. Cluster shards data across primaries with built-in failover; needed when data or write throughput exceed one node, at the cost of single-slot multi-key operations and cluster-aware clients.
+Sentinel provides high availability for one primary's dataset (no sharding): simple, works with all commands and multi-key operations. Cluster shards data across primaries with built-in failover; needed when data or write throughput exceed one node, at the cost of single-slot multi-key operations and cluster-aware clients. See [module 11, § 7](11-redis-cluster.md#7-sentinel-vs-cluster-vs-a-proxy).
+
 </details>
 
 <details><summary>6. After a failover, all replicas did full resyncs. Why might that be, and how does PSYNC2 help?</summary>
 
-Before 4.0 a new primary had a new replication ID, so siblings could not continue. PSYNC2 keeps the old ID as `replid2` valid up to the promotion offset, so siblings partially resync. Full resyncs after failover today suggest replicas were behind the promotion point beyond the backlog, or a pre-4.0 version.
+Before 4.0 a new primary had a new replication ID, so siblings could not continue. PSYNC2 keeps the old ID as `replid2` valid up to the promotion offset, so siblings partially resync. Full resyncs after failover today suggest that a replica was ahead of the promoted one, that it was behind by more than the backlog, or a pre-4.0 version. See [§ 1.4](#14-partial-resync-and-psync2).
+
 </details>
 
 <details><summary>7. What is the purpose of second_repl_offset in PSYNC2?</summary>
 
-When a replica is promoted to primary, it records its current replication offset as `second_repl_offset` and copies its old `master_replid` into `master_replid2`. When other sibling replicas reconnect, they request partial resync using the old primary's `replid`. The new primary verifies that the requested offset does not exceed `second_repl_offset`. This guarantees that the sibling only receives bytes from the valid, common branch of historical execution before switching to the new primary's stream.
+When a replica is promoted to primary, it records its current replication offset as `second_repl_offset` and copies its old `master_replid` into `master_replid2`. When other sibling replicas reconnect, they request partial resync using the old primary's `replid`. The new primary verifies that the requested offset does not exceed `second_repl_offset`. This guarantees that the sibling only receives bytes from the valid, common branch of historical execution before switching to the new primary's stream. See [§ 1.4](#14-partial-resync-and-psync2).
+
 </details>

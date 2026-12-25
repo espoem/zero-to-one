@@ -90,9 +90,13 @@ test('trimming removes entries still in a PEL; XAUTOCLAIM reports and drops them
   s.xgroupCreate('g', '0');
   s.readNew('g', 'c1', 5);
   s.xadd({ i: '5' }, { maxlen: 2 }); // MAXLEN 2 trims entries 0..3 although they are unacked
+  // As in t_stream.c, a missing entry is dropped before the idle time is checked.
+  const early = s.xautoclaim('g', 'c2', 1000);
+  assert.equal(early.deleted.length, 4);
+  assert.equal(early.claimed.length, 0);
   s.now = 1_000_000;
   const r = s.xautoclaim('g', 'c2', 1);
-  assert.equal(r.deleted.length, 4);
+  assert.equal(r.deleted.length, 0);
   assert.equal(r.claimed.length, 1);
 });
 

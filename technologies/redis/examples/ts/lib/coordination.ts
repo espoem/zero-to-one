@@ -202,7 +202,10 @@ export class IdempotencyStore {
   complete(key: string, fingerprint: string, result: string): void {
     this.m.set(key, { status: 'done', result, fingerprint, fp: fingerprint });
   }
-  /** On failure, release the claim so a retry can proceed (DEL, owner-checked in real code). */
+  /**
+   * Releases the claim so a retry can proceed (DEL, owner-checked in real code). Only for work that
+   * surely had no effect, and never because complete() failed: the retry would run the work again.
+   */
   abort(key: string): void {
     this.m.delete(key);
   }

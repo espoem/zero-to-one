@@ -2,7 +2,7 @@
 
 Terms used in the `technologies/redis/` track (Redis Open Source 8.x, with Valkey 9.x differences where the modules mark them). All definitions are in English; each term gives its canonical English name and an established Czech equivalent. Where Czech technical usage has not settled on a translation, the English term is kept in italics in the Czech column, as Czech developer literature does. Definitions follow the track's [modules](modules/) and the redis.io documentation they cite.
 
-Terms shared with the [root glossary](../../GLOSSARY.md) are reproduced verbatim in [§10](#10-shared-with-the-root-glossary).
+Terms shared with the root glossary (optional reading: [root glossary](../../GLOSSARY.md)) are reproduced verbatim in [§10](#10-shared-with-the-root-glossary).
 
 ---
 
@@ -33,7 +33,9 @@ Terms shared with the [root glossary](../../GLOSSARY.md) are reproduced verbatim
 | **Ziplist** | _Ziplist_ | The pre-7.0 compact encoding whose entries stored the length of the previous entry, which could trigger cascading updates with O(N²) worst-case cost. | Module 02 § 3.2 |
 | **Intset** | _Intset_ | A sorted array of 16-, 32- or 64-bit integers used for sets of integers, searched with binary search. | Module 02 § 3.6 |
 | **Quicklist** | _Quicklist_ | A doubly linked list of listpack nodes used for large lists; `list-compress-depth` can LZF-compress the inner nodes. | Module 02 § 3.6 |
-| **Skip list** | _Skip list_ | The probabilistic ordered structure used by large sorted sets; each forward link stores a span, so rank queries cost O(log N). | Pugh (1990); module 02 § 3.5 |
+| **Skip list** | _Skip list_ | The probabilistic ordered structure used by large sorted sets before Redis 8.12; each forward link stores a span, so rank queries cost O(log N). | Pugh (1990); module 02 § 3.5 |
+| **B+ tree** | **B+ strom** | A balanced search tree that keeps all entries in linked leaves; large sorted sets use it since Redis 8.12, with a member count per branch for ranks. | Module 02 § 3.9 |
+| **Roaring bitmap** | _Roaring bitmap_ | A compressed bitmap that stores each block of positions in the form that needs the least space. | Module 02 § 4 |
 | **Span** | _Span_ | The number of level-0 nodes that a skip-list forward link jumps over; summing spans along a search path gives the rank. | Module 02 § 3.5 |
 | **Hash table (dict)** | **Hashovací tabulka (rozptylová tabulka)** | The chained hash table behind keys, hashes, sets and sorted-set dictionaries, resized incrementally through two tables. | Module 02 § 3.4; dsa M03 |
 | **Incremental rehashing** | _Incremental rehashing_ | Moving buckets from the old table to the new one a step at a time on each dictionary operation and in `serverCron`, instead of one O(N) pause. | Module 02 § 3.4 |
@@ -96,7 +98,7 @@ Terms shared with the [root glossary](../../GLOSSARY.md) are reproduced verbatim
 | **Optimistic locking (WATCH)** | **Optimistické zamykání (WATCH)** | Check-and-set concurrency: `EXEC` returns a null reply and runs nothing if a watched key was modified since `WATCH`. | Redis docs: WATCH; module 05 § 2 |
 | **Lua script (EVAL)** | **Skript v jazyce Lua (EVAL)** | Server-side Lua 5.1 code that runs atomically on the command thread and accesses keys declared in `KEYS`. | Redis docs: Scripting with Lua; module 05 § 3 |
 | **Script cache (EVALSHA)** | _Script cache_ | The volatile server-side cache of scripts keyed by SHA-1; `-NOSCRIPT` means the script is not cached and the client must fall back to `EVAL`. | Module 05 § 3.3 |
-| **Function (Redis Functions)** | **Funkce (Redis Functions)** | A named, versioned server-side library loaded with `FUNCTION LOAD`, called with `FCALL`, persisted in RDB/AOF and replicated (7.0+). | Redis docs: Redis functions; module 05 § 4 |
+| **Function (Redis Functions)** | **Funkce (Redis Functions)** | A named server-side routine, loaded in a library with `FUNCTION LOAD`, called with `FCALL`, persisted in RDB/AOF and replicated (7.0+). | Redis docs: Redis functions; module 05 § 4 |
 | **Effects replication** | _Effects replication_ | Propagating the write commands a script performed, wrapped in `MULTI/EXEC`, instead of the script itself; the only mode since 7.0. | Module 05 § 3.4 |
 
 ## 6. Messaging
@@ -123,13 +125,13 @@ Terms shared with the [root glossary](../../GLOSSARY.md) are reproduced verbatim
 | **Copy-on-write** | **Kopírování při zápisu (copy-on-write)** | The mechanism by which a forked child shares memory pages with the parent and the kernel copies a page when the parent first modifies it. | Module 09 § 2.2 |
 | **Fork** | **Rozvětvení procesu (fork)** | The system call that creates the child process for snapshots, AOF rewrites and full resynchronisations; it copies page tables and stalls the main thread briefly (`latest_fork_usec`). | Module 09 § 2.2 |
 | **Loss window** | _Loss window_ | The span of acknowledged writes that can be missing after a crash and restart, determined by the failure type and the `appendfsync` policy. | Module 09 § 1 |
-| **Transparent huge pages (THP)** | **Transparentní velké stránky (THP)** | Kernel feature that makes copy-on-write copy 2 MB instead of 4 KB pages; it must be disabled for Redis. | Module 09 § 2.2 |
+| **Transparent huge pages (THP)** | **Transparentní velké stránky (THP)** | Kernel feature that uses 2 MB pages; before Linux 5.8, copy-on-write then copies 2 MB instead of 4 KB. Redis turns it off for its process (`disable-thp yes`). | Module 09 § 2.2 |
 | **Replica** | **Replika** | A server that copies the dataset of a primary through the replication stream, is read-only by default and can be promoted. | Redis docs: Replication; module 10 § 1 |
 | **Primary** | _Primary_ | The server that accepts writes for a dataset and streams them to its replicas (formerly "master"). | Module 10 § 1 |
 | **Asynchronous replication** | **Asynchronní replikace** | Replication in which the primary replies to the client before replicas acknowledge, so an acknowledged write can be lost on failover. | Module 10 § 2 |
 | **Replication ID (replid)** | _Replication ID_ | A 40-character random identifier of one history of the dataset; a promoted replica keeps the old one as `replid2`. | Module 10 § 1.1 |
 | **Replication offset** | _Replication offset_ | The number of bytes of the replication stream produced by the primary or applied by a replica. | Module 10 § 1.1 |
-| **Replication backlog** | _Replication backlog_ | The circular buffer on the primary holding the last `repl-backlog-size` bytes of the stream, from which a reconnecting replica can continue. | Module 10 § 1.1 |
+| **Replication backlog** | _Replication backlog_ | The buffer on the primary holding the last `repl-backlog-size` bytes of the stream, from which a reconnecting replica can continue. | Module 10 § 1.1 |
 | **Partial resynchronisation (PSYNC)** | _Partial resynchronisation_ | A replica continues from its offset using the backlog; otherwise the primary performs a full resynchronisation with a new RDB snapshot. | Module 10 § 1.4 |
 | **Failover** | **Převzetí služeb při selhání (failover)** | Promoting a replica to primary when the primary fails, done by Sentinel or by the Cluster election. | Module 10 § 5; module 11 § 5 |
 | **Sentinel** | **Sentinel** | The monitoring mode of the Redis binary that detects a failed primary, elects a leader, promotes a replica and tells clients the new address. | Redis docs: Sentinel; module 10 § 5 |
@@ -154,14 +156,14 @@ Terms shared with the [root glossary](../../GLOSSARY.md) are reproduced verbatim
 | English Term | Czech Term | Definition & Context | Primary Reference |
 | :-- | :-- | :-- | :-- |
 | **ACL (access control list)** | **Seznam řízení přístupu (ACL)** | Per-user rules for commands, key patterns and channels (since 6.0), applied left to right. | Redis docs: ACL; module 12 § 2 |
-| **Protected mode** | _Protected mode_ | The default safeguard under which a server without a password and without an explicit `bind` accepts only loopback clients. | Module 12 § 1 |
+| **Protected mode** | _Protected mode_ | The default safeguard under which a server whose default user has no password accepts only loopback clients. | Module 12 § 1 |
 | **Slow log** | _Slow log_ | The log of commands whose execution time exceeded `slowlog-log-slower-than` (default 10 000 µs); it excludes network and queueing time. | Redis docs: SLOWLOG; module 12 § 4 |
 | **Latency monitor** | _Latency monitor_ | The sampler of blocking events (`fork`, `aof-fsync-always`, `expire-cycle` …) enabled by `latency-monitor-threshold`; queried with `LATENCY LATEST`, `LATENCY DOCTOR`. | Redis docs: Diagnosing latency; module 12 § 4 |
 | **Source of truth** | **Zdroj pravdy (source of truth)** | The system whose data is authoritative, usually the relational database behind a cache. | Module 04 § 1 |
 
 ## 10. Shared with the root glossary
 
-The following rows are copied verbatim from the [root glossary](../../GLOSSARY.md); a change belongs there first.
+The following rows are copied verbatim from the root glossary (optional reading: [root glossary](../../GLOSSARY.md)); a change belongs there first.
 
 | English Term | Czech Term | Definition & Context | Primary Reference |
 | :-- | :-- | :-- | :-- |

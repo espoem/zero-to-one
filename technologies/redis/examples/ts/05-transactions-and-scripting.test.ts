@@ -87,6 +87,16 @@ test('transfer script validates before writing; error_reply surfaces as an error
   assert.equal(db.exec(['GET', 'acct:a']), '70'); // failed calls changed nothing
 });
 
+test('transfer script checks the destination too: a bad destination does not lose the money', () => {
+  const db = new MiniRedis();
+  const src = loadScript('transfer.lua');
+  db.exec(['SET', 'acct:a', '100']);
+  db.exec(['SET', 'acct:b', 'not a number']);
+  assert.throws(() => evalScript(db, src, ['acct:a', 'acct:b'], [30]), /destination/);
+  assert.throws(() => evalScript(db, src, ['acct:a', 'acct:c'], [1.5]), /positive/);
+  assert.equal(db.exec(['GET', 'acct:a']), '100');
+});
+
 test('negative: a script that writes and then fails keeps its first write (no rollback)', () => {
   const db = new MiniRedis();
   db.exec(['SET', 'text', 'hello']);

@@ -1,5 +1,5 @@
 // Predicts what `OBJECT ENCODING` reports, from the documented thresholds of Redis 7.2+ / 8.x.
-// Defaults are those of redis.conf in 8.10.3 (verified 2026-11-04).
+// Defaults are those of redis.conf in 8.12.2 (verified 2026-12-24).
 // Conversions are one-way while the key lives: shrinking a hashtable-encoded hash back below the
 // threshold does NOT convert it back to a listpack (only an RDB reload re-encodes it).
 
@@ -112,13 +112,15 @@ export class SetModel {
   }
 }
 
-/** Sorted set: listpack -> skiplist, never backwards. */
+/** Sorted set: listpack -> btree (8.12+) or skiplist (before 8.12), never backwards. */
 export class ZSetModel {
-  encoding: 'listpack' | 'skiplist' = 'listpack';
+  encoding: 'listpack' | 'btree' | 'skiplist' = 'listpack';
   private readonly members = new Map<string, number>();
   private readonly cfg: EncodingConfig;
-  constructor(cfg: EncodingConfig = DEFAULTS) {
+  private readonly large: 'btree' | 'skiplist';
+  constructor(cfg: EncodingConfig = DEFAULTS, large: 'btree' | 'skiplist' = 'btree') {
     this.cfg = cfg;
+    this.large = large;
   }
   zadd(m: string, score: number): void {
     this.members.set(m, score);
@@ -127,7 +129,7 @@ export class ZSetModel {
       (this.members.size > this.cfg.zsetMaxListpackEntries ||
         bytes(m) > this.cfg.zsetMaxListpackValue)
     ) {
-      this.encoding = 'skiplist';
+      this.encoding = this.large;
     }
   }
   zrem(m: string): void {

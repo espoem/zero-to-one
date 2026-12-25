@@ -8,16 +8,16 @@ The previous modules explain how Redis works; this one is about running it witho
 
 ## 1. Network exposure and `protected-mode`
 
-Redis was designed for trusted networks. An instance reachable from the internet without authentication gives an attacker arbitrary reads and writes, and historically more: `CONFIG SET dir /root/.ssh` + `CONFIG SET dbfilename authorized_keys` + `SAVE` wrote an attacker's SSH key to disk; `SLAVEOF attacker-host` loaded a malicious module ("rogue primary" attacks); Lua sandbox escapes appeared in CVEs (several Lua use-after-free fixes shipped in 2025–2026 releases).
+Redis was designed for trusted networks. An instance reachable from the internet without authentication gives an attacker arbitrary reads and writes, and historically more: `CONFIG SET dir /root/.ssh` + `CONFIG SET dbfilename authorized_keys` + `SAVE` wrote an attacker's SSH key to disk; `SLAVEOF attacker-host` loaded a malicious module ("rogue primary" attacks); Lua sandbox escapes appeared in CVEs (several Lua use-after-free fixes shipped in 2025–2026 releases). Since 7.0, `enable-protected-configs no` (default) refuses `CONFIG SET dir` and `dbfilename`, which closes the first way.
 
 Defences, in order:
 
 1. **`bind 127.0.0.1 -::1`** (the shipped `redis.conf` default) or a private interface; never `0.0.0.0` on a public network.
-2. **`protected-mode yes`** (default): when the default user has no password and no explicit `bind` is configured, only loopback clients are accepted, others get an explanatory error.
+2. **`protected-mode yes`** (default): when the default user has no password, only loopback clients are accepted, others get an explanatory error.
 3. **Authentication**: ACL users with strong passwords ([§ 2](#2-acls)); disable or restrict the `default` user.
 4. **Firewall / security groups** to the application subnet only; the Cluster bus port (data port + 10 000) to cluster members only.
 5. **Disable dangerous commands for applications with ACLs** (`-@dangerous`, `-CONFIG`, `-DEBUG`, `-MODULE`). `rename-command` is **deprecated** in `redis.conf` (it breaks AOF/replication replay and tooling); use ACLs. `enable-debug-command no` and `enable-module-command no` (both defaults since 7.0) block `DEBUG` and `MODULE LOAD` unless set to `yes` or `local`.
-6. **Patch**: the October 2026 releases (8.10.3, 8.8.4, 8.6.8, 8.4.8, 8.2.11, 7.4.12, 7.2.17) fixed a cluster-bus heap overflow; the September releases fixed ACL checks for queued transactions and added `cluster-bus-port-protected-mode`. Track the security advisories of whichever product you run.
+6. **Patch**: 8.12.2 (8 December 2026) closed holes in the Lua debugger, in Sentinel, in Vector Sets and in the ACLs, where a client of a deleted user went on with the rights of `default`. Older lines got releases on the same day. Track the security advisories of whichever product you run.
 7. **Systemd sandboxing**: run Redis under dedicated system privileges with OS hardening primitives:
    - `ProtectSystem=strict` and `ReadWritePaths=/var/lib/redis /var/log/redis` (prevents arbitrary file overwrite attacks).
    - `ProtectHome=yes` (blocks access to `/root` and user home directories).
@@ -43,8 +43,8 @@ The table below catalogs primary command categories exposed by `ACL CAT`:
 | `@dangerous` | Potentially destructive, blocking, or leaking commands | `FLUSHALL`, `FLUSHDB`, `KEYS`, `DEBUG`, `RESTORE`, `MIGRATE`, `SAVE` |
 | `@read` | Commands reading keyspace data without mutation | `GET`, `MGET`, `HGETALL`, `ZRANGE`, `LRANGE`, `SCAN` |
 | `@write` | Commands modifying or creating keyspace data | `SET`, `HSET`, `LPUSH`, `ZADD`, `DEL`, `UNLINK` |
-| `@fast` | Commands with $O(1)$ asymptotic time complexity | `GET`, `SET`, `HSET`, `LPUSH`, `INCR`, `SADD` |
-| `@slow` | Commands with $O(N)$ or higher complexity | `KEYS`, `HGETALL`, `SORT`, `SMEMBERS`, `FLUSHALL` |
+| `@fast` | Commands marked as fast, $O(1)$ or $O(\log N)$ | `GET`, `HSET`, `LPUSH`, `INCR`, `SADD`, `ZADD` |
+| `@slow` | Every command that is not `@fast` | `SET`, `KEYS`, `HGETALL`, `ZRANGE`, `SMEMBERS`, `FLUSHALL` |
 | `@pubsub` | Pub/Sub pub, sub, and inspection commands | `PUBLISH`, `SUBSCRIBE`, `PSUBSCRIBE`, `SPUBLISH` |
 | `@scripting` | Lua scripting and function invocation | `EVAL`, `EVALSHA`, `FCALL`, `SCRIPT` |
 | `@connection` | Connection state and authentication commands | `AUTH`, `PING`, `ECHO`, `QUIT`, `HELLO`, `RESET` |
@@ -82,20 +82,22 @@ ACL SETUSER cluster-admin on >K8sAdminP@ss99! \
 # 2. Tier 2: Microservice Application Worker
 ACL SETUSER orders-service on >OrderMicroSvcSecret321! \
     resetkeys resetchannels \
-    +@connection +@read +@write +@fast \
-    -@dangerous -@admin -@slow \
+    +@connection +@read +@write +publish \
+    -@dangerous -@admin \
     ~orders:* ~idempotency:* \
     &events:orders
 
 # 3. Tier 3: Read-only Prometheus / Monitoring Exporter
 ACL SETUSER prometheus-agent on >PromMetricsSecret123! \
     resetkeys resetchannels \
-    +ping +info +slowlog +client|list +cluster|info \
-    -@all
+    -@all \
+    +ping +info +slowlog +client|list +cluster|info
 
 # 4. Disable insecure default user
 ACL SETUSER default off
 ```
+
+Two traps in such rules: `-@all` must come first, because at the end it takes everything away again. And `-@slow` looks harmless, but `SET`, `HGETALL` and `ZRANGE` are in `@slow`. Key patterns also do not limit a command without a key argument: `SCAN` shows all key names, and `+@write` without `-@dangerous` allows `FLUSHALL`.
 
 #### Redis 7.0+ Permission Selectors (`(...)`)
 
@@ -104,9 +106,9 @@ Selectors allow creating complex authorization rules that cannot be expressed wi
 ```text
 ACL SETUSER payment-processor on >SecurePass789! \
     resetkeys resetchannels \
-    +@connection +@read %R~config:* \
-    (+@write ~payments:* &events:payments) \
-    (+@write %W~audit:* &events:audit)
+    +@connection +@read -@dangerous %R~config:* \
+    (+@write +publish -@dangerous ~payments:* &events:payments) \
+    (+@write +publish -@dangerous %W~audit:* &events:audit)
 ```
 
 Evaluation semantics for selectors:
@@ -132,7 +134,7 @@ Migration: create named users per service, move the shared password to an admin 
 
 ## 3. TLS
 
-Redis supports TLS natively since 6.0 when built with `BUILD_TLS=yes` (official images are): `tls-port 6380`, `port 0` to disable plaintext, `tls-cert-file`/`tls-key-file`/`tls-ca-cert-file`, `tls-auth-clients yes|optional|no` for mutual TLS, `tls-replication yes`, `tls-cluster yes`. Costs: TLS handshakes are main-thread work (connection storms hurt more), and encryption costs CPU on the I/O path (I/O threads help). 8.6 added certificate-based authentication: a client certificate field maps to an ACL user, so services authenticate with mTLS alone. Cluster bus: without `tls-cluster`, any host reaching the bus port can join; since 8.10.2 `cluster-bus-port-protected-mode yes` refuses unauthenticated bus peers.
+Redis supports TLS natively since 6.0 when built with `BUILD_TLS=yes` (official images are): `tls-port 6380`, `port 0` to disable plaintext, `tls-cert-file`/`tls-key-file`/`tls-ca-cert-file`, `tls-auth-clients yes|optional|no` for mutual TLS, `tls-replication yes`, `tls-cluster yes`. Costs: TLS handshakes are main-thread work (connection storms hurt more), and encryption costs CPU on the I/O path (I/O threads help). 8.6 added certificate-based authentication: a client certificate field maps to an ACL user, so services authenticate with mTLS alone. Cluster bus: without `tls-cluster`, any host reaching the bus port can join; since 8.12, a cluster node refuses to start that way, unless you allow it with `cluster-bus-port-protected-mode no`.
 
 Production TLS configuration parameters in `redis.conf`:
 
@@ -145,7 +147,7 @@ Production TLS configuration parameters in `redis.conf`:
 | `tls-ca-cert-file` | `/etc/redis/tls/ca.crt` | Path to trusted CA bundle verifying client certificates |
 | `tls-auth-clients` | `yes` | Enforces mandatory mutual TLS (mTLS); rejects connections without valid client cert |
 | `tls-replication` | `yes` | Encrypts replication stream between primary and replicas |
-| `tls-cluster` | `yes` | Encrypts cluster bus gossip traffic on port 16379 |
+| `tls-cluster` | `yes` | Encrypts the cluster bus; its port is then `tls-port` + 10000, here 16380 |
 | `tls-protocols` | `"TLSv1.2 TLSv1.3"` | Restricts negotiation to modern, secure TLS cipher standards |
 
 Generating test PKI certificates for mTLS verification:
@@ -157,8 +159,8 @@ openssl req -x509 -new -nodes -key ca.key -sha256 -days 365 -out ca.crt -subj "/
 
 # 2. Generate Redis server key and CSR, sign with CA
 openssl genrsa -out redis.key 2048
-openssl req -new -key redis.key -out redis.csr -subj "/CN=redis.internal"
-openssl x509 -req -in redis.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out redis.crt -days 365 -sha256
+openssl req -new -key redis.key -out redis.csr -subj "/CN=redis.internal" -addext "subjectAltName=DNS:redis.internal"
+openssl x509 -req -in redis.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out redis.crt -days 365 -sha256 -copy_extensions copy
 
 # 3. Generate client key and certificate for ACL mapping
 openssl genrsa -out client.key 2048
@@ -166,7 +168,7 @@ openssl req -new -key client.key -out client.csr -subj "/CN=orders-service"
 openssl x509 -req -in client.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out client.crt -days 365 -sha256
 ```
 
-In Redis 8.6+, certificate-to-user mapping (`tls-auth-clients-user`) enables passwordless client authentication. When configured with `tls-auth-clients-user subject:CN`:
+In Redis 8.6+, certificate-to-user mapping (`tls-auth-clients-user`) enables passwordless client authentication. When configured with `tls-auth-clients-user CN`:
 
 1. Client establishes an mTLS handshake, presenting its X.509 client certificate.
 2. Redis extracts the Common Name (`CN`) field from the certificate Subject.
@@ -191,10 +193,10 @@ flowchart TD
 - **`SLOWLOG`** records commands whose _execution time_ exceeded `slowlog-log-slower-than` (default 10 000 µs), keeping `slowlog-max-len` (128) entries with time, duration, arguments (8.8 added `slowlog-entry-max-argc`/`-max-string-len` to bound what is stored), client address and name. It excludes network and queueing time, so a stalled server with only fast commands shows nothing; that is what `LATENCY` is for. The integration test sets the threshold to 0 and finds its `SET`.
 - **`LATENCY`**: with `latency-monitor-threshold` > 0 (default 0 = off), Redis samples events such as `command`, `fast-command`, `fork`, `aof-fsync-always`, `aof-write`, `expire-cycle`, `eviction-cycle`, `rdb-unlink-temp-file`. `LATENCY LATEST`, `LATENCY HISTORY event`, `LATENCY DOCTOR` (human-readable analysis) and `LATENCY HISTOGRAM` (7.0, per-command percentiles). The integration test runs `DEBUG SLEEP 0.2` with a 50 ms threshold and finds a `command` event ≥ 150 ms.
 - **`LATENCY DOCTOR` output analysis**: Synthesizes sampled latency events and prints actionable human advice:
-  - If `fork` events exceed threshold: warns about large page tables and advises disabling THP or adding RAM.
-  - If `aof-fsync-always` or `aof-write` spike: identifies disk saturation and suggests `appendfsync everysec` or dedicated NVMe volumes.
-  - If `expire-cycle` spikes: advises spreading TTLs using random jitter to avoid mass expiration waves.
-- **`MEMORY DOCTOR`**: Analyzes dataset memory layout, allocator efficiency, fragmentation ratio, and peak memory metrics, generating human-readable diagnostic recommendations for fragmentation, swap, or excessive eviction.
+  - If `fork` events exceed threshold: advises a better virtual machine type, because fork is slow on some hypervisors.
+  - If `aof-fsync-always` or `aof-write` spike: suggests less disk contention, an SSD, and `everysec` instead of `always`.
+  - If `expire-cycle` spikes: advises a higher `hz` and smaller objects. The better cure is often not in the report: random jitter on the TTLs.
+- **`MEMORY DOCTOR`**: Analyzes dataset memory layout, allocator efficiency, fragmentation ratio, and peak memory metrics, and gives advice about fragmentation, a high past peak, large client and replica buffers, and too many cached scripts.
 - **Intrinsic latency**: `redis-cli --intrinsic-latency 100` on the host measures how long the OS/hypervisor stalls a process; nothing on that host can be faster.
 - **`INFO commandstats`** (`calls`, `usec`, `usec_per_call`, `rejected_calls`, `failed_calls`) and **`INFO latencystats`** (7.0+, per-command percentiles using HDR histograms) find the expensive commands by aggregate cost. The integration test parses `commandstats` with the hermetic `parseInfo`.
 - **`MONITOR`** streams every command: invaluable for debugging, but it roughly halves throughput; never leave it running in production.
@@ -222,7 +224,7 @@ HOTKEYS STOP
 HOTKEYS RESET
 ```
 
-The `HOTKEYS` integration test is gated to 8.6+ and was not executed while authoring. Valkey 9.2 release candidates add their own server-side hot-key detection.
+Valkey has a command `HOTKEYS` since 9.2.
 
 ---
 
@@ -242,9 +244,9 @@ The `HOTKEYS` integration test is gated to 8.6+ and was not executed while autho
 
 Linux provides three memory overcommit modes configured via `/proc/sys/vm/overcommit_memory`:
 
-- Mode 0 (Heuristic overcommit, kernel default): The kernel estimates whether sufficient RAM is available to satisfy the virtual memory requested during `fork()`. Because `fork()` duplicates the parent's virtual address space, an instance with 30 GB RSS requests a virtual allocation of 30 GB. If available free RAM plus swap is less than 30 GB, the kernel rejects `fork()` with `ENOMEM`, even if zero pages would actually be modified during the snapshot!
-- Mode 1 (Always overcommit, **mandatory for Redis**): The kernel permits `fork()` unconditionally, allowing copy-on-write to function as designed.
-- Mode 2 (Strict no overcommit): Restricts total allocations to $\text{CommitLimit} = \text{Swap} + \text{RAM} \times \text{overcommit-ratio}$.
+- Mode 0 (Heuristic overcommit, kernel default): The kernel refuses requests that look too large. `fork()` duplicates the parent's address space, so an instance with 30 GB asks for 30 GB again. Older kernels (for example 4.19) compare that with the memory that is free now, and `fork()` fails with `ENOMEM` although the snapshot would change few pages. Newer kernels (for example 6.12) compare each mapping with all RAM plus swap, so it fails only for very large instances.
+- Mode 1 (Always overcommit, **recommended for Redis**): The kernel permits `fork()` unconditionally, allowing copy-on-write to function as designed.
+- Mode 2 (Strict no overcommit): Restricts total allocations to $\text{CommitLimit} = \text{Swap} + \text{RAM} \times \text{overcommit-ratio} / 100$.
 
 Socket listen queues require `/proc/sys/net/core/somaxconn` to match or exceed `tcp-backlog` (511 default; recommend 65535 in production). When connection bursts arrive, if the kernel socket backlog is smaller than the burst, the kernel silently drops TCP SYN packets, forcing client-side TCP connection retry timeouts (typically 1–3 seconds).
 
@@ -270,7 +272,7 @@ The table below catalogs production alert conditions and thresholds:
 | `mem_fragmentation_ratio` | `INFO memory` | $< 0.95$ or $> 1.50$ | Swapping out of memory ($< 0.95$) or memory fragmentation ($> 1.50$) |
 | `rdb_last_bgsave_status` | `INFO persistence` | `!= ok` | Snapshot failure; server stops accepting writes (`-MISCONF`) |
 | `aof_last_write_status` | `INFO persistence` | `!= ok` | Disk full or I/O failure on AOF append |
-| `aof_delayed_fsync` rate | `INFO persistence` | $> 0$ increases | Background `fsync()` takes $> 2$ seconds; main thread stalling |
+| `aof_delayed_fsync` rate | `INFO persistence` | $> 0$ increases | A write waited 2 seconds for a background `fsync()`; the main thread may stall |
 | `master_link_status` | `INFO replication` | `== down` | Broken replication link between primary and replica |
 | `sync_full` rate | `INFO stats` | $> 0$ increases | Replication backlog too small; replicas falling into full syncs |
 | `latest_fork_usec` | `INFO stats` | $> 80\,000$ (80 ms) | Excessive fork latency stalling the event loop |
@@ -283,24 +285,29 @@ The table below catalogs production alert conditions and thresholds:
 
 Valkey is a Linux Foundation fork of Redis 7.2.4, BSD-3-licensed. Its `INFO server` keeps reporting a Redis-compatible `redis_version` for clients that gate on it, and adds `server_name:valkey` and `valkey_version` (the integration harness uses `valkey_version` to tell them apart).
 
-### 7.1 Feature matrix (Redis 8.10.3 vs Valkey 9.1.3, verified 2026-11-04)
+### 7.1 Feature matrix
 
-| Area | Redis 8.10 | Valkey 9.1 | Portability note |
+Checked with Redis 8.12.2 and Valkey 9.2.2 on 2026-12-24.
+
+| Area | Redis 8.12 | Valkey 9.2 | Portability note |
 | --- | --- | --- | --- |
 | Licence | RSALv2 / SSPLv1 / AGPLv3 (choice) | BSD-3-Clause | The usual reason organisations pick Valkey |
 | Core commands and RESP2/RESP3 | Yes | Yes (7.2 base plus own additions) | Clients work against both for core commands |
-| Hash field expiration | 7.4+, `HGETEX`/`HSETEX`/`HGETDEL` 8.0+ | 9.0+ (`HEXPIRE` family, `HGETEX`, `HSETEX`) | Similar names; check option differences |
-| Compare-and-delete | `DELEX key IFEQ v` (8.4) | `DELIFEQ key v` (9.0) | **Different commands**: keep a Lua fallback |
-| Bounded increment | `INCREX` (8.8) | `INCREX` in 9.2 release candidates | Do not assume identical semantics before GA |
+| Hash field expiration | 7.4+, `HGETEX`/`HSETEX`/`HGETDEL` 8.0+ | 9.0+ (`HEXPIRE` family, `HGETEX`, `HSETEX`), `HGETDEL` 9.1+ | Similar names; check option differences |
+| Compare-and-delete | `DELEX key IFEQ v` (8.4) | `DELIFEQ key v` (9.0), `DELEX` (9.2) | `DELEX` works on both; older servers need the Lua script |
+| Bounded increment | `INCREX` (8.8) | `INCREX` (9.2) | The same test passes on both |
+| Expiry of set members, `ZMOVE`, `BLESS`, roaring bitmaps | 8.12 | No | Redis-only |
+| Large sorted sets | B+ tree (8.12) | B+ tree (9.2) | Same commands |
 | JSON, Search, Bloom | Built in (`JSON.*`, `FT.*`, `BF.*`, `CF.*`, `CMS.*`, `TOPK.*`, `TDIGEST.*`) | Modules in `valkey-bundle`: valkey-json, valkey-search, valkey-bloom (+ valkey-ldap) | Partial overlap ([module 08](08-query-engine-json-vectors-and-probabilistic.md#7-valkey-equivalents)) |
 | Time series, Vector Sets, Array type | Yes | No | Redis-only |
 | Cluster numbered databases | No (DB 0 only) | Yes (9.0) | `SELECT` in cluster is Valkey-only |
-| Atomic slot migration | 8.4+ (`CLUSTER MIGRATION`), used by `redis-cli --cluster` 8.10 | 9.0+ | Different commands and tooling |
+| Atomic slot migration | 8.4+ (`CLUSTER MIGRATION`), used by `redis-cli --cluster` since 8.10 | 9.0+ | Different commands and tooling |
 | Geo by polygon | No | Yes (9.0) | Valkey-only |
 | I/O threading | New implementation in 8.0, lookahead prefetch in 8.4 | Async I/O threads since 8.0 | Benchmarks not comparable across vendors |
 | RDB compatibility | Writes RDB versions newer than 7.2 | Loads Redis ≤ 7.2 RDB; Redis ≥ 7.4 files not assumed loadable | Migrate Redis 8 → Valkey with logical export |
-| Hot-key detection | `HOTKEYS` (8.6) | Server-side hot keys in 9.2 release candidates | Different interfaces |
-| Upcoming (Valkey 9.2 RCs) | — | Forkless RDB snapshots, Path Hash type, ACL roles, `XACKDEL`/`XDELEX`, LZ4 RDB compression, B+tree large sorted sets | Release candidates: not taught as current |
+| Hot-key detection | `HOTKEYS` (8.6) | `HOTKEYS` (9.2) | Different interfaces |
+| Stream deletion with groups | `XACKDEL`, `XDELEX` (8.2) | `XACKDEL`, `XDELEX` (9.2) | Similar names |
+| Snapshot without a fork, Path Hash type, ACL roles | No | 9.2 | Valkey-only |
 
 ### 7.2 Then vs now: choosing between them
 
@@ -309,7 +316,7 @@ Valkey is a Linux Foundation fork of Redis 7.2.4, BSD-3-licensed. Its `INFO serv
 | Choice | "Redis" | Redis 7.4 (source-available) vs Valkey 7.2/8.0 (BSD) | Redis 8 (AGPL option, bundled modules) vs Valkey 9 (BSD, cluster features) |
 | Managed offerings | Redis-based | Cloud providers start offering Valkey | Both widely offered; check the engine and version behind "Redis-compatible" |
 
-**Migration Redis → Valkey**: inventory commands (`INFO commandstats` on production) and modules; replace Redis-only commands (`DELEX`, `INCREX`, `FT.AGGREGATE`/`TS.*`/Vector Sets) or keep them on Redis; for Redis ≤ 7.2 replicate or copy RDB; for newer Redis, export logically (keys using only 7.2-era features via `DUMP`/`RESTORE`, or a key-by-key copy tool); run the integration suite against both images (`REDIS_IMAGE=valkey/valkey:9.1.3 npm run test:integration`), where version-gated tests skip with a reason. **Valkey → Redis**: Valkey-only features (cluster `SELECT`, `DELIFEQ`, polygon search) need rewrites.
+**Migration Redis → Valkey**: inventory commands (`INFO commandstats` on production) and modules; replace Redis-only commands (`TS.*`, Vector Sets, `SEXPIRE`, `ZMOVE` …) or keep them on Redis; for Redis ≤ 7.2 replicate or copy RDB; for newer Redis, export logically with a tool that copies key by key (`RESTORE` in Valkey refuses the `DUMP` payload of Redis ≥ 7.4, unless `rdb-version-check` is `relaxed`); run the integration suite against both images (`REDIS_IMAGE=valkey/valkey:9.2.2 npm run test:integration`), where version-gated tests skip with a reason. **Valkey → Redis**: Valkey-only features (cluster `SELECT`, polygon search, ACL roles) need rewrites; `DELIFEQ` becomes `DELEX … IFEQ`.
 
 ---
 
@@ -330,8 +337,10 @@ Valkey is a Linux Foundation fork of Redis 7.2.4, BSD-3-licensed. Its `INFO serv
 | Redis 8.4 | Nov 2025 | `DELEX`/`DIGEST`/`MSETEX`, `CLUSTER MIGRATION`, `XREADGROUP CLAIM`, `FT.HYBRID` |
 | Redis 8.6 | Q1 2026 | Stream idempotency (`IDMP`), LRM eviction, `HOTKEYS`, TLS cert auth |
 | Redis 8.8 | Q2 2026 | Array type, `INCREX`, `XNACK` |
-| Valkey 9.1 | Jul 2026 | Current Valkey line (9.1.3, 2026-10-26) |
-| Redis 8.10 | Q3 2026 | Compact hashes, `BACKUP`, `LMOVEM`/`BLMOVEM`, `SUNIONCARD`/`SDIFFCARD`; latest 8.10.3 (2026-10-26) |
+| Valkey 9.1 | May 2026 | `MSETEX`, `HGETDEL`, `CLUSTERSCAN` |
+| Redis 8.10 | Jul 2026 | Compact hashes, `BACKUP`, `LMOVEM`/`BLMOVEM`, `SUNIONCARD`/`SDIFFCARD` |
+| Valkey 9.2 | Nov 2026 | B+ tree for large sorted sets, `INCREX`, `DELEX`, `HOTKEYS`, ACL roles, snapshots without a fork |
+| Redis 8.12 | Nov 2026 | B+ tree for large sorted sets, TTL per set member, `ZMOVE`, `BLESS`, roaring bitmaps; **a cluster node needs TLS on the bus or an explicit exception**. Latest 8.12.2 (2026-12-08) |
 
 Dates before 2024 are given by year only; Redis 8.x quarters are from the "What's new" pages.
 
@@ -366,8 +375,8 @@ Dates before 2024 are given by year only; Redis 8.x quarters are from the "What'
 | `LATENCY` captures blocking events | — | `LATENCY monitor captures …` (**integration-only**) |
 | `INFO` parsing, `commandstats` | `INFO parsing …` | `INFO commandstats …` |
 | Production lint rules | four `lint` tests | — |
-| `HOTKEYS` | — | `HOTKEYS (8.6+) …` (**8.6+, not executed while authoring**) |
-| Valkey behaviour | — | run the whole suite with `REDIS_IMAGE=valkey/valkey:9.1.3` (**not executed: no Docker here**) |
+| `HOTKEYS` | — | `HOTKEYS (8.6+) …` (**8.6+**) |
+| Valkey behaviour | — | the whole suite passes on Valkey 9.2.2; tests of Redis-only features are skipped |
 
 ---
 
@@ -425,12 +434,12 @@ The invariant holds because every rule is a side-effect-free predicate over the 
 **Case 1: Upgrading to Redis 8 expands ACL categories to module commands**
 
 - **Naive assumption / failure mode:** An operator assumes an application user granted `+@read +@write` on an older server keeps the same effective command surface after upgrading to Redis 8 with bundled modules.
-- **Mechanism and observable signal:** Module commands such as `FT.SEARCH`, `JSON.SET` and probabilistic commands join ACL categories in Redis 8, so a user whose `%R~`/pattern scope or command exclusions assumed only core commands can suddenly invoke or be denied module commands; observable signal is new `NOPERM` errors or [`ACL DRYRUN`](../../../technologies/redis) showing unexpectedly allowed commands after the upgrade.
+- **Mechanism and observable signal:** Module commands such as `FT.SEARCH`, `JSON.SET` and probabilistic commands join ACL categories in Redis 8, so a user whose `%R~`/pattern scope or command exclusions assumed only core commands can suddenly invoke or be denied module commands; observable signal is new `NOPERM` errors or `ACL DRYRUN` showing unexpectedly allowed commands after the upgrade.
 - **Production practice and trade-off:** Re-audit ACL rules against the target version's command categories, pin users with explicit command lists where needed, and test ACL checks before rollout; the trade-off is narrower rules requiring maintenance against an expanded implicit privilege surface.
 
 **Case 2: Hot keys defeat a single-node bottleneck even with kernel tuning**
 
-- **Naive assumption / failure mode:** A team enables THP off, overcommit and larger `somaxconn`, sees kernel warnings disappear, and expects the one hot counter key to stop stalling the instance.
+- **Naive assumption / failure mode:** A team turns THP off, allows overcommit and raises `somaxconn`, sees kernel warnings disappear, and expects the one hot counter key to stop stalling the instance.
 - **Mechanism and observable signal:** All operations on one key still execute serially on the single command thread (and on one shard in Cluster); `HOTKEYS` (8.6+) or client latency shows one key dominating while CPU and latency violate SLO despite healthy kernel counters.
 - **Production practice and trade-off:** Split hot counters across N keys and sum client-side, use client-side caching or replicas for hot reads, or shard by tenant; the trade-off is aggregation and consistency complexity against single-core saturation and Cluster hot slots.
 
@@ -444,7 +453,7 @@ The invariant holds because every rule is a side-effect-free predicate over the 
 
 - **Previous module:** [Module 11: Redis Cluster](11-redis-cluster.md)
 - **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — ordered route stop 12 (network exposure, ACLs, TLS, latency, hot/big keys, host settings, Valkey delta, version history).
-- **Cross-track ownership:** [security-identity · Module 10 §1: Evolution of Access Control Models](../../../architecture/security-identity/modules/10-authorization-models.md#1-evolution-of-access-control-models) owns authorization model theory; this track adds Redis ACL rule order, key patterns and `%R~`/`%W~` selectors.
+- **More about the theory,** optional reading: [security-identity · Module 10 §1: Evolution of Access Control Models](../../../architecture/security-identity/modules/10-authorization-models.md#1-evolution-of-access-control-models), about authorization model theory.
 
 ---
 
@@ -452,35 +461,42 @@ The invariant holds because every rule is a side-effect-free predicate over the 
 
 <details><summary>1. How do you secure a Redis instance?</summary>
 
-Private network and `bind` to a private interface; `protected-mode yes`; ACL users per service with least privilege (`~prefix:*`, `-@dangerous`), `default` user disabled; TLS (and mTLS or 8.6 certificate auth) when crossing untrusted networks; firewall the cluster bus; `enable-debug-command no`, no `MODULE LOAD`; keep patched.
+Private network and `bind` to a private interface; `protected-mode yes`; ACL users per service with least privilege (`~prefix:*`, `-@dangerous`), `default` user disabled; TLS (and mTLS or 8.6 certificate auth) when crossing untrusted networks; firewall the cluster bus; `enable-debug-command no`, no `MODULE LOAD`; keep patched. See [§ 1](#1-network-exposure-and-protected-mode) and [§ 2](#2-acls).
+
 </details>
 
 <details><summary>2. Latency spikes every 15 minutes. How do you investigate?</summary>
 
-Correlate with `LATENCY HISTORY` (fork? aof-fsync? expire-cycle?), `INFO persistence` (`latest_fork_usec`, `rdb_bgsave_in_progress` timing vs `save` rules), `SLOWLOG` for periodic jobs running $O(N)$ commands (`KEYS`, big `HGETALL`), and host metrics (THP, swap, CPU steal). Typical causes: snapshot forks on a large instance with THP, a cron job, or mass expirations.
+Correlate with `LATENCY HISTORY` (fork? aof-fsync? expire-cycle?), `INFO stats` (`latest_fork_usec`), `INFO persistence` (`rdb_bgsave_in_progress` timing vs `save` rules), `SLOWLOG` for periodic jobs running $O(N)$ commands (`KEYS`, big `HGETALL`), and host metrics (THP, swap, CPU steal). Typical causes: snapshot forks on a large instance with THP, a cron job, or mass expirations. See [§ 4](#4-diagnosing-latency).
+
 </details>
 
 <details><summary>3. Why might SLOWLOG be empty while clients see 200 ms latency?</summary>
 
-`SLOWLOG` only measures command execution. Time spent queued behind other commands, in fork, in fsync, in the network, or in the client is invisible there. Use the latency monitor, `--intrinsic-latency`, and client-side timing.
+`SLOWLOG` only measures command execution. Time spent queued behind other commands, in fork, in fsync, in the network, or in the client is invisible there. Use the latency monitor, `--intrinsic-latency`, and client-side timing. See [§ 4](#4-diagnosing-latency).
+
 </details>
 
 <details><summary>4. How do you find hot keys and big keys?</summary>
 
-Big keys: `redis-cli --bigkeys`/`--memkeys` on a replica, `MEMORY USAGE`, size histograms. Hot keys: `HOTKEYS` on 8.6+, `redis-cli --hotkeys` with an LFU policy, `CLUSTER SLOT-STATS` per slot, or client-side metrics. Fix by splitting keys, caching hot reads client-side, or spreading load.
+Big keys: `redis-cli --bigkeys`/`--memkeys` on a replica, `MEMORY USAGE`, size histograms. Hot keys: `HOTKEYS` on 8.6+, `redis-cli --hotkeys` with an LFU policy, `CLUSTER SLOT-STATS` per slot, or client-side metrics. Fix by splitting keys, caching hot reads client-side, or spreading load. See [§ 5](#5-hot-keys-and-big-keys).
+
 </details>
 
 <details><summary>5. Your company wants to move from Redis to Valkey. What do you check?</summary>
 
-Licence motivation and support model; command inventory (`INFO commandstats`) against Valkey's command set (Redis-only: `DELEX`, `INCREX` (until Valkey GA), Vector Sets, time series, `FT.AGGREGATE`/`FT.HYBRID`); module usage vs valkey-bundle; RDB compatibility (Redis ≥ 7.4 files are not assumed loadable, so plan a logical migration); client libraries; run the full test suite against both before switching.
+Licence motivation and support model; command inventory (`INFO commandstats`) against Valkey's command set (Redis-only: `SEXPIRE`, `ZMOVE`, `BLESS`, Vector Sets, time series, `FT.HYBRID`); module usage vs valkey-bundle; RDB compatibility (Redis ≥ 7.4 files are not assumed loadable, so plan a logical migration); client libraries; run the full test suite against both before switching. See [§ 7.2](#72-then-vs-now-choosing-between-them).
+
 </details>
 
 <details><summary>6. Which kernel settings matter for Redis and why?</summary>
 
-THP off (fork latency and 2 MB copy-on-write), `vm.overcommit_memory=1` (fork succeeds), no swap (latency), enough file descriptors and `somaxconn` (connections), and memory limits with fork headroom in containers.
+THP off (fork latency and 2 MB copy-on-write), `vm.overcommit_memory=1` (fork succeeds), no swap (latency), enough file descriptors and `somaxconn` (connections), and memory limits with fork headroom in containers. See [§ 6](#6-host-and-kernel-settings).
+
 </details>
 
 <details><summary>7. How do ACL selectors in Redis 7.0+ differ from root user rules?</summary>
 
-Root user rules apply a single left-to-right evaluation across commands, keys, and channels. If the root rules deny an operation, Redis evaluates secondary selectors enclosed in parentheses `(...)` in declaration order. If any individual selector allows the command, all target keys, and all targeted channels, the command is granted execution. This allows expressing composite permissions such as "read-only on cache:* but read-write on orders:*".
+Root user rules apply a single left-to-right evaluation across commands, keys, and channels. If the root rules deny an operation, Redis evaluates secondary selectors enclosed in parentheses `(...)` in declaration order. If any individual selector allows the command, all target keys, and all targeted channels, the command is granted execution. This allows expressing composite permissions such as "read-only on cache:* but read-write on orders:*". See [§ 2.1](#21-model).
+
 </details>

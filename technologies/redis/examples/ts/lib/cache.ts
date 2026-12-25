@@ -141,6 +141,9 @@ export async function getWithLock<T>(
     if (hit !== null) return { value: JSON.parse(hit) as T, loaded: false };
     if (await kv.set(`lock:${key}`, opts.token, opts.lockTtlMs, { nx: true })) {
       try {
+        // The previous holder may have filled the key between our miss and our lock.
+        const filled = await kv.get(key);
+        if (filled !== null) return { value: JSON.parse(filled) as T, loaded: false };
         const value = await load();
         await kv.set(key, JSON.stringify(value), opts.ttlMs);
         return { value, loaded: true };

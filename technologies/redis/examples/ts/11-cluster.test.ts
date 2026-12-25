@@ -19,6 +19,13 @@ test('CRC16/XMODEM check value from the spec: "123456789" -> 0x31C3', () => {
   assert.equal(crc16(Buffer.from('123456789')), 0x31c3);
 });
 
+test('the example keys in the table of module 11 have these slots', () => {
+  assert.equal(keySlot('123456789'), 12739);
+  assert.equal(keySlot('redis'), 1151);
+  assert.equal(keySlot('foobar'), 12325);
+  assert.equal(keySlot('user:1000'), 1649);
+});
+
 test('hash tags follow the spec examples exactly', () => {
   const tag = (k: string) => hashTag(Buffer.from(k)).toString();
   assert.equal(tag('{user1000}.following'), 'user1000');
