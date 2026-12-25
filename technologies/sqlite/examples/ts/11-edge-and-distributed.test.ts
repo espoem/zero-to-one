@@ -1,6 +1,8 @@
 // Module 11: SQLite in WebAssembly, file portability between builds, and WAL shipping (the Litestream idea).
 import { test, describe, after } from 'node:test';
 import assert from 'node:assert/strict';
+import fc from 'fast-check';
+import { Replica, SyncLog } from './lib/11-sync-log.ts';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import sqlite3InitModule from '@sqlite.org/sqlite-wasm';
 import Database from 'better-sqlite3';
@@ -12,9 +14,9 @@ after(() => tmp.cleanup());
 const sqlite3 = await sqlite3InitModule();
 
 describe('the official WebAssembly build', () => {
-  test('@sqlite.org/sqlite-wasm 3.54.1-build1 bundles exactly 3.54.1, the newest engine in this track', () => {
+  test('@sqlite.org/sqlite-wasm 3.55.0-build1 bundles exactly 3.55.0, the newest engine in this track', () => {
     const db = new sqlite3.oo1.DB(':memory:', 'c');
-    assert.equal(db.selectValue('SELECT sqlite_version()'), '3.54.1');
+    assert.equal(db.selectValue('SELECT sqlite_version()'), '3.55.0');
     assert.equal(db.selectValue("SELECT date('2026-02-10', 'end of month')"), '2026-02-28');
     db.close();
   });
@@ -70,7 +72,7 @@ describe('WAL shipping: a snapshot plus later WAL content reproduces the primary
     copyFileSync(primaryPath, replicaPath);
     // 2. New commits land only in the primary's WAL.
     primary.exec("INSERT INTO ev(msg) VALUES ('after snapshot 1'), ('after snapshot 2')");
-    // 3. Ship the WAL (Litestream ships it continuously, in segments, to object storage).
+    // 3. Ship the WAL (Litestream does this continuously, but converts it to LTX files).
     copyFileSync(`${primaryPath}-wal`, `${replicaPath}-wal`);
     const replica = open(replicaPath);
     assert.deepEqual(replica.prepare('SELECT msg FROM ev ORDER BY id').pluck().all(), [
@@ -113,4 +115,84 @@ test('shouldLeaveSqlite escalates only on hard coordination, security or scale t
   assert.equal(shouldLeaveSqlite({ ...none, operationalNeedsBeyondSqliteTools: true }), 'PROBABLY');
   assert.equal(shouldLeaveSqlite({ ...none, writersOnSeveralHostsNeedSameData: true }), 'YES');
   assert.equal(shouldLeaveSqlite({ ...none, databaseLevelUsersAndRowSecurity: true }), 'YES');
+});
+
+describe('sync log: the rules hold for random edits on three devices', () => {
+  const step = fc.record({
+    device: fc.nat({ max: 2 }),
+    action: fc.constantFrom('write', 'delete', 'send', 'pull'),
+    pick: fc.nat(),
+  });
+
+  test('property: no text is overwritten unseen, no change is lost, and all devices converge', () => {
+    fc.assert(
+      fc.property(fc.array(step, { maxLength: 60 }), (steps) => {
+        const server = new SyncLog();
+        const devices = ['a', 'b', 'c'].map((name) => new Replica(name));
+        const send = (d: Replica) => d.pending.forEach((change) => server.receive(change));
+        const pull = (d: Replica) => server.entries.slice(d.cursor).forEach((e) => d.apply(e));
+        for (const { device, action, pick } of steps) {
+          const d = devices[device]!;
+          const known = ['x', ...d.confirmed.map((v) => v.note)]; // copies can be edited as well
+          const note = known[pick % known.length]!;
+          if (action === 'write') d.write(note, `${d.device}${d.last + 1}`);
+          if (action === 'delete') d.write(note, null);
+          if (action === 'send') d.pending.slice(0, 1).forEach((c) => server.receive(c));
+          if (action === 'pull') pull(d);
+        }
+        for (const d of devices) {
+          send(d);
+          pull(d);
+        }
+        for (const d of devices) pull(d);
+
+        const { entries } = server;
+        for (const d of devices) {
+          assert.deepEqual(d.pending, []);
+          assert.deepEqual(d.confirmed, devices[0]!.confirmed);
+          assert.equal(entries.filter((e) => e.device === d.device).length, d.last);
+        }
+        for (const entry of entries) {
+          const before = entries.findLast((e) => e.seq < entry.seq && e.target === entry.target);
+          if (entry.target === null || before === undefined || before.text === null) continue;
+          assert.ok(
+            before.device === entry.device || before.seq <= entry.base,
+            'overwritten unseen',
+          );
+        }
+      }),
+      { numRuns: 1000 },
+    );
+  });
+
+  test('a copy is made only when a text would be lost', () => {
+    const second = (first: string | null, then: string | null) => {
+      const server = new SyncLog();
+      server.receive({ device: 'a', n: 1, note: 'x', text: first, base: 0 });
+      return server.receive({ device: 'b', n: 1, note: 'x', text: then, base: 0 });
+    };
+    assert.deepEqual(second('one', 'two'), { kind: 'accept', target: 'x~b~0' });
+    assert.deepEqual(second('one', 'one'), { kind: 'accept', target: 'x' }, 'the same edit twice');
+    assert.deepEqual(second(null, 'two'), { kind: 'accept', target: 'x' }, 'the note comes back');
+    assert.deepEqual(second('one', null), { kind: 'accept', target: null }, 'the text stays');
+  });
+
+  test('a copy that somebody else has edited is not overwritten either', () => {
+    const server = new SyncLog();
+    server.receive({ device: 'a', n: 1, note: 'x', text: 'one', base: 0 });
+    server.receive({ device: 'b', n: 1, note: 'x', text: 'two', base: 0 });
+    server.receive({ device: 'a', n: 2, note: 'x~b~0', text: 'two, edited by a', base: 2 });
+    const late = server.receive({ device: 'b', n: 2, note: 'x', text: 'three', base: 0 });
+    assert.deepEqual(late, { kind: 'accept', target: 'x~b~0~2' });
+  });
+
+  test('negative: a number with other content is refused, and so is a gap', () => {
+    const server = new SyncLog();
+    const change = { device: 'a', n: 1, note: 'x', text: 'one', base: 0 };
+    assert.deepEqual(server.receive(change), { kind: 'accept', target: 'x' });
+    assert.deepEqual(server.receive(change), { kind: 'duplicate' });
+    assert.deepEqual(server.receive({ ...change, text: 'two' }), { kind: 'mismatch' });
+    assert.deepEqual(server.receive({ ...change, n: 3 }), { kind: 'mismatch' });
+    assert.equal(server.entries.length, 1);
+  });
 });

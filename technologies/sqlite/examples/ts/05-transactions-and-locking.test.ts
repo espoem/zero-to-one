@@ -7,6 +7,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createRequire } from 'node:module';
+import { DatabaseSync } from 'node:sqlite';
 import { open, scalar, errorCode, tempDir, type Db } from './lib/helpers.ts';
 import { RollbackLockManager } from './lib/05-lock-protocol.ts';
 import { recoverWalIndex } from './lib/06-wal-model.ts';
@@ -258,6 +259,17 @@ describe('the rollback journal', () => {
     const db = open(tmp.file('off.db'));
     assert.equal(db.pragma('journal_mode = OFF', { simple: true }), 'delete');
     assert.equal(db.pragma('journal_mode = MEMORY', { simple: true }), 'memory');
+  });
+
+  test('node:sqlite refuses journal_mode=OFF by default and accepts it with defensive: false', () => {
+    const modeAfterOff = (name: string, defensive?: boolean) => {
+      const db = new DatabaseSync(tmp.file(name), defensive === undefined ? {} : { defensive });
+      const row = db.prepare('PRAGMA journal_mode = OFF').get()!;
+      db.close();
+      return row['journal_mode'];
+    };
+    assert.equal(modeAfterOff('node-off.db'), 'delete');
+    assert.equal(modeAfterOff('node-off-allowed.db', false), 'off');
   });
 });
 

@@ -1,7 +1,16 @@
-// Schema migrations keyed on PRAGMA user_version (Module 10 § 6).
+// Schema migrations keyed on PRAGMA user_version (Module 10 § 5).
 import type Database from 'better-sqlite3';
 
 export type Migration = (db: Database.Database) => void;
+
+/** Read user_version and refuse a schema that this code does not know. */
+function knownVersion(db: Database.Database, newest: number): number {
+  const version = db.pragma('user_version', { simple: true }) as number;
+  if (version > newest) {
+    throw new Error(`database is at version ${version}, newer than this code (${newest})`);
+  }
+  return version;
+}
 
 /**
  * Apply migrations[userVersion..] in order. Each migration and its version bump commit together,
@@ -9,17 +18,11 @@ export type Migration = (db: Database.Database) => void;
  * Invariant: after k successful iterations, user_version = start + k and the schema matches.
  */
 export function migrate(db: Database.Database, migrations: readonly Migration[]): number {
-  const current = db.pragma('user_version', { simple: true }) as number;
-  if (current > migrations.length) {
-    throw new Error(
-      `database is at version ${current}, newer than this code (${migrations.length})`,
-    );
-  }
-  for (let v = current; v < migrations.length; v++) {
+  for (let v = knownVersion(db, migrations.length); v < migrations.length; v++) {
     db.exec('BEGIN IMMEDIATE');
     try {
       // Re-check under the write lock: another process may have migrated meanwhile.
-      if ((db.pragma('user_version', { simple: true }) as number) !== v) {
+      if (knownVersion(db, migrations.length) !== v) {
         db.exec('ROLLBACK');
         continue;
       }

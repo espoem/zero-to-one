@@ -29,20 +29,15 @@ export function applyAffinity(value: SqlScalar, aff: Affinity): SqlScalar {
   }
   if (aff === 'NUMERIC' || aff === 'INTEGER') {
     if (typeof value === 'string') {
-      const trimmed = value.trim();
-      if (/^[+-]?\d+$/.test(trimmed)) {
-        const n = Number(trimmed);
-        if (Number.isSafeInteger(n)) return n;
+      if (!trimmedNumeric(value)) return value;
+      const n = Number(value);
+      if (/^\s*[+-]?\d+\s*$/.test(value) && !Number.isSafeInteger(n)) {
+        const exact = BigInt(value.trim().replace('+', '')); // BigInt() refuses a plus sign
+        if (BigInt.asIntN(64, exact) === exact) return exact;
       }
-      if (/^[+-]?(\d+\.\d*|\.\d+)([eE][+-]?\d+)?$/.test(trimmed)) {
-        const n = Number(trimmed);
-        if (Number.isInteger(n) && Number.isSafeInteger(n)) return n;
-        return n;
-      }
-      return value;
+      return n;
     }
-    if (aff === 'NUMERIC' && typeof value === 'number' && Number.isInteger(value)) return value;
-    return value;
+    return value; // a JavaScript number has no separate INTEGER and REAL form
   }
   // REAL
   if (typeof value === 'bigint') return Number(value);

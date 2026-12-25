@@ -1,6 +1,7 @@
 // Module 02: storage classes, affinity, STRICT, rowid, constraints and foreign keys.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 import { open, scalar, errorCode } from './lib/helpers.ts';
 import { affinity, applyAffinity } from './lib/02-affinity.ts';
 
@@ -343,4 +344,77 @@ test('applyAffinity converts only lossless values and leaves non-numeric text al
   assert.equal(applyAffinity('abc', 'INTEGER'), 'abc');
   assert.equal(applyAffinity(42, 'REAL'), 42);
   assert.deepEqual(applyAffinity(new Uint8Array([1, 2]), 'TEXT'), new Uint8Array([1, 2]));
+});
+
+test('applyAffinity agrees with SQLite on numeric text, exponents and large integers', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec('CREATE TABLE t(i INTEGER, n NUMERIC, r REAL, x TEXT, b BLOB)');
+  const insert = db.prepare('INSERT INTO t VALUES (?, ?, ?, ?, ?)');
+  const read = db.prepare('SELECT * FROM t WHERE rowid = ?');
+  read.setReadBigInts(true);
+  const plain = (v: unknown) =>
+    typeof v === 'bigint' && Number.isSafeInteger(Number(v)) ? Number(v) : v;
+  const inputs = ['42', ' 7 ', '+5', '-0042', '3.0', '3.5', '.5', '5.', '1e3', '1E-2', '1e', 'e3'];
+  inputs.push(
+    '',
+    'abc',
+    '12abc',
+    '0x10',
+    '9007199254740993',
+    '+9007199254740993',
+    '99999999999999999999',
+  );
+  for (const v of inputs) {
+    const { lastInsertRowid } = insert.run(v, v, v, v, v);
+    const row = read.get(lastInsertRowid)!;
+    const model = (['INTEGER', 'NUMERIC', 'REAL', 'TEXT', 'BLOB'] as const).map((a) =>
+      applyAffinity(v, a),
+    );
+    assert.deepEqual(model.map(plain), Object.values(row).map(plain), JSON.stringify(v));
+  }
+  db.close();
+});
+
+test('a typeof CHECK sees the converted value; only an ANY column in a STRICT table rejects text', () => {
+  const db = open();
+  db.exec(`CREATE TABLE a(cents INTEGER CHECK (typeof(cents) = 'integer')) STRICT;
+    CREATE TABLE b(cents ANY CHECK (typeof(cents) = 'integer')) STRICT;
+    INSERT INTO a VALUES ('42'); INSERT INTO b VALUES (42);`);
+  assert.deepEqual(typesOf(db, 'SELECT cents, typeof(cents) FROM a'), [[42, 'integer']]);
+  assert.equal(
+    errorCode(() => db.exec("INSERT INTO b VALUES ('42')")),
+    'SQLITE_CONSTRAINT_CHECK',
+  );
+});
+
+test('splitting a table by its dependencies loses no row and allows one place per fact', () => {
+  const db = open();
+  db.exec(`
+    CREATE TABLE wide (order_id INTEGER, product_id INTEGER, quantity INTEGER, product_name TEXT,
+      customer_id INTEGER, customer_city TEXT, PRIMARY KEY (order_id, product_id)) STRICT;
+    INSERT INTO wide VALUES (1, 1, 2, 'pen', 7, 'Brno'), (1, 2, 1, 'ink', 7, 'Brno'),
+      (2, 1, 5, 'pen', 8, 'Praha');
+
+    CREATE TABLE customers (id INTEGER PRIMARY KEY, city TEXT NOT NULL) STRICT;
+    CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT NOT NULL) STRICT;
+    CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES customers) STRICT;
+    CREATE TABLE order_lines (order_id INTEGER NOT NULL REFERENCES orders,
+      product_id INTEGER NOT NULL REFERENCES products, quantity INTEGER NOT NULL CHECK (quantity > 0),
+      PRIMARY KEY (order_id, product_id)) STRICT, WITHOUT ROWID;
+    INSERT INTO customers SELECT DISTINCT customer_id, customer_city FROM wide;
+    INSERT INTO products SELECT DISTINCT product_id, product_name FROM wide;
+    INSERT INTO orders SELECT DISTINCT order_id, customer_id FROM wide;
+    INSERT INTO order_lines SELECT order_id, product_id, quantity FROM wide;`);
+  const wide = 'SELECT * FROM wide ORDER BY order_id, product_id';
+  const joined = `SELECT l.order_id, l.product_id, l.quantity, p.name, o.customer_id, c.city
+    FROM order_lines l JOIN orders o ON o.id = l.order_id JOIN products p ON p.id = l.product_id
+    JOIN customers c ON c.id = o.customer_id ORDER BY 1, 2`;
+  assert.deepEqual(typesOf(db, joined), typesOf(db, wide));
+
+  // The wide table accepts two cities for one customer. The split one has a single place.
+  db.exec("UPDATE wide SET customer_city = 'Plzeň' WHERE order_id = 1 AND product_id = 1");
+  const cities = 'SELECT count(DISTINCT customer_city) FROM wide WHERE customer_id = 7';
+  assert.equal(scalar(db, cities), 2);
+  const second = () => db.exec("INSERT INTO customers VALUES (7, 'Plzeň')");
+  assert.equal(errorCode(second), 'SQLITE_CONSTRAINT_PRIMARYKEY');
 });

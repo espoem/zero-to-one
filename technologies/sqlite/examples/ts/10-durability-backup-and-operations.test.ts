@@ -168,6 +168,19 @@ describe('migrations with user_version', () => {
     db.pragma('user_version = 9');
     assert.throws(() => migrate(db, migrations), /newer than this code/);
   });
+
+  test('negative: old code also stops when newer code migrates while it waits for the lock', () => {
+    const file = tmp.file('mig-race.db');
+    const old = open(file);
+    const newer = open(file);
+    const exec = old.exec.bind(old);
+    old.exec = (sql: string) => {
+      if (sql === 'BEGIN IMMEDIATE') newer.pragma('user_version = 9');
+      return exec(sql);
+    };
+    assert.throws(() => migrate(old, migrations), /newer than this code/);
+    assert.equal(old.inTransaction, false);
+  });
 });
 
 describe('the session extension: changesets (node:sqlite)', () => {

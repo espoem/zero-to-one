@@ -140,6 +140,22 @@ describe('EXPLAIN QUERY PLAN and index selection', () => {
       scalar<number>(db, "SELECT count(*) FROM dbstat WHERE name = 'orders_open'") <= 2,
       'tiny: 100 of 5000 rows',
     );
+    const bound = 'SELECT id FROM orders WHERE status = ? AND created > ?';
+    assert.match(plan(db, bound, 'open', '2026-03'), /orders_open/);
+    assert.doesNotMatch(plan(db, bound, 'done', '2026-03'), /orders_open/);
+    const other = "SELECT id FROM orders WHERE status <> 'done' AND created > '2026-03'";
+    assert.doesNotMatch(plan(db, other), /orders_open/);
+  });
+
+  test('numeric affinity on the other side disables the index of a TEXT column', () => {
+    const db = open();
+    db.exec(`CREATE TABLE code(s TEXT, i INTEGER); CREATE INDEX code_s ON code(s);
+      CREATE INDEX code_i ON code(i); CREATE TABLE ref(n INTEGER);`);
+    assert.match(plan(db, 'SELECT * FROM code WHERE s = CAST(? AS INTEGER)', 5), /SCAN code/);
+    const join = 'SELECT * FROM ref CROSS JOIN code ON code.s = ';
+    assert.doesNotMatch(plan(db, `${join} ref.n`), /code_s/);
+    assert.match(plan(db, `${join} CAST(ref.n AS TEXT)`), /SEARCH code USING INDEX code_s/);
+    assert.match(plan(db, 'SELECT * FROM code WHERE i = ?', '5'), /SEARCH code USING INDEX code_i/);
   });
 
   test('OR across different columns can use several indexes (MULTI-INDEX OR)', () => {

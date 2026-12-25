@@ -1,7 +1,7 @@
 // Module 01: what SQLite is, bindings, bundled versions and build-time defaults.
 import { test, describe, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { createClient } from '@libsql/client';
@@ -13,7 +13,7 @@ const tmp = tempDir();
 after(() => tmp.cleanup());
 
 describe('every binding bundles its own SQLite', () => {
-  test('better-sqlite3 13.0.3 -> 3.53.4', () => {
+  test('better-sqlite3 13.2.0 -> 3.54.1', () => {
     const db = open();
     assert.equal(scalar(db, 'SELECT sqlite_version()'), BUNDLED.betterSqlite3);
     // sqlite_source_id() pins the exact check-in: date + SHA3 hash.
@@ -23,7 +23,7 @@ describe('every binding bundles its own SQLite', () => {
     );
   });
 
-  test('node:sqlite (Node 26.12.1) -> 3.54.0', () => {
+  test('node:sqlite (Node 26.15.1) -> 3.54.1', () => {
     const db = new DatabaseSync(':memory:');
     const row = db.prepare('SELECT sqlite_version() AS v').get() as { v: string };
     assert.equal(row.v, BUNDLED.nodeSqlite);
@@ -37,7 +37,7 @@ describe('every binding bundles its own SQLite', () => {
     c.close();
   });
 
-  test('@tursodatabase/database 0.8.3 -> reports 3.50.4 (compatibility target)', async () => {
+  test('@tursodatabase/database 0.8.4 -> reports 3.50.4 (compatibility target)', async () => {
     const db = await connect(':memory:');
     const row = (await db.get('SELECT sqlite_version() AS v')) as { v: string };
     assert.equal(row.v, BUNDLED.turso);
@@ -52,30 +52,28 @@ describe('every binding bundles its own SQLite', () => {
     };
     assert.equal(r.d, '2026-02-28');
     node.close();
-    const b3 = open();
-    assert.equal(
-      scalar(b3, "SELECT date('2026-02-10','end of month')"),
-      null,
-      '3.53.4 does not know the modifier',
-    );
+    const libsql = createClient({ url: ':memory:' });
+    const old = await libsql.execute("SELECT date('2026-02-10','end of month') AS d");
+    assert.equal(old.rows[0]?.['d'], null, '3.45.1 does not know the modifier');
+    libsql.close();
   });
 });
 
 describe('the file header records which library wrote it', () => {
-  test('offset 96 holds SQLITE_VERSION_NUMBER of the last writer', () => {
+  test('offset 96 holds SQLITE_VERSION_NUMBER of the last writer', async () => {
     const path = tmp.file('header.db');
     const db = open(path);
     db.exec('CREATE TABLE t(x); INSERT INTO t VALUES (1);');
     db.close();
     const header = readFileSync(path).subarray(0, 100);
     assert.equal(header.subarray(0, 16).toString('latin1'), 'SQLite format 3\0');
-    assert.equal(header.readUInt32BE(96), 3053004); // 3.53.4 => 3*1_000_000 + 53*1000 + 4
+    assert.equal(header.readUInt32BE(96), 3054001); // 3.54.1 => 3*1_000_000 + 54*1000 + 1
 
-    // Re-open and write with node:sqlite (3.54.0); the "version-valid-for" stamp follows the writer.
-    const node = new DatabaseSync(path);
-    node.exec('INSERT INTO t VALUES (2)');
-    node.close();
-    assert.equal(readFileSync(path).readUInt32BE(96), 3054000);
+    // Re-open and write with libSQL (3.45.1); the "version-valid-for" stamp follows the writer.
+    const libsql = createClient({ url: `file:${path}` });
+    await libsql.execute('INSERT INTO t VALUES (2)');
+    libsql.close();
+    assert.equal(readFileSync(path).readUInt32BE(96), 3045001);
   });
 });
 
@@ -168,6 +166,23 @@ describe('serverless: two processes share one file with no daemon', () => {
     const b = open(':memory:');
     assert.equal(scalar(b, "SELECT count(*) FROM sqlite_schema WHERE name='t'"), 0);
   });
+
+  test('a memdb URI is shared only with a leading slash, and better-sqlite3 has no URIs', () => {
+    const tables = (uri: string) => {
+      const a = new DatabaseSync(uri);
+      const b = new DatabaseSync(uri);
+      a.exec('CREATE TABLE t(x)');
+      const { n } = b.prepare('SELECT count(*) AS n FROM sqlite_schema').get()!;
+      a.close();
+      b.close();
+      return n;
+    };
+    assert.equal(tables('file:/memdb1?vfs=memdb'), 1);
+    assert.equal(tables('file:memdb1?vfs=memdb'), 0);
+    const literal = tmp.file('file:plain.db?mode=memory');
+    open(literal).exec('CREATE TABLE t(x)');
+    assert.ok(existsSync(literal), 'the URI became a file name');
+  });
 });
 
 describe('startup version gate (Module 01 § 3.2)', async () => {
@@ -183,8 +198,8 @@ describe('startup version gate (Module 01 § 3.2)', async () => {
     assert.equal(requireSqlite(open(), '3.51.3'), BUNDLED.betterSqlite3);
   });
 
-  test('negative: a 3.54.0 floor rejects better-sqlite3 13.0.3', () => {
-    assert.throws(() => requireSqlite(open(), '3.54.0'), /older than required 3\.54\.0/);
+  test('negative: a 3.55.0 floor rejects better-sqlite3 13.2.0', () => {
+    assert.throws(() => requireSqlite(open(), '3.55.0'), /older than required 3\.55\.0/);
   });
 
   test('negative: denylisted versions are refused even above the floor', () => {

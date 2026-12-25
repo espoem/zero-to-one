@@ -9,10 +9,10 @@ import Database from 'better-sqlite3';
 
 /** Engine versions bundled by the pinned bindings (package.json is pinned exactly). */
 export const BUNDLED = {
-  betterSqlite3: '3.53.4', // better-sqlite3 13.0.3
-  nodeSqlite: '3.54.0', // node:sqlite in Node 26.12.1
+  betterSqlite3: '3.54.1', // better-sqlite3 13.2.0
+  nodeSqlite: '3.54.1', // node:sqlite in Node 26.15.1
   libsql: '3.45.1', // @libsql/client 0.18.0 (libSQL fork)
-  turso: '3.50.4', // @tursodatabase/database 0.8.3 (compatibility target, Rust rewrite)
+  turso: '3.50.4', // @tursodatabase/database 0.8.4 (compatibility target, Rust rewrite)
 } as const;
 
 export type Db = Database.Database;

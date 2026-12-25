@@ -1,24 +1,23 @@
-# SQLite 3.54: Internals, Operations and Distributed SQLite
+# SQLite 3.55: Internals, Operations and Distributed SQLite
 
-> **Verified against SQLite 3.54.1 (upstream), node:sqlite in Node 26.12.1 (bundles 3.54.0), better-sqlite3 13.0.3 (3.53.4), @sqlite.org/sqlite-wasm 3.54.1-build1 (3.54.1), Python 3.15.3 `sqlite3` (3.55.0), @libsql/client 0.18.0 (3.45.1), @tursodatabase/database 0.8.3 (reports 3.50.4), TypeScript 7.1.2 on 2026-12-21.**
+> **Verified against SQLite 3.55.0 (upstream), node:sqlite in Node 26.15.1 (bundles 3.54.1), better-sqlite3 13.2.0 (3.54.1), @sqlite.org/sqlite-wasm 3.55.0-build1 (3.55.0), Python 3.15.3 `sqlite3` (3.55.0), @libsql/client 0.18.0 (3.45.1), @tursodatabase/database 0.8.4 (reports 3.50.4), TypeScript 7.1.2 on 2026-12-24.**
 
 This track teaches SQLite from the file on disk upwards: the type system and dialect, the B-tree file format, the pager's locking and atomic-commit protocol, WAL mode, the query planner and VDBE bytecode, the bundled extensions, application-level concurrency, operations, and the edge and distributed descendants (browser WASM, libSQL and Turso). The ordered route, per-module mastery ladder and job-to-be-done navigation live in [STUDY-PATH.md](./STUDY-PATH.md). Each module ends with an Interview Drill. Every claim that can be proven on a laptop is proven by a deterministic test in [examples/](./examples/), including the multi-connection and multi-process behaviour (locks, `SQLITE_BUSY`, checkpoint starvation), which uses real files in temporary directories.
 
-Theory owned by [architecture/data-systems](../../architecture/data-systems/README.md) (B-trees vs LSM, WAL/ARIES, isolation anomalies, MVCC, inverted indexes, vector ANN) is linked, not repeated. This track teaches how SQLite _realises_ it.
+The track stands alone. It explains every idea that it needs: normal forms, joins, B-trees, transactions, logs, indexes and replication. For more theory there is optional reading in [architecture/data-systems](../../architecture/data-systems/README.md).
 
 ## Prerequisites
 
-- SQL fluency (joins, aggregates, transactions) and the relational model from [data-systems Module 01](../../architecture/data-systems/modules/01-data-models-and-query-languages.md).
-- Storage and transaction theory from data-systems [Module 02](../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md), [Module 05](../../architecture/data-systems/modules/05-transactions-acid-and-isolation-levels.md) and [Module 06](../../architecture/data-systems/modules/06-durability-wal-and-crash-recovery.md). Each module here links to the exact section it builds on.
+- You can read a simple `SELECT`, `INSERT` and `UPDATE`. Everything after that is in the modules.
 - TypeScript and Node.js basics. Python is used only where it teaches something specific (its `sqlite3` transaction semantics).
 
 ## Syllabus
 
 | # | Module | Key topics | Proof |
 | --- | --- | --- | --- |
-| 01 | [What SQLite is, its architecture, bindings and the CLI](./modules/01-what-sqlite-is-bindings-and-cli.md) | appropriate uses, layered architecture, threading modes, bundled versions, compile-time defaults, result codes, CLI 3.54 changes, limits, testing culture | [01](./examples/ts/01-what-sqlite-is.test.ts), [py](./examples/python/test_python_sqlite3.py) |
-| 02 | [Type system and schema](./modules/02-type-system-and-schema.md) | storage classes, affinity rules, comparison semantics, STRICT, rowid and `INTEGER PRIMARY KEY`, `WITHOUT ROWID`, `AUTOINCREMENT`, generated columns, constraints, foreign keys | [02](./examples/ts/02-type-system-and-schema.test.ts) |
-| 03 | [SQL dialect and features](./modules/03-sql-dialect-and-features.md) | CTEs, window functions, UPSERT, RETURNING, JSON and JSONB, date/time (3.54 modifiers), `printf` `%j`, ALTER TABLE (3.53 NOT NULL) and the 12-step rebuild, triggers, NULL quirks | [03](./examples/ts/03-sql-dialect-and-features.test.ts) |
+| 01 | [What SQLite is, its architecture, bindings and the CLI](./modules/01-what-sqlite-is-bindings-and-cli.md) | appropriate uses, layered architecture, threading modes, bundled versions, compile-time defaults, result codes, CLI changes in 3.54 and 3.55, limits, testing culture | [01](./examples/ts/01-what-sqlite-is.test.ts), [py](./examples/python/test_python_sqlite3.py) |
+| 02 | [Type system and schema](./modules/02-type-system-and-schema.md) | storage classes, affinity rules, keys and normal forms, comparison semantics, STRICT, rowid and `INTEGER PRIMARY KEY`, `WITHOUT ROWID`, `AUTOINCREMENT`, generated columns, constraints, foreign keys | [02](./examples/ts/02-type-system-and-schema.test.ts) |
+| 03 | [SQL dialect and features](./modules/03-sql-dialect-and-features.md) | evaluation order, joins, CTEs, window functions, UPSERT, RETURNING, JSON and JSONB, date/time (3.54 modifiers), `printf` `%j`, ALTER TABLE (3.53 NOT NULL) and the 12-step rebuild, triggers, NULL quirks | [03](./examples/ts/03-sql-dialect-and-features.test.ts) |
 | 04 | [File format and B-trees](./modules/04-file-format-and-b-trees.md) | header, page types, cell format, varints, record format, overflow pages, freelist, `page_size`, `auto_vacuum`, `VACUUM`, `dbstat` | [04](./examples/ts/04-file-format-and-b-trees.test.ts) |
 | 05 | [Transactions, locking and the rollback journal](./modules/05-transactions-locking-and-rollback-journal.md) | lock states, DEFERRED/IMMEDIATE/EXCLUSIVE, atomic commit, hot journals, savepoints, `SQLITE_BUSY`, busy timeout, isolation | [05](./examples/ts/05-transactions-and-locking.test.ts) |
 | 06 | [WAL mode](./modules/06-wal-mode.md) | WAL file and wal-index, snapshots, checkpoints, starvation, `synchronous`, `BUSY_SNAPSHOT`, the WAL-reset bug, wal2 and `BEGIN CONCURRENT` branches | [06](./examples/ts/06-wal-mode.test.ts) |
@@ -33,11 +32,11 @@ Theory owned by [architecture/data-systems](../../architecture/data-systems/READ
 
 | Topic | Reason |
 | --- | --- |
-| B-tree, LSM, ARIES and isolation theory | Owned by [architecture/data-systems](../../architecture/data-systems/README.md). Linked from each module. |
+| Theory beyond what SQLite uses (LSM engines, ARIES, distributed isolation) | Optional reading: [architecture/data-systems](../../architecture/data-systems/README.md). |
 | Writing C extensions and custom VFSes | Requires a C toolchain; the module explains the interfaces and uses JavaScript user functions instead. |
 | SEE (SQLite Encryption Extension) and SQLCipher internals | Proprietary or third-party; mentioned in Module 10 for orientation only. |
-| Cloudflare D1 and Durable Objects internals | Owned by [`technologies/cloudflare`](../cloudflare/README.md) Modules 06 and 07; Module 11 compares them only. |
-| Vector ANN theory (HNSW, DiskANN) | Owned by [data-systems Module 03](../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md). |
+| Cloudflare D1 and Durable Objects internals | Optional reading: owned by [`technologies/cloudflare`](../cloudflare/README.md) Modules 06 and 07; Module 11 compares them only. |
+| Vector ANN theory (HNSW, DiskANN) | Optional reading: owned by [data-systems Module 03](../../architecture/data-systems/modules/03-indexing-theory-and-vector-search.md). |
 
 ## Bindings and bundled SQLite versions
 
@@ -45,29 +44,34 @@ Every binding compiles its own copy of SQLite. The engine you run is the one you
 
 | Binding (exact pin) | `sqlite_version()` | Notable build defaults |
 | --- | --- | --- |
-| SQLite CLI / amalgamation 3.54.1 (2026-10-16) | 3.54.1 | Upstream defaults: foreign keys off, DQS on; CLI adds `generate_series`, `.diskused`, `.recover`. |
-| `@sqlite.org/sqlite-wasm` 3.54.1-build1 (official WASM build) | 3.54.1 | `THREADSAFE=0`, no loadable extensions, 8 KiB default pages, `bytecode()` vtab, session extension; OPFS VFSes only in browser workers. |
-| `node:sqlite`, Node 26.12.1 | 3.54.0 | Release candidate (Stability 1.2). `enableForeignKeyConstraints` and `defensive` default to `true`. Session extension built in. |
-| `better-sqlite3` 13.0.3 | 3.53.4 | `DEFAULT_FOREIGN_KEYS`, `DQS=0`, `DEFAULT_WAL_SYNCHRONOUS=1`, FTS5, R*Tree, `dbstat`, STAT4, math and percentile functions. |
+| SQLite CLI / amalgamation 3.55.0 (2026-12-07) | 3.55.0 | Upstream defaults: foreign keys off, DQS on; CLI adds `generate_series`, `.diskused`, `.recover`. |
+| `@sqlite.org/sqlite-wasm` 3.55.0-build1 (official WASM build) | 3.55.0 | `THREADSAFE=0`, no loadable extensions, 8 KiB default pages, `bytecode()` vtab, session extension; OPFS VFSes only in browser workers. |
+| `node:sqlite`, Node 26.15.1 | 3.54.1 | Release candidate (Stability 1.2). `enableForeignKeyConstraints` and `defensive` default to `true`. Session extension built in. |
+| `better-sqlite3` 13.2.0 | 3.54.1 | `DEFAULT_FOREIGN_KEYS`, `DQS=0`, `DEFAULT_WAL_SYNCHRONOUS=1`, FTS5, R*Tree, `dbstat`, STAT4, math and percentile functions. |
 | Python 3.15.3 `sqlite3` | 3.55.0 | Stock defaults (foreign keys off, DQS on). The legacy `isolation_level` behaviour stays the default. |
-| `@libsql/client` 0.18.0 | 3.45.1 | libSQL fork: vectors (`F32_BLOB`, `libsql_vector_idx`), remote and embedded-replica URLs. Lacks every upstream change since 3.45. |
-| `@tursodatabase/database` 0.8.3 | 3.50.4 (reported) | Rust rewrite: MVCC `BEGIN CONCURRENT`, CDC, vector functions. No FTS5, no SQLite C extensions. |
+| `@libsql/client` 0.18.0 | 3.45.1 | libSQL fork: vectors (`F32_BLOB`, `libsql_vector_idx`), remote and embedded-replica URLs. Lacks the upstream SQL features since 3.45. |
+| `@tursodatabase/database` 0.8.4 | 3.50.4 (reported) | Rust rewrite: MVCC `BEGIN CONCURRENT`, CDC, vector functions. No FTS5, no SQLite C extensions. |
+
+## Demo project
+
+[`examples/demo/`](./examples/demo/README.md) keeps notes on several devices that can be edited without a network. Each device has its own SQLite file, and a small server orders the changes. The test kills the server and the app, loses answers, copies the file of a device and restores an old backup. It checks that no edit is lost or applied twice. Read [Module 11 § 4.4](./modules/11-edge-and-distributed-sqlite.md#44-offline-first-sync-with-your-own-log) first.
 
 ## Run the proofs
 
 ```bash
-mise install                 # node 26.12.1, python 3.15.3, uv 0.13.6, typescript 7.1.2
+mise install                 # node 26.15.1, python 3.15.3, uv 0.13.9, typescript 7.1.2
 npm ci
-npm run typecheck            # tsc 7 over examples/ts
+npm run typecheck            # tsc 7 over examples/ts and examples/demo
 npm test                     # node --test (TypeScript, type-stripped) + pytest via uv
 npm run test:ts              # TypeScript suites only
 npm run test:py              # Python suite only
+npm run demo:e2e             # the demo project, about 15 seconds
 node --test examples/ts/06-wal-mode.test.ts   # one module
 ```
 
 - All tests are hermetic: they create database files in a fresh temporary directory and delete it afterwards. Multi-process tests spawn `node` child processes against the same file.
-- Nothing needs Docker. `test:integration` runs [examples/ts/integration/](./examples/ts/integration/), which needs a Turso Cloud account or a local `sqld` and **skips with a message** when the environment variables are absent.
-- **The `sqlite3` CLI is not pinned by mise.** The mise registry has a `sqlite` entry, but its backend and prebuilt availability for 3.54.1 could not be verified for every platform. Use your OS package (`brew install sqlite`, or the official precompiled binaries from sqlite.org) and check `sqlite3 --version`. Without it, `uv run python -m sqlite3 file.db` gives a minimal shell over Python's bundled 3.55.0.
+- Only `test:integration` needs a server. It runs [examples/ts/integration/](./examples/ts/integration/), which needs a Turso Cloud account or a local `sqld` and **skips with a message** when the environment variables are absent.
+- **The `sqlite3` CLI is not pinned by mise.** The mise registry has a `sqlite` entry, but its backend and prebuilt availability for 3.55.0 could not be verified for every platform. Use your OS package (`brew install sqlite`, or the official precompiled binaries from sqlite.org) and check `sqlite3 --version`. Without it, `uv run python -m sqlite3 file.db` gives a minimal shell over Python's bundled 3.55.0.
 - `mise.lock` is committed, pinning exact tool versions for `linux-x64` and `macos-arm64`.
 
 ## Certifications & Exams
@@ -78,7 +82,7 @@ node --test examples/ts/06-wal-mode.test.ts   # one module
 | --- | --- | --- | --- | --- |
 | Backend / database engineering interview (SQLite deep-dive) | none (industry format) | active practice | 45–60 min rounds: internals Q&A, scenario and failure-mode questions, live SQL or code, design trade-offs | [exams/README.md](./exams/README.md) matrix; [exams/interview.md](./exams/interview.md): 76 original questions and a 30-question, 60-minute mock interview with a scoring key |
 
-The interview domains, their weights and the module mapping are in [exams/README.md](./exams/README.md). The CMU 15-445 storage and concurrency material is the academic anchor; it is taught in [architecture/data-systems](../../architecture/data-systems/README.md).
+The interview domains, their weights and the module mapping are in [exams/README.md](./exams/README.md). The CMU 15-445 storage and concurrency material is the academic anchor; optional reading: [architecture/data-systems](../../architecture/data-systems/README.md).
 
 ## Reference
 

@@ -70,6 +70,10 @@ def test_autocommit_false_is_pep249_and_true_is_sqlite_native(tmp_path):
     pep.execute("create table t(x)")
     pep.commit()
     assert pep.in_transaction  # commit() opens the next one
+    pep.rollback()
+    assert pep.in_transaction  # and so does rollback()
+    with pytest.raises(sqlite3.OperationalError, match="within a transaction"):
+        pep.execute("begin immediate")
     pep.close()
 
     native = sqlite3.connect(path, autocommit=True)

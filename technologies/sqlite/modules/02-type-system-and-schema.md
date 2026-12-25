@@ -2,7 +2,7 @@
 
 SQLite's type system is the feature that surprises engineers from PostgreSQL the most. A column's declared type is a _preference_, not a constraint. The engine decides how to store each value at insert time, from rules that depend on the spelling of the type name. This module states those rules precisely, proves each one, and then covers the tools that restore discipline: `STRICT` tables, constraints, generated columns and foreign keys. It also covers the `rowid` machinery that every ordinary table is built on.
 
-> **Owned elsewhere.** Normal forms, keys and relational modelling theory belong to [architecture/data-systems Module 01](../../../architecture/data-systems/modules/01-data-models-and-query-languages.md). This module teaches SQLite's realisation and its traps.
+> **More about the theory,** optional reading. You do not need it for this track. Normal forms, keys and relational modelling theory belong to [architecture/data-systems Module 01](../../../architecture/data-systems/modules/01-data-models-and-query-languages.md). This module teaches SQLite's realisation and its traps.
 
 Proofs: [`examples/ts/02-type-system-and-schema.test.ts`](../examples/ts/02-type-system-and-schema.test.ts), plus the Python STRICT and foreign-key cases in [`examples/python/test_python_sqlite3.py`](../examples/python/test_python_sqlite3.py).
 
@@ -27,7 +27,7 @@ The function `typeof(x)` returns the storage class of a value. The SQL standard'
 There is no separate Boolean, date, decimal or UUID type:
 
 - **Booleans** are integers. `TRUE` and `FALSE` are keywords for 1 and 0 (since 3.23.0).
-- **Dates and times** are stored as ISO-8601 `TEXT`, Julian-day `REAL`, or Unix-epoch `INTEGER`. The date functions accept all three ([Module 03](./03-sql-dialect-and-features.md#5-date-and-time)).
+- **Dates and times** are stored as ISO-8601 `TEXT`, Julian-day `REAL`, or Unix-epoch `INTEGER`. The date functions read the first two directly; an integer needs the modifier `'unixepoch'` or `'auto'` ([Module 03](./03-sql-dialect-and-features.md#5-date-and-time)).
 - **Decimals** do not exist in the core. `DECIMAL(10,2)` gets NUMERIC affinity and stores binary floating point or integers. Money should be stored as integer minor units (cents). The optional `decimal` extension adds text-based decimal arithmetic but is not in most bindings.
 - **UUIDs** are stored as 16-byte `BLOB` (compact) or 36-character `TEXT` (readable). Turso adds `uuid7()`; upstream needs an extension.
 
@@ -78,11 +78,11 @@ APPLY-AFFINITY(value, affinity)
   4      return value
   5  case NUMERIC, INTEGER:
   6      if value is TEXT and is a well-formed integer or real literal
-  7          v ← parse(value)                             ▹ '1e3' → 1000.0
+  7          v ← parse(value)                             ▹ '1e3' → 1000.0, then 1000
   8          if v is REAL and v is integral and fits in 64 bits
   9              return INTEGER(v)                         ▹ '3.0' → 3
  10          return v
- 11      if value is REAL and affinity = NUMERIC and integral: return INTEGER(value)
+ 11      if value is REAL and integral and fits in 64 bits: return INTEGER(value)
  12      return value                                      ▹ 'abc' and BLOBs pass through unchanged
  13  case REAL:
  14      if value is INTEGER: return REAL(value)           ▹ stored compactly, read back as REAL
@@ -162,7 +162,7 @@ The rules:
 1. Every column must declare exactly one of `INT`, `INTEGER`, `REAL`, `TEXT`, `BLOB` or `ANY`. `DATETIME`, `VARCHAR(20)` or `BOOLEAN` fail at `CREATE` time with "unknown datatype".
 2. A value is accepted if it already has the column's class, or can be **losslessly** coerced the usual way. The text `'42'` becomes the integer `42`, and an integer goes into a `REAL` column as a real. Otherwise the write fails with `SQLITE_CONSTRAINT_DATATYPE`. Both `'abc'` and `1.5` are rejected by an `INTEGER` column.
 3. `ANY` accepts any value and **never converts it**: `'0123'` stays text. In a non-STRICT table the same declaration means NUMERIC affinity.
-4. `PRIMARY KEY` columns are implicitly `NOT NULL`, closing the legacy loophole in § 3.4.
+4. `PRIMARY KEY` columns are implicitly `NOT NULL`, closing the legacy loophole in § 3.4. A NULL for an `INTEGER PRIMARY KEY` still means "choose a rowid".
 5. Since 3.51.0, STRICT typing is also enforced on computed (generated) columns.
 
 STRICT is a per-table, on-disk property recorded in the schema. Versions before 3.37.0 refuse to open a database containing a STRICT table, so it is a compatibility decision for files exchanged with old tools. Every binding in this track supports it, including libSQL's 3.45.1 base.
@@ -204,8 +204,8 @@ NEXT-ROWID(table)                                  ▹ no AUTOINCREMENT
 
 ```text
 NEXT-ROWID-AUTOINCREMENT(table)
-  1  s ← sqlite_sequence[table]                     ▹ high-water mark, updated in the same transaction
-  2  r ← max(s, largest rowid) + 1
+  1  s ← sqlite_sequence[table], or 0 if no row     ▹ high-water mark, updated in the same transaction
+  2  r ← max(s, largest rowid or 0) + 1
   3  if r > 2^63 − 1: fail SQLITE_FULL              ▹ never wraps, never random
   4  sqlite_sequence[table] ← r
   5  return r
@@ -300,12 +300,58 @@ What the tests prove:
 - With enforcement off, a dangling reference is stored silently. `PRAGMA foreign_key_check` finds it afterwards, returning `(table, rowid, parent, fkid)` rows.
 - With enforcement on, the insert fails with `SQLITE_CONSTRAINT_FOREIGNKEY`, and `ON DELETE CASCADE` deletes children.
 - `PRAGMA foreign_keys = OFF` inside a transaction does nothing.
-- `DEFERRABLE INITIALLY DEFERRED` postpones the check to `COMMIT`, so a transaction can insert the child before the parent. If a violation is still outstanding at `COMMIT`, the commit fails and the transaction **stays open**: you must fix the data or roll back. `PRAGMA defer_foreign_keys = ON` defers every constraint for the current transaction only.
-- The parent key must be a `PRIMARY KEY` or have a `UNIQUE` index. Otherwise every write to the child fails with "foreign key mismatch", which is a DDL error that surfaces only at DML time.
+- `DEFERRABLE INITIALLY DEFERRED` postpones the check to `COMMIT`, so a transaction can insert the child before the parent. If a violation is still outstanding at `COMMIT`, the commit fails and the transaction **stays open**: you must fix the data or roll back. `PRAGMA defer_foreign_keys = ON` defers every foreign key for the current transaction only.
+- The referenced columns must together be the `PRIMARY KEY` or exactly the columns of one `UNIQUE` index. Otherwise every insert into the child fails with "foreign key mismatch", which is a DDL error that surfaces only at DML time.
 
 ### 6.1 Index the child column
 
-SQLite does not create an index on the child (referencing) column. Deleting a parent row, or updating its key, makes SQLite search the child table for references. Without an index on `child(pid)` that is a full scan **per parent row**, so a bulk delete becomes O(parents × children). The fix is always the same: `CREATE INDEX child_pid ON child(pid);`. The same advice appears for PostgreSQL in [technologies/postgres Module 02](../../postgres/modules/02-relational-modeling-types-and-constraints.md).
+SQLite does not create an index on the child (referencing) column. Deleting a parent row, or updating its key, makes SQLite search the child table for references. Without an index on `child(pid)` that is a full scan **per parent row**, so a bulk delete becomes O(parents × children). The fix is always the same: `CREATE INDEX child_pid ON child(pid);`. PostgreSQL behaves the same way.
+
+---
+
+## Keys and normal forms
+
+A schema is good when every fact is stored once. Take one table for the lines of all orders:
+
+```sql
+CREATE TABLE order_lines (
+  order_id INTEGER, product_id INTEGER, quantity INTEGER,
+  product_name TEXT,                -- a fact about the product
+  customer_id INTEGER,              -- a fact about the order
+  customer_city TEXT,               -- a fact about the customer
+  PRIMARY KEY (order_id, product_id)
+) STRICT;
+```
+
+Three things go wrong. When a customer moves, many rows must change, and one missed row leaves two cities (**update anomaly**). A product that nobody has ordered cannot be stored (**insert anomaly**). Deleting the last order of a customer also deletes the city (**delete anomaly**).
+
+The cause can be named. `A → B` is a **functional dependency**: two rows with the same `A` always have the same `B`. A **candidate key** is a smallest set of columns that determines all others. The normal forms ask on what each column depends:
+
+| Normal form | Rule | Broken by |
+| --- | --- | --- |
+| 1NF | Every column holds one value that queries never take apart | `'red,blue'` in a text column that queries must split |
+| 2NF | No non-key column depends on a part of a candidate key | `product_id → product_name` |
+| 3NF | No non-key column depends on another non-key column | `customer_id → customer_city` |
+| BCNF | Whatever determines a column is a whole key | See below |
+
+The repair is always the same: move the dependency into a table of its own, where the left side is the key.
+
+```sql
+CREATE TABLE customers (id INTEGER PRIMARY KEY, city TEXT NOT NULL) STRICT;
+CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT NOT NULL) STRICT;
+CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES customers) STRICT;
+CREATE TABLE order_lines (
+  order_id INTEGER NOT NULL REFERENCES orders, product_id INTEGER NOT NULL REFERENCES products,
+  quantity INTEGER NOT NULL CHECK (quantity > 0),
+  PRIMARY KEY (order_id, product_id)
+) STRICT, WITHOUT ROWID;
+```
+
+A join over the new keys returns exactly the old rows. The test `"splitting a table by its dependencies loses no row and allows one place per fact"` checks this.
+
+**Where 3NF and BCNF differ.** Students attend courses, and each teacher teaches one course: `(student, course) → teacher` and `teacher → course`. The table `(student, course, teacher)` is in 3NF, because `course` belongs to a key. It still repeats the course of a teacher in every row. The split into `(teacher, course)` and `(student, teacher)` is in BCNF, but no key can now stop a student from having two teachers for one course. Here you choose which rule the database checks.
+
+**When to store a fact twice.** A copy is right when it is a different fact: the price on an invoice line is the price on that day, not the current price. A copy for speed, such as a stored balance, needs an owner. Change it in the same transaction as its source, for example in a trigger. A generated column (§ 5) can compute it only from columns of the same row. Data without a fixed shape can go into a JSON column ([Module 03](./03-sql-dialect-and-features.md#4-json-and-jsonb)), but a value inside it cannot be a foreign key.
 
 ---
 
@@ -319,8 +365,8 @@ SELECT type, name, rootpage, sql FROM sqlite_schema ORDER BY rootpage;
 
 Three consequences:
 
-1. **Every connection parses the whole schema on open, and again whenever another connection changes it.** The schema cookie at header offset 40 tells connections when to reload. Thousands of tables or triggers add startup cost, which is why 3.54.0 added `SQLITE_LIMIT_SCHEMA` (default 10 million objects).
-2. **The original DDL text is preserved verbatim**, including comments. `ALTER TABLE` edits that text in place, which is why its abilities are limited ([Module 03](./03-sql-dialect-and-features.md#7-alter-table-and-the-12-step-rebuild)).
+1. **Every connection parses the whole schema on its first use, and again after another connection has changed it.** The schema cookie at header offset 40 tells connections when to reload. Thousands of tables or triggers add startup cost. Since 3.54.0, `SQLITE_LIMIT_SCHEMA` caps the number of objects (default 10 million).
+2. **The original DDL text is kept from the table name onwards**, including comments; `IF NOT EXISTS` is dropped. `ALTER TABLE` edits that text in place, which is why its abilities are limited ([Module 03](./03-sql-dialect-and-features.md#7-alter-table-and-the-12-step-rebuild)).
 3. `PRAGMA writable_schema` lets you edit the schema table directly. That is a recovery tool, and a common way to corrupt a database ([Module 10](./10-durability-backup-and-operations.md)).
 
 Useful introspection, all of it ordinary SQL since 3.16 (table-valued pragma functions):
@@ -349,7 +395,7 @@ SELECT name FROM pragma_table_list WHERE strict = 1;  -- 3.37+: which tables are
 
 ## 9. Production failure modes
 
-1. **Leading zeros vanish.** A column declared `STRING`, `NUMBER` or `DECIMAL` has NUMERIC affinity, so `'00420'` is stored as `420`. Use `TEXT` or `STRICT`. Proven.
+1. **Leading zeros vanish.** A column declared `STRING`, `NUMBER` or `DECIMAL` has NUMERIC affinity, so `'00420'` is stored as `420`. Use `TEXT`. `STRICT` rejects those type names, but its `INTEGER` columns also store `420`. Proven for the ordinary table.
 2. **Text in a numeric column breaks aggregates.** `SUM(amount)` treats `'n/a'` as 0, and `ORDER BY amount` puts text after every number. Proven in principle by the storage-class ordering test; prevented by `STRICT`.
 3. **Orphans from a tool without foreign keys.** One connection forgetting `PRAGMA foreign_keys = ON` silently corrupts referential integrity. Detect with `PRAGMA foreign_key_check` in CI and after migrations.
 4. **Bulk parent delete takes minutes.** No index on the child FK column turns each cascade into a scan.
@@ -368,12 +414,12 @@ SELECT name FROM pragma_table_list WHERE strict = 1;  -- 3.37+: which tables are
 
 - **Naive assumption / failure mode:** Declaring `cents INTEGER` on a `STRICT` table is assumed to reject any string input, so the application passes form values through unchecked.
 - **Mechanism and observable signal:** `STRICT` accepts values that can be coerced losslessly, so text `'42'` is stored as integer `42` and an integer stored into `REAL` becomes real; `typeof(cents)` returns `integer` only after coercion, while `'abc'` and `1.5` fail with `SQLITE_CONSTRAINT_DATATYPE`.
-- **Production practice and trade-off:** Validate types at the application boundary and add `CHECK (typeof(cents) = 'integer')` only when raw-text rejection is contractually required; accepting lossless coercion keeps migration compatibility while strict `typeof` checks add constraint-evaluation cost per write.
+- **Production practice and trade-off:** Validate types at the application boundary. A `CHECK (typeof(cents) = 'integer')` on an `INTEGER` column does not help, because the check runs after the conversion. If the database itself must refuse `'42'`, declare the column `ANY` in the `STRICT` table and add that check (proven); the price is a column whose type no longer says what it holds.
 
 **Case 2: `ON CONFLICT FAIL` leaves earlier rows of the same statement applied**
 
 - **Naive assumption / failure mode:** A multi-row `INSERT OR FAIL` is assumed to roll back the whole statement on a constraint error, so the caller catches the error and continues with clean state.
-- **Mechanism and observable signal:** The `FAIL` algorithm stops at the offending row but keeps rows already changed by that statement; `changes()` and subsequent queries show the partial batch, while the transaction remains open (`ABORT` would undo the statement only).
+- **Mechanism and observable signal:** The `FAIL` algorithm stops at the offending row but keeps rows already changed by that statement; `changes()` and subsequent queries show the partial batch, while an open transaction remains open (`ABORT` would undo the statement only). In autocommit mode the partial batch is committed.
 - **Production practice and trade-off:** Prefer the default `ABORT` for atomic multi-row statements, or wrap `FAIL` loads in an explicit transaction and check the first-error position in application code; `IGNORE` is cheaper for idempotent imports but hides which rows were skipped.
 
 **Case 3: Choosing `WITHOUT ROWID` for wide rows with a composite key**
@@ -385,7 +431,7 @@ SELECT name FROM pragma_table_list WHERE strict = 1;  -- 3.37+: which tables are
 ## Expert and Niche Boundary Cases
 
 - **Deferred foreign-key failure keeps the transaction open at COMMIT — Trigger:** A `DEFERRABLE INITIALLY DEFERRED` child row is inserted without its parent, then `COMMIT` runs. **Observable signal:** `SQLITE_CONSTRAINT_FOREIGNKEY` is raised at `COMMIT`, and the connection is still inside a transaction until the caller issues `ROLLBACK`. **Blast radius:** Naive code that treats a failed `COMMIT` as already rolled back leaves an open transaction and can commit unrelated work after "handling" the error. **Decision/containment rule:** On commit-time constraint failure, explicitly `ROLLBACK` (or insert the missing parent before retrying); never assume the connection is clean. Proof: [`../examples/ts/02-type-system-and-schema.test.ts`](../examples/ts/02-type-system-and-schema.test.ts) › `"DEFERRABLE INITIALLY DEFERRED checks at COMMIT, so insertion order inside a transaction is free"` — asserts that an orphan child commits after its parent is inserted, and that a lone orphan fails at `COMMIT` before the explicit rollback.
-- **Parent key must be PRIMARY KEY or UNIQUE or child writes fail late — Trigger:** A `REFERENCES parent(code)` column points at a parent column with no unique index. **Observable signal:** `CREATE TABLE` succeeds, but the first child write or cascade raises `foreign key mismatch`, surfacing as a DML error rather than DDL. **Blast radius:** A schema that looks valid until runtime, and cascades that fail on production writes. **Decision/containment rule:** Verify every referenced column is a `PRIMARY KEY` or has a `UNIQUE` index during schema review and migration tests. Proof: [`../examples/ts/02-type-system-and-schema.test.ts`](../examples/ts/02-type-system-and-schema.test.ts) › `"negative: the parent key must be PRIMARY KEY or UNIQUE, or every child write fails"` — creates a non-unique parent column and asserts the child insert throws `/foreign key mismatch/`.
+- **Parent key must be PRIMARY KEY or UNIQUE or child writes fail late — Trigger:** A `REFERENCES parent(code)` column points at a parent column with no unique index. **Observable signal:** `CREATE TABLE` succeeds, but the first child write or cascade raises `foreign key mismatch`, surfacing as a DML error rather than DDL. **Blast radius:** A schema that looks valid until runtime, and cascades that fail on production writes. **Decision/containment rule:** Verify that every list of referenced columns is the `PRIMARY KEY` or one `UNIQUE` index during schema review and migration tests. Proof: [`../examples/ts/02-type-system-and-schema.test.ts`](../examples/ts/02-type-system-and-schema.test.ts) › `"negative: the parent key must be PRIMARY KEY or UNIQUE, or every child write fails"` — creates a non-unique parent column and asserts the child insert throws `/foreign key mismatch/`.
 - **64-bit identifiers silently rounded at the JavaScript boundary — Trigger:** A row stores `9007199254740993` (2⁵³ + 1) and is read through a default better-sqlite3 statement. **Observable signal:** The returned number is `9007199254740992` with no error, while `safeIntegers(true)` returns `9007199254740993n`. **Blast radius:** Wrong row identity, broken joins and duplicate IDs in JS code handling Snowflake-style keys. **Decision/containment rule:** Enable BigInt reads (`safeIntegers`, `readBigInts`, or `intMode: 'bigint'`) for 64-bit identifiers or store them as `TEXT` when JS consumers must read them as strings. Proof: [`../examples/ts/02-type-system-and-schema.test.ts`](../examples/ts/02-type-system-and-schema.test.ts) › `"negative: by default better-sqlite3 silently rounds to a double; safeIntegers returns BigInt"` — asserts the rounded number and the exact BigInt value.
 
 ## Continuity
@@ -393,41 +439,48 @@ SELECT name FROM pragma_table_list WHERE strict = 1;  -- 3.37+: which tables are
 - **Previous module:** [Module 01: What SQLite Is, Its Architecture, Bindings and the CLI](01-what-sqlite-is-bindings-and-cli.md)
 - **Next module:** [Module 03: The SQL Dialect and Its Modern Features](03-sql-dialect-and-features.md)
 - **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 2, type system and schema discipline.
-- **Cross-track ownership:** [data-systems · Module 01 §2: Normalization Theory: Functional Dependencies to BCNF](../../../architecture/data-systems/modules/01-data-models-and-query-languages.md#2-normalization-theory-functional-dependencies-to-bcnf) owns normalization and key theory; this track adds SQLite manifest typing, affinities, `STRICT`, rowid aliases and foreign-key pragmas.
+- **More about the theory,** optional reading: [data-systems · Module 01 §2: Normalization Theory: Functional Dependencies to BCNF](../../../architecture/data-systems/modules/01-data-models-and-query-languages.md#2-normalization-theory-functional-dependencies-to-bcnf) owns normalization and key theory; this track adds SQLite manifest typing, affinities, `STRICT`, rowid aliases and foreign-key pragmas.
 
 ## Interview Drill
 
 <details><summary>1. A colleague says "SQLite ignores column types." Correct them precisely.</summary>
 
-It does not ignore them; it maps each declared type to one of five affinities by substring rules (INT, then CHAR/CLOB/TEXT, then BLOB or empty, then REAL/FLOA/DOUB, else NUMERIC). Affinity is a _preference_: on store, values are converted to the preferred class when the conversion is lossless, and otherwise stored as given. Types are enforced only in `STRICT` tables, which reject non-coercible values with `SQLITE_CONSTRAINT_DATATYPE`.
+It does not ignore them; it maps each declared type to one of five affinities by substring rules (INT, then CHAR/CLOB/TEXT, then BLOB or empty, then REAL/FLOA/DOUB, else NUMERIC). Affinity is a _preference_: on store, values are converted to the preferred class when the conversion is lossless, and otherwise stored as given. Types are enforced only for a rowid alias and in `STRICT` tables, which reject non-coercible values with `SQLITE_CONSTRAINT_DATATYPE`. More in [1.2 Type affinity: the five rules](#12-type-affinity-the-five-rules).
+
 </details>
 
 <details><summary>2. Why does a column declared <code>STRING</code> lose leading zeros, while <code>VARCHAR</code> does not?</summary>
 
-`VARCHAR` contains "CHAR", so it gets TEXT affinity. `STRING` matches none of the first four rules, so it falls through to NUMERIC affinity, which converts the well-formed numeric text `'0123'` to the integer 123.
+`VARCHAR` contains "CHAR", so it gets TEXT affinity. `STRING` matches none of the first four rules, so it falls through to NUMERIC affinity, which converts the well-formed numeric text `'0123'` to the integer 123. More in [1.2 Type affinity: the five rules](#12-type-affinity-the-five-rules).
+
 </details>
 
 <details><summary>3. What exactly makes a column a rowid alias, and why does it matter for performance?</summary>
 
-Only the declaration `INTEGER PRIMARY KEY` (column or table-constraint form, not `DESC`), with the type spelled `INTEGER`. The column then _is_ the B+tree key, so a lookup by it is one tree search and an insert writes one tree. `INT PRIMARY KEY` or `BIGINT PRIMARY KEY` creates a separate unique index plus a hidden rowid: two B-trees per insert and two searches per lookup.
+Only the declaration `INTEGER PRIMARY KEY` (column or table-constraint form, not `DESC`), with the type spelled `INTEGER`. The column then _is_ the B+tree key, so a lookup by it is one tree search and an insert writes one tree. `INT PRIMARY KEY` or `BIGINT PRIMARY KEY` creates a separate unique index plus a hidden rowid: two B-trees per insert and two searches per lookup. More in [3.1 The rowid](#31-the-rowid).
+
 </details>
 
 <details><summary>4. When is <code>AUTOINCREMENT</code> justified?</summary>
 
-When a deleted ID must never be reassigned, for example because it was published in URLs, invoices or external systems. Without it SQLite uses max(rowid)+1, which reuses the top ID after the newest row is deleted. The cost is a `sqlite_sequence` read and write per insert, and `SQLITE_FULL` at 2⁶³ − 1 instead of random reuse.
+When a deleted ID must never be reassigned, for example because it was published in URLs, invoices or external systems. Without it SQLite uses max(rowid)+1, which reuses the top ID after the newest row is deleted. The cost is a `sqlite_sequence` read and write per insert, and `SQLITE_FULL` at 2⁶³ − 1 instead of random reuse. More in [3.2 Rowid selection](#32-rowid-selection).
+
 </details>
 
 <details><summary>5. When would you choose <code>WITHOUT ROWID</code>?</summary>
 
-For tables with a non-integer or composite primary key and small rows that are mostly accessed by that key, such as many-to-many link tables or key/value tables with text keys. It saves the separate primary-key index and a second search. Avoid it for wide rows, since it stores whole rows in the B-tree, and where you need `last_insert_rowid()` or incremental BLOB I/O.
+For tables with a non-integer or composite primary key and small rows that are mostly accessed by that key, such as many-to-many link tables or key/value tables with text keys. It saves the separate primary-key index and a second search. Avoid it for wide rows, since it stores whole rows in the interior pages too, and where you need `last_insert_rowid()` or incremental BLOB I/O. More in [3.3 WITHOUT ROWID tables](#33-without-rowid-tables).
+
 </details>
 
 <details><summary>6. Your ETL inserted rows with orphaned foreign keys even though the schema declares REFERENCES. How?</summary>
 
-Foreign-key enforcement is per connection and off by default in the library. The ETL's connection (Python, the CLI, or some other tool) never ran `PRAGMA foreign_keys = ON`, or ran it inside a transaction where it is a no-op. Detect with `PRAGMA foreign_key_check`; prevent by setting the pragma in every connection factory and by checking in CI.
+Foreign-key enforcement is per connection and off by default in the library. The ETL's connection (Python, the CLI, or some other tool) never ran `PRAGMA foreign_keys = ON`, or ran it inside a transaction where it is a no-op. Detect with `PRAGMA foreign_key_check`; prevent by setting the pragma in every connection factory and by checking in CI. More in [6. Foreign keys](#6-foreign-keys).
+
 </details>
 
 <details><summary>7. Explain how SQLite decides whether <code>n = '10'</code> is true when <code>n</code> holds the integer 10.</summary>
 
-Before comparing, it applies affinity. `n` is a column with INTEGER affinity and `'10'` is a literal with none, so NUMERIC affinity is applied to the literal, which becomes the integer 10, and the comparison is true. Two literals `'10' = 10` get no conversion, and TEXT is never equal to INTEGER, so that is false.
+Before comparing, it applies affinity. `n` is a column with INTEGER affinity and `'10'` is a literal with none, so NUMERIC affinity is applied to the literal, which becomes the integer 10, and the comparison is true. Two literals `'10' = 10` get no conversion, and TEXT is never equal to INTEGER, so that is false. More in [1.4 Comparison semantics](#14-comparison-semantics).
+
 </details>

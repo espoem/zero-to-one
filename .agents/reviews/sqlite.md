@@ -242,3 +242,85 @@ Ready for Opus final gate.
 - Completed mastery layers in all 12 modules (36 Study Cases, 36 Expert bullets), added `STUDY-PATH.md`, 15 pseudocode markers linked to `examples/ts/lib/`, 3 positive + 3 negative TLA-ts specs with faithful mutants, neutralized tier wording and added complete 76-question scoring key. Track gates and scoped root checks passed (235 TS + 7 Py tests + `test:tla` 0 issues).
 - Modeled stateful specs: `05-lock-states` (`singleWriterHolds`), `06-wal-checkpoint` (`snapshotIsolationHolds`), `10-migrations` (`versionMatchesSchema`).
 - TLA-ts triage: `05-lock-protocol.ts`, `06-wal-model.ts`, `10-migration-state.ts` modeled; `helpers.ts`, `checkpointer.ts`, `file-format.ts`, `fts5-internals.ts`, `migrate.ts`, `retry.ts`, `version-gate.ts`, `write-queue.ts`, `01-choose-engine.ts`, `02-affinity.ts`, `07-plan-tuning.ts`, `09-topology.ts`, `11-decision.ts`, `03-recursive-cte.ts`, `10-online-backup.ts`, `12-mvcc.ts`, test/Python binding integration suites — tla: not applicable — stateless decoders/predicates, thin binding wrappers, or async/DB-bound drivers whose protocol semantics are modeled or covered by node:test/integration suites.
+
+## Refresh to SQLite 3.55 and standalone pass (Opus, `track/data-refresh`) · 2026-12-24
+
+- Versions: SQLite 3.55.0 (official WASM build and Python 3.15.3), 3.54.1 (Node 26.15.1 and better-sqlite3 13.2.0), libSQL 3.45.1 (`@libsql/client` 0.18.0), Turso 0.8.4. Every suite asserts the version of its binding. New development dependency: fast-check 4.10.3, the version of the other tracks.
+- Corrected against primary sources, among others: the "Then vs. Now" table of Module 12; the Hrana description; the retry loop for `BEGIN CONCURRENT`, which had no `await` and is now tested code; write skew under Turso MVCC; rqlite read levels; Litestream 0.5 levels and options; the LiteFS header; D1 sessions; the `fsync` part of Module 10.
+- Standalone: keys and normal forms, order of evaluation, joins, pages and B-trees, transactions, undo and redo, index costs, the event loop and replication terms are now taught in this track. Links to other tracks are marked as optional reading.
+- New: Module 11 § 4.4 with `examples/ts/lib/11-sync-log.ts`. The model `11-sync-log.tla.ts` checks four invariants with two devices and has one seeded bug for each. A property test runs three devices with copies that are edited again, which the model leaves out.
+- New demo: `examples/demo/`, notes that work offline. It has no Compose file, because SQLite needs no server; the test starts Node processes and kills them. 27 seeded bugs were tried. Eight survived the first test and led to stronger tests: transactions on both sides, the identity of a copied file, the base of a second edit, the counter after a new name, the name of a copy, and both cases without a conflict. A complete repetition after the last change of the demo finds all 27.
+- `examples/ts/lib/12-mvcc-retry.ts`: tla: not applicable — a retry loop around one transaction; the engine decides about conflicts, and the test runs against it.
+- `examples/demo/*`: tla: not applicable — SQL and HTTP around the modeled decision; a property test compares them with the modeled code.
+- Not proven by a test: that `synchronous = FULL` and `fullfsync` survive a power cut. The test checks only the settings.
+- Live on 2026-12-24: `test:integration` against a local `sqld` 0.24.33 (1 test, 0 skipped), and the demos of Redis (10), PostgreSQL (12) and SQLite (15) from a clean clone.
+- Read once more for needless complexity: the demos of Redis, PostgreSQL and SQLite. No change.
+- The second gate is the Ember 1.1 council instead of Antigravity Neon (quota); see below.
+
+## Ember council and Claude review
+
+Claude read the README, all modules, the question bank, cheatsheet, glossary, study path, every program, test and TLA-ts spec, and the demo on 2026-12-24. After that, on 2026-12-25, the Ember 1.1 council (single model family) read the corrected modules, the bank and the demo in 171 runs, all complete; the cheatsheet, glossary and study path were not in its input and were only searched for the same errors. Verdict: pass, no confirmed finding is open.
+
+Sources: sqlite.org, the C source in `better-sqlite3`, the documentation of Python, Litestream, Cloudflare and SQLite WASM, and runs on SQLite 3.54.1 and 3.55.0.
+
+| Part | Finding | Resolution |
+| --- | --- | --- |
+| 01 | Two statements about version stamps, `.version` in the Python shell and shared memory databases were wrong. better-sqlite3 has no URI file names, and `memdb` shares a database only with a leading `/` | Fixed, new test |
+| 02 | `APPLY-AFFINITY` left `'1e3'` and `3.0` unchanged in an `INTEGER` column; the code had the same error. `CHECK (typeof(x) …)` runs after the conversion, so it does not refuse `'42'` | Fixed in pseudocode and code. A new test compares the code with SQLite |
+| 03 | `ADD CONSTRAINT … CHECK` and `DROP CONSTRAINT` (3.53) were missing, the sign of `timediff` and the form of `RAISE(IGNORE)` were wrong | Fixed, new test |
+| 04 | A scan reads no overflow pages for columns stored before the large value | Fixed |
+| 05 | The journal checksum covers a sample of bytes, `node:sqlite` is defensive by default, savepoints play the journal forward | Fixed, new test |
+| 06 | Values of the magic number, salts, word order of the checksum, 4062 frames in the first hash block | Fixed, test computes the header checksum and the salts |
+| 07 | Affinity table, partial index with a bound value, invented bytecode listings | Fixed, new tests, listings copied from 3.54.1 |
+| 08 | An aggregate without `inverse` is refused as a window function. Short `LIKE` patterns on a trigram table work with a scan, only `MATCH` finds nothing | Fixed, tests extended |
+| 09 | Python: `autocommit=False` always keeps a transaction open, the legacy mode parses nothing with regular expressions. The busy handler has fixed pauses and no jitter | Fixed |
+| 10 | Pseudocode `MIGRATE` repeated forever when another process had migrated. Litestream commands and terms came from version 0.3. Messages of `integrity_check` were invented, and `chmod 444` does not stop open connections. `VACUUM INTO` accepts an empty file | Fixed. The TypeScript loop was correct |
+| 11 | The browser example used the deprecated Worker1 API in a way that never opened a worker. D1 bookmarks are not documented as signed or as routing, and without a session every query goes to the primary | Fixed |
+| 12 | Limbo became Turso in June 2025, not in January | Fixed |
+| Bank | Q-SQLITE-014 (reason), 046 (the bound value uses the partial index), 062 (option D), 070 (LTX files) | Fixed |
+| Demo, sync log, TLA-ts specs | No error found | No change |
+
+### Council findings
+
+The council marked 356 findings as real and 75 as unsure, in 57 judged files; many repeat one another. All 431 were read. Its 389 remarks marked as style were not. Claude checked each finding that contradicts the text with a run on SQLite 3.54.1 or 3.55.0, in the C source or in the documentation. The model knows older versions only, so many findings call newer behaviour wrong. The table lists what was confirmed and the main rejections; findings that only add a missing qualifier are mostly not listed.
+
+| Part | Finding | Resolution |
+| --- | --- | --- |
+| 10 § 5, `lib/migrate.ts` | Old code that waits for the lock while newer code migrates went on without an error | Fixed: the version is checked again under the lock. A new test fails with the old code |
+| 10 § 5, rebuild harness | A failed `BEGIN IMMEDIATE` left foreign keys off, and `ROLLBACK` could hide the first error | Fixed |
+| 09 § 2, Python example | `transfer_funds` lost money when an account did not exist | Fixed: it checks `rowcount`; run on 3.55.0 |
+| 09 § 4.2 | The probability of a busy lock was the probability of an arrival | Fixed: it is the share of time in which the lock is held |
+| 09 case 3 | A Promise around a synchronous call was said to run in the thread pool of libuv | Fixed: it blocks the event loop |
+| 09 § 6, § 7 | A child of `fork()` was said to inherit locks; loss of NFS locks; "write-after-read" | Fixed (How To Corrupt § 2.7, RFC 7530 § 9.5) |
+| 08 § 2.3, § 5 | `ORDER BY rank` was said to stream the best rows without a sort | Fixed: FTS5 sorts every match in an inner statement (`fts5CursorFirstSorted` in `sqlite3.c`) |
+| 08 § 1 | `node:sqlite` also has `fts4`; `session` is not a virtual table | Fixed, probed |
+| 08 § 7, bank | Extension loading was called off at every layer | Fixed: `db.loadExtension()` of better-sqlite3 needs no switch, only the SQL function is blocked |
+| 01 § 2.1, algorithm | The pseudocode lost the statement after an error | Fixed |
+| 01 § 6 | The notes behind the dot-commands are read as arguments | Fixed with a sentence; confirmed with the CLI 3.50.6 |
+| 01 § 8 | `node:sqlite` ignores `readonly: true` and opens for writing | Fixed: the option is `readOnly`; run on Node 26.15.1 |
+| 01 § 7, 02 § 7, 09 § 2 | The schema was said to be parsed when a connection opens, and limits to go down only | Fixed: it is parsed on first use; `sqlite3_limit()` goes up to the compile-time maximum |
+| 02 § 1, § 3.2, § 4, § 6, § 8 | Date functions and integers, empty `AUTOINCREMENT` table, "every constraint", a balance in a generated column, `STRICT` for leading zeros, `FAIL` in autocommit mode | Fixed |
+| 03 § 2.1, § 4, § 5, § 7 | `LIMIT 0` in the pseudocode, `->` in MySQL, arguments of `strftime()` and `timediff()`, `tbl_name = 'X'` also selects the table, triggers and views follow a rename since 3.25 | Fixed |
+| 04 § 3, § 7, § 8 | `FULL` and `INCREMENTAL` can be switched at any time; `dbstat` leaves out free pages; 4096 was fixed in the query; missing trailing columns are not NULL | Fixed |
+| 05 § 2, § 4, § 5, expert case | Journal segments, spill before the commit, reason for the deadlock | Fixed |
+| 06 § 1, § 3, § 4, § 5, § 6 | `BEGIN-READ` did not check the header again; one frame too many in `COMMIT-WAL`; `wal_autocheckpoint = 0`; loss with `NORMAL` counted in milliseconds; `-shm` can be deleted | Fixed |
+| 07 § 5, § 10 | The automatic index is built inside the outer loop; the range column was always put before the `ORDER BY` columns; a unique index must not get extra columns | Fixed, first point from `EXPLAIN` |
+| 10 § 1, § 3, § 6 | Order of `fsync` and `COMMIT` in the diagram; `iterdump()` opens no transaction; when a change conflicts; the exit code of the restore drill | Fixed |
+| 11 § 2, § 4 | Arrows for the lease of LiteFS and the replication of D1; a partition in Raft; columns of `__crsql_clock` and the rule for equal versions; the example with the cursor; an empty bookmark | Fixed after `create_crr.rs`, `changes_vtab_write.rs` and the LiteFS proxy page |
+| 12 § 3.6, bank Q-076 | `lag`, `lead`, `ntile`, `cume_dist`, `percent_rank`, custom frames and `FILTER` run on Turso 0.8.4, although its COMPAT.md lists them as missing | Fixed with a new test |
+| 12 § 2.2, § 4, expert cases | `CHECK (vector_extract(…))` does not check a length; no column `category`; an unknown account passed the check; "uncontended" for "contended" | Fixed; the new `CHECK` was run on libSQL |
+| Bank Q-070 and others | A restored file beside the old `-wal`; the update trigger that never inserts; `INTEGER PRIMARY KEY` as an exact spelling, although a table constraint or lower case works too; no word about `ANALYZE` in the question on index prefixes | Fixed |
+| Demo README | Files to delete at the end; what a power cut on the server costs; one answer holds at most 100 entries, not everything | Fixed, no change to the program |
+| 02 § 3.3, 04 case 2 | Interior pages of a `WITHOUT ROWID` table hold only the key | Rejected: whole cells move up (`balance_nonroot` in `sqlite3.c`) |
+| 01, 09 | `THREADSAFE=2` means serialized; better-sqlite3 has no `db.explain()` | Rejected: compile options and a run |
+| 01 § 7 | The limit for a string is 2³¹ − 1 | Rejected: the limits page says 2³¹ − 3; the comment in the source still has the old number |
+| 03 | `UPDATE … FROM` runs once per match and refuses an alias; `'floor'` must stand first; `group_concat` has no inverse; `RETURNING` deletes only one row at the first step | Rejected: runs and `groupConcatInverse` |
+| 05, bank | The journal header has checksums at offset 28; the page checksum runs on from page to page | Rejected: file format § 3; `pager_cksum` |
+| 06 | Header copies of 56 bytes; the lookup stops at the first match; `RESTART` rewrites the header | Rejected: `WalIndexHdr`, `walFindFrame`; the log keeps its length after `RESTART` |
+| 07 | `case_sensitive_like` is not deprecated; `nEq[0]` is the size of the index; a bound parameter never uses `LIKE` or a partial index | Rejected: pragma page; `sqlite_stat4` and plans of 3.54.1 |
+| 08 | R\*Tree rounds to the nearest float; edge and inside of `geopoly_contains_point` are swapped; `detail=column` accepts phrases; an empty quoted phrase is an error | Rejected: runs |
+| 10 | `cksumvfs` uses 4 bytes; `quick_check` ignores `CHECK`; writes through the same connection restart a backup; `serialize()` misses the WAL | Rejected: cksumvfs page, runs, `sqlite3_backup_step` page |
+| 11 | `opfs-sahpool` needs COOP/COEP and is the default of `OpfsDb`; `OpfsDb` opens asynchronously | Rejected: persistence page of SQLite WASM |
+| 12 | `uuidv7()` instead of `uuid7()`, no time in `turso_cdc`, a synchronous API, `VACUUM INTO` missing, no `tx.batch()` | Rejected: runs on Turso 0.8.4 and `@libsql/client` 0.18.0 |
+| Demo | A copied device file repeats a change; the test sends `undefined`; one request carries all pending changes | Rejected: the server stops the list at the first refused change (run with a copied file); `fc.option` gives `null`; `pending()` limits count and bytes |
+| Demo (unsure) | Edits that continue over several rounds; `kills >= 3` depends on the speed of the machine; 413 before the whole body is read | Kept: the checked model and the property test cover the first; the second fails loudly and proves that kills happened; a test asserts the 413 |

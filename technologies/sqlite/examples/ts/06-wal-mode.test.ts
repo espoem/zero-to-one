@@ -248,6 +248,14 @@ describe('durability settings and the WAL file format', () => {
       magic === 0x377f0682 || magic === 0x377f0683,
       'checksum byte order flag in the low bit',
     );
+    // The low bit names the byte order of the checksum words: 1 is big-endian, 0 is little-endian.
+    const littleEndian = (magic & 1) === 0;
+    let [s0, s1] = [0, 0];
+    for (let i = 0; i < 24; i += 8) {
+      s0 = (s0 + dv.getUint32(i, littleEndian) + s1) >>> 0;
+      s1 = (s1 + dv.getUint32(i + 4, littleEndian) + s0) >>> 0;
+    }
+    assert.deepEqual([dv.getUint32(24), dv.getUint32(28)], [s0, s1], 'header checksum');
     assert.equal(dv.getUint32(4), 3007000, 'WAL format version');
     assert.equal(dv.getUint32(8), 4096, 'page size');
     const frames = (buf.length - 32) / (4096 + 24);
@@ -260,6 +268,12 @@ describe('durability settings and the WAL file format', () => {
     }
     assert.equal(commits.at(-1), frames - 1, 'the last frame is a commit frame');
     assert.ok(commits.length >= 2, 'one commit frame per transaction');
+
+    w!.pragma('wal_checkpoint(RESTART)');
+    w!.exec('UPDATE t SET v = 8 WHERE id = 1');
+    const reset = readFileSync(`${path}-wal`);
+    assert.equal(reset.readUInt32BE(16), (dv.getUint32(16) + 1) >>> 0, 'salt-1 is increased');
+    assert.notEqual(reset.readUInt32BE(20), dv.getUint32(20), 'salt-2 is random');
   });
 
   test('locking_mode=EXCLUSIVE before entering WAL: no shared-memory file at all', () => {

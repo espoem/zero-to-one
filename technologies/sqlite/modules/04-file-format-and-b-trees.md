@@ -1,14 +1,18 @@
 # Module 04: The File Format and B-Trees
 
-The SQLite database file is a public, stable, documented format ([fileformat2](https://www.sqlite.org/fileformat2.html)). Every version since 3.0.0 (2004) can read it, and the developers have committed to keeping it readable through 2050. Because the format is so stable, it can be taught byte by byte, and every claim can be proven by decoding files that SQLite wrote. This module does exactly that: [`examples/ts/file-format.ts`](../examples/ts/lib/file-format.ts) is a ~200-line reader that decodes the header, B-tree pages, cells, varints and records, and [`examples/ts/04-file-format-and-b-trees.test.ts`](../examples/ts/04-file-format-and-b-trees.test.ts) checks it against real databases.
+The SQLite database file is a public, stable, documented format ([fileformat2](https://www.sqlite.org/fileformat2.html)). Every later version can read the files of 3.0.0 (2004), and the developers have committed to keeping it readable through 2050. Because the format is so stable, it can be taught byte by byte, and every claim can be proven by decoding files that SQLite wrote. This module does exactly that: [`examples/ts/lib/file-format.ts`](../examples/ts/lib/file-format.ts) is a ~200-line reader that decodes the header, B-tree pages, cells, varints and records, and [`examples/ts/04-file-format-and-b-trees.test.ts`](../examples/ts/04-file-format-and-b-trees.test.ts) checks it against real databases.
 
-> **Owned elsewhere.** The theory of slotted pages, B-trees versus B+trees, and the read/write/space amplification trade-off is taught in [data-systems Module 02 § 1](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#1-physical-page-organization-the-slotted-page-architecture) and [§ 2](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#2-in-place-update-engines-b-trees-btrees-and-b-link-trees). Buffer-pool theory is in [data-systems Module 04](../../../architecture/data-systems/modules/04-buffer-management-and-operating-system-io.md). This module is the SQLite realisation.
+> **More about the theory,** optional reading. You do not need it for this track. The theory of slotted pages, B-trees versus B+trees, and the read/write/space amplification trade-off is taught in [data-systems Module 02 § 1](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#1-physical-page-organization-the-slotted-page-architecture) and [§ 2](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#2-in-place-update-engines-b-trees-btrees-and-b-link-trees). Buffer-pool theory is in [data-systems Module 04](../../../architecture/data-systems/modules/04-buffer-management-and-operating-system-io.md). This module is the SQLite realisation.
 
 ---
 
 ## 1. Formal model: a file is an array of pages
 
-A database file is a sequence of equal-size **pages**, numbered from 1. The page size _P_ is a power of two between 512 and 65,536 bytes; the default has been **4096 since 3.12.0** (2016; it was 1024 before). The file size is always _P_ × page count, which the test checks against the header.
+**Why pages and trees.** A disk reads and writes blocks, not single rows. A database therefore keeps its data in **pages**, and the number of pages that a query touches decides its speed. A page stores rows of different lengths with a **slot array**: a list of short pointers grows from the front, the rows grow from the back, and free space lies between them. A row can then move inside the page while its slot number stays the same.
+
+To find one row without reading all pages, the pages form a **B-tree**. Every node is one page with many sorted keys, so the tree is wide and only three or four levels deep. All leaves have the same depth. A full page splits in two and gives its parent one more key. In a plain B-tree, rows live in all nodes. In a **B+tree**, rows live only in the leaves, and the inner nodes hold just keys. More keys fit into a page, so the tree is lower.
+
+A database file is a sequence of equal-size **pages**, numbered from 1. The page size _P_ is a power of two between 512 and 65,536 bytes; the default has been **4096 since 3.12.0** (2016; it was 1024 before). The file size is always _P_ × page count, which the test checks against the header. In WAL mode this holds after a complete checkpoint.
 
 Every page has exactly one role at any moment:
 
@@ -35,7 +39,7 @@ All multi-byte integers in the format are **big-endian**. The fields that matter
 | 16 | 2 | Page size | The value 1 means 65,536. Proven: 4096. |
 | 18 / 19 | 1 / 1 | File-format write / read version | 1 = legacy rollback journal, 2 = WAL. Proven: switching to WAL sets both to 2. |
 | 20 | 1 | Reserved bytes per page | Space at the end of every page for encryption or checksum VFSes. The _usable_ size U = P − reserved. |
-| 24 | 4 | File change counter | Incremented on every commit in rollback mode (proven). In WAL mode it is not reliably incremented, because change detection uses the wal-index instead. |
+| 24 | 4 | File change counter | Incremented on every commit that writes, in rollback mode (proven). In WAL mode it is not reliably incremented, because change detection uses the wal-index instead. |
 | 28 | 4 | In-header database size (pages) | Trusted only if offset 92 equals offset 24. |
 | 32 | 4 | First freelist trunk page |  |
 | 36 | 4 | Total freelist pages | Equals `PRAGMA freelist_count` (proven). |
@@ -84,16 +88,16 @@ Three details matter for performance:
 
 ### 3.1 From pages on disk to pages in memory
 
-The B-tree layer never touches the file directly. It asks the **pager** for page _n_, and the pager returns it from its **page cache** or reads it through the VFS. The SQLite realisation of buffer-pool theory ([data-systems Module 04 § 2](../../../architecture/data-systems/modules/04-buffer-management-and-operating-system-io.md#2-buffer-pool-architecture-frames-hash-tables-and-page-latches)) has a few distinctive properties:
+The B-tree layer never touches the file directly. It asks the **pager** for page _n_, and the pager returns it from its **page cache** or reads it through the VFS. The cache of SQLite has a few distinctive properties:
 
 | Knob | Meaning | Default |
 | --- | --- | --- |
 | `PRAGMA cache_size = N` | Per **connection**, not per process. Positive N = pages; negative N = KiB. | −2000 (≈ 2 MiB); better-sqlite3 builds with −16000 |
-| `PRAGMA mmap_size = bytes` | Read pages through a memory map instead of `read()`; writes still go through the pager. | 0 (off) in both Node builds |
+| `PRAGMA mmap_size = bytes` | Read pages through a memory map instead of `read()`; writes still go through the pager. | 0 (off) in both Node builds. The upper limit is 64 GiB since 3.55.0 |
 | `PRAGMA temp_store` | Where temp tables, sorter spill and transient indexes live: `DEFAULT`, `FILE`, `MEMORY`. | build-dependent (`TEMP_STORE=1`: file unless overridden) |
 | `PRAGMA cache_spill` | Whether a large transaction may write dirty pages to the file before commit (needs an exclusive lock early). | on |
 
-Three consequences follow. First, each connection has a **private cache**, so ten connections in one process cache the same hot pages ten times, and they all rely on the OS page cache underneath. This double buffering is accepted by design, because SQLite is an embedded library that cannot assume it owns the machine's memory. Second, when another connection commits, a connection's cache may be stale. In rollback mode it detects this through the file change counter (offset 24), and in WAL mode through the wal-index. Third, `mmap_size` trades a copy per read for the risks analysed in [data-systems Module 04 § 4](../../../architecture/data-systems/modules/04-buffer-management-and-operating-system-io.md#4-the-mmap-anti-pattern-for-database-engines). An I/O error on a mapped page arrives as a signal (`SIGBUS`), not as an error code, so many deployments leave it off.
+Three consequences follow. First, each connection has a **private cache**, so ten connections in one process cache the same hot pages ten times, and they all rely on the OS page cache underneath. This double buffering is accepted by design, because SQLite is an embedded library that cannot assume it owns the machine's memory. Second, when another connection commits, a connection's cache may be stale. In rollback mode it detects this through the file change counter (offset 24), and in WAL mode through the wal-index. Third, `mmap_size` trades a copy per read for these risks. An I/O error on a mapped page arrives as a signal (`SIGBUS`), not as an error code, so many deployments leave it off.
 
 ---
 
@@ -140,7 +144,7 @@ TABLE-SEARCH(root, target_rowid)
   7  return cell i's payload (following the overflow chain if needed), or NOT FOUND
 ```
 
-Cost: one page read per level. Fan-out for a table interior page is high, because an interior cell is only a 4-byte pointer and a rowid varint: a 4096-byte page holds a few hundred children. A billion-row table is about four levels deep. Insert-heavy workloads with monotonically increasing rowids append to the right-most leaf, and SQLite has a special _balance-quick_ path for that case, which is why `INTEGER PRIMARY KEY` auto-assignment is the fastest insert pattern. Random keys (UUIDv4 as `TEXT PRIMARY KEY`) split pages all over the tree; the general cost is analysed in [data-systems Module 02 § 7](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#7-production-failure-modes-and-anti-patterns).
+Cost: one page read per level. Fan-out for a table interior page is high, because an interior cell is only a 4-byte pointer and a rowid varint: a 4096-byte page holds a few hundred children. A billion-row table is about four levels deep. Insert-heavy workloads with monotonically increasing rowids append to the right-most leaf, and SQLite has a special _balance-quick_ path for that case, which is why `INTEGER PRIMARY KEY` auto-assignment is the fastest insert pattern. Random keys (UUIDv4 as `TEXT PRIMARY KEY`) split pages all over the tree of their index; every insert then reads and dirties another page, half-empty pages stay behind, and the cache helps less. Prefer an integer key, or a key that grows with time, such as UUIDv7.
 
 ---
 
@@ -195,7 +199,7 @@ Consequences of this format:
 - **The type is per value, in the record header.** This is the physical basis of manifest typing ([Module 02](./02-type-system-and-schema.md#1-values-storage-classes-and-dynamic-typing)).
 - **Integers are stored in the smallest width that fits**, so `INTEGER` columns of small values are compact without any `SMALLINT` declaration.
 - **Columns are located by walking the header.** Reading column _k_ requires decoding the first _k_ serial types. Wide tables pay for that on every access to their last columns.
-- **Trailing NULL columns can be omitted** from the record entirely. That is how `ALTER TABLE ADD COLUMN` works without rewriting the table: old records are simply shorter, and missing columns read as their default.
+- **Trailing columns can be missing** from the record. That is how `ALTER TABLE ADD COLUMN` works without rewriting the table: old records are simply shorter, and missing columns read as their default.
 
 ---
 
@@ -257,7 +261,7 @@ The test shows the file shrinking to under a tenth of its size and `freelist_cou
 | `FULL` (1) | At every commit, free pages are moved to the end of the file and the file is truncated. | Pointer-map pages, extra page moves on every commit, and **more fragmentation** (it moves pages but never defragments). |
 | `INCREMENTAL` (2) | Free pages are tracked; `PRAGMA incremental_vacuum(N)` releases up to N of them on demand. | Pointer-map pages; you choose when to pay. |
 
-The mode is stored in the header (offsets 52 and 64) and can only be chosen **before the first table is created**, or changed later with a full `VACUUM` (proven both ways). The test enables `INCREMENTAL` and shows `incremental_vacuum(10)` releasing exactly 10 pages. Neither mode is a substitute for `VACUUM`: they reclaim space but leave tables fragmented across the file.
+The mode is stored in the header (offsets 52 and 64) and can only be chosen **before the first table is created**, or changed later with a full `VACUUM` (proven both ways). Only the switch between `FULL` and `INCREMENTAL` works at any time. The test enables `INCREMENTAL` and shows `incremental_vacuum(10)` releasing exactly 10 pages. Neither mode is a substitute for `VACUUM`: they reclaim space but leave tables fragmented across the file.
 
 ---
 
@@ -276,21 +280,21 @@ Rule of thumb: keep 4096 unless measurements show otherwise. Changing it require
 
 ## 9. Measuring space: dbstat and `.diskused`
 
-The [`dbstat` virtual table](https://www.sqlite.org/dbstat.html) (compile option `SQLITE_ENABLE_DBSTAT_VTAB`; enabled in better-sqlite3 and `node:sqlite`) returns one row per page with its owning object, path in the tree, page type (`internal`, `leaf`, `overflow`), cell count, payload, unused bytes and more:
+The [`dbstat` virtual table](https://www.sqlite.org/dbstat.html) (compile option `SQLITE_ENABLE_DBSTAT_VTAB`; enabled in better-sqlite3 and `node:sqlite`) returns one row per B-tree page (free pages and pointer-map pages are left out) with its owning object, path in the tree, page type (`internal`, `leaf`, `overflow`), cell count, payload, unused bytes and more:
 
 ```sql
 SELECT name, count(*) AS pages, sum(payload) AS payload, sum(unused) AS unused,
-       round(100.0 * sum(unused) / (count(*) * 4096), 1) AS pct_unused
+       round(100.0 * sum(unused) / sum(pgsize), 1) AS pct_unused
 FROM dbstat GROUP BY name ORDER BY pages DESC;
 ```
 
 The test proves that `count(*) FROM dbstat` equals `page_count − freelist_count`: every in-use page belongs to exactly one object.
 
-In the 3.54 CLI, `.diskused` produces the per-object report that `sqlite3_analyzer` used to produce. The analyzer binary is deprecated, and 3.54 is the last release to ship it.
+In the 3.54 CLI, `.diskused` produces the per-object report that `sqlite3_analyzer` used to produce. The analyzer binary is deprecated since 3.54.
 
 ## 9a. Lab: decode a row by hand
 
-The reader in [`examples/ts/file-format.ts`](../examples/ts/lib/file-format.ts) is small enough to read in one sitting. The core of the record decoder:
+The reader in [`examples/ts/lib/file-format.ts`](../examples/ts/lib/file-format.ts) is small enough to read in one sitting. The core of the record decoder:
 
 ```ts
 export function parseRecord(
@@ -328,8 +332,6 @@ Exercises that extend the reader (each is a few lines):
 2. Walk an interior table page recursively and count all rows; compare with `count(*)`.
 3. Walk the freelist from header offset 32 and compare with `PRAGMA freelist_count`.
 4. Decode `sqlite_schema` (page 1) to list every object's name and root page without SQL.
-
----
 
 ---
 
@@ -391,41 +393,48 @@ The file format itself has not changed incompatibly since 3.0.0. Newer features 
 - **Previous module:** [Module 03: The SQL Dialect and Its Modern Features](03-sql-dialect-and-features.md)
 - **Next module:** [Module 05: Transactions, Locking and the Rollback Journal](05-transactions-locking-and-rollback-journal.md)
 - **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — ordered route stop 4, the physical file format.
-- **Cross-track ownership:** [data-systems · Module 02 §1: Physical Page Organization: The Slotted-Page Architecture](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#1-physical-page-organization-the-slotted-page-architecture) and [data-systems · §2: In-Place Update Engines: B-Trees, B+Trees, and B-Link Trees](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#2-in-place-update-engines-b-trees-btrees-and-b-link-trees) own slotted-page and B-tree theory; this track adds SQLite's byte-level header, varints, records, overflow pages and freelist.
+- **More about the theory,** optional reading: [data-systems · Module 02 §1: Physical Page Organization: The Slotted-Page Architecture](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#1-physical-page-organization-the-slotted-page-architecture) and [data-systems · §2: In-Place Update Engines: B-Trees, B+Trees, and B-Link Trees](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md#2-in-place-update-engines-b-trees-btrees-and-b-link-trees) own slotted-page and B-tree theory; this track adds SQLite's byte-level header, varints, records, overflow pages and freelist.
 
 ## Interview Drill
 
 <details><summary>1. Why is a rowid table a B+tree but an index a B-tree, and what does that cost?</summary>
 
-Table B-trees store row data only in leaves; interior pages hold just child pointers and integer divider keys, so fan-out is very high and trees are shallow. Index B-trees store the full key record (index columns plus rowid) in interior cells as well. Keys there are arbitrary records, so fan-out is lower. A secondary-index lookup costs a search in the index to find the rowid, then a search in the table, unless the index covers all the needed columns.
+Table B-trees store row data only in leaves; interior pages hold just child pointers and integer divider keys, so fan-out is very high and trees are shallow. Index B-trees store the full key record (index columns plus rowid) in interior cells as well. Keys there are arbitrary records, so fan-out is lower. A secondary-index lookup costs a search in the index to find the rowid, then a search in the table, unless the index covers all the needed columns. More in [4. Table B+trees and index B-trees](#4-table-btrees-and-index-b-trees).
+
 </details>
 
 <details><summary>2. Where is the value of an <code>INTEGER PRIMARY KEY</code> column stored?</summary>
 
-In the table B-tree cell as the rowid key (a varint before the payload). In the record itself the column is stored as NULL (serial type 0) to avoid duplication. That is why the alias costs nothing and why lookups by it are a single tree search.
+In the table B-tree cell as the rowid key (a varint before the payload). In the record itself the column is stored as NULL (serial type 0) to avoid duplication. That is why the alias costs nothing and why lookups by it are a single tree search. More in [4. Table B+trees and index B-trees](#4-table-btrees-and-index-b-trees).
+
 </details>
 
 <details><summary>3. Explain the record format, and why <code>ALTER TABLE ADD COLUMN</code> is O(1).</summary>
 
-A record is a header (a varint header size, then one serial-type varint per column) followed by the values with no separators. Serial types encode both type and length, including zero-byte constants for 0 and 1. Records may be shorter than the current column count: missing trailing columns read as their declared default. Adding a column therefore only edits the schema text; existing records are not rewritten.
+A record is a header (a varint header size, then one serial-type varint per column) followed by the values with no separators. Serial types encode both type and length, including zero-byte constants for 0 and 1. Records may be shorter than the current column count: missing trailing columns read as their declared default. Adding a column therefore only edits the schema text; existing records are not rewritten. More in [5.2 Records](#52-records).
+
 </details>
 
 <details><summary>4. A table stores 2 MB images in a <code>BLOB</code> column next to metadata. Queries on the metadata are slow. Why, and what do you change?</summary>
 
-Each image overflows into a chain of about 500 pages. Columns stored after the blob in the record can only be reached by following that chain, and even scanning rows pulls overflow pages through the cache. Move the blob to the last column or to a side table keyed by the same id, or store large images as files with paths in the database.
+Each image overflows into a chain of about 500 pages. Columns stored after the blob in the record can only be reached by following that chain, so a scan that reads such a column loads every chain. A scan of columns stored before the blob does not touch the overflow pages. Move the blob to the last column or to a side table keyed by the same id, or store large images as files with paths in the database. More in [6. Overflow pages](#6-overflow-pages).
+
 </details>
 
 <details><summary>5. What exactly does <code>VACUUM</code> do, and what are its operational risks?</summary>
 
-It rebuilds the database into a temporary database in B-tree order and copies it back transactionally, removing free pages and fragmentation. Risks: it needs up to twice the database size in free space, holds the write lock for the whole run, can renumber implicit rowids, and rewrites every page, which also means a large WAL or journal. `VACUUM INTO` writes the compacted copy elsewhere without touching the original.
+It rebuilds the database into a temporary database in B-tree order and copies it back transactionally, removing free pages and fragmentation. Risks: it needs up to twice the database size in free space, holds the write lock for the whole run, can renumber implicit rowids, and rewrites every page, which also means a large WAL or journal. `VACUUM INTO` writes the compacted copy elsewhere without touching the original. More in [7.2 VACUUM](#72-vacuum).
+
 </details>
 
 <details><summary>6. When would you choose <code>auto_vacuum = INCREMENTAL</code> over <code>FULL</code> or <code>NONE</code>?</summary>
 
-When the file must give space back (mobile apps, embedded devices) but you want to control when that work happens. INCREMENTAL frees pages only when you call `PRAGMA incremental_vacuum(N)`, for example when the app is idle. FULL does it on every commit, adding latency and fragmentation. NONE is best for servers where the file will grow back anyway. It must be set before the first table is created, or applied later with a full `VACUUM`.
+When the file must give space back (mobile apps, embedded devices) but you want to control when that work happens. INCREMENTAL frees pages only when you call `PRAGMA incremental_vacuum(N)`, for example when the app is idle. FULL does it on every commit, adding latency and fragmentation. NONE is best for servers where the file will grow back anyway. It must be set before the first table is created, or applied later with a full `VACUUM`; only a switch between FULL and INCREMENTAL works at any time. More in [7.3 auto_vacuum](#73-auto_vacuum).
+
 </details>
 
 <details><summary>7. How do you find which table or index is using the most space?</summary>
 
-Query the `dbstat` virtual table grouped by `name` for pages, payload and unused bytes, or run `.diskused` in the 3.54 CLI (which replaces `sqlite3_analyzer`). Compare `PRAGMA freelist_count` against `page_count` for reclaimable space.
+Query the `dbstat` virtual table grouped by `name` for pages, payload and unused bytes, or run `.diskused` in the 3.54 CLI (which replaces `sqlite3_analyzer`). Compare `PRAGMA freelist_count` against `page_count` for reclaimable space. More in [9. Measuring space: dbstat and `.diskused`](#9-measuring-space-dbstat-and-diskused).
+
 </details>

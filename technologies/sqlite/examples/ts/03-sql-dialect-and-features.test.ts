@@ -2,6 +2,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
+import sqlite3InitModule from '@sqlite.org/sqlite-wasm';
 import { open, scalar, errorCode, BUNDLED } from './lib/helpers.ts';
 import { evalRecursiveCte, type CteRow } from './lib/03-recursive-cte.ts';
 
@@ -264,7 +265,7 @@ describe('date and time', () => {
     assert.equal(scalar(db, "SELECT date('2026-01-01', '+1 fortnight')"), null);
   });
 
-  test('3.54 modifiers: end of month/year/day and weekday -N (node:sqlite bundles 3.54.0)', () => {
+  test('3.54 modifiers: end of month/year/day and weekday -N (node:sqlite bundles 3.54.1)', () => {
     const db = new DatabaseSync(':memory:');
     const v = (db.prepare('SELECT sqlite_version() AS v').get() as { v: string }).v;
     assert.equal(v, BUNDLED.nodeSqlite);
@@ -325,6 +326,21 @@ describe('ALTER TABLE', () => {
       'SQLITE_CONSTRAINT_NOTNULL',
     );
     db.exec('ALTER TABLE t ALTER COLUMN a DROP NOT NULL; INSERT INTO t VALUES (NULL)');
+  });
+
+  test('ADD CONSTRAINT (3.53+) adds a CHECK after validating the rows, but no UNIQUE', () => {
+    const db = open();
+    db.exec('CREATE TABLE t(a); INSERT INTO t VALUES (1), (-1)');
+    const add = () => db.exec('ALTER TABLE t ADD CONSTRAINT positive CHECK (a > 0)');
+    assert.throws(add, /constraint/i);
+    db.exec('DELETE FROM t WHERE a < 0');
+    add();
+    assert.equal(
+      errorCode(() => db.exec('INSERT INTO t VALUES (-1)')),
+      'SQLITE_CONSTRAINT_CHECK',
+    );
+    db.exec('ALTER TABLE t DROP CONSTRAINT positive; INSERT INTO t VALUES (-1)');
+    assert.throws(() => db.exec('ALTER TABLE t ADD CONSTRAINT u UNIQUE (a)'), /syntax error/);
   });
 
   test('the 12-step rebuild changes a column type and keeps referencing children intact', () => {
@@ -477,4 +493,66 @@ test('recursive CTE fixpoint: UNION terminates cycles while UNION ALL needs a bo
     evalRecursiveCte([1], (x) => children[Number(x)] ?? [], false),
     [1, 2, 3, 4],
   );
+});
+
+test('3.55: a JSON5 key may be a keyword, and renaming a column of a USING join is refused', async () => {
+  const { oo1 } = await sqlite3InitModule();
+  const wasm = new oo1.DB(':memory:', 'c');
+  const native = open();
+  assert.equal(wasm.selectValue(`SELECT json('{Infinity: 1}')`), '{"Infinity":1}');
+  assert.throws(() => scalar(native, `SELECT json('{Infinity: 1}')`), /malformed JSON/);
+
+  const schema = `CREATE TABLE a(id, x); CREATE TABLE b(id, y);
+    CREATE VIEW v AS SELECT * FROM a JOIN b USING (id);`;
+  const rename = 'ALTER TABLE a RENAME COLUMN id TO k';
+  wasm.exec(schema);
+  assert.throws(() => wasm.exec(rename), /cannot rename id because it appears in a USING clause/);
+  native.exec(schema);
+  assert.throws(() => native.exec(rename), /error in view v after rename/);
+  wasm.close();
+});
+
+test('WHERE sees SELECT aliases in SQLite, but no aggregates', () => {
+  const db = open();
+  db.exec(
+    "CREATE TABLE sale(shop TEXT, amount INTEGER); INSERT INTO sale VALUES ('A', 5), ('A', 7), ('B', 9)",
+  );
+  assert.equal(scalar(db, 'SELECT amount * 2 AS total FROM sale WHERE total > 15'), 18);
+  assert.throws(
+    () => db.prepare('SELECT shop FROM sale WHERE count(*) > 1'),
+    /misuse of aggregate/,
+  );
+  assert.equal(scalar(db, 'SELECT shop FROM sale GROUP BY shop HAVING count(*) > 1'), 'A');
+});
+
+test('a filter in WHERE drops the unmatched rows of a LEFT JOIN', () => {
+  const db = open();
+  db.exec(`
+    CREATE TABLE customers(id INTEGER, name TEXT);
+    CREATE TABLE orders(id INTEGER, customer_id INTEGER, status TEXT);
+    INSERT INTO customers VALUES (1, 'Ada'), (2, 'Ben');
+    INSERT INTO orders VALUES (10, 1, 'paid');`);
+  const join = 'SELECT name, o.id FROM customers c LEFT JOIN orders o ON o.customer_id = c.id';
+  const rows = (rest: string) => db.prepare(`${join} ${rest} ORDER BY name`).raw().all();
+  assert.deepEqual(rows("WHERE o.status = 'paid'"), [['Ada', 10]]);
+  assert.deepEqual(rows("AND o.status = 'paid'"), [
+    ['Ada', 10],
+    ['Ben', null],
+  ]);
+});
+
+test('joining two child tables doubles both sums', () => {
+  const db = open();
+  db.exec(`
+    CREATE TABLE lines(order_id INTEGER, price INTEGER);
+    CREATE TABLE payments(order_id INTEGER, amount INTEGER);
+    INSERT INTO lines VALUES (1, 30), (1, 70);
+    INSERT INTO payments VALUES (1, 40), (1, 60);`);
+  const row = (sql: string) => db.prepare(sql).raw().get();
+  const wrong = 'SELECT sum(price), sum(amount) FROM lines JOIN payments USING (order_id)';
+  assert.deepEqual(row(wrong), [200, 200]);
+  const right = `SELECT total, paid
+    FROM (SELECT order_id, sum(price) AS total FROM lines GROUP BY order_id)
+    JOIN (SELECT order_id, sum(amount) AS paid FROM payments GROUP BY order_id) USING (order_id)`;
+  assert.deepEqual(row(right), [100, 100]);
 });

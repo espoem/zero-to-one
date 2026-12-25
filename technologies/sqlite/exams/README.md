@@ -8,9 +8,9 @@
 | --- | --- | --- | --- | --- |
 | Backend / database engineering interview, SQLite deep-dive | none (industry practice) | active | Several 45–60 minute rounds: (1) internals Q&A (file format, B-trees, journal and WAL, locking, planner); (2) concurrency and failure-mode scenarios; (3) hands-on SQL or code with a real database; (4) system design, where "should this be SQLite, libSQL/Turso or PostgreSQL?" is a typical sub-question | SQLite 3.54.x; libSQL 3.45.1 base; Turso Database 0.8.x |
 
-The academic anchor for the storage and transaction theory (CMU 15-445/645) is taught in [architecture/data-systems](../../../architecture/data-systems/README.md); this bank tests the SQLite realisation.
+The academic anchor for the storage and transaction theory (CMU 15-445/645) is optional reading in [architecture/data-systems](../../../architecture/data-systems/README.md); this bank tests the SQLite realisation.
 
-**Exam delta:** none. With no certification, there is no exam product version to diverge from. Questions must state version-dependent behaviour explicitly (for example "in SQLite 3.54" or "in better-sqlite3 13.0.3, which bundles 3.53.4").
+**Exam delta:** none. With no certification, there is no exam product version to diverge from. Questions must state version-dependent behaviour explicitly (for example "in SQLite 3.54" or "in better-sqlite3 13.2.0, which bundles 3.54.1").
 
 ## 2. Domain → module coverage matrix
 

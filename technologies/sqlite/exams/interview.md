@@ -76,11 +76,11 @@ A developer writes `SELECT "user_nmae" FROM users` (a typo). In the Python REPL 
 
 Which statements about the bindings pinned in this track are true? (Select all that apply.)
 
-- A) better-sqlite3 13.0.3 opens WAL databases with `synchronous = NORMAL`.
-- B) `node:sqlite` in Node 26.12.1 enforces foreign keys by default.
+- A) better-sqlite3 13.2.0 opens WAL databases with `synchronous = NORMAL`.
+- B) `node:sqlite` in Node 26.15.1 enforces foreign keys by default.
 - C) Stock Python 3.15.3 `sqlite3` rejects double-quoted string literals.
-- D) better-sqlite3 13.0.3 includes the CLI-only `generate_series` table-valued function.
-- E) `node:sqlite` in Node 26.12.1 bundles SQLite 3.54.0.
+- D) better-sqlite3 13.2.0 includes the CLI-only `generate_series` table-valued function.
+- E) `node:sqlite` in Node 26.15.1 bundles SQLite 3.54.1.
 
 <details><summary>Answer</summary>
 
@@ -103,7 +103,7 @@ A service runs `DROP TABLE tmp_report` and gets an error although `busy_timeout`
 
 <details><summary>Answer</summary>
 
-**B.** `SQLITE_LOCKED` is a conflict inside the same connection (or shared cache). No other connection can release anything, so no timeout helps.
+**B.** `SQLITE_LOCKED` is a conflict inside the same connection (with a shared cache, also between its connections). SQLite does not call the busy handler for it, so no timeout helps.
 
 - Why not A: `SQLITE_BUSY` means a different connection holds a conflicting file lock.
 - Why not C and D: nothing indicates damage or a read-only handle.
@@ -113,9 +113,9 @@ A service runs `DROP TABLE tmp_report` and gets an error although `busy_timeout`
 
 ### Q-SQLITE-005 · Version gate · difficulty 3 · hands-on
 
-Write a startup check that refuses to run on SQLite versions older than a configured floor and on the range 3.7.0 to 3.51.2, except the backport releases 3.44.6 and 3.50.7. Compare versions as integers, not strings. Observable result: with better-sqlite3 13.0.3 (3.53.4) the check passes for a floor of 3.51.3 and throws for a floor of 3.54.0.
+Write a startup check that refuses to run on SQLite versions older than a configured floor and on the range 3.7.0 to 3.51.2, except the backport releases 3.44.6 and 3.50.7. Compare versions as integers, not strings. Observable result: with better-sqlite3 13.2.0 (3.54.1) the check passes for a floor of 3.51.3 and throws for a floor of 3.55.0.
 
-Verification: `examples/ts/01-what-sqlite-is.test.ts`, tests "the pinned binding passes a 3.51.3 floor", "negative: a 3.54.0 floor rejects better-sqlite3 13.0.3" and "negative: denylisted versions are refused even above the floor".
+Verification: `examples/ts/01-what-sqlite-is.test.ts`, tests "the pinned binding passes a 3.51.3 floor", "negative: a 3.55.0 floor rejects better-sqlite3 13.2.0" and "negative: denylisted versions are refused even above the floor".
 
 <details><summary>Answer</summary>
 
@@ -181,7 +181,7 @@ A table `event(id INT PRIMARY KEY, payload TEXT)` is write-heavy. A profile show
 
 <details><summary>Answer</summary>
 
-**A.** Only the exact spelling `INTEGER PRIMARY KEY` aliases the rowid, making the column the B+tree key. `INT`, `BIGINT` or `INTEGER PRIMARY KEY DESC` create an extra index and double the write and lookup cost.
+**A.** Only a single-column primary key whose type is exactly `INTEGER` (in any letter case) aliases the rowid, making the column the B+tree key. `INT`, `BIGINT` or `INTEGER PRIMARY KEY DESC` create an extra index and double the write and lookup cost.
 
 - Why not B: `WITHOUT ROWID` suits non-integer or composite keys with small rows; an integer key should simply be the rowid alias.
 - Why not C: `synchronous` changes fsync behaviour, not the number of trees.
@@ -264,7 +264,7 @@ A running-total query `SUM(amount) OVER (ORDER BY day)` returns identical totals
 **A.** With an `ORDER BY` and no explicit frame, tied rows are peers and all see each other in the frame.
 
 - Why not B: `PARTITION BY day` would make each day its own window and break the running total.
-- Why not C: `ORDER BY` is honoured; `total()` only differs for empty sets and overflow.
+- Why not C: `ORDER BY` is honoured; `total()` differs only for empty sets and overflow, and it always returns a REAL.
 - Why not D: `GROUPS` frames count peer groups and would also treat ties together.
 - Ref: [modules/03-sql-dialect-and-features.md](../modules/03-sql-dialect-and-features.md#61-frames), https://www.sqlite.org/windowfunctions.html
 
@@ -301,7 +301,7 @@ You must change `parent.code` from an untyped column to `INTEGER` in a `STRICT` 
 7. `INSERT INTO new_parent SELECT ... FROM parent`
 8. `PRAGMA foreign_keys = ON`
 9. `ALTER TABLE new_parent RENAME TO parent`
-10. Re-create the dependent indexes, triggers and views
+10. Re-create the indexes and triggers, and every view that the change affects
 
 - A) 2 → 6 → 4 → 7 → 1 → 9 → 10 → 5 → 3 → 8
 - B) 2 → 6 → 4 → 7 → 9 → 1 → 10 → 5 → 3 → 8
@@ -312,7 +312,7 @@ You must change `parent.code` from an untyped column to `INTEGER` in a `STRICT` 
 
 **A.** Correct order: 2, 6, 4, 7, 1, 9, 10, 5, 3, 8.
 
-- Why not B: renaming the old table to `parent` before dropping it rewrites references to the name you are about to drop; create-new-then-rename is the safe sequence.
+- Why not B: step 9 fails while the old table still has the name `parent`. The old table must be dropped first.
 - Why not C: `PRAGMA foreign_keys = OFF` inside an open transaction is a silent no-op, so `DROP TABLE parent` would run an implicit delete and cascade into children.
 - Why not D: foreign keys must be re-enabled after the commit, not inside the transaction.
 - Ref: [modules/03-sql-dialect-and-features.md](../modules/03-sql-dialect-and-features.md#7-alter-table-and-the-12-step-rebuild), https://www.sqlite.org/lang_altertable.html#otheralter
@@ -341,9 +341,9 @@ What does `SELECT date('2026-01-31', '+1 month')` return in SQLite 3.54 with no 
 
 ### Q-SQLITE-016 · Version drift · difficulty 2 · scenario
 
-A report uses `date(x, 'end of month')`. It works in a script run with `node:sqlite` on Node 26.12.1 but returns `NULL` in the production service that uses better-sqlite3 13.0.3, with no error. What do you check and what do you do?
+A report uses `date(x, 'end of month')`. It works in a script run with `node:sqlite` on Node 26.15.1 but returns `NULL` in the production service that uses `@libsql/client` 0.18.0, with no error. What do you check and what do you do?
 
-- A) The SQLite version of each binding: `end of month` arrived in 3.54.0, the service bundles 3.53.4, and unknown modifiers yield `NULL`. Upgrade, or use `date(x, 'start of month', '+1 month', '-1 day')`.
+- A) The SQLite version of each binding: `end of month` arrived in 3.54.0, the service bundles 3.45.1, and unknown modifiers yield `NULL`. Use `date(x, 'start of month', '+1 month', '-1 day')`.
 - B) The server's time zone: `end of month` needs `'localtime'`.
 - C) The column's affinity: it must be NUMERIC for date modifiers to work.
 - D) Whether `PRAGMA strict = ON` is set.
@@ -513,7 +513,7 @@ In rollback-journal mode, what is the purpose of the `PENDING` lock state?
 
 **B.** A writer that needs `EXCLUSIVE` takes `PENDING`; existing `SHARED` holders finish, newcomers are turned away with `SQLITE_BUSY`, and the writer proceeds.
 
-- Why not A: only one connection can hold `RESERVED`; a second `BEGIN IMMEDIATE` fails at once.
+- Why not A: only one connection can hold `RESERVED`; a second `BEGIN IMMEDIATE` returns `SQLITE_BUSY`, at once or after the busy timeout.
 - Why not C: a deferred transaction holds no lock until its first statement.
 - Why not D: writing the database file requires `EXCLUSIVE`, which excludes readers.
 - Ref: [modules/05-transactions-locking-and-rollback-journal.md](../modules/05-transactions-locking-and-rollback-journal.md#2-the-five-lock-states), https://www.sqlite.org/lockingv3.html
@@ -534,7 +534,7 @@ Two requests each run `BEGIN; SELECT balance ...; UPDATE ...; COMMIT` on separat
 **B.** With `BEGIN IMMEDIATE` the second writer waits at `BEGIN` holding nothing, so the busy timeout works.
 
 - Why not A: waiting cannot resolve a lock-upgrade deadlock, so the handler is bypassed.
-- Why not C: `SELECT` takes `SHARED`, and the pragma does not apply here.
+- Why not C: `SELECT` takes `SHARED`, and the pragma has an effect only between connections with a shared cache.
 - Why not D: `MEMORY` loses atomicity on a crash and does not remove locking.
 - Ref: [modules/05-transactions-locking-and-rollback-journal.md](../modules/05-transactions-locking-and-rollback-journal.md#31-the-deferred-upgrade-deadlock), https://www.sqlite.org/lockingv3.html
 
@@ -563,7 +563,7 @@ Put the steps of a rollback-journal commit in order (default `synchronous = FULL
 **A.** Correct order: 3, 5, 7, 8, 1, 4, 2, 6. Step 2 (removing the journal) is the commit point: before it a crash rolls back from the journal, after it the database already holds the whole new state.
 
 - Why not B: syncing the journal after writing database pages leaves the write unrecoverable if a crash happens during those writes.
-- Why not C: taking `PENDING`/`EXCLUSIVE` before writing the journal blocks readers while still doing journal work and violates the lock order.
+- Why not C: taking `PENDING`/`EXCLUSIVE` before writing the journal blocks readers while still doing journal work; SQLite takes them only before it writes to the database file.
 - Why not D: `PENDING`/`EXCLUSIVE` must be held before writing the modified database pages, not after.
 - Ref: [modules/05-transactions-locking-and-rollback-journal.md](../modules/05-transactions-locking-and-rollback-journal.md#4-atomic-commit-with-a-rollback-journal), https://www.sqlite.org/atomiccommit.html
 
@@ -582,7 +582,7 @@ In rollback-journal mode, `COMMIT` returns `SQLITE_BUSY` because a report connec
 
 **B.** The commit could not get `EXCLUSIVE` because readers held `SHARED`; the connection holds `PENDING` and the transaction is intact.
 
-- Why not A: only a failed statement is rolled back, not the transaction.
+- Why not A: a `COMMIT` that fails with `SQLITE_BUSY` leaves the transaction open.
 - Why not C: deleting a journal is a way to corrupt a database.
 - Why not D: nothing was written to the database file yet.
 - Ref: [modules/05-transactions-locking-and-rollback-journal.md](../modules/05-transactions-locking-and-rollback-journal.md#2-the-five-lock-states), https://www.sqlite.org/lockingv3.html
@@ -648,7 +648,7 @@ Verification: `examples/ts/05-transactions-and-locking.test.ts`, test "a hot jou
 
 An API handler uses `for (const row of stmt.iterate())` and, in a later refactor, drives the iterator by hand with `it.next()`, returning early without calling `it.return()`. Afterwards, in rollback mode, writers time out on `COMMIT`; in WAL mode the `-wal` file keeps growing. Why?
 
-- A) The statement was never reset, so its read transaction stays open: `SHARED` blocks commits in rollback mode, and a pinned snapshot blocks checkpoints in WAL mode. Exhaust the iterator, call `return()`, or use `.all()` / `.get()`.
+- A) The statement was never reset, so its read transaction stays open: `SHARED` blocks commits in rollback mode, and a pinned snapshot blocks checkpoints in WAL mode. Exhaust the iterator, call `return()`, or use `.all()` (`.get()` for a single row).
 - B) `iterate()` takes `EXCLUSIVE`; use `.all()` only with `PRAGMA locking_mode = NORMAL`.
 - C) Iterators retain the page cache, which fills the disk.
 - D) The writer lost its `RESERVED` lock because iterators are not thread-safe.
@@ -857,7 +857,7 @@ In `EXPLAIN QUERY PLAN` output, what is the difference between `SCAN t` and `SEA
 
 ### Q-SQLITE-041 · Composite index prefix · difficulty 3 · multi
 
-There is one index on `t(a, b, c)`. Which predicates can use it to **seek on column `b`** and not only on `a`? (Select all that apply.)
+There is one index on `t(a, b, c)`, and `ANALYZE` was never run. Which predicates can use it to **seek on column `b`** and not only on `a`? (Select all that apply.)
 
 - A) `a = 1 AND b > 2 AND c = 3`
 - B) `a IN (1, 2) AND b = 3`
@@ -949,9 +949,9 @@ Verification: `examples/ts/07-query-planner-and-vdbe.test.ts`, test "with statis
 
 ### Q-SQLITE-046 · Partial index · difficulty 2 · scenario
 
-A partial index `ON ticket(created) WHERE status = 'open'` is tiny, but the hot query `WHERE status = ? AND created > ?` (with `status` bound as a parameter) never uses it. Why, and what do you change?
+A partial index `ON ticket(created) WHERE status = 'open'` is tiny, but the hot query `WHERE status <> 'closed' AND created > ?` never uses it, although every ticket is either open or closed. Why, and what do you change?
 
-- A) The planner proves the query implies the index predicate with simple syntactic rules and does not rely on a bound parameter. Write the constant into the query (`status = 'open'`).
+- A) The planner checks with simple syntactic rules whether the query implies the index predicate, and it knows nothing about the possible values. Write the same term into the query (`status = 'open'`).
 - B) Partial indexes work only with `WITHOUT ROWID` tables.
 - C) Partial indexes require `PRAGMA optimize = 0x10002`.
 - D) The index must also include `status` as a key column.
@@ -1041,7 +1041,7 @@ How do you get the best FTS5 matches first?
 
 An FTS5 table is declared with `content='note', content_rowid='id'` and kept in sync with an `AFTER INSERT` trigger only. Users report deleted notes still appear in search results, and sometimes the wrong note appears. Why, and how do you repair it?
 
-- A) Without delete and update triggers the index keeps ghost rowids, which can point at unrelated newer rows that reused the rowid. Add `AFTER DELETE` and `AFTER UPDATE` triggers that use the `'delete'` command with the **old** values, then run `INSERT INTO note_fts(note_fts) VALUES ('rebuild')`.
+- A) Without delete and update triggers the index keeps ghost rowids, which can point at unrelated newer rows that reused the rowid. Add `AFTER DELETE` and `AFTER UPDATE` triggers that use the `'delete'` command with the **old** values (the update trigger then inserts the new ones), then run `INSERT INTO note_fts(note_fts) VALUES ('rebuild')`.
 - B) Run `VACUUM`; it removes ghost entries.
 - C) External content tables are read-only, so deleted notes cannot be removed.
 - D) Use `PRAGMA foreign_keys = ON`.
@@ -1062,7 +1062,7 @@ An FTS5 table is declared with `content='note', content_rowid='id'` and kept in 
 How do you make `WHERE title LIKE '%term%'` fast in SQLite?
 
 - A) Add a normal B-tree index on `title`.
-- B) Use an FTS5 table with the `trigram` tokenizer; it serves `LIKE` and `GLOB` substring patterns that contain at least three literal characters.
+- B) Use an FTS5 table with the `trigram` tokenizer; it serves `LIKE` and `GLOB` substring patterns that contain a run of at least three literal characters.
 - C) Set `PRAGMA case_sensitive_like = ON`.
 - D) Use the `porter` tokenizer.
 
@@ -1091,7 +1091,7 @@ Which statements about application-defined functions used in the schema are true
 
 **A, B, C.**
 
-- Why not D: extension loading is off by default at every layer.
+- Why not D: no SQL text can load an extension by default; the host code must call the API of its binding.
 - Why not E: `node:sqlite` throws unless `allowExtension: true` was passed at open.
 - Ref: [modules/08-extensions-fts5-rtree-and-virtual-tables.md](../modules/08-extensions-fts5-rtree-and-virtual-tables.md#62-security-flags-and-trusted_schema), https://www.sqlite.org/c3ref/create_function.html
 
@@ -1115,7 +1115,7 @@ An SQLite-backed API tops out at about 10 writes per second although the disk is
 **A.** Write throughput is about 1 / (time the write lock is held). Never hold a write transaction across non-SQLite I/O.
 
 - Why not B: no such option exists.
-- Why not C: `NORMAL` removes per-commit fsyncs and raises the ceiling.
+- Why not C: in WAL mode `NORMAL` removes per-commit fsyncs and raises the ceiling.
 - Why not D: no upstream journal mode allows concurrent writers.
 - Ref: [modules/09-application-concurrency.md](../modules/09-application-concurrency.md#1-a-capacity-model-for-one-writer), https://www.sqlite.org/lockingv3.html
 
@@ -1292,15 +1292,15 @@ Put a restore drill for a SQLite backup in a sensible order:
 - A) 2 → 4 → 6 → 3 → 1 → 5
 - B) 2 → 4 → 1 → 6 → 3 → 5
 - C) 4 → 2 → 6 → 3 → 1 → 5
-- D) 2 → 4 → 6 → 1 → 3 → 5
+- D) 2 → 4 → 3 → 1 → 5 → 6
 
 <details><summary>Answer</summary>
 
 **A.** Correct order: 2, 4, 6, 3, 1, 5. Work on a copy, check structure first, then referential integrity, then content and schema version. A backup that has never been restored is a hope, not a backup.
 
 - Why not B: content checks come after structural and referential integrity checks, which can explain missing rows.
-- Why not C: the drill must open the copy, not the live backup path.
-- Why not D: compare row counts after checking foreign keys, and check `user_version` last against the code's migration list.
+- Why not C: step 4 cannot open a copy that step 2 has not made yet.
+- Why not D: `integrity_check` comes before the other checks, because they can give wrong results on damaged pages.
 - Ref: [modules/10-durability-backup-and-operations.md](../modules/10-durability-backup-and-operations.md#32-restore-drills), https://www.sqlite.org/pragma.html#pragma_integrity_check
 
 </details>
@@ -1412,7 +1412,7 @@ Verification: `examples/ts/11-edge-and-distributed.test.ts`, tests "a replica bu
 
 <details><summary>Answer</summary>
 
-**A.** Reference solution: A snapshot of the main file plus every later WAL frame reproduces the database at any commit point. Recovery trusts frames only up to the last one with matching salts, checksum and commit marker, so partial uploads are safe by construction.
+**A.** Reference solution: A snapshot of the main file plus every later WAL frame reproduces the database at any commit point, as long as no checkpoint resets the WAL in between. Recovery trusts frames only up to the last one with matching salts, checksum and commit marker, so partial uploads are safe by construction.
 
 - Ref: [modules/11-edge-and-distributed-sqlite.md](../modules/11-edge-and-distributed-sqlite.md#31-the-principle-proven), https://www.sqlite.org/fileformat2.html#the_write_ahead_log
 
@@ -1441,14 +1441,14 @@ A team runs a single-region SaaS on one application server with SQLite in WAL mo
 
 Litestream replicates a WAL-mode database to object storage every second. At 14:03 UTC an operator accidentally runs `DELETE FROM orders` with no `WHERE` clause. What is the correct recovery path?
 
-- A) Restore the most recent snapshot plus WAL segments into a new database at a timestamp just before 14:03, verify the row count and `integrity_check`, then atomically swap the application onto the restored file (or re-point the primary after stopping writes).
+- A) Restore into a new file with a `-timestamp` just before 14:03, verify the row count and `integrity_check`, then stop the application and Litestream, move the old file away with its `-wal` and `-shm`, and start on the restored file.
 - B) Copy the live `-wal` file immediately: it contains the pre-delete frames, so opening a copy of the database with that WAL undoes the delete.
 - C) Set `PRAGMA journal_mode=DELETE` on the live database and restart the process.
 - D) Empty the object-storage bucket and recreate the database from the application's in-memory cache.
 
 <details><summary>Answer</summary>
 
-**A.** Litestream streams WAL frames to object storage and keeps snapshots plus WAL, so it can rebuild a database at a chosen point in time. Restoring into a new file preserves the original evidence and lets you verify the restored state before cutover.
+**A.** Litestream keeps snapshots and the later changes (LTX files) in object storage, so it can rebuild the database near a chosen point in time. Restoring into a new file preserves the original evidence and lets you verify the restored state before cutover.
 
 - Why not B: the live `-wal` already contains the committed delete transaction; replaying it reproduces the delete instead of reversing it.
 - Why not C: changing the journal mode changes how new transactions are logged; it does not undo committed SQL.
@@ -1471,7 +1471,7 @@ A product catalog is written by one admin service (about 5,000 writes per day) a
 
 <details><summary>Answer</summary>
 
-**A.** Reads are local and fast; the single primary keeps one writer; staleness is bounded by the sync interval; read-your-writes is handled explicitly.
+**A.** Reads are local and fast; the single primary keeps one writer; staleness is about the sync interval as long as the syncs succeed; read-your-writes is handled explicitly.
 
 - Why not B: network filesystems break SQLite's locking and WAL's shared memory.
 - Why not C: CRDT replicas cannot enforce global invariants such as unique SKUs.
@@ -1504,7 +1504,7 @@ What is the difference between libSQL and Turso Database?
 
 ### Q-SQLITE-073 · Version lag · difficulty 2 · scenario
 
-A migration runs `ALTER TABLE account ALTER COLUMN email SET NOT NULL` on better-sqlite3 13.0.3 (SQLite 3.53.4) in CI and passes, but fails against the production database behind `@libsql/client` 0.18.0. What do you do?
+A migration runs `ALTER TABLE account ALTER COLUMN email SET NOT NULL` on better-sqlite3 13.2.0 (SQLite 3.54.1) in CI and passes, but fails against the production database behind `@libsql/client` 0.18.0. What do you do?
 
 - A) libSQL's SQLite base is 3.45.1, which predates `SET NOT NULL` (3.53.0). Check `sqlite_version()` on every backend, and use the 12-step rebuild for the libSQL target.
 - B) Add `PRAGMA strict = ON` in production.
@@ -1513,7 +1513,7 @@ A migration runs `ALTER TABLE account ALTER COLUMN email SET NOT NULL` on better
 
 <details><summary>Answer</summary>
 
-**A.** Everything upstream after 3.45.1 is missing in libSQL, and some gaps fail silently (date modifiers return `NULL`). Do not assume parity; assert the version.
+**A.** The upstream SQL features after 3.45.1 are missing in libSQL, and some gaps fail silently (date modifiers return `NULL`). Do not assume parity; assert the version.
 
 - Why not B: no such pragma exists.
 - Why not C: the Node version does not change the engine inside libSQL.
@@ -1544,7 +1544,7 @@ An edge worker uses a libSQL embedded replica. A user changes a setting through 
 
 ### Q-SQLITE-075 · MVCC conflict · difficulty 3 · hands-on
 
-With Turso Database 0.8.3, enable MVCC (`PRAGMA journal_mode = 'mvcc'`) and open two connections to one file. Run `BEGIN CONCURRENT` on both. First update disjoint rows, then update the same row from both. Observable result: disjoint updates both commit; on the same row the second writer's `UPDATE` fails immediately with a write-write conflict that already ended its transaction (an explicit `ROLLBACK` then fails with "no transaction is active"), and re-running the whole transaction succeeds with both increments counted.
+With Turso Database 0.8.4, enable MVCC (`PRAGMA journal_mode = 'mvcc'`) and open two connections to one file. Run `BEGIN CONCURRENT` on both. First update disjoint rows, then update the same row from both. Observable result: disjoint updates both commit; on the same row the second writer's `UPDATE` fails immediately with a write-write conflict that already ended its transaction (an explicit `ROLLBACK` then fails with "no transaction is active"), and re-running the whole transaction succeeds with both increments counted.
 
 Verification: `examples/ts/12-libsql-and-turso.test.ts`, tests "MVCC: BEGIN CONCURRENT lets two connections commit disjoint rows at the same time" and "negative: two concurrent writers to the same row conflict; the loser must roll back and retry".
 
@@ -1571,8 +1571,8 @@ Which of these does Turso Database 0.8.x **not** offer compared with upstream SQ
 **A, B, C.**
 
 - Why not D and E: those are Turso Database's own additions (MVCC concurrent writes, `turso_cdc`).
-- Also missing or partial: several window functions, aggregate `FILTER`, and many pragmas (`optimize`, `wal_autocheckpoint`, `mmap_size`). Always check `COMPAT.md` for the pinned version.
-- Ref: [modules/12-libsql-and-turso.md](../modules/12-libsql-and-turso.md#36-compatibility-matrix), https://github.com/tursodatabase/turso/blob/main/COMPAT.md
+- Also missing or partial: `WITHOUT ROWID`, generated columns, and many pragmas (`optimize`, `wal_autocheckpoint`, `mmap_size`). Always check `COMPAT.md` for the pinned version.
+- Ref: [modules/12-libsql-and-turso.md](../modules/12-libsql-and-turso.md#36-compatibility-matrix), https://github.com/tursodatabase/turso/blob/v0.8.4/COMPAT.md
 
 </details>
 

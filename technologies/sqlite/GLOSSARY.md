@@ -2,7 +2,7 @@
 
 Terms used in the `technologies/sqlite/` track. All definitions are in English; each term gives its canonical English name and an established Czech equivalent. Where Czech technical usage has not settled on a translation, the English term is kept in _italics_ (or in parentheses), as Czech developer literature does; such terms are not translated here. Definitions follow the SQLite documentation, the track's modules and the Turso documentation. The source column links to the module section that teaches the term.
 
-Terms shared with the [root glossary](../../GLOSSARY.md) are reproduced verbatim in [§13](#13-shared-with-the-root-glossary). Czech terms for concepts owned by other tracks (inverted index, Bloom filter, group commit, snapshot isolation, optimistic concurrency control, CTE, window function, trigger) follow the glossaries of [architecture/data-systems](../../architecture/data-systems/GLOSSARY.md) and [technologies/postgres](../postgres/GLOSSARY.md).
+Terms shared with the [root glossary](../../GLOSSARY.md) are reproduced verbatim in [§13](#13-shared-with-the-root-glossary). Czech terms for concepts owned by other tracks (inverted index, Bloom filter, group commit, snapshot isolation, optimistic concurrency control, CTE, window function, trigger) follow the glossaries of [architecture/data-systems](../../architecture/data-systems/GLOSSARY.md) and [technologies/postgres](../postgres/GLOSSARY.md). These glossaries are optional reading, because every term that this track uses is defined here.
 
 ---
 
@@ -21,7 +21,7 @@ Terms shared with the [root glossary](../../GLOSSARY.md) are reproduced verbatim
 | **Compile-Time Option** | **Volba při překladu (compile-time option)** | A build-time setting such as `DQS=0` or `DEFAULT_FOREIGN_KEYS` that changes defaults; visible through `PRAGMA compile_options`. | [Module 01](./modules/01-what-sqlite-is-bindings-and-cli.md#4-compile-time-defaults-the-hidden-configuration) |
 | **Result Code / Extended Result Code** | **Výsledný kód / rozšířený výsledný kód** | The primary code is the low 8 bits of what an API call returns; extended codes add detail in the upper bits. | [Module 01](./modules/01-what-sqlite-is-bindings-and-cli.md#8-result-codes-the-error-vocabulary) |
 | **SQLITE_BUSY** | `SQLITE_BUSY` | A different connection holds a conflicting file lock; a busy handler can sometimes wait it out. | [Module 01](./modules/01-what-sqlite-is-bindings-and-cli.md#8-result-codes-the-error-vocabulary) |
-| **SQLITE_LOCKED** | `SQLITE_LOCKED` | A conflict inside the same connection (or shared cache); waiting never helps. | [Module 01](./modules/01-what-sqlite-is-bindings-and-cli.md#8-result-codes-the-error-vocabulary) |
+| **SQLITE_LOCKED** | `SQLITE_LOCKED` | A conflict inside the same connection (or shared cache); the busy handler is not called. | [Module 01](./modules/01-what-sqlite-is-bindings-and-cli.md#8-result-codes-the-error-vocabulary) |
 | **Application File Format** | **Aplikační formát souboru** | Using a SQLite database as the document format of an application, identified through `application_id` and versioned through `user_version`. | [Module 01](./modules/01-what-sqlite-is-bindings-and-cli.md#12-sqlite-as-an-application-file-format) |
 | **URI Filename** | **URI název souboru** | A `file:` URI accepted by `open` that carries parameters such as `mode`, `immutable`, `cache` and `vfs`. | [Module 01](./modules/01-what-sqlite-is-bindings-and-cli.md#61-uri-filenames) |
 
@@ -34,7 +34,7 @@ Terms shared with the [root glossary](../../GLOSSARY.md) are reproduced verbatim
 | **Manifest Typing** | _manifest typing_ | SQLite's model in which the type belongs to the value, not the column. | [Module 02](./modules/02-type-system-and-schema.md#11-formal-model) |
 | **STRICT Table** | _STRICT_ tabulka | A table declared `STRICT`, which accepts only values losslessly coercible to the column's one declared type (INT, INTEGER, REAL, TEXT, BLOB, ANY). | [Module 02](./modules/02-type-system-and-schema.md#2-strict-tables) |
 | **Rowid** | _rowid_ | The 64-bit signed integer key of the B+tree that stores an ordinary table. | [Module 02](./modules/02-type-system-and-schema.md#31-the-rowid) |
-| **Rowid Alias (`INTEGER PRIMARY KEY`)** | _rowid alias_ | A column declared exactly `INTEGER PRIMARY KEY`, whose value is the rowid and costs no separate index. | [Module 02](./modules/02-type-system-and-schema.md#31-the-rowid) |
+| **Rowid Alias (`INTEGER PRIMARY KEY`)** | _rowid alias_ | A single-column primary key whose type is exactly `INTEGER` (in any letter case, not `INTEGER PRIMARY KEY DESC`), whose value is the rowid and costs no separate index. | [Module 02](./modules/02-type-system-and-schema.md#31-the-rowid) |
 | **WITHOUT ROWID Table** | **Tabulka `WITHOUT ROWID`** | A table stored as a B-tree keyed by its declared primary key (a clustered index) with no rowid. | [Module 02](./modules/02-type-system-and-schema.md#33-without-rowid-tables) |
 | **AUTOINCREMENT** | `AUTOINCREMENT` | A keyword that makes rowids monotonic and never reused, at the cost of maintaining `sqlite_sequence`. | [Module 02](./modules/02-type-system-and-schema.md#32-rowid-selection) |
 | **Conflict Resolution Algorithm** | **Algoritmus řešení konfliktů** | One of ABORT, ROLLBACK, FAIL, IGNORE, REPLACE, selecting what happens when a constraint is violated. | [Module 02](./modules/02-type-system-and-schema.md#41-the-on-conflict-algorithms) |
@@ -107,7 +107,7 @@ Terms shared with the [root glossary](../../GLOSSARY.md) are reproduced verbatim
 | **Commit Frame** | _commit frame_ | A frame whose commit size is non-zero; it ends a transaction. | [Module 06](./modules/06-wal-mode.md#1-formal-model) |
 | **Read Mark** | _read mark_ | A wal-index slot recording the frame index an active snapshot is pinned to. | [Module 06](./modules/06-wal-mode.md#3-reading-snapshots-and-read-marks) |
 | **Snapshot** | **Snímek (snapshot)** | The consistent view a reader keeps: the database as of the last commit frame at the time its read began. | [Module 06](./modules/06-wal-mode.md#3-reading-snapshots-and-read-marks) |
-| **Checkpoint (PASSIVE / FULL / RESTART / TRUNCATE)** | **Kontrolní bod (checkpoint)** | Copying WAL frames into the database file; the four modes differ in whom they wait for and in what they leave behind. | [Module 06](./modules/06-wal-mode.md#61-modes) |
+| **Checkpoint (PASSIVE / FULL / RESTART / TRUNCATE)** | **Kontrolní bod (checkpoint)** | Copying WAL frames into the database file; the modes differ in whom they wait for and in what they leave behind. | [Module 06](./modules/06-wal-mode.md#61-modes) |
 | **Checkpoint Starvation** | _checkpoint starvation_ | The WAL growing without bound because some reader is always open, so it can never be reset. | [Module 06](./modules/06-wal-mode.md#63-checkpoint-starvation) |
 | **synchronous** | `synchronous` | The pragma (OFF, NORMAL, FULL, EXTRA) that decides how often SQLite calls `fsync`. | [Module 06](./modules/06-wal-mode.md#5-durability-synchronousnormal-versus-full) |
 | **SQLITE_BUSY_SNAPSHOT** | `SQLITE_BUSY_SNAPSHOT` | A write attempt from a reader whose snapshot is no longer the latest; waiting cannot succeed. | [Module 06](./modules/06-wal-mode.md#4-writing-one-writer-latest-snapshot-only) |
@@ -185,9 +185,12 @@ Terms shared with the [root glossary](../../GLOSSARY.md) are reproduced verbatim
 | **OPFS (Origin Private File System)** | **Privátní souborový systém původu (OPFS)** | The browser storage API used by the persistent SQLite VFSes. | [Module 11](./modules/11-edge-and-distributed-sqlite.md#11-persistence-vfses-for-the-browser) |
 | **WAL Shipping** | _WAL shipping_ | Copying a snapshot plus later WAL frames to another place, which reproduces the database at any commit point. | [Module 11](./modules/11-edge-and-distributed-sqlite.md#31-the-principle-proven) |
 | **Read Replica** | **Čtecí replika** | A copy of the database that serves reads and receives changes asynchronously. | [Module 11](./modules/11-edge-and-distributed-sqlite.md#2-replicating-sqlite-the-design-space) |
-| **Raft Consensus Algorithm** | **Konsenzuální algoritmus Raft** | The leader-based consensus protocol rqlite uses to replicate SQL statements. | [Module 11](./modules/11-edge-and-distributed-sqlite.md#4-litefs-rqlite-and-cr-sqlite) |
-| **CRDT (Conflict-Free Replicated Data Type)** | **Datový typ replikovaný bez konfliktů (CRDT)** | A structure whose replicas accept concurrent writes and merge deterministically; cr-sqlite applies it to tables. | [Module 11](./modules/11-edge-and-distributed-sqlite.md#4-litefs-rqlite-and-cr-sqlite) |
+| **Raft Consensus Algorithm** | **Konsenzuální algoritmus Raft** | The leader-based consensus protocol rqlite uses to replicate SQL statements. | [Module 11](./modules/11-edge-and-distributed-sqlite.md#4-litefs-rqlite-cr-sqlite-and-your-own-log) |
+| **CRDT (Conflict-Free Replicated Data Type)** | **Datový typ replikovaný bez konfliktů (CRDT)** | A structure whose replicas accept concurrent writes and merge deterministically; cr-sqlite applies it to tables. | [Module 11](./modules/11-edge-and-distributed-sqlite.md#4-litefs-rqlite-cr-sqlite-and-your-own-log) |
 | **Edge Database** | _edge database_ | A database placed close to users, for example per tenant or per object. | [Module 11](./modules/11-edge-and-distributed-sqlite.md#5-sqlite-on-edge-platforms) |
+| **Offline-First** | _offline-first_ | An app that reads and writes its local database first and exchanges changes when there is a network. | [Module 11](./modules/11-edge-and-distributed-sqlite.md#44-offline-first-sync-with-your-own-log) |
+| **Change Log** | **Protokol změn (log)** | An ordered list of all accepted changes; its positions give every device the same order. | [Module 11](./modules/11-edge-and-distributed-sqlite.md#44-offline-first-sync-with-your-own-log) |
+| **Cursor (log position)** | **Pozice v logu (kurzor)** | The number of the last log entry that a device has applied. | [Module 11](./modules/11-edge-and-distributed-sqlite.md#44-offline-first-sync-with-your-own-log) |
 
 ## 12. libSQL and Turso (Module 12)
 
@@ -203,7 +206,7 @@ Terms shared with the [root glossary](../../GLOSSARY.md) are reproduced verbatim
 
 ## 13. Shared with the root glossary
 
-Copied verbatim from the [root glossary](../../GLOSSARY.md).
+The definitions are copied from the [root glossary](../../GLOSSARY.md), which is optional reading.
 
 | English Term | Czech Term | Definition & Context | Primary Reference |
 | :-- | :-- | :-- | :-- |

@@ -1,6 +1,6 @@
-# SQLite 3.54 Cheatsheet
+# SQLite 3.55 Cheatsheet
 
-Fast lookup for the [SQLite track](./README.md). Every entry is taught, with its failure modes, in the linked module, and the behaviours that can be proven locally are proven by the tests in [examples/](./examples/). Versions: SQLite 3.54.1 upstream; see section 2 for what each binding bundles.
+Fast lookup for the [SQLite track](./README.md). Every entry is taught, with its failure modes, in the linked module, and the behaviours that can be proven locally are proven by the tests in [examples/](./examples/). Versions: SQLite 3.55.0 upstream; see section 2 for what each binding bundles.
 
 ## Contents
 
@@ -17,7 +17,8 @@ Fast lookup for the [SQLite track](./README.md). Every entry is taught, with its
 11. [EXPLAIN QUERY PLAN vocabulary and index rules](#11-explain-query-plan-vocabulary-and-index-rules)
 12. [FTS5](#12-fts5)
 13. [Backups and integrity](#13-backups-and-integrity)
-14. [libSQL vs Turso Database vs SQLite](#14-libsql-vs-turso-database-vs-sqlite)
+14. [Offline sync rules](#14-offline-sync-rules)
+15. [libSQL vs Turso Database vs SQLite](#15-libsql-vs-turso-database-vs-sqlite)
 
 ## Connection-open checklist
 
@@ -47,13 +48,13 @@ Source: [Module 01 § 3](./modules/01-what-sqlite-is-bindings-and-cli.md#3-bindi
 
 | Binding (pin) | `sqlite_version()` | Notable defaults |
 | --- | --- | --- |
-| SQLite CLI / amalgamation 3.54.1 | 3.54.1 | foreign keys off, DQS on; CLI adds `generate_series`, `.diskused`, `.recover` |
-| `@sqlite.org/sqlite-wasm` 3.54.1-build1 | 3.54.1 | `THREADSAFE=0`, no loadable extensions, 8 KiB pages |
-| `node:sqlite`, Node 26.12.1 | 3.54.0 | release candidate; foreign keys and `defensive` on; session extension built in |
-| `better-sqlite3` 13.0.3 | 3.53.4 | foreign keys on, `DQS=0`, WAL `synchronous=NORMAL`, `cache_size` -16000, no `generate_series` |
+| SQLite CLI / amalgamation 3.55.0 | 3.55.0 | foreign keys off, DQS on; CLI adds `generate_series`, `.diskused`, `.recover` |
+| `@sqlite.org/sqlite-wasm` 3.55.0-build1 | 3.55.0 | `THREADSAFE=0`, no loadable extensions, 8 KiB pages |
+| `node:sqlite`, Node 26.15.1 | 3.54.1 | release candidate; foreign keys and `defensive` on; session extension built in |
+| `better-sqlite3` 13.2.0 | 3.54.1 | foreign keys on, `DQS=0`, WAL `synchronous=NORMAL`, `cache_size` -16000, no `generate_series` |
 | Python 3.15.3 `sqlite3` | 3.55.0 | stock defaults (foreign keys off, DQS on) |
 | `@libsql/client` 0.18.0 | 3.45.1 | libSQL fork; lacks everything after 3.45 |
-| `@tursodatabase/database` 0.8.3 | reports 3.50.4 | Rust rewrite; MVCC, CDC; no FTS5 |
+| `@tursodatabase/database` 0.8.4 | reports 3.50.4 | Rust rewrite; MVCC, CDC; no FTS5 |
 
 ## 3. Affinity rules and STRICT types
 
@@ -128,7 +129,7 @@ Source: [Module 03](./modules/03-sql-dialect-and-features.md), version table in 
 | Two-argument `iif()` |  | 3.48.0 |
 | `unistr()` |  | 3.50.0 |
 | `jsonb_each`, `jsonb_tree`, `wal_checkpoint(NOOP)` |  | 3.51.0 |
-| `SET NOT NULL` / `DROP NOT NULL`, `json_array_insert`, `REINDEX EXPRESSIONS` |  | 3.53.0 |
+| `SET NOT NULL` / `DROP NOT NULL`, `ADD CONSTRAINT ... CHECK`, `json_array_insert`, `REINDEX EXPRESSIONS` |  | 3.53.0 |
 | `end of month/year/day`, `weekday -N`, `%j` and `%J` |  | 3.54.0 |
 
 ```sql
@@ -159,11 +160,12 @@ Source: [Module 03 § 7](./modules/03-sql-dialect-and-features.md#7-alter-table-
 
 | Form | Since | Rewrites table? | Restrictions |
 | --- | --- | --- | --- |
-| `RENAME TO` | always | no | references in triggers and views rewritten (3.26+) |
+| `RENAME TO` | always | no | references in triggers and views rewritten (3.25+), in foreign keys always (3.26+) |
 | `RENAME COLUMN` | 3.25.0 | no | rewrites indexes, triggers, views |
 | `ADD COLUMN` | always | no | no `PRIMARY KEY` or `UNIQUE`, no `STORED` generated column; `NOT NULL` needs a non-NULL default |
 | `DROP COLUMN` | 3.35.0 | yes | fails for primary key, `UNIQUE`, indexed, FK, generated, trigger or view dependencies |
 | `ALTER COLUMN c SET NOT NULL` / `DROP NOT NULL` | 3.53.0 | no | `SET` fails on existing NULLs |
+| `ADD CONSTRAINT n CHECK (...)` / `DROP CONSTRAINT n` | 3.53.0 | no | only `CHECK`; fails if a row breaks it |
 
 Everything else (change a type, add `UNIQUE` or a foreign key, make a table STRICT) needs the rebuild:
 
@@ -316,8 +318,8 @@ Index usability rules:
 | Prefix rule | equality on a leftmost prefix, then at most one range; later columns are only checked |
 | Function on the column | defeats a plain index; create an expression index on the same expression |
 | `+col` and `NOT INDEXED` | disqualify an index on purpose; `INDEXED BY` forces one |
-| Partial index | usable only when the query states the predicate literally (not as a bound parameter) |
-| Covering index | add the extra columns to the key; there is no `INCLUDE` |
+| Partial index | usable only when the query states the predicate; write it as a literal |
+| Covering index | add the extra columns to the key (not in a `UNIQUE` index); there is no `INCLUDE` |
 | `LIKE 'ab%'` | needs TEXT affinity, a non-wildcard start, and a `NOCASE` index (or `GLOB` with a `BINARY` index) |
 | `LIKE '%x%'` | never uses a B-tree index; use the FTS5 trigram tokenizer |
 | Joins | nested loops only; `CROSS JOIN` fixes the order |
@@ -344,12 +346,12 @@ INSERT INTO doc(doc) VALUES ('optimize');                                -- merg
 | `NEAR(a b, N)`                    | within N tokens           |
 | `^first`                          | first token in the column |
 
-| Tokenizer             | Use                                                         |
-| --------------------- | ----------------------------------------------------------- |
-| `unicode61` (default) | general text; `remove_diacritics 2` folds accents           |
-| `ascii`               | identifiers                                                 |
-| `porter`              | English stemming wrapper                                    |
-| `trigram` (3.34+)     | substring `LIKE` / `GLOB` with 3 or more literal characters |
+| Tokenizer             | Use                                                                  |
+| --------------------- | -------------------------------------------------------------------- |
+| `unicode61` (default) | general text; `remove_diacritics 2` folds accents                    |
+| `ascii`               | identifiers                                                          |
+| `porter`              | English stemming wrapper                                             |
+| `trigram` (3.34+)     | substring `LIKE` / `GLOB` with 3 or more literal characters in a row |
 
 | Content option | Text stored in FTS? | Note |
 | --- | --- | --- |
@@ -358,7 +360,7 @@ INSERT INTO doc(doc) VALUES ('optimize');                                -- merg
 | `content=''` | no | contentless |
 | `content='', contentless_delete=1` (3.43+) | no | delete by rowid works |
 
-Quote user input before `MATCH`: `'"' + s.replaceAll('"', '""') + '"'`. R*Tree stores 32-bit floats, answers bounding-box queries only; deterministic functions only in indexes; extension loading is off by default (`node:sqlite` needs `allowExtension: true` at open).
+Quote user input before `MATCH`: `'"' + s.replaceAll('"', '""') + '"'`. R*Tree stores 32-bit floats, answers bounding-box queries only; deterministic functions only in indexes; `SELECT load_extension()` is off by default (`node:sqlite` also needs `allowExtension: true` at open).
 
 ## 13. Backups and integrity
 
@@ -368,7 +370,7 @@ Source: [Module 10 §§ 2, 3](./modules/10-durability-backup-and-operations.md#2
 | --- | --- | --- | --- |
 | `cp app.db` while in use | no | no | unsafe |
 | volume snapshot | crash-consistent if `db`, `-wal`, `-journal` are captured atomically | yes | like a power cut |
-| `.dump` / `iterdump()` | yes | yes | logical text; slow restore |
+| `.dump` / `iterdump()` | yes; `iterdump()` only after your own `BEGIN` | yes | logical text; slow restore |
 | `VACUUM INTO 'file'` (3.27+) | yes | yes | target must not exist and be non-empty |
 | online backup API | yes | yes | restarts if another connection writes between steps; use large steps or `-1` |
 | `serialize()` | yes | yes | in memory; small databases |
@@ -383,18 +385,32 @@ Source: [Module 10 §§ 2, 3](./modules/10-durability-backup-and-operations.md#2
 
 Repair order: `REINDEX` for index-only damage; `.recover` (CLI, 3.29+) to salvage rows; restore from backup. Find the cause first. Restore drill: copy, open, `integrity_check`, `foreign_key_check`, row counts, `user_version`. Detect other writers with `PRAGMA data_version`. Migrations: `user_version` plus `BEGIN IMMEDIATE`, re-check under the lock, refuse downgrades ([§ 5](./modules/10-durability-backup-and-operations.md#5-schema-migrations-with-user_version)). Session changesets only track tables with a primary key.
 
-## 14. libSQL vs Turso Database vs SQLite
+## 14. Offline sync rules
+
+| Rule | Prevents |
+| --- | --- |
+| Save an edit and its number in one transaction | A number that stands for two edits |
+| Remove a pending change only when it comes back in the log | Loss after a lost answer or a crash |
+| Compare number and content of a repeated change | A copied device file that silently loses edits |
+| Send the version that the user saw; keep a copy if it is old | Overwriting a text that nobody has seen |
+| Apply the entries and move the cursor in one transaction | A skipped or repeated entry |
+| Order by log position, never by the clock of a device | An old edit that wins because of a wrong clock |
+| `synchronous = FULL` on the server and on the devices | A confirmed change that a power cut takes away |
+
+More in [Module 11 § 4.4](./modules/11-edge-and-distributed-sqlite.md#44-offline-first-sync-with-your-own-log).
+
+## 15. libSQL vs Turso Database vs SQLite
 
 Source: [Module 12](./modules/12-libsql-and-turso.md#1-lineage).
 
 |  | Upstream SQLite | libSQL | Turso Database |
 | --- | --- | --- | --- |
 | Code base | C, public domain | C fork, MIT | Rust rewrite, MIT |
-| Version | 3.54.1 | base 3.45.1 | reports 3.50.4; 0.8.3 stable (0.x) |
+| Version | 3.55.0 | base 3.45.1 | reports 3.50.4; 0.8.4 stable (0.x) |
 | Writers | one | one | many via `BEGIN CONCURRENT` with `journal_mode = 'mvcc'` |
 | Extras | all upstream features | server (`sqld`), Hrana, embedded replicas, vectors (`F32_BLOB`, `libsql_vector_idx`) | CDC (`turso_cdc`), local encryption, Turso Sync |
 | FTS5 | yes | inherited from the 3.45 base (not tested in this track) | no |
-| Missing | none | everything after 3.45.1 (date modifiers return NULL; `SET NOT NULL` fails) | FTS5, SQLite C extensions, backup API, some window functions, many pragmas |
+| Missing | none | everything after 3.45.1 (date modifiers return NULL; `SET NOT NULL` fails) | FTS5, SQLite C extensions, backup API, many pragmas |
 | Has | all | `STRICT`, JSONB | `STRICT`, views, triggers, savepoints |
 
 | Need | Choose |
@@ -406,4 +422,4 @@ Source: [Module 12](./modules/12-libsql-and-turso.md#1-lineage).
 | Strong consistency across hosts, long write transactions, roles | PostgreSQL |
 | Newest features, FTS5, extensions | upstream SQLite |
 
-Embedded replicas: reads local and stale until `sync()` or the sync interval; writes forwarded to the primary. MVCC conflict: the loser's transaction has already ended; retry the whole transaction; hot rows can be slower than SQLite. Sync conflicts: last push wins.
+Embedded replicas: reads local and stale until the next successful sync; writes forwarded to the primary. MVCC conflict: the loser's transaction has already ended; retry the whole transaction; hot rows can be slower than SQLite. Sync conflicts: last push wins.
