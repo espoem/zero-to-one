@@ -1,0 +1,5 @@
+---
+- name: Restart the shop
+  ansible.builtin.uri:
+    url: 'http://127.0.0.1:{{ shop_port }}/restart'
+    method: POST

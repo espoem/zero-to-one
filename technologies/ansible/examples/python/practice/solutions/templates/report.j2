@@ -1,0 +1,4 @@
+host={{ inventory_hostname }}
+system={{ ansible_facts['distribution'] }}
+memory_mb={{ ansible_facts['memtotal_mb'] }}
+second_disk={{ (ansible_facts['devices']['vdb'] | default({}))['size'] | default('NONE') }}

@@ -1,0 +1,17 @@
+---
+argument_specs:
+  main:
+    short_description: Install one version of the shop
+    options:
+      shop_version:
+        type: str
+        required: true
+        description: The version to install.
+      shop_port:
+        type: int
+        required: true
+        description: The port of the shop on this host.
+      shop_dir:
+        type: path
+        required: true
+        description: The folder of the shop on this host.

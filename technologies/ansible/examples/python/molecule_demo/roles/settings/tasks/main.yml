@@ -1,0 +1,12 @@
+---
+- name: Create the folder of the settings
+  ansible.builtin.file:
+    path: '{{ settings_dir }}'
+    state: directory
+    mode: '0755'
+
+- name: Write the settings
+  ansible.builtin.copy:
+    content: "{{ settings_values | to_nice_json }}\n"
+    dest: '{{ settings_dir }}/settings.json'
+    mode: '0644'

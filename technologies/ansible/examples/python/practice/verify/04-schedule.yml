@@ -1,0 +1,10 @@
+---
+- name: Verify the schedule
+  hosts: practice
+  gather_facts: false
+  tasks:
+    - name: Read the schedule of the account
+      ansible.builtin.command: crontab -l -u deploy
+      register: practice_schedule
+      changed_when: false
+      failed_when: "'15 2 * * * /usr/local/bin/shop-backup' not in practice_schedule.stdout_lines"

@@ -1,0 +1,9 @@
+---
+- name: Cleanup
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Remove the settings
+      ansible.builtin.file:
+        path: '{{ settings_dir }}'
+        state: absent

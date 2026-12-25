@@ -1,0 +1,52 @@
+---
+- name: Release the shop, one host after the other
+  hosts: web
+  gather_facts: false
+  serial: 1
+  max_fail_percentage: 0
+  tasks:
+    - name: Release and check
+      block:
+        - name: Take the host out of the load balancer
+          ansible.builtin.file:
+            path: '{{ balancer_dir }}/{{ inventory_hostname }}'
+            state: absent
+          delegate_to: balancer
+        - name: Wait until its requests have ended
+          ansible.builtin.uri:
+            url: 'http://127.0.0.1:{{ shop_port }}/active'
+            return_content: true
+          register: shop_active
+          until: shop_active.json.requests == 0
+          retries: 5
+          delay: 1
+        - name: Install the version
+          ansible.builtin.include_role:
+            name: shop
+          vars:
+            shop_version: '{{ release_version }}'
+        - name: Check the health
+          ansible.builtin.uri:
+            url: 'http://127.0.0.1:{{ shop_port }}/health'
+      rescue:
+        - name: Install the last good version
+          ansible.builtin.include_role:
+            name: shop
+          vars:
+            shop_version: '{{ release_last_good }}'
+        - name: Check the health of the last good version
+          ansible.builtin.uri:
+            url: 'http://127.0.0.1:{{ shop_port }}/health'
+        - name: Remember that the release failed
+          ansible.builtin.set_fact:
+            shop_release_failed: true
+    - name: Put the host back into the load balancer
+      ansible.builtin.copy:
+        content: "{{ shop_port }}\n"
+        dest: '{{ balancer_dir }}/{{ inventory_hostname }}'
+        mode: '0644'
+      delegate_to: balancer
+    - name: Stop the release after a rollback
+      ansible.builtin.fail:
+        msg: 'The new version is not healthy on {{ inventory_hostname }}'
+      when: shop_release_failed | default(false)
