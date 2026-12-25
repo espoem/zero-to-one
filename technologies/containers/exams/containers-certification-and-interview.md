@@ -1,8 +1,8 @@
 # Certification Preparation Question Bank & Mock Exam: Containers
 
-This document contains 65 original questions covering domains D1 through D6 for container technologies, followed by a full 90-minute mock exam.
+This document contains 66 original questions covering domains D1 through D6 for container technologies, followed by a full 90-minute mock exam of 65 of them.
 
-## Question Bank (Q-CONT-001 to Q-CONT-065)
+## Question Bank (Q-CONT-001 to Q-CONT-066)
 
 ### Q-CONT-001 · D1 Linux Kernel Primitives · difficulty 1 · single
 
@@ -1244,6 +1244,28 @@ A containerized microservice running in production is discovered to have an expo
 
 ---
 
+### Q-CONT-066 · D2 Storage, OverlayFS & OCI Specifications · difficulty 2 · scenario
+
+A host reports `No space left on device`. `df -h` shows the data filesystem at 100%, but `du -x` on its mount point adds up to about half of that. What should you check next?
+
+- A) `df -i`, because used inodes are counted as used bytes.
+- B) `lsof +L1`, because a deleted file that a process still holds open keeps its blocks.
+- C) `docker volume prune`, because `du` cannot see volumes.
+- D) Truncate the newest `json-file` log with a shell redirect.
+
+<details><summary>Answer</summary>
+
+**B.** `du` walks directory entries, so it cannot count a file that has no name any more. `df` reports the filesystem, which still counts its blocks until the last descriptor closes.
+
+- Why not A: Inode use is a separate limit and does not explain the difference in bytes.
+- Why not C: Volumes are files on a filesystem that `du` can read; pruning also deletes data before the cause is known.
+- Why not D: Docker states that only the daemon should access these files, and nothing shows that a log is the cause.
+- Ref: [modules/04-filesystems-and-storage.md](../modules/04-filesystems-and-storage.md#95-triage-of-a-full-host-disk), https://man7.org/linux/man-pages/man8/lsof.8.html
+
+</details>
+
+---
+
 ## Mock Exam
 
 - **Total Questions:** 65
@@ -1256,7 +1278,7 @@ A containerized microservice running in production is discovered to have an expo
   - D4 Container Networking & DNS: 7 questions (Q33–Q37, Q53, Q59)
   - D5 Daemon vs Daemonless Engines: 8 questions (Q38–Q43, Q54, Q60)
   - D6 Container Hardening & Supply Chain: 8 questions (Q44–Q48, Q55, Q61, Q65)
-- **Questions:** Q-CONT-001–Q-CONT-065 (all 65 bank questions).
+- **Questions:** Q-CONT-001–Q-CONT-065. Q-CONT-066 is extra practice outside the mock exam.
 
 ### Scoring Key
 
@@ -1266,7 +1288,7 @@ A containerized microservice running in production is discovered to have an expo
 
 ---
 
-## Complete Scoring Key (Q-CONT-001 to Q-CONT-065)
+## Complete Scoring Key (Q-CONT-001 to Q-CONT-066)
 
 This key covers every question in the bank, independent of the timed mock exam subset above.
 
@@ -1337,3 +1359,4 @@ This key covers every question in the bank, independent of the timed mock exam s
 | Q-CONT-063 | D2 Storage, OverlayFS & OCI Specifications | scenario | 2 | B | [Module 07](../modules/07-oci-distribution-and-registries.md) |
 | Q-CONT-064 | D3 Image Construction, BuildKit & Reproducibility | single | 2 | B | [Module 08](../modules/08-building-images-dockerfile-and-buildkit.md) |
 | Q-CONT-065 | D6 Hardening, Capabilities & Supply-Chain Security | scenario | 2 | B | [Module 12](../modules/12-security-and-supply-chain.md) |
+| Q-CONT-066 | D2 Storage, OverlayFS & OCI Specifications | scenario | 2 | B | [Module 04](../modules/04-filesystems-and-storage.md) |
