@@ -346,6 +346,14 @@
     "www.cisa.gov",
     "www.cisecurity.org"
   ],
+  "technologies/mongodb": [
+    "bsonspec.org",
+    "datatracker.ietf.org",
+    "github.com",
+    "learn.mongodb.com",
+    "mongodb.github.io",
+    "www.mongodb.com"
+  ],
   "technologies/nodejs": ["fastify.dev", "nodejs.org"],
   "technologies/observability": [
     "github.com",

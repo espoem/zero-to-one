@@ -1,0 +1,66 @@
+# Containers for the live tests. Not a production configuration: only `secured` has users and TLS.
+services:
+  # A replica set with three members. Used by most modules.
+  mongo:
+    image: mongo:9.0.9
+    container_name: zto-mongo
+    ports: ['127.0.0.1:27017-27019:27017-27019']
+    mem_limit: 1536m
+    volumes: ['./examples/stacks:/stacks:ro']
+    entrypoint: ['sh', '/stacks/replica-set.sh']
+    healthcheck:
+      test: ['CMD', 'test', '-f', '/data/ready']
+      interval: 1s
+      retries: 60
+
+  # Two shards and a router, for the module about sharding.
+  sharded:
+    image: mongo:9.0.9
+    profiles: ['sharding']
+    container_name: zto-mongo-sharded
+    ports: ['127.0.0.1:27100-27102:27100-27102']
+    mem_limit: 1536m
+    volumes: ['./examples/stacks:/stacks:ro']
+    entrypoint: ['sh', '/stacks/sharded.sh']
+    healthcheck:
+      test: ['CMD', 'test', '-f', '/data/ready']
+      interval: 1s
+      retries: 60
+
+  # A server with users, roles and TLS, for the module about security.
+  secured:
+    image: mongo:9.0.9
+    profiles: ['security']
+    container_name: zto-mongo-secured
+    ports: ['127.0.0.1:27300:27300']
+    mem_limit: 768m
+    volumes: ['./examples/stacks:/stacks:ro']
+    entrypoint: ['sh', '/stacks/secured.sh']
+    healthcheck:
+      test: ['CMD', 'test', '-f', '/data/ready']
+      interval: 1s
+      retries: 60
+
+  # A server with the search process next to it, for the module about search.
+  search-db:
+    image: mongo:9.0.9
+    profiles: ['search']
+    container_name: zto-mongo-search-db
+    ports: ['127.0.0.1:27200:27200']
+    mem_limit: 768m
+    volumes: ['./examples/stacks:/stacks:ro']
+    entrypoint: ['sh', '/stacks/search-db.sh']
+    healthcheck:
+      test: ['CMD', 'test', '-f', '/data/ready']
+      interval: 1s
+      retries: 60
+
+  search:
+    image: mongodb/mongodb-community-search:1.80.0
+    profiles: ['search']
+    container_name: zto-mongo-search
+    depends_on:
+      search-db: { condition: service_healthy }
+    mem_limit: 1536m
+    volumes: ['./examples/stacks:/stacks:ro']
+    entrypoint: ['sh', '/stacks/search.sh']

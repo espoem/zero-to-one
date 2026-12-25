@@ -1,0 +1,25 @@
+# The infrastructure of the demo. `npm run demo:e2e` starts it, runs the test and removes it.
+# Not a production configuration: all members in one container, no users for the programs, no TLS.
+services:
+  mongo:
+    image: mongo:9.0.9
+    container_name: zto-demo-mongo
+    ports: ['127.0.0.1:27400-27402:27400-27402']
+    mem_limit: 1536m
+    volumes: ['./stack:/stack:ro']
+    entrypoint: ['sh', '/stack/mongo.sh']
+    healthcheck:
+      test: ['CMD', 'test', '-f', '/data/ready']
+      interval: 1s
+      retries: 60
+
+  search:
+    image: mongodb/mongodb-community-search:1.80.0
+    container_name: zto-demo-search
+    # The same network as the database, so that both sides use the addresses of the replica set.
+    network_mode: 'service:mongo'
+    depends_on:
+      mongo: { condition: service_healthy }
+    mem_limit: 1536m
+    volumes: ['./stack:/stack:ro']
+    entrypoint: ['sh', '/stack/search.sh']
