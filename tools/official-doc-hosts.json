@@ -326,6 +326,14 @@
     "trunkbaseddevelopment.com",
     "www.cisa.gov"
   ],
+  "technologies/kafka": [
+    "assets.confluent.io",
+    "docs.confluent.io",
+    "github.com",
+    "kafka.apache.org",
+    "training.confluent.io",
+    "www.confluent.io"
+  ],
   "technologies/kubernetes": [
     "ebpf.io",
     "etcd.io",
