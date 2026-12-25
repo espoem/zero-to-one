@@ -30,7 +30,7 @@ function checkPostgresReachable(host: string, port: number, timeoutMs = 1500): P
 
 async function run(): Promise<void> {
   const host = process.env.PGHOST || '127.0.0.1';
-  const port = Number(process.env.PGPORT || 5432);
+  const port = Number(process.env.PGPORT || 5440);
 
   const reachable = await checkPostgresReachable(host, port);
   if (!reachable) {
@@ -48,8 +48,8 @@ async function run(): Promise<void> {
   const versionRes = await client1.query<{ version: string }>('SELECT version()');
   console.log(`[INFO] Connected to: ${versionRes.rows[0]?.version}`);
   assert.ok(
-    versionRes.rows[0]?.version.includes('PostgreSQL 18'),
-    'Expected PostgreSQL 18 runtime in Docker container',
+    versionRes.rows[0]?.version.includes('PostgreSQL 19'),
+    'Expected PostgreSQL 19 runtime in Docker container',
   );
 
   // Setup test table

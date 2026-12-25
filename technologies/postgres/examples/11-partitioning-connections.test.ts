@@ -60,3 +60,40 @@ test('SET LOCAL resets session GUC at transaction boundary matching safe PgBounc
     await db.close();
   }
 });
+
+test('a new column with a volatile default rewrites the table, a constant or stable one does not', async () => {
+  const db = await createTestDatabase();
+  const file = async (): Promise<number> => {
+    const { rows } = await db.query<{ node: number }>(
+      "SELECT pg_relation_filenode('wide') AS node",
+    );
+    return rows[0]!.node;
+  };
+  try {
+    await db.exec('CREATE TABLE wide (id INT); INSERT INTO wide SELECT generate_series(1, 100)');
+    const original = await file();
+    await db.exec('ALTER TABLE wide ADD c INT DEFAULT 0, ADD created TIMESTAMPTZ DEFAULT now()');
+    assert.equal(await file(), original);
+    await db.exec('ALTER TABLE wide ADD token UUID DEFAULT gen_random_uuid()');
+    assert.notEqual(await file(), original);
+  } finally {
+    await db.close();
+  }
+});
+
+test('a NOT NULL constraint can be added as NOT VALID and validated later', async () => {
+  const db = await createTestDatabase();
+  try {
+    await db.exec('CREATE TABLE people (email TEXT); INSERT INTO people VALUES (NULL)');
+    await db.exec('ALTER TABLE people ADD CONSTRAINT email_nn NOT NULL email NOT VALID');
+    await assert.rejects(db.query('INSERT INTO people VALUES (NULL)'), { code: '23502' });
+    await assert.rejects(db.query('ALTER TABLE people VALIDATE CONSTRAINT email_nn'), {
+      code: '23502',
+    });
+    await db.exec(
+      "UPDATE people SET email = 'a@example.com'; ALTER TABLE people VALIDATE CONSTRAINT email_nn",
+    );
+  } finally {
+    await db.close();
+  }
+});

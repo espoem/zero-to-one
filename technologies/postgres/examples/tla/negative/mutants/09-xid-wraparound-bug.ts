@@ -5,10 +5,16 @@ export const XID_HALF = 2 ** 31;
 
 /**
  * Computes the autovacuum trigger threshold:
- *   threshold + scaleFactor * reltuples
+ *   min(maxThreshold, threshold + scaleFactor * reltuples)
+ * The cap is autovacuum_vacuum_max_threshold, new in PostgreSQL 18.
  */
-export function autovacuumThreshold(reltuples: number, threshold = 50, scaleFactor = 0.2): number {
-  return threshold + scaleFactor * reltuples;
+export function autovacuumThreshold(
+  reltuples: number,
+  threshold = 50,
+  scaleFactor = 0.2,
+  maxThreshold = 100_000_000,
+): number {
+  return Math.min(maxThreshold, threshold + scaleFactor * reltuples);
 }
 
 /**

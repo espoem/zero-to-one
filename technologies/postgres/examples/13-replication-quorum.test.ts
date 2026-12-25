@@ -64,3 +64,14 @@ test('pg_stat_activity and pg_publication expose current backend and created pub
     await db.close();
   }
 });
+
+test('WAIT FOR LSN on a primary reports not in recovery instead of waiting', async () => {
+  const db = await createTestDatabase();
+  try {
+    const { rows } = await db.query("WAIT FOR LSN '0/1' WITH (TIMEOUT '100ms', NO_THROW)");
+    assert.deepEqual(rows, [{ status: 'not in recovery' }]);
+    await assert.rejects(db.query("WAIT FOR LSN '0/1'"), { code: '55000' });
+  } finally {
+    await db.close();
+  }
+});

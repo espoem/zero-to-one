@@ -65,9 +65,13 @@ export class WalFpiTrackerBug {
       this.tornUnrecoverable = true;
       return false;
     }
-    // Promoting out of recovery branches to a new timeline ID.
-    this.timeline += 1;
+    // Crash recovery continues on the same timeline.
     return true;
+  }
+
+  /** Ends archive or standby recovery: only this branches to a new timeline ID. */
+  promote(): void {
+    this.timeline += 1;
   }
 }
 

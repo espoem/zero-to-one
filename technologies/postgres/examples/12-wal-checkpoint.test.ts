@@ -3,7 +3,7 @@ import test from 'node:test';
 import { WalFpiTracker, walFilenamePrefix } from './lib/12-wal-checkpoint.ts';
 import { createTestDatabase } from './utils/db.ts';
 
-test('WalFpiTracker emits post-checkpoint FPI before delta and recovers torn page across timeline bump', () => {
+test('WalFpiTracker emits post-checkpoint FPI before delta and recovers torn page on the same timeline', () => {
   const t = new WalFpiTracker(true);
   t.writePage(1);
   assert.equal(t.wal[0]!.kind, 'FPI');
@@ -19,7 +19,10 @@ test('WalFpiTracker emits post-checkpoint FPI before delta and recovers torn pag
 
   assert.equal(t.crashWithTornPageAndRecover(1), true);
   assert.equal(t.tornUnrecoverable, false);
-  assert.equal(t.timeline, 2);
+  assert.equal(t.timeline, 1);
+  assert.equal(walFilenamePrefix(t.timeline), '00000001');
+
+  t.promote();
   assert.equal(walFilenamePrefix(t.timeline), '00000002');
 });
 

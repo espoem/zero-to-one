@@ -1,6 +1,6 @@
 # Module 04 — Advanced SQL, CTEs, Window Functions & Analytics
 
-Welcome to **Module 04** of the PostgreSQL curriculum. This module delivers an academically rigorous and production-tested exploration of analytical SQL in PostgreSQL 18. We analyze Common Table Expression (CTE) inlining and the `MATERIALIZED` optimization fence, construct writable data pipelines, trace recursive graph evaluation with SQL:2016 `CYCLE` detection, dissect window frame mechanics (`ROWS`, `RANGE`, `GROUPS`), evaluate multi-dimensional aggregation (`GROUPING SETS`, `ROLLUP`, `CUBE`), and investigate analytical evolutions including PostgreSQL 19's `IGNORE NULLS`.
+Welcome to **Module 04** of the PostgreSQL curriculum. This module delivers an academically rigorous and production-tested exploration of analytical SQL in PostgreSQL 19. We analyze Common Table Expression (CTE) inlining and the `MATERIALIZED` optimization fence, construct writable data pipelines, trace recursive graph evaluation with `CYCLE` detection, dissect window frame mechanics (`ROWS`, `RANGE`, `GROUPS`), evaluate multi-dimensional aggregation (`GROUPING SETS`, `ROLLUP`, `CUBE`), and investigate analytical evolutions including PostgreSQL 19's `IGNORE NULLS`.
 
 ---
 
@@ -9,11 +9,11 @@ Welcome to **Module 04** of the PostgreSQL curriculum. This module delivers an a
 - **Common Table Expression (CTE)**: A named temporary result set defined using the `WITH` clause that exists only within the execution scope of a single query.
 - **CTE Inlining**: An optimizer behavior (default since PostgreSQL 12) where the planner flattens non-recursive, side-effect-free CTEs directly into the parent query, allowing joint cost estimation and predicate pushdown.
 - **Optimization Fence (`AS MATERIALIZED`)**: An explicit hint instructing the query planner to evaluate a CTE independently into a temporary in-memory or on-disk worktable, preventing predicate pushdown across the CTE boundary.
-- **Writable CTE**: A data-modifying statement (`INSERT`, `UPDATE`, `DELETE`) enclosed inside a `WITH` clause using `RETURNING`, enabling atomic multi-table state pipelines.
+- **Writable CTE**: A data-modifying statement (`INSERT`, `UPDATE`, `DELETE`) enclosed inside a `WITH` clause, usually with `RETURNING`, enabling atomic multi-table state pipelines.
 - **Recursive CTE**: An iterative query comprising an **Anchor Member** and a **Recursive Member** joined by `UNION` or `UNION ALL`, executed repeatedly over a dynamic working table until an empty set is produced.
-- **`CYCLE` Clause (SQL:2016)**: A declarative standard clause that tracks visited node identifiers during recursive evaluation, setting a boolean flag and terminating recursion when an infinite loop or graph cycle is detected.
-- **Window Frame**: The dynamic subset of rows within a window partition over which aggregate and ranking functions are calculated, bounded by `ROWS`, `RANGE`, or `GROUPS`.
-- **RunCondition Optimization**: An executor optimization that short-circuits window function processing once a bounding filter condition (e.g., `row_number() <= 10`) is satisfied.
+- **`CYCLE` Clause**: A declarative standard clause that tracks visited node identifiers during recursive evaluation, setting a boolean flag and terminating recursion when an infinite loop or graph cycle is detected.
+- **Window Frame**: The dynamic subset of rows within a window partition over which aggregates and functions such as `first_value` are calculated, bounded by `ROWS`, `RANGE`, or `GROUPS`. Ranking functions, `lag` and `lead` ignore it.
+- **RunCondition Optimization**: An executor optimization that short-circuits window function processing once a bounding filter condition (e.g., `row_number() <= 10`) can no longer be true.
 
 ---
 
@@ -23,7 +23,7 @@ Prior to PostgreSQL 12, all CTEs acted as rigid optimization fences: they were m
 
 ### Modern CTE Inlining
 
-In PostgreSQL 18, standard CTEs are automatically inlined:
+A CTE is inlined when it has no side effects, is not recursive and is referenced exactly once:
 
 ```sql
 WITH customer_orders AS (
@@ -39,11 +39,11 @@ The optimizer inlines `customer_orders` into the main query, pushing `order_date
 
 ### When to Force Materialization (`AS MATERIALIZED`)
 
-Sometimes inlining produces sub-optimal plans (e.g., when a computationally intensive CTE is referenced multiple times in the outer query, causing duplicate evaluation). The `AS MATERIALIZED` modifier forces independent evaluation:
+A CTE that is referenced more than once is materialized by default; `AS NOT MATERIALIZED` inlines it anyway, at the risk of computing it twice. `AS MATERIALIZED` is for the opposite case: the CTE is referenced once, but merging it into the outer query gives a worse plan. It forces independent evaluation:
 
 ```sql
 WITH expensive_calculation AS MATERIALIZED (
-    -- Evaluated exactly once, cached, and reused:
+    -- Evaluated once, on its own:
     SELECT department_id, AVG(salary) AS avg_sal
     FROM payroll_ledger
     GROUP BY department_id
@@ -58,7 +58,7 @@ WHERE e.salary > c.avg_sal;
 
 ## 3. Writable CTEs: Atomic Multi-Table Pipelines
 
-PostgreSQL allows `INSERT`, `UPDATE`, and `DELETE` statements inside CTEs, provided they include a `RETURNING` clause. All statements within a single query execute under the same snapshot and commit atomically.
+PostgreSQL allows `INSERT`, `UPDATE`, and `DELETE` statements inside CTEs. A `RETURNING` clause passes the changed rows to the rest of the query. All statements within a single query execute under the same snapshot and commit atomically.
 
 ### Moving Records Between Tables Without Intermediary App Logic
 
@@ -70,20 +70,20 @@ WITH archived_events AS (
     RETURNING event_id, payload, created_at
 )
 -- Atomic INSERT into cold archive table
-INSERT INTO cold_event_archive (event_id, payload, archived_at)
+INSERT INTO cold_event_archive (event_id, payload, created_at)
 SELECT event_id, payload, created_at
 FROM archived_events;
 ```
 
 ---
 
-## 4. Recursive CTEs & SQL:2016 `CYCLE` Detection
+## 4. Recursive CTEs & `CYCLE` Detection
 
 A recursive CTE executes using an internal **Working Table** ($W$) and an **Intermediate Table** ($I$):
 
 ```mermaid
 flowchart TD
-    Anchor["1. Evaluate Anchor Member -> Emit results to Working Table W"]
+    Anchor["1. Evaluate Anchor Member -> Emit results to Working Table W and to the result set"]
     Anchor --> CheckEmpty{"Is Working Table W empty?"}
     CheckEmpty -->|No| Rec["2. Execute Recursive Member using W -> Result to Intermediate Table I"]
     Rec --> Append["3. Append I to cumulative result set"]
@@ -119,9 +119,9 @@ SELECT * FROM org_hierarchy ORDER BY depth, node_id;
 
 ### Graph Cycles & The Declarative `CYCLE` Clause
 
-In cyclic graphs (e.g., social networks or bad data where $A \rightarrow B \rightarrow A$), standard recursion runs infinitely until out-of-memory or stack overflow occurs.
+In cyclic graphs (e.g., social networks or bad data where $A \rightarrow B \rightarrow A$), plain recursion never ends: the result grows into temporary files until a timeout or a full disk stops it.
 
-PostgreSQL natively supports the SQL:2016 standard `CYCLE` clause:
+PostgreSQL supports the `CYCLE` clause of the SQL standard:
 
 ```sql
 WITH RECURSIVE graph_traverse AS (
@@ -203,12 +203,12 @@ Window navigation functions inspect neighboring rows within the partition:
 
 In IoT and financial series, data streams often contain `NULL`s for missing ticks. Finding the "last known non-null value" historically required complex self-joins or array aggregates.
 
-### PostgreSQL 19 Forward-Look: `IGNORE NULLS`
+### `IGNORE NULLS` since PostgreSQL 19
 
-PostgreSQL 19 adds the SQL-standard `IGNORE NULLS` clause:
+PostgreSQL 19 adds the SQL-standard `IGNORE NULLS` clause for `lag`, `lead`, `first_value`, `last_value` and `nth_value`:
 
 ```sql
--- PostgreSQL 19 Native Non-Null Lookback:
+-- PostgreSQL 19: the last earlier reading that is not NULL
 SELECT
     device_id, recorded_at, temperature,
     LAG(temperature) IGNORE NULLS OVER (
@@ -240,7 +240,7 @@ GROUP BY island_key
 ORDER BY island_start;
 ```
 
-**Invariant:** within an island, both `activity_date` and `ROW_NUMBER()` increase by exactly one per row, so their difference `island_key` is constant; at a gap, the date jumps by more than one while the row number jumps by one, so the key changes. Deduplicate dates first (a duplicate date would increment the row number without advancing the date and create a false gap). An equivalent `LAG` formulation flags each start with `activity_date - LAG(activity_date) > 1` and takes a running `SUM` of the flag; both are $O(n \log n)$ from the sort unless an index supplies order. For integer IDs the same `value - ROW_NUMBER()` trick works because both operands are integers; for dates cast the row number to `int` so PostgreSQL uses date-minus-integer arithmetic.
+**Invariant:** within an island, both `activity_date` and `ROW_NUMBER()` increase by exactly one per row, so their difference `island_key` is constant; at a gap, the date jumps by more than one while the row number jumps by one, so the key changes. Deduplicate dates first (a duplicate date would increment the row number without advancing the date and create a false gap). An equivalent `LAG` formulation flags each start with `COALESCE(activity_date - LAG(activity_date) > 1, true)` and takes a running `SUM` of the flag cast to `int`; both are $O(n \log n)$ from the sort unless an index supplies order. For integer IDs the same `value - ROW_NUMBER()` trick works because both operands are integers; for dates cast the row number to `int` so PostgreSQL uses date-minus-integer arithmetic.
 
 ### 6.2 Product Analytics: Parameterised DAU/WAU/MAU, Cohorts, and Churn
 
@@ -255,7 +255,7 @@ GROUP BY day
 ORDER BY day;
 ```
 
-For WAU/MAU, define whether the window is **calendar-aligned** or **rolling**: rolling 7-day active users at each day $d$ count distinct users with an event in $[d-6, d]$; express it with `generate_series` over days and a range join (or a window frame over a daily user-day table), and state the choice in the metric definition. Cohort retention assigns each user to the month of their first qualifying activity, then computes for each period index $k \ge 0$:
+For WAU/MAU, define whether the window is **calendar-aligned** or **rolling**: rolling 7-day active users at each day $d$ count distinct users with an event in $[d-6, d]$; express it with `generate_series` over days and a range join (a window frame cannot do it, because `COUNT(DISTINCT ...)` is not allowed as a window function), and state the choice in the metric definition. Cohort retention assigns each user to the month of their first qualifying activity, then computes for each period index $k \ge 0$:
 
 $$\text{Retention}(C, k) = \frac{|\{u \in C : \text{active in period } k\}|}{|C|}, \qquad \text{Churn}(C, k) = 1 - \text{Retention}(C, k)$$
 
@@ -272,15 +272,22 @@ activity AS (
            date_trunc('month', occurred_at AT TIME ZONE 'UTC') AS active_month
     FROM events
     WHERE event = 'session_start'
+),
+cohort_sizes AS (
+    -- Counted before the join, which keeps only the users who are active in the period
+    SELECT cohort_month, COUNT(*) AS cohort_size
+    FROM first_seen
+    GROUP BY cohort_month
 )
 SELECT f.cohort_month,
        ((EXTRACT(YEAR FROM a.active_month) - EXTRACT(YEAR FROM f.cohort_month)) * 12
         + (EXTRACT(MONTH FROM a.active_month) - EXTRACT(MONTH FROM f.cohort_month)))::int AS period_index,
        COUNT(DISTINCT a.user_id) AS active_users,
-       COUNT(DISTINCT a.user_id)::numeric / COUNT(DISTINCT f.user_id) AS retention
+       COUNT(DISTINCT a.user_id)::numeric / cs.cohort_size AS retention
 FROM first_seen f
 JOIN activity a USING (user_id)
-GROUP BY f.cohort_month, period_index
+JOIN cohort_sizes cs USING (cohort_month)
+GROUP BY f.cohort_month, period_index, cs.cohort_size
 ORDER BY f.cohort_month, period_index;
 ```
 
@@ -297,8 +304,8 @@ SELECT
     region,
     product_category,
     SUM(sales_amount) AS total_sales,
-    GROUPING(region) AS is_region_subtotal,
-    GROUPING(product_category) AS is_category_subtotal
+    GROUPING(region) AS all_regions,             -- 1: the row covers every region
+    GROUPING(product_category) AS all_categories -- 1: the row covers every category
 FROM regional_sales
 GROUP BY GROUPING SETS (
     (region, product_category), -- Detailed breakdown
@@ -322,7 +329,7 @@ GROUP BY GROUPING SETS (
 
 ### The `FILTER (WHERE ...)` Clause
 
-Modern PostgreSQL supports the SQL standard `FILTER` clause directly on aggregate functions, avoiding inefficient `CASE WHEN` constructs:
+Modern PostgreSQL supports the SQL standard `FILTER` clause directly on aggregate functions, which is clearer than `CASE WHEN` inside the call:
 
 ```sql
 SELECT
@@ -336,20 +343,93 @@ GROUP BY account_id;
 
 ---
 
+## Rows That Match Every Item of a List
+
+"Which candidates have **all** required skills?" An `IN` finds candidates with **any** of them. Relational algebra calls the "all" question **relational division**. The first form counts the matches and compares the number with the length of the list:
+
+```sql
+SELECT s.candidate_id
+FROM skills s
+JOIN required r ON r.skill = s.skill
+GROUP BY s.candidate_id
+HAVING COUNT(DISTINCT s.skill) = (SELECT COUNT(*) FROM required);
+```
+
+`DISTINCT` matters: with `COUNT(*)`, a candidate with the row `sql` twice passes a list of two skills. If `(candidate_id, skill)` is unique, `COUNT(*)` is enough. The list `required` must contain each skill once, for example through its primary key. Otherwise its count is too high and nobody passes.
+
+The second form says "no required skill is missing":
+
+```sql
+SELECT c.id
+FROM candidates c
+WHERE NOT EXISTS (
+    SELECT FROM required r
+    WHERE NOT EXISTS (
+        SELECT FROM skills s
+        WHERE s.candidate_id = c.id AND s.skill = r.skill
+    )
+);
+```
+
+The forms differ when the list is empty. The second one returns every candidate, because nothing is missing. The first one returns nobody, because the join leaves no group. Decide which answer is right before a user can send an empty filter. The tests in [`04-analytics-ctes.test.ts`](../examples/04-analytics-ctes.test.ts) show both cases.
+
+---
+
+## Views and Materialized Views
+
+A **view** is a stored query without stored rows. PostgreSQL replaces the name of the view with its query and then plans the whole statement, so a condition on the view can use an index of the table behind it. A view gives a query one name and one place to change. It does not make the query faster.
+
+A simple view on one table can also be written to: no `GROUP BY`, aggregate, window function, `DISTINCT`, `LIMIT`, `WITH` or set operation at its top level. Without `WITH CHECK OPTION` it accepts a row that it then does not show. By default, a view reads its tables with the rights of its owner; [Module 10](10-server-programming-and-security.md#study-cases-common-failure-modes-vs-production-practice) shows what that means for row-level security.
+
+A **materialized view** stores the result like a table and can have indexes. It is as old as its last refresh, and PostgreSQL never refreshes it by itself:
+
+```sql
+CREATE MATERIALIZED VIEW daily_sales AS
+SELECT seller_id, sold_on, SUM(amount) AS total
+FROM sales
+GROUP BY seller_id, sold_on;
+
+CREATE UNIQUE INDEX daily_sales_key ON daily_sales (seller_id, sold_on);
+
+REFRESH MATERIALIZED VIEW CONCURRENTLY daily_sales; -- run by a scheduler
+```
+
+|  | `REFRESH` | `REFRESH ... CONCURRENTLY` |
+| :-- | :-- | :-- |
+| Readers | Wait, because it takes `ACCESS EXCLUSIVE` | Go on reading the old rows |
+| Needs | Nothing | A unique index on plain columns, without `WHERE`, and a view that already has data |
+| Faster when | Many rows change | Few rows change |
+
+Both forms run the whole query again, even if one row has changed. Only one refresh of a view runs at a time. If the query takes longer than the interval of the scheduler, the refreshes pile up. Show the reader how old the numbers are, for example with a column `now() AS refreshed_at`. With `CONCURRENTLY` that column changes in every row and removes the advantage of few changes, so store the time in a separate table.
+
+A **summary table** that the application maintains is better when the numbers must be current, or when the table is too large to read again each time:
+
+```sql
+BEGIN;
+INSERT INTO sales (seller_id, sold_on, amount) VALUES (7, '2026-12-25', 120);
+INSERT INTO daily_totals AS t (seller_id, sold_on, total) VALUES (7, '2026-12-25', 120)
+ON CONFLICT (seller_id, sold_on) DO UPDATE SET total = t.total + EXCLUDED.total;
+COMMIT;
+```
+
+The price is on the write side: all sales of one seller on one day now wait for the same row, and every correction or deletion must change the total too. Compare the totals with the source regularly. [`04-analytics-ctes.test.ts`](../examples/04-analytics-ctes.test.ts) tests the stale view and the conditions for `CONCURRENTLY`.
+
+---
+
 ## 8. Then vs. Now: Advanced SQL & Analytics
 
-| Feature | PostgreSQL $\le$ 11 | PostgreSQL 12–17 | PostgreSQL 18 & 19 (Current) |
-| :-- | :-- | :-- | :-- |
-| **CTE Optimization** | Rigid optimization fence (always materialized) | Inlined by default; `AS [NOT] MATERIALIZED` syntax | Inlined with cost model pushdown |
-| **Cycle Detection** | Manual path array tracking (`path \|\| id`) | SQL:2016 **`CYCLE`** clause | Standard `CYCLE` with path verification |
-| **Window Pushdown** | Full partition evaluated before filtering | RunCondition optimization in executor | Enhanced incremental sorting for window aggregates |
-| **Null Navigation** | Required custom aggregates / PL/pgSQL | Required custom subqueries | PG19 native **`IGNORE NULLS`** clause |
+| Feature | PostgreSQL $\le$ 11 | PostgreSQL 12–17 | PostgreSQL 18 | PostgreSQL 19 |
+| :-- | :-- | :-- | :-- | :-- |
+| **CTE optimisation** | Always materialised | Inlined when referenced once and free of side effects; `AS [NOT] MATERIALIZED` | Same | Same |
+| **Cycle detection** | Path array (`path \|\| id`) by hand | `SEARCH` and `CYCLE` clauses since 14 | Same | Same |
+| **Stopping a window early** | Whole partition evaluated | Since 15 a filter such as `row_number() <= 3` stops the window early | Same | Same |
+| **Last non-null value** | Custom aggregate or subquery | Same | Same | `IGNORE NULLS` |
 
 ### 8.1 PostgreSQL vs MySQL Dialect Notes for Analytics Queries
 
-MySQL syntax does not run verbatim in PostgreSQL. Verify function names, date arithmetic, and interval syntax against the pinned PostgreSQL 18 documentation before running:
+MySQL syntax does not run verbatim in PostgreSQL. Verify function names, date arithmetic, and interval syntax against the documentation of the pinned version before running:
 
-| Task | PostgreSQL 18 (verified syntax) | MySQL contrast (do not copy into PostgreSQL) |
+| Task | PostgreSQL 19 (verified syntax) | MySQL contrast (do not copy into PostgreSQL) |
 | :-- | :-- | :-- |
 | Month/day bucket | `date_trunc('month', ts AT TIME ZONE 'UTC')` | `DATE_FORMAT(ts, '%Y-%m-01')` |
 | Date difference in days | `date_b - date_a` (integer for `date`), or `EXTRACT(EPOCH FROM (ts_b - ts_a))/86400` | `DATEDIFF(date_b, date_a)` (no PostgreSQL `DATEDIFF`) |
@@ -358,7 +438,7 @@ MySQL syntax does not run verbatim in PostgreSQL. Verify function names, date ar
 | Top-1 per group | `DISTINCT ON (group_key) ... ORDER BY group_key, metric DESC` or `ROW_NUMBER()` | `ROW_NUMBER()` / MySQL 8 window functions |
 | Timestamp arithmetic | `ts + interval '7 days'`, `ts1 - ts2` gives `interval` | `DATE_ADD(ts, INTERVAL 7 DAY)`, `TIMESTAMPDIFF` |
 
-Both engines support standard window functions (`ROW_NUMBER`, `RANK`, `LAG`, `LEAD`, `SUM OVER`), but function names and implicit casts differ. Test SQL in the pinned engine (`examples/04-advanced-sql-ctes-and-window-functions.ts` runs on PGlite/PostgreSQL 18 semantics) rather than assuming cross-dialect syntax.
+Both engines support standard window functions (`ROW_NUMBER`, `RANK`, `LAG`, `LEAD`, `SUM OVER`), but function names and implicit casts differ. Test SQL in the pinned engine (`examples/04-advanced-sql-ctes-and-window-functions.ts` runs on PGlite, which contains PostgreSQL 19.0) rather than assuming cross-dialect syntax.
 
 ---
 
@@ -413,7 +493,7 @@ The invariant holds because deduplication guarantees `distinct[i] - distinct[i-1
 - **Previous module:** [Module 03: SQL Querying, Filtering, Joins & Mutations](03-sql-querying-filtering-and-joins.md)
 - **Next module:** [Module 05: Semi-Structured Data, JSONB & Full-Text Search](05-json-jsonb-and-full-text-search.md)
 - **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#mastery-ladder) — Ordered route stop 4 (CTEs, recursion/`CYCLE`, window frames, gaps-and-islands, analytics).
-- **Cross-track ownership:** [data-systems · Module 01 §2: Normalization Theory: Functional Dependencies to BCNF](../../../architecture/data-systems/modules/01-data-models-and-query-languages.md#2-normalization-theory-functional-dependencies-to-bcnf) owns recursive Datalog fixed-point foundations; this track adds PostgreSQL's CTE inlining/`AS MATERIALIZED`, writable CTEs, `CYCLE`, and window frame mechanics.
+- **More about the theory,** optional reading: [data-systems · Module 01 §2: Normalization Theory: Functional Dependencies to BCNF](../../../architecture/data-systems/modules/01-data-models-and-query-languages.md#2-normalization-theory-functional-dependencies-to-bcnf), about recursive Datalog fixed-point foundations. This track adds PostgreSQL's CTE inlining/`AS MATERIALIZED`, writable CTEs, `CYCLE`, and window frame mechanics.
 
 ---
 
@@ -421,7 +501,10 @@ The invariant holds because deduplication guarantees `distinct[i] - distinct[i-1
 
 <details><summary>1. How did PostgreSQL 12 change CTE optimization, and when must you use `AS MATERIALIZED`?</summary>
 
-Prior to PostgreSQL 12, all CTEs were optimization fences: the engine materialized the CTE into a temporary worktable, preventing the planner from pushing outer `WHERE` predicates into the CTE. In PostgreSQL 12+, non-recursive side-effect-free CTEs are automatically inlined and flattened into the parent query, allowing joint join reordering and index predicate pushdown. You should explicitly declare a CTE `AS MATERIALIZED` when the CTE is referenced multiple times in the outer query (preventing the engine from computing it more than once) or when you deliberately want to prevent the optimizer from generating a complex combined plan.
+Prior to PostgreSQL 12, all CTEs were optimization fences: the engine materialized the CTE into a temporary worktable, preventing the planner from pushing outer `WHERE` predicates into the CTE. In PostgreSQL 12+, non-recursive side-effect-free CTEs are automatically inlined and flattened into the parent query, allowing joint join reordering and index predicate pushdown. This applies to a CTE that is referenced once; one that is referenced more often is still materialized, unless you write `AS NOT MATERIALIZED`. Declare `AS MATERIALIZED` when a CTE is referenced once but the combined plan is worse than computing it on its own.
+
+More in [2. Common Table Expressions: Inlining vs. `AS MATERIALIZED`](#2-common-table-expressions-inlining-vs-as-materialized).
+
 </details>
 
 <details><summary>2. Explain the fundamental difference between `ROWS BETWEEN`, `RANGE BETWEEN`, and `GROUPS BETWEEN` in a window frame.</summary>
@@ -430,27 +513,38 @@ Prior to PostgreSQL 12, all CTEs were optimization fences: the engine materializ
 - `RANGE BETWEEN` specifies boundaries as a logical offset relative to the value of the `ORDER BY` expression (e.g., `RANGE BETWEEN INTERVAL '1 day' PRECEDING AND CURRENT ROW`). Identical values of the `ORDER BY` key are treated as peers.
 - `GROUPS BETWEEN` specifies boundaries as an offset of distinct peer groups of `ORDER BY` values (e.g., `GROUPS BETWEEN 2 PRECEDING AND CURRENT ROW` includes all rows belonging to the current group and the preceding two distinct groups of sort keys).
 
+More in [5. Window Frames in Depth: `ROWS`, `RANGE` & `GROUPS`](#5-window-frames-in-depth-rows-range--groups).
+
 </details>
 
 <details><summary>3. Why is `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` dangerous for running totals when timestamps are not unique?</summary>
 
 Because `RANGE` treats rows with identical values of the sorting key as peers. If five transactions share the exact same timestamp, the window frame extends through the end of the peer group. As a result, all five rows will display the identical cumulative total (the sum including all five rows) rather than an incremental row-by-row running balance. To guarantee strictly progressive running totals, you must specify `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` and include a secondary unique tiebreaker in the `ORDER BY` clause.
+
+More in [5. Window Frames in Depth: `ROWS`, `RANGE` & `GROUPS`](#5-window-frames-in-depth-rows-range--groups).
+
 </details>
 
-<details><summary>4. How does a recursive CTE prevent infinite loops using the SQL:2016 `CYCLE` clause?</summary>
+<details><summary>4. How does a recursive CTE prevent infinite loops using the `CYCLE` clause?</summary>
 
 In cyclic graphs (e.g., $A \rightarrow B \rightarrow A$), recursion continues indefinitely unless terminated. The `CYCLE column SET is_cycle USING path` clause directs the engine to maintain an array of visited values for `column`. If a newly produced row contains a value already present in the path array, the engine sets the boolean column `is_cycle` to `true` and suppresses further recursive evaluation on that branch, allowing the query to terminate safely without application-level loop guards.
+
+More in [4. Recursive CTEs & `CYCLE` Detection](#4-recursive-ctes--cycle-detection).
+
 </details>
 
 <details><summary>5. What is the operational advantage of `FILTER (WHERE ...)` over `CASE WHEN` inside aggregate functions?</summary>
 
-The `FILTER (WHERE condition)` clause is SQL-standard and directly instructs the aggregation node to discard non-matching tuples before feeding them into the accumulator. With `CASE WHEN condition THEN val ELSE NULL END`, the expression must still be evaluated for every tuple and passed to the aggregate function, which checks for `NULL`. The `FILTER` syntax is more concise, less error-prone with count functions (`COUNT(val)` vs `COUNT(*)`), and optimizes execution speed in the executor.
+The `FILTER (WHERE condition)` clause is SQL-standard and directly instructs the aggregation node to discard non-matching tuples before feeding them into the accumulator. With `CASE WHEN condition THEN val ELSE NULL END`, the expression must still be evaluated for every tuple and passed to the aggregate function, which checks for `NULL`. The `FILTER` syntax is more concise, less error-prone with count functions (`COUNT(val)` vs `COUNT(*)`), and also works with aggregates that do not ignore `NULL`, such as `array_agg`.
+
+More in [7. Multi-Dimensional Aggregation: `GROUPING SETS`, `ROLLUP` & `CUBE`](#7-multi-dimensional-aggregation-grouping-sets-rollup--cube).
+
 </details>
 
 <details><summary>6. Why does `activity_date - ROW_NUMBER() OVER (ORDER BY activity_date)` identify consecutive-date islands, and what breaks it?</summary>
 
 Within a consecutive run, both the date and the row number increase by one per row, so their difference is constant; at a gap, the date jumps by more than one while the row number jumps by one, changing the key. It breaks if duplicate dates are not removed first (the row number advances without the date) or if a non-consecutive numeric domain is used without normalizing; use `DISTINCT` dates and validate that the key changes exactly at gaps. A `LAG` + running-sum boundary formulation is equivalent.
 
-- Ref: [modules/04-advanced-sql-ctes-and-window-functions.md](04-advanced-sql-ctes-and-window-functions.md#61-sql-gaps-and-islands-row-number-difference-grouping), PostgreSQL 18 docs: https://www.postgresql.org/docs/18/functions-window.html
+- Ref: [modules/04-advanced-sql-ctes-and-window-functions.md](04-advanced-sql-ctes-and-window-functions.md#61-sql-gaps-and-islands-row-number-difference-grouping), PostgreSQL 19 docs: https://www.postgresql.org/docs/19/functions-window.html
 
 </details>

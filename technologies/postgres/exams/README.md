@@ -1,6 +1,6 @@
-# PostgreSQL 18 Certification & Exam Coverage Matrix
+# PostgreSQL Certification & Exam Coverage Matrix
 
-This directory contains the certification preparation question bank, exam domain mapping, and full mock examination for PostgreSQL 18.
+This directory contains the certification preparation question bank, exam domain mapping, and full mock examination. The EDB exams cover PostgreSQL 18, this track teaches 19; section 3 lists the differences.
 
 ---
 
@@ -8,12 +8,11 @@ This directory contains the certification preparation question bank, exam domain
 
 PostgreSQL is an open-source project without a single vendor-neutral foundation certification. Professional certification and hiring evaluation are anchored in:
 
-1. **EnterpriseDB (EDB) PostgreSQL Associate & Professional Certification**:
+1. **EDB Essentials for PostgreSQL** and **EDB Advanced for PostgreSQL**:
    - **Vendor**: EnterpriseDB (EDB)
-   - **Exam Codes**: EDB-CA-PG18 (Certified Associate), EDB-CP-PG18 (Certified Professional)
-   - **Official Exam Guide**: [EnterpriseDB Training & Certification](https://www.enterprisedb.com/training)
-   - **Target Version**: PostgreSQL 18.x (with historical coverage of PG15–17)
-   - **Format**: 65 multiple-choice, scenario-based, and architectural questions; 90 minutes; passing score 70%.
+   - **Official Exam Guide**: [EDB certification exam catalog](https://www.enterprisedb.com/training/certification-exams), checked on 2026-12-24
+   - **Status and versions**: active. Essentials is offered for versions 18, 16 and 14, Advanced for 18 and 16. No exam covers PostgreSQL 19 yet.
+   - **Format**: the public catalog states neither an exam code nor the number of questions, the time limit or the passing score. The values in the mock exam are the choice of this track.
 2. **Database Reliability Engineer / PostgreSQL DBA Technical Interview Loop**:
    - Anchored in CMU 15-445/645 (Database Systems), Kleppmann's _Designing Data-Intensive Applications_ (DDIA), and production post-mortems from high-throughput deployments.
 
@@ -45,20 +44,26 @@ _(Note: EnterpriseDB does not publish official percentage weights for each domai
 
 ### PostgreSQL 17 vs. PostgreSQL 18 Exam Deltas
 
-- **Synchronized Failover Slots**: Older study guides often mislabel synchronized failover slots as a PostgreSQL 18 feature. **Failover slots and `sync_replication_slots` arrived in PostgreSQL 17**. PostgreSQL 18 enhanced slot synchronization with dedicated monitoring catalog views and tuning parameters.
-- **UUID Generation**: In PostgreSQL $\le$ 17, `uuidv4()` was supported natively, but UUIDv7 required extensions. PostgreSQL 18 introduces native RFC 9562 `uuidv7()`.
+- **Synchronized Failover Slots**: Older study guides often mislabel synchronized failover slots as a PostgreSQL 18 feature. **Failover slots and `sync_replication_slots` arrived in PostgreSQL 17**. PostgreSQL 19 adds statistics on skipped synchronizations.
+- **UUID Generation**: `gen_random_uuid()` (version 4) is in core since 13. PostgreSQL 18 adds `uuidv7()` from RFC 9562 and the alias `uuidv4()`.
 - **Generated Columns**: PostgreSQL $\le$ 17 supported only `STORED` generated columns. PostgreSQL 18 adds `VIRTUAL` generated columns.
 - **Data Checksums**: PostgreSQL 18 enables cluster data block checksums by default in `initdb`.
-- **Authentication**: PostgreSQL 18 officially deprecates MD5 password hashing with server warnings, requiring `scram-sha-256`, and adds native OAuth 2.0 / OIDC JWT authentication.
-- **Upgrades**: PostgreSQL 18 preserves optimizer statistics (`pg_statistic`) during `pg_upgrade --link`.
+- **Authentication**: PostgreSQL 18 officially deprecates MD5 password hashing and warns when such a password is set. It also adds the `oauth` method, which needs a validator module on the server.
+- **Upgrades**: `pg_upgrade` keeps most optimizer statistics; extended statistics must be collected again.
 
-### PostgreSQL 18 vs. PostgreSQL 19 Forward Deltas
+### Exam Delta: What a Version 18 Exam Expects and What Version 19 Does
 
-- **`VACUUM FULL` vs `REPACK`**: PostgreSQL 19 introduces native `REPACK` / `REPACK CONCURRENTLY`, replacing the table-locking `VACUUM FULL`.
-- **Standby Consistency**: PostgreSQL 19 introduces `WAIT FOR LSN` to guarantee read-your-writes on read replicas.
-- **Plan Stability**: PostgreSQL 19 introduces `pg_plan_advice` for native plan pinning.
-- **JIT Default**: PostgreSQL 19 changes the default setting of `jit` to `off`.
-- **TOAST Compression**: PostgreSQL 19 changes the default TOAST compression algorithm cluster-wide to `lz4`.
+| Topic | Expected answer for 18 | PostgreSQL 19 | Module |
+| :-- | :-- | :-- | :-- |
+| Rebuilding a bloated table | `VACUUM FULL` or `CLUSTER`, both block the table; `pg_repack` as an extension | `REPACK`, and `REPACK (CONCURRENTLY)` with a short lock at the end | [09](../modules/09-vacuum-freezing-and-bloat.md#7-postgresql-18--19-maintenance-evolution) |
+| Reading your own writes on a standby | `remote_apply`, or polling the replay position | `WAIT FOR LSN` | [13](../modules/13-high-availability-replication-and-extensions.md#reading-your-own-writes-from-a-standby-wait-for-lsn) |
+| Holding a plan | Extension `pg_hint_plan` | `pg_plan_advice`, `pg_stash_advice` | [07](../modules/07-query-planning-cost-model-and-tuning.md#8-plan-advice-in-postgresql-19) |
+| `jit` | `on` | `off` | [07](../modules/07-query-planning-cost-model-and-tuning.md#7-just-in-time-jit-compilation-benefits--oltp-hazard) |
+| `default_toast_compression` | `pglz` | `lz4` | [02](../modules/02-relational-modeling-types-and-constraints.md#3-toast-physical-storage--compression-strategies) |
+| `log_lock_waits` | `off` | `on` | [08](../modules/08-concurrency-mvcc-and-isolation.md#8-then-vs-now-concurrency--locking) |
+| `max_locks_per_transaction` | 64 | 128, counted differently | [12](../modules/12-durability-backup-and-pitr.md#before-an-upgrade-to-postgresql-19) |
+| I/O workers | `io_workers` | `io_min_workers`, `io_max_workers` | [01](../modules/01-architecture-process-memory-and-storage.md#6-postgresql-18--19-io-evolution) |
+| Sequences in logical replication | Not replicated | Copied on command (`REFRESH SEQUENCES`) | [13](../modules/13-high-availability-replication-and-extensions.md#changes-in-postgresql-19) |
 
 ---
 

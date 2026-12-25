@@ -1,4 +1,4 @@
-// Bounds: 2 page IDs (1..2), fullPageWrites = true, at most 3 steps before optional crash/recovery. Unmodeled: WAL segment rotation, CRC-32C checksums, multi-page transactions, and archive_command failures.
+// Bounds: 2 page IDs (1..2), fullPageWrites = true, at most 3 steps before optional crash/recovery. Unmodeled: promotion to a new timeline, WAL segment rotation, CRC-32C checksums, multi-page transactions, and archive_command failures.
 // Implementation: technologies/postgres/examples/lib/12-wal-checkpoint.ts (WalFpiTracker).
 import { WalFpiTracker } from '../lib/12-wal-checkpoint.ts';
 
