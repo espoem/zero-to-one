@@ -1,0 +1,11 @@
+name: shop
+version: '1.0'
+profile: shop
+flags:
+  send_anonymous_usage_stats: false
+seeds:
+  shop:
+    raw_customers:
+      +column_types: { id: integer, city: varchar, updated_at: date }
+    raw_orders:
+      +column_types: { id: integer, customer_id: integer, ordered_on: date, amount: integer }

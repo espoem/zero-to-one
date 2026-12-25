@@ -1,6 +1,6 @@
 # Data Systems Architecture Complete Curriculum & Reference
 
-> **Verified against Node 26.12.1, TypeScript 7.1.2, Python 3.15.3, uv 0.13.9, Hypothesis 6.177.1, OpenJDK 25.0.5 LTS, Scala 3.10.1, MUnit 1.3.6, munit-scalacheck 1.3.1 on 2026-12-21**
+> **Verified against Node 26.12.1, TypeScript 7.1.2, Python 3.15.3, uv 0.13.9, Hypothesis 6.177.1, OpenJDK 25.0.5 LTS, Scala 3.10.1, MUnit 1.3.6, munit-scalacheck 1.3.1 on 2026-12-21; dbt OSS 2.0.15, PyIceberg 0.12.0, deltalake 1.7.0 on 2026-12-25**
 
 Welcome to the **Data Systems Architecture Complete Learning Track**. This curriculum delivers an end-to-end, zero-to-one systems engineering reference synthesized from seminal computer science literature (Codd, Gray, Mohan, Haerder & Reuter, Lehman & Yao, O'Neil), foundational university curricula (CMU 15-445/645 _Database Systems_, MIT 6.5840 _Distributed Systems_, UC Berkeley CS 286), Martin Kleppmann's _Designing Data-Intensive Applications_ (DDIA), and production storage engine architectures (PostgreSQL, RocksDB, Cassandra, Kafka, ClickHouse, Google Spanner, Snowflake).
 
@@ -10,7 +10,7 @@ Every concept is backed by a numerically ordered module in [modules/](./modules/
 
 ## 1. Curriculum Syllabus & Topic Breakdown
 
-The curriculum is structured into 12 self-contained, progressive modules:
+The curriculum is structured into 13 self-contained, progressive modules:
 
 ### [Module 01 — Data Models, Relational Algebra & Formal Query Languages](./modules/01-data-models-and-query-languages.md)
 
@@ -72,6 +72,11 @@ The curriculum is structured into 12 self-contained, progressive modules:
 - **Concepts**: Workload taxonomy (OLTP vs. OLAP vs. HTAP), Brewer's CAP Theorem formal bounds, Abadi's PACELC classification (Spanner PC/EC vs. Cassandra/Dynamo PA/EL), the comprehensive architectural decision matrix, and polyglot persistence design patterns.
 - **Runnable Examples**: All test suites (01–13)
 
+### [Module 13 — Analytical Modelling, Table Formats, Data Contracts & dbt](./modules/13-analytical-modelling-table-formats-and-dbt.md)
+
+- **Concepts**: Grain, facts and dimensions, slowly changing dimensions, Parquet row groups, the commit of Iceberg and Delta Lake tables, snapshots, compaction, data contracts (ODCS), and dbt v2 with snapshots, incremental models, contracts and unit tests.
+- **Runnable Examples**: [`examples/dimension-history.test.ts`](./examples/dimension-history.test.ts), [`examples/table-format-commit.test.ts`](./examples/table-format-commit.test.ts), the [dbt project](./examples/dbt/test_project.py) and [real Iceberg and Delta Lake tables](./examples/table-formats/test_table_formats.py)
+
 ---
 
 ## 2. Certifications & Exams
@@ -92,19 +97,20 @@ Data systems architecture is a foundational, vendor-neutral computer systems dis
 ### Out of Scope
 
 - Specific cloud provider managed database console operations (AWS RDS/DynamoDB UI, Azure Cosmos DB portal).
+- Workflow schedulers and distributed compute engines (Airflow, Dagster, Spark). Module 13 names where a scheduler is needed; each of these tools would need its own track.
 - Language-specific Object-Relational Mapping (ORM) frameworks (Prisma, TypeORM, Hibernate) except where contrasting N+1 query patterns.
 
 Full certification domain mappings and question banks:
 
-- **[exams/README.md](./exams/README.md)**: Examination coverage matrix mapping all 12 domains to modules and executable tests with 100% full coverage (zero gaps).
-- **[exams/interview.md](./exams/interview.md)**: 65 original technical interview questions across difficulty levels 1–3, with comprehensive explanations, distractor analysis, and a 60-minute full mock examination with scoring rubrics.
+- **[exams/README.md](./exams/README.md)**: Examination coverage matrix mapping all 13 domains to modules and executable tests with 100% full coverage (zero gaps).
+- **[exams/interview.md](./exams/interview.md)**: 70 original technical interview questions across difficulty levels 1–3, with comprehensive explanations, distractor analysis, and a 60-minute full mock examination with scoring rubrics.
 
 ---
 
 ## 3. Fast-Lookup References & Glossaries
 
 - **[STUDY-PATH.md](./STUDY-PATH.md)**: Ordered learning route, per-module mastery ladder linking every Study Case and Expert boundary case, job-to-be-done routes, ownership boundaries, and verification hygiene.
-- **[GLOSSARY.md](./GLOSSARY.md)**: Authoritative English ↔ Czech bilingual glossary indexing core data systems concepts, formal definitions, and primary literature citations across all 12 domains.
+- **[GLOSSARY.md](./GLOSSARY.md)**: Authoritative English ↔ Czech bilingual glossary indexing core data systems concepts, formal definitions, and primary literature citations across all 13 domains.
 - **[CHEATSHEET.md](./CHEATSHEET.md)**: High-density quick-reference sheet containing mathematical formulas, normal form checklists, ARIES recovery flowcharts, quorum inequalities, XFetch equations, and PACELC trade-off tables.
 
 ---
@@ -120,6 +126,9 @@ mise install
 
 # Run all TypeScript, Python, Scala, and bounded TLA-ts suites
 mise exec -- npm test
+
+# Run the dbt project and the Iceberg and Delta Lake tests; the first run downloads packages and a driver
+mise exec -- npm run test:integration
 
 # Run one language at a time
 mise exec -- npm run test:ts

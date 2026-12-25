@@ -1380,6 +1380,109 @@ In a 5-node Cassandra cluster ($N = 5$), a client executes a write with `Consist
 
 ---
 
+## Domain 13: Analytical Modelling, Table Formats & dbt
+
+### Q-DATA-066 · Analytical Modelling · difficulty 2 · scenario
+
+A report joins `orders`, `order_lines` and `payments` and computes `SUM(orders.amount)`. An order of 100 has 3 lines and 2 payments. What does this order add to the sum?
+
+- A) 100, because the order is one row
+- B) 300, because of the lines
+- C) 600, because every line meets every payment
+- D) 200, because of the payments
+
+<details><summary>Answer</summary>
+
+**C.** The join gives 3 × 2 = 6 rows with the amount 100. Aggregate lines and payments to one row per order before the join.
+
+- Why not A: The order is one row only before the join.
+- Why not B: This ignores the payments.
+- Why not D: This ignores the lines.
+- Ref: [modules/13-analytical-modelling-table-formats-and-dbt.md](../modules/13-analytical-modelling-table-formats-and-dbt.md#1-facts-dimensions-and-grain), https://docs.getdbt.com/docs/build/data-tests
+
+</details>
+
+### Q-DATA-067 · Analytical Modelling · difficulty 3 · scenario
+
+A dimension stores versions with `valid_from` and `valid_to`. The end of one version equals the start of the next. A query joins with `ordered_on BETWEEN valid_from AND valid_to`. What is wrong?
+
+- A) Orders on the day of a change count twice
+- B) Orders before the first version count twice
+- C) Orders of the current version are lost only if `valid_to` is a far date
+- D) Nothing, because the intervals do not overlap
+
+<details><summary>Answer</summary>
+
+**A.** `BETWEEN` includes both ends, so a boundary day matches the old and the new version. Use `ordered_on >= valid_from AND (ordered_on < valid_to OR valid_to IS NULL)`.
+
+- Why not B: They match no version at all.
+- Why not C: With a far date the current version matches. It is lost when `valid_to` is `NULL`.
+- Why not D: As half-open intervals they do not overlap, but `BETWEEN` reads them as closed.
+- Ref: [modules/13-analytical-modelling-table-formats-and-dbt.md](../modules/13-analytical-modelling-table-formats-and-dbt.md#2-history-of-a-dimension), https://docs.getdbt.com/docs/build/snapshots
+
+</details>
+
+### Q-DATA-068 · Table Formats · difficulty 3 · single
+
+Two writers read version 7 of an Iceberg table. Writer A appends files and commits version 8. Writer B also only appends. What happens to the commit of B?
+
+- A) It overwrites version 8
+- B) It fails and B must read all data again
+- C) Its swap fails, and B repeats the metadata step on version 8
+- D) Both versions stay current until a compaction
+
+<details><summary>Answer</summary>
+
+**C.** The swap compares the version. An append has no condition on existing files, so B can apply it to version 8 without new data files.
+
+- Why not A: The compare-and-set exists to prevent this.
+- Why not B: Only the metadata is written again.
+- Why not D: A table has one current version.
+- Ref: [modules/13-analytical-modelling-table-formats-and-dbt.md](../modules/13-analytical-modelling-table-formats-and-dbt.md#4-table-formats), https://iceberg.apache.org/spec/#commit-conflict-resolution-and-retry
+
+</details>
+
+### Q-DATA-069 · Table Formats · difficulty 2 · multi
+
+A user asks for the erasure of personal data. The job deletes the rows from an Iceberg table. Which steps are still needed? Select two.
+
+- A) Expire the snapshots that contain the rows
+- B) Rename the column
+- C) Make sure that the old files are deleted from storage
+- D) Change the partition rule
+
+<details><summary>Answer</summary>
+
+**A,C.** Old snapshots still point to files with the rows, and time travel returns them. The data is gone when no current file contains the rows, the old snapshots have expired and the old files are deleted.
+
+- Why not B: A rename changes only metadata.
+- Why not D: A new partition rule applies to new files.
+- Ref: [modules/13-analytical-modelling-table-formats-and-dbt.md](../modules/13-analytical-modelling-table-formats-and-dbt.md#work-that-never-ends), https://iceberg.apache.org/spec/#snapshot-retention-policy
+
+</details>
+
+### Q-DATA-070 · dbt · difficulty 3 · scenario
+
+An incremental dbt model reads rows with `ordered_on >= max(ordered_on) - 3`. An order arrives ten days late. What happens?
+
+- A) The next build inserts it, because its key is new
+- B) It stays missing until a build with `--full-refresh` or a wider window
+- C) The build fails with a key error
+- D) The snapshot adds it
+
+<details><summary>Answer</summary>
+
+**B.** The filter removes the row before dbt looks at the key. A full build reads all rows again.
+
+- Why not A: The key is compared only for rows that pass the filter.
+- Why not C: No row reaches the target, so nothing can fail.
+- Why not D: A snapshot stores the history of a dimension and does not fill a fact table.
+- Ref: [modules/13-analytical-modelling-table-formats-and-dbt.md](../modules/13-analytical-modelling-table-formats-and-dbt.md#the-incremental-model-and-late-rows), https://docs.getdbt.com/docs/build/incremental-models
+
+</details>
+
+---
+
 ## 60-Minute Mock Technical Examination
 
 This mock examination simulates a staff storage systems engineering interview round.
@@ -1418,13 +1521,13 @@ This mock examination simulates a staff storage systems engineering interview ro
 - **19–20 Correct (95–100%)**: **Staff / Principal Systems Architect**. Flawless mastery of storage engines, concurrency anomalies, distributed consensus, and physical I/O boundaries.
 - **16–18 Correct (80–90%)**: **Strong Distributed Systems Engineer**. Solid operational and theoretical foundation; ready to design high-throughput storage pipelines.
 - **12–15 Correct (60–75%)**: **Systems Practitioner**. Understands core concepts but exhibits gaps in deep mechanical trade-offs (e.g. SSI graph tracking, ARIES CLR recovery, or RUM trade-offs).
-- **$< 12$ Correct ($< 60\%$)**: **Foundational Gap**. Review the 12 curriculum modules and verify concepts against the runnable test suites in `examples/`.
+- **$< 12$ Correct ($< 60\%$)**: **Foundational Gap**. Review the 13 curriculum modules and verify concepts against the runnable test suites in `examples/`.
 
 ---
 
 ## Scoring Key
 
-Complete answer key covering all 65 questions in this bank.
+Complete answer key covering all 70 questions in this bank.
 
 | Question ID | Domain | Type | Difficulty | Answer | Module |
 | :-- | :-- | :-- | :-: | :-: | :-- |
@@ -1493,3 +1596,8 @@ Complete answer key covering all 65 questions in this bank.
 | Q-DATA-063 | Storage Engines | scenario | 3 | B | [Module 02](../modules/02-storage-engines-b-trees-and-lsm.md) |
 | Q-DATA-064 | Durability & Recovery | hands-on | 3 | B | [Module 06](../modules/06-durability-wal-and-crash-recovery.md) |
 | Q-DATA-065 | Replication & Quorums | scenario | 3 | B | [Module 07](../modules/07-replication-mechanics-and-consensus.md) |
+| Q-DATA-066 | Analytical Modelling | scenario | 2 | C | [Module 13](../modules/13-analytical-modelling-table-formats-and-dbt.md) |
+| Q-DATA-067 | Analytical Modelling | scenario | 3 | A | [Module 13](../modules/13-analytical-modelling-table-formats-and-dbt.md) |
+| Q-DATA-068 | Table Formats | single | 3 | C | [Module 13](../modules/13-analytical-modelling-table-formats-and-dbt.md) |
+| Q-DATA-069 | Table Formats | multi | 2 | A,C | [Module 13](../modules/13-analytical-modelling-table-formats-and-dbt.md) |
+| Q-DATA-070 | dbt | scenario | 3 | B | [Module 13](../modules/13-analytical-modelling-table-formats-and-dbt.md) |

@@ -4,7 +4,7 @@ This guide provides the ordered learning route, per-module mastery ladder, job-t
 
 ## Ordered Route
 
-Start at [Module 01: Data Models and Query Languages](./modules/01-data-models-and-query-languages.md) and follow the numeric sequence through [Module 12: Architectural Decision Matrix, Workload Characterization, and Polyglot Persistence](./modules/12-architectural-decision-matrix-and-polyglot-persistence.md). Each stage builds mechanics that the next stage consumes.
+Start at [Module 01: Data Models and Query Languages](./modules/01-data-models-and-query-languages.md) and follow the numeric sequence through [Module 13: Analytical Modelling, Table Formats, Data Contracts, and dbt](./modules/13-analytical-modelling-table-formats-and-dbt.md). Each stage builds mechanics that the next stage consumes.
 
 ```mermaid
 flowchart TD
@@ -20,16 +20,17 @@ flowchart TD
         M07["07 Replication & Quorums"] --> M08["08 Partitioning & Consistent Hash"]
         M08 --> M09["09 Caching, XFetch & Single-Flight"]
     end
-    subgraph Evolution["Wire, Streams & Synthesis (Modules 10–12)"]
+    subgraph Evolution["Wire, Streams & Synthesis (Modules 10–13)"]
         M10["10 Encoding & Schema Evolution"] --> M11["11 Stream-Table Duality & Logs"]
         M11 --> M12["12 CAP/PACELC & Polyglot Matrix"]
+        M12 --> M13["13 Analytical Models, Table Formats & dbt"]
     end
     M04 --> M05
     M06 --> M07
     M09 --> M10
 ```
 
-**Start-here checkpoint:** run `cd architecture/data-systems && mise exec -- npm test` to execute the hermetic TypeScript (`node:test` + `fast-check`), Python 3.15 (`pytest` + Hypothesis), and Scala 3.10.1 (MUnit + `munit-scalacheck`) suites followed by `npm run test:tla` (10 positive + 10 seeded-bug negative TLA-ts specs via `tools/tla-check/run.mjs`). TypeScript implementations and tests live in [`examples/lib/`](examples/lib/) and [`examples/`](examples/), Python implementations and tests in [`examples/python/lib/`](examples/python/lib/) and [`examples/python/`](examples/python/), and Scala implementations and tests in [`examples/scala/lib/`](examples/scala/lib/) and [`examples/scala/`](examples/scala/).
+**Start-here checkpoint:** run `cd architecture/data-systems && mise exec -- npm test` to execute the hermetic TypeScript (`node:test` + `fast-check`), Python 3.15 (`pytest` + Hypothesis), and Scala 3.10.1 (MUnit + `munit-scalacheck`) suites followed by `npm run test:tla` (12 positive + 13 seeded-bug negative TLA-ts specs via `tools/tla-check/run.mjs`). TypeScript implementations and tests live in [`examples/lib/`](examples/lib/) and [`examples/`](examples/), Python implementations and tests in [`examples/python/lib/`](examples/python/lib/) and [`examples/python/`](examples/python/), and Scala implementations and tests in [`examples/scala/lib/`](examples/scala/lib/) and [`examples/scala/`](examples/scala/).
 
 ## Mastery Ladder
 
@@ -49,6 +50,7 @@ Every row links directly to the module's Study Cases and Expert boundary section
 | [10-encoding-serialization-and-schema-evolution.md](./modules/10-encoding-serialization-and-schema-evolution.md) | Text vs binary tagged (Protobuf/Thrift) vs tagless (Avro) formats | LEB128 varints, ZigZag signed mapping, backward/forward/full compatibility, Schema Registry 5-byte prefix | [Expert](./modules/10-encoding-serialization-and-schema-evolution.md#expert-and-niche-boundary-cases): backward compatibility fills defaults for absent tags in historical payloads; forward compatibility skips unrecognized tags from newer writers; adding a required field without default breaks historical deserialization | [Study Cases](./modules/10-encoding-serialization-and-schema-evolution.md#study-cases-common-failure-modes-vs-production-practice): Avro field rename without aliases; older proxy stripping unknown tags |
 | [11-stream-processing-and-event-logs.md](./modules/11-stream-processing-and-event-logs.md) | Append-only commit logs vs message queues, partitions, consumer groups | Stream-table duality, log compaction & tombstones, at-most/at-least/EOS, event-time watermarks, windows | [Expert](./modules/11-stream-processing-and-event-logs.md#expert-and-niche-boundary-cases): stream-to-table fold removes keys on `null` tombstones; compacted log rebuilds state identically to full raw stream; late-arriving events falling behind event-time watermarks | [Study Cases](./modules/11-stream-processing-and-event-logs.md#study-cases-common-failure-modes-vs-production-practice): resizing keyed topic partitions; short tombstone retention losing deletes |
 | [12-architectural-decision-matrix-and-polyglot-persistence.md](./modules/12-architectural-decision-matrix-and-polyglot-persistence.md) | OLTP, OLAP, HTAP, search, cache, and embedded workload profiles | System of Record vs derived stores, CDC pipelines vs dual writes, CAP/PACELC matrix, Lakehouse REST catalogs | [Expert](./modules/12-architectural-decision-matrix-and-polyglot-persistence.md#expert-and-niche-boundary-cases): end-to-end polyglot consistency degrades to the weakest CDC hop; non-atomic dual-write failures compound across heterogeneous stores; multi-engine lakehouse writers colliding on optimistic metadata commits | [Study Cases](./modules/12-architectural-decision-matrix-and-polyglot-persistence.md#study-cases-common-failure-modes-vs-production-practice): OLTP row updates on columnar OLAP; steady-state latency of global `PC/EC` |
+| [13-analytical-modelling-table-formats-and-dbt.md](./modules/13-analytical-modelling-table-formats-and-dbt.md) | Grain, facts, dimensions, SCD types 1 to 3, Parquet row groups | Optimistic commit of a table format, snapshots, deletion vectors, data contracts, dbt snapshots and incremental models | [Expert](./modules/13-analytical-modelling-table-formats-and-dbt.md#expert-and-niche-boundary-cases): late change after a repeated value; compaction against an update; commit with an unknown result; erased data in old snapshots | [Study Cases](./modules/13-analytical-modelling-table-formats-and-dbt.md#study-cases-common-failure-modes-vs-production-practice): multiplied revenue; lost snapshot history; many small files |
 
 ## Job-to-Be-Done Routes
 
@@ -56,6 +58,7 @@ Every row links directly to the module's Study Cases and Expert boundary section
 - **Fix race conditions, lost updates, deadlocks, or crash corruption:** [Module 04](./modules/04-buffer-management-and-operating-system-io.md) → [Module 05](./modules/05-transactions-acid-and-isolation-levels.md) → [Module 06](./modules/06-durability-wal-and-crash-recovery.md).
 - **Scale reads, writes, and caches horizontally:** [Module 07](./modules/07-replication-mechanics-and-consensus.md) → [Module 08](./modules/08-partitioning-sharding-and-routing.md) → [Module 09](./modules/09-caching-theory-and-consistency.md).
 - **Design CDC pipelines, event-driven state, and schema migrations:** [Module 10](./modules/10-encoding-serialization-and-schema-evolution.md) → [Module 11](./modules/11-stream-processing-and-event-logs.md) → [Module 12](./modules/12-architectural-decision-matrix-and-polyglot-persistence.md).
+- **Build a reporting layer that keeps history:** [Module 01](./modules/01-data-models-and-query-languages.md) → [Module 02](./modules/02-storage-engines-b-trees-and-lsm.md) → [Module 10](./modules/10-encoding-serialization-and-schema-evolution.md) → [Module 13](./modules/13-analytical-modelling-table-formats-and-dbt.md).
 - **Prepare for academic exams or systems architecture interviews:** follow the Mastery Ladder above, then drill [exams/README.md](./exams/README.md) and [exams/interview.md](./exams/interview.md) alongside [CHEATSHEET.md](./CHEATSHEET.md) and [GLOSSARY.md](./GLOSSARY.md).
 
 ## Ownership Boundaries
@@ -84,7 +87,7 @@ This track owns foundational database internals, relational theory, storage engi
 
 ```bash
 cd architecture/data-systems
-mise exec -- npm test          # Runs TypeScript, Python, Scala, and 20 TLA-ts specs
+mise exec -- npm test          # Runs TypeScript, Python, Scala, and 25 TLA-ts specs
 mise exec -- npm run typecheck # Runs tsc --noEmit, mypy, and Scala compile
 mise exec -- npm run lint      # Runs oxlint, ruff check, and Scala -Werror compile
 mise exec -- npm run fmt:check # Checks oxfmt, ruff format, and scala fmt
