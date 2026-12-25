@@ -354,6 +354,7 @@
     "mongodb.github.io",
     "www.mongodb.com"
   ],
+  "technologies/nestjs": ["docs.nestjs.com", "github.com", "nodejs.org", "www.typescriptlang.org"],
   "technologies/nodejs": ["fastify.dev", "nodejs.org"],
   "technologies/observability": [
     "github.com",

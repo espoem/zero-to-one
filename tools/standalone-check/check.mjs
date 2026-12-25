@@ -10,6 +10,7 @@ const STANDALONE_TRACKS = [
   'technologies/kafka',
   'technologies/valkey',
   'technologies/mongodb',
+  'technologies/nestjs',
   'technologies/redis',
   'technologies/postgres',
   'technologies/sqlite',
