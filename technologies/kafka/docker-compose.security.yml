@@ -1,0 +1,65 @@
+# One broker with TLS, authentication and access control for module 11. Start it instead of
+# docker-compose.yml:
+#   node examples/security/make-credentials.ts
+#   docker compose -f docker-compose.security.yml up -d --wait
+#   npm run test:security
+#   docker compose -f docker-compose.security.yml down -v
+services:
+  kafka:
+    image: apache/kafka:4.4.0
+    container_name: zto-kafka-secure
+    ports: ['127.0.0.1:9094:9094', '127.0.0.1:9095:9095']
+    mem_limit: 1g
+    environment:
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9096
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # USERS: password or token. SERVICES: client certificate. No listener without TLS.
+      # Production clusters use a third listener for the traffic between brokers.
+      KAFKA_LISTENERS: USERS://:9094,SERVICES://:9095,CONTROLLER://:9096
+      KAFKA_ADVERTISED_LISTENERS: USERS://localhost:9094,SERVICES://localhost:9095
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: USERS:SASL_SSL,SERVICES:SSL,CONTROLLER:SSL
+      KAFKA_INTER_BROKER_LISTENER_NAME: SERVICES
+      # TLS
+      KAFKA_SSL_KEYSTORE_TYPE: PEM
+      KAFKA_SSL_KEYSTORE_LOCATION: /credentials/broker.keystore
+      KAFKA_SSL_TRUSTSTORE_TYPE: PEM
+      KAFKA_SSL_TRUSTSTORE_LOCATION: /credentials/ca.crt
+      KAFKA_LISTENER_NAME_SERVICES_SSL_CLIENT_AUTH: required
+      KAFKA_LISTENER_NAME_CONTROLLER_SSL_CLIENT_AUTH: required
+      # The certificate name CN=orders,O=zero-to-one becomes User:orders.
+      KAFKA_SSL_PRINCIPAL_MAPPING_RULES: 'RULE:^CN=([^,]+),O=zero-to-one$$/$$1/,DEFAULT'
+      # Passwords. The users themselves are created with the admin certificate.
+      KAFKA_LISTENER_NAME_USERS_SASL_ENABLED_MECHANISMS: SCRAM-SHA-256,SCRAM-SHA-512,OAUTHBEARER
+      KAFKA_LISTENER_NAME_USERS_SCRAM___SHA___256_SASL_JAAS_CONFIG: org.apache.kafka.common.security.scram.ScramLoginModule required;
+      KAFKA_LISTENER_NAME_USERS_SCRAM___SHA___512_SASL_JAAS_CONFIG: org.apache.kafka.common.security.scram.ScramLoginModule required;
+      # Only SHA-256 connections must log in again, so that the tests can compare both cases.
+      KAFKA_LISTENER_NAME_USERS_SCRAM___SHA___256_CONNECTIONS_MAX_REAUTH_MS: 3000
+      # Tokens. The file replaces the web address of an identity provider.
+      KAFKA_OPTS: -Dorg.apache.kafka.sasl.oauthbearer.allowed.urls=file:///credentials/jwks.json
+      KAFKA_LISTENER_NAME_USERS_OAUTHBEARER_SASL_JAAS_CONFIG: org.apache.kafka.common.security.oauthbearer.OAuthBearerLoginModule required;
+      KAFKA_LISTENER_NAME_USERS_OAUTHBEARER_SASL_SERVER_CALLBACK_HANDLER_CLASS: org.apache.kafka.common.security.oauthbearer.OAuthBearerValidatorCallbackHandler
+      KAFKA_LISTENER_NAME_USERS_OAUTHBEARER_SASL_OAUTHBEARER_JWKS_ENDPOINT_URL: file:///credentials/jwks.json
+      KAFKA_LISTENER_NAME_USERS_OAUTHBEARER_SASL_OAUTHBEARER_EXPECTED_AUDIENCE: kafka
+      KAFKA_LISTENER_NAME_USERS_OAUTHBEARER_SASL_OAUTHBEARER_EXPECTED_ISSUER: https://idp.example.com
+      # Access control
+      KAFKA_AUTHORIZER_CLASS_NAME: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+      KAFKA_SUPER_USERS: User:broker;User:admin
+      KAFKA_LOG_DIRS: /tmp/kafka-data
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    volumes: ['./examples/security/generated:/credentials:ro']
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          '/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9095 --command-config /credentials/admin.properties --list >/dev/null 2>&1',
+        ]
+      interval: 3s
+      timeout: 10s
+      retries: 20

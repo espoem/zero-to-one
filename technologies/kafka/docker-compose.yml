@@ -1,0 +1,130 @@
+# One combined broker and controller for the examples. Start it only for the integration tests:
+#   docker compose up -d --wait && npm run test:integration; docker compose down -v
+# Setting any KAFKA_* property replaces the image's default configuration, so everything a
+# single KRaft node needs is listed here. Not a production configuration.
+services:
+  kafka:
+    image: apache/kafka:4.4.0
+    container_name: zto-kafka
+    ports: ['127.0.0.1:9092:9092']
+    mem_limit: 1g
+    environment:
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # Two broker listeners: one for the host, one for tools inside the container network.
+      KAFKA_LISTENERS: HOST://:9092,INTERNAL://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: HOST://localhost:9092,INTERNAL://kafka:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: HOST:PLAINTEXT,INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      # Internal topics default to three replicas, which one broker cannot provide.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # Shortened so that a killed Streams application is noticed within seconds. The default is 45 s.
+      KAFKA_GROUP_STREAMS_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_GROUP_STREAMS_MIN_SESSION_TIMEOUT_MS: 6000
+      KAFKA_GROUP_STREAMS_SESSION_TIMEOUT_MS: 6000
+      KAFKA_GROUP_STREAMS_MIN_HEARTBEAT_INTERVAL_MS: 1000
+      KAFKA_GROUP_STREAMS_HEARTBEAT_INTERVAL_MS: 1000
+      # Shortened so that retention and compaction can be observed within seconds.
+      KAFKA_LOG_RETENTION_CHECK_INTERVAL_MS: 1000
+      KAFKA_LOG_CLEANER_BACKOFF_MS: 1000
+    volumes: ['kafka-data:/var/lib/kafka/data']
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          '/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:19092 >/dev/null 2>&1',
+        ]
+      interval: 3s
+      timeout: 10s
+      retries: 20
+
+  # Stores schemas for module 08. Start it with: docker compose --profile schemas up -d --wait
+  registry:
+    image: ghcr.io/aiven-open/karapace:6.2.4@sha256:005eda40272a09f34e60605ae40b1c205c0a5119164b8a090a51ad7f939f79f3
+    container_name: zto-registry
+    profiles: [schemas]
+    depends_on: { kafka: { condition: service_healthy } }
+    ports: ['127.0.0.1:8081:8081']
+    mem_limit: 384m
+    entrypoint: ['python3', '-m', 'karapace']
+    environment:
+      KARAPACE_KARAPACE_REGISTRY: 'true'
+      KARAPACE_ADVERTISED_HOSTNAME: registry
+      KARAPACE_BOOTSTRAP_URI: kafka:19092
+      KARAPACE_HOST: 0.0.0.0
+      KARAPACE_PORT: 8081
+      KARAPACE_COMPATIBILITY: BACKWARD
+    # Reads work before the registry has elected its primary node, but an early write never returns.
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'python3 -c "import json, urllib.request as r; assert json.load(r.urlopen(''http://localhost:8081/master_available''))[''master_available'']"',
+        ]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  # The source and target database for module 09. Start both with: docker compose --profile connect up -d --wait
+  postgres:
+    image: postgres:18.7-alpine
+    container_name: zto-postgres
+    profiles: [connect]
+    mem_limit: 256m
+    # Logical decoding, which Debezium reads, needs more information in the log than the default.
+    command: ['postgres', '-c', 'wal_level=logical']
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: shop
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres', '-d', 'shop']
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  # One Kafka Connect 4.4 worker with the Debezium connectors. Not a production configuration.
+  connect:
+    image: quay.io/debezium/connect:3.8.0.Final@sha256:c8b66df3143a57f59c4f4a9b6b00e0428fda348e56c03dcd5c8a8fe2ef8d00d8
+    container_name: zto-connect
+    profiles: [connect]
+    depends_on:
+      kafka: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+    ports: ['127.0.0.1:8083:8083']
+    mem_limit: 1g
+    environment:
+      HEAP_OPTS: -Xms256m -Xmx512m
+      BOOTSTRAP_SERVERS: kafka:19092
+      GROUP_ID: connect
+      CONFIG_STORAGE_TOPIC: connect-configs
+      OFFSET_STORAGE_TOPIC: connect-offsets
+      STATUS_STORAGE_TOPIC: connect-status
+      # One broker cannot provide the three replicas that these topics have by default.
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_EXACTLY_ONCE_SOURCE_SUPPORT: enabled
+      # Finds plugins by their manifests. The default also scans every class of the 14 connectors.
+      CONNECT_PLUGIN_DISCOVERY: service_load
+      CONNECT_KEY_CONVERTER_SCHEMAS_ENABLE: 'false'
+      CONNECT_VALUE_CONVERTER_SCHEMAS_ENABLE: 'false'
+      # Shortened so that the tests see committed offsets quickly.
+      OFFSET_FLUSH_INTERVAL_MS: 1000
+    healthcheck:
+      test: ['CMD', 'curl', '-fs', 'http://localhost:8083/health']
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+volumes:
+  kafka-data:

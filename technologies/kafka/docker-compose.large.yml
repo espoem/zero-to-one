@@ -1,0 +1,52 @@
+# Two clusters for module 13: "west" with tiered storage, "east" as its mirror.
+# Download the plug-in first, see module 13, section 1. Then:
+#   docker compose -f docker-compose.large.yml up -d --wait
+#   npm run test:large
+#   docker compose -f docker-compose.large.yml down -v
+x-broker: &broker
+  image: apache/kafka:4.4.0
+  mem_limit: 768m
+  volumes: ['./examples/large-clusters:/mnt/settings:ro']
+  healthcheck:
+    test:
+      [
+        'CMD-SHELL',
+        'KAFKA_HEAP_OPTS=-Xmx128m /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:19092 --list >/dev/null 2>&1',
+      ]
+    interval: 3s
+    timeout: 15s
+    retries: 30
+
+services:
+  west:
+    <<: *broker
+    container_name: zto-kafka-west
+    ports: ['127.0.0.1:9101:9101']
+    environment: { KAFKA_HEAP_OPTS: -Xms256m -Xmx384m }
+    command:
+      - sh
+      - -c
+      - |
+        /opt/kafka/bin/kafka-storage.sh format --cluster-id 5nTr0sLbQkq0m3o4dWJx1w --config /mnt/settings/west.properties
+        exec /opt/kafka/bin/kafka-server-start.sh /mnt/settings/west.properties
+  east:
+    <<: *broker
+    container_name: zto-kafka-east
+    ports: ['127.0.0.1:9102:9102']
+    environment: { KAFKA_HEAP_OPTS: -Xms256m -Xmx384m }
+    command:
+      - sh
+      - -c
+      - |
+        /opt/kafka/bin/kafka-storage.sh format --cluster-id 9vYp2uKcRzO7h6e1fGMa3A --config /mnt/settings/east.properties
+        exec /opt/kafka/bin/kafka-server-start.sh /mnt/settings/east.properties
+  mirror:
+    image: apache/kafka:4.4.0
+    container_name: zto-kafka-mirror
+    mem_limit: 768m
+    environment: { KAFKA_HEAP_OPTS: -Xms256m -Xmx512m }
+    volumes: ['./examples/large-clusters:/mnt/settings:ro']
+    command: ['/opt/kafka/bin/connect-mirror-maker.sh', '/mnt/settings/mirror.properties']
+    depends_on:
+      west: { condition: service_healthy }
+      east: { condition: service_healthy }

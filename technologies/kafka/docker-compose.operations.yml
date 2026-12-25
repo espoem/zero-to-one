@@ -1,0 +1,35 @@
+# One broker for the operations examples of module 12. Start it instead of docker-compose.yml:
+#   docker compose -f docker-compose.operations.yml up -d --wait
+#   npm run test:operations
+#   docker compose -f docker-compose.operations.yml down -v
+services:
+  kafka:
+    image: apache/kafka:4.4.0
+    container_name: zto-kafka-operations
+    ports: ['127.0.0.1:9097:9097']
+    mem_limit: 1g
+    # The disk is formatted as a cluster of version 4.3. This is the state in the middle of an
+    # upgrade: the program is already 4.4, the finalized features are still 4.3.
+    # JMX is switched on here and not under "environment", because the command-line tools in the
+    # container would otherwise try to open the same port.
+    command:
+      - sh
+      - -c
+      - |
+        /opt/kafka/bin/kafka-storage.sh format --cluster-id 4L6g3nShT-eMCtK--X86sw \
+          --config /mnt/settings/broker.properties --release-version 4.3 --ignore-formatted
+        export KAFKA_JMX_OPTS="-Dcom.sun.management.jmxremote.port=9999 -Dcom.sun.management.jmxremote.authenticate=false -Dcom.sun.management.jmxremote.ssl=false -Djava.rmi.server.hostname=localhost"
+        exec /opt/kafka/bin/kafka-server-start.sh /mnt/settings/broker.properties
+    environment:
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+      ZTO_NETWORK_THREADS: '4'
+    volumes: ['./examples/operations:/mnt/settings:ro']
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'KAFKA_HEAP_OPTS=-Xmx128m /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9097 --list >/dev/null 2>&1',
+        ]
+      interval: 3s
+      timeout: 10s
+      retries: 20
