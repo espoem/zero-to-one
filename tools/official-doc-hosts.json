@@ -333,6 +333,7 @@
     "www.psycopg.org"
   ],
   "technologies/gcp": ["cloud.google.com"],
+  "technologies/git": ["git-lfs.com", "git-scm.com", "github.com"],
   "technologies/gitlab-ci": [
     "cyclonedx.org",
     "docs.gitlab.com",
