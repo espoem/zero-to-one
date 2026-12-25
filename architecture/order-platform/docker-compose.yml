@@ -1,0 +1,93 @@
+# The infrastructure of the platform. `npm run demo:e2e` starts it, runs the test and removes it.
+# Not a production configuration: one broker, one database server each, passwords in plain text.
+services:
+  kafka:
+    image: apache/kafka:4.4.0
+    container_name: zto-orders-kafka
+    ports: ['127.0.0.1:9470:9470']
+    mem_limit: 1g
+    environment:
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: HOST://:9470,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: HOST://127.0.0.1:9470
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: HOST:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: HOST
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+      # How long the partitions of a killed program wait. The default is 45 seconds.
+      KAFKA_GROUP_CONSUMER_SESSION_TIMEOUT_MS: 6000
+      KAFKA_GROUP_CONSUMER_MIN_SESSION_TIMEOUT_MS: 6000
+      KAFKA_GROUP_CONSUMER_HEARTBEAT_INTERVAL_MS: 1000
+      KAFKA_GROUP_CONSUMER_MIN_HEARTBEAT_INTERVAL_MS: 1000
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          '/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server 127.0.0.1:9470 >/dev/null 2>&1',
+        ]
+      interval: 3s
+      timeout: 10s
+      retries: 20
+
+  postgres:
+    image: postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+    container_name: zto-orders-postgres
+    ports: ['127.0.0.1:5470:5432']
+    mem_limit: 256m
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: orders
+    healthcheck:
+      # Over TCP: during the first start, a temporary server answers only on the socket.
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-d', 'orders']
+      interval: 1s
+      retries: 60
+
+  mongo:
+    image: mongo:9.0.9
+    container_name: zto-orders-mongo
+    # The same port inside and outside, because the replica set tells its address to the clients.
+    ports: ['127.0.0.1:27470:27470']
+    mem_limit: 1g
+    # Transactions need a replica set. One member is enough for them, but it protects nothing.
+    command:
+      - --replSet=stock
+      - --port=27470
+      - --bind_ip_all
+      - --wiredTigerCacheSizeGB=0.25
+      # The transaction of a killed program holds its products until this limit. The default is 60
+      # seconds. Ours takes some milliseconds.
+      - --setParameter=transactionLifetimeLimitSeconds=4
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'mongosh',
+          '--quiet',
+          '--port',
+          '27470',
+          '--eval',
+          "try { rs.status() } catch { rs.initiate({ _id: 'stock', members: [{ _id: 0, host: '127.0.0.1:27470' }] }) }; if (!db.hello().isWritablePrimary) quit(1)",
+        ]
+      interval: 2s
+      timeout: 10s
+      retries: 40
+
+  valkey:
+    image: valkey/valkey:9.2.2-alpine
+    container_name: zto-orders-valkey
+    ports: ['127.0.0.1:6470:6379']
+    mem_limit: 128m
+    # Only copies and counters. Nothing here must survive a restart.
+    command:
+      ['valkey-server', '--save', '', '--maxmemory', '64mb', '--maxmemory-policy', 'allkeys-lru']
+    healthcheck:
+      test: ['CMD', 'valkey-cli', 'ping']
+      interval: 1s
+      retries: 20

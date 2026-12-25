@@ -23,7 +23,8 @@ zero-to-one/
 │                      # aws · gcp · azure · cloudflare
 ├── algorithms/        # dsa · ml-foundations
 └── architecture/      # data-systems · distributed-systems · networking · security-identity ·
-                       # cloud-foundations · functional-programming · system-design · ai-engineering
+                       # cloud-foundations · functional-programming · system-design · ai-engineering ·
+                       # order-platform (project)
 ```
 
 ### Track Standard
@@ -85,6 +86,7 @@ All tooling is pinned per track with [mise](https://mise.jdx.dev/) (`.mise.toml`
 | `architecture/` | **Cloud Foundations** | Provider-neutral cloud foundations: shared responsibility, IAM primitives, VPC/CIDR, storage tiers, serverless, Well-Architected framework, FinOps, and service mapping | 🟢 Complete | [architecture/cloud-foundations/](./architecture/cloud-foundations/) |
 | `architecture/` | **Functional Programming** | Pure functional programming from first principles: referential transparency, λ-calculus, persistent structures, totality, laziness & corecursion, `State`, `Par`, property-based testing, parser combinators, `Monoid`/`Functor`/`Monad`/`Applicative`/`Traverse`, trampolining/`Free`, rank-2 `ST`, and pull-based streaming | 🟢 Complete | [architecture/functional-programming/](./architecture/functional-programming/) |
 | `architecture/` | **System design** | End-to-end distributed system design, requirements distillation, estimation & capacity planning, component synthesis, fault tolerance, LLM serving, and Staff/Principal interview mastery | 🟢 Complete | [architecture/system-design/](./architecture/system-design/) |
+| `architecture/` | **Order platform** (project) | Integration project: NestJS, FastAPI, Kafka, PostgreSQL, MongoDB & Valkey in one system, saga, transactional outbox, idempotent consumers, payments with unknown answers, failure tests with reconciliation | 🟢 Complete | [architecture/order-platform/](./architecture/order-platform/) |
 
 ---
 
