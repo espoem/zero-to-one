@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+package bookings;
+
+service Bookings {
+  rpc Find (BookingById) returns (Booking);
+}
+
+message BookingById {
+  int32 id = 1;
+}
+
+message Booking {
+  int32 id = 1;
+  string room = 2;
+}
