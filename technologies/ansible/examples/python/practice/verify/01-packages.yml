@@ -1,0 +1,13 @@
+---
+- name: Verify the packages
+  hosts: practice
+  gather_facts: false
+  tasks:
+    - name: Ask the package database
+      ansible.builtin.command: rpm -q acl cronie sudo
+      changed_when: false
+    - name: Ask for the package source
+      ansible.builtin.command: dnf repo list --all
+      register: practice_sources
+      changed_when: false
+      failed_when: "'shop' not in practice_sources.stdout"

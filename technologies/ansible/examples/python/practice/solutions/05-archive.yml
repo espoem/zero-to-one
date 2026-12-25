@@ -1,0 +1,21 @@
+---
+- name: Archive
+  hosts: practice
+  gather_facts: false
+  tasks:
+    - name: Pack the configuration
+      community.general.archive:
+        path: /etc/sudoers.d
+        dest: /root/sudoers.tar.gz
+        format: gz
+        mode: '0600'
+    - name: Create the target
+      ansible.builtin.file:
+        path: /srv/restore
+        state: directory
+        mode: '0700'
+    - name: Unpack it
+      ansible.builtin.unarchive:
+        src: /root/sudoers.tar.gz
+        dest: /srv/restore
+        remote_src: true

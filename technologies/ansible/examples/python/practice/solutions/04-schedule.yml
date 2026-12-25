@@ -1,0 +1,12 @@
+---
+- name: Schedule
+  hosts: practice
+  gather_facts: false
+  tasks:
+    - name: Back up each night
+      ansible.builtin.cron:
+        name: shop backup
+        user: deploy
+        minute: '15'
+        hour: '2'
+        job: /usr/local/bin/shop-backup

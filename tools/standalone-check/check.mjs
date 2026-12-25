@@ -16,6 +16,7 @@ const STANDALONE_TRACKS = [
   'technologies/postgres',
   'technologies/sqlite',
   'technologies/git',
+  'technologies/ansible',
   'technologies/jenkins',
 ];
 const IGNORED = new Set(['node_modules', '.venv']);

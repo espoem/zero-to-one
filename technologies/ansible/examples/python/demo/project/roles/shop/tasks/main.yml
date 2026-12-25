@@ -1,0 +1,11 @@
+---
+- name: Write the configuration
+  ansible.builtin.template:
+    src: app.json.j2
+    dest: '{{ shop_dir }}/app.json'
+    mode: '0644'
+    validate: python3 -m json.tool %s
+  notify: Restart the shop
+
+- name: Restart now, because the health check comes next
+  ansible.builtin.meta: flush_handlers

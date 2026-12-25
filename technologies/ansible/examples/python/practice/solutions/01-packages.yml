@@ -1,0 +1,16 @@
+---
+- name: Package source and packages
+  hosts: practice
+  gather_facts: false
+  tasks:
+    - name: Add the package source
+      ansible.builtin.yum_repository:
+        name: shop
+        description: Packages of the shop
+        baseurl: https://packages.example.com/shop/
+        gpgcheck: true
+        enabled: false
+    - name: Install the packages
+      ansible.builtin.dnf:
+        name: [acl, cronie, sudo]
+        state: present

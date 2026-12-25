@@ -1,0 +1,13 @@
+---
+- name: Verify the shared folder
+  hosts: practice
+  gather_facts: false
+  tasks:
+    - name: Write a file as the account and read its group
+      ansible.builtin.shell: sudo -u deploy touch /srv/release/probe && stat -c %G /srv/release/probe
+      register: practice_group
+      changed_when: false
+      failed_when: practice_group.stdout != 'release'
+    - name: List the folder as nobody
+      ansible.builtin.command: sudo -u nobody ls /srv/release
+      changed_when: false

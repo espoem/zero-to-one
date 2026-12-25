@@ -1,0 +1,15 @@
+---
+- name: Verify the accounts
+  hosts: practice
+  gather_facts: false
+  tasks:
+    - name: Ask for the groups of the account
+      ansible.builtin.command: id -nG deploy
+      register: practice_groups
+      changed_when: false
+      failed_when: not ['release', 'wheel'] is subset(practice_groups.stdout.split())
+    - name: Use sudo as this account
+      ansible.builtin.command: sudo -u deploy sudo -n id -u
+      register: practice_sudo
+      changed_when: false
+      failed_when: practice_sudo.stdout != '0'

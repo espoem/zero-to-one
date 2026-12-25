@@ -1,0 +1,7 @@
+---
+all:
+  children:
+    practice:
+      hosts:
+        server:
+          ansible_connection: local

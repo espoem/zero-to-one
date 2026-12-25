@@ -1,0 +1,8 @@
+---
+- name: Verify the archive
+  hosts: practice
+  gather_facts: false
+  tasks:
+    - name: Compare the restored file with the original
+      ansible.builtin.command: cmp /etc/sudoers.d/deploy /srv/restore/sudoers.d/deploy
+      changed_when: false

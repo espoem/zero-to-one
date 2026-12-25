@@ -1,0 +1,19 @@
+---
+- name: Shared folder
+  hosts: practice
+  gather_facts: false
+  tasks:
+    - name: Create the folder whose files belong to the group
+      ansible.builtin.file:
+        path: /srv/release
+        state: directory
+        owner: root
+        group: release
+        mode: '2770'
+    - name: Let the account nobody read it
+      ansible.posix.acl:
+        path: /srv/release
+        entity: nobody
+        etype: user
+        permissions: rx
+        state: present

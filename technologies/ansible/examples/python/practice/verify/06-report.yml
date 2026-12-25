@@ -1,0 +1,17 @@
+---
+- name: Verify the report
+  hosts: practice
+  gather_facts: false
+  tasks:
+    - name: Read the report
+      ansible.builtin.slurp:
+        src: /root/report.txt
+      register: practice_report
+    - name: Check its lines
+      ansible.builtin.assert:
+        that:
+          - "'host=server' in practice_lines"
+          - "'system=Fedora' in practice_lines"
+          - "'second_disk=NONE' in practice_lines"
+      vars:
+        practice_lines: '{{ (practice_report.content | b64decode).splitlines() }}'

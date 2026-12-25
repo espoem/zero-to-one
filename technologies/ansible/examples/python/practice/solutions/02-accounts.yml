@@ -1,0 +1,27 @@
+---
+- name: Accounts and sudo
+  hosts: practice
+  gather_facts: false
+  vars:
+    practice_password: example-password
+    practice_salt: examplesalt
+  tasks:
+    - name: Create the group
+      ansible.builtin.group:
+        name: release
+        gid: 4000
+    - name: Create the account
+      ansible.builtin.user:
+        name: deploy
+        groups: [release, wheel]
+        append: true
+        password: "{{ practice_password | password_hash('sha512', practice_salt) }}"
+      no_log: true
+    - name: Allow sudo without a password
+      ansible.builtin.copy:
+        content: "deploy ALL=(ALL) NOPASSWD: ALL\n"
+        dest: /etc/sudoers.d/deploy
+        owner: root
+        group: root
+        mode: '0440'
+        validate: visudo -cf %s

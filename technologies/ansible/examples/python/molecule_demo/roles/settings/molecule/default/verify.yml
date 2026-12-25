@@ -1,0 +1,12 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Read the settings
+      ansible.builtin.slurp:
+        src: '{{ settings_dir }}/settings.json'
+      register: settings_content
+    - name: Check the port
+      ansible.builtin.assert:
+        that: (settings_content.content | b64decode | from_json).port == 80
