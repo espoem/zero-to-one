@@ -1,0 +1,66 @@
+jenkins:
+  systemMessage: Configured as code. Changes in the browser are lost at the next start.
+  numExecutors: 0
+  mode: EXCLUSIVE
+  quietPeriod: 0
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: admin
+          password: ${LAB_ADMIN_PASSWORD}
+        - id: reader
+          password: ${LAB_READER_PASSWORD}
+  authorizationStrategy:
+    globalMatrix:
+      entries:
+        - user:
+            name: admin
+            permissions: [Overall/Administer]
+        - user:
+            name: reader
+            permissions: [Overall/Read, Job/Read]
+  nodes:
+    - permanent:
+        name: linux
+        labelString: linux
+        numExecutors: 3
+        remoteFS: /home/jenkins/agent
+        launcher: inbound
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - string:
+              id: shop-token
+              scope: GLOBAL
+              secret: ${LAB_SHOP_TOKEN}
+              description: Token for the deployment
+unclassified:
+  location:
+    url: http://controller:8080/
+  globalLibraries:
+    libraries:
+      - name: shop-library
+        defaultVersion: main
+        retriever:
+          modernSCM:
+            scm:
+              git:
+                remote: /srv/git/library
+jobs:
+  - script: |
+      multibranchPipelineJob('shop') {
+        branchSources { git { id('shop'); remote('/srv/git/shop') } }
+        orphanedItemStrategy { discardOldItems { numToKeep(5) } }
+      }
+  - script: |
+      def inline = [
+        restart: "node('linux') { sh 'sleep 25; echo survived the restart' }",
+        sandbox: "echo jenkins.model.Jenkins.get().toString()",
+        serial: "node('linux') { def m = ('v1' =~ /v(.)/); sh 'true'; echo m[0][1] }",
+        secret: "node('linux') { withCredentials([string(credentialsId: 'shop-token', variable: 'TOKEN')]) { sh 'echo plain \$TOKEN; echo encoded \$(printf %s \"\$TOKEN\" | base64); echo reversed \$(printf %s \"\$TOKEN\" | rev)' } }",
+        older: "properties([parameters([string(name: 'WAIT', defaultValue: '1')])]); node('linux') { milestone 1; sh \"sleep \$WAIT\"; milestone 2; echo 'deployed' }",
+        failfast: "parallel(failFast: true, quick: { node('linux') { sh 'exit 1' } }, slow: { node('linux') { sh 'sleep 60' } })",
+      ]
+      inline.each { name, text -> pipelineJob(name) { definition { cps { script(text); sandbox(true) } } } }

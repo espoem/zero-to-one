@@ -1,0 +1,45 @@
+@Library('shop-library') _
+
+pipeline {
+  agent none
+  options {
+    timeout(time: 10, unit: 'MINUTES')
+    buildDiscarder(logRotator(numToKeepStr: '20'))
+    timestamps()
+  }
+  stages {
+    stage('Check') {
+      failFast true
+      parallel {
+        stage('Test') {
+          agent { label 'linux' }
+          steps { sh './build.sh test' }
+          post { always { junit 'reports/*.xml' } }
+        }
+        stage('Lint') {
+          agent { label 'linux' }
+          steps { sh './build.sh lint' }
+        }
+      }
+    }
+    stage('Package') {
+      agent { label 'linux' }
+      steps {
+        sh './build.sh package'
+        stash name: 'package', includes: 'dist/**'
+        archiveArtifacts artifacts: 'dist/**', fingerprint: true
+      }
+    }
+    stage('Deploy') {
+      when {
+        beforeAgent true
+        branch 'main'
+      }
+      agent { label 'linux' }
+      steps {
+        unstash 'package'
+        deployShop environment: 'production', file: 'dist/shop.txt'
+      }
+    }
+  }
+}
