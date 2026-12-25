@@ -1,0 +1,26 @@
+name: zero-to-one-jenkins
+services:
+  controller:
+    build: { context: ., dockerfile: controller/Dockerfile }
+    image: zero-to-one-jenkins:lab
+    environment:
+      LAB_ADMIN_PASSWORD: example-admin
+      LAB_READER_PASSWORD: example-reader
+      LAB_SHOP_TOKEN: example-shop-token
+    ports: ['127.0.0.1:18080:8080']
+    volumes: ['home:/var/jenkins_home', 'secret:/agent', 'git:/srv/git']
+    healthcheck:
+      test: ['CMD-SHELL', 'curl -fs http://localhost:8080/login > /dev/null']
+      interval: 3s
+      timeout: 3s
+      retries: 60
+  agent:
+    image: docker.io/jenkins/inbound-agent:3398.v6017b_7079644-2-jdk25
+    depends_on: { controller: { condition: service_healthy } }
+    entrypoint: ['bash', '-c']
+    command:
+      [
+        'exec java -jar /usr/share/jenkins/agent.jar -url http://controller:8080/ -name linux -secret $$(cat /agent/secret) -workDir /home/jenkins/agent -webSocket',
+      ]
+    volumes: ['secret:/agent:ro', 'git:/srv/git:ro']
+volumes: { home: {}, secret: {}, git: {} }
