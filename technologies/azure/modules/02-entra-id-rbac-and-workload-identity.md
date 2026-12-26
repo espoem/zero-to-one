@@ -448,6 +448,7 @@ az ad app federated-credential create \
 | --- | --- | --- | --- |
 | GitHub Actions | `https://token.actions.githubusercontent.com` | `repo:org/repo:ref:refs/heads/main`, `repo:org/repo:environment:production`, `repo:org/repo:pull_request` | Prefer an `environment` subject with required reviewers over a branch ref |
 | GitLab CI | `https://gitlab.com` | `project_path:group/project:ref_type:branch:ref:main` | Protected branches and protected environments are part of the trust boundary |
+| Azure Pipelines | `https://login.microsoftonline.com/tenant-id/v2.0` for new service connections | `prefix/sc/organization-id/connection-id`; copy it from the connection | Checks on the service connection are part of the trust boundary; the older issuer `https://vstoken.dev.azure.com/organization-id` uses names and retires on 2027-07-01 |
 | AKS workload identity | The cluster's OIDC issuer URL | `system:serviceaccount:namespace:serviceaccount` | One federated credential per namespace and service account pair |
 
 The subject is the security control. A subject of `repo:org/*` or a GitLab wildcard trusts every repository in the organisation; anyone who can push to any of them can obtain the identity. A subject pinned to `refs/heads/main` trusts anyone who can merge to main, which is why branch protection and required reviews are authentication controls in a federated world, not merely code-review hygiene.

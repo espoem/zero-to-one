@@ -676,6 +676,62 @@ Treat a deployment rollback as another deployment, not a promise to reverse ever
 
 Record resource ownership in source and pipeline metadata. An operator should be able to identify which stack or Terraform state owns a resource before making a manual change.
 
+### 9.1 The sequence in Azure Pipelines
+
+Azure Pipelines is the CI/CD service of Azure DevOps. A pipeline has stages, a stage has jobs, and a job has steps. A **deployment job** is a job that targets an **environment**, such as `production`. The environment records each deployment and carries the approvals.
+
+```yaml
+trigger:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+  - stage: Validate
+    jobs:
+      - job: Build
+        steps:
+          - script: az bicep build --file main.bicep --outfile $(Build.ArtifactStagingDirectory)/main.json
+          - publish: $(Build.ArtifactStagingDirectory)
+            artifact: template
+          - task: AzureCLI@2
+            inputs:
+              azureSubscription: sc-orders-preview # service connection that may only read and preview
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: >-
+                az deployment group what-if --resource-group rg-orders --template-file $(Build.ArtifactStagingDirectory)/main.json
+
+  - stage: Deploy
+    dependsOn: Validate
+    lockBehavior: sequential
+    jobs:
+      - deployment: Production
+        environment: production # its approvals run before this stage starts
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: AzureCLI@2
+                  inputs:
+                    azureSubscription: sc-orders-deploy
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: >-
+                      az deployment group create --resource-group rg-orders --template-file $(Pipeline.Workspace)/template/main.json
+```
+
+The second stage deploys the JSON file that the first stage built and previewed. A deployment job downloads the artifacts of the run by itself. This example was checked against the documentation on 2026-12-26 but was not run, because a run needs an Azure DevOps organization.
+
+- **Approvals are not in the YAML file.** The owner of a resource sets them on the environment or the service connection. A person who can change the pipeline file cannot remove them there. Put a check also on the service connection. Otherwise a new pipeline that names the connection, but not the environment, avoids the approval.
+- **A service connection holds the identity.** Use workload identity federation, so no secret is stored ([Module 02 §9](02-entra-id-rbac-and-workload-identity.md#9-workload-identity-federation)). New connections use the Microsoft Entra issuer, and their subject contains the ids of the organization and the connection. The older Azure DevOps issuer, which retires on 2027-07-01, uses the names of the organization, the project and the connection, so a rename breaks the sign-in with `AADSTS70021`. Copy the issuer and the subject from the connection and do not build them by hand. Do not select **Grant access permission to all pipelines** for a production connection.
+- **The lock decides what happens to older runs.** With `runLatest`, which is the default of the exclusive lock check, only the newest waiting run deploys and the older ones are cancelled. This is correct when each run contains all earlier changes. Use `sequential` when each run must be applied, for example for numbered migrations. `lockBehavior` on a stage creates a lock for this stage.
+- **Pull requests from forks get no secrets by default** when the repository is on GitHub. With GitHub Enterprise Server they do get them by default. Check this setting before you connect a public repository.
+
+Sources: [approvals and checks](https://learn.microsoft.com/en-us/azure/devops/pipelines/process/approvals), [stage schema with `lockBehavior`](https://learn.microsoft.com/en-us/azure/devops/pipelines/yaml-schema/stages-stage), [deployment jobs](https://learn.microsoft.com/en-us/azure/devops/pipelines/process/deployment-jobs), [issuers and subjects](https://learn.microsoft.com/en-us/azure/devops/pipelines/release/troubleshoot-workload-identity), [forks of GitHub repositories](https://learn.microsoft.com/en-us/azure/devops/pipelines/repos/github). _Optional reading:_ the general theory of pipelines and a comparison of three other products are in [gitlab-ci · Module 09](../../gitlab-ci/modules/09-pipeline-performance-monorepos-and-operations.md).
+
 ---
 
 ## 10. Then vs now: ARM JSON, Blueprints, and deployment modes
@@ -893,5 +949,13 @@ Runtime functions such as `reference()` can be evaluated in a context that is un
 <details><summary>Model Answer</summary>
 
 It treated acceptance as completion. The client must poll the operation URL from `Azure-AsyncOperation` or `Location`, honor `Retry-After`, and proceed only after a terminal success state. Preserve operation URLs, request and correlation IDs, response status, and throttling headers for diagnosis.
+
+</details>
+
+### Q9: A production environment in Azure Pipelines has a manual approval. A developer adds a new pipeline with an ordinary job that uses the production service connection, and it deploys without an approval. Why, and what is the correction?
+
+<details><summary>Model Answer</summary>
+
+Checks belong to a resource, and a stage waits only for the checks of the resources that it uses. The new pipeline uses the service connection but not the environment, so the approval of the environment does not apply. Add an approval or a branch control check to the service connection itself, remove its access permission for all pipelines, and authorize only the deployment pipeline. Limit the role assignment of the identity to the target resource group, because the pipeline configuration is not the last line of defence.
 
 </details>
