@@ -18,6 +18,7 @@ const STANDALONE_TRACKS = [
   'technologies/git',
   'technologies/ansible',
   'technologies/jenkins',
+  'technologies/github-actions',
   'technologies/backstage',
 ];
 const IGNORED = new Set(['node_modules', '.venv']);

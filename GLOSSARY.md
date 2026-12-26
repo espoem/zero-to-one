@@ -60,6 +60,11 @@ All definitions and prose are in English; terms provide their canonical English 
 | **Circuit Breaker** | **Jistič (circuit breaker)** | A fault-isolation pattern or memory safeguard that trips to fail fast when an upstream dependency degrades or when a node's memory reservation approaches exhaustion. | Nygard (Release It!) |
 | **Lease** | **Pronájem (lease)** | A time-bounded grant of authority or lock ownership that expires automatically after a fixed time-to-live unless renewed by the holder. | Gray & Cheriton (SOSP 1989) |
 | **Fencing Token** | **Ohraničující token (fencing token)** | A monotonically increasing sequence number issued with each lock or lease acquisition; storage resources reject writes carrying a token lower than the highest token already observed. | Kleppmann (Designing Data-Intensive Applications) |
+| **Least Privilege** | **Princip nejmenších privilegií** | Each person, service or job gets only the rights that it needs. | Saltzer & Schroeder (1975) |
+| **Attestation** | **Atestace** | A signed statement about a file, such as its origin. | in-toto Attestation Framework, SLSA |
+| **Cache Poisoning** | **Otrávení mezipaměti** | Writing a harmful entry into a cache that a trusted reader later uses. | CWE-349 |
+| **Semantic Versioning** | **Sémantické verzování** | Version numbers of the form `MAJOR.MINOR.PATCH` that say if a change breaks users. | semver.org |
+| **Critical Path** | **Kritická cesta** | The longest chain of dependent tasks, which decides how long the whole work takes. | Kelley & Walker (1959) |
 
 ---
 

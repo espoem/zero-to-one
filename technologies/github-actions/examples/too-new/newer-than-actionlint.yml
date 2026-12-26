@@ -1,0 +1,13 @@
+name: Newer than the checkers
+on: push
+permissions: {}
+cache-mode: read
+concurrency:
+  group: deploy
+  queue: max
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: $/.github/actions/size-limit

@@ -254,6 +254,7 @@ These tracks follow AGENTS.md § Knowledge Ownership rule 4: a reader can finish
 | Git: object model, refs, merging, rewriting, transport, recovery, hooks, packs, Git 3.0 | `technologies/git` | In progress on `track/devops-tools` | `technologies/gitlab-ci` keeps merge requests and pipelines |
 | Ansible: inventory, playbooks, precedence, roles, collections, Vault, rolling updates, own modules | `technologies/ansible` | In progress on `track/devops-tools` | `technologies/terraform` keeps the creation of infrastructure |
 | Jenkins: controller and agents, declarative pipeline, shared libraries, CPS and sandbox, lock and milestone, configuration as code | `technologies/jenkins` | In progress on `track/devops-tools` | `technologies/gitlab-ci` keeps CI/CD on a forge, SBOM, signing and provenance |
+| GitHub Actions: events and the trust of pull requests, expressions, matrix, caches and artifacts, reusable workflows, own actions, concurrency groups, runners, policies of an organization | `technologies/github-actions` | Done on 2026-12-26 | `technologies/gitlab-ci` keeps the comparison (M09 §6), the abuse cases (M06 §5.1), SBOM, signing and SLSA in general |
 | Backstage: Software Catalog, software templates, TechDocs, backend and frontend plugins, permission policies, operation of a developer portal | `technologies/backstage` | In progress on `track/devops-tools` | `technologies/react` keeps React; `architecture/system-design` keeps the theory of platforms |
 
 ## Resolved ownership decisions (Phase 2)

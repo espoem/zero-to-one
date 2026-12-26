@@ -1,0 +1,15 @@
+name: Size limit
+description: Fails when a file is larger than the limit
+inputs:
+  path:
+    description: The file to measure
+    required: true
+  limit-bytes:
+    description: The largest size that is allowed
+    required: true
+outputs:
+  bytes:
+    description: The size of the file
+runs:
+  using: node24
+  main: main.js
