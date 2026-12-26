@@ -44,3 +44,10 @@ Findings outside this change:
 
 - M08 §1.3: names for kinds of models, with the property that each one describes. The names come from the source, the content from the papers linked in the table.
 - M04 §4.1.3: an agent team as files. Only the caption and the poster of 124 are known, so the content comes from the Claude Code documentation. The comparison of centralised, hierarchical and blackboard structures stays reserved.
+
+## Retrieval scores, answer correctness and pilots · 2026-12-26
+
+- M05 §3: what recall, precision, MRR, nDCG and Context Precision hide when a model reads the result; labels by source span; answer correctness. Weights and formula from Ragas `v0.4.4` (`docs/concepts/metrics/available_metrics/answer_correctness.md` and `src/ragas/metrics/collections/answer_correctness/metric.py`).
+- M06 §4: from a pilot to daily use, with the limits of 50 cases. M02 §5.1: key of an embedding cache. M03 §5: the name RAG-Fusion.
+- `Q-AIE-086` to `Q-AIE-089`.
+- tla: not applicable — `08-retrieval-evaluation.ts` has pure functions without state.

@@ -133,6 +133,22 @@ $$\chi^2 = \frac{(a - sN)^2}{sN} + \frac{(b - (1-s)N)^2}{(1-s)N}$$
 
 With one degree of freedom, a value above 10.83 has a probability below 0.001. The example gives about 22.8. If the check fails, find the cause and repeat the experiment; do not correct the numbers afterwards. The test `"a 50.2/49.8 split of 1.6 million users is a sample ratio mismatch"` in [`examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts) computes it.
 
+#### From a Pilot to Daily Use
+
+A demo uses clean input, and its author operates it. Many projects stop there, because nobody agreed what success means. Seven decisions connect the pilot with the release stages above:
+
+1. **Measure the work before you build.** Watch real cases and record one number, for example minutes per case or the share of returned cases. After the release, the old state cannot be measured any more.
+2. **Agree on one page.** Who uses it, for which case, which number should change and by how much, what is out of scope, and **which result ends the project**. A stop rule that is written after the results is a negotiation.
+3. **Collect real past cases with the correct result**, including the ones that people solve with a workaround. They become the first golden set ([Module 05 §5](05-agent-metrics-evaluations-and-benchmarking.md#what-a-golden-set-must-contain)).
+4. **Let the system suggest first.** A person accepts, changes or rejects each suggestion. Give autonomy to one class of action at a time, starting with cheap and reversible ones.
+5. **Test the switch-off.** One action returns the work to the old process within minutes, also when the model provider is down. A switch that nobody has used is an assumption.
+6. **Measure use without a reminder.** Accounts and training sessions show the launch. The share of eligible cases that people handle with the tool in the fourth week, when nobody asks them to, shows adoption.
+7. **Hand it over.** The operating team owns the runbook, the golden set, the budget for a busy day, and the right to change a prompt. The handover is finished when they release a change without the authors.
+
+**What fifty cases can prove.** 45 correct results of 50 are 90%, but the 95% Wilson interval goes from about 79% to 96%. The set finds large problems and does not prove "90%". For rare harm it says even less: with **zero** dangerous results in 50 cases, the true rate can still be almost 6% ($1 - 0.05^{1/50}$, the "rule of three" gives $3/50$). So the size of the pilot limits the autonomy. A small set can justify suggestions, and only a much larger number of reviewed production cases can justify actions without review.
+
+**A high approval rate is not a proof either.** People accept suggestions faster when the tool is usually right, and stop reading them. Look at the time per approval, let a second person check a random sample, and compare its error rate with the share of rejections. If the sample finds errors that the approvals did not, the review exists only on paper.
+
 ---
 
 ## 5. Illustrative Composite Case Study: Solving Decode Tail Latency & Invisible Alias Drift
@@ -223,5 +239,13 @@ Roll back automatically on increases in `guardrail_hit_rate` or Bottom-Bun schem
 The $0.37\times$ blend assumes each request pays exactly one model call, with matched token mix and per-request costs $c_c$ and $c_f$; when the hard slice first tries the cheap model and then escalates, it pays $c_c + c_f$, so the expected cost becomes $s_{\text{easy}} c_c + s_{\text{hard}}(c_c + c_f)$ — for $s_{\text{easy}} = 0.7$ and $c_c = 0.1$, $0.7(0.1) + 0.3(1.1) = 0.40\times$, not $0.37\times$. Router/classifier calls and retry amplification also add cost; validate the slice's token mix and quality gate empirically.
 
 - Ref: [modules/06-llmops-serving-observability-and-cicd.md](06-llmops-serving-observability-and-cicd.md#2-deploying-llm-applications-gateways--degradation-ladders), https://platform.openai.com/docs/guides/latency-optimization
+
+</details>
+
+### Question 7: A pilot processed 50 cases without a harmful action. May the agent now act without approval?
+
+<details><summary>Answer</summary>
+
+The data do not support it. Zero events in 50 cases are compatible with a true rate of almost 6% at 95% confidence. At 1,000 cases per day this can mean dozens of harmful actions. Keep the approval, collect reviewed production cases, and count the harmful suggestions that reviewers stopped. Then release one class of action, the cheapest to reverse, with a limit on amount and number, an audit sample, and a tested switch-off.
 
 </details>

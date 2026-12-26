@@ -2,7 +2,7 @@
 
 This preparation bank validates production mastery across all eight domains defined in [`exams/README.md`](./README.md), aligned with the AI Engineer interview loop, AWS AIF-C01, and Azure AI-200/AI-102 objectives. Every question is original and anchored in verified 2026 specifications and primary literature.
 
-- **Bank scope**: **85 sequential questions** (`Q-AIE-001`–`Q-AIE-085`) spanning LLM fundamentals (`001–008`), RAG pipelines (`009–017`, `069`), advanced RAG (`018–025`, `068`, `071`, `081`), agent harnesses & MCP (`026–035`, `066–067`, `072–073`, `076`, `077`, `078`, `079`, `080`), agent & RAG evaluation (`036–043`, `074`, `082`, `083`), LLMOps (`044–051`, `070`, `075`, `084`), the 8-layer AI security stack & Responsible AI (`052–060`, `085`), and fine-tuning & alignment (`061–065`).
+- **Bank scope**: **89 sequential questions** (`Q-AIE-001`–`Q-AIE-089`) spanning LLM fundamentals (`001–008`), RAG pipelines (`009–017`, `069`), advanced RAG (`018–025`, `068`, `071`, `081`), agent harnesses & MCP (`026–035`, `066–067`, `072–073`, `076`, `077`, `078`, `079`, `080`), agent & RAG evaluation (`036–043`, `074`, `082`, `083`, `086–088`), LLMOps (`044–051`, `070`, `075`, `084`, `089`), the 8-layer AI security stack & Responsible AI (`052–060`, `085`), and fine-tuning & alignment (`061–065`).
 - **Difficulty tiers**: `1` (foundational mechanics), `2` (production implementation trade-offs), `3` (failure modes, math, and protocol/security edge cases).
 - **Timed mock simulation**: Complete the [40-Question Timed Mock Exam](#timed-mock-exam-40-questions--60-minutes) under a 60-minute timer and score against the rubric.
 
@@ -1428,7 +1428,7 @@ An enterprise AI feature processes `10M` classification and summarization reques
 
 ---
 
-## Supplementary Delta Questions (`Q-AIE-071`–`Q-AIE-085`)
+## Supplementary Delta Questions (`Q-AIE-071`–`Q-AIE-089`)
 
 ### Q-AIE-071 · Advanced RAG Patterns · difficulty 2 · single
 
@@ -1730,6 +1730,85 @@ A support agent follows hidden instructions in an indexed ticket and mails data 
 
 </details>
 
+### Q-AIE-086 · Agent Metrics, Evals & Benchmarking · difficulty 3 · scenario
+
+A golden question needs three documents. Retriever A returns two of them, at places 1 and 4. Retriever B returns all three, at places 2, 3 and 5. The generator receives all five chunks. The team uses Ragas Context Precision as its only gate for retrieval. What happens?
+
+- A) A passes with the higher score although evidence is missing, because the score divides by the relevant chunks that were found.
+- B) B gets the higher score, because the score counts how many documents are found.
+- C) Both get the same score, because the score ignores the order.
+- D) The score cannot be computed for A, because one document is missing.
+
+<details><summary>Answer</summary>
+
+**A.** A scores (1/1 + 2/4) / 2 = 0.75 and B scores (1/2 + 2/3 + 3/5) / 3 = 0.59. The missing document is in neither the numerator nor the denominator. A gate for a generator that reads all chunks needs recall at the same k.
+
+- Why not B: The number of found documents is recall.
+- Why not C: The score uses the precision at each relevant place, so the order changes it.
+- Why not D: The formula needs only the relevance of the returned chunks.
+- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md#scores-for-the-retriever-alone), https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/context_precision/
+
+</details>
+
+### Q-AIE-087 · Agent Metrics, Evals & Benchmarking · difficulty 2 · scenario
+
+A support assistant has faithfulness 0.98 and answer correctness 0.61 on the same golden set. Which cause fits best?
+
+- A) The generator ignores the context and answers from its weights.
+- B) The index contains outdated policy versions, and the answers repeat them exactly.
+- C) The sampling temperature is too high.
+- D) The answers are correct but too long.
+
+<details><summary>Answer</summary>
+
+**B.** The answers follow the retrieved text, so the generator does its work. They disagree with the references, so the text itself is wrong, old or incomplete.
+
+- Why not A: Answers from the weights would lower faithfulness.
+- Why not C: More random answers would normally lower faithfulness too.
+- Why not D: Extra correct statements that the references lack lower correctness, but the scenario asks for the best cause, and such statements alone rarely explain wrong support answers. Read the failed cases to confirm.
+- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md#answer-correctness-faithful-to-a-wrong-source), https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/answer_correctness/
+
+</details>
+
+### Q-AIE-088 · Agent Metrics, Evals & Benchmarking · difficulty 2 · multi
+
+A team wants to compare chunk sizes of 200 and 1,000 tokens. Which **two** rules make the comparison valid?
+
+- A) Store the relevant evidence as a position in a document version, not as a chunk ID.
+- B) Use the same k for both sizes.
+- C) Give both variants the same number of context tokens.
+- D) Compare the average cosine similarity of the first hit.
+
+<details><summary>Answer</summary>
+
+**A, C.** A chunk ID points to other text after the change, and a span stays valid. The same token budget prevents the larger chunks from winning only because they contain more text.
+
+- Why not B: With the same k, the large chunks give the model five times more text.
+- Why not D: Similarity does not say whether the evidence was found, and its scale changes with the length of the text.
+- Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](../modules/05-agent-metrics-evaluations-and-benchmarking.md#scores-for-the-retriever-alone), https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/context_recall/
+
+</details>
+
+### Q-AIE-089 · LLMOps: Serving, Observability & CI/CD · difficulty 3 · scenario
+
+An agent proposed refunds in 50 pilot cases, and reviewers found no harmful proposal. The sponsor wants to remove the approval for all refunds. What is the best answer?
+
+- A) Remove the approval, because the observed error rate is 0%.
+- B) Keep the approval forever, because no evidence can justify autonomy.
+- C) Keep the approval for now: the true rate can still be almost 6%. Collect reviewed production cases, then release small refunds first, with limits, an audit sample and a tested switch-off.
+- D) Remove the approval and raise the model size.
+
+<details><summary>Answer</summary>
+
+**C.** With zero events in n cases, the upper 95% bound is about 3/n, so 50 cases exclude only rates above roughly 6%. More reviewed cases lower the bound, and small reversible actions limit the damage of the remaining errors.
+
+- Why not A: An observed zero in a small sample is not a true zero.
+- Why not B: The bound falls with more cases, and limits reduce the effect of an error.
+- Why not D: A larger model does not replace the evidence.
+- Ref: [modules/06-llmops-serving-observability-and-cicd.md](../modules/06-llmops-serving-observability-and-cicd.md#from-a-pilot-to-daily-use), https://doi.org/10.1001/jama.1983.03330370053031
+
+</details>
+
 ---
 
 ## Complete Bank Scoring Key
@@ -1821,6 +1900,10 @@ A support agent follows hidden instructions in an indexed ticket and mails data 
 | Q-AIE-083 | Agent Metrics, Evals & Benchmarking | 2 | scenario | D | Module 05 |
 | Q-AIE-084 | LLMOps: Serving, Observability & CI/CD | 3 | scenario | B | Module 06 |
 | Q-AIE-085 | AI Security Stack & Responsible AI | 2 | ordering | A | Module 07 |
+| Q-AIE-086 | Agent Metrics, Evals & Benchmarking | 3 | scenario | A | Module 05 |
+| Q-AIE-087 | Agent Metrics, Evals & Benchmarking | 2 | scenario | B | Module 05 |
+| Q-AIE-088 | Agent Metrics, Evals & Benchmarking | 2 | multi | A, C | Module 05 |
+| Q-AIE-089 | LLMOps: Serving, Observability & CI/CD | 3 | scenario | C | Module 06 |
 
 ---
 

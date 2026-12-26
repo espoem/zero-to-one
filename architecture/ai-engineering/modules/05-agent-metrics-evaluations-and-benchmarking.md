@@ -35,7 +35,7 @@ Grading only an agent's final prose answer misses dangerous intermediate behavio
 
 ## 3. RAG Evaluation (Ragas 0.4.4)
 
-Evaluating RAG end-to-end conflates retrieval failures with generator hallucinations. **Ragas** (`0.4.4` collections API — note the legacy metric API is removed in `1.0`) isolates retrieval vs. generation into five core metrics:
+Evaluating RAG end-to-end conflates retrieval failures with generator hallucinations. **Ragas** (`0.4.4` collections API — note the legacy metric API is removed in `1.0`) isolates retrieval vs. generation into five core metrics. Two more groups follow below: scores for the retriever alone, and the correctness of the answer:
 
 ```mermaid
 flowchart LR
@@ -66,6 +66,48 @@ $$\text{AnswerRelevancy} = \frac{1}{N} \sum_{i=1}^{N} \cos\!\left(E(q),\, E(q_i'
 $$\text{NoiseSensitivity} = \frac{\lvert\{c \in C_{\text{ans}} : \text{incorrect}(c) \land \text{entailed}(c, \text{Context})\}\rvert}{\lvert C_{\text{ans}}\rvert}$$
 
 See [`examples/01-rag-hybrid-and-eval.test.ts`](../examples/01-rag-hybrid-and-eval.test.ts) for deterministic implementations of `faithfulness`, `contextPrecisionAtK`, and `contextRecall`.
+
+#### Scores for the Retriever Alone
+
+Ragas asks a model which chunks are relevant. If you already have labels, the classic ranking scores need no model call. They are fast, repeatable and free, so they can run on every change of the chunker or the index. The formulas are in [elasticsearch · Module 01 §8](../../../technologies/elasticsearch/modules/01-search-fundamentals-and-ir-theory.md#8-measuring-relevance). For RAG, the important question is what each score **hides**:
+
+| Score at $k$ | Question | What it does not show |
+| :-- | :-- | :-- |
+| **Recall** | Is all the evidence among the $k$ chunks? | The order, and how much noise is around the evidence |
+| **Precision** | How many of the $k$ places are useful? | Missing evidence. With one relevant chunk, the best possible value at $k = 5$ is 0.2 |
+| **MRR** (mean of 1 / rank of the first hit) | How far down is the first useful chunk? | Everything after the first hit, so it does not fit questions that need two documents |
+| **nDCG** | Are the most important chunks at the top? | That a document of a low grade is missing: the score falls only a little. Graded labels are optional, but without them all relevant documents count the same |
+| **Context Precision** (Ragas) | Are the relevant chunks above the others? | Missing evidence, because it divides by the relevant chunks that were **found** |
+
+One question has three relevant documents: the refund policy with grade 3, and two others with grade 1. Two retrievers return five documents each:
+
+| Retriever | Relevant places | Recall@5 | Precision@5 | 1 / rank |  nDCG@5  | Context Precision |
+| :-------- | :-------------: | :------: | :---------: | :------: | :------: | :---------------: |
+| **A**     |      1, 4       |   0.67   |    0.40     | **1.00** | **0.91** |     **0.75**      |
+| **B**     |     2, 3, 5     | **1.00** |  **0.60**   |   0.50   |   0.47   |       0.59        |
+
+A wins three of the five scores, but one document is missing, and no prompt can bring it back. A person who reads search results may prefer A, because the best hit is first. A model reads all five chunks, so B gives it the complete evidence. Therefore gate **recall at the $k$ that the model really receives**. Then use the order-aware scores to decide on a reranker, a smaller $k$, or a cut of the context. The order is not irrelevant for a model either ([Module 03 §4](03-advanced-rag-patterns.md#4-lost-in-the-middle--context-compression)), but it comes second.
+
+**Attach the labels to the source, not to the chunk.** A label such as "chunk `policy#1` answers this question" is wrong after the next change of the chunk size: the ID still exists and points to other text. The score then falls, or worse, stays plausible, although the retriever did not change. Store the document, its version, and the position of the evidence. A chunk counts as a hit when it contains that span. This also makes a new error visible: when a boundary cuts the evidence, recall is low even if every chunk is retrieved.
+
+**Compare chunk sizes with the same number of tokens, not with the same $k$.** Five chunks of 1,000 tokens contain more text than five chunks of 200 tokens, so recall@5 almost always prefers the large ones.
+
+#### Answer Correctness: Faithful to a Wrong Source
+
+Faithfulness compares the answer with the retrieved text. It cannot notice that the text is old or belongs to another product. **Answer Correctness** compares the answer with a reference answer. The two scores together show where to look:
+
+|  | Correct | Incorrect |
+| :-- | :-- | :-- |
+| **Faithful** | The system works | The source is outdated, wrong or incomplete: check the index and the retrieval |
+| **Not faithful** | The model answered from its weights. It is luck, and it fails when the fact changes | The model invented something: check the prompt, the context and the abstention rule |
+
+Ragas `0.4.4` splits both answers into statements and computes $F_1$ from the shared ones ($TP$), those only in the answer ($FP$), and those only in the reference ($FN$). It then adds the semantic similarity $s$ of the two texts, with the default weights 0.75 and 0.25:
+
+$$\text{AnswerCorrectness} = 0.75 \cdot \frac{TP}{TP + \frac{1}{2}(FP + FN)} + 0.25 \cdot s$$
+
+The second part rewards similar words. "The refund window is 60 days" and "The refund window is 30 days" can have a similarity of 0.96, so an answer without a correct fact still gets 0.24. For a gate, use the weights `[1.0, 0.0]`, which also need no embedding model, or report the two parts separately. The score needs a reference for each question, so it works on the golden set and not on live traffic.
+
+The tests in [`08-retrieval-evaluation.test.ts`](../examples/08-retrieval-evaluation.test.ts) check all numbers of these two sections.
 
 #### Text-Overlap Metrics: ROUGE and BLEU
 
@@ -179,6 +221,12 @@ A legal-research team swapped their retriever embedding model and upgraded their
 - **Mechanism and observable signal:** High-temperature sampling yields strong best-of-5 capability while per-attempt reliability collapses (`pass^5 = p^5` drops steeply below `pass@5`), driving rising production `override_rate` and `escalation_rate` despite impressive offline benchmark charts.
 - **Production practice and trade-off:** Gate single-shot user-facing workflows on `pass^k` across multi-seed trials (`N >= 3`) and reserve `pass@k` strictly for verifiable search/synthesis loops; trade extra offline eval compute (`k×` runs) for accurate production reliability estimates.
 
+**Case 3: A new chunker with old labels**
+
+- **Naive assumption / failure mode:** The golden set stores the IDs of the relevant chunks, and the team compares chunk sizes with it.
+- **Mechanism and observable signal:** The new chunker assigns the same IDs to other text, so hits and misses are counted against the wrong passages; recall moves by a large amount while the answers read the same in a manual sample.
+- **Production practice and trade-off:** Label the document version and the character span of the evidence, and count a hit only when a chunk contains the whole span; the trade-off is more work for each label and a new label when the document changes.
+
 ## Expert and Niche Boundary Cases
 
 - **McNemar paired sample-size singularity when $\psi \le \delta^2$ — Trigger:** Computing `pairedProportionSampleSizePairs` with a discordant-pair rate $\psi$ at or below $\delta^2$ (e.g., `0.0004` at `delta = 0.02`). **Observable signal:** $\sqrt{\psi - \delta^2}$ becomes zero or imaginary, so an unguarded formula returns `NaN` or silently under-sizes the golden suite instead of failing loudly. **Blast radius:** Teams treat an uninformative zero-discordance pilot as sufficient proof to promote a model change. **Decision/containment rule:** Guard `discordantRate > delta ** 2` explicitly, estimate $\psi$ from a pilot run, and fall back to a larger pilot when too few cases flip. Proof: [`../examples/06-production-patterns-and-invariants.test.ts`](../examples/06-production-patterns-and-invariants.test.ts) › `"paired golden-suite upgrade uses discordant pairs; 8% discordance needs ~1568 pairs"` — asserts `pairedProportionSampleSizePairs(0.08, 0.02) === 1568` and that `pairedProportionSampleSizePairs(0.0004, 0.02)` throws `RangeError`.
@@ -244,5 +292,21 @@ Calibrate the judge against human domain experts on a stratified golden sample (
 Because both versions run on the same cases, the outcomes are paired; power depends on the discordant pairs (cases that flip pass/fail), approximated by the McNemar/paired-proportion sample size from the discordant rate $\psi$. The independent two-proportion formula is a conservative bound if cases are unpaired, and it overestimates required $n$ when outcomes are strongly correlated. It also ignores extra variance from stochastic decoding or an LLM judge, which lowers effective sample size; pilot the discordant rate and report intervals with multi-seed variation.
 
 - Ref: [modules/05-agent-metrics-evaluations-and-benchmarking.md](05-agent-metrics-evaluations-and-benchmarking.md#42-eval-detection-sensitivity-confidence-intervals-and-statistical-power), https://arxiv.org/abs/2211.09110
+
+</details>
+
+### Question 7: A new retriever raises MRR and nDCG, but the answers get worse. How is that possible?
+
+<details><summary>Answer</summary>
+
+Both scores reward the top of the list. The new retriever can put one strong document first and lose another one that the answer also needs. A model reads all $k$ chunks, so the missing evidence hurts more than a weak order. Check recall at the $k$ that goes to the model, first for questions that need several documents. Also check that both runs used the same labels and the same number of context tokens.
+
+</details>
+
+### Question 8: Faithfulness is 0.97, and customers still receive wrong answers. Where do you look?
+
+<details><summary>Answer</summary>
+
+In the sources and in the retrieval, not in the generator. A high faithfulness means that the answers follow the retrieved text. The text can be an old version, a document for another product, or only one half of the rule. Measure answer correctness against references, and look at the retrieved chunks of the wrong cases: is the right document in the index, is it current, and was it returned? A date or version filter often fixes the first group.
 
 </details>
