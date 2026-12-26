@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import type http from 'node:http';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import * as jose from 'jose';
+import { verifyFetchMetadata } from './05-sessions.ts';
 
 export const AS_ISSUER = 'https://auth.example.com';
 export const CLIENT_ID = 'express-bff-client';
@@ -305,13 +306,14 @@ export function buildBffApp(
   });
 
   function enforceFetchMetadata(req: Request, res: Response, next: NextFunction): void {
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      if (req.get('sec-fetch-site') === 'cross-site') {
-        res.status(403).json({ error: 'cross_site_csrf_blocked' });
-        return;
-      }
-    }
-    next();
+    const { allow } = verifyFetchMetadata(
+      req.method,
+      req.get('sec-fetch-site'),
+      req.get('origin'),
+      `${req.protocol}://${req.get('host')}`,
+    );
+    if (allow) next();
+    else res.status(403).json({ error: 'cross_site_csrf_blocked' });
   }
 
   app.get('/auth/login', (_req, res) => {

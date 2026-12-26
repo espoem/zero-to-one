@@ -79,13 +79,25 @@ describe('Module 05: Session, Cookie & Browser Defense Architecture', () => {
     // POST request from same-origin allowed
     assert.equal(verifyFetchMetadata('POST', 'same-origin').allow, true);
 
-    // POST request from same-site allowed
-    assert.equal(verifyFetchMetadata('POST', 'same-site').allow, true);
+    // A reload that the user confirms has no origin that started it
+    assert.equal(verifyFetchMetadata('POST', 'none').allow, true);
 
     // POST request from cross-site REJECTED! (Immediate CSRF protection)
     const crossSitePost = verifyFetchMetadata('POST', 'cross-site');
     assert.equal(crossSitePost.allow, false);
-    assert.match(crossSitePost.reason!, /Blocked state-changing cross-site/);
+    assert.match(crossSitePost.reason!, /Blocked state-changing request/);
+  });
+
+  it('rejects a POST from a sibling subdomain, which SameSite cookies do not stop', () => {
+    assert.equal(verifyFetchMetadata('POST', 'same-site').allow, false);
+  });
+
+  it('compares the Origin header when the browser sends no Fetch Metadata', () => {
+    const own = 'https://app.example.com';
+    assert.equal(verifyFetchMetadata('POST', undefined, own, own).allow, true);
+    assert.equal(verifyFetchMetadata('POST', undefined, 'https://evil.example', own).allow, false);
+    assert.equal(verifyFetchMetadata('POST', undefined, 'null', own).allow, false);
+    assert.equal(verifyFetchMetadata('POST', undefined, undefined, own).allow, true);
   });
 
   it('generates and formats CSP Level 3 Cryptographic Nonce headers', () => {

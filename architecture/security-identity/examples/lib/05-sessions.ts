@@ -57,27 +57,24 @@ export class CSRFTokenManager extends CSRFTokenStore {
   }
 }
 
-// Fetch Metadata CSRF Guard Middleware
+/**
+ * Rejects state-changing requests that another origin started, a sibling subdomain included.
+ * Browsers without Fetch Metadata send `Origin` with a POST, so it is the second check.
+ * Without both headers the client is not a browser, and it has no cookies of a victim.
+ */
 export function verifyFetchMetadata(
   method: string,
-  secFetchSiteHeader?: string,
+  secFetchSite: string | undefined,
+  origin?: string,
+  ownOrigin?: string,
 ): { allow: boolean; reason?: string } {
-  // Safe idempotent methods allowed
-  if (method === 'GET' || method === 'HEAD') {
-    return { allow: true };
-  }
+  if (method === 'GET' || method === 'HEAD') return { allow: true };
 
-  // State-changing methods (POST, PUT, DELETE)
-  if (!secFetchSiteHeader) {
-    // Fallback for older browsers
-    return { allow: true };
-  }
-
-  if (secFetchSiteHeader === 'cross-site') {
-    return { allow: false, reason: 'Blocked state-changing cross-site request' };
-  }
-
-  return { allow: true };
+  // `none` means that the user started the request, for example by a reload.
+  const allow = secFetchSite
+    ? secFetchSite === 'same-origin' || secFetchSite === 'none'
+    : origin === undefined || origin === ownOrigin;
+  return allow ? { allow } : { allow, reason: 'Blocked state-changing request of another origin' };
 }
 
 export function generateCspNonce(): string {
