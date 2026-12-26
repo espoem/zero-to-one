@@ -310,6 +310,7 @@ export function buildBffApp(
       req.method,
       req.get('sec-fetch-site'),
       req.get('origin'),
+      // A page cannot change Host, and `trust proxy` above gives the public scheme.
       `${req.protocol}://${req.get('host')}`,
     );
     if (allow) next();

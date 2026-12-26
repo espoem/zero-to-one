@@ -59,8 +59,9 @@ export class CSRFTokenManager extends CSRFTokenStore {
 
 /**
  * Rejects state-changing requests that another origin started, a sibling subdomain included.
- * Browsers without Fetch Metadata send `Origin` with a POST, so it is the second check.
- * Without both headers the client is not a browser, and it has no cookies of a victim.
+ * Browsers without Fetch Metadata send `Origin` with a cross-origin POST, so it is the second check.
+ * A request without both headers is accepted as a client that is not a browser. If very old
+ * browsers or a proxy that removes headers must be safe too, require a CSRF token as well.
  */
 export function verifyFetchMetadata(
   method: string,
@@ -68,12 +69,14 @@ export function verifyFetchMetadata(
   origin?: string,
   ownOrigin?: string,
 ): { allow: boolean; reason?: string } {
-  if (method === 'GET' || method === 'HEAD') return { allow: true };
+  // Safe methods of RFC 9110. OPTIONS is also the CORS preflight.
+  if (['GET', 'HEAD', 'OPTIONS'].includes(method)) return { allow: true };
 
   // `none` means that the user started the request, for example by a reload.
-  const allow = secFetchSite
-    ? secFetchSite === 'same-origin' || secFetchSite === 'none'
-    : origin === undefined || origin === ownOrigin;
+  const allow =
+    secFetchSite !== undefined
+      ? secFetchSite === 'same-origin' || secFetchSite === 'none'
+      : origin === undefined || origin === ownOrigin;
   return allow ? { allow } : { allow, reason: 'Blocked state-changing request of another origin' };
 }
 

@@ -92,6 +92,15 @@ describe('Module 05: Session, Cookie & Browser Defense Architecture', () => {
     assert.equal(verifyFetchMetadata('POST', 'same-site').allow, false);
   });
 
+  it('refuses an empty header, and lets a CORS preflight through', () => {
+    assert.equal(verifyFetchMetadata('POST', '').allow, false);
+    assert.equal(
+      verifyFetchMetadata('POST', undefined, '', 'https://app.example.com').allow,
+      false,
+    );
+    assert.equal(verifyFetchMetadata('OPTIONS', 'cross-site').allow, true);
+  });
+
   it('compares the Origin header when the browser sends no Fetch Metadata', () => {
     const own = 'https://app.example.com';
     assert.equal(verifyFetchMetadata('POST', undefined, own, own).allow, true);
