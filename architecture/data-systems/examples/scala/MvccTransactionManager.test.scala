@@ -171,3 +171,15 @@ class MvccTransactionManagerTest extends munit.ScalaCheckSuite:
       mvcc.commit(audit.txnId)
     }
   }
+
+  test("refuses a pivot whose outgoing rw-edge appears last") {
+    val mvcc = new MvccTransactionManager[Int]()
+    val Seq(t1, t2, t3) = Seq.fill(3)(mvcc.beginTransaction().txnId): @unchecked
+
+    mvcc.recordRwEdge(t1, t2)
+    interceptMessage[IllegalStateException](
+      s"SSI Serialization Failure (Dangerous Structure Detected): Txn $t2 is a pivot between rw-dependencies! Aborting to prevent Write Skew."
+    ) {
+      mvcc.recordRwEdge(t2, t3)
+    }
+  }

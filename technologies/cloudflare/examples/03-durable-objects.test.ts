@@ -100,4 +100,15 @@ describe('Module 06: Durable Objects Actor Model, SQLite Transactions & Gates', 
     // Verify opB started while opA was active (active=2) because opA awaited external I/O!
     assert(logs.some((l) => l.includes('start:opB:active=2')));
   });
+
+  it('does not count a request as active after its external I/O failed', async () => {
+    const actor = new DurableObjectActor('do_gate_failure');
+    const failed = actor.executeWithGates('opA', async () => {
+      throw new Error('fetch failed');
+    });
+    await assert.rejects(failed, /fetch failed/);
+
+    await actor.executeWithGates('opB');
+    assert.ok(actor.getCallLog().includes('start:opB:active=1'));
+  });
 });

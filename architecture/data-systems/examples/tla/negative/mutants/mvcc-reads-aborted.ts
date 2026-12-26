@@ -149,14 +149,13 @@ export class MVCCTransactionManager<T> {
     this.outRwEdges.get(readerTxnId)?.add(writerTxnId);
     this.inRwEdges.get(writerTxnId)?.add(readerTxnId);
 
-    // Check for dangerous structure: T_in -rw-> T_pivot -rw-> T_out
-    const inEdges = this.inRwEdges.get(writerTxnId);
-    const outEdges = this.outRwEdges.get(writerTxnId);
-
-    if (inEdges && inEdges.size > 0 && outEdges && outEdges.size > 0) {
-      throw new Error(
-        `SSI Serialization Failure (Dangerous Structure Detected): Txn ${writerTxnId} is a pivot between rw-dependencies! Aborting to prevent Write Skew.`,
-      );
+    // Dangerous structure: T_in -rw-> T_pivot -rw-> T_out. The new edge can make either end the pivot.
+    for (const txnId of [writerTxnId, readerTxnId]) {
+      if (this.inRwEdges.get(txnId)?.size && this.outRwEdges.get(txnId)?.size) {
+        throw new Error(
+          `SSI Serialization Failure (Dangerous Structure Detected): Txn ${txnId} is a pivot between rw-dependencies! Aborting to prevent Write Skew.`,
+        );
+      }
     }
   }
 }

@@ -92,4 +92,12 @@ describe('Multi-Version Concurrency Control (MVCC) & Isolation', () => {
       /SSI Serialization Failure.*Dangerous Structure Detected/,
     );
   });
+
+  it('refuses a pivot whose outgoing rw-edge appears last', () => {
+    const mvcc = new MVCCTransactionManager<number>();
+    const [t1, t2, t3] = [1, 2, 3].map(() => mvcc.beginTransaction().txnId);
+
+    mvcc.recordRwEdge(t1!, t2!);
+    assert.throws(() => mvcc.recordRwEdge(t2!, t3!), /Txn 2 is a pivot/);
+  });
 });

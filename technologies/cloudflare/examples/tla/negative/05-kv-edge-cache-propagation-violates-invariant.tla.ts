@@ -22,6 +22,13 @@ export const write = (value: 'a' | 'b') => {
   steps += 1;
 };
 
+export const remove = () => {
+  if (steps >= 5) return;
+  central.delete('k');
+  latest = 'unset';
+  steps += 1;
+};
+
 export const readPrg = async () => {
   if (steps >= 5) return;
   const result = await prg.get('k', clock);

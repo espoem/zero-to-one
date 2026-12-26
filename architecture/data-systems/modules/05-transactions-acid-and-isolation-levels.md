@@ -248,7 +248,7 @@ graph LR
 - **Algorithm Mechanics**:
   - SSI tracks **$rw$-antidependency edges** during execution. An edge $T_1 \xrightarrow{rw} T_2$ exists if $T_1$ reads a version of an item, and $T_2$ subsequent writes a newer version of that item (meaning $T_1$ must logically precede $T_2$ in serial order).
   - A cycle of $rw$-antidependencies indicates a potential serializability violation (such as Write Skew).
-  - The engine monitors for a **dangerous structure**: two consecutive $rw$-edges ($T_1 \xrightarrow{rw} T_2 \xrightarrow{rw} T_3$). When detected, the engine aborts one of the transactions before a cycle can commit.
+  - The engine monitors for a **dangerous structure**: two consecutive $rw$-edges ($T_1 \xrightarrow{rw} T_2 \xrightarrow{rw} T_3$). When detected, the engine aborts one of the transactions before a cycle can commit. The two edges can appear in either order, so each new edge needs a check of both of its transactions: the writer may already have an outgoing edge, and the reader may already have an incoming one.
 
 ### 4. Optimistic Concurrency Control (OCC)
 

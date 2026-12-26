@@ -1,5 +1,5 @@
 // Seeded-bug spec: the mutant differs in that a shard also returns documents that it does not own (exit 12).
-// Bounds: two shards, two chunks, keys 0..3, at most three inserts and two moves; the cleanup runs at any time. Unmodeled: several routers, failures during the move, documents that change their key.
+// Bounds: two shards, two chunks at the start, keys 0..3, at most three inserts, two moves and two splits; the cleanup runs at any time. Unmodeled: several routers, failures during the move, documents that change their key.
 // Implementation: technologies/mongodb/examples/lib/09-chunk-move.ts (ShardedCollection).
 import { ChunkMap } from '../../lib/09-chunk-map.ts';
 import { ShardedCollectionBug as ShardedCollection } from './mutants/09-chunk-move-orphans.ts';
@@ -22,6 +22,10 @@ export const insert = (key: Key) => {
   if (inserted.length === 3 || inserted.includes(key)) return;
   orders.insert(key);
   inserted = [...inserted, key];
+};
+
+export const split = (at: 1 | 3) => {
+  orders.split(at);
 };
 
 export const startMove = (key: 0 | 2, to: 0 | 1) => {

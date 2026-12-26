@@ -103,9 +103,9 @@ final class MvccTransactionManager[T]:
       outRwEdges.get(readerTxnId).foreach(_ += writerTxnId)
       inRwEdges.get(writerTxnId).foreach(_ += readerTxnId)
 
-      val inEdges = inRwEdges.get(writerTxnId)
-      val outEdges = outRwEdges.get(writerTxnId)
-      if inEdges.exists(_.nonEmpty) && outEdges.exists(_.nonEmpty) then
-        throw new IllegalStateException(
-          s"SSI Serialization Failure (Dangerous Structure Detected): Txn $writerTxnId is a pivot between rw-dependencies! Aborting to prevent Write Skew."
-        )
+      // The new edge can make either end the pivot.
+      for txnId <- List(writerTxnId, readerTxnId) do
+        if inRwEdges.get(txnId).exists(_.nonEmpty) && outRwEdges.get(txnId).exists(_.nonEmpty) then
+          throw new IllegalStateException(
+            s"SSI Serialization Failure (Dangerous Structure Detected): Txn $txnId is a pivot between rw-dependencies! Aborting to prevent Write Skew."
+          )

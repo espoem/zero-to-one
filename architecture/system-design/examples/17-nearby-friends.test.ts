@@ -201,4 +201,15 @@ describe('Module 23: Nearby Friends Executable Proofs', () => {
       { numRuns: 20 },
     );
   });
+
+  it('drops the subscriptions of the old session when a client connects again', () => {
+    const router = new NearbyFriendsPubSubRouter({ radiusMeters: 1000 });
+    router.connectClient({ userId: 'u2', lat: 0, lon: 0.001, friendIds: [], nowMs: 0 });
+    router.connectClient({ userId: 'u1', lat: 0, lon: 0, friendIds: ['u2'], nowMs: 0 });
+    assert.equal(router.publishLocationUpdate('u2', 0, 0.001, 1).length, 1);
+
+    // u1 removed the friend while offline.
+    router.connectClient({ userId: 'u1', lat: 0, lon: 0, friendIds: [], nowMs: 2 });
+    assert.equal(router.publishLocationUpdate('u2', 0, 0.001, 3).length, 0);
+  });
 });
