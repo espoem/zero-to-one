@@ -58,6 +58,9 @@ Harness flow: `User Goal → Harness (Sandbox, Budgets, Policy) → Agent Loop (
 - **Delegation**: a worker brief states objective, reason, sources, boundaries, output format and stop rule. Compare with one agent at the same token budget before you add agents.
 - **Slow tools**: MCP Tasks return a `taskId` to poll with `tasks/get`; cancellation is cooperative, so the write is unknown until a terminal status.
 - **ROUGE and BLEU**: ROUGE-N is n-gram recall against a reference, BLEU is clipped n-gram precision with a brevity penalty. Both miss negation and punish a correct paraphrase, so do not gate RAG answers or agents on them.
+- **Retriever gate**: recall at the $k$ that the model receives. MRR and Context Precision ignore missing evidence. nDCG lowers the score for it, but a document of a low grade can be missing and the score stays high. Label source spans, not chunk IDs.
+- **Faithful but wrong**: the source is old or incomplete. Compare with a reference (Answer Correctness: 0.75 facts, 0.25 similarity).
+- **Zero harmful results in $n$ cases**: the true rate can still be about $3/n$.
 - **Golden set**: common, edge, unanswerable, adversarial and past-failure cases, each with its own minimum. A rising total can hide a stratum that failed.
 
 ## 4. MCP 2026-07-28 Protocol Quick Reference

@@ -90,7 +90,7 @@ User queries in conversational apps are often ambiguous, terse, or multi-part. T
 | Pattern | Mechanism | Target Failure Mode | Latency / Cost Delta |
 | :-- | :-- | :-- | :-- |
 | **Coreference Rewriting** | Condenses chat history + `"How do I cancel it?"` into standalone `"How do I cancel Acme Pro annual billing?"` | Conversational pronouns fail stateless retrieval | `+1` fast LLM call (`~100–200 ms`) |
-| **MultiQuery Expansion** | Generates `3–5` paraphrased sub-queries, runs parallel hybrid searches, merges via RRF | Single phrasing misses domain synonyms | `3–5×` retrieval queries (parallelized) |
+| **MultiQuery Expansion** | Generates `3–5` paraphrased sub-queries, runs parallel hybrid searches, merges via RRF. The combination is also called **RAG-Fusion** | Single phrasing misses domain synonyms | `3–5×` retrieval queries (parallelized) |
 | **Step-Back Prompting** | Abstracts a specific question (`"Why did Pod X fail with 137?"`) to a higher-level principle (`"Kubernetes OOMKilled exit 137 causes"`) and retrieves both | Specific queries miss foundational troubleshooting docs | `+1` LLM call + parallel search |
 | **Least-to-Most Decomposition** | Breaks multi-hop queries (`arXiv:2205.10625`) into ordered sub-questions where answer $i$ informs query $i+1$ | Multi-hop comparison/dependency questions | Sequential retrieval hops (`2–4×` latency) |
 | **HyDE (Hypothetical Doc Embeddings)** | (Gao et al., `arXiv:2212.10496`) Prompts LLM to draft a hypothetical answer $z$, embeds $z$, and searches real corpus ($p(y\|x) \approx \sum_z p(y\|z) p(z\|x)$) | Zero-shot vocabulary mismatch between terse questions and formal technical prose | `+1` generation + embed; risk of hallucinated terms steering retrieval off-domain |
