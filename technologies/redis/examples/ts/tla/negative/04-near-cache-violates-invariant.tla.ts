@@ -1,5 +1,5 @@
 // Seeded-bug spec: the mutant near cache ignores pending invalidations, so pendingRulePreventsStaleInstall must fail (exit 12).
-// Bounds: one key 'k', one cached value 'v1', at most 4 actions per run. Unmodeled: multiple keys, multiple in-flight reads, RESP2 redirect vs RESP3 push transport details, and connection loss.
+// Bounds: one key 'k', one cached value 'v1', at most 4 actions per run. Unmodeled: multiple keys, multiple in-flight reads, RESP2 redirect vs RESP3 push transport details, and a reply that is lost with the connection.
 // Implementation: technologies/redis/examples/ts/lib/nearcache.ts (NearCache).
 import { NearCache } from './mutants/04-nearcache-bug.ts';
 
@@ -23,6 +23,16 @@ export const invalidate = () => {
   client.onMessage({ kind: 'invalidate', keys: ['k'] });
   if (seq !== 0 && !replyGot) invalidatedWhilePending = true;
   cacheHas = client.cache.has('k');
+  steps += 1;
+};
+
+/** After a loss of the connection, invalidations may be missing, so an open read counts as stale. */
+export const disconnect = () => {
+  if (steps >= 4) return;
+  client.onDisconnect();
+  if (seq !== 0 && !replyGot) invalidatedWhilePending = true;
+  cacheHas = client.cache.has('k');
+  if (cacheHas) staleCached = true;
   steps += 1;
 };
 

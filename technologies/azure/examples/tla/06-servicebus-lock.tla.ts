@@ -6,6 +6,9 @@ let queue = new ServiceBusQueue({ lockDurationMs: 1_000, maxDeliveryCount: 2 });
 let nowMs = 0;
 let steps = 0;
 let receives = 0;
+let token = '';
+let lockedUntil = 0;
+let wrongComplete = false;
 
 export const send = () => {
   if (steps >= 5) return;
@@ -19,6 +22,23 @@ export const receive = () => {
   const message = queue.receive(nowMs);
   if (!message) return;
   receives += 1;
+  token = message.lockToken ?? '';
+  lockedUntil = nowMs + 1_000;
+  steps += 1;
+};
+
+/** The time passes, but the broker did not look at the lock yet. */
+export const expire = () => {
+  if (steps >= 5) return;
+  nowMs += 1_001;
+  steps += 1;
+};
+
+export const complete = () => {
+  if (steps >= 5 || token === '') return;
+  const { ok } = queue.complete(token, nowMs);
+  if (ok !== nowMs <= lockedUntil) wrongComplete = true;
+  if (ok) token = '';
   steps += 1;
 };
 
@@ -36,3 +56,6 @@ export const deadLetterOnlyAtMaxDelivery = (): boolean => {
   }
   return queue.pendingCount() <= 1;
 };
+
+// Invariant: [Module 06 §3.2](../../modules/06-serverless-messaging-and-event-integration.md#32-peek-lock-the-receive-state-machine) — a receiver completes a message only while it holds the lock. After the lock ended, the call fails.
+export const onlyTheLockHolderCompletes = (): boolean => !wrongComplete;

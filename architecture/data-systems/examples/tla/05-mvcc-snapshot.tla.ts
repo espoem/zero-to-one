@@ -1,4 +1,4 @@
-// Bounds: 1 fixed row ('a'), seed transaction plus at most 2 concurrent transactions (T1, T2), at most 4 steps. Unmodeled: predicate phantom scans, garbage collection/VACUUM of dead versions, crash recovery, and read-only optimizations.
+// Bounds: 1 fixed row ('a'), seed transaction, 2 concurrent transactions (T1, T2) that commit or abort, one later reader (T3), at most 6 steps. Unmodeled: predicate phantom scans, garbage collection/VACUUM of dead versions, crash recovery, and read-only optimizations.
 // Implementation: architecture/data-systems/examples/lib/mvcc-transaction-manager.ts (MVCCTransactionManager).
 import { MVCCTransactionManager } from '../lib/mvcc-transaction-manager.ts';
 
@@ -8,6 +8,11 @@ let t1Id = 0;
 let t2Id = 0;
 let t1Snap: { txnId: number; activeTxnIds: Set<number> } | null = null;
 let t2Snap: { txnId: number; activeTxnIds: Set<number> } | null = null;
+let t3Snap: { txnId: number; activeTxnIds: Set<number> } | null = null;
+let committedValue = 1;
+let expectedByT3 = 1;
+let t1Wrote = false;
+let t2Wrote = false;
 let steps = 0;
 
 export const init = () => {
@@ -24,30 +29,53 @@ export const init = () => {
 };
 
 export const commitT1 = () => {
-  if (!initialized || steps >= 4 || !mvcc.activeTxns.has(t1Id)) return;
+  if (!initialized || steps >= 6 || !mvcc.activeTxns.has(t1Id)) return;
   mvcc.commit(t1Id);
+  if (t1Wrote) committedValue = 3;
+  steps += 1;
+};
+
+export const abortT1 = () => {
+  if (!initialized || steps >= 6 || !mvcc.activeTxns.has(t1Id)) return;
+  mvcc.abort(t1Id);
+  steps += 1;
+};
+
+export const commitT2 = () => {
+  if (!initialized || steps >= 6 || !mvcc.activeTxns.has(t2Id)) return;
+  mvcc.commit(t2Id);
+  if (t2Wrote) committedValue = 2;
+  steps += 1;
+};
+
+export const beginT3 = () => {
+  if (!initialized || steps >= 6 || t3Snap !== null) return;
+  t3Snap = mvcc.beginTransaction();
+  expectedByT3 = committedValue;
   steps += 1;
 };
 
 export const updateT2 = () => {
-  if (!initialized || steps >= 4 || t2Snap === null || !mvcc.activeTxns.has(t2Id)) return;
+  if (!initialized || steps >= 6 || t2Snap === null || !mvcc.activeTxns.has(t2Id)) return;
   const row = mvcc.get(t2Snap, 'a');
   if (row === null) return;
   if (row.xmax !== null && (mvcc.activeTxns.has(row.xmax) || mvcc.committedTxns.has(row.xmax))) {
     return;
   }
   mvcc.update(t2Snap, 'a', 2);
+  t2Wrote = true;
   steps += 1;
 };
 
 export const updateT1 = () => {
-  if (!initialized || steps >= 4 || t1Snap === null || !mvcc.activeTxns.has(t1Id)) return;
+  if (!initialized || steps >= 6 || t1Snap === null || !mvcc.activeTxns.has(t1Id)) return;
   const row = mvcc.get(t1Snap, 'a');
   if (row === null) return;
   if (row.xmax !== null && (mvcc.activeTxns.has(row.xmax) || mvcc.committedTxns.has(row.xmax))) {
     return;
   }
   mvcc.update(t1Snap, 'a', 3);
+  t1Wrote = true;
   steps += 1;
 };
 
@@ -62,3 +90,7 @@ export const mvccSnapshotConsistent = (): boolean => {
   if (mvcc.activeTxns.has(t1Id) && seen.data === 2) return false;
   return true;
 };
+
+// Invariant: [Module 05 §4](../../modules/05-transactions-acid-and-isolation-levels.md#2-multi-version-concurrency-control-mvcc-and-snapshot-isolation) — a transaction reads the value that was committed when it began, never one of an aborted or later transaction.
+export const readerSeesCommittedValue = (): boolean =>
+  t3Snap === null || mvcc.get(t3Snap, 'a')?.data === expectedByT3;

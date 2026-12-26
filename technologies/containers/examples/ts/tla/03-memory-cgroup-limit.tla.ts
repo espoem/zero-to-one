@@ -1,36 +1,34 @@
-// Bounds: request in {small, over}; at most 2 allocation actions per run.
-// Unmodeled: free() reclamation, swap, kernel page reclaim, multi-process memory.oom.group kills, and hierarchical memory.max inheritance.
+// Bounds: one group with a limit of 4 units, allocations and releases of 1 to 3 units, at most 2 OOM kills.
+// Unmodeled: swap, page reclaim, the memory that the kernel gets back from a killed process, memory.oom.group, and limits of parent groups.
 // Implementation: technologies/containers/examples/ts/lib/containers-model.ts (MemoryCgroupController).
 import { MemoryCgroupController } from '../lib/containers-model.ts';
 
-type Request = 'small' | 'over';
+let cgroup = new MemoryCgroupController(4);
+let held = 0;
+let kills = 0;
+let wrongAnswer = false;
 
-let lastRequest: 'none' | Request = 'none';
-let lastOutcome: 'unset' | 'ok' | 'oom-137' | 'other' = 'unset';
-let oomCounter: 'unset' | 'zero' | 'one' | 'many' = 'unset';
-let steps: 0 | 1 | 2 = 0;
+export const allocate = (units: 1 | 2 | 3) => {
+  if (kills >= 2) return;
+  const fits = held + units <= 4;
+  const result = cgroup.allocate(units);
+  if (fits) held += units;
+  else kills += 1;
+  const { success, oomKilled, exitCode } = result;
+  if (success !== fits || oomKilled === fits || exitCode !== (fits ? 0 : 137)) wrongAnswer = true;
+};
 
-export const allocateInCgroup = (request: Request) => {
-  if (steps >= 2) return;
-  const cgroup = new MemoryCgroupController(256);
-  const bytes = request === 'small' ? 128 : 512;
-  const result = cgroup.allocate(bytes);
-  lastRequest = request;
-  lastOutcome = result.oomKilled
-    ? result.exitCode === 137
-      ? 'oom-137'
-      : 'other'
-    : result.success
-      ? 'ok'
-      : 'other';
-  oomCounter = cgroup.oomKills === 0 ? 'zero' : cgroup.oomKills === 1 ? 'one' : 'many';
-  steps = (steps + 1) as 0 | 1 | 2;
+export const free = (units: 1 | 2 | 3) => {
+  if (units > held) return;
+  cgroup.free(units);
+  held -= units;
 };
 
 // Invariant: [Module 03 §2.1](../../../modules/03-cgroups-v2.md#21-the-memory-controller-memory)
-// An allocation above memory.max produces an OOM kill with exit 137 and increments oom_kill once, while a within-limit allocation succeeds with no kill.
-export const memoryLimitOomBoundaryHolds = (): boolean => {
-  if (lastRequest === 'over') return lastOutcome === 'oom-137' && oomCounter === 'one';
-  if (lastRequest === 'small') return lastOutcome === 'ok' && oomCounter === 'zero';
-  return true;
-};
+// An allocation succeeds exactly when it fits into the memory that is free at this moment. Otherwise it ends with an OOM kill, exit 137, and one more oom_kill.
+export const memoryLimitOomBoundaryHolds = (): boolean => !wrongAnswer && cgroup.oomKills === kills;
+
+// Invariant: [Module 03 §2.1](../../../modules/03-cgroups-v2.md#21-the-memory-controller-memory)
+// The charged memory is what the processes hold, and it never exceeds memory.max.
+export const usageStaysBelowTheLimit = (): boolean =>
+  cgroup.currentBytes === held && cgroup.currentBytes <= cgroup.limitBytes;

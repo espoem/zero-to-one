@@ -1,0 +1,26 @@
+# Review: coverage of the TLA-ts models
+
+The operator said on 2026-12-25 that many models look incomplete. The number of lines is a bad measure, because the logic lives in the imported class. This review measures instead which public methods of a modelled class no action calls, and whether any model checks liveness.
+
+On 2026-12-26, 112 of 327 positive models did not call at least one public method, and no model checked liveness. Many of these methods are getters. The first batch takes methods that change the state and can break the invariant of the model.
+
+## First batch (2026-12-26)
+
+| Model | What was missing | Result |
+| :-- | :-- | :-- |
+| data-systems `06-aries-recovery` | `checkpoint`, a free order of the steps | **Found a bug** in all three languages and in the pseudocode: a transaction that was open at the checkpoint and wrote nothing after it was not rolled back. The checkpoint now stores the table of open transactions |
+| distributed-systems `07-raft-log-replication` (new) | `handleAppendEntries` was called by no model | **Found two bugs** in all three languages: a follower committed entries that the leader had not verified, and a candidate did not step down for the leader of its own term. The oracles of the property tests in Python and Scala and one Scala assertion expected the wrong commit index. They now follow Figure 2 of the Raft paper |
+| aws `09-sqs-batch` (new) | batches larger than one, `redriveDlq` with the clock of the model | **Found a bug**: a message that did not fit into the batch was hidden for the whole visibility timeout although nobody had received it |
+| data-systems `05-mvcc-snapshot` | `abort`, a later reader | New invariant and seeded bug |
+| data-systems `03-mini-lsm` | `flush` | Holds |
+| containers `03-memory-cgroup-limit` | The model made a new group for each step, so no state was checked; `free` | Rewritten, with a second invariant |
+| redis `04-near-cache`, `04-write-behind`, `07-idempotency` | loss of the connection, `crash`, `abort` | New actions and seeded bugs |
+| terraform `06-state-lock-cas` | `forceUnlock` | New action and seeded bug |
+| azure `06-servicebus-lock` | `complete`, also after the lock ended | New invariant and seeded bug |
+
+New models check liveness: redis `06-stream-recovery` (an entry of a crashed consumer is handled), azure `06-servicebus-settles` (a message does not circulate forever), and github-actions `10-group-drains` (no run waits forever). Each names its fairness assumption.
+
+## Left out on purpose
+
+- Getters, helpers for the clock, and methods that show a wrong design on purpose, such as `readNaive` and `rpop`.
+- `EtcdMvccEngine.compact` changes no state in the example, and `WalFpiTracker.promote` only counts.

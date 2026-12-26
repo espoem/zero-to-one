@@ -39,5 +39,13 @@ export const completeFirst = () => {
   steps += 1;
 };
 
-// Invariant: [Module 07 §5](../../../../modules/07-coordination-rate-limits-locks-and-idempotency.md#5-idempotency-keys) — a first request proceeds, a concurrent duplicate with the same body sees in-progress, a completed key replays its stored result, and reusing the key with a different request body is a conflict.
+/** The work surely had no effect, so the claim is released and a retry may start. */
+export const abortFirst = () => {
+  if (steps >= 5 || !begun || completed) return;
+  store.abort('pay-1');
+  begun = false;
+  steps += 1;
+};
+
+// Invariant: [Module 07 §5](../../../../modules/07-coordination-rate-limits-locks-and-idempotency.md#5-idempotency-keys) — a first request proceeds, also again after its claim was released, a concurrent duplicate with the same body sees in-progress, a completed key replays its stored result, and reusing the key with a different request body is a conflict.
 export const idempotencyKeySemantics = (): boolean => !badBegin && !conflictMissed && !replayMissed;
