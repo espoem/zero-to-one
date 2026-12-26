@@ -133,6 +133,23 @@ def test_raft_record_vote_and_replication_edges() -> None:
         raise AssertionError("replicate_command should reject followers")
 
 
+def test_raft_commits_only_entries_that_the_leader_verified() -> None:
+    follower = RaftServer(1)
+    stale = [RaftLogEntry(1, 1, "a"), RaftLogEntry(1, 2, "stale")]
+    assert follower.handle_append_entries(1, 0, 0, stale, 0) is True
+
+    # A heartbeat of the leader of term 2, which has another entry at index 2.
+    assert follower.handle_append_entries(2, 1, 1, [], 2) is True
+    assert follower.commit_index == 1
+
+
+def test_raft_candidate_steps_down_for_the_leader_of_its_term() -> None:
+    candidate = RaftServer(1)
+    candidate.start_election()
+    assert candidate.handle_append_entries(1, 0, 0, [], 0) is True
+    assert _state(candidate) == "FOLLOWER"
+
+
 def test_raft_append_entries_edges() -> None:
     server = RaftServer(1)
     entries = [RaftLogEntry(1, 1, "a"), RaftLogEntry(1, 2, "b")]
@@ -249,8 +266,7 @@ def test_raft_append_entries_property_matches_oracle(
                 else:
                     oracle_log.append((entry.term, entry.cmd))
                 insert_idx += 1
-            if leader_commit > oracle_commit:
-                oracle_commit = min(leader_commit, len(oracle_log) - 1)
+            oracle_commit = max(oracle_commit, min(leader_commit, prev_idx + len(entries)))
         got = server.handle_append_entries(term, prev_idx, prev_term, entries, leader_commit)
         assert got == expected
         assert server.current_term == oracle_term

@@ -154,7 +154,7 @@ class RaftTest extends ScalaCheckSuite:
     assertEquals(follower2.handleAppendEntries(2, 1, 1, Seq.empty, 1), true)
     assertEquals(follower2.commitIndex, 2)
 
-    // Empty append entries with matching prev still updates commit.
+    // Empty append entries commit only up to the verified index, because the next entry may be stale.
     val follower3 = RaftServer(4)
     follower3.log = Vector(
       RaftLogEntry(0, 0, "__INIT__"),
@@ -162,7 +162,13 @@ class RaftTest extends ScalaCheckSuite:
       RaftLogEntry(1, 2, "b")
     )
     assertEquals(follower3.handleAppendEntries(1, 1, 1, Seq.empty, 2), true)
-    assertEquals(follower3.commitIndex, 2)
+    assertEquals(follower3.commitIndex, 1)
+
+    // A candidate steps down for the leader of its own term.
+    val sameTermCandidate = RaftServer(5)
+    sameTermCandidate.startElection()
+    assertEquals(sameTermCandidate.handleAppendEntries(1, 0, 0, Seq.empty, 0), true)
+    assertEquals(sameTermCandidate.state, ServerState.Follower)
   }
 
   test("recordVote thresholds for different cluster sizes") {
@@ -359,6 +365,7 @@ class RaftTest extends ScalaCheckSuite:
           expTerm = term
           expState = ServerState.Follower
           expVoted = None
+        if term == expTerm && expState == ServerState.Candidate then expState = ServerState.Follower
         val expResult =
           if term < expTerm then false
           else if expLog.length <= prevIdx || expLog(prevIdx).term != prevTerm
@@ -371,7 +378,7 @@ class RaftTest extends ScalaCheckSuite:
                   expLog = expLog.take(insertIdx) :+ entry
               else expLog = expLog :+ entry
               insertIdx += 1
-            if leaderCommit > expCommit then expCommit = math.min(leaderCommit, expLog.last.index)
+            expCommit = math.max(expCommit, math.min(leaderCommit, prevIdx + entries.length))
             true
 
         val result =

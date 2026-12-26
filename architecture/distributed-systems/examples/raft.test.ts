@@ -63,6 +63,26 @@ describe('Module 07: Raft Consensus Invariants & Safety Verification', () => {
     assert.equal(follower.log[2]!.term, 2);
   });
 
+  test('a heartbeat does not commit an entry that the leader did not verify', () => {
+    const follower = new RaftServer(1);
+    const stale = [
+      { term: 1, index: 1, cmd: 'a' },
+      { term: 1, index: 2, cmd: 'stale' },
+    ];
+    assert.ok(follower.handleAppendEntries(1, 0, 0, stale, 0));
+
+    // The leader of term 2 has another entry at index 2 and has committed it with a majority.
+    assert.ok(follower.handleAppendEntries(2, 1, 1, [], 2));
+    assert.equal(follower.commitIndex, 1);
+  });
+
+  test('a candidate steps down for the leader of its own term', () => {
+    const candidate = new RaftServer(1);
+    candidate.startElection();
+    assert.ok(candidate.handleAppendEntries(1, 0, 0, [], 0));
+    assert.equal(candidate.state, 'FOLLOWER');
+  });
+
   test('Voting restriction prevents stale nodes from winning elections', () => {
     const s0 = new RaftServer(0);
     const s1 = new RaftServer(1);

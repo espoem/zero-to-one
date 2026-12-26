@@ -116,6 +116,8 @@ export class RaftServer {
     if (term < this.currentTerm) {
       return false;
     }
+    // A candidate learns that this term already has a leader.
+    if (this.state === 'CANDIDATE') this.state = 'FOLLOWER';
 
     // Check if receiver has matching entry at prevLogIndex
     if (this.log.length <= prevLogIndex || this.log[prevLogIndex]!.term !== prevLogTerm) {
@@ -136,9 +138,9 @@ export class RaftServer {
       insertIdx++;
     }
 
-    if (leaderCommit > this.commitIndex) {
-      this.commitIndex = Math.min(leaderCommit, this.lastLog.index);
-    }
+    // Entries after the last new one are not verified. They may come from an old leader.
+    const lastNewIndex = prevLogIndex + entries.length;
+    this.commitIndex = Math.max(this.commitIndex, Math.min(leaderCommit, lastNewIndex));
     return true;
   }
 }
