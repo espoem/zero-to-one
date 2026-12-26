@@ -57,3 +57,19 @@ $$M_{\text{KV}} = 2\,L\,n_{kv}\,d_h\,b\,T\,B$$
 | **Log-Loss / Brier** | $-\frac{1}{n}\sum [y\ln p + (1-y)\ln(1-p)]$; $\frac{1}{n}\sum (p-y)^2$ | Proper scoring rules; evaluate calibration before threshold routing |
 | **PSI** | $\sum_{i=1}^B (p_i^{\text{act}} - p_i^{\text{ref}})\ln(p_i^{\text{act}} / p_i^{\text{ref}})$ | `< 0.10` stable; `0.10–0.25` moderate shift (investigate); `> 0.25` major shift (retrain) |
 | **Two-Sample KS** | $D_{n,m} = \sup_x \lvert F_{1,n}(x) - F_{2,m}(x)\rvert$ | Reject $H_0$ at $\alpha=0.05$ if $D_{n,m} > 1.358\sqrt{\frac{n+m}{nm}}$; always report $D$ effect size |
+
+---
+
+## 5. Classical Models: Quick Choice
+
+| Situation | First choice | Check |
+| --- | --- | --- |
+| Table with labels | Logistic or linear model, then gradient boosting | Better on held-out rows, split by time if the data have an order |
+| Little tuning time | Random forest, `min_samples_leaf` above 1 | `oob_score` only for independent rows |
+| Trend beyond the known range | Linear model, or trees on the difference | Tree models are flat beyond the known range of a feature |
+| Few rows, curved border | RBF SVM with scaled features | $C$ and $\gamma$ together on a logarithmic scale |
+| Short texts, little data | Naive Bayes | Calibrate before using the probability |
+| Round groups | k-means with scaling, `n_init=10` | Stability between samples, silhouette |
+| Long shapes, few rows | Hierarchical, single linkage | One bridge of noise joins groups |
+| Fewer columns before a model | PCA inside the pipeline | Final metric, not only the variance |
+| A picture | t-SNE with several perplexities | Do not read sizes and gaps |

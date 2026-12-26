@@ -184,7 +184,7 @@ _(All 8 formulas and Llama-2/Llama-3/DeepSeek-V2/H100 concurrency bounds are ver
 
 - **Previous module:** [Module 04: Modern Architectures — Transformers, VAE, GAN, Diffusion, and GNN](04-transformers-autoencoders-gans-diffusion-gnn.md) — defines scaled dot-product attention and RoPE whose decoding memory motivates this module.
 - **Next module:** [Module 06: Quantization & Production ML Monitoring](06-quantization-and-ml-monitoring.md) — generalizes element quantization to model weights and adds production drift monitoring.
-- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-learning-route) — Stop 5 of 6 on the ordered core route.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-learning-route) — Stop 5 of 7 on the ordered core route.
 - **Cross-track ownership:** [architecture/system-design · Module 14 §6.3: KV-Cache VRAM Mathematics & Worked Sizing](../../../architecture/system-design/modules/14-canonical-designs-transactional-and-staff.md#63-kv-cache-vram-mathematics--worked-sizing) owns cluster-level LLM serving architecture and disaggregated prefill/decode; this track owns the formal KV-cache compression equations and block/sink invariants.
 - **Cross-track ownership:** [architecture/ai-engineering · Module 06 §1: Serving Open-Source Models: vLLM, SGLang & Disaggregated Prefill/Decode](../../../architecture/ai-engineering/modules/06-llmops-serving-observability-and-cicd.md#1-serving-open-source-models-vllm-sglang--disaggregated-prefilldecode) owns LLMOps engine deployment trade-offs; this track owns the underlying 8 compression mechanisms.
 

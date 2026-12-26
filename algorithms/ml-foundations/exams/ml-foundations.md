@@ -2,7 +2,7 @@
 
 This original preparation bank tests competency across all six domains in [`exams/README.md`](README.md), aligned with ML Engineer interview loops and overlapping domains of **AWS Certified Machine Learning Engineer – Associate (`MLA-C01`)**.
 
-- **Bank scope**: **60 original questions** (`Q-MLF-001` through `Q-MLF-060`) in sequential reading order, spanning `single`, `multi`, `scenario`, and `ordering` formats across difficulty levels `1` (foundational mechanics), `2` (production trade-offs), and `3` (quantitative calculations and subtle failure modes).
+- **Bank scope**: **67 original questions** (`Q-MLF-001` through `Q-MLF-067`) in sequential reading order, spanning `single`, `multi`, `scenario`, and `ordering` formats across difficulty levels `1` (foundational mechanics), `2` (production trade-offs), and `3` (quantitative calculations and subtle failure modes).
 - **Timed simulation**: Complete the [40-Question Timed Mock Exam](#timed-mock-exam-40-questions--60-minutes) under a 60-minute timer before revealing `<details>` answer blocks.
 
 ---
@@ -1227,6 +1227,161 @@ Arrange the end-to-end production drift remediation loop in the correct operatio
 
 ---
 
+## Domain 2, Continued: Classical Model Families (`Q-MLF-061`–`Q-MLF-067`)
+
+### Q-MLF-061 · Classical ML Theory, Pipelines & Evaluation Metrics · difficulty 2 · scenario
+
+A gradient boosting model forecasts weekly demand. On shuffled cross-validation its error is small. In production, demand grows by 5 % each month, and the forecast stays near last year's maximum. What is the main cause?
+
+- A) The learning rate is too small.
+- B) Trees cannot extrapolate beyond the known range of time, and shuffled validation hid it.
+- C) The features were not scaled.
+- D) The model needs one-hot encoded categories.
+
+<details><summary>Answer</summary>
+
+**B.** Every date after the training period falls into the outermost leaf of each tree, so the forecast is flat. Shuffled folds mix later rows into training, so almost every validation row lies between known dates, and none lies months ahead.
+
+- Why not A: a smaller step needs more rounds but does not limit the forecast to the old maximum.
+- Why not C: trees use only the order of the values, so scaling changes nothing.
+- Why not D: the encoding of categories does not cause a constant upper limit.
+- Ref: [modules/07-classical-model-families.md](../modules/07-classical-model-families.md#23-gradient-boosting), https://scikit-learn.org/stable/modules/ensemble.html
+
+</details>
+
+---
+
+### Q-MLF-062 · Classical ML Theory, Pipelines & Evaluation Metrics · difficulty 2 · single
+
+A random forest with 500 trees has the same error as one with 5000 trees. Which change can still lower the variance of the average?
+
+- A) Add another 5000 trees.
+- B) Give each split all features.
+- C) Let each split choose from fewer random features.
+- D) Train every tree on the same rows.
+
+<details><summary>Answer</summary>
+
+**C.** The variance is $\rho\sigma^2 + (1-\rho)\sigma^2/B$. For a large $B$, only the first part remains, and fewer features per split lower the correlation $\rho$.
+
+- Why not A: the second part is already almost zero.
+- Why not B: the trees become more similar, so $\rho$ rises.
+- Why not D: this also makes the trees more similar.
+- Ref: [modules/07-classical-model-families.md](../modules/07-classical-model-families.md#22-random-forests), https://scikit-learn.org/stable/modules/ensemble.html
+
+</details>
+
+---
+
+### Q-MLF-063 · Classical ML Theory, Pipelines & Evaluation Metrics · difficulty 1 · multi
+
+Which **two** models give different results when one feature is multiplied by 1000?
+
+- A) Decision tree
+- B) k-nearest neighbours
+- C) k-means
+- D) Random forest with a fixed seed
+
+<details><summary>Answer</summary>
+
+**B, C.** Both use distances, and the feature with the largest numbers dominates a distance.
+
+- Why not A: a tree compares one feature with a threshold; the threshold moves with the scale.
+- Why not D: its trees have the same property.
+- Ref: [modules/07-classical-model-families.md](../modules/07-classical-model-families.md#31-k-nearest-neighbours), https://scikit-learn.org/stable/modules/neighbors.html
+
+</details>
+
+---
+
+### Q-MLF-064 · Classical ML Theory, Pipelines & Evaluation Metrics · difficulty 2 · single
+
+Two runs of k-means on the same data and the same $k$ end with inertia 100 and 4. What is the right conclusion?
+
+- A) The data have no groups.
+- B) One run stopped in a worse local minimum; use several starts and keep the lowest inertia.
+- C) The implementation is wrong, because the algorithm always finds the optimum.
+- D) $k$ has to be larger.
+
+<details><summary>Answer</summary>
+
+**B.** The inertia never grows during a run, so each run stops, but only in a local minimum that depends on the start.
+
+- Why not A: a different start gave a compact solution.
+- Why not C: only the stop is guaranteed, not the global optimum.
+- Why not D: the better run shows that this $k$ allows a low inertia.
+- Ref: [modules/07-classical-model-families.md](../modules/07-classical-model-families.md#41-k-means), https://scikit-learn.org/stable/modules/clustering.html
+
+</details>
+
+---
+
+### Q-MLF-065 · Classical ML Theory, Pipelines & Evaluation Metrics · difficulty 3 · scenario
+
+Naive Bayes ranks spam well, but most of its probabilities are above 0.99, also for wrong predictions. A rule deletes mail when the expected cost is lower than keeping it. What do you do first?
+
+- A) Raise the threshold to 0.999.
+- B) Remove Laplace smoothing.
+- C) Calibrate the probabilities on separate rows and then apply the cost rule.
+- D) Copy the best features to make the evidence stronger.
+
+<details><summary>Answer</summary>
+
+**C.** Dependent words count the same evidence several times. The order can be good while the values are not probabilities, and a cost rule needs probabilities.
+
+- Why not A: any fixed number is arbitrary as long as the values are not calibrated.
+- Why not B: then one unseen word sets a class to zero, which is more extreme.
+- Why not D: this is the cause of the problem.
+- Ref: [modules/07-classical-model-families.md](../modules/07-classical-model-families.md#33-naive-bayes), https://scikit-learn.org/stable/modules/calibration.html
+
+</details>
+
+---
+
+### Q-MLF-066 · Classical ML Theory, Pipelines & Evaluation Metrics · difficulty 2 · single
+
+PCA keeps one component with 99.9 % of the variance, and the accuracy of the classifier falls to a guess. Which explanation fits?
+
+- A) PCA needs labels, and they were missing.
+- B) The decisive feature has a small variance, and PCA dropped it.
+- C) PCA works only for two classes.
+- D) The explained variance was computed on too few components.
+
+<details><summary>Answer</summary>
+
+**B.** PCA keeps variance and does not know the labels. A noisy feature with large numbers can hold almost all variance.
+
+- Why not A: PCA never uses labels; this is the reason for the problem and not an error in the call.
+- Why not C: PCA has no classes at all.
+- Why not D: the value for the first component does not depend on how many are kept.
+- Ref: [modules/07-classical-model-families.md](../modules/07-classical-model-families.md#43-pca), https://scikit-learn.org/stable/modules/decomposition.html
+
+</details>
+
+---
+
+### Q-MLF-067 · Classical ML Theory, Pipelines & Evaluation Metrics · difficulty 3 · ordering
+
+Put the steps of a fair comparison of models for a table with a time order into the right sequence: 1) tune gradient boosting on inner time splits, 2) set the newest period aside, 3) evaluate both models once on the newest period, 4) fit a linear reference model.
+
+- A) 1, 2, 4, 3
+- B) 2, 4, 1, 3
+- C) 4, 1, 2, 3
+- D) 2, 3, 4, 1
+
+<details><summary>Answer</summary>
+
+**B.** The newest period is set aside first, so no later choice can use it. The reference shows what is easy to reach, then boosting is tuned on earlier data, and both are measured once at the end.
+
+- Why not A: tuning would already have seen the newest period.
+- Why not C: both models would have seen the newest period before it was set aside.
+- Why not D: it evaluates before the models exist.
+- Ref: [modules/07-classical-model-families.md](../modules/07-classical-model-families.md#1-choosing-a-family), https://scikit-learn.org/stable/modules/cross_validation.html
+
+</details>
+
+---
+
 ## Timed Mock Exam (40 Questions · 60 Minutes)
 
 Simulate an ML Engineer written screen or `MLA-C01` technical sprint using this **40-question proportional subset** drawn from the bank above.
@@ -1313,3 +1468,10 @@ Simulate an ML Engineer written screen or `MLA-C01` technical sprint using this 
 | Q-MLF-058 | Quantization & Production Drift Monitoring | scenario | 3 | B | Module 06 |
 | Q-MLF-059 | Quantization & Production Drift Monitoring | multi | 2 | A, B | Module 06 |
 | Q-MLF-060 | Quantization & Production Drift Monitoring | ordering | 3 | A | Module 06 |
+| Q-MLF-061 | Classical ML Theory, Pipelines & Evaluation Metrics | scenario | 2 | B | Module 07 |
+| Q-MLF-062 | Classical ML Theory, Pipelines & Evaluation Metrics | single | 2 | C | Module 07 |
+| Q-MLF-063 | Classical ML Theory, Pipelines & Evaluation Metrics | multi | 1 | B, C | Module 07 |
+| Q-MLF-064 | Classical ML Theory, Pipelines & Evaluation Metrics | single | 2 | B | Module 07 |
+| Q-MLF-065 | Classical ML Theory, Pipelines & Evaluation Metrics | scenario | 3 | C | Module 07 |
+| Q-MLF-066 | Classical ML Theory, Pipelines & Evaluation Metrics | single | 2 | B | Module 07 |
+| Q-MLF-067 | Classical ML Theory, Pipelines & Evaluation Metrics | ordering | 3 | B | Module 07 |

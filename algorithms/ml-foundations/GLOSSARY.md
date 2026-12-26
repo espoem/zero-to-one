@@ -32,6 +32,16 @@ Standardized English-to-Czech terminology for numerical computing, statistical l
 | **Policy Gradient** | **Gradient strategie (policy gradient)** | Changing the parameters of a policy along $\nabla_\theta \log \pi_\theta(a \mid s)$ weighted by the discounted sum of the rewards from that step on, often minus a baseline. | Williams (1992) |
 | **Perplexity** | **Perplexita** | The exponential of the cross-entropy per token of a language model; comparable only with the same tokenizer and test text. | Jelinek et al. (1977) |
 | **Kullback–Leibler Divergence** | **Kullbackova–Leiblerova divergence** | $\sum_k p_k \ln(p_k/q_k)$, the extra loss from predicting with $q$ when the data follow $p$; not symmetric. | Kullback & Leibler (1951) |
+| **Gini Impurity** | **Giniho index nečistoty** | The probability that two rows drawn with replacement from a node have different classes, $1 - \sum_k p_k^2$; a split should lower its weighted average. | Breiman et al. (1984) |
+| **Random Forest** | **Náhodný les** | The average of many trees, each trained on rows drawn with replacement and with a random part of the features at each split. | Breiman (2001) |
+| **Gradient Boosting** | **Gradientní boosting** | Adding small trees one after another, each fitted to the negative gradient of the loss of the current model. | Friedman (2001) |
+| **k-Nearest Neighbours (k-NN)** | **k nejbližších sousedů (k-NN)** | Predicting the label by a vote of the $k$ stored rows with the smallest distance. | Cover & Hart (1967) |
+| **Support Vector Machine (SVM)** | **Metoda podpůrných vektorů (SVM)** | A classifier with the widest margin between classes, determined only by rows on or inside the margin; kernels allow curved borders. | Cortes & Vapnik (1995) |
+| **Naive Bayes** | **Naivní Bayesův klasifikátor** | The Bayes rule with the assumption that features are independent within a class. | Hastie, Tibshirani & Friedman (2009) |
+| **k-Means** | **Metoda k-průměrů (k-means)** | Dividing rows into $k$ groups with the smallest sum of squared distances to the centres (inertia); finds a local minimum. | Lloyd (1982) |
+| **Hierarchical Clustering** | **Hierarchické shlukování** | Merging the two nearest groups again and again, which gives a tree of groups; the linkage defines the distance of groups. | Ward (1963) |
+| **Principal Component Analysis (PCA)** | **Analýza hlavních komponent (PCA)** | Projection to orthogonal directions with the largest variance, computed from centred data without labels. | Pearson (1901); Hotelling (1933) |
+| **t-SNE** | **t-SNE** | Drawing rows on a plane so that near neighbours stay near; sizes of groups and gaps between them have little meaning. | van der Maaten & Hinton (2008) |
 
 ---
 

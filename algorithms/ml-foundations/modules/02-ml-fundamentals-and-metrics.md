@@ -237,7 +237,7 @@ Time complexity: $\mathcal{O}(1)$; space complexity: $\mathcal{O}(1)$. Reference
 
 - **Previous module:** [Module 01: Python for AI & Data Engineering](01-python-for-ai-and-data-engineering.md) — supplies the leakage-free splits and strided numerical buffers consumed by `scikit-learn` pipelines.
 - **Next module:** [Module 03: Neural Networks — MLP, CNN, and LSTM](03-neural-networks-mlp-cnn-lstm.md) — extends parameterized ERM from linear/tabular basis functions into learned deep representations.
-- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-learning-route) — Stop 2 of 6 on the ordered core route.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-learning-route) — Stop 2 of 7 on the ordered core route.
 - **Cross-track ownership:** [architecture/system-design · Module 25 §3.2: Why Verbalized LLM Confidence Fails: Calibration, ECE, Brier Score, and Drift](../../../architecture/system-design/modules/25-reliable-ai-systems.md#32-why-verbalized-llm-confidence-fails-calibration-ece-brier-score-and-drift) owns application-layer LLM confidence calibration and HITL routing architecture; this track owns the foundational statistical ERM, proper scoring rules, and cost-optimal Bayes thresholding theory.
 - **Cross-track ownership:** [architecture/system-design · Module 25 §3.3: Cost-Matrix Uncertainty Routing and Capacity-Bounded HITL Architecture](../../../architecture/system-design/modules/25-reliable-ai-systems.md#33-cost-matrix-uncertainty-routing-and-capacity-bounded-hitl-architecture) owns capacity-bounded review queues fed by calibrated probabilities; this track owns the base confusion-matrix and threshold derivations.
 

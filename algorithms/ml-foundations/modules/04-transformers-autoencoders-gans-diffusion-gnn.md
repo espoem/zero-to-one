@@ -193,7 +193,7 @@ Hidden layers concatenate $K$ attention heads while the output head averages the
 
 - **Previous module:** [Module 03: Neural Networks — MLP, CNN, and LSTM](03-neural-networks-mlp-cnn-lstm.md) — introduces backpropagation, normalization, convolutional receptive fields, and gated recurrence.
 - **Next module:** [Module 05: KV-Cache Compression & Inference Math](05-kv-cache-compression-and-inference-math.md) — derives the exact Transformer decoding memory bottleneck and eight compression techniques.
-- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-learning-route) — Stop 4 of 6 on the ordered core route.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-learning-route) — Stop 4 of 7 on the ordered core route.
 - **Cross-track ownership:** [algorithms/dsa · Module 07 §1: Graph Representations: Adjacency Matrix vs Adjacency List](../../dsa/modules/07-graph-foundations-and-traversals.md#1-graph-representations-adjacency-matrix-vs-adjacency-list) owns classical graph representations and traversals; this track owns GNN message passing (GCN/GAT).
 - **Cross-track ownership:** [architecture/ai-engineering · Module 08 §1.2: Sparse Mixture-of-Experts (MoE) Mechanics](../../../architecture/ai-engineering/modules/08-finetuning-alignment-and-post-training.md#12-sparse-mixture-of-experts-moe-mechanics) owns sparse MoE routing and post-training LLM architectures; this track owns core dense Transformer, RoPE, VAE, GAN, DDPM, and GNN equations.
 
