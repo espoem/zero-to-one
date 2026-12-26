@@ -84,6 +84,10 @@ export interface AppendEntriesReply {
 }
 ```
 
+#### How far a follower commits
+
+A follower sets `commitIndex` to the smaller of `leaderCommit` and the index of the **last new entry**, which is `prevLogIndex` plus the number of entries in the message. The end of its own log is the wrong limit: entries after the last new one were not compared with the leader and may come from an old term. A heartbeat with `prevLogIndex = 1` and `leaderCommit = 2` would then commit a stale entry at index 2. A candidate that gets a message from the leader of its own term becomes a follower.
+
 #### Log Matching Invariant
 
 If two distinct logs contain an entry with the identical index and term, then:

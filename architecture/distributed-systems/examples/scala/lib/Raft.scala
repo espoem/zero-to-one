@@ -81,6 +81,9 @@ final class RaftServer(val id: Int):
       state = ServerState.Follower
       votedFor = None
 
+    // A candidate learns that this term already has a leader.
+    if term == currentTerm && state == ServerState.Candidate then state = ServerState.Follower
+
     if term < currentTerm then false
     else if log.length <= prevLogIndex || log(prevLogIndex).term != prevLogTerm
     then false
@@ -91,5 +94,7 @@ final class RaftServer(val id: Int):
           if log(insertIdx).term != entry.term then log = log.take(insertIdx) :+ entry
         else log = log :+ entry
         insertIdx += 1
-      if leaderCommit > commitIndex then commitIndex = math.min(leaderCommit, lastLog.index)
+      // Entries after the last new one are not verified. They may come from an old leader.
+      val lastNewIndex = prevLogIndex + entries.length
+      commitIndex = math.max(commitIndex, math.min(leaderCommit, lastNewIndex))
       true

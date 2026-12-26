@@ -109,6 +109,9 @@ class RaftServer:
             self.voted_for = None
         if term < self.current_term:
             return False
+        # A candidate learns that this term already has a leader.
+        if self.state == "CANDIDATE":
+            self.state = "FOLLOWER"
         if (
             prev_log_index < 0
             or len(self.log) <= prev_log_index
@@ -124,6 +127,7 @@ class RaftServer:
             else:
                 self.log.append(entry)
             insert_idx += 1
-        if leader_commit > self.commit_index:
-            self.commit_index = min(leader_commit, self.last_log.index)
+        # Entries after the last new one are not verified. They may come from an old leader.
+        last_new_index = prev_log_index + len(entries)
+        self.commit_index = max(self.commit_index, min(leader_commit, last_new_index))
         return True
