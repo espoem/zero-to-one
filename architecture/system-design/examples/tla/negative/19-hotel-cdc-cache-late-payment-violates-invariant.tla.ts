@@ -15,6 +15,7 @@ let db = new HotelReservationDatabaseCore({ overbookingPct: 0 });
 db.seedInventoryHorizon({ ...stay, days: 1, totalInventory: 1 });
 let steps = 0;
 let cacheIsCurrent = true;
+let cancelled: string[] = [];
 let revived = false;
 
 export const reserve = (reservationId: 'r1' | 'r2') => {
@@ -33,13 +34,13 @@ export const cancel = (reservationId: 'r1' | 'r2') => {
   steps += 1;
   if (!db.cancelReservation(reservationId)) return;
   cacheIsCurrent = false;
-  if (db.confirmPayment(reservationId)) revived = true;
+  cancelled = [...cancelled, reservationId].sort();
 };
 
 export const confirmPayment = (reservationId: 'r1' | 'r2') => {
   if (steps >= 6) return;
   steps += 1;
-  db.confirmPayment(reservationId);
+  if (db.confirmPayment(reservationId) && cancelled.includes(reservationId)) revived = true;
 };
 
 export const flush = () => {

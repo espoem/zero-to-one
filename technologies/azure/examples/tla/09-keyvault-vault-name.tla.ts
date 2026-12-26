@@ -19,7 +19,7 @@ export const withoutPurgeProtection = () => {
 };
 
 export const deleteVault = () => {
-  if (steps >= 5 || vault.vaultState !== 'live') return;
+  if (steps >= 5) return;
   steps += 1;
   vault.deleteVault(0);
 };
