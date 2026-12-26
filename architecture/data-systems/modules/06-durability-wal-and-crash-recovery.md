@@ -97,7 +97,7 @@ graph TD
 
 ### 1. The Analysis Pass (Reconstructing System State)
 
-The Analysis pass scans forward through the WAL starting from the most recent **Checkpoint** record up to the end of the log (the crash boundary).
+The Analysis pass scans forward through the WAL starting from the most recent **Checkpoint** record up to the end of the log (the crash boundary). It starts with the table of open transactions that the checkpoint stored. Without this table, a transaction that wrote only before the checkpoint is invisible to the scan, and its changes stay on disk.
 
 - **Objectives**:
   1. Reconstruct the **Transaction Table**: identifies all transactions that were active (uncommitted) at the moment of the crash. These transactions are classified as **Losers**.
@@ -125,9 +125,9 @@ The Undo pass scans backward through the WAL, reversing the mutations of all act
 <!-- algorithm: ARIES_RECOVER lib=../examples/lib/aries-wal-recovery.ts#ARIESRecoveryEngine -->
 
 ```text
-ARIES_RECOVER(log, diskPages, checkpointLsn)
+ARIES_RECOVER(log, diskPages, checkpointLsn, checkpointTxns)
 1  startLsn <- checkpointLsn if present else 1
-2  active <- {}; dpt <- {}; lastLsn <- {}
+2  active <- keys(checkpointTxns); lastLsn <- copy of checkpointTxns; dpt <- {}
 3  for i <- startLsn to length(log)          // Pass 1: Analysis
 4      // invariant: active holds uncommitted txns and dpt[p] holds earliest dirtying LSN
 5      rec <- log[i]; lastLsn[rec.txnId] <- rec.lsn

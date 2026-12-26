@@ -137,6 +137,25 @@ class AriesWalRecoveryTest extends munit.ScalaCheckSuite:
     assertEquals(twoLosers.diskPages(10).value, 0)
   }
 
+  test("rolls back a transaction that was open at the checkpoint") {
+    val aries = new AriesRecoveryEngine()
+    val begin = aries.appendLog(2, LogRecordType.Begin, 0)
+    val update = aries.appendLog(
+      2,
+      LogRecordType.Update,
+      begin.lsn,
+      pageId = Some(20),
+      beforeVal = Some(0),
+      afterVal = Some(999)
+    )
+    aries.checkpoint()
+
+    val result = aries.recover()
+    assertEquals(result.loserTxns, Set(2))
+    assertEquals(result.undoneLsns, Vector(update.lsn))
+    assertEquals(aries.diskPages(20).value, 0)
+  }
+
   test("supports checkpoints and handles empty recovery") {
     val empty = new AriesRecoveryEngine()
     empty.checkpoint()

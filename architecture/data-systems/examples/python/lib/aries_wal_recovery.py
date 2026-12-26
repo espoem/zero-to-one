@@ -40,6 +40,8 @@ class ARIESRecoveryEngine:
         self.log: list[LogRecord] = []
         self.current_lsn = 1
         self.checkpoint_lsn: int | None = None
+        # The open transactions at the checkpoint, each with its last LSN.
+        self.checkpoint_txns: dict[int, int] = {}
         self.disk_pages: dict[int, DiskPage] = {}
 
     def append_log(
@@ -69,6 +71,12 @@ class ARIESRecoveryEngine:
         return record
 
     def checkpoint(self) -> None:
+        self.checkpoint_txns = {}
+        for rec in self.log:
+            if rec.type == "COMMIT":
+                self.checkpoint_txns.pop(rec.txn_id, None)
+            else:
+                self.checkpoint_txns[rec.txn_id] = rec.lsn
         self.checkpoint_lsn = self.current_lsn - 1
 
     def recover(self) -> RecoveryResult:
@@ -78,9 +86,9 @@ class ARIESRecoveryEngine:
             else 1
         )
 
-        active_txns: set[int] = set()
+        active_txns: set[int] = set(self.checkpoint_txns)
         dirty_page_table: dict[int, int] = {}
-        txn_last_lsn: dict[int, int] = {}
+        txn_last_lsn: dict[int, int] = dict(self.checkpoint_txns)
 
         for index in range(start_lsn - 1, len(self.log)):
             rec = self.log[index]

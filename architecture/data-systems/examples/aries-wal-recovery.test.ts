@@ -41,6 +41,29 @@ describe('ARIES Crash Recovery Algorithm', () => {
     assert.equal(lastRec.afterVal, 0);
   });
 
+  it('rolls back a transaction that was open at the checkpoint', () => {
+    const aries = new ARIESRecoveryEngine();
+    const begin = aries.appendLog(2, 'BEGIN', 0);
+    const update = aries.appendLog(2, 'UPDATE', begin.lsn, {
+      pageId: 20,
+      beforeVal: 0,
+      afterVal: 999,
+    });
+    aries.diskPages.set(20, { value: 999, pageLsn: update.lsn });
+    aries.checkpoint();
+
+    const { loserTxns, undoneLsns } = aries.recover();
+    assert.deepEqual([...loserTxns], [2]);
+    assert.deepEqual(undoneLsns, [update.lsn]);
+    assert.equal(aries.diskPages.get(20)?.value, 0);
+  });
+
+  it('recovers an empty log after a checkpoint', () => {
+    const aries = new ARIESRecoveryEngine();
+    aries.checkpoint();
+    assert.equal(aries.recover().loserTxns.size, 0);
+  });
+
   it('guarantees crash-during-recovery idempotency via Compensation Log Records (CLRs)', () => {
     const aries = new ARIESRecoveryEngine();
 

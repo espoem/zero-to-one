@@ -29,6 +29,9 @@ final class AriesRecoveryEngine:
   val log: mutable.ArrayBuffer[LogRecord] = mutable.ArrayBuffer.empty
   var currentLsn: Int = 1
   var checkpointLsn: Option[Int] = None
+
+  /** The open transactions at the checkpoint, each with its last LSN. */
+  var checkpointTxns: Map[Int, Int] = Map.empty
   val diskPages: mutable.Map[Int, DiskPage] = mutable.LinkedHashMap.empty
 
   def appendLog(
@@ -56,15 +59,19 @@ final class AriesRecoveryEngine:
     record
 
   def checkpoint(): Unit =
+    checkpointTxns = log.foldLeft(Map.empty[Int, Int]) { (open, rec) =>
+      if rec.recordType == LogRecordType.Commit then open - rec.txnId
+      else open.updated(rec.txnId, rec.lsn)
+    }
     checkpointLsn = Some(currentLsn - 1)
 
   def recover(): RecoveryResult =
     val startLsn = checkpointLsn.getOrElse(1)
 
     // 1. Analysis pass
-    val activeTxns = mutable.LinkedHashSet.empty[Int]
+    val activeTxns = mutable.LinkedHashSet.from(checkpointTxns.keys)
     val dirtyPageTable = mutable.LinkedHashMap.empty[Int, Int]
-    val txnLastLsn = mutable.LinkedHashMap.empty[Int, Int]
+    val txnLastLsn = mutable.LinkedHashMap.from(checkpointTxns)
 
     var i = math.max(startLsn - 1, 0)
     while i < log.length do
