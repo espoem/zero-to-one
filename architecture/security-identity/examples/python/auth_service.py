@@ -220,11 +220,20 @@ def create_app(auth_server: InMemoryAuthorizationServer | None = None) -> FastAP
         response.headers["Cache-Control"] = "no-store"
         return response
 
-    def enforce_same_site_post(
+    def enforce_own_origin(
         request: Request,
         sec_fetch_site: Annotated[str | None, Header()] = None,
+        origin: Annotated[str | None, Header()] = None,
     ) -> None:
-        if request.method in {"POST", "PUT", "PATCH", "DELETE"} and sec_fetch_site == "cross-site":
+        """Reject a state change that another origin started, a sibling subdomain included."""
+        if request.method in {"GET", "HEAD", "OPTIONS"}:
+            return
+        if sec_fetch_site is not None:
+            allowed = sec_fetch_site in {"same-origin", "none"}
+        else:  # a browser without Fetch Metadata, or a client that is not a browser
+            own_origin = f"{request.url.scheme}://{request.headers.get('host')}"
+            allowed = origin is None or origin == own_origin
+        if not allowed:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="cross_site_csrf_blocked",
@@ -357,7 +366,7 @@ def create_app(auth_server: InMemoryAuthorizationServer | None = None) -> FastAP
         )
         return response
 
-    @app.post("/bff/refresh", dependencies=[Depends(enforce_same_site_post)])
+    @app.post("/bff/refresh", dependencies=[Depends(enforce_own_origin)])
     def bff_refresh(
         sid: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None,
     ) -> Response:
@@ -377,7 +386,7 @@ def create_app(auth_server: InMemoryAuthorizationServer | None = None) -> FastAP
         session.refresh_token = rotated["refresh_token"]
         return JSONResponse({"refreshed": True})
 
-    @app.post("/bff/orders", dependencies=[Depends(enforce_same_site_post)])
+    @app.post("/bff/orders", dependencies=[Depends(enforce_own_origin)])
     def bff_create_order(
         order: OrderPayload,
         sid: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None,
