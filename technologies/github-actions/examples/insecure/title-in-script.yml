@@ -1,0 +1,9 @@
+name: Title
+on: pull_request
+permissions: {}
+jobs:
+  title:
+    name: Title
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ github.event.pull_request.title }}"

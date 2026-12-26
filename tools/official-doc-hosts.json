@@ -333,6 +333,7 @@
     "www.psycopg.org"
   ],
   "technologies/gcp": ["cloud.google.com"],
+  "technologies/github-actions": ["docs.github.com"],
   "technologies/jenkins": ["www.jenkins.io"],
   "technologies/backstage": ["backstage.io", "training.linuxfoundation.org", "www.cncf.io"],
   "technologies/ansible": ["docs.ansible.com", "www.redhat.com"],

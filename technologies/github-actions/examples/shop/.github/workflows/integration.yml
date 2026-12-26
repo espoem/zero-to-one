@@ -1,0 +1,34 @@
+name: Integration
+
+on:
+  schedule:
+    - cron: '17 3 * * 1-5'
+      timezone: Europe/Prague
+  workflow_dispatch:
+    inputs:
+      postgres:
+        description: The version of PostgreSQL
+        type: choice
+        options: ['18', '17']
+        default: '18'
+
+permissions: {}
+
+jobs:
+  database:
+    name: Database
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    services:
+      postgres:
+        image: postgres:${{ inputs.postgres || '18' }}
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -c 'select version()'
