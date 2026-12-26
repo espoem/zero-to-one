@@ -38,7 +38,7 @@ flowchart TD
 
 | Algorithm | Standardization | Primary Strength | Known Vulnerability or Constraint | Recommended Status |
 | :-- | :-- | :-- | :-- | :-- |
-| **Argon2id** | **RFC 9106** (Winner of Password Hashing Competition) | Hybrid memory-hard design immune to GPU acceleration and side-channel cache-timing attacks. | Requires modern runtime support (Node 26 native `crypto.argon2Sync`). | **Gold Standard (Mandatory for new systems)** |
+| **Argon2id** | **RFC 9106** (Winner of Password Hashing Competition) | Hybrid memory-hard design: makes GPU and ASIC attacks expensive and reduces cache-timing leaks. | Requires modern runtime support (Node 26 native `crypto.argon2Sync`). | **Gold Standard (Mandatory for new systems)** |
 | **scrypt** | **RFC 7914** | First standardized memory-hard function; highly resistant to hardware ASICs. | Vulnerable to side-channel cache-timing attacks if memory access patterns are snooped. | **Strong Alternative** |
 | **bcrypt** | OpenBSD (Blowfish-based) | Proven 25-year production track record; resistant to raw CPU acceleration. | **Silent 72-Byte Truncation Flaw**: Ignores all characters after byte 72. Negligible memory footprint (~4 KB), allowing GPU clustering. | **Legacy / Maintenance Only** |
 | **PBKDF2** | RFC 8018 / NIST SP 800-132 | Broad FIPS compliance and ubiquitous platform support. | **Zero Memory Hardness**: Pure CPU loop; trivially cracked on modern GPUs. | **Deprecated for new designs** |

@@ -1,6 +1,6 @@
 # Zero-to-One — Master Plan v1 (2026-10-28)
 
-Status: **COMPLETE (33/33 tracks)**. Phases 0–6 (including ML Foundations, AI Engineering, and Phase 6 enrichments) are complete with `LINK_CHECK_PENDING` cleared and every verification gate green.
+Status: **COMPLETE**. The repository has 43 tracks and one integration project. This plan covers the first 33 tracks; the later ones are in [`STATUS.md`](STATUS.md). Phases 0–6 (including ML Foundations, AI Engineering, and Phase 6 enrichments) are complete with `LINK_CHECK_PENDING` cleared and every verification gate green.
 
 Inputs: six research dossiers in `.agents/research/` (A-frontend, B-data, C-runtimes, D-cs, E-platform, F-cloud). Their versions were checked against primary sources on 2026-10-27/28. Claims they could not check are marked `(unverified)` and **must be re-verified by the authoring agent before they are taught**.
 

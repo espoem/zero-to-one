@@ -226,14 +226,14 @@ graph LR
 1. **Full Cone NAT (One-to-One)**: Once an internal address `(iAddr:iPort)` is mapped to an external `(eAddr:ePort)`, ANY external host can send packets to `(eAddr:ePort)` and they are forwarded inside.
 2. **Restricted Cone NAT (Address-Restricted)**: External host `hAddr` can send to `(eAddr:ePort)` ONLY if the internal host previously sent a packet to `hAddr`.
 3. **Port-Restricted Cone NAT**: External host `(hAddr:hPort)` can send to `(eAddr:ePort)` ONLY if the internal host previously sent a packet to that exact `(hAddr:hPort)`.
-4. **Symmetric NAT**: The most restrictive. The NAT assigns a **different external mapping for every distinct destination host and port**. Direct Peer-to-Peer (P2P) hole punching is mathematically impossible.
+4. **Symmetric NAT**: The most restrictive. The NAT assigns a **different external mapping for every distinct destination host and port**. Normal hole punching fails when the other peer is behind a symmetric or port-restricted NAT, because the port that STUN reports is not the port that the peer sees. Port prediction sometimes works, but it is not reliable.
 
 ### NAT Traversal Protocols
 
 When two peer devices behind NATs need to establish direct peer-to-peer audio/video connections (e.g., WebRTC, VoIP):
 
 - **STUN (Session Traversal Utilities for NAT / RFC 8489)**: The client contacts a public STUN server. The STUN server inspects the incoming UDP packet and tells the client its public reflected mapping `(eAddr:ePort)`. Works across Cone NATs (**Hole Punching**).
-- **TURN (Traversal Using Relays around NAT / RFC 8656)**: When one or both clients are behind Symmetric NATs, hole punching fails. TURN provides a public relay server where both peers stream all media packets through the relay.
+- **TURN (Traversal Using Relays around NAT / RFC 8656)**: When one client is behind a symmetric NAT and the other behind a symmetric or port-restricted NAT, hole punching fails. TURN provides a public relay server where both peers stream all media packets through the relay.
 - **ICE (Interactive Connectivity Establishment / RFC 8445)**: The master framework. Gathers local candidates (LAN IPs), STUN candidates (public reflexive IPs), and TURN candidates (relay IPs), systematically probing candidate pairs to select the lowest-latency viable path.
 
 ---

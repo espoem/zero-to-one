@@ -229,11 +229,12 @@ app.get('/api/v1/invoices/:id', authenticateUser, async (req, res) => {
    const invoice = await db.invoices.findOne({
      where: {
        id: req.params.id,
-       tenantId: req.user.tenantId, // BOLA mathematically impossible!
+       tenantId: req.user.tenantId, // another tenant cannot read it
      },
    });
    if (!invoice) return res.status(404).send('Not found');
    ```
+   This stops access from other tenants only. If User A and User B belong to the same tenant, A can still read the invoice of B. When invoices belong to users, add the owner to the query (`ownerId: req.user.id`) or ask the policy engine (point 3).
 2. **Row-Level Security (PostgreSQL RLS)**: Enforcing security at the database engine level so that even if application code forgets a `WHERE` clause, the database driver restricts returned rows to the current authenticated tenant context.
 3. **Delegating to ReBAC/OpenFGA**: Before querying the object, the PEP executes: `await fga.check({ user: req.user.id, relation: "viewer", object: `invoice:${req.params.id}` })`
 
