@@ -169,8 +169,42 @@ Rather than repeating messaging ([Module 13 §1](13-canonical-designs-realtime-g
 | Platform | Base Architecture | Domain-Specific Delta Not Covered in Base Module |
 | --- | --- | --- |
 | **Slack** | WhatsApp Chat ([Module 13 §1](13-canonical-designs-realtime-geo-and-streams.md#1-real-time-messaging-chat--whatsapp)) | **Multi-tenant workspace isolation** (sharded by `workspace_id` via Vitess/MySQL or Cassandra), **channel-level fan-out** (`10k+`-member `#general` channels use pub-sub room servers rather than per-user inbox copies), **ACL-filtered full-text message search** (Elasticsearch per-workspace routing + channel-membership bitset filter), and **at-least-once outbound webhooks / Events API** with HMAC signatures and exponential retry queues. |
-| **Spotify** | YouTube / Netflix ([Module 12 §3](12-canonical-designs-read-heavy-and-content.md#3-youtube--netflix-video-streaming)) | **Sub-200 ms audio playback start** via client-side prefetching of the first `5–10 s` (Ogg Vorbis / AAC `96–320 kbps`) of the next queued track, **DRM-encrypted offline device cache** with periodic license lease renewal, **hybrid collaborative + audio-embedding playlist recommendations**, and **exact stream-count royalty accounting** (`>= 30 s` verified play threshold deduplicated in Kafka/Flink into an auditable billing ledger). |
+| **Spotify** | YouTube / Netflix ([Module 12 §3](12-canonical-designs-read-heavy-and-content.md#3-youtube--netflix-video-streaming)) | **Sub-200 ms audio playback start** via client-side prefetching of the first `5–10 s` (Ogg Vorbis / AAC `96–320 kbps`) of the next queued track, **DRM-encrypted offline device cache** with periodic license lease renewal, **hybrid collaborative + audio-embedding playlist recommendations**, and **exact stream-count royalty accounting** (`>= 30 s` verified play threshold deduplicated in Kafka/Flink into an auditable billing ledger). Rights, playlists, device transfer and failures: [§9.1](#91-spotify-what-audio-changes-in-a-media-design). |
 | **Airbnb** | Hotel Reservation ([Module 19](19-hotel-reservation-system.md)) | **Unique-instance property calendars** (each listing is a singleton `unit_count = 1` with no overbooking buffer, unlike fungible hotel room types), **escrow host-payout scheduling** (funds captured at booking, disbursed `24 h` after check-in to mitigate fraud/cancellations), and **simultaneous blind review reveal** (guest and host reviews remain hidden until both submit or the 14-day window expires). |
+
+### 9.1 Spotify: What Audio Changes in a Media Design
+
+Audio needs little bandwidth: 20 million parallel streams at 160 kbps are 3.2 Tbps. The same streams at 5 Mbps of video need 100 Tbps, about 31 times more. The hard parts are therefore rights, the state of playback, playlist edits and personalisation. The linked facts below come from Spotify's public documentation. The internal designs are the usual interview answers, not a description of Spotify's systems.
+
+- **Rights are checked at the start of playback.** One recording can exist as several tracks, each licensed for other countries. The Web API calls the exchange [track relinking](https://developer.spotify.com/documentation/web-api/concepts/track-relinking): the client asks for one track, and the response contains the playable one together with `linked_from`. A search index that filters by country only improves the results. It lags behind a takedown, so the playback service checks country, subscription and licence window again before it signs the audio URL.
+- **Playlist edits are merged, not only rejected.** Each change creates a version with a [`snapshot_id`](https://developer.spotify.com/documentation/web-api/concepts/playlists). A remove or a reorder names the version that the client saw. The server applies it to that version and merges the result into the latest one. This works for a version up to 20 changes old; an older one fails. The usual interview answer, `If-Match` with a rejection and a retry ([Module 10 §1.2](10-contention-inventory-and-financial-correctness.md#12-optimistic-concurrency-control-occ-and-retry-storms)), is simpler, but on a busy shared playlist most edits would have to retry.
+- **One device owns the playback.** The phone is a remote control, and the speaker fetches the audio itself. The session record holds the owner, the track, the position and an epoch. A transfer increases the epoch and names the new owner. The old device stops when it sees a higher epoch. The server does not apply its late heartbeats; it rejects them and answers with the current epoch. The epoch is a [fencing token](10-contention-inventory-and-financial-correctness.md#15-distributed-locks-and-the-fencing-token-proof) for the session record only. It cannot silence a loudspeaker that has lost its connection. Between heartbeats, the remote control estimates the position.
+- **Discover Weekly is a batch job behind a cache read.** The ranking funnel of [Module 09 §7](09-search-geospatial-and-specialized-components.md#7-recommendation-feed-funnel-retrieve--pre-rank--rank--re-rank) runs once a week for each active user, removes tracks that the user already knows, limits repeated artists and stores a finished list. The home page only reads it. Radio and autoplay cannot wait for a batch, because an early skip has to change the next track.
+- **Downloads carry a licence that expires.** Spotify asks a device to [go online at least once every 30 days](https://support.spotify.com/us/article/listen-offline/), and gives the reason: it collects play data to compensate artists. The renewal is therefore also the upload of offline plays, which need an ID made on the device so that a repeated upload counts once.
+
+```mermaid
+sequenceDiagram
+    participant P as "Phone (remote)"
+    participant S as Session service
+    participant A as "Old speaker (epoch 7)"
+    participant B as New speaker
+    P->>S: transfer to new speaker
+    S->>S: owner = new speaker, epoch = 8
+    S->>B: play track at position, epoch 8
+    S--xA: stop, epoch 8 (message lost)
+    A->>S: heartbeat, epoch 7
+    S-->>A: rejected, current epoch is 8
+    A->>A: stop the sound
+```
+
+When parts fail, the sound stops last. The list is ordered from the first part to give up to the last one:
+
+1. Recommendations fail: show popular and recently played lists.
+2. Search fails: show the library and the categories.
+3. The playlist service is slow: serve the cached snapshot and accept no edits.
+4. The event pipeline lags: buffer the events; the player never waits for them.
+5. The session service fails: the current device continues with its local queue as long as it can still get audio URLs, and transfers are not possible.
+6. The start of new tracks fails: the current track and the already loaded next track still play.
 
 ---
 
@@ -204,6 +238,12 @@ Rather than repeating messaging ([Module 13 §1](13-canonical-designs-realtime-g
 - **Naive assumption / failure mode:** Restarting WebSocket quote edge servers (§6.1) is treated as routine capacity work because connections are stateless at the edge.
 - **Mechanism and observable signal:** One to three million clients reconnect and re-subscribe together, the snapshot-and-delta resync competes with live conflated ticks on the ticker gateway, and clients display stale quotes as live — observable as Kafka consumer lag per partition and quote-age metrics jumping in lockstep with the reconnect rate after the deploy.
 - **Production practice and trade-off:** Roll edge nodes with jittered client reconnect backoff, serve subscription snapshots from a short-TTL edge cache, and sequence-number ticks so clients can detect and label gaps — the trade-off is slower reconnect convergence during deploys against ticker-gateway survival at the open bell.
+
+**Case 4: A track that left the catalogue still plays from search results**
+
+- **Naive assumption / failure mode:** The search index stores the countries of each track, so the team treats a search result as permission to play (§9.1).
+- **Mechanism and observable signal:** A takedown changes the rights record at once, but the index, cached playlists and home shelves follow minutes or hours later — observable as signed URLs issued after the end of a licence window, for tracks that the catalogue already marks as unavailable.
+- **Production practice and trade-off:** Check the rights record when the audio URL is signed, keep the URL short-lived, and use the index filter only to hide results — the trade-off is one more read at every start of playback, which a small cache with a short lifetime makes cheap but slightly late.
 
 ## Expert and Niche Boundary Cases
 
@@ -284,5 +324,13 @@ Term partitioning creates severe hot shards for frequent words and forces multi-
 <details><summary>Model Answer</summary>
 
 Uber matches a ready rider to the nearest available driver immediately. Zomato must synchronize a third stochastic variable—restaurant kitchen preparation time ($T_{\text{prep}}$)—with courier travel time ($T_{\text{pickup}}$). Dispatching too early idles couriers at the restaurant; dispatching too late cools the food. Zomato predicts $T_{\text{prep}}$ using live kitchen load and delays courier assignment until $t_{\text{assign}} \approx t_{\text{order}} + T_{\text{prep}} - T_{\text{pickup}}$, while batching nearby deliveries along shared H3 corridors.
+
+</details>
+
+### 9. A user moves playback from a speaker to a phone, and both play. What is missing in the design?
+
+<details><summary>Model Answer</summary>
+
+The transfer changed the owner in the session record, but nothing forces the old device to notice (§9.1). A stop message can be lost, so it is only an optimisation. The session needs an epoch that grows with every transfer. Each heartbeat carries the epoch of the device; the server rejects an older one, and the device stops on the rejection. A device that cannot reach the server is the remaining case. With a lease, it stops when the lease ends, and the length of the lease limits the double sound. Without one, it plays what it has already stored: the current track, the loaded next track or offline downloads. The design in §9.1 accepts the second result: a short network failure must not stop the music, and double sound is an annoyance, not a double charge. The late play events carry the old epoch, so the accounting can recognise them. A payment system would decide the other way.
 
 </details>
