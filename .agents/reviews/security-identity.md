@@ -85,3 +85,10 @@ All findings resolved before final gate. Track is verified, tested, fully docume
 - Not proven: equal response time for known and unknown accounts. The test counts hash operations only, and the module says so.
 - TLA-ts triage: `09-account-recovery.ts` is modeled. `03-online-guessing.ts` — tla: not applicable — pure functions without state.
 - The implementations are in TypeScript only, like the other state machines of this track.
+
+## Untrusted input in Module 11 (2026-12-26)
+
+- XSS, XXE, uploads, mass assignment and the firewall had only a vocabulary row. Module 11 now teaches them, with `examples/lib/11-untrusted-content.ts`, 13 tests and three Python tests for XML.
+- Sources: OWASP Top 10:2025 and API Security Top 10:2023, OWASP cheat sheets (XSS, file upload, XXE), Python documentation of `xml` and `xml.sax`, MDN browser data, AWS WAF size limits, OWASP Core Rule Set documentation.
+- tla: not applicable — `11-untrusted-content.ts` has pure functions without state.
+- The firewall function is a one-line rule for teaching and not a model of a product.

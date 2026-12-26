@@ -144,6 +144,22 @@ Cross-Origin-Resource-Policy: same-origin
 
 ---
 
+### Untrusted Input by Destination
+
+| Destination                | Rule                                                             |
+| :------------------------- | :--------------------------------------------------------------- |
+| HTML text or attribute     | Escape `& < > " '`, and always quote the attribute               |
+| Link                       | Parse the URL, allow `https:`, `http:`, `mailto:`                |
+| Data in a page             | JSON in `<script type="application/json">`, with `<` as `\u003c` |
+| SQL value / SQL identifier | Parameter / fixed map                                            |
+| Shell                      | No shell: program and list of arguments                          |
+| File path                  | Resolve with links, compare segments, or use an ID               |
+| XML                        | Refuse `DOCTYPE`                                                 |
+| Object fields              | Allowlist for writing, own type for the response                 |
+| Upload                     | Size, signature, new name, `nosniff`, separate domain            |
+
+---
+
 ## 6. OAuth 2.1 & OIDC Quick Reference
 
 ### OAuth 2.1 Grant Type Matrix
