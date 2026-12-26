@@ -142,4 +142,4 @@ kustomize build overlays/production > manifested-output.yaml
 - **CrashLoopBackOff**: Check logs (`kubectl logs pod/<name> -c <container> --previous`), verify entrypoint commands, inspect exit codes (e.g., 137 = OOMKilled).
 - **Pending Pods**: Check scheduler events (`kubectl describe pod/<name>`), verify resource requests vs node allocatable capacity, taints/tolerations, and PVC binding status.
 - **Service Connectivity Failure**: Inspect EndpointSlices (`kubectl get endpointslices -l kubernetes.io/service-name=<svc>`), verify container port declarations, and check CNI network policy restrictions.
-- **etcd Space Exceeded**: If apiserver returns HTTP 500 space exceeded errors, execute etcd compaction (`etcdctl compact <revision>`) followed by defragmentation (`etcdctl defrag`).
+- **etcd Space Exceeded**: If apiserver returns HTTP 500 space exceeded errors, execute etcd compaction (`etcdctl compact <revision>`) followed by defragmentation (`etcdctl defrag`) and `etcdctl alarm disarm`. The alarm does not end by itself.

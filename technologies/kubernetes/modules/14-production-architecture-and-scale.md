@@ -195,7 +195,7 @@ The `etcd` distributed key-value store is the absolute bottleneck of Kubernetes 
 By default, `etcd` enforces a storage quota of **2 GiB**, configurable up to a maximum recommended limit of **8 GiB** (`--quota-backend-bytes=8589934592`).
 
 > [!CAUTION]
-> If the backend database size reaches the quota limit, etcd enters an emergency alarm state: `ALARM NOSPACE`. It rejects all subsequent write mutations with the fatal error `mvcc: database space exceeded`. The entire Kubernetes cluster immediately becomes **read-only**.
+> If the backend database size reaches the quota limit, etcd enters an emergency alarm state: `ALARM NOSPACE`. It rejects all subsequent creates and updates with the error `mvcc: database space exceeded` and accepts only **reads and deletes**.
 
 ### 5.2 Compaction vs. Defragmentation
 
@@ -333,7 +333,7 @@ Output: Target Queue q or ImmediateDrop
 
 ### 10.1 The `mvcc: database space exceeded` Emergency Freeze
 
-**Mechanism**: An uncompacted etcd cluster reaches its 2 GiB default quota. etcd enters an emergency alarm state, rejecting all write mutations. **Symptom**: `kubectl apply` and pod scheduling fail immediately across the entire cluster with `Error from server (InternalError): etcdserver: mvcc: database space exceeded`. **Remediation**: Execute emergency compaction and defragmentation against all etcd members, followed by disarming the alarm:
+**Mechanism**: An uncompacted etcd cluster reaches its 2 GiB default quota. etcd enters an emergency alarm state and accepts only reads and deletes. **Symptom**: `kubectl apply` and pod scheduling fail immediately across the entire cluster with `Error from server (InternalError): etcdserver: mvcc: database space exceeded`. **Remediation**: Execute emergency compaction and defragmentation against all etcd members, followed by disarming the alarm:
 
 ```bash
 ETCDCTL_API=3 etcdctl --endpoints=https://127.0.0.1:2379 \

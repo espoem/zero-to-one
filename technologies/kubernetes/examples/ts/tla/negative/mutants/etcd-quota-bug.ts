@@ -28,41 +28,68 @@ function utf8ByteLength(value: string): number {
 export class EtcdMvccEngine {
   public revision = 1;
   public quotaBytes: number;
+  /** The size of the database file, including pages that a compaction has freed. */
   public currentSizeBytes = 0;
   public alarmNoSpace = false;
-  private store = new Map<string, { value: string; createRev: number; modRev: number }>();
+  private freeBytes = 0;
+  private compactedRevision = 0;
+  /** Every version in the order of its revision. A version without a value is a deletion. */
+  private history: { key: string; value?: string; revision: number }[] = [];
 
   constructor(quotaBytes = 2 * 1024 * 1024 * 1024) {
+    // Default 2 GiB
     this.quotaBytes = quotaBytes;
   }
 
   put(key: string, value: string): { revision: number } {
-    // Seeded bug: no alarmNoSpace or quota check before writing.
-    this.revision++;
-    const prev = this.store.get(key);
-    this.currentSizeBytes += utf8ByteLength(value);
-    this.store.set(key, {
-      value,
-      createRev: prev ? prev.createRev : this.revision,
-      modRev: this.revision,
-    });
+    const size = utf8ByteLength(value);
+    const reused = Math.min(this.freeBytes, size);
+    this.freeBytes -= reused;
+    this.currentSizeBytes += size - reused;
+    this.history.push({ key, value, revision: ++this.revision });
     return { revision: this.revision };
   }
 
-  get(key: string): string | undefined {
-    return this.store.get(key)?.value;
+  /** Deletes succeed even when alarmNoSpace is active. The size of the deletion marker is ignored here. */
+  delete(key: string): void {
+    if (this.get(key) !== undefined) this.history.push({ key, revision: ++this.revision });
   }
 
+  /** Reads succeed even when alarmNoSpace is active. */
+  get(key: string): string | undefined {
+    return this.history.findLast((version) => version.key === key)?.value;
+  }
+
+  /** Drops the versions that were replaced up to targetRevision. The file keeps its size. */
   compact(targetRevision: number): void {
     if (targetRevision > this.revision) {
-      throw new Error('compact revision is in the future');
+      throw new Error('etcdserver: mvcc: required revision is a future revision');
     }
+    if (targetRevision <= this.compactedRevision) {
+      throw new Error('etcdserver: mvcc: required revision has been compacted');
+    }
+    this.compactedRevision = targetRevision;
+
+    const latest = new Map<string, number>();
+    for (const { key, revision } of this.history) {
+      if (revision <= targetRevision) latest.set(key, revision);
+    }
+    this.history = this.history.filter(({ key, value, revision }) => {
+      const isKept =
+        revision > targetRevision || (revision === latest.get(key) && value !== undefined);
+      if (!isKept) this.freeBytes += utf8ByteLength(value ?? '');
+      return isKept;
+    });
   }
 
+  /** Returns the free pages to the file system. The alarm stays until somebody disarms it. */
   defrag(): void {
-    this.currentSizeBytes = Math.floor(this.currentSizeBytes * 0.4);
-    if (this.currentSizeBytes < this.quotaBytes) {
-      this.alarmNoSpace = false;
-    }
+    this.currentSizeBytes -= this.freeBytes;
+    this.freeBytes = 0;
+  }
+
+  /** The next write raises the alarm again if the database is still too large. */
+  disarmAlarm(): void {
+    this.alarmNoSpace = false;
   }
 }
