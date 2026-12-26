@@ -72,7 +72,7 @@ export function verifyFetchMetadata(
   // Safe methods of RFC 9110. OPTIONS is also the CORS preflight.
   if (['GET', 'HEAD', 'OPTIONS'].includes(method)) return { allow: true };
 
-  // `none` means that the user started the request, for example by a reload.
+  // `none` means that no site started the request, for example an address that the user typed.
   const allow =
     secFetchSite !== undefined
       ? secFetchSite === 'same-origin' || secFetchSite === 'none'

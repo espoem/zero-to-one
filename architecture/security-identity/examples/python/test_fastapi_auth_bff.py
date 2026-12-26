@@ -134,13 +134,26 @@ def test_blocks_rfc9207_mixup_and_cross_site_csrf() -> None:
 
         # Complete legitimate login, then attempt cross-site POST
         _complete_bff_login(client, auth_server)
-        csrf_resp = client.post(
+        for foreign in (
+            {"Sec-Fetch-Site": "cross-site"},
+            {"Sec-Fetch-Site": "same-site"},  # a sibling subdomain
+            {"Sec-Fetch-Site": ""},
+            {"Origin": "https://evil.example"},  # a browser without Fetch Metadata
+        ):
+            csrf_resp = client.post(
+                "/bff/orders",
+                json={"item": "attacker-order", "quantity": 1},
+                headers=foreign,
+            )
+            assert csrf_resp.status_code == 403, foreign
+            assert csrf_resp.json()["detail"] == "cross_site_csrf_blocked"
+
+        own_resp = client.post(
             "/bff/orders",
-            json={"item": "attacker-order", "quantity": 1},
-            headers={"Sec-Fetch-Site": "cross-site"},
+            json={"item": "book", "quantity": 1},
+            headers={"Origin": "https://app.example.com"},
         )
-        assert csrf_resp.status_code == 403
-        assert csrf_resp.json()["detail"] == "cross_site_csrf_blocked"
+        assert own_resp.is_success
 
 
 def test_resource_server_enforces_rfc8725_jwt_invariants() -> None:

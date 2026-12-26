@@ -79,7 +79,7 @@ describe('Module 05: Session, Cookie & Browser Defense Architecture', () => {
     // POST request from same-origin allowed
     assert.equal(verifyFetchMetadata('POST', 'same-origin').allow, true);
 
-    // A reload that the user confirms has no origin that started it
+    // No site started the request
     assert.equal(verifyFetchMetadata('POST', 'none').allow, true);
 
     // POST request from cross-site REJECTED! (Immediate CSRF protection)
