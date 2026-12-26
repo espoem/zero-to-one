@@ -192,11 +192,13 @@ Modern browsers add HTTP headers that describe the origin of the request. A scri
 A server can use them for a CSRF defense without tokens. Accept a state-changing request only from the own origin:
 
 ```typescript
-if (req.method !== 'GET' && req.method !== 'HEAD') {
+if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
   const site = req.headers['sec-fetch-site'];
-  const allowed = site
-    ? site === 'same-origin' || site === 'none' // none: started by the user, not by a page
-    : !req.headers.origin || req.headers.origin === OWN_ORIGIN; // no Fetch Metadata
+  const origin = req.headers.origin;
+  const allowed =
+    site !== undefined
+      ? site === 'same-origin' || site === 'none' // none: started by the user, not by a page
+      : origin === undefined || origin === OWN_ORIGIN; // no Fetch Metadata
   if (!allowed) return res.status(403).json({ error: 'Request of another origin rejected' });
 }
 ```
@@ -204,7 +206,7 @@ if (req.method !== 'GET' && req.method !== 'HEAD') {
 Two shortcuts make this check weaker:
 
 - **Rejecting only `cross-site`** accepts `same-site`, so a taken-over subdomain such as `blog.example.com` can still send the request. `SameSite` cookies do not stop it either (§4). If another subdomain must call this API, allow its exact origin and not the whole site.
-- **Accepting every request without the header** leaves out old browsers and pages without HTTPS, because browsers send these headers only to trustworthy URLs. Compare `Origin` in this case. If both headers are missing, the client is almost certainly not a browser, so it has no cookies of a victim.
+- **Accepting every request without the header** leaves out old browsers and pages without HTTPS, because browsers send these headers only to trustworthy URLs. Compare `Origin` in this case. If both headers are missing, the check assumes a client that is not a browser and has no cookies of a victim. A very old browser, or a proxy that removes headers, breaks this assumption. If you must support them, require a CSRF token too (§4).
 
 The check does not help when a `GET` changes data, and it does not stop XSS, because an injected script has the own origin.
 
