@@ -124,6 +124,7 @@ export class AuroraStorageCluster {
     const masterMap = new Map<number, AuroraLogRecord>();
 
     for (const node of this.nodes) {
+      if (!node.isOnline) continue; // An offline node cannot answer its peers.
       for (const [lsn, rec] of node.records.entries()) {
         if (!masterMap.has(lsn)) {
           masterMap.set(lsn, rec);
