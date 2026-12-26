@@ -11,18 +11,17 @@ export function canTolerateByzantine(N: number, f: number): boolean {
 }
 
 /**
- * PBFT 3-Phase State Machine Simulator.
+ * PBFT 3-Phase State Machine Simulator for one sequence number.
  */
 export class PbftNode {
   readonly id: number;
   readonly N: number;
   readonly f: number;
 
-  prepared = false;
-  committed = false;
-
-  private readonly prepareVotes = new Set<number>();
-  private readonly commitVotes = new Set<number>();
+  private accepted: { view: number; seq: number; digest: string } | null = null;
+  // The first vote of each node counts. Votes may come before the pre-prepare.
+  private readonly prepareVotes = new Map<number, string>();
+  private readonly commitVotes = new Map<number, string>();
 
   constructor(id: number, totalNodes = 4) {
     this.id = id;
@@ -30,30 +29,41 @@ export class PbftNode {
     this.f = Math.floor((totalNodes - 1) / 3);
   }
 
-  // Phase 1: Pre-Prepare from primary
+  // Phase 1: Pre-Prepare from primary. A second digest for the same slot is refused.
   handlePrePrepare(view: number, seq: number, digest: string): boolean {
-    return view >= 0 && seq >= 0 && digest.length > 0;
+    if (view < 0 || seq < 0 || digest.length === 0) return false;
+    this.accepted ??= { view, seq, digest };
+    return (
+      this.accepted.view === view && this.accepted.seq === seq && this.accepted.digest === digest
+    );
   }
 
   // Phase 2: Prepare from backups
-  handlePrepare(fromNode: number, digest: string, expectedDigest: string): boolean {
-    if (digest !== expectedDigest) return false;
-    this.prepareVotes.add(fromNode);
-    // Requires 2f prepare messages from distinct backups
-    if (this.prepareVotes.size >= 2 * this.f) {
-      this.prepared = true;
-    }
+  handlePrepare(fromNode: number, digest: string): boolean {
+    if (!this.prepareVotes.has(fromNode)) this.prepareVotes.set(fromNode, digest);
     return this.prepared;
   }
 
   // Phase 3: Commit
-  handleCommit(fromNode: number, digest: string, expectedDigest: string): boolean {
-    if (digest !== expectedDigest) return false;
-    this.commitVotes.add(fromNode);
-    // Requires 2f + 1 commit messages
-    if (this.commitVotes.size >= 2 * this.f + 1) {
-      this.committed = true;
-    }
+  handleCommit(fromNode: number, digest: string): boolean {
+    if (!this.commitVotes.has(fromNode)) this.commitVotes.set(fromNode, digest);
     return this.committed;
+  }
+
+  // The pre-prepare and 2f matching prepares of backups. The primary has its vote in the pre-prepare.
+  get prepared(): boolean {
+    if (this.accepted === null) return false;
+    const { view, digest } = this.accepted;
+    const primary = view % this.N;
+    const votes = [...this.prepareVotes].filter(
+      ([from, voted]) => from !== primary && voted === digest,
+    );
+    return votes.length >= 2 * this.f;
+  }
+
+  // Prepared and 2f + 1 matching commits
+  get committed(): boolean {
+    const votes = [...this.commitVotes.values()].filter((voted) => voted === this.accepted?.digest);
+    return this.prepared && votes.length >= 2 * this.f + 1;
   }
 }

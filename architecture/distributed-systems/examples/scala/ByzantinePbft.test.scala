@@ -15,71 +15,49 @@ class ByzantinePbftTest extends ScalaCheckSuite:
 
   test("PBFT reaches Prepared on 2f prepares and Committed on 2f + 1 commits") {
     val node = PbftNode(1, 4)
-    val digest = "sha256_hash_of_transaction_payload"
     assertEquals(node.f, 1)
     assertEquals(node.N, 4)
-    assertEquals(node.handlePrePrepare(0, 1, digest), true)
+    assertEquals(node.handlePrePrepare(0, 1, "d"), true)
 
-    assertEquals(node.handlePrepare(1, digest, digest), false)
-    assertEquals(node.prepared, false)
-    assertEquals(node.handlePrepare(2, digest, digest), true)
-    assertEquals(node.prepared, true)
+    assertEquals(node.handlePrepare(1, "d"), false)
+    assertEquals(node.handlePrepare(1, "d"), false) // a duplicate does not count twice
+    assertEquals(node.handlePrepare(3, "wrong"), false)
+    assertEquals(node.handlePrepare(2, "d"), true)
 
-    assertEquals(node.handleCommit(0, digest, digest), false)
-    assertEquals(node.handleCommit(1, digest, digest), false)
-    assertEquals(node.committed, false)
-    assertEquals(node.handleCommit(2, digest, digest), true)
-    assertEquals(node.committed, true)
+    assertEquals(node.handleCommit(0, "d"), false)
+    assertEquals(node.handleCommit(1, "d"), false)
+    assertEquals(node.handleCommit(3, "wrong"), false)
+    assertEquals(node.handleCommit(2, "d"), true)
   }
 
-  test(
-    "PBFT edge cases: pre-prepare validation, bad/duplicate digests, thresholds, commit before prepared"
-  ) {
-    val node = PbftNode(0, 4)
-    assertEquals(node.handlePrePrepare(-1, 0, "d"), false)
-    assertEquals(node.handlePrePrepare(0, -1, "d"), false)
-    assertEquals(node.handlePrePrepare(0, 0, ""), false)
-    assertEquals(node.handlePrePrepare(0, 0, "d"), true)
+  test("a prepare of the primary is not one of the 2f prepares") {
+    val node = PbftNode(1, 4)
+    node.handlePrePrepare(0, 1, "d")
+    assertEquals(node.handlePrepare(0, "d"), false)
+    assertEquals(node.handlePrepare(1, "d"), false)
+    assertEquals(node.handlePrepare(3, "d"), true)
+  }
 
-    // Wrong digest is ignored and does not add a vote.
-    assertEquals(node.handlePrepare(1, "wrong", "d"), false)
-    assertEquals(node.handlePrepare(1, "d", "d"), false)
-    // Duplicate from same node does not count twice.
-    assertEquals(node.handlePrepare(1, "d", "d"), false)
-    assertEquals(node.handlePrepare(2, "d", "d"), true)
-    // Once prepared, a valid prepare still returns true; wrong digest still returns false.
-    assertEquals(node.handlePrepare(3, "d", "d"), true)
-    assertEquals(node.handlePrepare(3, "wrong", "d"), false)
+  test("a node refuses a second digest and commits only when it is prepared") {
+    val node = PbftNode(1, 4)
+    for from <- Seq(0, 2, 3) do assertEquals(node.handleCommit(from, "d"), false)
+    assertEquals(node.handlePrePrepare(0, 1, "d"), true)
+    assertEquals(node.handlePrePrepare(0, 1, "other"), false)
+    assertEquals(node.committed, false)
+    node.handlePrepare(2, "d")
+    node.handlePrepare(3, "d")
+    assertEquals(node.committed, true) // the earlier commits count now
+  }
 
-    assertEquals(node.handleCommit(0, "wrong", "d"), false)
-    assertEquals(node.handleCommit(0, "d", "d"), false)
-    assertEquals(node.handleCommit(0, "d", "d"), false)
-    assertEquals(node.handleCommit(1, "d", "d"), false)
-    assertEquals(node.handleCommit(2, "d", "d"), true)
-    assertEquals(node.handleCommit(3, "d", "d"), true)
-
-    // handleCommit does not require prepared state in the baseline.
-    val commitOnly = PbftNode(1, 4)
-    assertEquals(commitOnly.prepared, false)
-    commitOnly.handleCommit(0, "d", "d")
-    commitOnly.handleCommit(1, "d", "d")
-    assertEquals(commitOnly.handleCommit(2, "d", "d"), true)
-    assertEquals(commitOnly.committed, true)
-    assertEquals(commitOnly.prepared, false)
-
-    // N = 7 => f = 2, prepare needs 4, commit needs 5.
-    val large = PbftNode(0, 7)
-    assertEquals(large.f, 2)
-    for i <- 0 until 3 do assertEquals(large.handlePrepare(i, "d", "d"), false)
-    assertEquals(large.handlePrepare(3, "d", "d"), true)
-    for i <- 0 until 4 do assertEquals(large.handleCommit(i, "d", "d"), false)
-    assertEquals(large.handleCommit(4, "d", "d"), true)
-
-    // N = 3 => f = 0, the first valid prepare satisfies the 2f = 0 threshold.
-    val small = PbftNode(0, 3)
-    assertEquals(small.f, 0)
-    assertEquals(small.handlePrepare(0, "d", "d"), true)
-    assertEquals(small.prepared, true)
+  test("PBFT edge cases: pre-prepare validation and a cluster without faults") {
+    val single = PbftNode(0, 1)
+    assertEquals(single.handlePrePrepare(-1, 0, "d"), false)
+    assertEquals(single.handlePrePrepare(0, -1, "d"), false)
+    assertEquals(single.handlePrePrepare(0, 0, ""), false)
+    assertEquals(single.prepared, false)
+    assertEquals(single.handlePrePrepare(0, 0, "d"), true)
+    assertEquals(single.prepared, true)
+    assertEquals(single.handleCommit(0, "d"), true)
   }
 
   test("canTolerateByzantine edge cases") {
@@ -97,66 +75,39 @@ class ByzantinePbftTest extends ScalaCheckSuite:
     }
   }
 
-  property("PbftNode prepare phase matches a distinct-voter threshold oracle") {
+  property("PbftNode certificates match an oracle over the whole history") {
     val genScenario =
       for
-        totalNodes <- Gen.oneOf(3, 4, 7)
-        len <- Gen.choose(0, 9)
+        totalNodes <- Gen.oneOf(1, 3, 4, 7)
+        view <- Gen.choose(0, 8)
+        len <- Gen.choose(0, 20)
         events <- Gen.listOfN(
           len,
           for
+            kind <- Gen.oneOf("pre-prepare", "prepare", "commit")
             from <- Gen.choose(0, totalNodes - 1)
-            matches <- Gen.oneOf(true, false)
-          yield (from, matches)
+            digest <- Gen.oneOf("d", "x")
+          yield (kind, from, digest)
         )
-      yield (totalNodes, events)
-    forAll(genScenario) { case (totalNodes, events) =>
-      val node = PbftNode(1, totalNodes)
-      val threshold = 2 * node.f
-      val votes = scala.collection.mutable.Set.empty[Int]
-      var prepared = false
-      for (from, matches) <- events do
-        val digest = if matches then "d" else "wrong"
-        val result = node.handlePrepare(from, digest, "d")
-        val expected =
-          if !matches then false
-          else
-            votes += from
-            if votes.size >= threshold then prepared = true
-            prepared
-        assertEquals(result, expected)
-        assertEquals(node.prepared, prepared)
-    }
-  }
+      yield (totalNodes, view, events)
+    forAll(genScenario) { case (totalNodes, view, events) =>
+      val node = PbftNode(0, totalNodes)
+      for step <- events.indices do
+        events(step) match
+          case ("pre-prepare", _, digest) => node.handlePrePrepare(view, 0, digest)
+          case ("prepare", from, digest)  => node.handlePrepare(from, digest)
+          case (_, from, digest)          => node.handleCommit(from, digest)
 
-  property("PbftNode commit phase matches a distinct-voter threshold oracle") {
-    val genScenario =
-      for
-        totalNodes <- Gen.oneOf(3, 4, 7)
-        len <- Gen.choose(0, 10)
-        events <- Gen.listOfN(
-          len,
-          for
-            from <- Gen.choose(0, totalNodes - 1)
-            matches <- Gen.oneOf(true, false)
-          yield (from, matches)
-        )
-      yield (totalNodes, events)
-    forAll(genScenario) { case (totalNodes, events) =>
-      val node = PbftNode(1, totalNodes)
-      val threshold = 2 * node.f + 1
-      val votes = scala.collection.mutable.Set.empty[Int]
-      var committed = false
-      for (from, matches) <- events do
-        val digest = if matches then "d" else "wrong"
-        val result = node.handleCommit(from, digest, "d")
-        val expected =
-          if !matches then false
-          else
-            votes += from
-            if votes.size >= threshold then committed = true
-            committed
-        assertEquals(result, expected)
-        assertEquals(node.committed, committed)
+        val history = events.take(step + 1)
+        val accepted = history.collectFirst { case ("pre-prepare", _, digest) => digest }
+        def supporters(phase: String): Set[Int] =
+          (0 until totalNodes).filter { n =>
+            accepted.isDefined &&
+            history.collectFirst { case (`phase`, `n`, digest) => digest } == accepted
+          }.toSet
+        val backups = supporters("prepare") - (view % totalNodes)
+        val prepared = accepted.isDefined && backups.size >= 2 * node.f
+        assertEquals(node.prepared, prepared)
+        assertEquals(node.committed, prepared && supporters("commit").size >= 2 * node.f + 1)
     }
   }
