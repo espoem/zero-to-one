@@ -543,6 +543,115 @@ Keep each template short enough to read in five minutes; specifications that gro
 
 Every document above maps one-to-one with a failure mode in production delivery: skipping the **Design Brief** wastes weeks coding the wrong topology; skipping the **App Flow** leaves client retries un-idempotent; skipping the **Background Schema** causes dual-write corruption and poison-pill queue stalls; and severing the **TRD** from **ADRs** ensures future engineers repeat already-rejected architectural mistakes.
 
+---
+
+## 13. Architecture Practice: From a Requirement to a Check
+
+The sections above produce requirements and decisions. This section connects them with the daily work: which requirements deserve an architecture decision, how the decision stays true in the code, what to postpone, and how to explain the result.
+
+### 13.1 Which Requirements Shape the Architecture
+
+Most requirements fit into any reasonable structure. An **architecturally significant requirement** is one that has a measurable effect on the structure ([Chen et al., 2013](https://doi.org/10.1109/MS.2012.174)). It can be functional: "a user can work offline" changes more than many quality goals. Ask three questions about each requirement:
+
+1. Is it expensive to add later, for example tenant isolation, offline work, or data residency?
+2. Does it conflict with another quality, for example strong consistency with latency between regions?
+3. Does it affect many modules at once, for example an audit trail?
+
+One "yes" is enough. Usually only a handful of requirements remain, and they get most of the design time.
+
+**Write each one as a scenario.** "The system must be maintainable" cannot be tested. The scenario form of the Software Engineering Institute has six parts:
+
+| Part | Example |
+| :-- | :-- |
+| **Source** | A developer of the billing team |
+| **Stimulus** | replaces the payment provider |
+| **Environment** | during normal development, while orders keep changing |
+| **Artifact** | the billing module |
+| **Response** | the change is built, tested and released without a change in another module |
+| **Response measure** | within 10 working days, with 0 changed files outside `billing/` |
+
+### 13.2 One Decision in Full
+
+```mermaid
+flowchart LR
+  R["Scenario: replace the provider in 10 days"] --> O["Options and trade-off"]
+  O --> D["ADR: other modules use only the billing port"]
+  D --> F["Fitness function: import check in CI"]
+  F -->|"the code is wrong"| C["Fix the code"]
+  C --> F
+  F -->|"the decision is outdated"| N["Write a new ADR"]
+  N --> D
+```
+
+1. **Trade-off.** A direct call into `billing` is the shortest code. A port (an interface that `billing` implements) costs one more file and a mapping, and it keeps the provider out of `orders`. A separate service would also isolate the provider, but it adds a network call and a distributed transaction that the scenario does not need. Choose the port.
+2. **ADR.** Record the choice, the two rejected options with their reasons, and the trigger that would change it (§5.1).
+3. **Fitness function.** This is an automated check that a quality of the architecture still holds (Ford, Parsons and Kua, _Building Evolutionary Architectures_). Here it is a rule about imports: `orders` may import `billing-port` and nothing else from billing. Tools such as `dependency-cruiser` or ArchUnit read the real imports, and the rule itself is one comparison: `forbiddenImports` in [`27-architecture-fitness.ts`](../examples/lib/27-architecture-fitness.ts).
+4. **Feedback.** A failed check starts a discussion. Either the code is wrong, or the decision is outdated and needs a new ADR. An exception without a record makes the rule worthless.
+
+Not every quality fits a unit test. Latency needs a load test or a production objective, recovery needs a drill, and cost needs a budget alarm. The common property is a **number, an owner, and a reaction**.
+
+**An old system fails a new rule at once.** Do not switch the rule off, and do not only count the violations. The count stays the same when somebody repairs one and adds another. Store the list of the accepted violations: a new one fails the build, and a repaired one leaves the list and cannot return. The test `"a constant number of violations hides a new one, and the baseline shows it"` in [`27-architecture-fitness.test.ts`](../examples/27-architecture-fitness.test.ts) shows the difference.
+
+### 13.3 Technical Debt and YAGNI
+
+Ward Cunningham introduced the [debt metaphor in 1992](http://c2.com/doc/oopsla92.html): shipping early code is like a small loan, which speeds up the work as long as it is paid back with a rewrite. The **principal** is the repair, and the **interest** is the extra work in each later change. Fowler's [quadrant](https://martinfowler.com/bliki/TechnicalDebtQuadrant.html) adds two questions: was it deliberate, and was it prudent? "We ship with one currency and know what the second will cost" is deliberate and prudent. "We have no time for design" is deliberate and reckless.
+
+The interest is due only **when the code changes**. This gives a simple order for the repairs:
+
+$$\text{months to repay} = \frac{\text{repair days}}{\text{extra days per change} \times \text{changes per month}}$$
+
+A repair of 12 days saves half a day per change. In a module with 6 changes per month it pays back in 4 months. In a module with one change in half a year it needs 12 years, so leave it alone. The input numbers are estimates, so use the result to compare modules and not as a promise. The version history gives the number of changes. Repair the busy modules step by step, together with the changes that need them.
+
+Three things are **not** covered by this calculation. A security hole or a risk of data loss does not wait for the next change. An unsupported version has a fixed date. A defect that users see is a defect, not debt.
+
+**YAGNI** ("you aren't gonna need it") is the opposite mistake: paying now for a feature that may come. [Fowler](https://martinfowler.com/bliki/Yagni.html) names the costs. If the guess is wrong, the work is wasted. If it is right, something more valuable was still delayed, and until then everybody carries the additional code. If it is almost right, you also repair it.
+
+The two ideas fit together with one distinction. YAGNI is about **capabilities**. It is no argument against tests, clear names and module boundaries, because they keep the later change cheap. It also does not apply to decisions that are hard to reverse: a tenant column, an ID format, or a time zone in stored data costs little today and very much in a full table. In short: do not build the second payment provider, and do put the first one behind a port.
+
+### 13.4 Views: Explain One Concern at a Time
+
+One diagram with everything answers no question. [ISO/IEC/IEEE 42010](http://www.iso-architecture.org/ieee-1471/cm/) gives the basic idea: people have **concerns**, and each **view** shows the system for some of them. The well-known approaches choose different views:
+
+| Approach | What it gives you | Use it for |
+| :-- | :-- | :-- |
+| **[4+1](https://arxiv.org/abs/2006.04975)** (Kruchten, 1995) | Logical, process, development and physical view, connected by scenarios | A reminder that code structure, runtime and deployment are different questions |
+| **[C4](https://c4model.com/)** (Brown) | Context, containers, components, code: four zoom levels of the structure, and extra diagrams for runtime and deployment | Diagrams that a new colleague can read; the first two levels are enough for most teams |
+| **[arc42](https://arc42.org/overview)** | A document template with 12 sections, from goals and constraints to risks and a glossary | The text around the diagrams. C4 diagrams fit into its sections 3 and 5 |
+
+Start from the question and not from the notation:
+
+| Question | View |
+| :-- | :-- |
+| What do we own, and what do we depend on? | System context |
+| What is deployed, and which protocol connects it? | Containers |
+| What happens when a payment times out? | Sequence diagram of **this** scenario, with the failure |
+| What fails together? | Deployment, with zones and shared resources |
+| Why is it built this way? | ADRs, not a diagram |
+
+Rules that keep a diagram useful: one level of detail, a title that says the question, a name on each arrow ("publishes order events", not "uses"), a legend, and a date. Keep the source as text next to the code, so that the change of the diagram is in the same review as the change of the system. Delete a diagram that nobody maintains, because a wrong one costs more than none.
+
+### 13.5 The Role, and How to Practise It
+
+The titles differ between companies, so compare the responsibility:
+
+| Role | Main question | Typical result |
+| :-- | :-- | :-- |
+| **Developer of a module** | Is this part correct and easy to change? | Code, tests, decisions inside the module |
+| **Technical lead** | Can this team deliver, and does it agree on the approach? | Order of the work, reviews, decisions of the team |
+| **Architect** | Do the parts of several teams fit together, now and after the next changes? | Boundaries, contracts, quality scenarios, ADRs between teams |
+
+One person can have all three roles in a small company. An architect who only draws loses contact with the cost of the decisions. One who decides everything becomes the queue that every team waits in. A good sign is that teams make most decisions alone, within boundaries that are written down and checked.
+
+**Practise with katas.** Most people design only a few systems from the beginning in a whole career. Ted Neward created [architectural katas](https://www.architecturalkatas.com/) for this reason: a small group gets a short description of a fictional customer, designs a solution in limited time, and defends it before the other groups. For a useful hour:
+
+1. Read the task and write down the assumptions (10 minutes).
+2. Choose at most three significant requirements, and write a scenario for each (10 minutes).
+3. Draw the context and the containers (20 minutes).
+4. Write one ADR for the decision that is hardest to reverse, with two rejected options (10 minutes).
+5. Let somebody else change one assumption, for example ten times more data or a second country. Explain which decision breaks first (10 minutes).
+
+The last step is the most valuable. A design that you cannot break is one that you do not understand yet.
+
 ## Study Cases: Common Failure Modes vs. Production Practice
 
 **Case 1: Shed requests vanish from the availability denominator**
@@ -562,6 +671,12 @@ Every document above maps one-to-one with a failure mode in production delivery:
 - **Naive assumption / failure mode:** A Could-have enrichment is promoted to Must have by a sales commitment after the contract is signed, on the assumption that the existing 200 ms p99 budget absorbs one more downstream branch.
 - **Mechanism and observable signal:** Adding a mandatory parallel branch raises the fan-out count in [§1.3](#13-concrete-quantitative-nfr-budgeting-decomposing-a-200-ms-p99-sla), so each branch must now meet a stricter tail probability and the combined p99 creeps upward only on the affected endpoint while the assumption log still describes the old design; the signal is per-branch tail latency growth correlated with the promotion deploy date.
 - **Production practice and trade-off:** Treat any MoSCoW tier promotion as an ADR amendment that re-runs the fan-out budget correction and updates the assumption log before implementation, shipping the enrichment as soft-deadline optional until the budget is proven; the trade-off is a delayed feature launch or visibly degraded enrichment fields in exchange for not silently invalidating the signed latency contract.
+
+**Case 4: The architecture document describes a system that no longer exists**
+
+- **Naive assumption / failure mode:** The team writes an ADR and a diagram with a clean module boundary and expects that the reviews will protect it.
+- **Mechanism and observable signal:** Under time pressure single imports go around the port, each of them small enough to pass a review; the signal is a change in `billing` that also needs changes in modules that the diagram shows as independent.
+- **Production practice and trade-off:** Check the imports in CI against the rule of the ADR, with a list of the accepted old violations; the trade-off is a failing build in urgent moments and the duty to record each exception.
 
 ## Expert and Niche Boundary Cases
 
@@ -644,5 +759,13 @@ First, the primary datastore and its synchronous replicas must reside in EU regi
 <details><summary>Model Answer</summary>
 
 MoSCoW makes the timebox contract explicit: every **Must** traces to a measurable functional requirement and an SLO/acceptance test and cannot be dropped inside the release; **Should** items have an owner, a target milestone, and a designed degraded path; **Could** items are isolated behind a feature flag and are only pulled in after all Musts and Shoulds are verified; **Won't** items appear verbatim as non-goals in the out-of-scope list and are excluded from traffic, storage, and consistency sizing. Record reversal triggers in the ADR so a tier can move only with explicit evidence (SLO change, compliance constraint, capacity shift), never silently.
+
+</details>
+
+**Q10. The team has a list of 60 technical debts. How do you choose what to repair?**
+
+<details><summary>Model Answer</summary>
+
+Separate the items that are not debt: security holes, risks of data loss, and versions without support get a date. For the rest, compare the repair with the interest: extra work per change times the number of changes, which the version history shows. Repair busy code step by step, together with planned changes, and leave quiet code alone, even if it is ugly. Protect each repair with a check, so that the problem does not return. Report the result in the language of the business, for example the time that a typical change needs.
 
 </details>

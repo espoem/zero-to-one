@@ -319,3 +319,23 @@ Verdict: **approve** (after full remediation of all P0, P1, P2, and P3 findings 
 - Module 28 has a new §9.1, Case 4 and drill question 9. Relinking, playlist versions and the 30-day rule were read in the documentation of Spotify. The other designs are marked as interview answers.
 - Neon (`gemini-4-neon-medium`) reported three findings, all correct and fixed: the sentence about sources, the reach of the epoch, and the cost of double playback. The second reading found two more, also correct and fixed: how the old device learns the epoch, and what a disconnected device can still play.
 - Not run: the tests of the track, because only text changed. `npm run check` passed.
+
+## Architecture practice in Module 01 (2026-12-26)
+
+A public roadmap of software architecture with 50 topics was compared with the repository, row by row:
+
+| Area | Where the topics are taught | Added now |
+| :-- | :-- | :-- |
+| Foundations and role | M01 §1, §2 | Significant requirements, scenarios, the role (M01 §13.1, §13.5) |
+| Architectural thinking | M01 §5.1, M29 §3.7 (Conway, teams, ATAM) | A decision with its fitness function, technical debt (M01 §13.2, §13.3) |
+| Design principles | M29 §1 (cohesion, coupling, deep modules, SOLID), M27 §1 (dependency inversion), M29 §3.7 (innovation tokens) | YAGNI (M01 §13.3) |
+| Styles and patterns | M27 §2, M29 §3.1 (clean, onion) | none |
+| Domain modeling | M29 §3 (contexts, context map, aggregates, language, anti-corruption layer) | none |
+| Data and persistence | data-systems M02 to M07, M12 (polyglot persistence), distributed-systems M09 (sagas, outbox) | none |
+| Distributed systems | distributed-systems M01 (CAP, PACELC, fallacies), M03, M05 | none |
+| Integration and APIs | networking, M04, M24, distributed-systems M09 | none |
+| Evolution and production | M11, M08, M29 §3.1 (strangler), security-identity | none |
+| Practice and communication | M12 to M28 (cases), M29 §3.7 (C4) | Views, katas (M01 §13.4, §13.5) |
+
+- Sources: Cunningham 1992, Fowler (technical debt, quadrant, Yagni), Kruchten (`arXiv:2006.04975`), c4model.com, arc42.org, the site of the ISO/IEC/IEEE 42010 working group, architecturalkatas.com. The text of the ISO standard itself is not public and was not read.
+- tla: not applicable — `27-architecture-fitness.ts` has pure functions without state.
