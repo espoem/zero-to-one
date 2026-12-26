@@ -234,6 +234,8 @@ describe('SSRF: validating where a URL really points', () => {
       ['64:ff9b::a9fe:a9fe', 'ipv6'], // 169.254.169.254 behind NAT64
       ['2002:a9fe:a9fe::1', 'ipv6'], // 169.254.169.254 behind 6to4
       ['2001::1', 'ipv6'], // Teredo
+      ['200::1', 'ipv6'], // outside of the public space 2000::/3
+      ['1fff::1', 'ipv6'],
       ['ff02::1', 'ipv6'],
       ['255.255.255.255', 'ipv4'],
     ] as const) {

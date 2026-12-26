@@ -67,6 +67,10 @@ export function privateAddressBlockList(): BlockList {
   b.addSubnet('::ffff:0:0:0', 96, 'ipv6'); // translated IPv4 addresses
   b.addSubnet('64:ff9b::', 32, 'ipv6'); // NAT64: contains an IPv4 address
   b.addSubnet('100::', 8, 'ipv6'); // discard
+  b.addSubnet('200::', 7, 'ipv6'); // up to 1fff:: not assigned to public hosts
+  b.addSubnet('400::', 6, 'ipv6');
+  b.addSubnet('800::', 5, 'ipv6');
+  b.addSubnet('1000::', 4, 'ipv6');
   b.addSubnet('4000::', 2, 'ipv6');
   b.addSubnet('8000::', 1, 'ipv6'); // unique local, link-local, multicast
   b.addSubnet('2001::', 23, 'ipv6'); // protocol assignments, with Teredo
