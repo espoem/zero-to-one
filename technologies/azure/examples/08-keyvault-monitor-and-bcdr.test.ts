@@ -41,7 +41,9 @@ describe('Key Vault recovery, SLA math and BCDR topologies', () => {
     assert.equal(vault.recreateVault(1_000).status, 409);
 
     assert.equal(vault.purgeVault().status, 200);
+    assert.equal(vault.setSecret('api-key', 'x').status, 404); // no vault until somebody creates one
     assert.equal(vault.recreateVault(2_000).status, 201);
+    assert.equal(vault.recreateVault(3_000).status, 409);
     assert.equal(vault.getSecret('api-key').status, 404); // the new vault is empty
   });
 

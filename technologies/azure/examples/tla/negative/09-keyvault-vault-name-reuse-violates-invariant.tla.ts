@@ -20,13 +20,13 @@ export const withoutPurgeProtection = () => {
 };
 
 export const deleteVault = () => {
-  if (steps >= 5 || vault.vaultDeleted) return;
+  if (steps >= 5 || vault.vaultState !== 'live') return;
   steps += 1;
   vault.deleteVault(0);
 };
 
 export const recreate = (day: 1 | 91) => {
-  if (steps >= 5 || !vault.vaultDeleted) return;
+  if (steps >= 5) return;
   steps += 1;
   if (vault.recreateVault(day * DAY).status === 201) isNewVault = true;
 };
@@ -47,6 +47,11 @@ export const purge = () => {
 // A new vault with the same name never contains the secrets of the deleted one.
 export const newVaultStartsEmpty = (): boolean =>
   !isNewVault || vault.getSecret('api-key').status === 404;
+
+// Invariant: [Module 09 §1.3](../../../modules/09-security-monitoring-and-bcdr.md#13-soft-delete-and-purge-protection-the-iac-recreate-lockout)
+// A vault that is deleted or removed for good gives no secret to anybody.
+export const onlyALiveVaultAnswers = (): boolean =>
+  vault.vaultState === 'live' || vault.getSecret('api-key').code === 'VaultNotFound';
 
 // Invariant: [Module 09 §1.3](../../../modules/09-security-monitoring-and-bcdr.md#13-soft-delete-and-purge-protection-the-iac-recreate-lockout)
 // Nobody can purge a vault with purge protection.

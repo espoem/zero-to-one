@@ -25,7 +25,38 @@ On 2026-12-26, 112 of 327 positive models did not call at least one public metho
 
 New models check liveness: redis `06-stream-recovery` (an entry of a crashed consumer is handled), azure `06-servicebus-settles` (a message does not circulate forever), and github-actions `10-group-drains` (no run waits forever). Each names its fairness assumption.
 
-## Left out on purpose
+## Second batch (2026-12-26)
 
-- Getters, helpers for the clock, and methods that show a wrong design on purpose, such as `readNaive` and `rpop`.
-- `EtcdMvccEngine.compact` changes no state in the example, and `WalFpiTracker.promote` only counts.
+| Model | What was missing | Result |
+| :-- | :-- | :-- |
+| distributed-systems `05-abd-write` (new) | `write` | Holds |
+| redis `03-scan-resize` (new) | `resize`, `insert`, `remove` during a pass | Holds |
+| valkey `06-stream-trim` (new) | `trim`, `acknowledge` | Holds |
+| system-design `19-hotel-cdc-cache` (new) | `flushCdcToCache`, `confirmPayment` | Holds |
+| azure `09-keyvault-vault-name` | A purged vault was in the same state as a live one, so its secrets API answered. The second reader found it | **Bug fixed**: a vault is now live, deleted or gone. New invariant and seeded bug |
+
+The second reader (Antigravity Neon, medium effort) checked the changes of both batches. Three findings about the merged changes were confirmed and corrected: the state of the purged vault, a sentence in the Raft module that let the commit index go back, and the Durable Object module, which did not say that another request can commit only during an asynchronous transaction.
+
+## State after both batches
+
+A public method counts here if its body looks like a change of state (an assignment to a field, or a call such as `push` or `set`) and no model that imports the class calls it. There were 69 before the first batch, and 46 remain. The search uses text patterns, so it also finds methods that only fill a local list.
+
+**Not modelled yet.** These methods change the state. No model checks what happens when they run between the other actions:
+
+- data-systems: `MVCCTransactionManager.recordRwEdge`
+- networking: `SimulatedConnectedUDPSocket.read`
+- system-design: `EventSourcedWalletMachineCore.processShardLegCommand` in the wallet models that use this class directly, `HashShardedLeaderboard.incrementScore`, `NearbyFriendsPubSubRouter.removeFriend`, `ConfidenceHitlRouter.recordHumanAuditOutcome` and `drainHitlQueue`, `TenantDomainGuard.credit`, `SimplifiedDoc.setProperty`
+- javascript: `EventLoopModel.performMicrotaskCheckpoint`, `pickTask` and `updateTheRendering` (the models call only the methods that contain the steps)
+- cloudflare: `CentralKVStore.delete`, `DurableObjectActor.deleteAlarm` and `executeWithGates`, `R2BucketSimulator.put`
+- containers: `ContainerProcessTree.sendSignal`, `OciRuntimeContainer.delete`
+- mongodb: `ShardedCollection.split`
+- nodejs: `MiniLoop.completeIo`, `onClose` and `setImmediate`
+- terraform: `DependencyGraph.removeEdge`
+
+**Covered another way or without an effect on an invariant:**
+
+- `RaftServer.replicateCommand`: the replication model gives the leader a fixed log.
+- `ServiceBusQueue.lockHead` and `RollbackLockManager.setState`: other methods of the class call them, and the models call those.
+- `WalFpiTracker.promote` only counts. `EtcdMvccEngine.compact` changes no state in the example.
+- `FakeClock.set` is a helper. `readNaive`, `rpop`, `unfencedWrite` and `queryNaiveRawCoordinates` show a wrong design on purpose.
+- The rest only reads and fills a local list, for example `getTopK`, `queryPrefix`, `mgetActiveLocations`, `subgraphForTargets` and `toMermaid`.
