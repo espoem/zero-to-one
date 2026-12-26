@@ -39,3 +39,8 @@ Findings outside this change:
 
 - `.agents/OWNERSHIP.md` assigns text to this track that its modules do not contain. For M04 it lists the blackboard topology, message-failure handling and the cross-agent data-leak case. For M04 to M05 it lists the clean-start fingerprint, the judge unknown rate, and the recovery and loop rates. M05 §5 now teaches balanced cases, a reference solution and a clean start for each trial, but not these items.
 - `security-identity` M13 §5 still teaches NIST SP 800-61r2, which revision 3 replaced in April 2025.
+
+## Instagram sources 117 and 124 · 2026-12-26
+
+- M08 §1.3: names for kinds of models, with the property that each one describes. The names come from the source, the content from the papers linked in the table.
+- M04 §4.1.3: an agent team as files. Only the caption and the poster of 124 are known, so the content comes from the Claude Code documentation. The comparison of centralised, hierarchical and blackboard structures stays reserved.

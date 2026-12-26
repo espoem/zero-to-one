@@ -170,3 +170,7 @@
 | Gap | Sources | Resolution |
 | :-- | :-- | :-- |
 | G7 undo a merged change | 103 | M07 §7 subsection; two hermetic tests on temporary Git repositories; Q-GLCI-066 |
+
+## Instagram source 118 · 2026-12-26
+
+M07 §7: roll back or roll forward. Text only. GitHub Actions has no track of its own; M09 §6 and M06 §5.1 stay the only places that treat it.

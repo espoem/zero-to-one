@@ -439,6 +439,19 @@ flowchart TD
 2. **GitLab Deployment Re-Deploy**: The GitLab Environment dashboard maintains historical deployment records. An operator can select a prior successful deployment and click "Re-deploy". GitLab instantiates a new job using the exact commit SHA and build artifacts of that historical release.
 3. **Automated Canary Rollback**: Implemented at the infrastructure layer using Argo Rollouts or Istio. Traffic is shifted incrementally (e.g., 5% -> 20% -> 100%). If Prometheus metrics detect error spikes, the controller automatically aborts the rollout without waiting for human intervention.
 
+### Roll Back or Roll Forward?
+
+To **roll back** is to run the previous version again. To **roll forward** is to repair the problem with a new version. Going back is faster, but it restores only the code. It does not undo changes to the database, messages that were already sent, or files in a new format.
+
+| Situation | Decision |
+| :-- | :-- |
+| The previous version can work with the current data | Roll back first, then look for the cause |
+| A migration has removed or renamed something that the previous version reads | Roll forward; the old version would fail at once |
+| The new version has written data that the old one cannot read | Roll forward, or repair the data first |
+| The new code is behind a flag that is read at runtime, and the old path works with the current data | Switch the flag off; no deployment is needed |
+
+Keep the way back open with **expand and contract**: one release only adds the new column. The next one writes both columns, and a job fills the new one for existing rows. Then a release reads the new column but still writes the old one. The old column goes away only when no version that could return still needs it. Re-deploying an old job in GitLab runs the job of that commit again. It does not reverse a migration, and if the job itself starts migrations, check first what they do with a newer schema. The database steps are optional reading in [PostgreSQL · Module 11 §6](../../postgres/modules/11-partitioning-connections-and-application-integration.md#6-zero-downtime-schema-evolution-the-expand-contract-pattern).
+
 ---
 
 ## 8. Algorithm: Resource Group Queue Scheduler

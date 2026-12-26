@@ -98,3 +98,7 @@ Not read in full: the Scala and TypeScript tests and the seeded bugs of the mode
 Live run on 2026-12-25 after the last code change: the demo passed and the integration tests passed 20 of 20, nothing skipped. `verdict: pass`.
 
 Earlier verdict of Claude Opus on 2026-12-24: pass, if `demo:e2e` passes again. `demo/api.py` and `demo/e2e.py` changed and were not run live. Python, TypeScript, Scala and model checks without containers pass.
+
+## Instagram source 122 · 2026-12-26
+
+M13 §2: which state has to leave the process, and four decisions for a shared cache. Text only, no new code.

@@ -30,10 +30,9 @@ The findings of each track are in `.agents/reviews/<track>.md`.
 
 ## Decisions for the operator
 
-The operator approved the merge on 2026-12-25 and asked for one squashed commit for each pull request. These points are open:
+The operator approved the merge on 2026-12-25 and asked for one squashed commit for each pull request. The merged local `track/*` branches and their worktrees are removed. One point is open:
 
-1. Remove the merged `track/*` branches and their worktrees.
-2. Rework the 67 small TLA models, or leave them as they are.
+1. Rework the 67 small TLA models, or leave them as they are.
 
 ## Upgrade of tla to 0.0.25 (2026-12-25)
 

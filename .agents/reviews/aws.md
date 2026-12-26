@@ -155,3 +155,7 @@ All P1, P2, and P3 findings raised by Challenger and Verifier have been fully re
 - Modeled stateful specs: `02-iam-policy-evaluation`, `06-s3-conditional-writes`, `07-aurora-quorum`, `08-dynamodb-single-table`, `09-sqs-visibility-dlq`, `10-kms-key-policy`, `10-s3-bucket-key-cache`, `13-shuffle-sharding`.
 - TLA-ts triage: `aws-models.ts` presigned URL/SigV4 helpers, EventBridge pattern predicate, EMF transforms, alarm evaluators, KMS crypto/envelope methods (modeled authorization/cache via 10-* specs), `11-s3-operational-surface.ts` helpers — tla: not applicable — pure stateless transforms/predicates or node:crypto-dependent helpers.
 - Adjacent fix: `aws-models.ts` lazy-loads `node:crypto` so pure models load in TLA-ts; extracted pure model modules under `examples/lib/`.
+
+## Instagram source 118 · 2026-12-26
+
+M12 §7: rows for CodePipeline and CodeBuild, from the user guides of both services.
