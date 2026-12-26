@@ -74,6 +74,8 @@ flowchart TD
 | **Max Priority Queue** | Invert values into `MinHeap` | `heapq.heappush(h, -val)` |
 | **Binary Search (Lower Bound)** | Custom `while (lo < hi)` loop | `import bisect`<br>`idx = bisect.bisect_left(arr, x)` |
 | **Binary Search (Upper Bound)** | Custom `while (lo < hi)` on `> x` | `idx = bisect.bisect_right(arr, x)` |
+| **Top $k$ Largest** | Min-heap with $k$ values | `heapq.nlargest(k, values)` |
+| **Merge Sorted Lists** | Min-heap of list heads | `heapq.merge(*lists)` |
 | **Frequency Counter** | `const counts = new Map<T, number>()` | `from collections import Counter`<br>`c = Counter(nums)` |
 | **Default Map** | `map.get(k) ?? defaultVal` | `from collections import defaultdict`<br>`d = defaultdict(list)` |
 | **Top-Down Memoization** | Multidimensional array or `Map` | `from functools import cache`<br>`@cache` |

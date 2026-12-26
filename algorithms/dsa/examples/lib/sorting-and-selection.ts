@@ -157,3 +157,37 @@ export function inversionCount(keys: readonly number[]): number {
   }
   return inversions;
 }
+
+/** Index of the first element of the sorted order in a rotated sorted array (0 when empty). */
+export function rotationStart(arr: readonly number[]): number {
+  let left = 0;
+  let right = Math.max(arr.length - 1, 0);
+  while (left < right) {
+    const mid = left + Math.floor((right - left) / 2);
+    if (arr[mid]! > arr[right]!) {
+      left = mid + 1; // the drop is to the right of mid
+    } else if (arr[mid]! < arr[right]!) {
+      right = mid; // mid can be the start itself
+    } else {
+      // Equal values say nothing about the side, so remove only one element.
+      if (arr[right - 1]! > arr[right]!) return right;
+      right--;
+    }
+  }
+  return left;
+}
+
+/** Index of `target` in a rotated sorted array, or -1. */
+export function searchRotated(arr: readonly number[], target: number): number {
+  const n = arr.length;
+  const start = rotationStart(arr);
+  let left = 0;
+  let right = n;
+  while (left < right) {
+    const mid = left + Math.floor((right - left) / 2);
+    if (arr[(start + mid) % n]! < target) left = mid + 1;
+    else right = mid;
+  }
+  const index = (start + left) % n;
+  return left < n && arr[index] === target ? index : -1;
+}

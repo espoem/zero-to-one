@@ -8,6 +8,8 @@ import {
   bubbleSortWithStats,
   selectionSortWithStats,
   inversionCount,
+  rotationStart,
+  searchRotated,
 } from './lib/sorting-and-selection.ts';
 
 describe('Module 04: Sorting, Selection & Monotone Predicate Search', () => {
@@ -196,5 +198,48 @@ describe('Module 04 delta: exact elementary-sort counts and deterministic edges'
       }),
       { numRuns: 150 },
     );
+  });
+
+  it('property: rotated search agrees with a linear scan, also with duplicates', () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.integer({ min: 0, max: 6 }), { maxLength: 12 }),
+        fc.nat(20),
+        fc.integer({ min: -1, max: 7 }),
+        (values, shift, target) => {
+          const sorted = values.toSorted((a, b) => a - b);
+          const cut = sorted.length === 0 ? 0 : shift % sorted.length;
+          const rotated = [...sorted.slice(cut), ...sorted.slice(0, cut)];
+
+          const start = rotationStart(rotated);
+          assert.deepEqual([...rotated.slice(start), ...rotated.slice(0, start)], sorted);
+
+          const found = searchRotated(rotated, target);
+          assert.equal(found !== -1, rotated.includes(target));
+          if (found !== -1) assert.equal(rotated[found], target);
+        },
+      ),
+      { numRuns: 500 },
+    );
+  });
+
+  it('duplicates hide the boundary from a comparison with the last element', () => {
+    const firstTrue = (arr: number[]) => {
+      let left = 0;
+      let right = arr.length - 1;
+      while (left < right) {
+        const mid = Math.floor((left + right) / 2);
+        if (arr[mid]! <= arr.at(-1)!) right = mid;
+        else left = mid + 1;
+      }
+      return left;
+    };
+    assert.equal(firstTrue([4, 5, 6, 1, 2]), 3);
+    assert.equal(firstTrue([1, 1, 1, 0, 1]), 0); // T T T T T: the boundary is invisible
+    assert.equal(rotationStart([1, 1, 1, 0, 1]), 3);
+  });
+
+  it('removing an equal last element must not remove the start of the order', () => {
+    assert.equal(rotationStart([1, 1, 2, 1]), 3);
   });
 });

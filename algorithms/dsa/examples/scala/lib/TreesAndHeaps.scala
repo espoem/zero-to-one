@@ -61,3 +61,36 @@ final class FenwickTree(size: Int) {
     prefixSum(right) - (if (left > 0) prefixSum(left - 1) else 0L)
   }
 }
+
+/** The k largest values of a stream, largest first. Keeps at most k values in memory. */
+def largestK(values: Iterator[Int], k: Int): Vector[Int] = {
+  require(k >= 0, "k must be a non-negative integer")
+  val kept = scala.collection.mutable.PriorityQueue.empty[Int](using Ordering.Int.reverse)
+  values.foreach { value =>
+    if (kept.size < k) kept.enqueue(value)
+    else if (k > 0 && value > kept.head) {
+      kept.dequeue()
+      kept.enqueue(value)
+    }
+  }
+  kept.dequeueAll[Int].toVector.reverse
+}
+
+/** Merges sorted lists. Equal values keep the order of the lists. */
+def mergeSorted(lists: IndexedSeq[IndexedSeq[Int]]): Vector[Int] = {
+  // (value, list, position), smallest first
+  val heads =
+    scala.collection.mutable.PriorityQueue
+      .empty[(Int, Int, Int)](using Ordering[(Int, Int, Int)].reverse)
+  def pushHead(list: Int, position: Int): Unit =
+    if (position < lists(list).length) heads.enqueue((lists(list)(position), list, position))
+  lists.indices.foreach(pushHead(_, 0))
+
+  val merged = Vector.newBuilder[Int]
+  while (heads.nonEmpty) {
+    val (value, list, position) = heads.dequeue()
+    merged += value
+    pushHead(list, position + 1)
+  }
+  merged.result()
+}

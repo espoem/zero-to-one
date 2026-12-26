@@ -89,3 +89,32 @@ def quickSort3Way(arr: Array[Int], low: Int, high: Int): Unit = {
 }
 
 def quickSort3Way(arr: Array[Int]): Unit = quickSort3Way(arr, 0, arr.length - 1)
+
+/** Index of the first element of the sorted order in a rotated sorted array (0 when empty). */
+def rotationStart(arr: IndexedSeq[Int]): Int = {
+  var left = 0
+  var right = math.max(arr.length - 1, 0)
+  while (left < right) {
+    val mid = left + (right - left) / 2
+    if (arr(mid) > arr(right)) left = mid + 1
+    else if (arr(mid) < arr(right)) right = mid
+    // Equal values say nothing about the side, so remove only one element.
+    else if (arr(right - 1) > arr(right)) left = right
+    else right -= 1
+  }
+  left
+}
+
+/** Index of `target` in a rotated sorted array, or -1. */
+def searchRotated(arr: IndexedSeq[Int], target: Int): Int = {
+  val n = arr.length
+  val start = rotationStart(arr)
+  var left = 0
+  var right = n
+  while (left < right) {
+    val mid = left + (right - left) / 2
+    if (arr((start + mid) % n) < target) left = mid + 1
+    else right = mid
+  }
+  if (left < n && arr((start + left) % n) == target) (start + left) % n else -1
+}

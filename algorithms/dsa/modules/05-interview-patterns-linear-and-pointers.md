@@ -221,6 +221,24 @@ MAX_OVERLAP(intervals)
 
 ---
 
+## 7. Variants: Which Step Changes
+
+Many well-known tasks look new but change only one step of a pattern that you already know. Name the pattern first, then the changed step.
+
+| Task | Pattern | What changes |
+| :-- | :-- | :-- |
+| **Container with most water** | Two pointers (§1) | Move the pointer at the **lower** line. Every other container with this line is narrower and not higher |
+| **Trapped rain water** | Two pointers (§1) | Keep the highest wall from each side. The lower side alone decides how much water stands there |
+| **Subarrays with exactly $k$ distinct values** | Sliding window (§2) | "Exactly $k$" is not monotone, but "at most $k$" is: count(at most $k$) − count(at most $k-1$) |
+| **Subarrays with sum $k$, with negative values** | Prefix sums (§3) and a hash map | Count the earlier prefix sums that equal the current sum minus $k$; start with the sum 0 counted once |
+| **Reverse a list in groups of $k$** | Linked list ([Module 02](02-linear-structures-and-memory-layout.md)) | Check first that $k$ nodes remain, reverse them, then connect both ends |
+| **Search in a rotated array** | Monotone predicate ([Module 04 §5](04-sorting-selection-and-search-invariants.md#search-in-a-rotated-sorted-array)) | Search the cut first, then search with positions modulo $n$ |
+| **Top $k$, merge of $k$ lists** | Heap ([Module 06 §3](06-trees-heaps-and-priority-queues.md#top-k-with-a-bounded-heap)) | The heap holds $k$ values and not all of them |
+| **Diameter of a tree** | Postorder ([Module 10](10-dynamic-programming-foundations-to-advanced.md)) | Return the height to the parent, and update a separate maximum with left height + right height |
+| **Serialize a tree** | Preorder traversal ([Module 06 §1](06-trees-heaps-and-priority-queues.md#1-binary-tree-traversals--the-morris-o1-space-traversal)) | Write a marker for each missing child. Without the markers, different trees give the same text |
+
+---
+
 ## Study Cases: Common Failure Modes vs. Production Practice
 
 **Case 1: Sliding window rate or budget tracker silently miscounting negative adjustments**

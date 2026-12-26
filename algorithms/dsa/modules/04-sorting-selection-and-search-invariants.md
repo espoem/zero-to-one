@@ -252,6 +252,50 @@ function binarySearchFirstTrue(
 
 Whenever a problem asks to minimize a maximum or maximize a minimum (e.g., _Capacity to Ship Packages Within D Days_, _Koko Eating Bananas_, _Split Array Largest Sum_), if $P(x)$ ("Is it possible with capacity $x$?") is monotonic ($P(x) \implies P(x+1)$), the problem reduces to Binary Search over the answer range $[1, \text{max-possible}]$.
 
+### Search in a Rotated Sorted Array
+
+Rotation cuts a sorted array and swaps the two parts: `[1, 2, 4, 5, 6]` becomes `[4, 5, 6, 1, 2]`. A ring buffer with sorted timestamps has this form. The array is not sorted, but one predicate is still monotone. For **distinct** values, $P(i) = (A[i] \le A[n])$ is false for the whole first part and true for the whole second part. The boundary is the start of the sorted order. From there, an ordinary binary search works on positions modulo $n$.
+
+This split into two simple searches replaces the usual version with one loop and four conditions, where a wrong `<` is hard to see.
+
+<!-- algorithm: SEARCH_ROTATED lib=../examples/lib/sorting-and-selection.ts#searchRotated -->
+
+```text
+SEARCH_ROTATED(A, n, target)
+1  left = 1, right = n
+2  while left < right
+3      // invariant: the start of the sorted order is in A[left : right]
+4      mid = floor((left + right) / 2)
+5      if A[mid] > A[right]
+6          left = mid + 1
+7      else if A[mid] < A[right]
+8          right = mid
+9      else if A[right - 1] > A[right]
+10         left = right
+11     else right = right - 1
+12 start = left
+13 low = 0, high = n
+14 while low < high
+15     // invariant: the first `low` values of the sorted order are < target, those from `high` on are >= target
+16     mid = floor((low + high) / 2)
+17     if A[((start - 1 + mid) mod n) + 1] < target
+18         low = mid + 1
+19     else high = mid
+20 if low < n and A[((start - 1 + low) mod n) + 1] == target
+21     return ((start - 1 + low) mod n) + 1
+22 return NOT_FOUND
+```
+
+**Duplicates remove the guarantee.** In `[1, 1, 1, 0, 1]` the predicate is true everywhere, so the boundary is invisible. When `A[mid]` equals `A[right]`, the start can be on either side, and only one element can be removed (line 11). The worst case is therefore $\Theta(n)$. No comparison algorithm can do better: in an array of equal values with one smaller value, each position must be read.
+
+Line 9 is easy to forget. In `[1, 1, 2, 1]` the last element is itself the start of the order. Without the check, line 11 removes it, and the search continues in an order that is not sorted.
+
+**Complexity:** $O(\log n)$ for distinct values, $\Theta(n)$ in the worst case with duplicates, $O(1)$ additional space.
+
+**Optimizations:** If many searches use the same array, compute the start once and keep it, so each search needs only the second loop. This also removes the linear worst case from every search after the first; the trade-off is that the stored start must change together with the array.
+
+**Implementation:** [`sorting-and-selection.ts`](../examples/lib/sorting-and-selection.ts) (`rotationStart`, `searchRotated`). Python: [`search_rotated`](../examples/python/lib/sorting_and_selection.py); Scala: [`searchRotated`](../examples/scala/lib/SortingAndSelection.scala). The property tests compare all three with a linear scan, including arrays with many duplicates.
+
 ![Quickselect Expected O(n), BFPRT Median-of-Medians & Monotone Binary Search](../assets/04-quickselect-and-bfprt-animated.svg)
 
 _Animated comparison of Hoare Quickselect single-branch discard, BFPRT Median-of-Medians 5-element column proof ($30\%/70\%$ worst-case linear split vs groups-of-3 failure), and `binarySearchFirstTrue` over a monotone predicate domain._
@@ -277,6 +321,8 @@ _Animated comparison of Hoare Quickselect single-branch discard, BFPRT Median-of
 - **Selection-sort stability reversal on equal keys — Trigger:** Applying standard in-place selection sort to tagged records whose equal keys span an intervening smaller minimum, such as `[(2, a), (2, b), (1, c)]`. **Observable signal:** Output order becomes `[(1, c), (2, b), (2, a)]`, reversing equal-key tags `a` and `b`. **Blast radius:** Silent ordering regressions in multi-key sort pipelines and pagination cursors. **Decision/containment rule:** Never assume in-place selection sort is stable; use bubble/insertion/TimSort or compare a tie-breaker key when stability is required. Proof: [`../examples/sorting-and-selection.test.ts`](../examples/sorting-and-selection.test.ts) › `"selection sort is unstable in-place: equal key 2 changes relative order"` — asserts `['1:c', '2:b', '2:a']` on `[(2,'a'), (2,'b'), (1,'c')]`.
 - **Bubble-sort swap count equals exact inversion count — Trigger:** Using swap counts as a disorder metric or assuming bubble sort makes strictly fewer swaps than insertion shifts. **Observable signal:** On every tested permutation, bubble sort swaps match `inversionCount(keys)` exactly (`n(n-1)/2` on strictly reversed input, `0` on all-equal input). **Blast radius:** Underestimating swap-amplified write traffic on flash or transactional stores when choosing adjacent-exchange sorts over selection sort (`<= n - 1` exchanges). **Decision/containment rule:** Prefer selection sort only when write cost dwarfs comparison cost and instability is acceptable; otherwise use TimSort/insertion sort. Proof: [`../examples/sorting-and-selection.test.ts`](../examples/sorting-and-selection.test.ts) › `"property: bubble swaps equal the inversion count and selection swaps stay bounded"` — asserts `bubble.stats.swaps === inversionCount(keys)` and `selection.stats.swaps <= Math.max(0, keys.length - 1)` across 150 random arrays.
 - **Groups-of-3 Median-of-Medians losing $O(n)$ worst-case bound — Trigger:** Shrinking BFPRT group size from 5 to 3 in an attempt to simplify median computation. **Observable signal:** Recurrence becomes $T(n) = T(n/3) + T(2n/3) + O(n)$ where $1/3 + 2/3 = 1$, pushing runtime from linear $O(n)$ to $\Theta(n \log n)$ via Akra-Bazzi. **Blast radius:** Worst-case latency regression on deterministic selection callers expecting strict linear guarantees. **Decision/containment rule:** Keep group size at least 5 (`1/5 + 7/10 = 9/10 < 1`) for deterministic worst-case $O(n)$, or accept randomized Quickselect when expected $O(n)$ suffices. Proof: non-executable — BFPRT is proven analytically via Akra-Bazzi and is not implemented separately from Quickselect in the test suite; see [§4](#deterministic-on-worst-case-median-of-medians-bfprt).
+
+- **Equal values hide the boundary of a rotated array — Trigger:** Searching the rotation point with $P(i) = (A[i] \le A[n])$ in data with repeated values, such as events with the same timestamp. **Observable signal:** `[1, 1, 1, 0, 1]` reports position 0 instead of 3, and a later search misses values that exist. **Blast radius:** Rare wrong answers, because most inputs have no duplicate at the cut. **Decision/containment rule:** Remove one element when the values are equal and accept $\Theta(n)$, or store the start of the ring buffer. Proof: [`../examples/sorting-and-selection.test.ts`](../examples/sorting-and-selection.test.ts) › `"duplicates hide the boundary from a comparison with the last element"` — asserts 0 for the simple predicate and 3 for `rotationStart`.
 
 ## Continuity
 
@@ -325,5 +371,11 @@ Counting Sort avoids comparisons by counting the occurrences of each discrete in
 Selection sort swaps the minimum of the unsorted suffix into the prefix boundary, so an equal key can jump across another equal key and reverse their relative order — for `[(2,a),(2,b),(1,c)]` it produces `[(1,c),(2,b),(2,a)]`. It still performs exactly $n(n-1)/2$ comparisons regardless of input order and at most $n-1$ effective exchanges (zero when already sorted), which is attractive when each write is costly (for example flash memory or an external structure), but its instability means you must carry payload identity or use a stable sort when equal-key order matters.
 
 - Ref: [modules/04-sorting-selection-and-search-invariants.md](04-sorting-selection-and-search-invariants.md#11-elementary-sorts-bubble-and-selection-invariants-clrs-2), CLRS §2
+
+</details>
+
+<details><summary>7. Why can a rotated sorted array with duplicates not be searched in O(log n)?</summary>
+
+Take an array where all values are 1 except one 0. Every rotation is valid, and the 0 can be in almost any place. Each read of a 1 excludes only that one position, so an algorithm must read about $n$ positions in the worst case. With distinct values, one comparison with the last element excludes half of the positions, because it tells on which side of the cut `mid` is. In practice, name the assumption about duplicates first, and store the rotation point if the structure knows it.
 
 </details>

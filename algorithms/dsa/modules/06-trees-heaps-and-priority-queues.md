@@ -208,6 +208,68 @@ Instead of calling `push` $n$ times ($O(n \log n)$), `buildHeap` runs `siftDown`
 - At height $h$, there are at most $\lceil n / 2^{h+1} \rceil$ nodes.
 - A node at height $h$ can sift down at most $h$ levels. Total cost: $$\sum_{h=0}^{\lfloor \log_2 n \rfloor} \left\lceil \frac{n}{2^{h+1}} \right\rceil O(h) = O\left( n \sum_{h=0}^{\infty} \frac{h}{2^h} \right)$$ Using the geometric series $\sum_{h=0}^\infty \frac{h}{2^h} = 2$: $$\text{Total Cost} = O(2n) = O(n) \quad \text{strictly linear time!}$$
 
+### Top-$k$ with a Bounded Heap
+
+To keep the $k$ **largest** values of a stream, use a **min**-heap with at most $k$ values. This sounds reversed, but the only question for a new value is: is it larger than the smallest of the values that are kept? A min-heap answers it in $O(1)$.
+
+<!-- algorithm: LARGEST_K lib=../examples/lib/trees-and-heaps.ts#largestK -->
+
+```text
+LARGEST_K(stream, k)
+1  H = empty min-heap
+2  for each x in stream
+3      // invariant: H holds the min(k, count) largest values read so far
+4      if |H| < k
+5          HEAP_INSERT(H, x)
+6      else if k > 0 and x > HEAP_MINIMUM(H)
+7          HEAP_EXTRACT_MIN(H)
+8          HEAP_INSERT(H, x)
+9  return the values of H in descending order
+```
+
+**Complexity:** $O(n \log k)$ in the worst case, $O(k)$ space.
+
+**Optimizations:** The comparison in line 6 rejects most values without a change of the heap. For values in random order, the expected number of replacements is about $k \ln(n/k)$, so the time is close to $O(n)$; the trade-off is that ascending input still causes $n - k$ replacements. One combined operation for lines 7 and 8 (`heapreplace` in Python) needs one sift instead of two.
+
+| Situation | Choice |
+| :-- | :-- |
+| Stream, or data larger than memory | Bounded heap |
+| Array in memory, order of the result not needed | Quickselect, $O(n)$ expected ([Module 04 §4](04-sorting-selection-and-search-invariants.md#4-linear-time-selection-quickselect--median-of-medians)); it changes the array |
+| $k$ close to $n$ | Sort everything |
+| Data on several machines | The top $k$ of each machine, then the top $k$ of these. This is exact only if one machine holds **all** data of a key. Counts of one key that are spread over machines can lose a winner |
+
+**Implementation:** [`trees-and-heaps.ts`](../examples/lib/trees-and-heaps.ts) (`largestK`). Python: [`largest_k`](../examples/python/lib/trees_and_heaps.py); Scala: [`largestK`](../examples/scala/lib/TreesAndHeaps.scala).
+
+### Merging $k$ Sorted Lists
+
+The smallest value that is not yet in the output is always at the head of one of the lists. A heap with one head per list finds it in $O(\log k)$ instead of $k$ comparisons.
+
+<!-- algorithm: MERGE_SORTED lib=../examples/lib/trees-and-heaps.ts#mergeSorted -->
+
+```text
+MERGE_SORTED(L, k)
+1  H = empty min-heap ordered by (value, list)
+2  for i = 1 to k
+3      if L[i] is not empty
+4          HEAP_INSERT(H, (L[i][1], i, 1))
+5  out = empty list
+6  while H is not empty
+7      // invariant: out is sorted and holds all removed values; H holds the first remaining value of each list
+8      (value, i, p) = HEAP_EXTRACT_MIN(H)
+9      append value to out
+10     if p < length(L[i])
+11         HEAP_INSERT(H, (L[i][p + 1], i, p + 1))
+12 return out
+```
+
+**Complexity:** $O(N \log k)$ for $N$ values in total, $O(k)$ space without the output.
+
+**Optimizations:** The list number in the key makes the merge stable, and it decides which version of a key comes first when newer files have smaller numbers. Replacing the top instead of removing and inserting saves one sift. A database reads each list in blocks, so $k$ lists need $k$ buffers; this memory limits $k$, and more lists are merged in several passes.
+
+This is the core of an external sort and of the compaction in an LSM tree ([data-systems · Module 02](../../../architecture/data-systems/modules/02-storage-engines-b-trees-and-lsm.md)).
+
+**Implementation:** [`trees-and-heaps.ts`](../examples/lib/trees-and-heaps.ts) (`mergeSorted`). Python: [`merge_sorted`](../examples/python/lib/trees_and_heaps.py); Scala: [`mergeSorted`](../examples/scala/lib/TreesAndHeaps.scala).
+
 ![Animated walkthrough of O(n) bottom-up buildHeap, Two-Heaps Streaming Median, and Indexed Priority Queue](../assets/06-binary-heap-buildheap-two-heaps-animated.svg)
 
 _Animation: Bottom-up `buildHeap` sifts down from `floor(n/2) - 1` across tree and flat array in $O(n)$, Two-Heaps keeps `maxHeap.peek() <= minHeap.peek()` for $O(1)$ median reads, and an Indexed PQ uses `inv[id]` to locate and `siftUp` priority changes in $O(\log n)$._
@@ -370,5 +432,11 @@ In Morris Traversal, when visiting node $X$:
 Preprocessing fills `up[k][v]` (the $2^k$-th ancestor) in $O(n \log n)$, and a query consumes each bit of the depth difference once then checks descending powers of two. After the descending loop, `u` and `v` are distinct children of the LCA, so `up[0][u] == up[0][v]` is the answer; lifting deeper first preserves the invariant that neither pointer jumps above the LCA. Parent climbing is $O(h)$ per query, while Euler-tour + RMQ trades $O(n \log n)$ (or $O(n)$) preprocessing for $O(1)$ queries.
 
 - Ref: [modules/06-trees-heaps-and-priority-queues.md](06-trees-heaps-and-priority-queues.md#lowest-common-ancestor-lca-parent-climbing-binary-lifting-and-euler-tour-rmq), CLRS §21 / competitive-programming binary lifting references
+
+</details>
+
+<details><summary>7. Why does the search for the k largest values use a min-heap?</summary>
+
+The heap contains the current candidates, and the only one that can leave is the smallest. A min-heap has it at the top, so a new value needs one comparison, and a replacement costs $O(\log k)$. A max-heap of all $n$ values also works, but it needs $O(n)$ memory and cannot process an endless stream. For an array in memory, quickselect is faster on average, if changing the array is allowed.
 
 </details>

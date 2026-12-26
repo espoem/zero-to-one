@@ -7,7 +7,14 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from lib.trees_and_heaps import FenwickTree, TreeNode, morris_in_order, morrisInOrder
+from lib.trees_and_heaps import (
+    FenwickTree,
+    TreeNode,
+    largest_k,
+    merge_sorted,
+    morris_in_order,
+    morrisInOrder,
+)
 
 
 def _recursive_inorder(node: TreeNode[int] | None) -> list[int]:
@@ -146,3 +153,19 @@ def test_fenwick_tree_property_matches_prefix_and_range_models(
         for right in range(left, n):
             assert bit.range_sum(left, right) == sum(model[left : right + 1])
     assert math.isclose(bit.prefix_sum(n - 1), float(sum(model)))
+
+
+@given(values=st.lists(st.integers(-20, 20)), k=st.integers(0, 12))
+def test_largest_k_equals_the_sorted_prefix(values: list[int], k: int) -> None:
+    assert largest_k(iter(values), k) == sorted(values, reverse=True)[:k]
+
+
+def test_largest_k_refuses_a_negative_k() -> None:
+    with pytest.raises(ValueError):
+        largest_k([1], -1)
+
+
+@given(st.lists(st.lists(st.integers(-20, 20)), max_size=6))
+def test_merge_sorted_equals_sorting_everything(raw: list[list[int]]) -> None:
+    expected = sorted(value for items in raw for value in items)
+    assert merge_sorted([sorted(items) for items in raw]) == expected

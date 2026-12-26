@@ -132,3 +132,40 @@ bubbleSortWithStats = bubble_sort_with_stats
 selectionSortWithStats = selection_sort_with_stats
 
 quickSort3Way = quick_sort_3_way
+
+
+def rotation_start(arr: Sequence[int]) -> int:
+    """Index of the first element of the sorted order in a rotated sorted array."""
+    left, right = 0, max(len(arr) - 1, 0)
+    while left < right:
+        mid = (left + right) // 2
+        if arr[mid] > arr[right]:
+            left = mid + 1
+        elif arr[mid] < arr[right]:
+            right = mid
+        else:
+            # Equal values say nothing about the side, so remove only one element.
+            if arr[right - 1] > arr[right]:
+                return right
+            right -= 1
+    return left
+
+
+def search_rotated(arr: Sequence[int], target: int) -> int:
+    """Index of ``target`` in a rotated sorted array, or -1."""
+    n = len(arr)
+    start = rotation_start(arr)
+    left, right = 0, n
+    while left < right:
+        mid = (left + right) // 2
+        if arr[(start + mid) % n] < target:
+            left = mid + 1
+        else:
+            right = mid
+    if left == n:
+        return -1
+    index = (start + left) % n
+    return index if arr[index] == target else -1
+
+
+searchRotated = search_rotated
