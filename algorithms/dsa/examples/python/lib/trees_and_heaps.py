@@ -1,6 +1,9 @@
 """Modules 04-06 markers: elementary/3-way sorting, Kadane, sweep-line overlap,
 Morris traversal, binary lifting, and Fenwick tree."""
 
+import heapq
+from collections.abc import Iterable, Sequence
+
 
 class TreeNode[T]:
     """Binary tree node for Morris traversal."""
@@ -83,3 +86,36 @@ class FenwickTree:
 
 
 morrisInOrder = morris_in_order
+
+
+def largest_k(values: Iterable[int], k: int) -> list[int]:
+    """The k largest values of a stream, largest first, with at most k values in memory."""
+    if k < 0:
+        raise ValueError("k must be a non-negative integer")
+    kept: list[int] = []
+    for value in values:
+        if len(kept) < k:
+            heapq.heappush(kept, value)
+        elif k > 0 and value > kept[0]:
+            heapq.heapreplace(kept, value)
+    return sorted(kept, reverse=True)
+
+
+def merge_sorted(lists: Sequence[Sequence[int]]) -> list[int]:
+    """Merge sorted lists. Equal values keep the order of the lists."""
+    heads = [(items[0], index, 0) for index, items in enumerate(lists) if items]
+    heapq.heapify(heads)
+    merged: list[int] = []
+    while heads:
+        value, index, position = heads[0]
+        merged.append(value)
+        if position + 1 < len(lists[index]):
+            heapq.heapreplace(heads, (lists[index][position + 1], index, position + 1))
+        else:
+            heapq.heappop(heads)
+    return merged
+
+
+largestK = largest_k
+
+mergeSorted = merge_sorted

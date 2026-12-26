@@ -8,6 +8,8 @@ import {
   MedianFinder,
   FenwickTree,
   Trie,
+  largestK,
+  mergeSorted,
 } from './lib/trees-and-heaps.ts';
 
 describe('Module 06: Trees, Heaps & Priority Queues', () => {
@@ -102,5 +104,38 @@ describe('Module 06: Trees, Heaps & Priority Queues', () => {
 
     trie.insert('app');
     assert.equal(trie.search('app'), true);
+  });
+
+  it('property: largestK equals the first k values of the sorted input', () => {
+    fc.assert(
+      fc.property(fc.array(fc.integer({ min: -20, max: 20 })), fc.nat(12), (values, k) => {
+        const expected = values.toSorted((a, b) => b - a).slice(0, k);
+        assert.deepEqual(largestK(values, k), expected);
+      }),
+    );
+  });
+
+  it('largestK reads a stream once, so the input need not fit into memory', () => {
+    function* stream() {
+      for (let i = 0; i < 100_000; i++) yield (i * 7919) % 100_003;
+    }
+    const values = [...stream()].toSorted((a, b) => b - a);
+    assert.deepEqual(largestK(stream(), 3), values.slice(0, 3));
+    assert.throws(() => largestK([1], -1), RangeError);
+  });
+
+  it('property: mergeSorted equals sorting all lists together', () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.array(fc.integer({ min: -20, max: 20 })), { maxLength: 6 }),
+        (raw) => {
+          const lists = raw.map((list) => list.toSorted((a, b) => a - b));
+          assert.deepEqual(
+            mergeSorted(lists),
+            raw.flat().toSorted((a, b) => a - b),
+          );
+        },
+      ),
+    );
   });
 });

@@ -13,6 +13,8 @@ from lib.sorting_and_selection import (
     bubbleSortWithStats,
     quick_sort_3_way,
     quickSort3Way,
+    rotation_start,
+    search_rotated,
     selection_sort_with_stats,
     selectionSortWithStats,
 )
@@ -126,3 +128,30 @@ def test_quick_sort_3_way_property_matches_sorted(values: list[int]) -> None:
     copy = list(values)
     quick_sort_3_way(copy)
     assert copy == sorted(values)
+
+
+@given(
+    values=st.lists(st.integers(0, 6), max_size=12),
+    shift=st.integers(0, 20),
+    target=st.integers(-1, 7),
+)
+@settings(max_examples=300)
+def test_rotated_search_agrees_with_a_linear_scan(
+    values: list[int], shift: int, target: int
+) -> None:
+    ordered = sorted(values)
+    cut = shift % len(ordered) if ordered else 0
+    rotated = ordered[cut:] + ordered[:cut]
+
+    start = rotation_start(rotated)
+    assert rotated[start:] + rotated[:start] == ordered
+
+    found = search_rotated(rotated, target)
+    assert (found != -1) == (target in rotated)
+    if found != -1:
+        assert rotated[found] == target
+
+
+def test_removing_an_equal_last_element_keeps_the_start() -> None:
+    assert rotation_start([1, 1, 1, 0, 1]) == 3
+    assert rotation_start([1, 1, 2, 1]) == 3

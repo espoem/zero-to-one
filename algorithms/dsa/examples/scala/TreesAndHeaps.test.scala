@@ -139,4 +139,23 @@ class TreesAndHeapsSuite extends ScalaCheckSuite {
       true
     }
   }
+
+  property("largestK equals the first k values of the sorted input") {
+    forAll(Gen.listOf(Gen.choose(-20, 20)), Gen.choose(0, 12)) { (values, k) =>
+      assertEquals(largestK(values.iterator, k), values.sorted.reverse.take(k).toVector)
+      true
+    }
+  }
+
+  test("largestK refuses a negative k") {
+    intercept[IllegalArgumentException](largestK(Iterator(1), -1))
+  }
+
+  property("mergeSorted equals sorting all lists together") {
+    forAll(Gen.listOf(Gen.listOf(Gen.choose(-20, 20)))) { raw =>
+      val lists = raw.map(_.sorted.toVector).toVector
+      assertEquals(mergeSorted(lists), raw.flatten.sorted.toVector)
+      true
+    }
+  }
 }

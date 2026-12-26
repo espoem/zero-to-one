@@ -140,4 +140,26 @@ class SortingAndSelectionSuite extends ScalaCheckSuite {
       true
     }
   }
+
+  property("searchRotated agrees with a linear scan, also with duplicates") {
+    forAll(Gen.listOf(Gen.choose(0, 6)), Gen.choose(0, 20), Gen.choose(-1, 7)) {
+      (values, shift, target) =>
+        val sorted = values.sorted.toVector
+        val cut = if (sorted.isEmpty) 0 else shift % sorted.length
+        val rotated = sorted.drop(cut) ++ sorted.take(cut)
+
+        val start = rotationStart(rotated)
+        assertEquals(rotated.drop(start) ++ rotated.take(start), sorted)
+
+        val found = searchRotated(rotated, target)
+        assertEquals(found != -1, rotated.contains(target))
+        if (found != -1) assertEquals(rotated(found), target)
+        true
+    }
+  }
+
+  test("rotationStart keeps the start when the last element is equal") {
+    assertEquals(rotationStart(Vector(1, 1, 1, 0, 1)), 3)
+    assertEquals(rotationStart(Vector(1, 1, 2, 1)), 3)
+  }
 }

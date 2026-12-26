@@ -217,3 +217,39 @@ export class Trie {
     return this.walk(prefix) !== null;
   }
 }
+
+/** The k largest values of a stream, largest first. Keeps at most k values in memory. */
+export function largestK(values: Iterable<number>, k: number): number[] {
+  if (!Number.isInteger(k) || k < 0) throw new RangeError('k must be a non-negative integer');
+  const kept = new MinHeap<number>();
+  for (const value of values) {
+    if (kept.size < k) {
+      kept.push(value);
+    } else if (k > 0 && value > kept.peek()!) {
+      kept.pop();
+      kept.push(value);
+    }
+  }
+  const ascending: number[] = [];
+  while (kept.size > 0) ascending.push(kept.pop()!);
+  return ascending.reverse();
+}
+
+/** Merges sorted lists. Equal values keep the order of the lists. */
+export function mergeSorted(lists: readonly (readonly number[])[]): number[] {
+  type Head = { value: number; list: number; next: number };
+  const heads = new MinHeap<Head>((a, b) => a.value - b.value || a.list - b.list);
+  const pushHead = (list: number, position: number) => {
+    const value = lists[list]![position];
+    if (value !== undefined) heads.push({ value, list, next: position + 1 });
+  };
+  lists.forEach((_, list) => pushHead(list, 0));
+
+  const merged: number[] = [];
+  while (heads.size > 0) {
+    const { value, list, next } = heads.pop()!;
+    merged.push(value);
+    pushHead(list, next);
+  }
+  return merged;
+}
