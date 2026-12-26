@@ -1,6 +1,6 @@
-# Brief: Instagram Corpus, Sources 65–127
+# Brief: Instagram Corpus, Sources 65–137
 
-State: finished. Source 127 was added and written on 2026-12-26, see [Source 127](#source-127). Sources 65–116 were captured, compared and written on 2026-12-25, sources 117–126 on 2026-12-26; these are finished. See [Result](#result). The numbering continues [`instagram-corpus-next-2026-12.md`](../research/instagram-corpus-next-2026-12.md).
+State: all sources are finished. Sources 128–137 were added, compared and written on 2026-12-26, see [Sources 128–137](#sources-128137). Source 127 was added and written on 2026-12-26, see [Source 127](#source-127). Sources 65–116 were captured, compared and written on 2026-12-25, sources 117–126 on 2026-12-26; these are finished. See [Result](#result). The numbering continues [`instagram-corpus-next-2026-12.md`](../research/instagram-corpus-next-2026-12.md).
 
 ## Sources
 
@@ -86,6 +86,23 @@ Added by the operator on 2026-12-26. All 20 slides were read without signing in.
 | :-: | --- | --- | --- | --- |
 | 127 | [`DhNAzWVkn9A`](https://www.instagram.com/p/DhNAzWVkn9A/) | System design of Spotify: catalog and rights, audio encoding, playback, playlists, search, recommendations, Discover Weekly, playback across devices, offline downloads, scaling, failures | `architecture/system-design` | M28 §9 covers playback in one row, M31 §6 a data lake of Spotify; look for gaps in catalog rights, playback across devices, taste profiles and Discover Weekly |
 
+## Sources 128–137
+
+Added by the operator on 2026-12-26. The result of each source is in the [research note](../research/ig-q-128-137.md). "First look" is the guess before the comparison.
+
+| ID | Source | Topic | Candidate owner | First look |
+| :-: | --- | --- | --- | --- |
+| 128 | [`DgrCUsulEho`](https://www.instagram.com/p/DgrCUsulEho/) | Web application security: HTTP and TLS, sessions and tokens, injection, XSS, CSRF, JWT, OAuth 2.0, CORS, API security, OWASP Top 10, WAF; the operator linked slide 3 | `architecture/security-identity` M05 to M11 | Probably covered; check the depth of WAF |
+| 129 | [`DhKDIUnE9wN`](https://www.instagram.com/p/DhKDIUnE9wN/) | 18 system design concepts, each with a diagram, a use, a common mistake and numbers from a Node simulation or PostgreSQL | `architecture/system-design` | Similar to 66; look at the common mistakes and the measured examples |
+| 130 | [`DhZ4QgWEQNS`](https://www.instagram.com/p/DhZ4QgWEQNS/) | Handbook of patterns for data structures and algorithms on 15 pages: two pointers, sliding window, prefix sum, binary search, intervals, monotonic stack, backtracking, top-k, greedy, dynamic programming | `algorithms/dsa` | Probably covered; compare the pattern list |
+| 131 | [`Dg-D8a9E_As`](https://www.instagram.com/p/Dg-D8a9E_As/) | 50 questions on RAG in production, in 8 sections from chunking and embeddings to retrieval and generation | `architecture/ai-engineering` M02, M03 and exams | Compare the topics with the bank; write our own questions only |
+| 132 | [`DhQwh7Ox-fs`](https://www.instagram.com/p/DhQwh7Ox-fs/) | Session or JWT: where the authentication state lives (reel) | `architecture/security-identity` M05, M08 | Probably covered |
+| 133 | [`DgZ0saJk_I0`](https://www.instagram.com/p/DgZ0saJk_I0/) | Basics of high-level design: load balancers, caching, sharding, CAP, queues | `architecture/system-design` | Probably covered; overlaps with 66 and 129 |
+| 134 | [`DhXx_XCmSrE`](https://www.instagram.com/p/DhXx_XCmSrE/) | How to become a forward deployed engineer: five stages of the work with a customer, proof, a plan for 12 weeks, interview; part 3 of a series; the operator linked slide 3 | Unknown | No module names this role. A career guide may be out of scope; look for the technical part |
+| 135 | [`Dgz4vA5IZYu`](https://www.instagram.com/p/Dgz4vA5IZYu/) | Roadmap of software architecture: 10 areas with 5 topics each, from quality attributes and ADRs to DDD, C4 and design reviews | `architecture/system-design` | Compare all 50 topics with the modules |
+| 136 | [`Dha8q_klMt_`](https://www.instagram.com/p/Dha8q_klMt_/) | Nine scores for a RAG application: golden set, recall at k, context recall, precision at k, MRR, nDCG, faithfulness, relevancy, correctness | `architecture/ai-engineering` M05 | M05 has faithfulness and relevancy. The AI modules do not name MRR or nDCG, but `technologies/elasticsearch` M01 does |
+| 137 | [`DgnPqR4sKwe`](https://www.instagram.com/p/DgnPqR4sKwe/) | Distributed cache with Redis: strategies, replication, load balancing, TTL, invalidation | `architecture/data-systems` M09, `technologies/redis` | Probably covered |
+
 ## Coordination
 
 1. Capture the slides and extract their text with LiteParse. For a reel, use the caption, the visible frames and the transcript, if they can be read without signing in.
@@ -106,7 +123,7 @@ Added by the operator on 2026-12-26. All 20 slides were read without signing in.
 
 ## Done when
 
-- All 62 sources have a recorded disposition with a module link or a reason for leaving them out.
+- All 73 sources have a recorded disposition with a module link or a reason for leaving them out.
 - `npm run check` exits 0, and the tests of every changed track pass.
 
 ## Result
@@ -128,6 +145,7 @@ Every source has a row with its capture method and its result in one of three no
 | Tools, cloud and security | G8 mobile pattern names | Written in `languages/css` M15 § 5 |
 | Tools, cloud and security | Ansible, Backstage and Jenkins modules | Approved on 2026-12-25, together with Git, as four new tracks: see [the brief](devops-tools-tracks.md) |
 | [Sources 117–126](../research/ig-q-117-126.md) | Reinforcement learning, loss functions, names of model kinds, agent team as files, shared state, roll-forward, CodePipeline and CodeBuild | Written in `algorithms/ml-foundations` M02, `architecture/ai-engineering` M04 and M08, `technologies/fastapi` M13, `technologies/gitlab-ci` M07 and `technologies/aws` M12. Sources 120, 121, 123, 125 and 126 were covered |
+| [Sources 128–137](../research/ig-q-128-137.md) | Untrusted input, retrieval scores and pilots, architecture practice, rotated search and heaps, two wrong security checks | Written in `architecture/security-identity` M05 and M11, `architecture/ai-engineering` M02, M05 and M06, `architecture/system-design` M01, `algorithms/dsa` M04 to M06 and `technologies/nodejs` M13. Sources 129, 132, 133 and 137 were covered |
 
 ### Council reading of the new texts
 
