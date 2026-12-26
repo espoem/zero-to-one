@@ -88,7 +88,7 @@ sequenceDiagram
 ### PBFT Protocol Flow
 
 1. **Pre-Prepare**: Primary assigns sequence number $seq$ to the client request and broadcasts `Pre-Prepare` with a cryptographic digest of the message.
-2. **Prepare**: Each backup validates the signature and broadcasts `Prepare` to all peers. Each node waits for $2f$ valid `Prepare` messages matching the `Pre-Prepare`. Once collected, the node is **Prepared**.
+2. **Prepare**: Each backup validates the signature and broadcasts `Prepare` to all peers. Each node waits for $2f$ valid `Prepare` messages of different backups that match the `Pre-Prepare`. Once collected, the node is **Prepared**.
 3. **Commit**: Replicas broadcast `Commit` to all peers. Once a node collects $2f + 1$ valid `Commit` messages, it executes the operation against its local state machine.
 4. **Client Verification**: The client waits for $f + 1$ identical cryptographic replies from distinct servers. Since at most $f$ can be traitors, receiving $f + 1$ identical replies guarantees that at least one honest node computed that result!
 
@@ -168,23 +168,23 @@ When building cloud storage where the storage server itself is untrusted or pote
 <!-- algorithm: PBFT_COMMIT_CHECK lib=../examples/lib/byzantine-pbft.ts#PbftNode -->
 
 ```text
-PBFT_COMMIT_CHECK(node, phase, fromNode, digest, expectedDigest)
-1  // invariant: prepared iff |prepareVotes| >= 2*f and committed iff |commitVotes| >= 2*f + 1 over distinct matching digests
-2  if digest != expectedDigest then return false
-3  if phase = PREPARE
-4      add fromNode to node.prepareVotes
-5      if |node.prepareVotes| >= 2 * node.f then node.prepared <- true
-6      return node.prepared
-7  if phase = COMMIT
-8      add fromNode to node.commitVotes
-9      if |node.commitVotes| >= 2 * node.f + 1 then node.committed <- true
-10     return node.committed
-11 return false
+PBFT_COMMIT_CHECK(node, phase, fromNode, view, digest)
+1  // invariant: node.accepted never changes after it is set, and each node has at most one vote in each phase
+2  if phase = PRE-PREPARE and node.accepted = NIL then node.accepted <- (view, digest)
+3  if phase = PREPARE and fromNode has no prepare vote then node.prepareVotes[fromNode] <- digest
+4  if phase = COMMIT and fromNode has no commit vote then node.commitVotes[fromNode] <- digest
+5  if node.accepted = NIL then return NOT-PREPARED
+6  primary <- node.accepted.view mod N
+7  prepares <- number of nodes other than primary whose prepare vote = node.accepted.digest
+8  commits <- number of nodes whose commit vote = node.accepted.digest
+9  if prepares < 2 * f then return NOT-PREPARED
+10 if commits < 2 * f + 1 then return PREPARED
+11 return COMMITTED
 ```
 
-Because `prepareVotes` and `commitVotes` are sets keyed by distinct replica IDs and reject mismatched digests, with $N \ge 3f + 1$ any two quorums of size $2f + 1$ intersect in at least $f + 1$ replicas — guaranteeing at least one honest node in the intersection to prevent equivocating primaries from committing two different digests at the same `(view, seq)`. Per-node check time is $O(1)$ using hash sets; cluster-wide message complexity per round is $O(N^2)$ across all-to-all Prepare and Commit broadcasts, and vote-set space per sequence number is $O(N)$.
+A node is prepared when it has the `Pre-Prepare` and $2f$ matching `Prepare` messages of **backups**. The `Pre-Prepare` is the vote of the primary, so a `Prepare` of the primary does not count. Together these are $2f + 1$ different nodes. With $N = 3f + 1$, any two quorums of size $2f + 1$ intersect in at least $f + 1$ replicas, so at least one honest replica is in both, and an honest replica accepts one digest for each `(view, seq)`. A primary that sends two digests can therefore not make two honest replicas prepared for different ones. If a node counted a `Prepare` of the primary, the primary would have two votes. With $N = 4$ the primary could then prepare replica 1 for `d1` and replica 2 for `d2`. The model `13-pbft-equivocation.tla.ts` checks this case. A node is committed only when it is also prepared. Votes can arrive before the `Pre-Prepare`, so the node keeps them. Cluster-wide message complexity per round is $O(N^2)$ across all-to-all Prepare and Commit broadcasts. A check counts the votes in $O(N)$ time, and the votes of one sequence number take $O(N)$ space.
 
-**Optimizations:** Replacing all-to-all broadcasts with threshold BLS/aggregate signatures routed through the leader (HotStuff) collapses per-round message complexity from $O(N^2)$ to $O(N)$ at the cost of extra round latency (3-phase pipelining) and cryptographic pairing overhead. Checkpointing and garbage-collecting vote sets every $K$ sequence numbers bounds memory from $O(\text{history} \cdot N)$ to $O(K \cdot N)$.
+**Optimizations:** A counter for each phase makes the check $O(1)$, at the cost of a recount when votes arrived before the `Pre-Prepare`. Replacing all-to-all broadcasts with threshold BLS/aggregate signatures routed through the leader (HotStuff) collapses per-round message complexity from $O(N^2)$ to $O(N)$ at the cost of extra round latency (3-phase pipelining) and cryptographic pairing overhead. Checkpointing and garbage-collecting vote sets every $K$ sequence numbers bounds memory from $O(\text{history} \cdot N)$ to $O(K \cdot N)$.
 
 Runnable implementations: TypeScript [`PbftNode`](../examples/lib/byzantine-pbft.ts), Python [`PbftNode`](../examples/python/lib/byzantine_pbft.py), Scala [`PbftNode`](../examples/scala/lib/ByzantinePbft.scala).
 
