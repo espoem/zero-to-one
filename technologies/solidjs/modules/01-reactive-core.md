@@ -1,6 +1,6 @@
 # Module 01 — Reactive Core: Signals, Memos, Batching and Ownership
 
-> **Release-candidate track.** Everything here targets `solid-js@2.0.0-rc.19` / `@solidjs/signals@2.0.0-rc.19` (published 2026-10-27). Solid 2.0 has no GA date yet; the official docs at <https://v2.solidjs.com> say "APIs may change before the stable release". Pin exact RC versions (never `^2.0.0-rc`).
+> **Version.** Everything here targets the stable `solid-js@2.0.6` / `@solidjs/signals@2.0.6` (2.0.0 shipped on 2026-11-17, 2.0.6 on 2026-12-20). The engine internals in §2.2 are not public API and change in patch releases, so pin exact versions and re-check them after an upgrade.
 >
 > **Executable proof:** [`examples/typescript/01-reactive-core.test.ts`](../examples/typescript/01-reactive-core.test.ts) (`npm test -- 01-reactive-core`).
 
@@ -90,11 +90,11 @@ The height loop invariant holds because every edge goes from a lower height to a
 
 **Optimizations:** Three-colour marking (CLEAN/CHECK/DIRTY) avoids re-running computations whose upstream changed but whose own inputs re-validated equal, at the cost of one dependency check per marked node; height buckets make the topological pass $O(H)$ bucket scans instead of sorting per flush; the equality cut-off at line 12 prunes whole downstream subgraphs when a memo returns an equal value, trading one comparator call for skipped work; coalescing staged writes before propagation turns $k$ writes in one frame into at most one recompute per affected node. **Complexity:** marking is $O(|R| + |E_R|)$ over the reachable subgraph, recomputation is $O(\sum_{v \in R'} \mathrm{cost}(f_v))$ for changed nodes $R' \subseteq R$, and effect application is linear in the dirty effects.
 
-The bounded executable model is `ReactiveGraph` in [examples/lib/01-reactive-graph.ts](../examples/lib/01-reactive-graph.ts), covered by the model tests in the Module 01 suite and the bounded spec `01-reactive-propagation` (see [§2.2](#22-the-rc19-implementation-annotated) for the real engine internals and [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) for route placement).
+The bounded executable model is `ReactiveGraph` in [examples/lib/01-reactive-graph.ts](../examples/lib/01-reactive-graph.ts), covered by the model tests in the Module 01 suite and the bounded spec `01-reactive-propagation` (see [§2.2](#22-the-implementation-annotated) for the real engine internals and [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) for route placement).
 
-### 2.2 The rc.19 implementation, annotated
+### 2.2 The implementation, annotated
 
-The operational semantics above is the contract. This section reads the actual engine (`@solidjs/signals/dist/dev-shared.js`, rc.19) so you can explain _how_ the contract is met. Function names are real; internal fields start with `_` and are not API.
+The operational semantics above is the contract. This section reads the actual engine (`@solidjs/signals/dist/dev-shared.js`, 2.0.6) so you can explain _how_ the contract is met. Function names are real; internal fields start with `_` and are not API.
 
 #### Data structures
 
@@ -112,7 +112,7 @@ classDiagram
 
 - **`Link`** is one dependency edge, stored once and threaded into two doubly-linked lists: the subscriber's `_deps` list and the source's `_subs` list. The `link(dep, sub)` function carries a comment pointing at `alien-signals` v2.0.3 (`system.ts`), the algorithm it derives from. During a re-run, `link` walks the previous dependency list _in order_: if the next read is the same dependency as last time, the existing link is reused and stamped with the current generation (`_gen = _depGen`); otherwise a new link is spliced in. After the run, links not stamped this generation are trimmed (`trimStaleDeps`). This makes dependency re-recording $O(\text{reads})$ with no allocation in the common case where a computation reads the same things in the same order.
 - **The dirty heap** is not a binary heap: it is an **array of buckets indexed by height**, each bucket a circular doubly-linked list (`_prevHeap`/`_nextHeap`). `insertIntoHeap` appends in $O(1)$; `runHeap` scans buckets from `_min` to `_max`.
-- **Flags** per computed: `REACTIVE_CHECK` (some upstream may have changed), `REACTIVE_DIRTY` (a direct dependency changed), `REACTIVE_IN_HEAP`, `REACTIVE_RECOMPUTING_DEPS` (currently running), `REACTIVE_DISPOSED`, plus RC-era flags for holds and lanes.
+- **Flags** per computed: `REACTIVE_CHECK` (some upstream may have changed), `REACTIVE_DIRTY` (a direct dependency changed), `REACTIVE_IN_HEAP`, `REACTIVE_RECOMPUTING_DEPS` (currently running), `REACTIVE_DISPOSED`, plus flags for holds and lanes.
 
 #### The three-colour marking
 
@@ -130,7 +130,7 @@ stateDiagram-v2
 
 #### One flush, step by step
 
-`schedule()` sets a `scheduled` flag and calls `queueMicrotask(flush)` unless a flush is already running or a `flush(fn)` is in progress (`syncDepth`). `GlobalQueue.flush()` then runs, in this order (verbatim structure, comments ours):
+`schedule()` sets a `scheduled` flag and calls `queueMicrotask(flush)` unless a flush is already running or a `flush(fn)` is in progress (`syncDepth`). `GlobalQueue.flush()` then runs, in this order (main steps only, comments ours):
 
 ```js
 sweepDormant(); // 1. unlink unobserved memos read untracked last tick
@@ -205,7 +205,7 @@ count(); // 1
 
 Two properties follow from the definition of the updater form: consecutive updaters compose (`setN(v => v + 1)` twice gives `+2`, test "updater form composes"), and a write that is `equals` to the staged value does not propagate (test "writing an equal value").
 
-Options (all verified in `SignalOptions`, `@solidjs/signals` rc.19):
+Options (all verified in `SignalOptions`, `@solidjs/signals` 2.0.6):
 
 | Option                      | Meaning                                                          |
 | --------------------------- | ---------------------------------------------------------------- |
@@ -241,7 +241,7 @@ function handleSubmit() {
 
 `flush(fn)` runs `fn`, drains every write it made before returning, and returns `fn`'s return value. Nested `flush(fn)` calls drain at each level.
 
-**Do not sprinkle `flush()` in application code.** Every early flush also runs every pending effect early, which can make effects run twice per user action and defeats batching. Inside an effect callback it is a no-op, and the dev build reports `FLUSH_IN_EFFECT_CALLBACK` (a warning in rc.19, verified in the Module 02 suite), because the flush is already running.
+**Do not sprinkle `flush()` in application code.** Every early flush also runs every pending effect early, which can make effects run twice per user action and defeats batching. Inside an effect callback it is a no-op, and the dev build reports `FLUSH_IN_EFFECT_CALLBACK` (a warning in 2.0.6, verified in the Module 02 suite), because the flush is already running.
 
 ## 4. Memos: derived values
 
@@ -390,7 +390,7 @@ Consequences you will hit immediately:
   dispose();
   ```
 
-- **A memo that writes** does not throw at creation in rc.19: the error is captured as the memo's error state and re-thrown when the memo is read (test "a memo that writes surfaces the error when it is read"). Treat it as a bug either way.
+- **A memo that writes** does not throw at creation in 2.0.6: the error is captured as the memo's error state and re-thrown when the memo is read (test "a memo that writes surfaces the error when it is read"). Treat it as a bug either way.
 - **Misusing `ownedWrite`** to silence the error for application state recreates the feedback loops the rule exists to prevent. Derive (memo) instead of writing back.
 
 Why the rule exists: a write inside a computation creates a hidden edge from that computation back to a source. That can introduce a cycle, makes the result depend on evaluation order, and lets a computation observe its own unsettled write. Forbidding it keeps $G$ acyclic and every run consistent.
@@ -419,7 +419,7 @@ Why the rule exists: a write inside a computation creates a hidden edge from tha
 
 ## 9. Then vs now summary
 
-| Topic | Solid 1.x (1.0–1.9) | Solid 2.0 RC | Migration |
+| Topic | Solid 1.x (1.0–1.9) | Solid 2.0 | Migration |
 | --- | --- | --- | --- |
 | Batching | synchronous writes, opt-in `batch(fn)` | automatic microtask batching; `flush()` / `flush(fn)` | delete `batch`; add `flush()` only where you read DOM/state immediately |
 | Read after write | new value immediately | previous committed value until flush | audit code (and tests) that read right after writing |
@@ -431,7 +431,7 @@ Why the rule exists: a write inside a computation creates a hidden edge from tha
 
 ### 9.1 Then vs now: the scheduler
 
-|  | Solid 1.x (≤ 1.9) | Solid 2.0 RC |
+|  | Solid 1.x (≤ 1.9) | Solid 2.0 |
 | --- | --- | --- |
 | When computations run | synchronously inside the setter (outside `batch`); `batch` deferred them to the end of the callback | always in a flush: microtask, or `flush()` |
 | Ordering | queue of "pure" computations then effects, with `STALE`/`PENDING` states per node | height-bucketed heap, CLEAN/CHECK/DIRTY, dynamic height adjustment |

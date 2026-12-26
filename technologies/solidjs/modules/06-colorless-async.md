@@ -46,7 +46,7 @@ const price = createMemo(() => from(ticker(symbol())));
 const label = createMemo(() => format(price())); // transform downstream, not in a for-await
 ```
 
-### 1.4 How "not ready" travels: the rc.19 mechanics
+### 1.4 How "not ready" travels: the mechanics
 
 The public contract is "pending reads go to the nearest boundary". The engine (`@solidjs/signals`, `core/async`, `boundaries`) does it with a status bit, a set of pending sources, and a walk on settle:
 
@@ -116,7 +116,7 @@ When a write makes something on screen $\bot$ (id changes, the profile refetches
 
 The fallback **follows the frame**: it appears together with the change that caused it, not beside a page that does not yet reflect the change.
 
-**Gotcha: `LOADING_ON_OUTSIDE_HOLD`.** If the same data is also read _outside_ the boundary (a header showing `comments().length` under a different `<Loading>`), that outside read holds the frame until the data lands, so the boundary's fallback can never be seen. Proved: no `spinner` ever appears, and dev warns `LOADING_ON_OUTSIDE_HOLD`. Fix the structure: move the outside read under the boundary so one hold owns the data. (Upstream note dated 2026-10-06: how a re-armed boundary treats data an earlier change still holds is "deferred to a separate change". Re-check this after each RC bump.)
+**Gotcha: `LOADING_ON_OUTSIDE_HOLD`.** If the same data is also read _outside_ the boundary (a header showing `comments().length` under a different `<Loading>`), that outside read holds the frame until the data lands, so the boundary's fallback can never be seen. Proved: no `spinner` ever appears, and dev warns `LOADING_ON_OUTSIDE_HOLD`. Fix the structure: move the outside read under the boundary so one hold owns the data. (The upstream async RFC still notes that how a re-armed boundary treats data an earlier change still holds is "deferred to a separate change", so re-check this after an upgrade.)
 
 ### 2.3 `<Reveal>`: coordinating siblings
 
@@ -321,7 +321,7 @@ sequenceDiagram
 
 ## 7. Then vs now
 
-| 1.x (≤ 1.9) | 2.0 RC | Why it changed | Migration |
+| 1.x (≤ 1.9) | 2.0 | Why it changed | Migration |
 | --- | --- | --- | --- |
 | `createResource(id, fetcher)` → `[data, { refetch, mutate }]`, typed `T \| undefined` | `createMemo(() => fetcher(id()))`, typed `T` | one model for sync and async | wrap reads in `<Loading>` |
 | `data.loading` | `<Loading>` for first load; `isPending(() => data())` for in-flight changes | loading is structural | note: bare `refresh` is not pending |
@@ -336,7 +336,7 @@ sequenceDiagram
 
 ### 7.1 Then vs now: the async machinery
 
-|  | 1.x | 2.0 RC |
+|  | 1.x | 2.0 |
 | --- | --- | --- |
 | Where async lives | a separate primitive (`createResource`) wrapping a fetcher; readers got `T \| undefined` | any computation; readers get `T` or "not ready" |
 | Suspension mechanism | reading a resource inside `<Suspense>` incremented the boundary's counter (`SuspenseContext`) | `NotReadyError` thrown through computations, status propagated, boundaries track frame readers |

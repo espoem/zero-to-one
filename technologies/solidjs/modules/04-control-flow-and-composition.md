@@ -1,6 +1,6 @@
 # Module 04 — Control Flow and Composition
 
-> **Executable proof:** [`examples/typescript/04-control-flow-and-composition.test.tsx`](../examples/typescript/04-control-flow-and-composition.test.tsx) (25 tests, jsdom, real `solid-js@2.0.0-rc.19`).
+> **Executable proof:** [`examples/typescript/04-control-flow-and-composition.test.tsx`](../examples/typescript/04-control-flow-and-composition.test.tsx) (25 tests, jsdom, real `solid-js@2.0.6`).
 >
 > Async boundaries (`<Loading>`, `<Errored>`, `<Reveal>`) are control flow too, but they only make sense with async data, so they live in [Module 06](./06-colorless-async.md).
 
@@ -69,7 +69,7 @@ Avoid a _dynamic_ boolean `keyed` (`keyed={mode()}`): the callback shape is mode
 
 ### 2.1 How keyed mapping works
 
-`<For>` is a thin wrapper over `mapArray(list, mapFn, { keyed, fallback })`, exported for custom list components (proved: `mapArray` maps `[1,2] → [10,20]` and re-maps after a change). A keyed mapping is a classic _list reconciliation_ problem. The model below is a simplified version of the algorithm family Solid uses (prefix/suffix trimming plus a key→index map); it is not a transcription of the rc.19 source.
+`<For>` is a thin wrapper over `mapArray(list, mapFn, { keyed, fallback })`, exported for custom list components (proved: `mapArray` maps `[1,2] → [10,20]` and re-maps after a change). A keyed mapping is a classic _list reconciliation_ problem. The model below is a simplified version of the algorithm family Solid uses (prefix/suffix trimming plus a key→index map); it is not a transcription of the 2.0.6 source.
 
 <!-- algorithm: KEYED-MAP lib=../examples/lib/04-keyed-list.ts#KeyedList -->
 
@@ -95,15 +95,15 @@ KEYED-MAP(oldKeys, newKeys, rows)
 
 The middle-loop invariant (line 11) says every position before $i$ already has exactly one live row whose index accessor equals its position; reusing a matched row before creating new ones is what preserves DOM identity, and disposing only rows absent from the remaining new window prevents stale owners from leaking. The runnable model is `KeyedList` in [examples/lib/04-keyed-list.ts](../examples/lib/04-keyed-list.ts), exercised by the Module 04 model tests and the bounded spec `04-keyed-map`.
 
-**Optimizations:** Prefix and suffix trimming skip the unchanged ends in $O(\text{common boundary})$ time so appends, removals and single swaps avoid building a key map; matched rows are reused and only their index accessor changes, keeping DOM node identity and avoiding `createRow` cost; in the rc.19 fast paths a no-structural-change result keeps the mapped array identity (so downstream consumers do not re-run) and a small-move window bypasses the general map at the cost of an extra probe. **Complexity:** general path $O(n + m)$ time and $O(m)$ auxiliary space for the key map, where $n$ and $m$ are the old and new list lengths; prefix/suffix-trimmed updates are $O(\Delta + 1)$ when only boundaries change; DOM reordering costs $O(\text{moves})$ after reconciliation.
+**Optimizations:** Prefix and suffix trimming skip the unchanged ends in $O(\text{common boundary})$ time so appends, removals and single swaps avoid building a key map; matched rows are reused and only their index accessor changes, keeping DOM node identity and avoiding `createRow` cost; in the 2.0.6 fast paths a no-structural-change result keeps the mapped array identity (so downstream consumers do not re-run) and a small-move window bypasses the general map at the cost of an extra probe. **Complexity:** general path $O(n + m)$ time and $O(m)$ auxiliary space for the key map, where $n$ and $m$ are the old and new list lengths; prefix/suffix-trimmed updates are $O(\Delta + 1)$ when only boundaries change; DOM reordering costs $O(\text{moves})$ after reconciliation.
 
 The loop invariant (middle loop): every key in `new[start..i-1]` has exactly one live row whose index accessor equals its position. Prefix/suffix trimming makes the common cases (append, remove one, swap two) O(n) with few DOM moves; the DOM side then reorders existing nodes (`reconcileArrays` in `@solidjs/web`) instead of re-creating them. That is why the test can assert the _same_ `<li>` node moved.
 
-#### The real rc.19 `updateKeyedMap`, annotated
+#### The shipped `updateKeyedMap`, annotated
 
-The model above is the textbook version. The shipped implementation (`@solidjs/signals`, `updateKeyedMap`) adds several production details worth knowing in an interview:
+The model above is the textbook version. The shipped implementation (`@solidjs/signals`, `updateKeyedMap`, with the row logic in `updateKeyedRows`) adds several production details worth knowing in an interview:
 
-1. **Prefix skip** — walk from the start while old and new items are `===` (or equal by key). In custom-key mode the matched row's item accessor is updated (`write(rows[start], newItems[start])`).
+1. **Prefix skip** — walk from the start while old and new items are `===` (or equal by key). In custom-key mode the matched row's item accessor is updated (`writeRow(rows[start], newItems[start])`).
 2. **Suffix skip** — walk from the end the same way; matched rows are only _counted_ and land at commit, to avoid copying twice.
 3. **No structural change** — if every position matched at equal length (the usual result after `reconcile`), the mapped array **keeps its identity**, so downstream consumers do not re-run at all.
 4. **Small-move fast path** — for large changed windows (> 64 items) that shrank or kept length, it probes whether the middle item moved by at most ±32 positions; if so, a specialised routine handles "drag one row" moves without building a key map. (The source notes it is a separate function so it does not deoptimise the general path; "measured 2x on reverse".)
@@ -198,7 +198,7 @@ Why a factory: the returned component's identity is stable, so it composes with 
 
 `dynamic(source)` creates a memo over `source` and returns a component. Each instance renders the current answer: a component is called under a fresh owner, a tag name goes through the element runtime (`spread`, namespace tables). When the answer's identity changes, the previous instance's owner is disposed and the new one created; props flow through unchanged.
 
-Options from the rc.19 type docs:
+Options from the 2.0.6 type docs:
 
 | Option | Effect |
 | --- | --- |
@@ -311,7 +311,7 @@ Review checklist for the example: no destructured props; `props.initial` read wi
 
 ## 8. Then vs now
 
-| 1.x (≤ 1.9) | 2.0 RC | Migration notes |
+| 1.x (≤ 1.9) | 2.0 | Migration notes |
 | --- | --- | --- |
 | `<For>` (keyed by reference) + `<Index>` (by index) | `<For>` with `keyed`; `<Index>` removed | `<Index>` → `<For keyed={false}>`; callback args swap accessor-ness |
 | `indexArray` | `mapArray(…, { keyed: false })` |  |
@@ -382,7 +382,7 @@ Review checklist for the example: no destructured props; `props.initial` read wi
 - **Previous module:** [Module 03: Components, Props and DOM Templating](03-components-props-and-dom.md) explains compiled components and getter props that control-flow components build on.
 - **Next module:** [Module 05: Stores, Reconcile and Projections](05-stores-and-projections.md) moves from component tree structure to fine-grained application state.
 - **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — stop 4 of 10, completing the component and composition layer.
-- **Cross-track ownership:** [languages/typescript · Module 12 §4: Solid 2.0 (release candidate): primitives and components](../../../languages/typescript/modules/12-typing-ui-frameworks.md#4-solid-20-release-candidate-primitives-and-components) owns typing for control-flow components and `dynamic()`; this track adds keying, ownership and context lookup semantics.
+- **Cross-track ownership:** [languages/typescript · Module 12 §4: Solid 2.0: primitives and components](../../../languages/typescript/modules/12-typing-ui-frameworks.md#4-solid-20-primitives-and-components) owns typing for control-flow components and `dynamic()`; this track adds keying, ownership and context lookup semantics.
 - **Cross-track ownership:** [languages/javascript · Module 03 §4: Closures](../../../languages/javascript/modules/03-execution-contexts-scope-closures.md#4-closures) owns lexical closures; this track adds the rule that a control-flow callback body is an owner rather than a tracking scope.
 
 ---

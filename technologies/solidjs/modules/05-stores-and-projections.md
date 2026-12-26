@@ -1,6 +1,6 @@
 # Module 05 — Stores and Projections
 
-> **Executable proof:** [`examples/typescript/05-stores-and-projections.test.ts`](../examples/typescript/05-stores-and-projections.test.ts) (22 tests, real `solid-js@2.0.0-rc.19`).
+> **Executable proof:** [`examples/typescript/05-stores-and-projections.test.ts`](../examples/typescript/05-stores-and-projections.test.ts) (24 tests, real `solid-js@2.0.6`).
 >
 > Proxy and Reflect semantics (traps, invariants, identity) are owned by `languages/javascript` and are not re-explained here.
 
@@ -34,26 +34,26 @@ Proved: writing `s.a.x = 2` re-runs the memo that read `a.x` and not the one tha
 
 Reads lag writes exactly like signals: the setter stages, the commit applies ([Module 01](./01-reactive-core.md)). Writes are subject to the same owned-scope rule: no store writes in a component body, memo or effect compute.
 
-### 1.1 Inside the proxy (rc.19)
+### 1.1 Inside the proxy
 
-The store implementation's header comment (in `@solidjs/signals`) describes the representation exactly; here it is with the consequences you can observe:
+The store engine in `@solidjs/signals` describes itself as "a signal per touched key". Your raw object is the seed and the identity of a record, and it is never mutated. Every key that is tracked or written gets one core signal, which holds that key's whole state: the committed value, the staged value, holds and optimistic guesses. Release 2.0.5 introduced this representation; before it, each record kept a committed copy and a pending copy. The node kinds and the consequences you can observe:
 
 | Node kind | Created when | Read that subscribes to it | Proved |
 | --- | --- | --- | --- |
 | **leaf node** (one per key) | a key is read in a tracking scope or written | `store.a`, `store.list[0]` | one element read ignores writes to other elements |
 | **presence node** | `key in store` is read | `"nick" in store` tracks presence, not value | value change: no re-run; `delete`: re-run |
 | **container node** (`$TRACK`) | first structural read | `Object.keys`, `for…in`, iteration, `.length`, `map`/`filter` over an array, `deep()` | `Object.keys` memo ignores a value change, re-runs on a new key |
-| **deep witness** | `deep(store)` | every record reachable | M05 `deep` test |
+| **deep node** (`$DEEP`) | `deep(store)` | every record reachable | M05 `deep` test |
 
 Further mechanics:
 
-- **Nodes are lazy.** An object you put in a store and nobody reads costs no nodes. Reading a key with no leaf node outside a tracking scope reads the backing directly without creating anything ("node existence is unobservable").
-- **Copy-on-write backing.** The committed backing object is your object, shared until the first write privatises it (and its ancestor chain). Writes during a setter go to a _pending_ backing owned by the container node; the committed backing mutates at exactly one moment, the flush's commit. This is why reads lag writes for stores exactly as for signals, and why holds and optimistic overlays can park or revert a store write wholesale.
-- **Cost of a setter is O(written keys)**: the draft records which keys were touched (`touch(target, key)`), and only those leaves are staged and notified at commit. Array writes also touch `length`.
-- **Nested objects are wrapped on read.** `store.user` returns a proxy for the nested record; the same record always yields the same proxy while it is observed (identity is per record, which is what keyed `<For>` relies on).
+- **Nodes are lazy.** An object you put in a store and nobody reads costs no nodes. Reading a key outside a tracking scope reads the value directly and creates nothing.
+- **Writes are staged per key.** A write in a setter goes to the staged value of that key's signal, and the flush commits it like any signal write. This is why reads lag writes for stores exactly as for signals, and why holds and optimistic guesses can park or revert a store write key by key. The object you passed to `createStore` stays as it was, even after the commit (proved); use `snapshot(store)` to get the current plain data.
+- **Cost of a setter is O(written keys)**: only the keys the draft wrote are staged and notified. Array writes also update `length`.
+- **Nested objects are wrapped on read.** `store.user` returns a proxy for the nested record; the same record always yields the same proxy (identity is per record, which is what keyed `<For>` relies on).
 - **Only plain objects and arrays are wrapped** (`isWrappable`). A `Map`, `Set`, `Date` or class instance is stored and returned as-is (proved: `store.m === m`): reading it is tracked as one leaf, but its internal mutations (`map.set`) are invisible to Solid. Store such values immutably (replace the `Map` in a setter) or model them as plain records.
 - **Writes outside a draft are refused** in the `set`/`deleteProperty` traps (`STORE_WRITE_OUTSIDE_SETTER`), and a write to `__proto__` is dropped as a prototype-pollution guard (proved: neither `Object.prototype` nor the store's prototype changes). This matters when a setter spreads untrusted JSON into the draft.
-- **Unobserved slots are released.** When the last reader of a leaf goes away, the slot node is released (`slotUnobservedHook`). That is the mechanism behind the M05 observation that only _observed_ rows are guaranteed to keep proxy identity across `reconcile`.
+- **Unobserved nodes are released.** When the last reader of a key goes away and the raw object already holds the same value, the node is dropped; the next read creates it again from the raw object. A key whose committed value differs from the raw object keeps its node.
 
 ```mermaid
 flowchart TB
@@ -63,9 +63,9 @@ flowchart TB
     T -->|"ownKeys / length / iterate"| K["container node R.$TRACK"]
     T -->|"value is an object"| W["wrap → proxy of child record"]
   end
-  S["setter draft"] -->|"set / delete trap: touch(key)"| PB["pending backing (CoW)"]
-  PB -->|"flush commit"| CB["committed backing"]
-  CB -->|"notify touched leaves / presence / container"| Subs["subscribers"]
+  S["setter draft"] -->|"set / delete trap"| PB["staged value of the key's signal"]
+  PB -->|"flush commit"| CB["committed value of the key's signal"]
+  CB -->|"notify leaf / presence / container readers"| Subs["subscribers"]
 ```
 
 ## 2. Draft-first setters
@@ -106,7 +106,7 @@ The return form does **no keyed reconciliation**. For keyed diffs use `reconcile
 | `setStore("nickname", undefined)` (delete) | `delete s.nickname` (proved) |
 | `setStore(produce((s) => …))` | `setStore((s) => …)` |
 
-`storePath(...path, value)` produces a draft function from the 1.x path syntax (ranges, filter functions, `storePath.DELETE`) and can be mixed freely with draft writes (proved: marking all undone todos done). **Verified detail:** in rc.19 `storePath` is exported by `@solidjs/signals` but **not re-exported by `solid-js`**; import it from `@solidjs/signals` (which `solid-js` already depends on), or prefer plain draft code.
+`storePath(...path, value)` produces a draft function from the 1.x path syntax (ranges, filter functions, `storePath.DELETE`) and can be mixed freely with draft writes (proved: marking all undone todos done). **Verified detail:** in 2.0.6 `storePath` is exported by `@solidjs/signals` but **not re-exported by `solid-js`**; import it from `@solidjs/signals` (which `solid-js` already depends on), or prefer plain draft code.
 
 ### 2.3 Transactions are synchronous
 
@@ -128,7 +128,7 @@ setStore((s) => {
 - `key = null` merges **positionally**: index _n_ of the new array into index _n_ of the old (proved: slot 0 keeps its identity, `v` becomes 9). This replaces 1.x `reconcile(v, { key: null, merge: true })`; merge semantics are always on in 2.0.
 - Only changed leaves notify (proved: the memo reading the row whose `done` flipped re-ran).
 
-**Identity subtlety (observed in rc.19).** A row that something is observing (a `<For>` row, a memo) keeps its identity across `reconcile`, including across reorders (proved with a memo that holds row 1). A proxy you grabbed _outside_ any tracking scope and that nobody observes may not be the same object afterwards: the store releases unobserved slot nodes. Compare rows through the reactive graph, not through stale references held in plain variables.
+**Identity subtlety.** `reconcile` keeps a row's proxy when it can pair the old row with the new one. Two cases differ (both proved). Called on the list itself (`reconcile(rows, "id")(draft.rows)`), it pairs the rows by key whether or not anything observes them. Called on an ancestor (`reconcile({ rows }, "id")` on the whole store), it goes down only into the parts that something observes: a list that nobody reads in a tracking scope is replaced, and a row proxy you kept in a plain variable stays on the old data. Compare rows through the reactive graph or by id, not through references held in plain variables.
 
 **Do not keep mutating an object you handed to a store.** The store stores that object as its record. Mutating it afterwards bypasses the setter, so nobody is notified; assigning the _same_ reference again is not a change either (proved: the subscriber still sees `"a"`). Pass a fresh object (`{ ...next }`). This bites test fixtures and caches that reuse one response object.
 
@@ -272,7 +272,7 @@ Why each choice: the map makes single-entity edits touch one leaf; `order` chang
 | Operation | Cost | Notes |
 | --- | --- | --- |
 | tracked read `store.a.b` | O(path length) proxy traps + O(1) per node (created once) | nested records are wrapped on first access |
-| untracked read of an unobserved key | O(1), no node | reads the backing directly |
+| untracked read of an unobserved key | O(1), no node | reads the value directly |
 | setter | O(keys written) + notification of their subscribers | untouched keys cost nothing |
 | return-form setter (shallow) | O(top-level keys) or O(array length) | index-by-index replacement; no key map |
 | `reconcile(data, key)` | O(n) with a key → index map, recursing into changed records only | unchanged leaves are not notified |
@@ -300,7 +300,7 @@ flowchart TD
 
 ## 8. Then vs now
 
-| 1.x (≤ 1.9) | 2.0 RC | Why | Migration |
+| 1.x (≤ 1.9) | 2.0 | Why | Migration |
 | --- | --- | --- | --- |
 | `import { createStore } from "solid-js/store"` | `from "solid-js"` | stores are core | rewrite imports |
 | path setters `setStore("a", "b", v)` | draft setter | one ergonomic form, still fine-grained | §2.2 table, or `storePath` |
@@ -314,10 +314,10 @@ flowchart TD
 
 ### 8.1 Then vs now: store internals
 
-|  | 1.x (`solid-js/store`) | 2.0 RC |
+|  | 1.x (`solid-js/store`) | 2.0 |
 | --- | --- | --- |
-| Node creation | per-property signals created lazily on tracked read (`$NODE` maps) | leaf, presence, container and deep-witness nodes, lazily, on read _or write_ |
-| Writes | applied to the raw object immediately, then notified (sync unless batched) | staged on a copy-on-write pending backing; committed at the flush |
+| Node creation | per-property signals created lazily on tracked read (`$NODE` maps) | leaf, presence, container and deep nodes, lazily, on read _or write_ |
+| Writes | applied to the raw object immediately, then notified (sync unless batched) | staged on the key's signal and committed at the flush; the raw object is never mutated |
 | Structure tracking | `$SELF`/`$TRACK` node per object | container node (`$TRACK`) for keys/length/iteration; separate presence nodes for `in` |
 | Mutation API | path setters, `produce`, `createMutable` | draft setter only (plus optional `storePath`) |
 | Deep tracking | `trackDeep` from `@solid-primitives/deep` (community) | `deep()` in core |
@@ -341,11 +341,11 @@ flowchart TD
 
 ## Study Cases: Common Failure Modes vs. Production Practice
 
-**Case 1: Comparing an unobserved store proxy across `reconcile`**
+**Case 1: Comparing an unobserved store proxy after `reconcile` on an ancestor**
 
 - **Naive assumption / failure mode:** Code grabs a row proxy from a store into a plain variable or `Map` key before a server refresh and later compares it by identity with the reconciled row, assuming all proxies survive forever.
-- **Mechanism and observable signal:** Store releases unobserved slot nodes, so only rows something is observing are guaranteed to keep proxy identity across `reconcile`; the stale variable fails `===` or lookup even though the row's data is still in the store and reactive readers see the correct row.
-- **Production practice and trade-off:** Key rows by stable ids and read them through the store inside reactive scopes rather than retaining proxy references; id-based lookup is slightly more verbose but survives reclamation, while holding proxies alive would pin store nodes.
+- **Mechanism and observable signal:** A refresh that reconciles the whole store goes down only into observed parts, so a list nobody reads in a tracking scope is replaced; the stale variable fails `===` and keeps showing the old field values, while every later read through the store sees the new row.
+- **Production practice and trade-off:** Key rows by stable ids and read them through the store inside reactive scopes instead of keeping proxy references, or reconcile the list itself instead of an ancestor; an id lookup is slightly more verbose, but it does not depend on who observes the list.
 
 **Case 2: In-place mutation in a shallow store**
 

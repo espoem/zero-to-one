@@ -1,5 +1,5 @@
 /**
- * Module 07 — Actions, transactions and optimistic state (real solid-js rc.19).
+ * Module 07 — Actions, transactions and optimistic state (real solid-js 2.0.6).
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import {

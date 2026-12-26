@@ -92,7 +92,7 @@ Apply these requirements when creating or updating any topic module:
 ## Version Currency
 
 1. Target the latest stable release of every language, runtime, framework, and tool. Verify each version against a primary source (official release notes, the package registry, or upstream tags) at the time of writing. Never rely on model memory for versions. The default targets for new algorithm and general implementations are TypeScript 7.1, Python 3.15 via `uv`, and the latest stable Scala 3 release.
-2. Release candidates and previews are taught only when the track is explicitly about them (e.g., SolidJS 2.0 RC). Label them clearly.
+2. Release candidates and previews are taught only when the track is explicitly about them (e.g., a migration track for an announced major version). Label them clearly.
 3. **Teach the latest version, and compare with earlier ones where practice changed.** Whenever recommended practice, defaults, APIs, or semantics differ from earlier versions still common in production, add a **"Then vs now"** comparison with:
    - the old approach, the version range it applied to, and why it changed;
    - the current approach, with side-by-side code where useful;

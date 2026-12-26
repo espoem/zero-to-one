@@ -1,10 +1,10 @@
 # SolidJS 2.0
 
-A zero-to-one track on **Solid 2.0** (release candidate): fine-grained reactivity, the 2.0 async and transaction model, full-stack rendering with `@solidjs/vite-plugin` start mode, and migration from Solid 1.x. It is also the repository's single home of the **React vs Solid** comparison.
+A zero-to-one track on **Solid 2.0**: fine-grained reactivity, the 2.0 async and transaction model, full-stack rendering with `@solidjs/vite-plugin` start mode, and migration from Solid 1.x. It is also the repository's single home of the **React vs Solid** comparison.
 
-> **Release-candidate track.** Solid 2.0 has no GA date; the official docs (<https://v2.solidjs.com>) say "APIs may change before the stable release". Everything here is pinned to `2.0.0-rc.19` and re-verified on each bump.
+> **Version.** Solid 2.0 has been stable since 2026-11-17. Everything here is pinned to `2.0.6` and re-verified on each bump. `@solidjs/testing-library` is the one release candidate in the setup: it has no stable version for Solid 2 yet.
 
-**Verified against** `solid-js` / `@solidjs/signals` / `@solidjs/web` / `@solidjs/compiler` **2.0.0-rc.19**, `@solidjs/vite-plugin` **3.0.0-next.52**, `@solidjs/testing-library` **1.0.0-rc.2**, `solid-js` **1.9.17** (comparison only), Vite **8.3.5**, Vitest **5.0.5**, jsdom **30.1.3**, TypeScript 7.1.2, Node **26.12.1** on **2026-12-21**.
+**Verified against** `solid-js` / `@solidjs/signals` / `@solidjs/web` **2.0.6**, `@solidjs/compiler` **2.0.5**, `@solidjs/vite-plugin` **3.0.1**, `@solidjs/testing-library` **1.0.0-rc.2**, `solid-js` **1.9.17** (comparison only), Vite **8.3.5**, Vitest **5.0.5**, jsdom **30.1.3**, TypeScript 7.1.2, Node **26.12.1** on **2026-12-27**.
 
 ## Prerequisites
 
@@ -59,12 +59,12 @@ Every test runs against the **real published packages**: there is no shim layer.
 
 | Exam / format | Vendor | Guide | Targets | Status | Format |
 | --- | --- | --- | --- | --- | --- |
-| Experienced frontend interview (Solid) | none (industry format) | [exams/README.md](./exams/README.md) | Solid 2.0 RC (answers name 1.x equivalents) | n/a | 60-question bank (single, multi, scenario, hands-on with test verification), 25-question / 45-minute mock screen + 20-minute hands-on, scoring key |
+| Experienced frontend interview (Solid) | none (industry format) | [exams/README.md](./exams/README.md) | Solid 2.0 (answers name 1.x equivalents) | n/a | 60-question bank (single, multi, scenario, hands-on with test verification), 25-question / 45-minute mock screen + 20-minute hands-on, scoring key |
 
 ## Sources
 
-- Solid 2.0 RFCs and migration guide: <https://github.com/solidjs/solid/tree/next/documentation/solid-2.0>
-- Package cheatsheet and skills shipped in `solid-js@2.0.0-rc.19` (`CHEATSHEET.md`, `skills/solid-2.0`, `skills/reactivity-diagnostics`, `diagnostics.json`)
-- Solid 2.0 docs (RC): <https://v2.solidjs.com>; Solid 1.x docs: <https://docs.solidjs.com>
+- Solid 2.0 RFCs and migration guide: <https://github.com/solidjs/solid/tree/main/documentation/solid-2.0>
+- Package cheatsheet and skills shipped in `solid-js@2.0.6` (`CHEATSHEET.md`, `skills/solid-2.0`, `skills/reactivity-diagnostics`, `diagnostics.json`)
+- Solid 2.0 docs: <https://docs.solidjs.com>; Solid 1.x docs: <https://v1.solidjs.com>
 - `@solidjs/vite-plugin` README (start mode, SSR, testing, diagnostics)
 - TC39 Signals proposal (Stage 1): <https://github.com/tc39/proposal-signals>

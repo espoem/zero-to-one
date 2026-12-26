@@ -1,6 +1,6 @@
 # Module 02 — Effects, Lifecycle and the Invariants That Keep the Graph Honest
 
-> **Executable proof:** [`examples/typescript/02-effects-and-lifecycle.test.tsx`](../examples/typescript/02-effects-and-lifecycle.test.tsx). Every claim marked "proved" below is an assertion in that suite, run against `solid-js@2.0.0-rc.19` (development build, so diagnostics are live).
+> **Executable proof:** [`examples/typescript/02-effects-and-lifecycle.test.tsx`](../examples/typescript/02-effects-and-lifecycle.test.tsx). Every claim marked "proved" below is an assertion in that suite, run against `solid-js@2.0.6` (development build, so diagnostics are live).
 
 [Module 01](./01-reactive-core.md) built the pure part of the graph: sources and computations. This module covers the _impure_ edge of the graph, where reactive values leave the system as DOM writes, network calls, timers and logs. Solid 2.0 redesigned this edge more than anything else: effects are split into two halves, lifecycle hooks were renamed and narrowed, and a set of dev-mode diagnostics now enforce the rules that 1.x left to discipline.
 
@@ -76,7 +76,7 @@ sequenceDiagram
 
 ### 1.2.1 Inside the scheduler
 
-An effect is a computed node with a type tag: `EFFECT_RENDER = 1` or `EFFECT_USER = 2` (constants in `@solidjs/signals`). Its compute half lives in the dirty heap like any memo ([Module 01 §2.2](./01-reactive-core.md#22-the-rc19-implementation-annotated)); when the compute finishes, the apply half is not called directly but **enqueued** on the queue for its type. After the heap drains and staged values commit, `GlobalQueue.flush()` runs `this.run(EFFECT_RENDER)` and then `this.run(EFFECT_USER)`. Two consequences proved in the suite:
+An effect is a computed node with a type tag: `EFFECT_RENDER = 1` or `EFFECT_USER = 2` (constants in `@solidjs/signals`). Its compute half lives in the dirty heap like any memo ([Module 01 §2.2](./01-reactive-core.md#22-the-implementation-annotated)); when the compute finishes, the apply half is not called directly but **enqueued** on the queue for its type. After the heap drains and staged values commit, `GlobalQueue.flush()` runs `this.run(EFFECT_RENDER)` and then `this.run(EFFECT_USER)`. Two consequences proved in the suite:
 
 - **Queue order beats creation order.** An effect created _before_ a render effect still applies _after_ it (`["render 1", "user 1"]`).
 - **Apply waits for readiness.** If the compute half read a pending async value, the node is not ready and its apply is not enqueued; it runs once the value lands (proved: no `apply` until the deferred resolves, then `apply 7`). Effects therefore never act on half-loaded data; this is what lets async holds work ([Module 06](./06-colorless-async.md)).
@@ -185,7 +185,7 @@ createEffect(
 
 **Derived state is not an effect.** `createEffect(() => a() + b(), (sum) => setTotal(sum))` is a relay: readers of `total` run twice per change, the second time torn. Use `createMemo`. The attribution engine reports it as `EFFECT_RELAY_TEAR` ([Module 09](./09-testing-debugging-performance.md)).
 
-**Never create primitives in apply.** The apply half is unowned, so a memo or effect created there could never be disposed; rc.19 throws `PRIMITIVE_IN_EFFECT_CALLBACK` (proved). Create primitives in the component body, or create a nested root in the body and drive it from the effect.
+**Never create primitives in apply.** The apply half is unowned, so a memo or effect created there could never be disposed; 2.0.6 throws `PRIMITIVE_IN_EFFECT_CALLBACK` (proved). Create primitives in the component body, or create a nested root in the body and drive it from the effect.
 
 ### 1.7 Choosing where code goes
 
@@ -211,11 +211,11 @@ Rule of thumb from the RFCs: **effects are for leaving the reactive system**. If
 | `createEffect(compute, apply)` | split | everything in app code | canonical |
 | `createRenderEffect(compute, apply)` | split, render phase, sync at creation | renderer plumbing, custom DOM bindings | advanced |
 | `createReaction(effectFn)` | returns `track(fn)`; fires **once** per arm | "notify me the next time X changes", custom primitives | advanced |
-| `createTrackedEffect(fn)` | single callback, tracks inside it | 1.x migration only | **`@deprecated` in rc.19** |
+| `createTrackedEffect(fn)` | single callback, tracks inside it | 1.x migration only | **`@deprecated` in 2.0.6** |
 
 `createReaction` is one-shot: after it fires, it does nothing until you call `track(...)` again (proved: second change logs nothing; after re-arming, the next change logs). Re-arming inside the callback gives a continuous listener with explicit control over what is tracked each time.
 
-`createTrackedEffect` is marked `@deprecated` in the rc.19 type declarations ("Do not use in new code"). It runs beside user effects after values commit, never holds a transition, cannot observe a write staged earlier in the same flush by a signal it has not read yet, and may run several times for one change or tear. It survives only to ease 1.x migration. Inside it you cannot create primitives (`PRIMITIVE_IN_FORBIDDEN_SCOPE`), call `onCleanup` (`CLEANUP_IN_FORBIDDEN_SCOPE`) or call `flush()`.
+`createTrackedEffect` is marked `@deprecated` in the 2.0.6 type declarations ("Do not use in new code"). It runs beside user effects after values commit, never holds a transition, cannot observe a write staged earlier in the same flush by a signal it has not read yet, and may run several times for one change or tear. It survives only to ease 1.x migration. Inside it you cannot create primitives (`PRIMITIVE_IN_FORBIDDEN_SCOPE`), call `onCleanup` (`CLEANUP_IN_FORBIDDEN_SCOPE`) or call `flush()`.
 
 ## 3. Lifecycle
 
@@ -269,11 +269,11 @@ const select = (id: string) => {
 };
 ```
 
-Proved in the suite: the callback has not run synchronously, runs after the scheduled microtask flush, sees the frame's inline write (`n=1`), and its own write lands. In rc.19 an explicit `flush()` does not run pending `onFlush` callbacks; they run with the scheduled flush (observed while writing the suite, not a documented guarantee). Call it from event handlers and effect callbacks. In an owned scope it still runs but warns `ON_FLUSH_IN_OWNED_SCOPE` (proved). `queueMicrotask` is not a substitute: queued before the frame's first write, it runs _before_ that flush and its write joins the hold.
+Proved in the suite: the callback has not run synchronously, runs after the scheduled microtask flush, sees the frame's inline write (`n=1`), and its own write lands. In 2.0.6 an explicit `flush()` does not run pending `onFlush` callbacks; they run with the scheduled flush (observed while writing the suite, not a documented guarantee). Call it from event handlers and effect callbacks. In an owned scope it still runs but warns `ON_FLUSH_IN_OWNED_SCOPE` (proved). `queueMicrotask` is not a substitute: queued before the frame's first write, it runs _before_ that flush and its write joins the hold.
 
 ## 4. Invariants enforced in development
 
-The 2.0 dev build turns the rules of Modules 01–02 into coded diagnostics. Each has a severity: **error** (throws), **warn** (`console.warn`), or **info** (structured channel only). Each prints `[CODE] message`, an `in <App> › <Child> › effect` owner path and, when the compiler recorded locations, an `at src/File.tsx:18:3` line. The first report of a code links to `https://v2.solidjs.com/reference/solid-js/diagnostics/<code>` and to the `reactivity-diagnostics` skill shipped in `node_modules/solid-js/skills/`.
+The 2.0 dev build turns the rules of Modules 01–02 into coded diagnostics. Each has a severity: **error** (throws), **warn** (`console.warn`), or **info** (structured channel only). Each prints `[CODE] message`, an `in <App> › <Child> › effect` owner path and, when the compiler recorded locations, an `at src/File.tsx:18:3` line. The first report of a code links to `https://docs.solidjs.com/reference/solid-js/diagnostics/<code>` and to the `reactivity-diagnostics` skill shipped in `node_modules/solid-js/skills/`.
 
 | Code | Severity | Fires when | Fix | Proved |
 | --- | --- | --- | --- | --- |
@@ -327,7 +327,7 @@ flowchart LR
 
 ## 5. Then vs now
 
-| 1.x (≤ 1.9) | 2.0 RC | Why it changed | Migration |
+| 1.x (≤ 1.9) | 2.0 | Why it changed | Migration |
 | --- | --- | --- | --- |
 | `createEffect(() => { el.title = t(); })` | `createEffect(() => t(), (v) => { el.title = v; })` | dependency picture before side effects; async holds | move every read into compute; return plain values, not store proxies |
 | `createEffect(on(dep, fn, { defer: true }))` | `createEffect(() => dep(), fn, { defer: true })` | split effects make explicit deps the default | delete `on` |
@@ -339,7 +339,7 @@ flowchart LR
 
 ### 5.1 Then vs now: lifecycle timing
 
-|  | 1.x | 2.0 RC |
+|  | 1.x | 2.0 |
 | --- | --- | --- |
 | `onMount` / `onSettled` timing | after the component's first render was inserted (synchronously after mount, before async data) | after the owner's work has **settled**, including pending async reads under it |
 | Effect timing vs DOM | effects queued after render; `createRenderEffect` ran during render | same split, but effects never apply over not-ready data (they wait) |
@@ -450,5 +450,5 @@ It tracks inside the same callback that performs side effects, so it cannot know
 
 <details><summary>10. Why can't an effect's apply half create a memo?</summary>
 
-The apply half runs unowned (it is imperative code, like an event handler). A primitive created there would have no owner to dispose it, so rc.19 throws `PRIMITIVE_IN_EFFECT_CALLBACK`. Create primitives in the component body and only use them in apply.
+The apply half runs unowned (it is imperative code, like an event handler). A primitive created there would have no owner to dispose it, so 2.0.6 throws `PRIMITIVE_IN_EFFECT_CALLBACK`. Create primitives in the component body and only use them in apply.
 </details>

@@ -1,5 +1,5 @@
 /**
- * Module 02 — Effects, lifecycle and invariants (real solid-js rc.19 dev build).
+ * Module 02 — Effects, lifecycle and invariants (real solid-js 2.0.6 dev build).
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import {

@@ -14,12 +14,12 @@ test('React 19 typing tests compile (including every @ts-expect-error negative)'
   assert.equal(r.status, 0, r.output);
 });
 
-test('Solid 2.0 RC typing tests compile (including every @ts-expect-error negative)', () => {
+test('Solid 2.0 typing tests compile (including every @ts-expect-error negative)', () => {
   const r = runTsc(['-p', '.'], path.join(here, 'solid'));
   assert.equal(r.status, 0, r.output);
 });
 
-test("Solid 1.x jsxImportSource 'solid-js' no longer resolves a JSX runtime in 2.0 RC", () => {
+test("Solid 1.x jsxImportSource 'solid-js' no longer resolves a JSX runtime in 2.0", () => {
   const r = runTsc(['-p', '.'], path.join(here, 'fixtures', 'solid-old-jsx-source'));
   assert.notEqual(r.status, 0);
   assert.ok(r.codes.includes('TS2875'), r.output); // "requires the module path 'solid-js/jsx-runtime'"

@@ -1,9 +1,8 @@
 /**
- * Module 12 — Typing Solid 2.0 (release candidate, solid-js 2.0.0-rc.19).
+ * Module 12 — Typing Solid 2.0 (solid-js 2.0.6).
  *
  * Type test only: `tsc -p examples/12-typing-ui-frameworks/solid` must pass.
  * Runtime semantics (run-once components, batching, ownership) belong to technologies/solidjs.
- * Solid 2.0 is a release candidate; these signatures are pinned to rc.19 and may change.
  */
 import {
   action,
