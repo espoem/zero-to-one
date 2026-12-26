@@ -198,7 +198,7 @@ export class DurableObjectActor {
     return this.id;
   }
 
-  // SQLite transaction simulation
+  // Asynchronous transaction with staged writes. transactionSync() takes a synchronous callback instead.
   async sqlTransaction<R>(
     operation: (tx: {
       get: (k: string) => string | undefined;
