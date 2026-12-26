@@ -183,23 +183,30 @@ Content-Security-Policy: script-src 'nonce-rAnd0m123' 'strict-dynamic'; object-s
 
 ### Fetch Metadata Headers (Sec-Fetch-*)
 
-Modern browsers append unforgeable HTTP headers to all outgoing requests providing environmental context:
+Modern browsers add HTTP headers that describe the origin of the request. A script in a page cannot change them. Browsers send them only to trustworthy URLs, which means HTTPS or localhost:
 
 - `Sec-Fetch-Site`: `same-origin`, `same-site`, `cross-site`, or `none`.
 - `Sec-Fetch-Mode`: `cors`, `navigate`, `nested-navigate`, `no-cors`.
 - `Sec-Fetch-Dest`: `document`, `image`, `script`, `empty`.
 
-A backend server can enforce a bulletproof, zero-token CSRF defense middleware simply by checking:
+A server can use them for a CSRF defense without tokens. Accept a state-changing request only from the own origin:
 
 ```typescript
-// Reject all cross-site state-changing API mutations
 if (req.method !== 'GET' && req.method !== 'HEAD') {
   const site = req.headers['sec-fetch-site'];
-  if (site === 'cross-site') {
-    return res.status(403).json({ error: 'Cross-site request rejected' });
-  }
+  const allowed = site
+    ? site === 'same-origin' || site === 'none' // none: started by the user, not by a page
+    : !req.headers.origin || req.headers.origin === OWN_ORIGIN; // no Fetch Metadata
+  if (!allowed) return res.status(403).json({ error: 'Request of another origin rejected' });
 }
 ```
+
+Two shortcuts make this check weaker:
+
+- **Rejecting only `cross-site`** accepts `same-site`, so a taken-over subdomain such as `blog.example.com` can still send the request. `SameSite` cookies do not stop it either (§4). If another subdomain must call this API, allow its exact origin and not the whole site.
+- **Accepting every request without the header** leaves out old browsers and pages without HTTPS, because browsers send these headers only to trustworthy URLs. Compare `Origin` in this case. If both headers are missing, the client is almost certainly not a browser, so it has no cookies of a victim.
+
+The check does not help when a `GET` changes data, and it does not stop XSS, because an injected script has the own origin.
 
 **PCI-DSS v4.0 Requirement 6.4.3** applies the same integrity discipline to payment pages: every script executed in the consumer's browser must be inventoried, authorized with a documented business justification, and integrity-verified (for example with Subresource Integrity (SRI) hashes or CSP nonces) to detect unauthorized script modification and prevent web-skimming (Magecart) attacks.
 
@@ -302,7 +309,7 @@ The lookup binds the token to one session, length rejection prevents out-of-boun
 ## Expert and Niche Boundary Cases
 
 - **`__Host-` cookie with Domain or wrong Path — Trigger:** A script sets `__Host-session` with a Domain attribute, without Secure, or with `Path=/app`. **Observable signal:** Serialization returns invalid with the specific prefix violation and emits no header. **Blast radius:** If accepted, a sibling subdomain could toss an attacker-controlled session cookie into the parent domain. **Decision/containment rule:** Reject invalid prefixed cookies at issuance and validate prefix invariants in tests whenever cookie serialization changes. Proof: [`../examples/05-session-and-cookie-security.test.ts`](../examples/05-session-and-cookie-security.test.ts) › `"enforces strict RFC 6265bis __Host- cookie prefix validation rules"` — asserts a valid host cookie and rejection of Domain, missing Secure, and non-root Path variants.
-- **Cross-site state-changing request with Fetch Metadata — Trigger:** A POST reaches an endpoint with `Sec-Fetch-Site: cross-site`. **Observable signal:** The guard returns `allow: false` with the cross-site reason, while same-origin/same-site POST and cross-site GET remain allowed. **Blast radius:** Without the guard, a malicious site could trigger state changes with the victim's ambient cookie. **Decision/containment rule:** Reject cross-site unsafe methods at the edge but keep safe GET/HEAD available for navigation. Proof: [`../examples/05-session-and-cookie-security.test.ts`](../examples/05-session-and-cookie-security.test.ts) › `"enforces Fetch Metadata (Sec-Fetch-Site) zero-token CSRF defense"` — asserts the cross-site POST denial and allow decisions for GET and same-origin/same-site POST.
+- **State-changing request from a sibling subdomain — Trigger:** A POST reaches an endpoint with `Sec-Fetch-Site: same-site`, sent by a taken-over sibling subdomain. **Observable signal:** The guard returns `allow: false`, while a same-origin POST and a cross-site GET remain allowed. **Blast radius:** Without the guard, the sibling could trigger state changes with the victim's ambient cookie. **Decision/containment rule:** Reject unsafe methods from every other origin at the edge but keep safe GET/HEAD available for navigation. Proof: [`../examples/05-session-and-cookie-security.test.ts`](../examples/05-session-and-cookie-security.test.ts) › `"rejects a POST from a sibling subdomain, which SameSite cookies do not stop"` — asserts that the guard denies the same-site POST.
 - **Synchronizer token for an unknown or tampered session — Trigger:** A submitted CSRF token is paired with an unknown session id, or differs from the stored token for a valid session. **Observable signal:** Verification returns false for the unknown session and for the tampered token and true only for the exact stored token. **Blast radius:** A token accepted without a matching session would allow a forged state-changing request from another session. **Decision/containment rule:** Bind every token to a server-side session and compare in constant time after length checks. Proof: [`../examples/05-session-and-cookie-security.test.ts`](../examples/05-session-and-cookie-security.test.ts) › `"verifies Anti-CSRF Synchronizer tokens with constant-time equality"` — asserts true for the issued token and false for a tampered token and an unknown session.
 
 ## Continuity
@@ -326,7 +333,7 @@ When a cookie specifies a `Domain` attribute (e.g. `Set-Cookie: name=val; Domain
 
 <details><summary>3. Explain how Fetch Metadata headers (`Sec-Fetch-Site`) allow an API server to prevent CSRF without managing per-session synchronizer tokens.</summary>
 
-Fetch Metadata headers are generated directly by the browser's network stack and cannot be overridden by JavaScript or malicious forms. For any outgoing HTTP request, the browser includes `Sec-Fetch-Site: same-origin`, `same-site`, or `cross-site`. When receiving a state-changing API request (`POST`, `PUT`, `DELETE`), the server simply inspects `req.headers['sec-fetch-site']`. If the value is `cross-site`, the server knows with 100% cryptographic browser certainty that the request was triggered by an external website (such as `evil.com`), and instantly rejects the request with HTTP 403 Forbidden. This eliminates the operational overhead of generating and validating synchronizer tokens for API endpoints.
+Fetch Metadata headers are generated directly by the browser's network stack and cannot be overridden by JavaScript or malicious forms. For each request to a trustworthy URL (HTTPS or localhost), the browser includes `Sec-Fetch-Site` with `same-origin`, `same-site`, `cross-site`, or `none`. When receiving a state-changing API request (`POST`, `PUT`, `DELETE`), the server simply inspects `req.headers['sec-fetch-site']`. It accepts `same-origin` and `none` (started by the user) and rejects the rest with HTTP 403. `same-site` must be rejected too, because a taken-over sibling subdomain sends it. If the header is missing, the server compares `Origin`. The certainty comes from the browser and not from cryptography: a program outside a browser can send any value, but it does not have the cookies of the victim.
 </details>
 
 <details><summary>4. Why does configuring `Access-Control-Allow-Origin: *` fail to work when client requests include `credentials: "include"`?</summary>

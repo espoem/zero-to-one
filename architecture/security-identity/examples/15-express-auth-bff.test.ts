@@ -138,17 +138,20 @@ describe('Module 15: Express 5 OAuth 2.1 BFF & RFC 8725 Resource API', async () 
     assert.deepEqual(await mixupRes.json(), { error: 'issuer_mixup_detected' });
 
     const { cookiePair } = await loginViaBff();
-    const csrfRes = await fetch(`${bffHost.baseUrl}/bff/orders`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        cookie: cookiePair,
-        'sec-fetch-site': 'cross-site',
-      },
-      body: JSON.stringify({ item: 'evil' }),
-    });
-    assert.equal(csrfRes.status, 403);
-    assert.deepEqual(await csrfRes.json(), { error: 'cross_site_csrf_blocked' });
+    const foreignHeaders: Record<string, string>[] = [
+      { 'sec-fetch-site': 'cross-site' },
+      { 'sec-fetch-site': 'same-site' }, // a sibling subdomain
+      { origin: 'https://evil.example' }, // a browser without Fetch Metadata
+    ];
+    for (const foreign of foreignHeaders) {
+      const csrfRes = await fetch(`${bffHost.baseUrl}/bff/orders`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie: cookiePair, ...foreign },
+        body: JSON.stringify({ item: 'evil' }),
+      });
+      assert.equal(csrfRes.status, 403);
+      assert.deepEqual(await csrfRes.json(), { error: 'cross_site_csrf_blocked' });
+    }
 
     const asyncErrRes = await fetch(`${bffHost.baseUrl}/bff/async-boom`);
     assert.equal(asyncErrRes.status, 500);
