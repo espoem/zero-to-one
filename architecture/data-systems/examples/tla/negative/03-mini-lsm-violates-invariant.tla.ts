@@ -1,5 +1,5 @@
 // Seeded-bug negative spec: compacting SSTables newest-to-oldest lets stale entries overwrite newer ones (expected exit 12).
-// Bounds: memtableThreshold = 2, keys in {'a', 'b'}, values in {'x', 'y'}, at most 5 operations (put, delete, compact). Unmodeled: WAL crash replay, leveled SSTable size tiers, concurrent flushes, and Bloom false-positive rate sizing.
+// Bounds: memtableThreshold = 2, keys in {'a', 'b'}, values in {'x', 'y'}, at most 5 operations (put, delete, flush, compact). Unmodeled: WAL crash replay, leveled SSTable size tiers, concurrent flushes, and Bloom false-positive rate sizing.
 // Implementation: architecture/data-systems/examples/lib/mini-lsm.ts (MiniLSM).
 import { MiniLSM } from './mutants/mini-lsm.ts';
 
@@ -18,6 +18,12 @@ export const deleteKey = (k: 'a' | 'b') => {
   if (steps >= 5) return;
   lsm.delete(k);
   model.set(k, null);
+  steps += 1;
+};
+
+export const flush = () => {
+  if (steps >= 5) return;
+  lsm.flush();
   steps += 1;
 };
 

@@ -51,6 +51,14 @@ export const release = (who: 'job-a' | 'job-b') => {
   steps = (steps + 1) as 0 | 1 | 2 | 3;
 };
 
+/** An operator removes a lock by its ID, for example after a crash of its job. */
+export const forceUnlock = (who: 'job-a' | 'job-b') => {
+  if (steps >= 3) return;
+  manager.forceUnlock(`${who}-lock`);
+  if (lockOwner === who) lockOwner = 'none';
+  steps = (steps + 1) as 0 | 1 | 2 | 3;
+};
+
 export const write = (expected: 10 | 11, lineage: 'main' | 'foreign') => {
   if (steps >= 3) return;
   const proposedSerial = (expected + 1) as 11 | 12;
@@ -65,7 +73,7 @@ export const write = (expected: 10 | 11, lineage: 'main' | 'foreign') => {
 };
 
 // Invariant: [Module 06 §4](../../../../modules/06-state-internals-and-backends.md#4-remote-backends--distributed-concurrency-locking)
-// State serial never regresses below the highest accepted serial, lineage stays immutable, and at most one lock owner exists.
+// State serial never regresses below the highest accepted serial, lineage stays immutable, at most one lock owner exists, and a forced unlock removes only the lock with the given ID.
 export const stateCasMaintainsMonotonicSerial = (): boolean => {
   if (violation) return false;
   const stored = manager.readState(stateKey);
