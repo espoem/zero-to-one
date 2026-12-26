@@ -140,3 +140,14 @@ test('property-based test: valid state progression never reverses order', () => 
     }),
   );
 });
+
+test('delete is refused for a container in creation and for a deleted one', () => {
+  const container = new OciRuntimeContainer('test-container-3', '/var/run/bundles/c3');
+  assert.throws(() => container.delete(true), /in state creating/);
+
+  container.create();
+  container.start();
+  container.delete(true);
+  assert.deepEqual(container.hooksRun.slice(-2), ['kill:SIGKILL', 'poststop']);
+  assert.throws(() => container.delete(), /does not exist/);
+});

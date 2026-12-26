@@ -195,6 +195,7 @@ When User A adds a new friend $F_{\text{new}}$ or unfriends/blocks $F_{\text{old
 1. The mobile app (or the stateless REST Friendship Service via an internal event callback) sends a control message `{ action: "SUBSCRIBE_FRIEND" | "UNSUBSCRIBE_FRIEND", friend_id }` to User A's active WebSocket gateway (and symmetrically to the friend's gateway if online).
 2. On **`SUBSCRIBE_FRIEND`**, the WebSocket gateway issues `SSUBSCRIBE user_ch:{F_new}` to the Pub/Sub shard owning $F_{\text{new}}$, fetches `GET loc:{F_new}` from the TTL Location Cache, and if $F_{\text{new}}$ is active and within `5 miles`, immediately pushes their initial pin to User A.
 3. On **`UNSUBSCRIBE_FRIEND`**, the WebSocket gateway issues `SUNSUBSCRIBE user_ch:{F_old}` (if no other user connected to that gateway instance is still friends with $F_{\text{old}}$ — reference-counted per gateway!), removes $F_{\text{old}}$ from `currentlyVisibleFriends[A]`, and pushes a `LEFT_RADIUS` removal event to User A's client.
+4. When User A connects again, the gateway drops the subscriptions of the old session and subscribes only to the current friend list. Otherwise a friend whom User A removed while offline would still send locations to User A.
 
 ---
 

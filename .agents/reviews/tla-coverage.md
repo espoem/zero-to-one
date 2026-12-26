@@ -37,25 +37,30 @@ New models check liveness: redis `06-stream-recovery` (an entry of a crashed con
 
 The second reader (Antigravity Neon, medium effort) checked the changes of both batches. Three findings about the merged changes were confirmed and corrected: the state of the purged vault, a sentence in the Raft module that let the commit index go back, and the Durable Object module, which did not say that another request can commit only during an asynchronous transaction. The review of the second batch found that `deleteVault` accepted a vault that did not exist, and that the hotel model tested a late payment only directly after the cancellation. Both are corrected.
 
-## State after both batches
+## Third batch (2026-12-26)
 
-A public method counts here if its body looks like a change of state (an assignment to a field, or a call such as `push` or `set`) and no model that imports the class calls it. There were 69 before the first batch, and 46 remain. The search uses text patterns, so it also finds methods that only fill a local list.
+This batch takes all methods that change the state and had no model after the second batch.
 
-**Not modelled yet.** These methods change the state. No model checks what happens when they run between the other actions:
+| Model | What was missing | Result |
+| :-- | :-- | :-- |
+| data-systems `05-ssi-pivot` (new) | `recordRwEdge` | **Found a bug** in all three languages: a pivot was missed when its incoming edge came first, because only the writer of the new edge was checked |
+| cloudflare `06-durable-object-gates` (new) | `executeWithGates` | **Found a bug**: a request whose external I/O failed counted as active for ever |
+| containers `02-pid1-namespace` (new) | `sendSignal`, `exit` of PID 1 | **Found three bugs**: processes lived on after the end of PID 1, `SIGKILL` changed the exit code of ended processes, and tini sent the signal also to adopted orphans. Checked against `pid_namespaces(7)` and the source of tini |
+| containers `06-oci-delete` (new) | `delete` | **Found two bugs**: a container could be deleted twice and while it was being created. Checked against the OCI runtime specification |
+| system-design `23-friend-removal` (new) | `removeFriend`, a new connection | **Found a bug**: a new session kept the subscriptions of the old one, so a friend removed while offline stayed visible |
+| system-design `21-leaderboard-increments`, `25-hitl-queue`, `26-tenant-credit`, `31-doc-properties` (new) | `incrementScore`; `drainHitlQueue`, `recordHumanAuditOutcome`; `credit`; `setProperty` | Hold |
+| networking `05-udp-receive-queue` (new) | `read` | Holds |
+| cloudflare `08-r2-put-during-upload` (new), `05-kv-edge-cache`, `06-durable-object-alarm` | `put`; `delete`; `deleteAlarm` | Hold |
+| mongodb `09-chunk-move` | `split` during a move | Holds |
+| nodejs `02-mini-loop-phases` (new) | `completeIo`, `setImmediate`, `onClose` | Holds |
+| terraform `01-dag-edge-removal` (new) | `removeEdge` | Holds |
 
-- data-systems: `MVCCTransactionManager.recordRwEdge`
-- networking: `SimulatedConnectedUDPSocket.read`
-- system-design: `EventSourcedWalletMachineCore.processShardLegCommand` in the wallet models that use this class directly, `HashShardedLeaderboard.incrementScore`, `NearbyFriendsPubSubRouter.removeFriend`, `ConfidenceHitlRouter.recordHumanAuditOutcome` and `drainHitlQueue`, `TenantDomainGuard.credit`, `SimplifiedDoc.setProperty`
-- cloudflare: `CentralKVStore.delete`, `DurableObjectActor.deleteAlarm` and `executeWithGates`, `R2BucketSimulator.put`
-- containers: `ContainerProcessTree.sendSignal`, `OciRuntimeContainer.delete`
-- mongodb: `ShardedCollection.split`
-- nodejs: `MiniLoop.completeIo`, `onClose` and `setImmediate`
-- terraform: `DependencyGraph.removeEdge`
+## State after the third batch
 
-**Covered another way or without an effect on an invariant:**
+A public method counts here if its body looks like a change of state (an assignment to a field, or a call such as `push` or `set`) and no model that imports the class calls it. There were 69 before the first batch, 46 after the second and 27 after the third. The search uses text patterns, so it also finds methods that only fill a local list. The remaining 27 need no model of their own:
 
 - `RaftServer.replicateCommand`: the replication model gives the leader a fixed log.
-- `ServiceBusQueue.lockHead`, `RollbackLockManager.setState`, and `performMicrotaskCheckpoint`, `pickTask` and `updateTheRendering` of `EventLoopModel`: other methods of the class call them, and the models call those.
+- `ServiceBusQueue.lockHead`, `RollbackLockManager.setState`, `EventSourcedWalletMachineCore.processShardLegCommand`, and `performMicrotaskCheckpoint`, `pickTask` and `updateTheRendering` of `EventLoopModel`: other methods call them, and the models call those.
 - `WalFpiTracker.promote` only counts. `EtcdMvccEngine.compact` changes no state in the example.
 - `FakeClock.set` is a helper. `readNaive`, `rpop`, `unfencedWrite` and `queryNaiveRawCoordinates` show a wrong design on purpose.
 - The rest only reads and fills a local list, for example `getTopK`, `queryPrefix`, `mgetActiveLocations`, `subgraphForTargets` and `toMermaid`.

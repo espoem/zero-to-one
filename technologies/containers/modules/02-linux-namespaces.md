@@ -158,7 +158,7 @@ If Node.js, Python, or Go runs directly as PID 1 without an explicit `process.on
 
 When a child process terminates in Linux, it enters the `TASK_ZOMBIE` state (displayed as `defunct` in `ps`). It releases its allocated virtual memory and file descriptors, but its `task_struct`, exit code status, and PID table entry remain allocated in kernel memory until its parent process reads its exit status via `wait(2)` or `waitpid(2)`.
 
-If the parent process terminates before its children, those child processes become **orphans**. The Linux kernel automatically reparents orphaned processes to **PID 1 of their enclosing PID namespace**.
+If the parent process terminates before its children, those child processes become **orphans**. The Linux kernel automatically reparents orphaned processes to **PID 1 of their enclosing PID namespace**. The opposite direction is harder: when PID 1 itself ends, the kernel kills every other process of the namespace with `SIGKILL` ([`pid_namespaces(7)`](https://man7.org/linux/man-pages/man7/pid_namespaces.7.html)). An adopted orphan also gets no `SIGTERM` from `tini`, which forwards signals only to the child that it started, or with `-g` to the process group of that child ([source](https://github.com/krallin/tini/blob/master/src/tini.c)).
 
 PID 1 is therefore contractually required to execute an event loop that continuously reaps terminated adopted children:
 

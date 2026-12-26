@@ -1,5 +1,5 @@
-// Bounds: alarm timestamps 0|1|2, clock readings 0|1|2, at most 4 set/run actions.
-// Unmodeled: the exponential backoff and the limit of retries, wall-clock scheduling precision, eviction between set and fire, and persistence layout.
+// Bounds: alarm timestamps 0|1|2, clock readings 0|1|2, at most 4 actions that set, delete or run the alarm.
+// Unmodeled: a handler that sets or deletes the alarm, the exponential backoff and the limit of retries, wall-clock scheduling precision, eviction between set and fire, and persistence layout.
 // Implementation: technologies/cloudflare/examples/lib/edge-models.ts (DurableObjectActor).
 import { DurableObjectActor } from '../lib/edge-models.ts';
 
@@ -11,6 +11,13 @@ let violation = false;
 export const scheduleAlarm = (at: 0 | 1 | 2) => {
   if (steps >= 4) return;
   actor.setAlarm(at);
+  steps += 1;
+};
+
+export const deleteAlarm = () => {
+  if (steps >= 4) return;
+  actor.deleteAlarm();
+  if (actor.getAlarm() !== null) violation = true;
   steps += 1;
 };
 

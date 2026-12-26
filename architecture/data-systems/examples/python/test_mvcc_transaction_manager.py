@@ -1,5 +1,6 @@
 """Tests for MVCCTransactionManager (MVCC_IS_VISIBLE)."""
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -165,3 +166,12 @@ def test_property_committed_versions_invisible_to_older_snapshots(
     mvcc.commit(writer.txn_id)
     for snapshot, _ in snapshots:
         mvcc.commit(snapshot.txn_id)
+
+
+def test_refuses_a_pivot_whose_outgoing_rw_edge_appears_last() -> None:
+    ssi = MVCCTransactionManager[int]()
+    first, second, third = (ssi.begin_transaction().txn_id for _ in range(3))
+
+    ssi.record_rw_edge(first, second)
+    with pytest.raises(RuntimeError, match=f"Txn {second} is a pivot"):
+        ssi.record_rw_edge(second, third)

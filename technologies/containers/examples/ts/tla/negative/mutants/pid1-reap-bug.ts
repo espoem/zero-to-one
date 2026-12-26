@@ -56,6 +56,10 @@ export class ContainerProcessTree {
     }
     proc.isZombie = true;
     proc.exitCode = exitCode;
+    if (pid === 1) {
+      this.killAll(); // The kernel ends the whole PID namespace together with its init process.
+      return;
+    }
 
     // Reparent orphaned children to PID 1
     for (const child of this.processes.values()) {
@@ -74,10 +78,7 @@ export class ContainerProcessTree {
 
     if (signal === 'SIGKILL') {
       // SIGKILL unconditionally destroys all processes in PID namespace
-      for (const p of this.processes.values()) {
-        p.isZombie = true;
-        p.exitCode = 137; // 128 + 9
-      }
+      this.killAll();
       return { forwardedTo: [1], killedImmediately: true };
     }
 
@@ -85,23 +86,15 @@ export class ContainerProcessTree {
     if (this.initType === 'shell-form') {
       // Gotcha: /bin/sh DOES NOT forward SIGTERM to child processes!
       // Shell ignores SIGTERM unless trap is registered.
-      // Seeded bug: shell-form forwards SIGTERM to child PIDs instead of ignoring it.
-      for (const p of this.processes.values()) {
-        if (p.ppid === 1 && !p.isZombie) {
-          forwardedTo.push(p.pid);
-          this.signalsReceived.push({ targetPid: p.pid, signal });
-        }
-      }
-      return { forwardedTo, killedImmediately: false };
+      // Seeded bug: shell-form forwards SIGTERM to its child instead of ignoring it.
+      return { forwardedTo: [2], killedImmediately: false };
     }
 
     if (this.initType === 'tini-init') {
-      // Tini forwards to its direct children
-      for (const p of this.processes.values()) {
-        if (p.ppid === 1 && !p.isZombie) {
-          forwardedTo.push(p.pid);
-          this.signalsReceived.push({ targetPid: p.pid, signal });
-        }
+      // Tini forwards only to the child that it started, not to adopted orphans (option -g: to its process group)
+      if (this.processes.get(2)?.isZombie === false) {
+        forwardedTo.push(2);
+        this.signalsReceived.push({ targetPid: 2, signal });
       }
       return { forwardedTo, killedImmediately: false };
     }
@@ -109,6 +102,14 @@ export class ContainerProcessTree {
     // Exec form: PID 1 received signal directly
     forwardedTo.push(1);
     return { forwardedTo, killedImmediately: false };
+  }
+
+  private killAll(): void {
+    for (const p of this.processes.values()) {
+      if (p.isZombie) continue; // A process that has ended keeps its exit code.
+      p.isZombie = true;
+      p.exitCode = 137; // 128 + 9
+    }
   }
 
   public reapZombies(): number[] {

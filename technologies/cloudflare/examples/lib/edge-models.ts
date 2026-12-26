@@ -262,13 +262,13 @@ export class DurableObjectActor {
     this.activeOperations++;
     this.callLog.push(`start:${label}:active=${this.activeOperations}`);
 
-    if (externalIo) {
+    try {
       // During await, input gate is unlocked
-      await externalIo();
+      if (externalIo) await externalIo();
+    } finally {
+      this.activeOperations--;
+      this.callLog.push(`end:${label}:active=${this.activeOperations}`);
     }
-
-    this.activeOperations--;
-    this.callLog.push(`end:${label}:active=${this.activeOperations}`);
   }
 
   getCallLog(): readonly string[] {

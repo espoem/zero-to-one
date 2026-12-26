@@ -8,6 +8,7 @@ export class OciRuntimeContainer {
   public readonly bundlePath: string;
   public state: RuntimeLifecycleState = 'creating';
   public hooksRun: string[] = [];
+  private deleted = false;
 
   constructor(id: string, bundlePath: string) {
     this.id = id;
@@ -41,10 +42,12 @@ export class OciRuntimeContainer {
   }
 
   public delete(force = false): void {
+    if (this.deleted) throw new Error(`Container '${this.id}' does not exist`);
     if (this.state === 'running' && !force) {
       throw new Error(`Cannot delete running container '${this.id}' without force=true`);
     }
+    if (this.state !== 'stopped') this.kill('SIGKILL'); // Refuses a container that is still in creation.
     this.hooksRun.push('poststop');
-    this.state = 'stopped';
+    this.deleted = true;
   }
 }

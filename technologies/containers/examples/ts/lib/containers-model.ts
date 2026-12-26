@@ -177,6 +177,10 @@ export class ContainerProcessTree {
     }
     proc.isZombie = true;
     proc.exitCode = exitCode;
+    if (pid === 1) {
+      this.killAll(); // The kernel ends the whole PID namespace together with its init process.
+      return;
+    }
 
     // Reparent orphaned children to PID 1
     for (const child of this.processes.values()) {
@@ -195,10 +199,7 @@ export class ContainerProcessTree {
 
     if (signal === 'SIGKILL') {
       // SIGKILL unconditionally destroys all processes in PID namespace
-      for (const p of this.processes.values()) {
-        p.isZombie = true;
-        p.exitCode = 137; // 128 + 9
-      }
+      this.killAll();
       return { forwardedTo: [1], killedImmediately: true };
     }
 
@@ -210,12 +211,10 @@ export class ContainerProcessTree {
     }
 
     if (this.initType === 'tini-init') {
-      // Tini forwards to its direct children
-      for (const p of this.processes.values()) {
-        if (p.ppid === 1 && !p.isZombie) {
-          forwardedTo.push(p.pid);
-          this.signalsReceived.push({ targetPid: p.pid, signal });
-        }
+      // Tini forwards only to the child that it started, not to adopted orphans (option -g: to its process group)
+      if (this.processes.get(2)?.isZombie === false) {
+        forwardedTo.push(2);
+        this.signalsReceived.push({ targetPid: 2, signal });
       }
       return { forwardedTo, killedImmediately: false };
     }
@@ -223,6 +222,14 @@ export class ContainerProcessTree {
     // Exec form: PID 1 received signal directly
     forwardedTo.push(1);
     return { forwardedTo, killedImmediately: false };
+  }
+
+  private killAll(): void {
+    for (const p of this.processes.values()) {
+      if (p.isZombie) continue; // A process that has ended keeps its exit code.
+      p.isZombie = true;
+      p.exitCode = 137; // 128 + 9
+    }
   }
 
   public reapZombies(): number[] {
@@ -813,6 +820,7 @@ export class OciRuntimeContainer {
   public readonly bundlePath: string;
   public state: RuntimeLifecycleState = 'creating';
   public hooksRun: string[] = [];
+  private deleted = false;
 
   constructor(id: string, bundlePath: string) {
     this.id = id;
@@ -846,11 +854,13 @@ export class OciRuntimeContainer {
   }
 
   public delete(force = false): void {
+    if (this.deleted) throw new Error(`Container '${this.id}' does not exist`);
     if (this.state === 'running' && !force) {
       throw new Error(`Cannot delete running container '${this.id}' without force=true`);
     }
+    if (this.state !== 'stopped') this.kill('SIGKILL'); // Refuses a container that is still in creation.
     this.hooksRun.push('poststop');
-    this.state = 'stopped';
+    this.deleted = true;
   }
 }
 

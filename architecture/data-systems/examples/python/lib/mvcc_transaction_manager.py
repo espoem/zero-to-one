@@ -123,11 +123,11 @@ class MVCCTransactionManager(Generic[T]):
         if in_edges is not None:
             in_edges.add(reader_txn_id)
 
-        writer_in = self.in_rw_edges.get(writer_txn_id)
-        writer_out = self.out_rw_edges.get(writer_txn_id)
-        if writer_in and writer_out:
-            raise RuntimeError(
-                "SSI Serialization Failure (Dangerous Structure Detected): "
-                f"Txn {writer_txn_id} is a pivot between rw-dependencies! "
-                "Aborting to prevent Write Skew."
-            )
+        # The new edge can make either end the pivot.
+        for txn_id in (writer_txn_id, reader_txn_id):
+            if self.in_rw_edges.get(txn_id) and self.out_rw_edges.get(txn_id):
+                raise RuntimeError(
+                    "SSI Serialization Failure (Dangerous Structure Detected): "
+                    f"Txn {txn_id} is a pivot between rw-dependencies! "
+                    "Aborting to prevent Write Skew."
+                )

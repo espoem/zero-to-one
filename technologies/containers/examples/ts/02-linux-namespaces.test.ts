@@ -165,3 +165,26 @@ test('property-based test: user ID mappings within allocation range are bijectiv
     }),
   );
 });
+
+test('the end of PID 1 kills the namespace, and ended processes keep their exit code', () => {
+  const tree = new ContainerProcessTree('exec-form');
+  const finished = tree.spawn(1, 'finished');
+  const running = tree.spawn(1, 'running');
+  tree.exit(finished, 3);
+  tree.exit(1, 0);
+
+  assert.equal(tree.processes.get(1)?.exitCode, 0);
+  assert.equal(tree.processes.get(finished)?.exitCode, 3);
+  assert.equal(tree.processes.get(running)?.isZombie, true);
+  assert.equal(tree.processes.get(running)?.exitCode, 137);
+});
+
+test('tini forwards SIGTERM to its child but not to an adopted orphan', () => {
+  const tree = new ContainerProcessTree('tini-init');
+  const helper = tree.spawn(2, 'helper');
+  const daemon = tree.spawn(helper, 'daemon');
+  tree.exit(helper, 0);
+
+  assert.equal(tree.processes.get(daemon)?.ppid, 1);
+  assert.deepEqual(tree.sendSignal('SIGTERM').forwardedTo, [2]);
+});

@@ -154,7 +154,7 @@ stateDiagram-v2
    - The container process invokes `execve(2)` with the application binary and arguments specified in `process.args`.
 4. **`stopped`**:
    - The application process terminates (either normally via `exit(code)` or abnormally via a signal).
-   - The container remains in the `stopped` state until an orchestrator invokes `delete` to clean up cgroup nodes and unmount filesystems.
+   - The container remains in the `stopped` state until an orchestrator invokes `delete` to clean up cgroup nodes and unmount filesystems. After that the container does not exist any more, so a second `delete` is an error. The specification also requires an error for a container that is `creating` or `running`. The force option of a runtime ends the process first.
 
 ### 3.2 OCI Lifecycle Hooks
 

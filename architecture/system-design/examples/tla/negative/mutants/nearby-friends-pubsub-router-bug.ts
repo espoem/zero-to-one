@@ -50,6 +50,8 @@ export class NearbyFriendsPubSubRouter {
     this.currentlyVisibleFriends.set(options.userId, new Set());
     this.clientInbox.set(options.userId, []);
 
+    // A new session starts from the current friend list, not from the subscriptions of the old one.
+    for (const subscribers of this.channelSubscribers.values()) subscribers.delete(options.userId);
     for (const friendId of options.friendIds) {
       this.subscribeChannel(options.userId, friendId);
     }
