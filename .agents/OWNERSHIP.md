@@ -231,7 +231,7 @@ The `M` numbers refer to the proposed module lists in `research/*.md`. Authors u
 | GitOps principles (OpenGitOps), Argo CD internals, Rollouts / progressive delivery | `technologies/argocd` | kubernetes, gitlab-ci |
 | IaC model, HCL, state & locking, modules, `terraform test`, OpenTofu | `technologies/terraform` | cloud tracks |
 | Policy-as-code (OPA/Rego, CEL, Kyverno, Terraform Policy): one shared module | `technologies/terraform` | kubernetes (admission), argocd (projects) |
-| CI/CD pipelines, SBOM, signing (cosign), SLSA provenance, OIDC-to-cloud from CI (plus architectural comparison/migration context for Jenkins in M01 §7.1/M09 §6; Jenkins itself: `technologies/jenkins`) | `technologies/gitlab-ci` | containers, kubernetes (CKS admission), security-identity |
+| CI/CD pipelines, SBOM, signing (cosign), SLSA provenance, OIDC-to-cloud from CI (plus architectural comparison/migration context for Jenkins in M01 §7.1/M09 §6; Jenkins itself: `technologies/jenkins`) | `technologies/gitlab-ci` | azure (M03 §9.1: Azure Pipelines), gcp (M05 §4: Cloud Build), containers, kubernetes (CKS admission), security-identity |
 | OpenTelemetry, metrics/logs/traces, Prometheus/PromQL, LGTM, Kibana/Elastic Observability, alerting, SLO burn rates | `technologies/observability` | system-design (SLO math stays there), elasticsearch, kubernetes |
 | ES storage, mappings, query DSL, ES\|QL, ILM | `technologies/elasticsearch` | observability |
 | Cloud model, shared responsibility, IAM model, VPC/CIDR, storage classes, managed DBs, serverless, Well-Architected, FinOps | `architecture/cloud-foundations` | aws, gcp, azure |

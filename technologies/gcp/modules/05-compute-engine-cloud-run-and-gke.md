@@ -226,6 +226,46 @@ CLOUD_RUN_SCALE_INSTANCES(activeRequests, config)
 
 **Optimizations:** Combining the floor and ceiling clamps into one expression avoids branching and makes the `minInstances <= result <= maxInstances` invariant explicit; the trade-off is that when active requests exceed `maxInstances * concurrency`, excess requests wait or fail rather than triggering more containers, so max-instances and concurrency must be tuned together.
 
+### Build and Deploy with Cloud Build
+
+Cloud Build runs a list of steps. Each step is a container, and all steps share the directory `/workspace`. A step without `waitFor` waits for **all earlier steps**. A step with `waitFor: ['-']` starts at once, and a list of ids waits only for those steps.
+
+```yaml
+# cloudbuild.yaml: build, test and store the image with provenance
+steps:
+  - id: test
+    name: node:26-slim
+    entrypoint: npm
+    args: [run, verify] # installs the packages and runs the tests
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    args: [build, -t, 'europe-west1-docker.pkg.dev/$PROJECT_ID/apps/orders:$COMMIT_SHA', .]
+    # No waitFor: the build waits for the test, because both use the files in /workspace.
+images:
+  - europe-west1-docker.pkg.dev/$PROJECT_ID/apps/orders:$COMMIT_SHA
+serviceAccount: projects/$PROJECT_ID/serviceAccounts/build-orders@$PROJECT_ID.iam.gserviceaccount.com
+options:
+  logging: CLOUD_LOGGING_ONLY
+  requestedVerifyOption: VERIFIED
+timeout: 900s
+```
+
+```bash
+# A separate step of the release, with another identity. The digest names exactly the image that this build produced.
+gcloud run deploy orders --region europe-west1 \
+  --image "europe-west1-docker.pkg.dev/$PROJECT_ID/apps/orders@$DIGEST"
+```
+
+The configuration was checked against the documentation on 2026-12-26 but was not run, because a run needs a Google Cloud project.
+
+- **`images` pushes only after all steps succeeded.** A `gcloud run deploy` step in the same build does not find the new image. A `docker push` step makes the image available earlier. If it replaces the `images` field, Cloud Build generates no provenance. The documentation allows both together, but the image from `images` is still stored only at the end, so a deploy step inside the build cannot wait for the verified result. For this reason the example deploys separately. Binary Authorization can then require the attestation ([Module 08](08-observability-sre-and-vpc-service-controls.md)).
+- **Name the service account.** New projects use the Compute Engine default service account for builds by default. Older projects can still use the legacy Cloud Build account. A build with its own service account must also say where the logs go, here `CLOUD_LOGGING_ONLY`.
+- **Separate the right to build from the right to deploy.** A new revision needs `roles/run.developer` and the right to act as the runtime service account. `roles/run.admin` is necessary only when the deployment also changes who may call the service, for example with `--allow-unauthenticated`. Grant `roles/iam.serviceAccountUser` on that one service account and not on the project.
+- **Pull requests from outside need a comment.** With the comment control `COMMENTS_ENABLED_FOR_EXTERNAL_CONTRIBUTORS_ONLY`, a build of a foreign pull request starts only after a person with write access writes `/gcbrun`. Without this control, unknown code runs with the service account of the build.
+- **The default timeout is 60 minutes** for the whole build, and the maximum is 24 hours.
+
+Sources: [build step order](https://docs.cloud.google.com/build/docs/configuring-builds/configure-build-step-order), [build provenance](https://docs.cloud.google.com/build/docs/securing-builds/generate-validate-build-provenance), [change of the default service account](https://docs.cloud.google.com/build/docs/cloud-build-service-account-updates), [deployment to Cloud Run](https://docs.cloud.google.com/build/docs/deploy-containerized-application-cloud-run). _Optional reading:_ the general theory of pipelines and provenance is in [gitlab-ci](../../gitlab-ci/README.md).
+
 ---
 
 ## 5. Google Kubernetes Engine (GKE): Autopilot vs Standard
@@ -480,5 +520,16 @@ To ensure the launch succeeds without throttling:
 4. Physical CPU cores and memory are isolated from other cloud tenants, satisfying HIPAA, PCI-DSS, and regulatory hardware separation mandates while enabling Bring Your Own License (BYOL) compliance for core-licensed software.
 
 - Ref: [Section 7: Sole-Tenant Nodes and Compliance Isolation](#7-sole-tenant-nodes-and-compliance-isolation), [Google Cloud Sole-Tenant Nodes Guide](https://cloud.google.com/compute/docs/nodes/sole-tenant-nodes)
+
+</details>
+
+<details>
+<summary><b>Q8: A Cloud Build configuration builds an image, lists it in <code>images</code>, and deploys it to Cloud Run in the last step. The deployment fails because the image does not exist. A colleague replaces <code>images</code> with a <code>docker push</code> step, and the deployment works. What did the team lose, and what is the better design?</b></summary>
+
+**Answer**: Images in the `images` field are pushed only after all steps succeeded, so the last step ran before the push. The `docker push` step fixes the order, but without the `images` field Cloud Build does not generate provenance. A policy that requires provenance would then reject the image.
+
+**Better design**: Let the build end with the `images` field and `requestedVerifyOption: VERIFIED`. Deploy the resulting digest in a second build or release tool with another service account. The build identity then cannot change production, and the deployed digest is the one that the build recorded.
+
+- Ref: [Build and Deploy with Cloud Build](#build-and-deploy-with-cloud-build), [Generate and validate build provenance](https://docs.cloud.google.com/build/docs/securing-builds/generate-validate-build-provenance)
 
 </details>
