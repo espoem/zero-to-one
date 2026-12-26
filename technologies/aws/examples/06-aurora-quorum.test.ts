@@ -79,6 +79,19 @@ describe('Aurora 6-Way Quorum Storage Engine', () => {
     assert.equal(readRes.reconstructedFromLsn, 201);
   });
 
+  test('peer gossip cannot copy a record from a node that is offline', () => {
+    const cluster = new AuroraStorageCluster();
+    for (const id of [1, 2, 3, 4, 5]) cluster.setNodeStatus(id, false);
+    cluster.writeRedoLog({ lsn: 301, transactionId: 'tx-301', data: 'ONLY_ON_NODE_0' });
+
+    cluster.setNodeStatus(0, false);
+    for (const id of [1, 2, 3, 4, 5]) cluster.setNodeStatus(id, true);
+    assert.equal(cluster.peerGossipRepair().repairedNodes, 0);
+
+    cluster.setNodeStatus(0, true);
+    assert.equal(cluster.peerGossipRepair().repairedNodes, 5);
+  });
+
   test('Peer Gossip Repair: Recovers missing LSN segments on lagging nodes', () => {
     const cluster = new AuroraStorageCluster();
 
