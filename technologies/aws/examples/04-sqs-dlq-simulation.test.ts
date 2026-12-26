@@ -24,6 +24,21 @@ describe('SQS Visibility Timeout and Dead-Letter Queue Redrive', () => {
     assert.equal(batch3[0]?.receiveCount, 2);
   });
 
+  test('a message that does not fit into the batch stays visible', () => {
+    const queue = new SqsQueueSimulation({ visibilityTimeoutSeconds: 30, maxReceiveCount: 3 });
+    queue.sendMessage('first', 0);
+    queue.sendMessage('second', 0);
+
+    assert.deepEqual(
+      queue.receiveMessages(1, 0).map(({ body }) => body),
+      ['first'],
+    );
+    assert.deepEqual(
+      queue.receiveMessages(1, 0).map(({ body }) => body),
+      ['second'],
+    );
+  });
+
   test('Message exceeding maxReceiveCount moves automatically to DLQ', () => {
     const queue = new SqsQueueSimulation({ visibilityTimeoutSeconds: 10, maxReceiveCount: 2 });
     let currentTime = 1000000;
