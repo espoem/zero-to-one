@@ -13,43 +13,44 @@
 | 1.0 | 2021-06-28 | stable fine-grained reactivity, JSX compiled to DOM templates, stores, `createResource`, `<Suspense>` |
 | 1.1 – 1.7 | 2021-08 → 2023-03 | incremental minors (release dates from npm; per-minor feature notes not re-verified for this track) |
 | 1.8 | 2023-10-09 | de-duped streaming promise serialization for nested promises and Islands, and hydration fixes (Solid 1.8.0 changelog) |
-| 1.9 | 2024-09-24 | last 1.x minor; `1.9.17` (2026-10-07) is npm `latest` |
+| 1.9 | 2024-09-24 | last 1.x minor; `1.9.21` (2026-12-12) is npm `v1-latest`, maintained on the `1.x` branch |
 | 2.0.0-experimental.* | 2025-02 → 2025 | `@solidjs/signals` rewrite previewed |
 | 2.0.0-beta.0 → beta.33 | 2026-03-03 → 2026-08-11 | API converges: split effects, draft stores, `Loading`/`Errored`/`Reveal`, actions |
-| 2.0.0-rc.0 | 2026-08-12 | release candidate line; `rc.19` on 2026-10-27, roughly every 2–5 days |
-| 2.0 GA | not announced | the official docs say the RC APIs "may change before the stable release" |
+| 2.0.0-rc.0 → rc.23 | 2026-08-12 → 2026-11-16 | release candidate line |
+| **2.0.0** | 2026-11-17 | first stable release; npm `latest` moves to 2.x |
+| 2.0.5 | 2026-12-06 | store engine rebuilt on one signal per touched key ([Module 05 §1.1](./05-stores-and-projections.md#11-inside-the-proxy)); public store API unchanged |
+| 2.0.6 | 2026-12-20 | the version this track pins |
 
-Companion packages for the 2.0 line (verified 2026-10-28): `@solidjs/web`, `@solidjs/signals`, `@solidjs/compiler`, `@solidjs/babel-plugin` at `2.0.0-rc.19` (`next` tag); `@solidjs/vite-plugin@3.0.0-next.52`; `@solidjs/router@2.0.0-next.43`; `@solidjs/testing-library@1.0.0-rc.2`; `@solidjs/meta@1.0.0-next.2`; `eslint-plugin-solid@0.18.1` ships `configs/v2` and `configs/v2-strict`.
+Companion packages for the 2.0 line (verified 2026-12-26): `@solidjs/web`, `@solidjs/signals`, `@solidjs/diagnostics` at `2.0.6`; `@solidjs/compiler` and `@solidjs/babel-plugin` at `2.0.5`; `@solidjs/vite-plugin@3.0.1`; `@solidjs/router@2.0.1`; `@solidjs/meta@2.0.0`; `eslint-plugin-solid@0.20.1` ships `configs/v2` and `configs/v2-strict`. `@solidjs/testing-library` is the exception: its Solid 2 version is still `1.0.0-rc.2` on the `next` tag.
 
-**RC discipline.** APIs have changed between RCs (for example the 2026-10-06 note deferring `<Loading on>` re-arm semantics). Pin exact versions (`"solid-js": "2.0.0-rc.19"`, never `^2.0.0-rc`), bump deliberately, and re-run the suite. This track's Module 09 suite asserts the pins.
+**Version discipline.** Patch releases can still change behaviour. For example, 2.0.5 made a store write visible at the flush for every reader, where some reads used to see it earlier. Pin exact versions (`"solid-js": "2.0.6"`), keep `solid-js`, `@solidjs/web` and `@solidjs/signals` on the same version, bump deliberately, and re-run the suite. This track's Module 09 suite asserts the pins.
 
-## 2. Ecosystem compatibility (as of 2026-10-28)
+## 2. Ecosystem compatibility
 
-Peer ranges read from npm. "2.0-ready" means a published version peers on `solid-js` 2.0 RCs.
+Peer ranges read from npm on 2026-12-26.
 
 | Package | Solid 1.x line | Solid 2.0 line | Notes |
 | --- | --- | --- | --- |
-| `@solidjs/start` | `2.1.0` (`latest`) — peers `solid-js ^1.9.15` | **none**; use `@solidjs/vite-plugin` start mode | the 2.x _Start_ major is a Solid **1.9** package |
-| `@solidjs/router` | `1.0.0` | `2.0.0-next.43` |  |
-| `vite-plugin-solid` → `@solidjs/vite-plugin` | `vite-plugin-solid@2.11.x` | `@solidjs/vite-plugin@3.0.0-next.52` | renamed |
-| `@solidjs/testing-library` | `0.8.10` | `1.0.0-rc.2` |  |
-| `@solidjs/meta` | `0.29.4` | `1.0.0-next.2` | head tags; `useHead` also in `@solidjs/web` |
-| `@tanstack/solid-query` | `5.105.0` | `6.0.0-rc.5` (peers `>=2.0.0-rc.13`) |  |
-| `@tanstack/solid-router` | `1.170.x` | `2.0.0-rc.9` (peers `>=2.0.0-rc.16`) |  |
-| `@kobalte/core` | `0.13.14` | `2.0.0-alpha.4` (pins `2.0.0-rc.16` exactly) | will conflict with rc.19 until it bumps |
-| `@solid-primitives/*` | `latest` | `next` tags (e.g. `storage@5.0.0-next.7`) | per package |
-| `@ark-ui/solid` | `5.39.x` | `6.0.0-next.0` still peers `solid-js >=1.6.0` | npm peer range is `>=1.6.0`; no 2.0 RC peer range published |
+| `@solidjs/start` | `2.2.5` (`latest`) — peers `solid-js ^1.9.15` | **none**; use `@solidjs/vite-plugin` start mode | the 2.x _Start_ major is a Solid **1.9** package |
+| `@solidjs/router` | `1.0.3` (`v1-latest`) | `2.0.1` |  |
+| `vite-plugin-solid` → `@solidjs/vite-plugin` | `vite-plugin-solid@2.11.x` | `@solidjs/vite-plugin@3.0.1` | renamed |
+| `@solidjs/testing-library` | `0.8.10` (`latest`) | `1.0.0-rc.2` (`next`) | install the `next` tag explicitly |
+| `@solidjs/meta` | `0.29.8` (`v1-latest`) | `2.0.0` | head tags; `useHead` also in `@solidjs/web` |
+| `@tanstack/solid-query` | `5.108.10` (`latest`) | `6.0.0-rc.7` | the Solid 2 line is a release candidate |
+| `@tanstack/solid-router` | `1.171.1` (`latest`) | `2.0.0-rc.12` (peers `>=2.0.1 <3.0.0`) | the Solid 2 line is a release candidate |
+| `@kobalte/core` | `0.13.x` | `2.1.2` |  |
+| `@solid-primitives/*` | per package, e.g. `storage@4.4.3` (`solid-1`) | per package, e.g. `storage@5.0.2` | check each package |
+| `@ark-ui/solid` | `5.40.3` | `6.0.0-next.0` still peers `solid-js >=1.6.0` | the open range accepts Solid 2 but does not promise support |
 | Panda CSS | `jsxFramework: "solid"` |  | owned by the `panda-css` track |
 
-Before adopting Solid 2 in production, check every dependency's peer range; an exact-pinned peer (Kobalte's alpha) forces you onto its RC or into an override.
+Before adopting Solid 2 in production, check every dependency's peer range. A package whose `latest` is still the 1.x line (TanStack Query and Router, the testing library) needs an explicit version or tag, and an open range such as `>=1.6.0` installs cleanly without proving that the package works on Solid 2.
 
-### 2.1 RC risk register
+### 2.1 Upgrade risk register
 
 | Risk | Likelihood | Mitigation in this track |
 | --- | --- | --- |
-| API renamed or removed between RCs | medium (several changes during the RC line) | exact pins; pin-assertion test; canary job on `@next` |
-| semantics change silently (e.g. `<Loading on>` re-arm, deferred 2026-10-06) | medium | behavioural tests for every documented rule; re-run on each bump |
-| ecosystem lags (UI kits pinned to older RCs) | high | peer-range audit (§2); overrides only with a test suite |
+| a patch release changes behaviour (e.g. store reads in 2.0.5) | medium | exact pins; pin-assertion test; canary job on `latest`; behavioural tests for every documented rule |
+| ecosystem lags (libraries still on 1.x or on a release candidate) | high | peer-range audit (§2); overrides only with a test suite |
 | docs and code disagree | medium | RFCs + installed package docs + tests as the tie-breaker; disagreements recorded in the track's review file |
 | dev-only guards hide prod-only differences | low | Module 09 build-variant tests |
 
@@ -57,7 +58,7 @@ Before adopting Solid 2 in production, check every dependency's peer range; an e
 
 Each row links to the module with the full treatment and is proved either there or in this module's suite.
 
-| Area | 1.x (≤ 1.9) | 2.0 RC | Module |
+| Area | 1.x (≤ 1.9) | 2.0 | Module |
 | --- | --- | --- | --- |
 | Imports | `solid-js/web`, `solid-js/store`, `solid-js/h`, `solid-js/html` | `@solidjs/web`, `solid-js`, `@solidjs/h`, `@solidjs/html` | 03 |
 | JSX types | `jsxImportSource: "solid-js"` | `"@solidjs/web"` | 03 |
@@ -91,13 +92,13 @@ Each row links to the module with the full treatment and is proved either there 
 5. **Timing audit.** Grep for setter calls followed by reads in the same function (`setX(…); … x()`), and for tests that assert right after a write. Add `flush()` only at real imperative boundaries.
 6. **SSR audit.** Remove module-scope state; move to providers and the request event (Module 08).
 7. **Run the dev build and fix every diagnostic.** Never silence a code; each one names a real bug.
-8. **Pin exact RC versions** and keep a CI job against `solid-js@next` that is allowed to fail.
+8. **Pin exact versions** and keep a CI job against `solid-js@latest` that is allowed to fail.
 
 **Pitfalls of a half-migrated codebase:** two Solid versions in the bundle (dead reactivity); 1.x libraries that call `createEffect(fn)` (throws `MISSING_EFFECT_FN`); libraries that rely on synchronous reads after writes; `@solidjs/start@2` pulled in by habit.
 
 ### 3.2 Proved side by side
 
-The comparison suite runs each scenario on `solid-js@1.9.17` and `2.0.0-rc.19`:
+The comparison suite runs each scenario on `solid-js@1.9.17` and `2.0.6`:
 
 | Scenario | 1.9 | 2.0 |
 | --- | --- | --- |
@@ -162,7 +163,7 @@ function Inbox(rawProps: { userId: string; pageSize?: number }) {
   );
 }
 
-// ── Solid 2.0 RC ────────────────────────────────────────────
+// ── Solid 2.0 ───────────────────────────────────────────────
 import {
   createSignal,
   createStore,
@@ -250,7 +251,7 @@ Grep for these in a 1.x codebase; each hit is a decision, not a blind replacemen
 
 ```mermaid
 flowchart LR
-  A["SolidStart 1.x app (Vinxi, app.config.ts, file routes, 'use server')"] --> B["upgrade to solid-js 2 RC + @solidjs/vite-plugin"]
+  A["SolidStart 1.x app (Vinxi, app.config.ts, file routes, 'use server')"] --> B["upgrade to solid-js 2 + @solidjs/vite-plugin"]
   B --> C["vite.config: solid({ start: true, ssr: true, serverFunctions: true })"]
   C --> D["router: @solidjs/router 2.0-next (setup hook for per-request router)"]
   D --> E["middleware → start.middleware; event.locals typing via RequestEventLocals"]
@@ -360,7 +361,7 @@ In React every keystroke re-renders `Products` and, without memoisation, `List` 
 
 ### 4.3.3 Server rendering models
 
-|  | React 19 (RSC) | Solid 2 RC |
+|  | React 19 (RSC) | Solid 2 |
 | --- | --- | --- |
 | Server/client split | `"use client"` marks client modules; everything else may be a Server Component | everything is isomorphic by default; `"use server"` marks server functions; server components (experimental) are functions _returned_ from server functions, no `"use client"` |
 | Wire format | Flight protocol (serialized element tree + client references) | streamed HTML fragments + seroval data records; server components stream HTML ("single copy": content as HTML, values as data) |
@@ -395,11 +396,11 @@ React internals (Fiber, lanes, Flight) are owned by the [React track](../../reac
 
 ## Study Cases: Common Failure Modes vs. Production Practice
 
-**Case 1: Exact-pinned ecosystem peer blocks the RC upgrade**
+**Case 1: A narrow ecosystem peer blocks the upgrade**
 
-- **Naive assumption / failure mode:** A team upgrades `solid-js` to the next RC and expects every ecosystem package's peer range to widen with it, or adds an npm override without testing the package that pinned the older RC.
-- **Mechanism and observable signal:** An exact-pinned peer (for example a UI kit alpha pinned to an older RC) conflicts with the new RC at install time; an override silences the resolver but can leave the package compiled against changed semantics, observable as failing component tests or runtime diagnostics in that package's components.
-- **Production practice and trade-off:** Audit peer ranges before bumping, keep RC pins exact, and adopt overrides only with a behavioural test suite covering the pinned package; waiting for an ecosystem bump slows adoption while overriding shifts risk to runtime verification.
+- **Naive assumption / failure mode:** A team upgrades `solid-js` and expects every ecosystem package's peer range to widen with it, or adds an npm override without testing the pinned package on the new version.
+- **Mechanism and observable signal:** A peer range that excludes the new version (a library still on `^1.9`, or a prerelease that pins one exact version) conflicts at install time; an override silences the resolver but can leave the package running against behaviour it was not built for, or put two Solid copies in the graph.
+- **Production practice and trade-off:** Audit peer ranges before bumping, keep the pins exact, and adopt overrides only with a behavioural test suite covering the pinned package; waiting for the library delays the upgrade but avoids an untested combination.
 
 **Case 2: Textual migration grep misses rewritten effects**
 
@@ -442,7 +443,7 @@ So each commit presents one consistent snapshot to all compute halves before sid
 
 <details><summary>3. Should a team migrate a production app to Solid 2 now?</summary>
 
-It is an RC with no GA date and frequent releases, and key ecosystem packages (SolidStart, some UI kits) lack 2.0-compatible versions. Prototype and migrate incrementally behind exact pins with the dev build's diagnostics clean; production adoption depends on the dependency audit and tolerance for RC churn.
+Solid 2 has been stable since 2026-11-17, so the decision depends on the dependency audit. SolidStart has no Solid 2 version, and some libraries offer only a release candidate. Start new apps on Solid 2 with exact pins. Migrate an existing app when its libraries have 2.0 lines, with the dev build's diagnostics clean and time planned for the timing and effect rewrites. Solid 1.9 is still maintained, so there is no reason to rush.
 </details>
 
 <details><summary>4. Explain why a React component re-renders and a Solid component doesn't.</summary>

@@ -109,3 +109,12 @@ Test status (Node 26.12.1): `npm test` → **Test Files 10 passed (10), Tests 16
 - Modeled stateful specs: `01-reactive-propagation`, `04-keyed-map`, `06-async-flights`, `07-transaction-overlay` (2 invariants).
 - TLA-ts triage: none — all four new library implementations are modeled by TLA-ts specs.
 - Adjacent fix: raised hydration streaming test fixture delay 60ms→200ms to remove intermittent flakiness (assertions unchanged; three consecutive green runs).
+
+## Move to the stable release · 2026-12-27
+
+- **Upgrade**: `solid-js`, `@solidjs/web`, `@solidjs/signals` 2.0.0-rc.19 → 2.0.6; `@solidjs/compiler` → 2.0.5; `@solidjs/vite-plugin` 3.0.0-next.52 → 3.0.1. `@solidjs/testing-library` stays on `1.0.0-rc.2`, because no stable release for Solid 2 exists. TypeScript Module 12 uses the same `solid-js` version.
+- **Behaviour**: of the existing tests, only the two version-pin assertions needed a change.
+- **Engine passages compared with the 2.0.6 build**: M01 §2.2, M04 (list mapper) and M06 §1.4 still match. M05 §1.1 did not: 2.0.5 replaced the store engine, so the section was rewritten. The M03 compiler output was regenerated; it is unchanged except for `heldRead()` in form bindings.
+- **Row identity (M05)**: the old text said that unobserved rows may lose their proxy in any `reconcile`. Measured on 2.0.6: this happens only when `reconcile` is called on an ancestor of an unobserved list. Two new tests cover this and the untouched raw object.
+- **Links**: the upstream `next` branch no longer exists, so RFC links point to `main`; `v2.solidjs.com` redirects to `docs.solidjs.com`.
+- **Q-SOLID-058** relied on an outdated Kobalte alpha pin and was rewritten.

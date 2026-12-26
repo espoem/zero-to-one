@@ -1,4 +1,4 @@
-# SolidJS 2.0 Cheatsheet (rc.19)
+# SolidJS 2.0 Cheatsheet (2.0.6)
 
 Fast lookup for this track. Authoritative long form: `node_modules/solid-js/CHEATSHEET.md` (ships with the package) and the [modules](./modules/). Every rule below is proved by a test in [`examples/typescript/`](./examples/typescript/).
 
@@ -15,7 +15,7 @@ import solid from '@solidjs/vite-plugin'; // renamed from vite-plugin-solid
 export default { plugins: [solid({ start: true, ssr: true })] }; // start mode (full stack)
 ```
 
-Pin exact RC versions: `"solid-js": "2.0.0-rc.19"`. Node ≥ 22.12, Vite 8/9. **Do not** install `@solidjs/start@2.x` (it is a Solid 1.9 package).
+Pin exact versions: `"solid-js": "2.0.6"`. Node ≥ 22.12, Vite 8/9. **Do not** install `@solidjs/start@2.x` (it is a Solid 1.9 package).
 
 ## Imports
 

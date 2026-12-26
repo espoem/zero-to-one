@@ -1,6 +1,6 @@
 # Module 03 — Components, Props and DOM Templating
 
-> **Executable proof:** [`examples/typescript/03-components-props-and-dom.test.tsx`](../examples/typescript/03-components-props-and-dom.test.tsx). The suite renders real components with `@solidjs/testing-library@1.0.0-rc.2` in jsdom, compiles snippets with `@solidjs/compiler@2.0.0-rc.19` to inspect its output, and asserts on the dev diagnostics.
+> **Executable proof:** [`examples/typescript/03-components-props-and-dom.test.tsx`](../examples/typescript/03-components-props-and-dom.test.tsx). The suite renders real components with `@solidjs/testing-library@1.0.0-rc.2` in jsdom, compiles snippets with `@solidjs/compiler@2.0.5` to inspect its output, and asserts on the dev diagnostics.
 >
 > **Typing** of components, props, events and refs is owned by the TypeScript track ([TS module 12](../../../languages/typescript/modules/12-typing-ui-frameworks.md)). This module covers runtime semantics only.
 
@@ -22,7 +22,7 @@ export function C(props) {
 }
 ```
 
-the rc.19 compiler emits (verbatim, `generate: "dom"`, production mode):
+the 2.0.5 compiler emits (verbatim, `generate: "dom"`, production mode):
 
 ```js
 var _tmpl$ = /* @__PURE__ */ _$template(`<button>Hi `);
@@ -87,7 +87,7 @@ So `props.value` is a **getter**: reading it calls `count()` _at the time of the
 
 ### 1.2 More real compiler output, annotated
 
-All snippets below are verbatim `@solidjs/compiler@2.0.0-rc.19` output (`generate: "dom"`, imports omitted); the comments are ours.
+All snippets below are verbatim `@solidjs/compiler@2.0.5` output (`generate: "dom"`, imports omitted); the comments are ours.
 
 **Conditionals are memoised on their condition.**
 
@@ -170,7 +170,7 @@ _$addEvent(_el$, 'focus', f); // native addEventListener on the element
 _$delegateEvents(['click']); // declare which delegated types this module needs
 ```
 
-`@solidjs/web` exports the delegated set as `DelegatedEvents`: `beforeinput, click, dblclick, contextmenu, focusin, focusout, input, keydown, keyup, mouse*, pointer*, touch*` (rc.19). Non-bubbling events (`focus`, `blur`, `scroll`, `load`, media events) get a native listener on the element (proved: `onFocus` fires). Inline arrows are stored directly on the node (`_el$._$$click = () => …`).
+`@solidjs/web` exports the delegated set as `DelegatedEvents`: `beforeinput, click, dblclick, contextmenu, focusin, focusout, input, keydown, keyup`, `mouse{down,move,out,over,up}`, `pointer{down,move,out,over,up}` and `touch{start,move,end}` (2.0.6). Non-bubbling events (`focus`, `blur`, `scroll`, `load`, media events) get a native listener on the element (proved: `onFocus` fires). Inline arrows are stored directly on the node (`_el$._$$click = () => …`).
 
 **Dev builds carry names.**
 
@@ -347,7 +347,7 @@ The factory call happens in the component body (owned), so primitives created th
 `value={x()}` / `checked={x()}` write the DOM **property** each time the binding re-runs, without comparing to what the DOM currently holds. Typing changes the DOM directly. Two consequences:
 
 1. **Re-asserting an equal value does nothing.** If a handler rejects a keystroke and the signal does not change, nothing re-runs, and the rejected character stays in the box. Write the filtered value to `e.currentTarget.value` yourself (proved: `12x` becomes `12`). Do not use `equals: false` to force a re-run; that triggers the next problem.
-2. **Any re-run overwrites uncommitted text.** Because attributes of one template share a grouped effect (§1), a change to _any other dynamic attribute in the same template_ re-runs the effect and writes `value` again. Proved: with `value={name()}` bound to a committed value and `class={{ hl: highlight() }}` on the same input, typing `Ada L` and then toggling `highlight` resets the box to `Ada`, and the dev build emits **`UNCOMMITTED_INPUT_OVERWRITTEN`**.
+2. **Any re-run overwrites uncommitted text.** Because attributes of one template share a grouped effect (§1), a change to _any other dynamic attribute in the same template_ re-runs the effect and writes `value` again. Proved: with `value={name()}` bound to a committed value and `class={{ hl: highlight() }}` on the same input, typing `Ada L` and then toggling `highlight` resets the box to `Ada`, and the dev build emits **`UNCOMMITTED_INPUT_OVERWRITTEN`**. The compiled effect has one exception, `heldRead()`: while a pass still reads the old frame because a write is held, it skips a form property whose value did not change, so a change to a sibling attribute does not put the committed value back over the typed text.
 
 The fix is the **draft pattern**: keep the in-progress text in a signal written from `onInput`, and commit on `onChange`/submit. The binding then always mirrors the box, so re-runs are harmless (proved: typing survives the `highlight` change and `onChange` commits `Ada L`).
 
@@ -378,7 +378,7 @@ For values that need not be reactive, go **uncontrolled**: `defaultValue={initia
 
 ## 7. Then vs now
 
-| 1.x (≤ 1.9) | 2.0 RC | Migration |
+| 1.x (≤ 1.9) | 2.0 | Migration |
 | --- | --- | --- |
 | `import { render } from "solid-js/web"` | `import { render } from "@solidjs/web"` | rewrite imports |
 | `jsxImportSource: "solid-js"` | `"@solidjs/web"`; `solid-js` no longer ships `jsx-runtime`; `JSX` type comes from `@solidjs/web` | update tsconfig |
@@ -394,7 +394,7 @@ For values that need not be reactive, go **uncontrolled**: `defaultValue={initia
 
 ### 7.1 Then vs now: the compiler
 
-|  | 1.x | 2.0 RC |
+|  | 1.x | 2.0 |
 | --- | --- | --- |
 | Compiler | `babel-preset-solid` / `babel-plugin-jsx-dom-expressions` | `@solidjs/compiler` (Rust/Oxc, native + WASM, default in `@solidjs/vite-plugin`) or `@solidjs/babel-plugin` (`compiler: "babel"` escape hatch) |
 | Attribute effects | one grouped `effect(_p$ => …)` per element, diffing against a previous-values object | the same grouping, now in the split compute/apply shape (compute returns the values object, apply diffs and writes) |
@@ -453,7 +453,7 @@ For values that need not be reactive, go **uncontrolled**: `defaultValue={initia
 - **Next module:** [Module 04: Control Flow and Composition](04-control-flow-and-composition.md) covers the control-flow components that replace conditional JSX and list mapping.
 - **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-route) — stop 3 of 10, moving from the reactive engine into the rendering layer.
 - **Cross-track ownership:** [languages/typescript · Module 12 §1: How TypeScript checks a JSX expression](../../../languages/typescript/modules/12-typing-ui-frameworks.md#1-how-typescript-checks-a-jsx-expression) owns JSX expression typing; this track covers the runtime compiler output, props getters and DOM semantics.
-- **Cross-track ownership:** [languages/typescript · Module 12 §4: Solid 2.0 (release candidate): primitives and components](../../../languages/typescript/modules/12-typing-ui-frameworks.md#4-solid-20-release-candidate-primitives-and-components) owns Solid component and props typing; this track adds the runtime rules for getters, events, refs and form bindings.
+- **Cross-track ownership:** [languages/typescript · Module 12 §4: Solid 2.0: primitives and components](../../../languages/typescript/modules/12-typing-ui-frameworks.md#4-solid-20-primitives-and-components) owns Solid component and props typing; this track adds the runtime rules for getters, events, refs and form bindings.
 
 ---
 

@@ -1,6 +1,6 @@
 /**
  * Module 01 — Reactive core: signals, memos, batching, ownership.
- * Runs against the real solid-js@2.0.0-rc.19 development build (client posture).
+ * Runs against the real solid-js@2.0.6 development build (client posture).
  */
 import { describe, it, expect } from 'vitest';
 import {

@@ -59,7 +59,7 @@ Proved: right after `fireEvent.click` the DOM still shows the old text; after `f
 
 ### 1.5 Asserting on diagnostics
 
-Dev diagnostics are first-class test oracles. `OBSERVE.diagnostics.capture()` collects structured events (`code`, `severity`, `message`, `ownerPath`, `loc`) while code runs; every negative test in this track asserts a code that way (for example `STRICT_READ_UNTRACKED` for destructured props). The `@solidjs/diagnostics` package (`2.0.0-rc.19` on the `next` tag) builds Vitest matchers, budgets and an agent bridge on the same channel; with it installed, the Vite plugin serves `POST /__solid/diagnostics` on the dev server.
+Dev diagnostics are first-class test oracles. `OBSERVE.diagnostics.capture()` collects structured events (`code`, `severity`, `message`, `ownerPath`, `loc`) while code runs; every negative test in this track asserts a code that way (for example `STRICT_READ_UNTRACKED` for destructured props). The `@solidjs/diagnostics` package (`2.0.6`) builds Vitest matchers, budgets and an agent bridge on the same channel; with it installed, the Vite plugin serves `POST /__solid/diagnostics` on the dev server.
 
 Effect-phase throws halt the reactive system (`REACTIVITY_HALTED`) globally. Call `resetErrorHalt()` in `afterEach` in suites that test error paths.
 
@@ -80,7 +80,7 @@ Effect-phase throws halt the reactive system (`REACTIVITY_HALTED`) globally. Cal
 | performance regressions | `attribution.enable({ log: false })` + `costs()` / run counts | M09 profiling test |
 | leaks | behavioural: after unmount, a write must not run anything from the component | M09 leak tests |
 
-Two habits make these tests trustworthy. **Prefer behavioural assertions over internals**: count runs and observe DOM, do not inspect private fields that change between RCs. **Assert the negative too**: for every anti-pattern a module warns about, there is a test that triggers it and asserts the diagnostic, so an RC that silently drops the guard is noticed.
+Two habits make these tests trustworthy. **Prefer behavioural assertions over internals**: count runs and observe DOM, do not inspect private fields that change between releases. **Assert the negative too**: for every anti-pattern a module warns about, there is a test that triggers it and asserts the diagnostic, so a release that silently drops the guard is noticed.
 
 ### 1.7 Worked example: testing a component with async data and an optimistic action
 
@@ -287,12 +287,12 @@ flowchart TD
 
 The fallback UI rendered by a boundary is a handled failure: without the client error hook, nothing outside the app sees it in production.
 
-## 4.4 CI setup for an RC dependency
+## 4.4 CI setup for a fast-moving dependency
 
-- **Pin exact versions** and assert them in a test (this track's "RC churn guard").
+- **Pin exact versions** and assert them in a test (this track's version-pin test).
 - Run the suite in both Vitest projects (client and server) on every push; run `tsc` (TypeScript 7) separately.
-- A **canary job** installs `solid-js@next @solidjs/web@next @solidjs/signals@next` and runs the suite with `continue-on-error`, so an RC that changes behaviour is noticed before you bump.
-- Lint with `eslint-plugin-solid` (`0.18.x`) using its `configs/v2` or `configs/v2-strict` export, which encode the 2.0 rules (no destructured props, split effects, `class` over `classList`).
+- A **canary job** installs `solid-js@latest @solidjs/web@latest @solidjs/signals@latest` and runs the suite with `continue-on-error`, so a release that changes behaviour is noticed before you bump. (The `next` tag still points at `2.0.0-rc.23`, which is older than `latest`.)
+- Lint with `eslint-plugin-solid` (`0.20.x`) using its `configs/v2` or `configs/v2-strict` export, which encode the 2.0 rules (no destructured props, split effects, `class` over `classList`).
 - Keep end-to-end tests (Playwright against `vite build && vite preview`) in a separate `test:integration` job; they catch hydration and streaming issues that jsdom cannot (real parser, real network chunking).
 
 ## 4.5 "Nothing updates": a debugging checklist
@@ -318,11 +318,11 @@ Micro-benchmarks of signals in isolation (millions of writes per second) say lit
 - Measure **interactions end to end** (input → next paint) in a real browser; jsdom timings are meaningless for rendering.
 - Separate **create**, **update**, **swap/reorder**, **remove** and **memory** costs; Solid's profile differs per operation (cheap updates, comparatively more work at creation for bindings and owners).
 - Warm up, repeat, report medians and spread; pin CPU throttling for comparisons.
-- When comparing frameworks, use the js-framework-benchmark keyed suite as the shared methodology and cite the exact version and date; results move between releases (and 2.0 RCs).
+- When comparing frameworks, use the js-framework-benchmark keyed suite as the shared methodology and cite the exact version and date; results move between releases.
 
 ## 5. Then vs now
 
-| 1.x | 2.0 RC |
+| 1.x | 2.0 |
 | --- | --- |
 | `vite-plugin-solid` + `solid-jest` / manual conditions | `@solidjs/vite-plugin` configures Vitest postures (client/server projects) |
 | `@solidjs/testing-library` 0.8 | 1.0.0-rc.2 for Solid 2 |
@@ -339,7 +339,7 @@ Micro-benchmarks of signals in isolation (millions of writes per second) say lit
 | relying on dev-only guards in prod | "production: … the owned-write guard is compiled out" |
 | relay effects | "…EFFECT_RELAY_TEAR" |
 | owner lost across `await` → leak | "an effect created after an await (no owner) outlives its component" |
-| RC drift | "installed RC versions match the exact pins" |
+| version drift | "installed versions match the exact pins" |
 
 ## 6. Production failure modes
 

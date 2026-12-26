@@ -82,7 +82,7 @@ describe('08 · hydration round-trip', () => {
     root.querySelector('button')!.click();
     flush();
     expect(root.querySelector('button')!.textContent).toBe('count 6'); // jumps when it next updates
-    expect(codes).toEqual([]); // nothing reported in rc.19: test your hydration inputs
+    expect(codes).toEqual([]); // nothing reported in 2.0.6: test your hydration inputs
   });
 
   it('negative: structurally foreign HTML is not claimed and nothing renders', async () => {

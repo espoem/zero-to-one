@@ -21,9 +21,9 @@ In Solid 1.x, server rendering beyond the basics lived in **SolidStart** (`@soli
 | routing | `@solidjs/router@2.0.0-next.*` |
 | server components (experimental) | `@solidjs/web/frames` + `serverFunctions: { components: true }` |
 
-> **Warning — do not install `@solidjs/start` for a Solid 2 app.** As of 2026-10-28, `@solidjs/start@2.1.0` (npm `latest`) has peer dependency `solid-js ^1.9.15` and `@solidjs/router >=0.16.0 <2.0.0-0`, and depends on `vite-plugin-solid` 2.x. It is the **Solid 1.9** metaframework. Installing it next to `solid-js@2.0.0-rc.19` puts two copies of Solid in the graph ("Multiple Solid instances", dead reactivity). For Solid 2, use **start mode of `@solidjs/vite-plugin`**, which its README describes as "the serving layer that replaces SolidStart".
+> **Warning — do not install `@solidjs/start` for a Solid 2 app.** As of 2026-12-26, `@solidjs/start@2.2.5` (npm `latest`) has peer dependency `solid-js ^1.9.15` and `@solidjs/router >=0.16.0 <2.0.0-0`, and depends on `vite-plugin-solid` 2.x. It is the **Solid 1.9** metaframework. Installing it next to `solid-js@2.0.6` puts two copies of Solid in the graph ("Multiple Solid instances", dead reactivity). For Solid 2, use **start mode of `@solidjs/vite-plugin`**, which its README describes as the application layer "in place of SolidStart".
 
-Versions verified on npm 2026-10-28: `@solidjs/vite-plugin@3.0.0-next.52` (peers: `vite ^8 || ^9`, `solid-js ^2.0.0-rc.19`, `@solidjs/web ^2.0.0-rc.19`; Node ≥ 22.12), `@solidjs/router@2.0.0-next.43` (peers `solid-js ^2.0.0-rc.19`); `@solidjs/router@1.0.0` is the Solid 1 router. `@solidjs/vite-plugin` is the renamed `vite-plugin-solid` (migrate by swapping the dependency and the import).
+Versions verified on npm 2026-12-26: `@solidjs/vite-plugin@3.0.1` (peers: `vite ^8 || ^9`, `solid-js ^2.0.0`, `@solidjs/web ^2.0.0`; Node ≥ 22.12), `@solidjs/router@2.0.1` (peer `solid-js ^2.0.0`); `@solidjs/router@1.0.3` (tag `v1-latest`) is the Solid 1 router. `@solidjs/vite-plugin` is the renamed `vite-plugin-solid` (migrate by swapping the dependency and the import).
 
 ## 2. Start mode
 
@@ -121,7 +121,7 @@ The inline bootstrap from `generateHydrationScript()` / `<HydrationScript />` de
 
 **Mismatch is not repaired.** Hydration trusts the server HTML. Proved:
 
-| Situation | Result in rc.19 |
+| Situation | Result in 2.0.6 |
 | --- | --- |
 | client props/state differ from the server's (`start: 5, label: "client"` vs server `1, "server"`) | the DOM keeps the **server** text, no diagnostic is emitted; the next update of a binding writes the client value (the count jumps from `1` to `6`) |
 | HTML structure does not match the client tree | nothing is claimed and nothing renders (the foreign HTML stays) |
@@ -312,11 +312,11 @@ Arguments arrive from the network: they are **untrusted** whatever their TypeScr
 
 ### 5.4 Server components (experimental)
 
-A server component is _a function returned from a server function_; there is no `"use client"`. Enable with `serverFunctions: { components: true }`; the client consumes it through `dynamicComponent`/`dynamic`. Content travels as HTML, values as data records, nothing as both ("single-copy"). Treat it as an RC-era experiment; it is out of scope for exercises here.
+A server component is _a function returned from a server function_; there is no `"use client"`. Enable with `serverFunctions: { components: true }`; the client consumes it through `dynamicComponent`/`dynamic`. Content travels as HTML, values as data records, nothing as both ("single-copy"). The plugin README marks it as experimental; it is out of scope for exercises here.
 
 ## 6. Routing
 
-`@solidjs/router@2.0.0-next.43` is the Solid 2 router (peers on `solid-js ^2.0.0-rc.19`), with file-system routing via `@solidjs/router/fs` and a `setup`-hook integration in start mode. Its API is still moving between `next` releases and is not covered by this track's tests; check its README for the pinned version before teaching it (listed under remaining work).
+`@solidjs/router@2.0.1` is the Solid 2 router (peer `solid-js ^2.0.0`), with file-system routing via `@solidjs/router/fs` and a `setup`-hook integration in start mode. This track's tests do not cover its API; read the README of the version you pin.
 
 ### 6.1 Failure modes proved by negative tests
 
@@ -331,7 +331,7 @@ A server component is _a function returned from a server function_; there is no 
 
 ## 7. Then vs now
 
-| 1.x / SolidStart 1 | 2.0 RC | Migration |
+| 1.x / SolidStart 1 | 2.0 | Migration |
 | --- | --- | --- |
 | `@solidjs/start` (Vinxi/Nitro), `app.config.ts` | `@solidjs/vite-plugin` `start: true` | do **not** upgrade `@solidjs/start` to 2.x for Solid 2; switch to start mode |
 | `vite-plugin-solid` | `@solidjs/vite-plugin` (renamed) | swap dependency and import |
@@ -345,7 +345,7 @@ A server component is _a function returned from a server function_; there is no 
 
 ### 7.1 Then vs now: hydration and streaming details
 
-|  | 1.x | 2.0 RC (observed in this track's tests) |
+|  | 1.x | 2.0 (observed in this track's tests) |
 | --- | --- | --- |
 | Hydration key attribute | `data-hk` | `_hk` |
 | Async value transfer | resources serialized for hydration (seroval since 1.8) | every async computation serialized as a seroval record (`_$HY.r[id]`), adopted by default (`ssrSource: "server"`) |
@@ -376,7 +376,7 @@ A server component is _a function returned from a server function_; there is no 
 **Case 1: Hydration input drift from render-time values**
 
 - **Naive assumption / failure mode:** A component renders `Date.now()`, `Math.random()` or a locale-formatted value directly and assumes hydration will reconcile the client's different value with the server markup.
-- **Mechanism and observable signal:** Hydration trusts the server HTML; in rc.19 a data mismatch emits no diagnostic, the server text stays until the binding next updates, and the first client interaction jumps the value (for example count `1` to `6`). Structure mismatches claim nothing at all.
+- **Mechanism and observable signal:** Hydration trusts the server HTML; in 2.0.6 a data mismatch emits no diagnostic, the server text stays until the binding next updates, and the first client interaction jumps the value (for example count `1` to `6`). Structure mismatches claim nothing at all.
 - **Production practice and trade-off:** Serialize server values, use `createUniqueId` for ids, and switch client-only values in `onSettled` or `clientOnly`; deterministic inputs ensure a clean claim, while client-only placeholders trade immediate accuracy for hydration stability.
 
 **Case 2: Status and header declarations retracted before the shell flushes**
@@ -447,7 +447,7 @@ Treat arguments as `unknown` and validate with a Standard Schema validator (Zod,
 
 <details><summary>9. What happens if the client's first render does not match the server HTML?</summary>
 
-Hydration trusts the server DOM: with different data, the server's text stays (no diagnostic in rc.19) until a binding next updates; with a different structure, nothing is claimed. Make the first client render's inputs identical (serialized values, `createUniqueId`, no `isServer` branching in output) and switch to client-only values in `onSettled`.
+Hydration trusts the server DOM: with different data, the server's text stays (no diagnostic in 2.0.6) until a binding next updates; with a different structure, nothing is claimed. Make the first client render's inputs identical (serialized values, `createUniqueId`, no `isServer` branching in output) and switch to client-only values in `onSettled`.
 </details>
 
 <details><summary>10. Walk through what the browser receives for a page with one slow `<Loading>`.</summary>

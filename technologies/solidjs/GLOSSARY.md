@@ -2,7 +2,7 @@
 
 Technology-specific terms for the `technologies/solidjs` track. General computer-science terms (pure function, side effect, hydration, idempotence, …) live in the [root glossary](../../GLOSSARY.md); where a term appears in both, the root definition is reused verbatim. Czech equivalents are the established technical Czech terms; where Czech practice keeps the English API name, the table says so (_anglický termín_) rather than inventing a translation.
 
-References: _RFC NN_ = `documentation/solid-2.0/NN-*.md` in the `solidjs/solid` repository (`next` branch); _CS_ = `node_modules/solid-js/CHEATSHEET.md` (rc.19); _M NN_ = this track's module.
+References: _RFC NN_ = `documentation/solid-2.0/NN-*.md` in the `solidjs/solid` repository (`main` branch); _CS_ = `node_modules/solid-js/CHEATSHEET.md` (2.0.6); _M NN_ = this track's module.
 
 ## 1. Reactive core
 

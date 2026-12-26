@@ -44,7 +44,7 @@ const addTodo = action(function* (todo: Todo) {
 
 ### 2.1 When you need an action (and when you don't)
 
-The rc.19 `action` docs draw the line precisely: **navigation-shaped updates do not need an action.** A plain setter (`setId(2)`) already holds the write while the async it causes loads; readers keep their previous values and `isPending`/`latest` expose the in-flight state ([Module 06](./06-colorless-async.md)). Reach for `action` when **writes happen after async work** (optimistic write → server round trip → reconciling write) and the intermediate state must not leak or must revert on failure. Router form actions and server-function submissions are specialisations of this same primitive.
+The 2.0.6 `action` docs draw the line precisely: **navigation-shaped updates do not need an action.** A plain setter (`setId(2)`) already holds the write while the async it causes loads; readers keep their previous values and `isPending`/`latest` expose the in-flight state ([Module 06](./06-colorless-async.md)). Reach for `action` when **writes happen after async work** (optimistic write → server round trip → reconciling write) and the intermediate state must not leak or must revert on failure. Router form actions and server-function submissions are specialisations of this same primitive.
 
 ### 2.2 How an action runs
 
@@ -142,7 +142,7 @@ Internally each transaction that writes optimistic values gets a **lane** (`core
 
 `isPending` and `latest` are implemented as **verdicts**: system-supplied optimistic values ("pending until this lands", "the proposal is the value") that follow the same lane rules. Two lanes whose derivations meet are linked and reveal together (entanglement), while each guess still reverts with its own action. The memo form `createOptimistic(fn)` shows the guess during the transaction and the recomputed truth at commit (proved: `99` during, `50` after the source changed to 5).
 
-These rules are internal and still moving between RCs (the source carries dated rulings); the observable contract is the table in §3 and the tests.
+These rules are internal and can change between releases (the source carries dated rulings); the observable contract is the table in §3 and the tests.
 
 ## 4. Re-asking and acknowledging
 
@@ -268,7 +268,7 @@ sequenceDiagram
 
 ## 7. Then vs now
 
-| 1.x (≤ 1.9) | 2.0 RC | Migration |
+| 1.x (≤ 1.9) | 2.0 | Migration |
 | --- | --- | --- |
 | `createResource` + `mutate(v)` + `refetch()` | `createOptimisticStore(fn, seed)` + `action` + `refresh` | move each mutation into an action |
 | `startTransition(() => …)`, `useTransition()` | built-in transitions; actions | delete wrappers |
@@ -416,7 +416,7 @@ No. A plain setter is held automatically while the async it causes loads, and `i
 
 <details><summary>9. Why does `flush()` throw inside an action?</summary>
 
-The action's writes are held in its transaction until it settles; a flush cannot reveal them, and draining mid-action would detach later writes from the transaction. rc.19 throws `FLUSH_IN_ACTION`.
+The action's writes are held in its transaction until it settles; a flush cannot reveal them, and draining mid-action would detach later writes from the transaction. 2.0.6 throws `FLUSH_IN_ACTION`.
 </details>
 
 <details><summary>10. How would you design optimistic edits confirmed over a WebSocket?</summary>

@@ -1,5 +1,5 @@
 {
-  // Type tests for Solid 2.0 RC typing (solid-js 2.0.0-rc.19). Checked by `npm run typecheck`
+  // Type tests for Solid 2.0 typing (solid-js 2.0.6). Checked by `npm run typecheck`
   // and by ../ui-typing.test.ts. Nothing here executes: JSX cannot run under Node type stripping.
   "compilerOptions": {
     "target": "esnext",

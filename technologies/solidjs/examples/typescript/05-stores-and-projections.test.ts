@@ -1,5 +1,5 @@
 /**
- * Module 05 — Stores and projections (real solid-js rc.19).
+ * Module 05 — Stores and projections (real solid-js 2.0.6).
  */
 import { describe, it, expect } from 'vitest';
 import * as solid from 'solid-js';
@@ -68,7 +68,7 @@ describe('05 · draft-first setters and property-level tracking', () => {
     expect('nick' in store).toBe(false);
   });
 
-  it('storePath is the optional 1.x-style helper, exported by @solidjs/signals (not re-exported by solid-js rc.19)', () => {
+  it('storePath is the optional 1.x-style helper, exported by @solidjs/signals (not re-exported by solid-js 2.0.6)', () => {
     expect('storePath' in solid).toBe(false);
     const [store, setStore] = createStore({
       todos: [
@@ -83,6 +83,66 @@ describe('05 · draft-first setters and property-level tracking', () => {
 });
 
 describe('05 · reconcile, snapshot, deep', () => {
+  it('reconcile on the list pairs unobserved rows; on an ancestor only observed ones keep identity', () => {
+    const seed = () => ({
+      rows: [
+        { id: 1, text: 'a' },
+        { id: 2, text: 'b' },
+      ],
+    });
+    const next = () => ({
+      rows: [
+        { id: 2, text: 'b' },
+        { id: 1, text: 'a2' },
+      ],
+    });
+
+    const [onList, setOnList] = createStore(seed());
+    const keptRow = onList.rows[0]!;
+    setOnList((s) => {
+      reconcile(next().rows, 'id')(s.rows);
+    });
+    flush();
+    expect(onList.rows[1]).toBe(keptRow);
+
+    const [onRoot, setOnRoot] = createStore(seed());
+    const staleRow = onRoot.rows[0]!;
+    setOnRoot((s) => {
+      reconcile(next(), 'id')(s);
+    });
+    flush();
+    expect(onRoot.rows[1]).not.toBe(staleRow);
+    expect(onRoot.rows[1]!.text).toBe('a2');
+    expect(staleRow.text).toBe('a'); // the kept proxy stays on the old data
+
+    const [observed, setObserved] = createStore(seed());
+    const { row1, dispose } = createRoot((dispose) => ({
+      row1: createMemo(() => observed.rows.find((t) => t.id === 1)),
+      dispose,
+    }));
+    const before = row1();
+    setObserved((s) => {
+      reconcile(next(), 'id')(s);
+    });
+    flush();
+    expect(row1()).toBe(before);
+    expect(row1()!.text).toBe('a2');
+    dispose();
+  });
+
+  it('the object passed to createStore is never mutated', () => {
+    const raw = { user: { name: 'Ada' }, list: [1] };
+    const [store, setStore] = createStore(raw);
+    setStore((s) => {
+      s.user.name = 'Grace';
+      s.list.push(2);
+    });
+    flush();
+    expect(store.user.name).toBe('Grace');
+    expect(snapshot(store)).toEqual({ user: { name: 'Grace' }, list: [1, 2] });
+    expect(raw).toEqual({ user: { name: 'Ada' }, list: [1] });
+  });
+
   it("reconcile(data, 'id') preserves the identity of surviving rows that are observed", () => {
     const { store, setStore, row1, rowRuns, dispose } = createRoot((dispose) => {
       const [store, setStore] = createStore<{ todos: Todo[] }>({

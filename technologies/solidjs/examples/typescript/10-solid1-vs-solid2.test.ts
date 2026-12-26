@@ -20,7 +20,7 @@ describe('10 · Then vs now, proved on both runtimes', () => {
         ) as { version: string }
       ).version;
     expect(v('solid-js-1')).toBe('1.9.17');
-    expect(v('solid-js')).toBe('2.0.0-rc.19');
+    expect(v('solid-js')).toBe('2.0.6');
   });
 
   it('read-after-write: 1.x is synchronous, 2.0 returns the committed value until flush', () => {

@@ -148,13 +148,13 @@ describe('09 · performance tracks and version pinning', () => {
     expect(typeof enablePerformanceTracks).toBe('function');
   });
 
-  it('installed RC versions match the exact pins (RC churn guard)', () => {
+  it('installed versions match the exact pins', () => {
     const pkg = JSON.parse(readFileSync(join(trackRoot, 'package.json'), 'utf8')) as {
       dependencies: Record<string, string>;
     };
     for (const name of ['solid-js', '@solidjs/web', '@solidjs/signals']) {
       const pinned = pkg.dependencies[name]!;
-      expect(pinned).toMatch(/^\d+\.\d+\.\d+-rc\.\d+$/); // exact, never ^2.0.0-rc
+      expect(pinned).toMatch(/^\d+\.\d+\.\d+$/); // exact, never ^2.0.0
       const installed = JSON.parse(
         readFileSync(join(trackRoot, 'node_modules', name, 'package.json'), 'utf8'),
       ) as {

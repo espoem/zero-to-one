@@ -402,7 +402,7 @@
   ],
   "technologies/react": ["react.dev"],
   "technologies/redis": ["redis.io"],
-  "technologies/solidjs": ["v2.solidjs.com"],
+  "technologies/solidjs": ["docs.solidjs.com"],
   "technologies/sqlite": [
     "docs.turso.tech",
     "github.com",

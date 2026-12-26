@@ -1,6 +1,6 @@
 # Module 12: Typing UI Frameworks — React & Solid (Typing Only)
 
-> Type tests: [`examples/12-typing-ui-frameworks/react/react-typing.tsx`](../examples/12-typing-ui-frameworks/react/react-typing.tsx) (`@types/react@19.3.0`) and [`examples/12-typing-ui-frameworks/solid/solid-typing.tsx`](../examples/12-typing-ui-frameworks/solid/solid-typing.tsx) (`solid-js@2.0.0-rc.19`, **release candidate**). Runner: [`examples/12-typing-ui-frameworks/ui-typing.test.ts`](../examples/12-typing-ui-frameworks/ui-typing.test.ts). Run: `mise exec -- npm run typecheck` (or `node --test examples/12-typing-ui-frameworks/`).
+> Type tests: [`examples/12-typing-ui-frameworks/react/react-typing.tsx`](../examples/12-typing-ui-frameworks/react/react-typing.tsx) (`@types/react@19.3.0`) and [`examples/12-typing-ui-frameworks/solid/solid-typing.tsx`](../examples/12-typing-ui-frameworks/solid/solid-typing.tsx) (`solid-js@2.0.6`). Runner: [`examples/12-typing-ui-frameworks/ui-typing.test.ts`](../examples/12-typing-ui-frameworks/ui-typing.test.ts). Run: `mise exec -- npm run typecheck` (or `node --test examples/12-typing-ui-frameworks/`).
 
 **Scope.** This module owns how TypeScript _types_ JSX, components, props, hooks/primitives, events and refs. It does not explain how the frameworks _run_:
 
@@ -53,7 +53,7 @@ flowchart TD
 
 ### 1.3 Configuration per framework
 
-|  | React 19 | Solid 2.0 (RC) | Solid 1.x (then) |
+|  | React 19 | Solid 2.0 | Solid 1.x (then) |
 | --- | --- | --- | --- |
 | `jsx` | `react-jsx` (prod) / `react-jsxdev` | `preserve` (Solid's compiler transforms JSX) | `preserve` |
 | `jsxImportSource` | `react` (the default) | `@solidjs/web` | `solid-js` |
@@ -322,9 +322,9 @@ Augment `React.JSX`, not the global `JSX` namespace: `@types/react` 19 removed t
 
 ---
 
-## 4. Solid 2.0 (release candidate): primitives and components
+## 4. Solid 2.0: primitives and components
 
-Solid 2.0 has since reached GA at `2.0.3`, which is taught and pinned in Module 14. This section is a historical release-candidate migration fixture pinned to `2.0.0-rc.19`; its type assertions were verified against that RC and may differ from the final 2.0.3 APIs. Runtime semantics are in the solidjs track.
+The type assertions in this section run against `solid-js@2.0.6` and `@solidjs/web@2.0.6`. Runtime semantics are in the solidjs track.
 
 ### 4.1 Accessors and setters
 
@@ -360,7 +360,7 @@ setStore((draft) => {
 });
 ```
 
-In rc.19 `Store<T> = T` and `StoreSetter<T> = (fn: (state: T) => T | void) => void`: the setter takes a draft function and may mutate it or return a replacement. Wrong field types inside the draft are ordinary assignment errors. The function form `createStore(fn, seed)` returns a derived (projection) store with the same types.
+In Solid 2.0 `Store<T> = T` and `StoreSetter<T> = (fn: (state: T) => T | void) => void`: the setter takes a draft function and may mutate it or return a replacement. Wrong field types inside the draft are ordinary assignment errors. The function form `createStore(fn, seed)` returns a derived (projection) store with the same types.
 
 ### 4.4 Component types
 
@@ -396,12 +396,12 @@ The three overloads are distinguished by the literal type of `keyed`, a direct a
 - **Context.** `createContext<T>()` without a default still yields `useContext(ctx): T`. A missing provider throws `ContextNotFoundError` at runtime instead of returning `undefined`, so the type is honest only if every consumer is under a provider. Use `createContext<T | null>(null)` for genuinely optional context. The context object is the provider: `<ThemeContext value={…}>`.
 - **Events.** `onClick={(e) => …}` gets `MouseEvent & { currentTarget: HTMLButtonElement; target: DOMElement }`. Solid 2.0 removed the 1.x `on:click` namespace for native listeners: `on:click={…}` is now a compile error (asserted in the type test). Delegated vs native listener semantics are in the solidjs track.
 - **Refs.** `ref={(el) => …}` receives the element type of the tag (`HTMLButtonElement`).
-- **`dynamic(() => X)`** returns `Component<ComponentProps<T>>` for `T extends ValidComponent` (a component or a tag name), so `const Field = dynamic(() => cond() ? Rich : "input")` is used as `<Field …/>` with the resolved props checked. The JSX form `<Dynamic component={X} …>` still exists but is `@deprecated` in rc.19 (RFC 03): it re-merges `component` into props and builds a new factory per instance.
+- **`dynamic(() => X)`** returns `Component<ComponentProps<T>>` for `T extends ValidComponent` (a component or a tag name), so `const Field = dynamic(() => cond() ? Rich : "input")` is used as `<Field …/>` with the resolved props checked. The JSX form `<Dynamic component={X} …>` still exists but is `@deprecated` in 2.0 (RFC 03): it re-merges `component` into props and builds a new factory per instance.
 - **Generator actions.** `action(function* (title: string) { …; return x; })` has type `(title: string) => Promise<typeof x>`: `action<Args, Y, R>(genFn: (...args: Args) => Generator<Y, R, any>) => (...args: Args) => Promise<R>`.
 
 ### Then vs now: Solid 1.x → 2.0 typing
 
-| Concern | 1.x | 2.0 RC (rc.19) | Migration note |
+| Concern | 1.x | 2.0 | Migration note |
 | --- | --- | --- | --- |
 | `jsxImportSource` | `solid-js` | `@solidjs/web` | Old setting → TS2875 on every tag |
 | Prop helpers | `mergeProps`, `splitProps` (tuple result) | `merge`, `omit` | `splitProps(props, ["a"])` → `omit(props, "a")` plus direct reads |
@@ -451,9 +451,9 @@ Pitfall of mixing: libraries built against 1.x types import `JSX` from `solid-js
 
 ## Expert and Niche Boundary Cases
 
-- **Solid 1.x `jsxImportSource` cannot resolve a 2.0 JSX runtime — Trigger:** Type-checking a Solid project whose `jsxImportSource` still points at `solid-js` while the installed packages are Solid 2.0 RC. **Observable signal:** `tsc` fails with **TS2875** ("requires the module path 'solid-js/jsx-runtime' to exist") and every JSX tag errors afterward. **Blast radius:** Mass compile failures on every component file and inconsistent JSX namespaces if only some packages upgrade. **Decision/containment rule:** Set `jsxImportSource` to `@solidjs/web` and align every UI dependency to 2.0, keeping a single JSX namespace across the workspace. Proof: [`../examples/12-typing-ui-frameworks/ui-typing.test.ts`](../examples/12-typing-ui-frameworks/ui-typing.test.ts) › `"Solid 1.x jsxImportSource 'solid-js' no longer resolves a JSX runtime in 2.0 RC"` — compiles the old-jsx-source fixture and asserts it fails with `TS2875`.
+- **Solid 1.x `jsxImportSource` cannot resolve a 2.0 JSX runtime — Trigger:** Type-checking a Solid project whose `jsxImportSource` still points at `solid-js` while the installed packages are Solid 2.0. **Observable signal:** `tsc` fails with **TS2875** ("requires the module path 'solid-js/jsx-runtime' to exist") and every JSX tag errors afterward. **Blast radius:** Mass compile failures on every component file and inconsistent JSX namespaces if only some packages upgrade. **Decision/containment rule:** Set `jsxImportSource` to `@solidjs/web` and align every UI dependency to 2.0, keeping a single JSX namespace across the workspace. Proof: [`../examples/12-typing-ui-frameworks/ui-typing.test.ts`](../examples/12-typing-ui-frameworks/ui-typing.test.ts) › `"Solid 1.x jsxImportSource 'solid-js' no longer resolves a JSX runtime in 2.0"` — compiles the old-jsx-source fixture and asserts it fails with `TS2875`.
 - **React 19 ref callbacks must return `void` or a cleanup function — Trigger:** Writing `ref={(el) => (node = el)}` on a React 19 element. **Observable signal:** The assignment expression returns `HTMLDivElement | null`, rejected by the `@ts-expect-error` in the React typing fixture, whereas a block body with no return compiles. **Blast radius:** Concise ref callbacks inherited from React 18 stop compiling and must be rewritten during the upgrade. **Decision/containment rule:** Use a block body for side-effect refs and return an explicit cleanup function when detach work is required. Proof: [`../examples/12-typing-ui-frameworks/ui-typing.test.ts`](../examples/12-typing-ui-frameworks/ui-typing.test.ts) › `"React 19 typing tests compile (including every @ts-expect-error negative)"` — runs `tsc` over the React fixture and asserts exit 0 with the implicit-return assignment marked as an expected error.
-- **Solid 2.0 keying modes change callback parameter shapes — Trigger:** Rendering `<For each={todos} keyed={false}>` alongside `<Show when={current()}>` and reading the callback parameters. **Observable signal:** Default `<For>` passes `Todo` and `Accessor<number>`; `keyed={false}` swaps them to `Accessor<Todo>` and `number`; unkeyed `<Show>` passes `Accessor<Todo>` while `keyed` passes `Todo`, all asserted by `expectTypeOf` in the Solid fixture. **Blast radius:** Migrating `<Index>` or `keyed` usage without updating callback shapes leads to calling an accessor as a value or reading stale values. **Decision/containment rule:** Choose the keying mode from whether item identity or index identity drives updates, and call accessors explicitly in unkeyed callbacks. Proof: [`../examples/12-typing-ui-frameworks/ui-typing.test.ts`](../examples/12-typing-ui-frameworks/ui-typing.test.ts) › `"Solid 2.0 RC typing tests compile (including every @ts-expect-error negative)"` — compiles the Solid fixture with those `expectTypeOf` assertions and negative directives, asserting exit 0.
+- **Solid 2.0 keying modes change callback parameter shapes — Trigger:** Rendering `<For each={todos} keyed={false}>` alongside `<Show when={current()}>` and reading the callback parameters. **Observable signal:** Default `<For>` passes `Todo` and `Accessor<number>`; `keyed={false}` swaps them to `Accessor<Todo>` and `number`; unkeyed `<Show>` passes `Accessor<Todo>` while `keyed` passes `Todo`, all asserted by `expectTypeOf` in the Solid fixture. **Blast radius:** Migrating `<Index>` or `keyed` usage without updating callback shapes leads to calling an accessor as a value or reading stale values. **Decision/containment rule:** Choose the keying mode from whether item identity or index identity drives updates, and call accessors explicitly in unkeyed callbacks. Proof: [`../examples/12-typing-ui-frameworks/ui-typing.test.ts`](../examples/12-typing-ui-frameworks/ui-typing.test.ts) › `"Solid 2.0 typing tests compile (including every @ts-expect-error negative)"` — compiles the Solid fixture with those `expectTypeOf` assertions and negative directives, asserting exit 0.
 
 ## Continuity
 

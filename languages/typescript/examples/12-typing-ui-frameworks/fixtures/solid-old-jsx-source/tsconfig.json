@@ -1,5 +1,5 @@
 {
-  // Solid 1.x configuration. In 2.0 (rc.19) the JSX runtime moved to @solidjs/web,
+  // Solid 1.x configuration. In 2.0 the JSX runtime moved to @solidjs/web,
   // so this setting no longer resolves.
   "compilerOptions": {
     "module": "preserve",

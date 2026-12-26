@@ -2,7 +2,7 @@
 
 ## Certification status
 
-**No official SolidJS certification exists** (checked 2026-10-28: the SolidJS project, docs.solidjs.com and v2.solidjs.com publish none, and the OpenJS Foundation / Linux Foundation catalogues list no Solid exam). Following AGENTS.md § Certification and Exam Coverage (priority 3), this track prepares for the recognised substitute: the **experienced frontend interview loop** as applied to a Solid role.
+**No official SolidJS certification exists** (checked 2026-10-28: the SolidJS project and docs.solidjs.com publish none, and the OpenJS Foundation / Linux Foundation catalogues list no Solid exam). Following AGENTS.md § Certification and Exam Coverage (priority 3), this track prepares for the recognised substitute: the **experienced frontend interview loop** as applied to a Solid role.
 
 | Format element | What it usually contains | How this track prepares |
 | --- | --- | --- |
@@ -11,7 +11,7 @@
 | Frontend system design (45–60 min) | data flow, caching, SSR/streaming, optimistic UX, performance | scenario questions in D4–D7 |
 | Migration / architecture discussion | Solid 1 → 2, React vs Solid trade-offs | D7 |
 
-There is no published passing score or domain weighting for interview loops; the weights below are this track's own, chosen to match how often each area appears in Solid interview hot topics (brief §3). There is therefore no exam-version delta to report; the track and the bank both target **Solid 2.0 RC (`solid-js@2.0.0-rc.19`)**.
+There is no published passing score or domain weighting for interview loops; the weights below are this track's own, chosen to match how often each area appears in Solid interview hot topics (brief §3). There is therefore no exam-version delta to report; the track and the bank both target **Solid 2.0 (`solid-js@2.0.6`)**.
 
 > **Version delta (interviews).** Many interviewers still think in Solid 1.x (`createResource`, `batch`, `onMount`, `<Suspense>`, path setters). Every 2.0 answer in the bank names the 1.x equivalent so you can answer in either vocabulary, and Module 10 maps all of them.
 
@@ -30,10 +30,10 @@ There is no published passing score or domain weighting for interview loops; the
 
 ### Out of scope (with reason)
 
-| Topic (from docs.solidjs.com / v2.solidjs.com ToC) | Reason |
+| Topic (from the docs.solidjs.com ToC) | Reason |
 | --- | --- |
 | Typing JSX, components, generic/polymorphic components | owned by the TypeScript track (M12) |
-| `@solidjs/router` 2.0-next API details | API still moving on the `next` tag; listed as remaining work |
+| `@solidjs/router` 2.x API details | separate package; read the README of the pinned version |
 | Server components (`@solidjs/web/frames`) in depth | experimental; summarised in Module 08 only |
 | `@solidjs/h`, `@solidjs/html`, `@solidjs/universal` (custom renderers) | niche; mentioned in Module 03/10 import maps |
 | Styling libraries (Panda CSS integration) | owned by the `panda-css` track |
