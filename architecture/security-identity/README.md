@@ -90,8 +90,8 @@ The curriculum is structured into 15 self-contained, progressive modules:
 
 ### [Module 11 — Web & API Vulnerability Classes](./modules/11-web-and-api-vulnerability-classes.md)
 
-- **Concepts**: Server-Side Request Forgery (SSRF) and cloud IMDS exfiltration (`169.254.169.254`), DNS Rebinding and socket-level IP pinning, SQL, Command, and Template Injection, Insecure Deserialization and Java/Node gadget chains, OWASP A10:2025 Mishandling of Exceptional Conditions (fail-open bypasses), and Web Cache Deception (WCD).
-- **Runnable Proof**: [`examples/11-vulnerability-ssrf-filter.test.ts`](./examples/11-vulnerability-ssrf-filter.test.ts)
+- **Concepts**: Server-Side Request Forgery (SSRF) and cloud IMDS exfiltration (`169.254.169.254`), DNS Rebinding and socket-level IP pinning, SQL (also second-order), Command, and Template Injection, cross-site scripting by output context, XML external entities, path traversal, mass assignment, file uploads, the limits of a web application firewall, the OWASP API Security Top 10:2023, Insecure Deserialization and Java/Node gadget chains, OWASP A10:2025 Mishandling of Exceptional Conditions (fail-open bypasses), and Web Cache Deception (WCD).
+- **Runnable Proof**: [`examples/11-vulnerability-ssrf-filter.test.ts`](./examples/11-vulnerability-ssrf-filter.test.ts), [`examples/11-untrusted-content.test.ts`](./examples/11-untrusted-content.test.ts), [`examples/python/test_xml_external_entities.py`](./examples/python/test_xml_external_entities.py)
 
 ### [Module 12 — Software Supply Chain & Dependency Security](./modules/12-supply-chain-and-dependency-security.md)
 

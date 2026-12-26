@@ -213,6 +213,7 @@ The `M` numbers refer to the proposed module lists in `research/*.md`. Authors u
 | PKI/X.509 validation, mTLS identity, cert lifecycle | `architecture/security-identity` | networking, kubernetes, cloudflare |
 | OAuth 2.1, OIDC, PKCE, DPoP, JWT pitfalls, sessions/cookies, WebAuthn/passkeys | `architecture/security-identity` | cloud-foundations, azure (Entra), cloudflare (Access) |
 | Authorization models (RBAC/ABAC/ReBAC, Zanzibar, Cedar, OpenFGA) | `architecture/security-identity` | cloud-foundations, kubernetes (RBAC realisation) |
+| XSS by output context, XXE, upload rules, second-order SQL injection, operation and limits of a WAF | `architecture/security-identity` (M11) | react, nodejs, nestjs (framework settings), aws, gcp, cloudflare (products) |
 | OWASP Top 10:2025, ASVS 5.0, API Top 10, threat modelling (STRIDE), secrets management | `architecture/security-identity` | all |
 | Cache poisoning/deception attacks | `architecture/security-identity` (attack) | networking (mechanism) |
 | CSP, Trusted Types (M05) | `architecture/security-identity` | react (DOM platform), networking (headers on the wire) |

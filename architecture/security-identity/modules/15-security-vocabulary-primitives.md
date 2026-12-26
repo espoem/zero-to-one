@@ -64,7 +64,7 @@ Security vocabulary is where imprecision becomes exploitable. "We use MFA" means
 | Term | Treatment |
 | :-- | :-- |
 | **Content Security Policy (Strict CSP)** | A browser-enforced allowlist of script sources (with nonces or hashes) that blocks injected script execution; `unsafe-inline` defeats most of its value. |
-| **Context-Aware Output Encoding** | Encoding data for the exact output context (HTML text, attribute, URL, JS, CSS) instead of a generic escape; wrong-context escaping is the root of XSS even with "sanitization". |
+| **Context-Aware Output Encoding** | Encoding data for the exact output context (HTML text, attribute, URL, JS, CSS) instead of a generic escape; wrong-context escaping is the root of XSS even with "sanitization". See [Module 11 §3](11-web-and-api-vulnerability-classes.md#4-cross-site-scripting-xss). |
 | **Trusted Types (DOM XSS Mitigation)** | A browser mechanism that only permits DOM sinks to receive values from vetted sanitization policies (`innerHTML`, `script.src`), turning XSS into a checked type error. |
 | **Cross-Site Request Forgery (CSRF) Defense** | Preventing ambient-credential abuse with `SameSite` cookies, CSRF tokens or Fetch Metadata checks; POST-only checks are insufficient. |
 | **Cookie Hardening (\_\_Host- Prefix)** | Using the `__Host-` cookie prefix (Secure, Path=/, no Domain) so subdomains cannot shadow the session cookie, plus `HttpOnly` and `SameSite`. |
@@ -73,14 +73,14 @@ Security vocabulary is where imprecision becomes exploitable. "We use MFA" means
 | **HSTS Preload (Strict-Transport-Security)** | Forcing HTTPS for a max-age, including subdomains, with preload removing the first-request downgrade window. |
 | **Subresource Integrity (SRI)** | Pinning hashes of external scripts/styles so a compromised CDN cannot inject modified content. |
 | **BOLA / IDOR Prevention** | Checking authorization per object on every access, because broken object-level authorization is the top API risk; sequential IDs make it trivial to discover. |
-| **Mass Assignment Prevention (Allowlist Binding)** | Binding only explicitly allowed fields from request payloads to domain objects, so clients cannot set `role` or `balance`. |
+| **Mass Assignment Prevention (Allowlist Binding)** | Binding only explicitly allowed fields from request payloads to domain objects, so clients cannot set `role` or `balance`. See [Module 11 §4](11-web-and-api-vulnerability-classes.md#mass-assignment-and-excessive-data-exposure). |
 | **Server-Side Request Forgery (SSRF) Defense** | Restricting outbound requests from the server by allowlist, egress proxy, and blocking link-local/metadata ranges; user-controlled URLs are the attack vector. |
 | **DNS Rebinding Protection** | Validating the resolved IP (not just the hostname) and pinning it for the request, since DNS can answer differently on second lookup to reach internal hosts. |
 | **Open Redirect Prevention** | Never redirecting to arbitrary user-supplied URLs; allowlist relative paths or known hosts. Reject protocol-relative and backslash forms (`//evil.com`, `/\\evil.com`) that browsers may resolve to another origin, and check the final resolved host, not the raw string. |
 | **HTTP Request Smuggling Defense** | Consistent framing between front-end and back-end (reject ambiguous `Content-Length`/`Transfer-Encoding`), because disagreement lets one request smuggle the next. |
 | **Path Traversal Containment** | Canonicalizing paths and enforcing a root containment check after resolution, not string stripping of `..`. |
 | **ReDoS (Regex DoS) Elimination** | Avoiding catastrophic backtracking with linear-time engines (RE2), input length caps and reviewed patterns, since one crafted string can pin a core. |
-| **Safe File Upload Quarantine & Sniffing Defense** | Validating by content not extension, storing outside the web root, randomizing names, serving with safe content types and scanning in quarantine. |
+| **Safe File Upload Quarantine & Sniffing Defense** | Validating by content not extension, storing outside the web root, randomizing names, serving with safe content types and scanning in quarantine. See [Module 11 §8](11-web-and-api-vulnerability-classes.md#8-a062025--file-uploads). |
 
 | **Parameterized Execution** | Passing data as bound parameters to interpreters (SQL, shell, templates), never concatenating it into code; structurally eliminates injection rather than filtering it. |
 ---
@@ -104,7 +104,7 @@ Security vocabulary is where imprecision becomes exploitable. "We use MFA" means
 | **Bastion-Free Zero-Trust Access** | Identity-aware proxies replacing jump hosts, so access is per-user/device/workload with audit, not network position. |
 | **Instance Metadata Service Hardening (IMDSv2)** | Requiring session-token (and hop-limit) requests to metadata, mitigating SSRF theft of instance credentials. |
 | **DNSSEC & Encrypted DNS (DoH / DoT)** | Authenticating DNS answers and encrypting queries, closing spoofing and on-path observation gaps. |
-| **Web Application Firewall (WAF) Defense-in-Depth** | A rule/signature layer rejecting known attack patterns; it is complementary, never a substitute for correct code, and evasion is expected. |
+| **Web Application Firewall (WAF) Defense-in-Depth** | A rule/signature layer rejecting known attack patterns; it is complementary, never a substitute for correct code, and evasion is expected. See [Module 11 §9](11-web-and-api-vulnerability-classes.md#9-web-application-firewall-what-it-sees-and-what-it-misses). |
 | **Volumetric & Application-Layer DDoS Mitigation** | Upstream capacity plus L7 rate/shape analysis to absorb floods; the application must also shed load gracefully. |
 | **Kernel Hardening & Memory Safety** | Reducing kernel attack surface (ASLR, KASLR, lockdown, minimal modules) and preferring memory-safe implementations; most exploits chain a memory-safety bug. |
 | **Row-Level Security (RLS) in Databases** | Enforcing tenant/object authorization in the database engine itself, so an application bug cannot bypass isolation; policy must be tested per role. |
