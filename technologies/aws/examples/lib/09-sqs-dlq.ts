@@ -53,25 +53,21 @@ export class SqsQueueSimulation {
     const remaining: SqsMessage[] = [];
 
     for (const msg of this.messages) {
-      if (currentTime >= msg.visibleAt) {
-        msg.receiveCount += 1;
-        if (msg.receiveCount > this.maxReceiveCount) {
-          // Route to Dead-Letter Queue
-          this.dlqMessages.push(msg);
-        } else {
-          msg.visibleAt = currentTime + this.visibilityTimeoutSeconds * 1000;
-          msg.receiptHandle = this.nextToken('rcpt');
-          if (available.length < maxBatchSize) {
-            available.push(msg);
-            remaining.push(msg);
-          } else {
-            msg.receiveCount -= 1; // Not delivered in this batch
-            remaining.push(msg);
-          }
-        }
-      } else {
+      // A message that does not fit into the batch was not received, so it stays visible.
+      if (currentTime < msg.visibleAt || available.length >= maxBatchSize) {
         remaining.push(msg);
+        continue;
       }
+      msg.receiveCount += 1;
+      if (msg.receiveCount > this.maxReceiveCount) {
+        // Route to Dead-Letter Queue
+        this.dlqMessages.push(msg);
+        continue;
+      }
+      msg.visibleAt = currentTime + this.visibilityTimeoutSeconds * 1000;
+      msg.receiptHandle = this.nextToken('rcpt');
+      available.push(msg);
+      remaining.push(msg);
     }
 
     this.messages = remaining;
@@ -84,20 +80,23 @@ export class SqsQueueSimulation {
     return this.messages.length < initialLen;
   }
 
-  public redriveDlq(): number {
+  public redriveDlq(currentTime: number = Date.now()): number {
     const count = this.dlqMessages.length;
     for (const msg of this.dlqMessages) {
       msg.receiveCount = 0;
-      msg.visibleAt = Date.now();
+      msg.visibleAt = currentTime;
       this.messages.push(msg);
     }
     this.dlqMessages = [];
     return count;
   }
 
-  public getQueueLength(): { primary: number; dlq: number; inFlight: number } {
-    const now = Date.now();
-    const inFlight = this.messages.filter((m) => m.visibleAt > now).length;
+  public getQueueLength(currentTime: number = Date.now()): {
+    primary: number;
+    dlq: number;
+    inFlight: number;
+  } {
+    const inFlight = this.messages.filter((m) => m.visibleAt > currentTime).length;
     return {
       primary: this.messages.length,
       dlq: this.dlqMessages.length,
