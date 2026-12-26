@@ -230,10 +230,17 @@ describe('SSRF: validating where a URL really points', () => {
       ['169.254.169.254', 'ipv4'],
       ['::1', 'ipv6'],
       ['fd00::1', 'ipv6'],
+      ['::', 'ipv6'],
+      ['64:ff9b::a9fe:a9fe', 'ipv6'], // 169.254.169.254 behind NAT64
+      ['2002:a9fe:a9fe::1', 'ipv6'], // 169.254.169.254 behind 6to4
+      ['2001::1', 'ipv6'], // Teredo
+      ['ff02::1', 'ipv6'],
+      ['255.255.255.255', 'ipv4'],
     ] as const) {
       assert.equal(b.check(ip, t), true, ip);
     }
     assert.equal(b.check('93.184.216.34', 'ipv4'), false);
+    assert.equal(b.check('2606:4700:4700::1111', 'ipv6'), false);
   });
 
   test('the guard runs INSIDE the connection lookup: a name resolving to loopback is refused', async () => {

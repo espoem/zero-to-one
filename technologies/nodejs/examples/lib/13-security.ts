@@ -56,9 +56,23 @@ export function privateAddressBlockList(): BlockList {
   b.addSubnet('169.254.0.0', 16, 'ipv4'); // link-local, including cloud metadata 169.254.169.254
   b.addSubnet('100.64.0.0', 10, 'ipv4'); // carrier-grade NAT
   b.addSubnet('0.0.0.0', 8, 'ipv4');
-  b.addAddress('::1', 'ipv6');
-  b.addSubnet('fc00::', 7, 'ipv6'); // unique local
-  b.addSubnet('fe80::', 10, 'ipv6'); // link-local
+  b.addSubnet('192.0.0.0', 24, 'ipv4'); // IETF protocol assignments
+  b.addSubnet('192.88.99.0', 24, 'ipv4'); // deprecated 6to4 relay
+  b.addSubnet('198.18.0.0', 15, 'ipv4'); // benchmarking
+  b.addSubnet('224.0.0.0', 4, 'ipv4'); // multicast
+  b.addSubnet('240.0.0.0', 4, 'ipv4'); // reserved, with the broadcast address
+  // Public IPv6 hosts are inside 2000::/3. A rule for ::/3 is not possible: BlockList also compares
+  // IPv4 addresses with IPv6 rules, as ::ffff:a.b.c.d, and would refuse every IPv4 address.
+  b.addSubnet('::', 96, 'ipv6'); // :: reaches the local host on Linux; ::1 is loopback
+  b.addSubnet('::ffff:0:0:0', 96, 'ipv6'); // translated IPv4 addresses
+  b.addSubnet('64:ff9b::', 32, 'ipv6'); // NAT64: contains an IPv4 address
+  b.addSubnet('100::', 8, 'ipv6'); // discard
+  b.addSubnet('4000::', 2, 'ipv6');
+  b.addSubnet('8000::', 1, 'ipv6'); // unique local, link-local, multicast
+  b.addSubnet('2001::', 23, 'ipv6'); // protocol assignments, with Teredo
+  b.addSubnet('2001:db8::', 32, 'ipv6'); // documentation
+  b.addSubnet('2002::', 16, 'ipv6'); // 6to4: contains an IPv4 address
+  b.addSubnet('3fff::', 20, 'ipv6'); // documentation
   return b;
 }
 
