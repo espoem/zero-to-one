@@ -28,9 +28,31 @@ describe('Key Vault recovery, SLA math and BCDR topologies', () => {
     assert.equal(purgeBlocked.code, 'PurgeProtectionEnabled');
 
     vault.deleteVault(1_000);
-    const vaultRecreate = vault.recreateVault();
+    const vaultRecreate = vault.recreateVault(2_000);
     assert.equal(vaultRecreate.status, 409);
-    assert.match(vaultRecreate.code, /PurgeProtectionEnabled/);
+    assert.match(vaultRecreate.code, /VaultAlreadyExists/);
+  });
+
+  test('a soft-deleted vault owns its name also without purge protection', () => {
+    const vault = new SoftDeleteKeyVault({ retentionDays: 90, purgeProtection: false });
+    vault.setSecret('api-key', 's3cr3t');
+    vault.deleteVault(0);
+    assert.equal(vault.getSecret('api-key').status, 404);
+    assert.equal(vault.recreateVault(1_000).status, 409);
+
+    assert.equal(vault.purgeVault().status, 200);
+    assert.equal(vault.recreateVault(2_000).status, 201);
+    assert.equal(vault.getSecret('api-key').status, 404); // the new vault is empty
+  });
+
+  test('the platform removes a vault after the retention window', () => {
+    const vault = new SoftDeleteKeyVault({ retentionDays: 90, purgeProtection: true });
+    vault.setSecret('api-key', 's3cr3t');
+    vault.deleteVault(0);
+    assert.equal(vault.purgeVault().code, 'PurgeProtectionEnabled');
+    assert.equal(vault.recoverVault(91 * 24 * 3_600_000).status, 404);
+    assert.equal(vault.recreateVault(91 * 24 * 3_600_000).status, 201);
+    assert.equal(vault.getSecret('api-key').status, 404);
   });
 
   test('Explicit recover() restores the vault and its secrets', () => {
@@ -39,7 +61,7 @@ describe('Key Vault recovery, SLA math and BCDR topologies', () => {
     vault.deleteSecret('api-key', 0);
     vault.deleteVault(1_000);
 
-    assert.equal(vault.recoverVault().status, 200);
+    assert.equal(vault.recoverVault(2_000).status, 200);
     const recovered = vault.recoverSecret('api-key', 43_200_000);
     assert.equal(recovered.status, 200);
     assert.equal(vault.getSecret('api-key').value, 's3cr3t');

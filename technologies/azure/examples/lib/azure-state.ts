@@ -585,6 +585,7 @@ export class SoftDeleteKeyVault {
   }
 
   getSecret(name: string): { status: number; value?: string; code?: string } {
+    if (this.vaultDeleted) return { status: 404, code: 'VaultNotFound' };
     for (let i = 0; i < this.entries.length; i += 1) {
       const entry = this.entries[i]!;
       if (entry.name === name && entry.state === 'live') {
@@ -595,6 +596,7 @@ export class SoftDeleteKeyVault {
   }
 
   deleteSecret(name: string, nowMs: number): { status: number; code?: string } {
+    if (this.vaultDeleted) return { status: 404, code: 'VaultNotFound' };
     for (let i = 0; i < this.entries.length; i += 1) {
       const entry = this.entries[i]!;
       if (entry.name === name && entry.state === 'live') {
@@ -607,6 +609,7 @@ export class SoftDeleteKeyVault {
   }
 
   recoverSecret(name: string, nowMs: number): { status: number; code?: string } {
+    if (this.vaultDeleted) return { status: 404, code: 'VaultNotFound' };
     for (let i = 0; i < this.entries.length; i += 1) {
       const entry = this.entries[i]!;
       if (entry.name === name && entry.state === 'deleted') {
@@ -615,7 +618,6 @@ export class SoftDeleteKeyVault {
           return { status: 410, code: 'RetentionExpired' };
         }
         entry.state = 'live';
-        entry.version = 1;
         entry.deletedAtMs = 0;
         return { status: 200 };
       }
@@ -624,6 +626,7 @@ export class SoftDeleteKeyVault {
   }
 
   purgeSecret(name: string): { status: number; code?: string } {
+    if (this.vaultDeleted) return { status: 404, code: 'VaultNotFound' };
     if (this.purgeProtection) {
       return { status: 409, code: 'PurgeProtectionEnabled' };
     }
@@ -654,16 +657,38 @@ export class SoftDeleteKeyVault {
     return { status: 200 };
   }
 
-  /** Recreating a vault/secret name during retention collides with soft-delete. */
-  recreateVault(): { status: number; code: string } {
-    if (this.vaultDeleted && this.purgeProtection) {
-      return { status: 409, code: 'PurgeProtectionEnabled: retention window still active' };
-    }
+  /** After the retention window the platform removes the vault and its secrets. */
+  private expireVault(nowMs: number): void {
+    const ageDays = (nowMs - this.vaultDeletedAtMs) / (24 * 60 * 60 * 1000);
+    if (this.vaultDeleted && ageDays > this.retentionDays) this.removeVault();
+  }
+
+  private removeVault(): void {
     this.vaultDeleted = false;
+    this.entries = [];
+  }
+
+  /** The soft-deleted vault owns its name, with and without purge protection. */
+  recreateVault(nowMs: number): { status: number; code: string } {
+    this.expireVault(nowMs);
+    if (this.vaultDeleted) {
+      return {
+        status: 409,
+        code: 'VaultAlreadyExists: recover it, or purge it if this is allowed',
+      };
+    }
     return { status: 201, code: 'Created' };
   }
 
-  recoverVault(): { status: number; code: string } {
+  purgeVault(): { status: number; code: string } {
+    if (!this.vaultDeleted) return { status: 404, code: 'NothingToPurge' };
+    if (this.purgeProtection) return { status: 409, code: 'PurgeProtectionEnabled' };
+    this.removeVault();
+    return { status: 200, code: 'Purged' };
+  }
+
+  recoverVault(nowMs: number): { status: number; code: string } {
+    this.expireVault(nowMs);
     if (!this.vaultDeleted) {
       return { status: 404, code: 'NothingToRecover' };
     }
