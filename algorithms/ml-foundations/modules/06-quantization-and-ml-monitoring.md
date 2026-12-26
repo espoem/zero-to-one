@@ -257,7 +257,8 @@ Under $H_0$ (identical continuous distributions), reject at level $\alpha$ when 
 ## Continuity
 
 - **Previous module:** [Module 05: KV-Cache Compression & Inference Math](05-kv-cache-compression-and-inference-math.md) — covers KV-cache quantization and dynamic memory compression during autoregressive decode.
-- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-learning-route) — Stop 6 of 6 on the ordered core route (completes the track).
+- **Next module:** [Module 07: Classical Model Families](07-classical-model-families.md) — leaves neural networks and explains trees, distances, margins and clustering for tabular data.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-learning-route) — Stop 6 of 7 on the ordered core route.
 - **Cross-track ownership:** [architecture/ai-engineering · Module 08 §3.2: QLoRA (Quantized LoRA)](../../../architecture/ai-engineering/modules/08-finetuning-alignment-and-post-training.md#32-qlora-quantized-lora) owns LLM post-training NF4/QLoRA fine-tuning VRAM math; this track owns foundational PTQ/QAT/GPTQ/AWQ quantization theory.
 - **Cross-track ownership:** [architecture/ai-engineering · Module 08 §4.2: Knowledge Distillation](../../../architecture/ai-engineering/modules/08-finetuning-alignment-and-post-training.md#42-knowledge-distillation) owns LLM post-training distillation applications; this track owns temperature-scaled distillation loss math.
 - **Cross-track ownership:** [architecture/system-design · Module 25 §3.2: Why Verbalized LLM Confidence Fails: Calibration, ECE, Brier Score, and Drift](../../../architecture/system-design/modules/25-reliable-ai-systems.md#32-why-verbalized-llm-confidence-fails-calibration-ece-brier-score-and-drift) owns application-layer LLM drift and HITL calibration routing; this track owns PSI, KS effect-size drift detection, and shadow/canary ML monitoring gates.

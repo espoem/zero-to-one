@@ -21,3 +21,11 @@
 
 - M02 §1.4: decision process, Bellman equation, Q-learning in TypeScript and Python, policy gradient. No Scala version, because the track has no Scala toolchain. M02 §3.3: categorical cross-entropy, KL divergence, perplexity, contrastive loss.
 - `OWNERSHIP.md` gave Q-learning and a survey of classical models to M02, but neither had ever been written in any branch. Q-learning is now written; the survey is marked as reserved.
+
+## Module 07: classical model families (2026-12-26)
+
+- New module, `examples/ts/lib/07-kmeans-and-gini-split.ts`, its Python counterpart and tests against scikit-learn 1.9.1, seven questions (`Q-MLF-061` to `Q-MLF-067`), ten glossary terms. `OWNERSHIP.md` no longer lists the survey as reserved.
+- No Scala version: scikit-learn is the oracle, and the track has no Scala code.
+- tla: not applicable — both functions are pure calculations without a protocol or shared state; the falling inertia is a property test.
+- Neon (`gemini-4-neon-medium`): six findings in two readings of the module (number of methods, two errors in pseudocode, how boosting differs from a forest outside the known range, the score of an SVM), then `verdict: pass`. One finding in the questions (what shuffled folds hide), fixed.
+- Tests: 57 TypeScript and 56 Python tests pass.

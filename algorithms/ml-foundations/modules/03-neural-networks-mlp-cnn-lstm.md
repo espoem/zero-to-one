@@ -262,7 +262,7 @@ A Transformer does not want these steps. Its tokenizer splits text into subwords
 
 - **Previous module:** [Module 02: ML Fundamentals & Evaluation Metrics](02-ml-fundamentals-and-metrics.md) — establishes ERM, bias-variance, and metrics extended here to learned neural representations.
 - **Next module:** [Module 04: Modern Architectures — Transformers, VAE, GAN, Diffusion, and GNN](04-transformers-autoencoders-gans-diffusion-gnn.md) — generalizes feedforward, grid, and sequential inductive biases to attention, generative manifolds, and graphs.
-- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-learning-route) — Stop 3 of 6 on the ordered core route.
+- **Study path:** [STUDY-PATH.md](../STUDY-PATH.md#ordered-learning-route) — Stop 3 of 7 on the ordered core route.
 - **Cross-track ownership:** [architecture/ai-engineering · Module 08 §1.1: Pre-Training vs. Inference-Optimal vs. Test-Time Compute Scaling](../../../architecture/ai-engineering/modules/08-finetuning-alignment-and-post-training.md#11-pre-training-vs-inference-optimal-vs-test-time-compute-scaling) owns LLM post-training compute-scaling laws; this track owns foundational backpropagation, optimizers, normalization, MLP, CNN, and LSTM mechanics.
 
 ## 5. Interview Drill
