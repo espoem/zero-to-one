@@ -27,6 +27,22 @@ $$y(x) = \sum_{i \in \text{TopK}(G(x))} G(x)_i \cdot \text{FFN}_i(x)$$
 - **Load-Balancing Collapse**: Without regularization, routers collapse onto 1–2 "popular" experts, starving the rest. Training adds an auxiliary load-balancing loss (or auxiliary-loss-free dynamic router bias updates) to keep token dispatch uniform across experts.
 - **Determinism Caveat**: Expert capacity limits drop or overflow tokens depending on co-batched requests, which is one reason `temperature = 0` is non-deterministic under continuous batching (Module 01).
 
+### 1.3 Names for Kinds of Models
+
+Lists of "types of LLMs" mix different properties. One model can have several of these names at once, for example a small vision-language model that is a mixture of experts:
+
+| Name | Property that it describes | What it changes for an agent |
+| :-- | :-- | :-- |
+| **Mixture of experts (MoE)** | Architecture: only some experts work on each token (§1.2) | Speed and memory of the server, not the way you call the model |
+| **Reasoning model** | Training: it writes a long chain of thought first (§1.1) | Better plans and code, more output tokens and a later first answer |
+| **Vision-language model (VLM)** | Input: a vision encoder feeds the language model, for example [LLaVA](https://arxiv.org/abs/2304.08485) | The agent can read screenshots and scans. Text inside an image is untrusted input too |
+| **Small language model (SLM)** | Size, without an agreed limit | Cheap and local. A [position paper](https://arxiv.org/abs/2506.02153) argues that it is enough for many narrow, repeated steps of an agent; test this on your steps |
+| **Large action model (LAM)** | Purpose: trained to produce actions such as clicks and calls, not only text ([Wang et al.](https://arxiv.org/abs/2412.10047)) | An ordinary model with tool calling fills the same role in most agents |
+| **Large concept model (LCM)** | Research: it predicts the embedding of the next sentence instead of the next token ([LCM team](https://arxiv.org/abs/2412.08821)) | Nothing yet; know the idea |
+| **Hierarchical model (HLLM)** | Research: one model describes items, a second one predicts what a user wants next ([Chen et al.](https://arxiv.org/abs/2409.12740)) | A recommender system, not a part of a usual agent |
+
+Choose for each step, not for the whole agent: take the smallest model that passes the evaluation of that step, and send the rest to a larger one ([Module 06 §2.1](06-llmops-serving-observability-and-cicd.md#21-model-routing-cascading--asynchronous-batch-apis)).
+
 ---
 
 ## 2. The Post-Training Pipeline: SFT, RLHF, DPO & RLVR

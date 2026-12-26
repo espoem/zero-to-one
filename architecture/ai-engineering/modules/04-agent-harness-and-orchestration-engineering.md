@@ -403,6 +403,33 @@ stop: At most 12 tool calls. If the changelog does not answer a point, return it
 2. Give the single agent the same token budget as the multi-agent version. Otherwise the comparison measures the extra tokens and not the architecture.
 3. Keep the multi-agent version only if it wins on success by more than the noise of the suite ([Module 05 §4.2](05-agent-metrics-evaluations-and-benchmarking.md#42-eval-detection-sensitivity-confidence-intervals-and-statistical-power)) and the extra cost per solved task is acceptable.
 
+#### 4.1.3 An Agent Team as Files
+
+A coding agent can keep its team in the repository, so that a change to a role goes through a review like code. This is the layout of Claude Code ([subagents](https://code.claude.com/docs/en/sub-agents), [hooks](https://code.claude.com/docs/en/hooks-guide), checked on 2026-12-26); other agents use other paths for the same parts:
+
+| Part | File | Strength |
+| :-- | :-- | :-- |
+| Rules for everybody | `CLAUDE.md` | Advice: the model can ignore it |
+| A role | `.claude/agents/<name>.md` with `name`, `description` and its own system prompt; `tools` and `model` are optional | `tools` is a limit, and without it the role inherits the tools of the main conversation; the text is advice |
+| A procedure | `.claude/skills/<name>/SKILL.md` ([§2.3](#23-agent-skills-instructions-loaded-on-demand)) | Advice, loaded when needed |
+| A check | A hook in `.claude/settings.json`, for example on `PreToolUse` | Enforced: code runs before the tool, and exit code 2 blocks it |
+| Notes of a role | `.claude/agent-memory/<name>/`, if the role sets `memory: project` | Data from earlier runs; review it like other text from a model |
+
+```markdown
+---
+name: reviewer
+description: Reviews a finished change for bugs and missing tests. Use after every code change.
+tools: Read, Glob, Grep
+---
+
+Report each problem with file, line and a failing case. Do not suggest style changes.
+```
+
+- **Tools make the role.** A reviewer that has only the reading tools in its list cannot repair what it should judge. Leaving out `Edit` and `Write` is not enough: with `Bash` or an MCP tool that writes, it can still change files.
+- **The router needs no agent of its own.** The main conversation chooses a role from its `description`, as with a skill. A vague description sends work to the wrong role.
+- **Rules that must hold belong in a hook** or in the permissions, not in a prompt.
+- **Start with one role.** A reviewer with a fresh context is a useful first one, because it does not share the assumptions of the author. Add a planner or a researcher only if the comparison in §4.1.2 shows a gain.
+
 ### 4.2 LangGraph 1.x Runtime Mechanics
 
 **LangGraph** (`1.2.24` Python / `1.7.5` `@langchain/langgraph`) models stateful workflows as directed cyclic graphs executed via **Pregel / Bulk Synchronous Parallel (BSP) supersteps**:

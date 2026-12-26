@@ -1,6 +1,6 @@
-# Brief: Instagram Corpus, Sources 65–116
+# Brief: Instagram Corpus, Sources 65–126
 
-State: all sources captured and compared, the gaps written except those that need approval (2026-12-25). See [Result](#result). The numbering continues [`instagram-corpus-next-2026-12.md`](../research/instagram-corpus-next-2026-12.md).
+State: finished. Sources 65–116 were captured, compared and written on 2026-12-25, sources 117–126 on 2026-12-26. See [Result](#result). The numbering continues [`instagram-corpus-next-2026-12.md`](../research/instagram-corpus-next-2026-12.md).
 
 ## Sources
 
@@ -61,6 +61,23 @@ Captions were read on 2026-12-23 (65–69) and 2026-12-24 (70–115) without sig
 | 115 | [`DhQNUD2khti`](https://www.instagram.com/p/DhQNUD2khti/) | Unknown; the caption only offers a PDF by direct message | Unknown | Slide content unknown; same author as 76 |
 | 116 | Text sent by the operator on 2026-12-25 | "House rules" for PostgreSQL: 15 rules for DDL, timeouts, pooling, plans, AI agents, backups and autovacuum | `technologies/postgres` | Compared at once, see [Result](#result) |
 
+## Sources 117–126
+
+Added by the operator on 2026-12-25. "First look" is the guess from the caption; the comparison is in [`ig-q-117-126.md`](../research/ig-q-117-126.md).
+
+| ID | Source | Topic | Candidate owner | First look |
+| :-: | --- | --- | --- | --- |
+| 117 | [`Dgoo6pBN53a`](https://www.instagram.com/p/Dgoo6pBN53a/) | Eight kinds of language models for agents: GPT, mixture of experts, reasoning, vision, small, action, hierarchical and concept models | `architecture/ai-engineering` M01 | Mixture of experts is covered; no module names small, action or concept models as kinds |
+| 118 | [`DhRx9qtEvHu`](https://www.instagram.com/p/DhRx9qtEvHu/) | 150 interview questions on CI/CD, from the basics on; the operator linked slide 2 | `technologies/gitlab-ci`, `technologies/jenkins` exams | Compare the topics with the banks; write our own questions only |
+| 119 | [`DhWyVQfx31y`](https://www.instagram.com/p/DhWyVQfx31y/) | 30 formulas for machine learning and AI, from regression to attention, VAE, reinforcement learning and sampling | `algorithms/ml-foundations` | Reinforcement learning has no module; look for gaps in the others |
+| 120 | [`DfBeJt9hqHc`](https://www.instagram.com/p/DfBeJt9hqHc/) | A common AWS architecture: CloudFront and S3, EC2, Lambda or ECS, RDS or DynamoDB | `technologies/aws` | Probably covered |
+| 121 | [`DhWnVSuPbpR`](https://www.instagram.com/p/DhWnVSuPbpR/) | Multi-head, multi-query and grouped-query attention and the memory of the KV cache | `algorithms/ml-foundations` M05 | M05 mentions grouped queries; check whether it compares all three |
+| 122 | [`DhSr2wnH5Gt`](https://www.instagram.com/p/DhSr2wnH5Gt/) | A production FastAPI backend: layout, request life cycle, PostgreSQL and Redis, JWT, scaling, observability; the operator linked slide 3 of 4 | `technologies/fastapi` | Probably covered |
+| 123 | [`DgUixfzv9Yh`](https://www.instagram.com/p/DgUixfzv9Yh/) | 10 design patterns with one car as the example, among them singleton, builder, decorator, proxy, strategy and command | `architecture/system-design` M29 | M29 names patterns; check which have a runnable example |
+| 124 | [`DgrtJ1OJ34-`](https://www.instagram.com/p/DgrtJ1OJ34-/) | A folder for a team of coding agents: planner, researcher, builder, reviewer, router, with hooks, skills and memory | `architecture/ai-engineering` | Skills and delegation briefs are covered; structures of several agents are a reserved topic in `OWNERSHIP.md` |
+| 125 | [`DgpTahWpgj2`](https://www.instagram.com/p/DgpTahWpgj2/) | AI terms, from tokens and temperature to RAG, MCP and guardrails | `architecture/ai-engineering` M09 | Probably covered by the vocabulary module |
+| 126 | [`DhYoj-Dy-cj`](https://www.instagram.com/p/DhYoj-Dy-cj/) | GitOps with push and with pull | `technologies/argocd` M01 | Probably covered; M01 compares both |
+
 ## Coordination
 
 1. Capture the slides and extract their text with LiteParse. For a reel, use the caption, the visible frames and the transcript, if they can be read without signing in.
@@ -68,6 +85,7 @@ Captions were read on 2026-12-23 (65–69) and 2026-12-24 (70–115) without sig
    - Models and agents: 68, 70, 71, 73, 77, 80, 83, 86, 87, 88, 92, 93, 95, 98, 99, 100, 104, 106, 108, 114.
    - System design and data: 65, 66, 69, 72, 78, 79, 82, 85, 96, 97, 102, 110.
    - Tools, cloud and security: 67, 74, 75, 84, 89, 91, 103, 105, 109, 111, 112, 113. Source 81 has no owner. Sources 76, 90, 94, 101, 107 and 115 join a lane when their topic is known.
+   - Sources 117–126 were compared inline by Opus, because most of them were covered.
 3. Opus decides on each gap and checks it against a primary source.
 4. Writers work on disjoint tracks, at most three at once. Only Opus edits shared files.
 5. The second gate reviews (Neon or the Ember council, `standalone-tracks.md` § 6), then the repository checks run.
@@ -80,7 +98,7 @@ Captions were read on 2026-12-23 (65–69) and 2026-12-24 (70–115) without sig
 
 ## Done when
 
-- All 51 sources have a recorded disposition with a module link or a reason for leaving them out.
+- All 62 sources have a recorded disposition with a module link or a reason for leaving them out.
 - `npm run check` exits 0, and the tests of every changed track pass.
 
 ## Result
@@ -101,6 +119,7 @@ Every source has a row with its capture method and its result in one of three no
 | Tools, cloud and security | G5, G7 | Written in [`technologies/containers`](../reviews/containers.md) M04 and [`technologies/gitlab-ci`](../reviews/gitlab-ci.md) M07 |
 | Tools, cloud and security | G8 mobile pattern names | Written in `languages/css` M15 § 5 |
 | Tools, cloud and security | Ansible, Backstage and Jenkins modules | Approved on 2026-12-25, together with Git, as four new tracks: see [the brief](devops-tools-tracks.md) |
+| [Sources 117–126](../research/ig-q-117-126.md) | Reinforcement learning, loss functions, names of model kinds, agent team as files, shared state, roll-forward, CodePipeline and CodeBuild | Written in `algorithms/ml-foundations` M02, `architecture/ai-engineering` M04 and M08, `technologies/fastapi` M13, `technologies/gitlab-ci` M07 and `technologies/aws` M12. Sources 120, 121, 123, 125 and 126 were covered |
 
 ### Council reading of the new texts
 

@@ -14,4 +14,10 @@
 - `examples/ts/lib/02-metrics-and-thresholding.ts`: tla: not applicable — pure batch scoring and threshold arithmetic without stateful transitions.
 - `examples/ts/lib/02-nn-and-quantization.ts`: tla: not applicable — pure numerical transforms (receptive field, RoPE, INT4 RTN, pruning, distillation, SHAP, Grad-CAM) with no finite state machine.
 - `examples/ts/lib/03-optimizers-activations-and-normalization.ts`: tla: not applicable — continuous floating-point equations and single-call normalizers with no discrete state machine.
+- `examples/ts/lib/02-tabular-q-learning.ts`: tla: not applicable — real-valued updates over a randomly sampled process; value iteration is the oracle in the property tests.
 - `examples/py/test_ml_pipeline_and_drift.py`: tla: not applicable — Python/NumPy/SciPy/scikit-learn statistical pipeline and PSI/KS tests (no discrete finite state machine).
+
+## Instagram source 119 · 2026-12-26
+
+- M02 §1.4: decision process, Bellman equation, Q-learning in TypeScript and Python, policy gradient. No Scala version, because the track has no Scala toolchain. M02 §3.3: categorical cross-entropy, KL divergence, perplexity, contrastive loss.
+- `OWNERSHIP.md` gave Q-learning and a survey of classical models to M02, but neither had ever been written in any branch. Q-learning is now written; the survey is marked as reserved.

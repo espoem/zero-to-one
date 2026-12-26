@@ -5,6 +5,7 @@ import {
   averagePrecision,
   bayesOptimalThreshold,
   confusionMetrics,
+  perplexity,
 } from './lib/02-metrics-and-thresholding.ts';
 
 describe('Strided ndarray addressing and broadcasting', () => {
@@ -122,5 +123,14 @@ describe('Classical ML metrics, Bayes thresholding, and PR-AUC', () => {
     assert.throws(() => averagePrecision([0, 0, 0], [0.1, 0.5, 0.9]), RangeError);
     assert.throws(() => averagePrecision([], []), RangeError);
     assert.throws(() => averagePrecision([0, 1], [0.2]), RangeError);
+  });
+
+  it('gives a uniform guess over V tokens the perplexity V, and one impossible token infinity', () => {
+    const uniform = Array.from({ length: 7 }, () => Math.log(1 / 50));
+    assert.ok(Math.abs(perplexity(uniform) - 50) < 1e-9);
+    assert.equal(perplexity([0, 0]), 1);
+    assert.equal(perplexity([0, 0, -Infinity]), Infinity);
+    assert.throws(() => perplexity([]), RangeError);
+    assert.throws(() => perplexity([0.1]), RangeError);
   });
 });

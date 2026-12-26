@@ -27,6 +27,11 @@ Standardized English-to-Czech terminology for numerical computing, statistical l
 | **Precision / Recall** | **Přesnost (precision) / Úplnost (recall)** | Precision is positive predictive value $\frac{TP}{TP+FP}$; recall (sensitivity) is true positive rate $\frac{TP}{TP+FN}$. | Manning et al.; Powers (2011) |
 | **PR-AUC vs. ROC-AUC** | **Plocha pod PR křivkou vs. ROC-AUC** | PR-AUC integrates Precision vs. Recall and remains sensitive to false positives under heavy class skew; ROC-AUC integrates TPR vs. FPR and can mask low precision when negatives dominate. | Saito & Rehmsmeier (2015) |
 | **Brier Score** | **Brierovo skóre** | Proper scoring rule measuring mean squared error of predicted probabilities $\frac{1}{n}\sum_{i=1}^n (p_i - y_i)^2$ against binary outcomes. | Brier (1950) |
+| **Markov Decision Process (MDP)** | **Markovský rozhodovací proces (MDP)** | A task with states, actions, rewards and a discount, where the distribution of the next state and the reward depends only on the current state and action. | Sutton & Barto (2018) |
+| **Q-Learning** | **Q-učení (Q-learning)** | Learning the value of each action in each state from single observed steps, towards $r + \gamma \max_{a'} Q(s', a')$, without a model of the environment. | Watkins & Dayan (1992) |
+| **Policy Gradient** | **Gradient strategie (policy gradient)** | Changing the parameters of a policy along $\nabla_\theta \log \pi_\theta(a \mid s)$ weighted by the discounted sum of the rewards from that step on, often minus a baseline. | Williams (1992) |
+| **Perplexity** | **Perplexita** | The exponential of the cross-entropy per token of a language model; comparable only with the same tokenizer and test text. | Jelinek et al. (1977) |
+| **Kullback–Leibler Divergence** | **Kullbackova–Leiblerova divergence** | $\sum_k p_k \ln(p_k/q_k)$, the extra loss from predicting with $q$ when the data follow $p$; not symmetric. | Kullback & Leibler (1951) |
 
 ---
 

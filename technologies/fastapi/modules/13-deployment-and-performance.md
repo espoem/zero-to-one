@@ -63,6 +63,28 @@ Start with one process per core and measure. If your endpoints wait a lot, fewer
 - A limit in memory counts each process separately ([Module 08](08-errors-middleware-and-limits.md)).
 - A loop in the lifespan runs once per process ([Module 10](10-background-work-and-jobs.md)).
 
+**What has to leave the process?** With several processes or machines, the next request of a client can reach any of them:
+
+| State | Where it belongs | If it stays in the process |
+| :-- | :-- | :-- |
+| Sign-in | A signed token or a session in the database ([Module 07](07-authentication-and-scopes.md)) | The client is signed out at random |
+| Exact limits | A shared store such as Redis, changed in one step | Each process allows the full limit |
+| Results that are expensive to compute | A shared cache with an expiry time | Each process computes them again, and after a change some processes still show the old result |
+| Messages for open streams | A channel that all processes read ([Module 09](09-streaming-sse-and-websockets.md)) | Only the clients of one process get them |
+| Uploaded files | Object storage | The next request does not find the file |
+| Jobs | A table or a queue ([Module 10](10-background-work-and-jobs.md)) | A stop loses them |
+
+A small cache in memory is still useful for data that seldom changes and may be a little old, for example the public keys of a sign-in service.
+
+**A shared cache** adds a second copy of your data, so decide four things first:
+
+- **The key** contains everything that changes the answer: the parameters, and also the user or tenant if the answer depends on them. A missing user id shows one person the data of another.
+- **The expiry time** is the longest time that an old value may be shown. Always set one, even if you delete keys yourself.
+- **Deleting** a key comes after the commit. Before it, another request can read the old row and store it again. A small gap remains, so keep the expiry time short.
+- **A failure of the cache** should make the service slower and not stop it: use a short timeout and read from the database. Check that the database can carry this load.
+
+Try an index and a better query first. They need no second copy.
+
 **Connections.** The database needs a place for all of them:
 
 ```text

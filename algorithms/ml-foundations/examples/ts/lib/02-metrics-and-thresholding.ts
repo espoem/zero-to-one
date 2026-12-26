@@ -85,3 +85,11 @@ export function averagePrecision(labels: readonly (0 | 1)[], scores: readonly nu
   }
   return ap;
 }
+
+/** Perplexity of a text from the natural-log probability that the model gave to each token. */
+export function perplexity(tokenLogProbs: readonly number[]): number {
+  if (tokenLogProbs.length === 0 || tokenLogProbs.some((logProb) => !(logProb <= 0))) {
+    throw new RangeError('needs at least one log probability, each at most 0');
+  }
+  return Math.exp(-tokenLogProbs.reduce((sum, logProb) => sum + logProb, 0) / tokenLogProbs.length);
+}
