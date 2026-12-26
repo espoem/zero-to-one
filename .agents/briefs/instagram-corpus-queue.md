@@ -1,6 +1,6 @@
-# Brief: Instagram Corpus, Sources 65–126
+# Brief: Instagram Corpus, Sources 65–127
 
-State: finished. Sources 65–116 were captured, compared and written on 2026-12-25, sources 117–126 on 2026-12-26. See [Result](#result). The numbering continues [`instagram-corpus-next-2026-12.md`](../research/instagram-corpus-next-2026-12.md).
+State: finished. Source 127 was added and written on 2026-12-26, see [Source 127](#source-127). Sources 65–116 were captured, compared and written on 2026-12-25, sources 117–126 on 2026-12-26; these are finished. See [Result](#result). The numbering continues [`instagram-corpus-next-2026-12.md`](../research/instagram-corpus-next-2026-12.md).
 
 ## Sources
 
@@ -77,6 +77,14 @@ Added by the operator on 2026-12-25. "First look" is the guess from the caption;
 | 124 | [`DgrtJ1OJ34-`](https://www.instagram.com/p/DgrtJ1OJ34-/) | A folder for a team of coding agents: planner, researcher, builder, reviewer, router, with hooks, skills and memory | `architecture/ai-engineering` | Skills and delegation briefs are covered; structures of several agents are a reserved topic in `OWNERSHIP.md` |
 | 125 | [`DgpTahWpgj2`](https://www.instagram.com/p/DgpTahWpgj2/) | AI terms, from tokens and temperature to RAG, MCP and guardrails | `architecture/ai-engineering` M09 | Probably covered by the vocabulary module |
 | 126 | [`DhYoj-Dy-cj`](https://www.instagram.com/p/DhYoj-Dy-cj/) | GitOps with push and with pull | `technologies/argocd` M01 | Probably covered; M01 compares both |
+
+## Source 127
+
+Added by the operator on 2026-12-26. All 20 slides were read without signing in. Result: [Module 28 §9.1](../../architecture/system-design/modules/28-canonical-designs-case-studies-iv.md#91-spotify-what-audio-changes-in-a-media-design). The source says that a playlist edit with an old version is rejected with 409. The documentation of Spotify says that it is merged, so the module teaches the documented behaviour. Social feeds, sharing and advertising were left out: the news feed and the notification designs cover the mechanics.
+
+| ID | Source | Topic | Candidate owner | First look |
+| :-: | --- | --- | --- | --- |
+| 127 | [`DhNAzWVkn9A`](https://www.instagram.com/p/DhNAzWVkn9A/) | System design of Spotify: catalog and rights, audio encoding, playback, playlists, search, recommendations, Discover Weekly, playback across devices, offline downloads, scaling, failures | `architecture/system-design` | M28 §9 covers playback in one row, M31 §6 a data lake of Spotify; look for gaps in catalog rights, playback across devices, taste profiles and Discover Weekly |
 
 ## Coordination
 
