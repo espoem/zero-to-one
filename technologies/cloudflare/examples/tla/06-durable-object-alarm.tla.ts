@@ -1,5 +1,5 @@
 // Bounds: alarm timestamps 0|1|2, clock readings 0|1|2, at most 4 set/run actions.
-// Unmodeled: exponential-backoff retries of throwing handlers, wall-clock scheduling precision, eviction between set and fire, and persistence layout.
+// Unmodeled: the exponential backoff and the limit of retries, wall-clock scheduling precision, eviction between set and fire, and persistence layout.
 // Implementation: technologies/cloudflare/examples/lib/edge-models.ts (DurableObjectActor).
 import { DurableObjectActor } from '../lib/edge-models.ts';
 
@@ -30,5 +30,21 @@ export const runAlarm = async (now: 0 | 1 | 2) => {
   steps += 1;
 };
 
-// Invariant: [Module 06 §4](../../modules/06-durable-objects-and-actor-model.md#4-scheduled-alarms-and-lifecycle-management) — an alarm handler runs only when the clock has reached the scheduled timestamp and the pending alarm is cleared immediately after it fires.
+export const runFailingAlarm = async (now: 0 | 1 | 2) => {
+  if (steps >= 4) return;
+  const dueAt = actor.getAlarm();
+  let threw = false;
+  try {
+    await actor.runScheduledAlarm(now, async () => {
+      throw new Error('handler failed');
+    });
+  } catch {
+    threw = true;
+  }
+  if (threw !== (dueAt !== null && now >= dueAt)) violation = true;
+  if (actor.getAlarm() !== dueAt) violation = true;
+  steps += 1;
+};
+
+// Invariant: [Module 06 §4](../../modules/06-durable-objects-and-actor-model.md#4-scheduled-alarms-and-lifecycle-management) — an alarm handler runs only when the clock has reached the scheduled timestamp and the pending alarm is cleared after a successful run and stays for a retry after a failed one.
 export const alarmFiresOnlyWhenDue = (): boolean => !violation;

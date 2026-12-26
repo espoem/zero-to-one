@@ -31,6 +31,34 @@ describe('Module 06: Durable Objects Actor Model, SQLite Transactions & Gates', 
     assert.equal(actor.getStorage('balance:bob'), '50');
   });
 
+  it('keeps the commit of another request when a transaction rolls back', async () => {
+    const actor = new DurableObjectActor('do_two_requests');
+    await assert.rejects(
+      actor.sqlTransaction(async (tx) => {
+        tx.put('balance:alice', '70');
+        await actor.sqlTransaction(async (other) => other.put('balance:bob', '50'));
+        throw new Error('payment refused');
+      }),
+      { message: 'payment refused' },
+    );
+    assert.equal(actor.getStorage('balance:alice'), undefined);
+    assert.equal(actor.getStorage('balance:bob'), '50');
+  });
+
+  it('keeps an alarm for a retry when its handler throws', async () => {
+    const actor = new DurableObjectActor('do_alarm_retry');
+    actor.setAlarm(1_000);
+    await assert.rejects(
+      actor.runScheduledAlarm(1_000, async () => {
+        throw new Error('handler failed');
+      }),
+      { message: 'handler failed' },
+    );
+    assert.equal(actor.getAlarm(), 1_000);
+    assert.equal(await actor.runScheduledAlarm(1_001, async () => {}), true);
+    assert.equal(actor.getAlarm(), null);
+  });
+
   it('manages scheduled alarms lifecycle deterministically', async () => {
     const actor = new DurableObjectActor('do_alarm_test');
     assert.equal(actor.getAlarm(), null);

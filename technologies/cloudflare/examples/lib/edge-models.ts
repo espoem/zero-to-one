@@ -205,7 +205,6 @@ export class DurableObjectActor {
       put: (k: string, v: string) => void;
     }) => Promise<R>,
   ): Promise<R> {
-    const backup = new Map(this.storage);
     const stagedChanges = new Map<string, string>();
 
     const tx = {
@@ -215,21 +214,12 @@ export class DurableObjectActor {
       },
     };
 
-    try {
-      const result = await operation(tx);
-      // Commit
-      for (const [k, v] of stagedChanges.entries()) {
-        this.storage.set(k, v);
-      }
-      return result;
-    } catch (err) {
-      // Rollback
-      this.storage.clear();
-      for (const [k, v] of backup.entries()) {
-        this.storage.set(k, v);
-      }
-      throw err;
+    // When the operation throws, its staged changes are dropped. Changes of other requests stay.
+    const result = await operation(tx);
+    for (const [k, v] of stagedChanges.entries()) {
+      this.storage.set(k, v);
     }
+    return result;
   }
 
   getStorage(key: string): string | undefined {
@@ -250,8 +240,14 @@ export class DurableObjectActor {
 
   async runScheduledAlarm(nowMs: number, alarmHandler: () => Promise<void>): Promise<boolean> {
     if (this.alarmTimestamp !== null && nowMs >= this.alarmTimestamp) {
+      const dueAt = this.alarmTimestamp;
       this.alarmTimestamp = null;
-      await alarmHandler();
+      try {
+        await alarmHandler();
+      } catch (error) {
+        this.alarmTimestamp ??= dueAt; // The platform runs a failed alarm again.
+        throw error;
+      }
       return true;
     }
     return false;
