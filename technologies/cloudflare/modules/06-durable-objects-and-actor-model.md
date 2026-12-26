@@ -279,24 +279,19 @@ Because an individual Durable Object executes on a single thread in a single dat
 
 ```text
 DO_SQLITE_TRANSACTION(actor, operation)
-1   backup = copy(actor.storage)
-2   stagedChanges = empty map
-3   // invariant: operation reads observe its own staged writes while actor.storage remains at the last committed state
-4   tx.get(k) = stagedChanges.get(k) if present else actor.storage.get(k)
-5   tx.put(k, v) = stagedChanges.set(k, v)
-6   try
-7       result = await operation(tx)
-8       for each (k, v) in stagedChanges: actor.storage.set(k, v)
-9       return result
-10  catch err
-11      actor.storage.clear()
-12      for each (k, v) in backup: actor.storage.set(k, v)
-13      throw err
+1   stagedChanges = empty map
+2   // invariant: operation reads observe its own staged writes while actor.storage holds only committed state
+3   tx.get(k) = stagedChanges.get(k) if present else actor.storage.get(k)
+4   tx.put(k, v) = stagedChanges.set(k, v)
+5   result = await operation(tx)
+6   // an error leaves the procedure here and drops stagedChanges
+7   for each (k, v) in stagedChanges: actor.storage.set(k, v)
+8   return result
 ```
 
-Staging writes separately from the committed map guarantees that a throwing operation cannot expose a partial mutation, while the backup restores the pre-transaction state on rollback. Implemented in [`../examples/lib/edge-models.ts`](../examples/lib/edge-models.ts) (`DurableObjectActor.sqlTransaction`) and bounded-checked in `../examples/tla/06-durable-object-transaction.tla.ts` (bounds: one key, two balance values, 4 transactions). Complexity is O(s + k) time in staged writes s and keys k, and O(k) extra space for the backup.
+The staged writes stay separate from the committed map, so a throwing operation has nothing to undo. A rollback must not restore a copy of the whole storage: while the operation waits for external I/O, another request can commit, and the copy would remove its change. Implemented in [`../examples/lib/edge-models.ts`](../examples/lib/edge-models.ts) (`DurableObjectActor.sqlTransaction`) and bounded-checked in `../examples/tla/06-durable-object-transaction.tla.ts` (bounds: two keys, two balance values, 4 transactions). The model does not detect two transactions that change the same key. Complexity is O(s) time and space for s staged writes.
 
-**Optimizations:** SQLite's native rollback journal or WAL makes commit and rollback proportional to changed pages rather than copying the whole map per transaction; the in-memory map copy in the model favors clarity over production-scale storage cost.
+**Optimizations:** Staging makes a rollback free, because it only drops the staged map. The trade-off is that each read must look into the staged map first. SQLite uses its rollback journal or WAL instead, so commit and rollback are proportional to the changed pages.
 
 ### 9.2 Scheduled Alarm Lifecycle
 
@@ -306,13 +301,15 @@ Staging writes separately from the committed map guarantees that a throwing oper
 DO_ALARM_LIFECYCLE(actor, nowMs, alarmHandler)
 1   // invariant: an alarm fires only when nowMs >= actor.alarmTimestamp and the pending timestamp is cleared before the handler runs
 2   if actor.alarmTimestamp != null and nowMs >= actor.alarmTimestamp
-3       actor.alarmTimestamp = null
-4       await alarmHandler()
-5       return true
-6   return false
+3       dueAt = actor.alarmTimestamp
+4       actor.alarmTimestamp = null
+5       await alarmHandler()
+6       if alarmHandler threw and actor.alarmTimestamp = null then actor.alarmTimestamp = dueAt and rethrow
+7       return true
+8   return false
 ```
 
-Clearing the alarm before awaiting the handler means a crashed handler is retried by the platform rather than reusing a stale timestamp, and a call before the due time is a no-op. Bounded-checked in `../examples/tla/06-durable-object-alarm.tla.ts` (bounds: three timestamps, 4 set/run actions). Complexity is O(1) per alarm check.
+The alarm is cleared before the handler runs, so the handler can set the next one. When the handler throws, the alarm stays and the platform runs it again; the model leaves out the backoff. A call before the due time is a no-op. Bounded-checked in `../examples/tla/06-durable-object-alarm.tla.ts` (bounds: three timestamps, 4 set, run or failed-run actions). Complexity is O(1) per alarm check.
 
 **Optimizations:** a single stored timestamp per object avoids per-timer heap structures because only the earliest pending alarm matters (trade-off: calling `setAlarm()` overwrites the previous alarm rather than queuing multiple timers).
 
