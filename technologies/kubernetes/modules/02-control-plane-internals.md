@@ -307,10 +307,11 @@ Because every update appends a new revision, the database file (`member/snap/db`
 1. **Compaction**: The `kube-apiserver` periodically instructs etcd to compact historical revisions older than a retention threshold (e.g., `--etcd-compaction-interval=5m`). Compaction purges obsolete revision references from the in-memory `treeIndex` and marks old bbolt disk pages as free for reuse.
 2. **Database Quota**: etcd enforces a hard disk storage quota (default `--quota-backend-bytes=2147483648`, or 2 GiB; maximum recommended production limit is 8 GiB).
 3. **Alarm Activation**: If physical database size exceeds the quota, etcd raises the `NOSPACE` alarm:
-   - etcd transitions to **read-only mode**.
-   - All subsequent write and update requests from `kube-apiserver` fail with `etcdserver: mvcc: database space exceeded`.
-   - The entire Kubernetes control plane halts write operations!
+   - etcd accepts only **reads and deletes**.
+   - All subsequent creates and updates from `kube-apiserver` fail with `etcdserver: mvcc: database space exceeded`.
+   - The control plane cannot store any new state.
 4. **Defragmentation**: Compaction frees logical pages inside the bbolt file, but does not return physical disk space to the host Linux filesystem. Freeing space requires running `etcdctl defrag` across each member node sequentially.
+5. **Disarm**: The alarm stays after the defragmentation. Writes work again only after `etcdctl alarm disarm`. If the database is still too large, the next write raises the alarm again. See [etcd: Space quota](https://etcd.io/docs/v3.6/op-guide/maintenance/#space-quota).
 
 ---
 
@@ -505,7 +506,7 @@ When a client watches resources with a specific label selector, and cluster acti
 
 <details><summary>6. What happens when etcd reaches its storage quota, and how do you recover?</summary>
 
-When the bbolt database file reaches the configured `--quota-backend-bytes` limit (default 2 GiB), etcd triggers the `NOSPACE` alarm and drops into read-only mode. All write, update, and delete requests from `kube-apiserver` fail with `etcdserver: mvcc: database space exceeded`. To recover:
+When the bbolt database file reaches the configured `--quota-backend-bytes` limit (default 2 GiB), etcd triggers the `NOSPACE` alarm and accepts only reads and deletes. Creates and updates from `kube-apiserver` fail with `etcdserver: mvcc: database space exceeded`. To recover:
 
 1. Compact historical revisions via `etcdctl compact <latest_rev>`.
 2. Reclaim physical disk space by running `etcdctl defrag` on each etcd node.

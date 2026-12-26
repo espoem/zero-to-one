@@ -163,9 +163,29 @@ test('negative test: etcd quota exhaustion triggers mvcc: database space exceede
   // Reads must still succeed in read-only mode!
   assert.equal(etcd.get(key), 'initial-pod-spec');
 
-  // Defrag clears space and disarms alarm
+  // Deletes succeed too, and compaction frees the pages, but the file keeps its size
+  etcd.delete('/registry/config/c1');
+  const fullSize = etcd.currentSizeBytes;
+  etcd.compact(etcd.revision);
+  assert.equal(etcd.currentSizeBytes, fullSize);
+
+  // Defrag makes the file smaller, but the alarm still blocks writes
   etcd.defrag();
-  assert.equal(etcd.alarmNoSpace, false);
-  etcd.put('/registry/config/after-defrag', 'success');
-  assert.equal(etcd.get('/registry/config/after-defrag'), 'success');
+  assert.equal(etcd.currentSizeBytes, 'initial-pod-spec'.length);
+  assert.throws(() => etcd.put('/registry/config/c2', 'x'), /database space exceeded/);
+
+  // Only the explicit disarm restores writes
+  etcd.disarmAlarm();
+  etcd.put('/registry/config/after-disarm', 'success');
+  assert.equal(etcd.get('/registry/config/after-disarm'), 'success');
+});
+
+test('negative test: disarming the etcd alarm without freeing space raises it again', () => {
+  const etcd = new EtcdMvccEngine(10);
+  etcd.put('a', 'xxxxxx');
+  assert.throws(() => etcd.put('b', 'yyyyyy'), /database space exceeded/);
+
+  etcd.disarmAlarm();
+  assert.throws(() => etcd.put('b', 'yyyyyy'), /database space exceeded/);
+  assert.equal(etcd.alarmNoSpace, true);
 });

@@ -1,52 +1,77 @@
-// Bounds: quota 8 bytes; keys in {a, b}; write values in {xxxxx, yyyyy, z}; at most 4 put/read/defrag actions.
-// Unmodeled: real bbolt pages, compaction, revision history, concurrent clients, and multi-key transactions.
+// Bounds: quota 8 bytes, the keys a and b, values of 5 or 1 bytes, compaction always at the latest revision, at most 6 actions.
+// Unmodeled: real bbolt pages, the size of deletion markers, writes that pass the first quota check at the same time, several members, and transactions.
 // Implementation: technologies/kubernetes/examples/ts/lib/kubernetes-model.ts (EtcdMvccEngine).
 import { EtcdMvccEngine } from '../lib/kubernetes-model.ts';
 
-let engine = new EtcdMvccEngine(8);
-let storedA: 'none' | 'xxxxx' | 'yyyyy' | 'z' = 'none';
-let rejected = false;
-let alarmSeen = false;
-let readVanished = false;
-let overQuotaAccepted = false;
-let steps: 0 | 1 | 2 | 3 | 4 = 0;
+type Key = 'a' | 'b';
 
-export const put = (key: 'a' | 'b', value: 'xxxxx' | 'yyyyy' | 'z') => {
-  if (steps >= 4) return;
+let engine = new EtcdMvccEngine(8);
+let stored: Partial<Record<Key, string>> = {};
+let alarm = false;
+let compactedAll = false;
+let wrongSize = false;
+let steps = 0;
+
+const liveBytes = () => (stored.a?.length ?? 0) + (stored.b?.length ?? 0);
+
+export const put = (key: Key, value: 'xxxxx' | 'yyyyy' | 'z') => {
+  if (steps >= 6) return;
+  steps += 1;
   try {
     engine.put(key, value);
-    if (key === 'a') storedA = value;
-    if (engine.currentSizeBytes >= engine.quotaBytes) overQuotaAccepted = true;
+    stored = { ...stored, [key]: value };
+    compactedAll = false;
   } catch {
-    rejected = true;
-    if (engine.alarmNoSpace) alarmSeen = true;
+    alarm = true;
   }
-  steps = (steps + 1) as 0 | 1 | 2 | 3 | 4;
 };
 
-export const readA = () => {
-  if (steps >= 4) return;
-  const got = engine.get('a');
-  if (storedA === 'none') {
-    if (got !== undefined) readVanished = true;
-  } else if (got !== storedA) {
-    readVanished = true;
+export const remove = (key: Key) => {
+  if (steps >= 6) return;
+  steps += 1;
+  engine.delete(key);
+  stored = { ...stored, [key]: undefined };
+  compactedAll = false;
+};
+
+export const compact = () => {
+  if (steps >= 6) return;
+  steps += 1;
+  const before = engine.currentSizeBytes;
+  try {
+    engine.compact(engine.revision);
+  } catch {
+    // Nothing has changed since the last compaction.
   }
-  steps = (steps + 1) as 0 | 1 | 2 | 3 | 4;
+  compactedAll = true;
+  if (engine.currentSizeBytes !== before) wrongSize = true;
 };
 
 export const defrag = () => {
-  if (steps >= 4) return;
+  if (steps >= 6) return;
+  steps += 1;
   engine.defrag();
-  steps = (steps + 1) as 0 | 1 | 2 | 3 | 4;
+  if (compactedAll && engine.currentSizeBytes !== liveBytes()) wrongSize = true;
+};
+
+export const disarm = () => {
+  if (steps >= 6) return;
+  steps += 1;
+  engine.disarmAlarm();
+  alarm = false;
 };
 
 // Invariant: [Module 02 §5.3](../../../modules/02-control-plane-internals.md#53-compaction-defragmentation-and-db-quota)
-// Over-quota writes are rejected with an alarm instead of being accepted, and every acknowledged key remains readable until the process ends.
-export const quotaRejectsWritesAndKeepsReads = (): boolean => {
-  if (overQuotaAccepted) return false;
-  if (rejected && !alarmSeen) return false;
-  if (readVanished) return false;
-  if (storedA !== 'none' && engine.get('a') !== storedA) return false;
-  return true;
-};
+// The database never reaches its quota, and reads return the last accepted write or deletion, also during the alarm.
+export const quotaRejectsWritesAndKeepsReads = (): boolean =>
+  engine.currentSizeBytes < engine.quotaBytes &&
+  engine.get('a') === stored.a &&
+  engine.get('b') === stored.b;
+
+// Invariant: [Module 02 §5.3](../../../modules/02-control-plane-internals.md#53-compaction-defragmentation-and-db-quota)
+// A refused write raises the alarm, and only an explicit disarm ends it.
+export const onlyDisarmEndsTheAlarm = (): boolean => engine.alarmNoSpace === alarm;
+
+// Invariant: [Module 02 §5.3](../../../modules/02-control-plane-internals.md#53-compaction-defragmentation-and-db-quota)
+// A compaction keeps the size of the file. A defragmentation after it leaves only the current values.
+export const onlyDefragShrinksTheFile = (): boolean => !wrongSize;

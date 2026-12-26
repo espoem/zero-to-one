@@ -54,6 +54,7 @@ This batch takes all methods that change the state and had no model after the se
 | mongodb `09-chunk-move` | `split` during a move | Holds |
 | nodejs `02-mini-loop-phases` (new) | `completeIo`, `setImmediate`, `onClose` | Holds |
 | terraform `01-dag-edge-removal` (new) | `removeEdge` | Holds |
+| kubernetes `02-etcd-quota` | `compact` did nothing, `defrag` freed a fixed share and ended the alarm | **Fixed**: compaction frees versions, defragmentation shrinks the file, and only `disarmAlarm` ends the alarm. Deletes work during the alarm. Checked against the etcd maintenance guide |
 
 ## State after the third batch
 
@@ -61,6 +62,6 @@ A public method counts here if its body looks like a change of state (an assignm
 
 - `RaftServer.replicateCommand`: the replication model gives the leader a fixed log.
 - `ServiceBusQueue.lockHead`, `RollbackLockManager.setState`, `EventSourcedWalletMachineCore.processShardLegCommand`, and `performMicrotaskCheckpoint`, `pickTask` and `updateTheRendering` of `EventLoopModel`: other methods call them, and the models call those.
-- `WalFpiTracker.promote` only counts. `EtcdMvccEngine.compact` changes no state in the example.
+- `WalFpiTracker.promote` only counts.
 - `FakeClock.set` is a helper. `readNaive`, `rpop`, `unfencedWrite` and `queryNaiveRawCoordinates` show a wrong design on purpose.
 - The rest only reads and fills a local list, for example `getTopK`, `queryPrefix`, `mgetActiveLocations`, `subgraphForTargets` and `toMermaid`.
