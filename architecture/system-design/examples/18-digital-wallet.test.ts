@@ -257,6 +257,27 @@ describe('Module 24: Digital Wallet Executable Proofs', () => {
     assert.ok(cmp.pushCompletionLatencyMs < cmp.pollCompletionLatencyMs);
   });
 
+  it('a follower refuses replicated events after a gap and accepts repeated ones', () => {
+    const leader = new EventSourcedWalletMachine();
+    const seed = leader.seedAccount('alice', 100n);
+    const [debit, credit] = leader.processTransferCommand({
+      transactionId: 'tx-1',
+      fromAccount: 'alice',
+      toAccount: 'bob',
+      amountMinorUnits: 40n,
+    }).events;
+    assert.ok(debit && credit);
+
+    const follower = new EventSourcedWalletMachine();
+    follower.applyReplicatedEvents([seed]);
+    assert.throws(() => follower.applyReplicatedEvents([credit]), /Missing events between 1 and 3/);
+    assert.equal(follower.getBalance('bob'), 0n);
+
+    follower.applyReplicatedEvents([seed, debit, credit]);
+    assert.equal(follower.getBalance('alice'), 60n);
+    assert.equal(follower.getBalance('bob'), 40n);
+  });
+
   it('estimateWalletClusterSizing proves 1M transfer TPS equals 2M account-leg TPS and verifies ByteByteGo node counts across 100 / 1,000 / 10,000 / 100,000 TPS tiers', () => {
     const sizing = estimateWalletClusterSizing({
       transferTps: 1_000_000,

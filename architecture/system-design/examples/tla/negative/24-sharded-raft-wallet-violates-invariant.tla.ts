@@ -1,4 +1,4 @@
-// Seeded-bug spec: omitted leg1 replication mints money on shard 0 failover, so shardedRaftWalletGlobalSupplyConserved must fail (exit 12).
+// Seeded-bug spec: a leg1 debit that reaches the followers without its amount mints money on shard 0 failover, so shardedRaftWalletGlobalSupplyConserved must fail (exit 12).
 // Bounds: 2 Raft shards (RF=3 each), accounts a=100n (shard 0), b=0n (shard 1), c=0n (shard 0), txnIds t1|t2, amount 40n, at most 1 failover per shard, at most 4 steps.
 // Unmodeled: SHA-256 digest computation (uses injective canonical string key via ShardedRaftWalletClusterCore), >1 failover per shard (quorum loss), network partitions, and partial leg2 crash recovery.
 // Implementation: architecture/system-design/examples/lib/24-wallet-core.ts (ShardedRaftWalletClusterCore; subclassed with SHA-256 by wallet-models.ts).

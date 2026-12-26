@@ -1,5 +1,5 @@
 // Faithful copy of ShardedRaftWalletClusterCore from architecture/system-design/examples/lib/24-wallet-core.ts
-// with one seeded bug: cross-shard executeTransfer omits replicating leg1 debit event to followers.
+// with one seeded bug: cross-shard executeTransfer replicates the leg1 debit to the followers without its amount.
 import { EventSourcedWalletMachineCore, type PayloadHasher } from '../../../lib/24-wallet-core.ts';
 
 const identityHasher: PayloadHasher = (canonical) => canonical;
@@ -182,7 +182,9 @@ export class ShardedRaftWalletClusterCore {
       this.completedTransfers.set(cmd.transactionId, { ok: false, payloadSha256 });
       return false;
     }
-    // Seeded bug: omits replicating leg1 debit event to fromGroup followers.
+    for (const follower of fromGroup.followers) {
+      follower.machine.applyReplicatedEvents([{ ...leg1.event, deltaMinorUnits: 0n }]);
+    }
 
     const leg2 = toGroup.leader.machine.processShardLegCommand({
       legTransactionId: `${cmd.transactionId}:leg2`,
