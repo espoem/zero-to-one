@@ -13,6 +13,8 @@ export class ARIESRecoveryEngine {
   log: LogRecord[] = [];
   currentLsn = 1;
   checkpointLsn: number | null = null;
+  /** The open transactions at the checkpoint, each with its last LSN. */
+  checkpointTxns = new Map<number, number>();
 
   // Database pages on disk: pageId -> { value, pageLsn }
   diskPages = new Map<number, { value: number; pageLsn: number }>();
@@ -36,16 +38,21 @@ export class ARIESRecoveryEngine {
   }
 
   checkpoint(): void {
+    this.checkpointTxns = new Map();
+    for (const rec of this.log) {
+      if (rec.type === 'COMMIT') this.checkpointTxns.delete(rec.txnId);
+      else this.checkpointTxns.set(rec.txnId, rec.lsn);
+    }
     this.checkpointLsn = this.currentLsn - 1;
   }
 
   recover(): { loserTxns: Set<number>; redoneLsns: number[]; undoneLsns: number[] } {
-    const startLsn = this.checkpointLsn ?? 1;
+    const startLsn = Math.max(1, this.checkpointLsn ?? 1);
 
     // 1. Analysis Pass
-    const activeTxns = new Set<number>();
+    const activeTxns = new Set<number>(this.checkpointTxns.keys());
     const dirtyPageTable = new Map<number, number>(); // pageId -> recLsn
-    const txnLastLsn = new Map<number, number>(); // txnId -> lastLsn
+    const txnLastLsn = new Map<number, number>(this.checkpointTxns); // txnId -> lastLsn
 
     for (let i = startLsn - 1; i < this.log.length; i++) {
       const rec = this.log[i]!;

@@ -1,38 +1,55 @@
-// Bounds: 2 transactions (T1 committed, T2 loser), 2 pages (10, 20), before/after values in {0, 10, 20}, at most 2 recovery invocations. Unmodeled: fuzzy checkpoints spanning concurrent writers, full page images for torn pages, and log truncation.
+// Bounds: transactions 1 and 2 with one page each (10 and 20), values 0 and 10 or 20, one checkpoint at any time, a flush of a page at any time, at most 2 recoveries.
+// Unmodeled: several updates in a transaction, two transactions on one page, full page images for torn pages, log truncation, and a crash in the middle of a recovery.
 // Implementation: architecture/data-systems/examples/lib/aries-wal-recovery.ts (ARIESRecoveryEngine).
 import { ARIESRecoveryEngine } from '../lib/aries-wal-recovery.ts';
 
+type Txn = 1 | 2;
+
 let engine = new ARIESRecoveryEngine();
-let seeded = false;
+let phase: Record<Txn, 'new' | 'open' | 'updated' | 'committed'> = { 1: 'new', 2: 'new' };
+let lastLsn: Record<Txn, number> = { 1: 0, 2: 0 };
+let checkpointed = false;
 let recoveries = 0;
 
-export const seedCrash = (t2Flushed: 0 | 1) => {
-  if (seeded) return;
-  const l1 = engine.appendLog(1, 'BEGIN', 0);
-  const l2 = engine.appendLog(1, 'UPDATE', l1.lsn, { pageId: 10, beforeVal: 0, afterVal: 10 });
-  engine.diskPages.set(10, { value: 10, pageLsn: l2.lsn });
-  engine.appendLog(1, 'COMMIT', l2.lsn);
+const pageOf = (txn: Txn): number => txn * 10;
 
-  const l4 = engine.appendLog(2, 'BEGIN', 0);
-  const l5 = engine.appendLog(2, 'UPDATE', l4.lsn, { pageId: 20, beforeVal: 0, afterVal: 20 });
-  if (t2Flushed === 1) {
-    engine.diskPages.set(20, { value: 20, pageLsn: l5.lsn });
+export const advance = (txn: Txn) => {
+  if (recoveries > 0) return;
+  if (phase[txn] === 'new') {
+    lastLsn[txn] = engine.appendLog(txn, 'BEGIN', 0).lsn;
+    phase[txn] = 'open';
+  } else if (phase[txn] === 'open') {
+    const change = { pageId: pageOf(txn), beforeVal: 0, afterVal: pageOf(txn) };
+    lastLsn[txn] = engine.appendLog(txn, 'UPDATE', lastLsn[txn], change).lsn;
+    phase[txn] = 'updated';
+  } else if (phase[txn] === 'updated') {
+    engine.appendLog(txn, 'COMMIT', lastLsn[txn]);
+    phase[txn] = 'committed';
   }
-  seeded = true;
 };
 
-export const runRecovery = () => {
-  if (!seeded || recoveries >= 2) return;
+/** The buffer pool may write a page before the commit (steal). */
+export const flush = (txn: Txn) => {
+  if (recoveries > 0 || phase[txn] !== 'updated') return;
+  engine.diskPages.set(pageOf(txn), { value: pageOf(txn), pageLsn: lastLsn[txn] });
+};
+
+export const checkpoint = () => {
+  if (checkpointed) return;
+  engine.checkpoint();
+  checkpointed = true;
+};
+
+export const recover = () => {
+  if (recoveries >= 2) return;
   engine.recover();
   recoveries += 1;
 };
 
-// Invariant: [Module 06 §3](../../modules/06-durability-wal-and-crash-recovery.md#3-the-undo-pass-rolling-back-loser-transactions) — after recovery, committed page 10 retains 10, loser page 20 is rolled back to 0, and repeated recovery is idempotent.
-export const ariesRecoveryIdempotent = (): boolean => {
-  if (!seeded || recoveries === 0) return true;
-  const p10 = engine.diskPages.get(10);
-  const p20 = engine.diskPages.get(20);
-  if (!p10 || p10.value !== 10) return false;
-  if (!p20 || p20.value !== 0) return false;
-  return true;
-};
+const recovered = (txn: Txn): boolean =>
+  (engine.diskPages.get(pageOf(txn))?.value ?? 0) ===
+  (phase[txn] === 'committed' ? pageOf(txn) : 0);
+
+// Invariant: [Module 06 §3](../../modules/06-durability-wal-and-crash-recovery.md#3-the-undo-pass-rolling-back-loser-transactions) — after each recovery, the page of a committed transaction has its value, and the page of an open one has the old value, wherever the checkpoint was.
+export const ariesRecoveryIdempotent = (): boolean =>
+  recoveries === 0 || (recovered(1) && recovered(2));

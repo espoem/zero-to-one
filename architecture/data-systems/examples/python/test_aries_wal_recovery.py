@@ -51,6 +51,18 @@ def test_crash_during_recovery_is_idempotent_via_clrs() -> None:
     assert second.undone_lsns == []
 
 
+def test_rolls_back_a_transaction_that_was_open_at_the_checkpoint() -> None:
+    aries = ARIESRecoveryEngine()
+    begin = aries.append_log(2, "BEGIN", 0)
+    update = aries.append_log(2, "UPDATE", begin.lsn, page_id=20, before_val=0, after_val=999)
+    aries.checkpoint()
+
+    result = aries.recover()
+    assert result.loser_txns == {2}
+    assert result.undone_lsns == [update.lsn]
+    assert aries.disk_pages[20].value == 0
+
+
 def test_empty_log_checkpoint_and_redo_repeats_history() -> None:
     aries = ARIESRecoveryEngine()
     empty = aries.recover()
