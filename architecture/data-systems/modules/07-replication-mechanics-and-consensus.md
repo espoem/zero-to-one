@@ -323,7 +323,7 @@ Then their intersection must contain at least one node:
 
 $$S_{\text{write}} \cap S_{\text{read}} \ne \emptyset$$
 
-Therefore, at least one node in the read set is guaranteed to belong to the write set that acknowledged the latest write. Because every write is tagged with a monotonically increasing version number or timestamp, the client evaluates all responses and selects the highest version, guaranteeing strong read-your-writes consistency.
+Therefore, at least one node in the read set is guaranteed to belong to the write set that acknowledged the latest write. Because every write is tagged with a monotonically increasing version number or timestamp, the client evaluates all responses and selects the highest version, so a read that starts after a completed write sees it. This holds for a strict quorum and versions that follow the real order of the writes. It is not linearizability: reads during a running or partly failed write can return the old and the new value in any order.
 </details>
 
 <details><summary>2. Explain the Read-Your-Writes consistency anomaly and outline two production mitigations in a single-leader read-replica architecture.</summary>

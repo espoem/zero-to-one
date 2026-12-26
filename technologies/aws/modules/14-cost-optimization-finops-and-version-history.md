@@ -457,7 +457,7 @@ Under legacy S3 ACLs, when a principal in Account B uploaded an object into an S
 
 <details><summary>9. Why do AWS Graviton4 processors provide superior performance stability compared to x86 hyperthreaded instances?</summary>
 
-In x86 hyperthreaded architectures, two virtual CPUs share execution units, instruction decoders, and L1/L2 caches on a single physical core, leading to noisy-neighbor contention when concurrent threads execute compute-heavy instructions. AWS Graviton4 processors assign each vCPU to a fully dedicated physical ARM Neoverse V2 core with private 2 MB L2 cache, completely eliminating hyperthreading resource contention and providing consistent, deterministic performance for high-throughput databases and analytical workloads.
+In x86 hyperthreaded architectures, two virtual CPUs share execution units, instruction decoders, and L1/L2 caches on a single physical core, leading to noisy-neighbor contention when concurrent threads execute compute-heavy instructions. AWS Graviton4 processors assign each vCPU to a fully dedicated physical ARM Neoverse V2 core with private 2 MB L2 cache, which removes contention between hyperthreads and makes performance more even for high-throughput databases and analytical workloads.
 
 - Ref: [modules/14-cost-optimization-finops-and-version-history.md#5-aws-graviton-architecture--processor-modernization](14-cost-optimization-finops-and-version-history.md#5-aws-graviton-architecture--processor-modernization), https://aws.amazon.com/ec2/graviton/
 

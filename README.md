@@ -44,7 +44,7 @@ All tooling is pinned per track with [mise](https://mise.jdx.dev/) (`.mise.toml`
 
 ## 2. Curriculum Roadmap & Status
 
-33 tracks: 33 complete, 0 in progress, 0 planned. All six phases are complete; see [.agents/PLAN.md](./.agents/PLAN.md) for the master plan and [.agents/STATUS.md](./.agents/STATUS.md) for the status board.
+43 tracks and one integration project, all complete. See [.agents/PLAN.md](./.agents/PLAN.md) for the master plan and [.agents/STATUS.md](./.agents/STATUS.md) for the status board.
 
 | Domain | Track | Scope | Status | Path |
 | :-- | :-- | :-- | :-: | :-- |

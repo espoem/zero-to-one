@@ -136,7 +136,7 @@ AWS designs its own custom server silicon based on the 64-bit ARM architecture. 
 
 ### Architectural Advantages of Graviton
 
-1. **Dedicated Physical Cores**: Unlike x86 processors that utilize Simultaneous Multithreading (SMT / Hyper-Threading) where two virtual vCPUs share a single physical core and L1/L2 caches, every Graviton vCPU corresponds to a discrete, non-shared physical core. This completely eliminates noisy-neighbor cache contention and side-channel vulnerability risks.
+1. **Dedicated Physical Cores**: Unlike x86 processors that utilize Simultaneous Multithreading (SMT / Hyper-Threading) where two virtual vCPUs share a single physical core and L1/L2 caches, every Graviton vCPU corresponds to a discrete, non-shared physical core. No other vCPU shares its L1 and L2 cache, so contention and side channels between SMT siblings do not exist. The last-level cache and the memory bandwidth are still shared.
 2. **Uniform Cryptographic Acceleration**: Graviton processors feature dedicated cryptographic hardware execution units, delivering superior performance for TLS handshakes, AES-256 block encryption, and SHA-256 hashing.
 3. **Multi-Architecture Container Pipelines**: Modern CI/CD systems build multi-architecture container images using Docker Buildx and Amazon ECR, publishing multi-manifest images that run transparently on either `linux/arm64` (Graviton) or `linux/amd64` (x86) nodes.
 

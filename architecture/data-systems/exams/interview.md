@@ -1370,7 +1370,7 @@ In a 5-node Cassandra cluster ($N = 5$), a client executes a write with `Consist
 
 <details><summary>Answer</summary>
 
-**B.** In quorum consensus, $\text{QUORUM} = \lfloor N/2 \rfloor + 1$. For $N = 5$, $\text{QUORUM} = \lfloor 5/2 \rfloor + 1 = 3$. Thus, $W = 3$ and $R = 3$. Because $W + R = 3 + 3 = 6 > 5$, any read quorum intersects with any write quorum on at least $6 - 5 = 1$ replica, mathematically guaranteeing strong consistency.
+**B.** In quorum consensus, $\text{QUORUM} = \lfloor N/2 \rfloor + 1$. For $N = 5$, $\text{QUORUM} = \lfloor 5/2 \rfloor + 1 = 3$. Thus, $W = 3$ and $R = 3$. Because $W + R = 3 + 3 = 6 > 5$, any read quorum intersects with any write quorum on at least $6 - 5 = 1$ replica, so a read that starts after a completed write sees that write or a newer one. Cassandra calls this strong consistency. It is not linearizability: a write that is still running or that failed on a part of the replicas can appear in one read and be missing in the next one.
 
 - Why not A: A quorum of 5 is 3, not 2.
 - Why not C, D: Setting $W=5$ is `ConsistencyLevel = ALL`, not `QUORUM`.
