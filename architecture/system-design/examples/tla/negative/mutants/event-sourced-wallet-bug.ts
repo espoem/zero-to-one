@@ -116,6 +116,9 @@ export class EventSourcedWalletMachineCore {
   applyReplicatedEvents(events: readonly WalletEvent[]): void {
     for (const ev of events) {
       if (ev.seq <= this.eventLog.length) continue;
+      if (ev.seq !== this.eventLog.length + 1) {
+        throw new Error(`Missing events between ${this.eventLog.length} and ${ev.seq}`);
+      }
       this.eventLog.push(ev);
       this.state.set(ev.accountId, this.getBalance(ev.accountId) + ev.deltaMinorUnits);
       this.appliedTxHashes.set(ev.transactionId, ev.payloadSha256);
