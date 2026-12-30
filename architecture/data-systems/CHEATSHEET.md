@@ -343,6 +343,11 @@ $$\text{If Partition }(P) \implies \text{Choose } [A \text{ vs } C] \quad \mathb
 | Commit conflict on a rewrite      | Read the input again                                         |
 | Regular jobs                      | Compact, expire snapshots, remove orphan files               |
 | Late rows in an incremental model | Read a window again, and run a full build regularly          |
+| Which day does a run process?     | Its data interval, never `now()`                             |
+| Safe to run twice?                | Replace the partition of the interval, do not append         |
+| Retry or backfill?                | Repeat a failed run, or create runs for past intervals       |
+| Keep bad data from readers        | Write to staging, audit, then publish in one atomic step     |
+| ETL or ELT?                       | ETL to remove sensitive data early, ELT to replay raw data   |
 
 | dbt command | Purpose |
 | :-- | :-- |

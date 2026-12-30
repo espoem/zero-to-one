@@ -1,6 +1,6 @@
 # Module 13: Analytical Modelling, Table Formats, Data Contracts, and dbt
 
-An operational database answers "what is true now". An analytical one answers "what was true then, and how much". This module shows how to shape tables for that question, how to keep history, how files in object storage become a table with transactions, and how a team changes such tables without breaking its readers.
+An operational database answers "what is true now". An analytical one answers "what was true then, and how much". This module shows how to shape tables for that question, how to keep history, how files in object storage become a table with transactions, how a team changes such tables without breaking its readers, and how a pipeline fills them run by run.
 
 [Module 02 §5](02-storage-engines-b-trees-and-lsm.md) explains columnar storage, and [Module 12 §1](12-architectural-decision-matrix-and-polyglot-persistence.md#1-workload-classification-oltp-olap-htap-search-and-in-memory) explains when a workload is analytical.
 
@@ -94,6 +94,18 @@ A folder of Parquet files is not a table yet. It has four problems:
 2. **No isolation.** A query lists the folder, and a compaction deletes a file before the query opens it.
 3. **No schema.** Each file has its own. A renamed column looks like a deleted one and a new one.
 4. **Slow planning.** The reader lists all files to find the few that it needs.
+
+### Compression codecs
+
+Parquet compresses the data inside each page, not the file as a whole. A reader can therefore read one row group without the others, whatever the codec. The [list of codecs](https://github.com/apache/parquet-format/blob/master/Compression.md) covers a range between compression ratio and processing cost: a smaller file costs less storage and network, but can cost more CPU.
+
+| Codec | Choice |
+| :-- | :-- |
+| Snappy | [Aims for speed, not for the smallest output](https://github.com/google/snappy/blob/main/README.md) |
+| GZIP, ZSTD | Other points in the range. Measure ratio and time on your own data |
+| LZ4 | Deprecated in Parquet. `LZ4_RAW` replaces it |
+
+For a whole file that is compressed, ask whether it is **splittable**: can a second worker start to read in the middle? In Hadoop, a codec that can do this implements [`SplittableCompressionCodec`](https://hadoop.apache.org/docs/stable/api/org/apache/hadoop/io/compress/SplittableCompressionCodec.html), for example bzip2. A container format solves it differently: an [Avro object container file](https://avro.apache.org/docs/1.12.0/specification/#object-container-files) compresses blocks and puts synchronisation markers between them.
 
 ---
 
@@ -254,6 +266,135 @@ A snapshot ignores `--full-refresh`, because its history exists nowhere else. Fo
 
 ---
 
+## 7. ETL, ELT, and where the data lives
+
+Both move data from sources to an analytical store: **E** extracts, **T** transforms, **L** loads. The difference is [where the transformation runs](https://docs.getdbt.com/terms/elt).
+
+|  | ETL | ELT |
+| :-- | :-- | :-- |
+| Transformation runs | Outside the warehouse, before the load | Inside the warehouse, after the load |
+| Raw data in the warehouse | No | Yes |
+| A new or fixed rule | Needs the source or a staging copy again | Runs again on the stored raw data |
+| Sensitive data | Can be removed or masked before it lands | Lands first, so it needs access rules, retention and erasure |
+| Compute | A separate system to run | The warehouse, which you pay for |
+
+A mix is normal: drop or hash personal data before the load, and do the modelling after it. [dbt](#6-dbt-transformations-as-a-tested-program) covers the T of ELT.
+
+| Store | What it is |
+| :-- | :-- |
+| **Data lake** | Cheap storage with a file interface for raw data in open formats. The reader applies the schema |
+| **Data warehouse** | A database for analysis. The schema is applied on write |
+| **Lakehouse** | [Low-cost, directly accessible storage that also has warehouse features](https://www.cidrdb.org/cidr2021/papers/cidr2021_paper17.pdf), such as transactions, versions, indexes, caching and query optimisation |
+| **Data mart** | Tables that are ready for readers. In dbt, [a mart stands for one business entity, such as an order, at its own grain](https://docs.getdbt.com/best-practices/how-we-structure/4-marts), and projects often group marts by department |
+
+Iceberg and Delta Lake are table formats. A table format is the metadata layer of a lakehouse, not the whole lakehouse. The lakehouse also needs storage, engines, a catalog and access control.
+
+---
+
+## 8. Pipeline runs: intervals, retries, and backfill
+
+A scheduled job processes a slice of time. That slice is the [**data interval**](https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dag-run.html#data-interval), for example the orders of 8 January, written $[from, to)$. A run belongs to its interval, not to the moment at which it starts. A run for 8 January that starts in March must read and write 8 January. Code that calls `now()` to choose its input breaks this rule. (The term is from Airflow. How Airflow derives the interval depends on the timetable of the DAG.)
+
+The tasks of a run form a **directed acyclic graph**: a task starts after all its upstream tasks. A cycle has no first task, so it is refused before anything runs.
+
+```mermaid
+flowchart LR
+    S["source rows of the interval"] --> T["tasks in graph order"]
+    T --> G["staged output<br/>no reader sees it"]
+    G --> A{"audit passes?"}
+    A -->|"yes"| P["replace the partition<br/>in one step"]
+    A -->|"no"| K["old partition stays"]
+```
+
+**Idempotent output.** A run must give the same table if it runs once or five times. An append adds the rows again. Replacing the whole partition of the interval does not. This holds only if the output depends on nothing but the input of the interval and the code version, and if one run at a time writes the partition. Airflow gives [the same advice](https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html): read and write a specific partition.
+
+**Write, audit, publish.** A run writes to a staging place, checks the result there, and only then makes it visible in one atomic step. Readers never see a partition that failed its checks. They see the old one, which may be stale, so monitor freshness too. With Iceberg, the staging place can be an [audit branch](https://iceberg.apache.org/docs/latest/branching/#audit-branch) that `main` is fast-forwarded to after the checks.
+
+<!-- algorithm: RUN_PARTITION lib=../examples/lib/partition-pipeline.ts#executeRun -->
+
+```text
+RUN_PARTITION(store, tasks, audit, interval, attempts)
+1  order the tasks so that each follows its upstream tasks, or refuse a cycle
+2  for attempt ← 1 to attempts do
+3      // invariant: readers see the partition as it was before this call
+4      rows ← compute all tasks for interval, in this order
+5      if a task failed then continue
+6      STAGE(store, interval, rows)                // replaces earlier staged rows
+7      if audit(rows) then atomically replace the partition with rows and return published
+8      return audit-failed                         // the same input would fail again
+9  return failed
+```
+
+**Optimizations:**
+
+- A retry of one failed task instead of the whole run saves the work of the earlier tasks. It needs their outputs to be stored, and each of them to be idempotent. The example keeps it simple and repeats the run.
+- The order in line 1 takes $O(n^2 (d + 1))$ time here for $n$ tasks with $d$ upstream tasks each. A queue of tasks with no waiting upstream (Kahn's algorithm) takes time linear in tasks plus edges and needs a list of downstream tasks. Graphs of a few hundred tasks do not need it.
+- Publishing by a change of metadata, not by copying files, keeps the atomic step short for any size.
+
+A **retry** repeats a run that failed, soon after it, for the same interval. A **backfill** creates runs for a range of past intervals, for example after a bug fix or for a new table.
+
+<!-- algorithm: BACKFILL lib=../examples/lib/partition-pipeline.ts#runBackfill -->
+
+```text
+BACKFILL(store, tasks, audit, from, to, limit, newest_first)
+1  order the tasks so that each follows its upstream tasks, or refuse a cycle
+2  queued ← intervals of [from, to), reversed if newest_first
+3  running ← empty
+4  while queued or running is not empty do
+5      // invariant: size of running ≤ limit, and no interval has two active runs
+6      while size of running < limit and a queued interval can be claimed do
+7          claim it, move it from queued to running
+8      if running is empty then return              // the rest is held by other runs
+9      i ← any interval of running
+10     RUN_PARTITION(store, tasks, audit, i, 3)
+11     if an error occurred then release all intervals of running and raise it
+12     release i, remove it from running
+```
+
+**Optimizations:**
+
+- A higher limit shortens the backfill and takes capacity from the daily runs and from the source.
+- Newest first brings back the data that people read now. Oldest first is needed if an interval reads the output of the one before it. Such a chain cannot run in parallel.
+- A range can skip intervals that are already correct. This saves work, but needs a reliable record of the code version of each partition.
+
+Decide these points before a large backfill:
+
+- **Concurrency.** Airflow has [a separate limit for the runs of a backfill, an option to run newest first, and a choice of which existing runs to repeat](https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/backfill.html).
+- **Code version.** Today's code on last year's data can fail on an old schema or change numbers that were already reported. Choose the version on purpose, and record it.
+- **Late data.** A repeated run of an interval includes rows that arrived after the first run, so its totals can change. Tell the readers.
+- **Retention.** A backfill works only while the source still has the input of the interval.
+
+The library simulates the limit in one process. The tests check that any order of finishing gives the same final table, and the [model](../examples/tla/16-partition-pipeline.tla.ts) checks the audit, the replacement and the limit, with a broken copy for each rule.
+
+Implementations: [TypeScript](../examples/lib/partition-pipeline.ts), [Python](../examples/python/lib/partition_pipeline.py), [Scala](../examples/scala/lib/PartitionPipeline.scala). Tests: [TypeScript](../examples/partition-pipeline.test.ts), [Python](../examples/python/test_partition_pipeline.py), [Scala](../examples/scala/PartitionPipeline.test.scala). For the engine that computes a large run, see [Module 11: batch engines](11-stream-processing-and-event-logs.md#batch-engines-micro-batches-and-continuous-processing).
+
+---
+
+## 9. Data quality, observability, and governance
+
+A quality rule is useful only if a program can measure it. The [Open Data Contract Standard](https://bitol-io.github.io/open-data-contract-standard/latest/data-quality/) names seven dimensions to classify rules. The checks below are examples for a table of orders:
+
+| Dimension    | One measurable check                                       |
+| :----------- | :--------------------------------------------------------- |
+| Accuracy     | The sum of amounts per day equals the total of the ledger  |
+| Completeness | The share of rows without `customer_id` is 0               |
+| Conformity   | Each `currency` is in the list of allowed codes            |
+| Consistency  | Each `customer_id` exists in `dim_customer`                |
+| Coverage     | The count of orders per day equals the count in the source |
+| Timeliness   | The newest row is less than 2 hours old                    |
+| Uniqueness   | No key of the grain appears twice                          |
+
+- **Block or warn.** Block publication if wrong data is worse than late data, for example a duplicate key. Warn if readers can use the data and a person should look, for example a small rise of missing optional values. dbt has [`severity` and thresholds](https://docs.getdbt.com/reference/resource-configs/severity) for this.
+- **Profile first.** Before you write a check, measure the real data: row counts, share of nulls, distinct values, smallest and largest value. A guessed threshold alerts every day or never.
+- **Freshness and volume.** A check on rows cannot see rows that are missing. Alert when the newest data is too old ([dbt source freshness](https://docs.getdbt.com/docs/deploy/source-freshness)), and when the row count of an interval is far from the usual range.
+- **Lineage** is [the record of where data comes from and where it goes](https://docs.getdbt.com/terms/data-lineage). Use it for impact analysis: before you change a column, list what reads it. After a failure, list what has to run again. A job outside the recorded graph is invisible to it.
+- **Data catalog.** It holds metadata that helps people find and understand data. [dbt Catalog](https://docs.getdbt.com/docs/explore/explore-projects), for example, lets developers, analysts and consumers discover the resources of a project, with their details, lineage and health signals. It is not the catalog of [§4](#4-table-formats), which holds the pointer to the current version of a table and takes part in each commit.
+- **Governance.** Each dataset has a named owner who answers for it, and access rules that say who may read which columns. Without an owner, nobody acts on a warning.
+
+Where to check and what to agree on is in [§5](#5-data-contracts). How dbt runs tests is in [§6](#6-dbt-transformations-as-a-tested-program).
+
+---
+
 ## Then vs. now
 
 | Topic | Earlier | Now |
@@ -287,6 +428,12 @@ A snapshot ignores `--full-refresh`, because its history exists nowhere else. Fo
 - **Naive assumption / failure mode:** A stream writes to the table every minute, and no job maintains the table.
 - **Mechanism and observable signal:** Planning reads thousands of small files. The number of files grows by 1,440 a day, and the time before the first row grows with it.
 - **Production practice and trade-off:** Commit less often, compact on a schedule and expire snapshots. Compaction competes with updates of the same files, so run it on partitions that are no longer written.
+
+**Case 4: A repeated run doubles the revenue of one day**
+
+- **Naive assumption / failure mode:** The job appends its result and takes the day from the clock, and the team expects that a second run is harmless.
+- **Mechanism and observable signal:** A rerun adds the same rows again, or writes the rows of today while it should repair last Tuesday. Uniqueness checks fail, or the total of one day is twice the ledger.
+- **Production practice and trade-off:** Pass the data interval to the run, and replace its partition after an audit. Each rerun then rewrites the whole interval, even for one wrong row.
 
 ---
 
@@ -348,5 +495,23 @@ Compare counts with the source for each day. The usual cause is a row that arriv
 <details><summary>7. What can a schema check not catch?</summary>
 
 A change of meaning, for example a price that now includes tax. Names and types stay the same. The contract must describe the meaning, and a new meaning needs a new column or version. See [§5](#5-data-contracts).
+
+</details>
+
+<details><summary>8. A task of the run for 8 January fails and runs again on 10 January. Which data does it process?</summary>
+
+The data of 8 January. A run belongs to its data interval, so the code takes the interval as input and never derives it from the clock. See [§8](#8-pipeline-runs-intervals-retries-and-backfill).
+
+</details>
+
+<details><summary>9. You fixed a bug and must recompute one year. What do you decide before you start?</summary>
+
+That the output is replaced per partition, how many runs may run at once, the order, which code version runs, whether the source still has the input, and who is told that totals will change. Staged output and an audit keep bad partitions away from readers. See [§8](#8-pipeline-runs-intervals-retries-and-backfill).
+
+</details>
+
+<details><summary>10. All checks on the rows of the published table pass, but the dashboard shows yesterday's numbers. Which checks were missing?</summary>
+
+Checks of freshness and volume. A check on rows says nothing about rows that never arrived, and a failed audit leaves the old partition in place. See [§9](#9-data-quality-observability-and-governance).
 
 </details>
