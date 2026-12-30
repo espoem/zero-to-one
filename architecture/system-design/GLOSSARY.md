@@ -348,6 +348,8 @@ A standardized English ↔ Czech terminology index for distributed system design
 | **Specification Pattern** | **Vzor specifikace** | Composable predicate objects representing business rules that can be evaluated in memory or translated to a query. | Evans & Fowler (_Specifications_, 2010) |
 | **Flyweight Pattern** | **Vzor muší váha (flyweight)** | Sharing immutable intrinsic state across many instances that differ only in extrinsic state. | Gamma et al. (1994) |
 | **Proxy Pattern** | **Vzor proxy** | A same-interface surrogate controlling access for laziness, caching, protection or remoteness. | Gamma et al. (1994) |
+| **State Pattern** | **Vzor stav** | An object whose behaviour depends on its current state object; the state object or its owner chooses the next one. | Gamma et al. (1994) |
+| **Template Method Pattern** | **Vzor šablonová metoda** | A base class that fixes the steps of an algorithm and lets subclasses fill the gaps. | Gamma et al. (1994) |
 | **Double Dispatch** | **Dvojitý dispatch** | Selecting behaviour from the runtime types of two objects, as in Visitor. | Gamma et al. (_Visitor_, 1994) |
 | **Dependency Injection (DI)** | **Vkládání závislostí (DI)** | Supplying dependencies from outside instead of constructing them internally. | Fowler (_Inversion of Control_, 2005) |
 | **Composition Root** | **Kořen kompozice** | The single place where an application's object graph is assembled. | Seemann (_Composition Root_, 2011) |

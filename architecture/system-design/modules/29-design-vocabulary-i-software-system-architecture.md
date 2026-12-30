@@ -87,6 +87,8 @@ Software design is the discipline of placing boundaries: between modules, betwee
 | Term | Definition and design consequence |
 | :-- | :-- |
 | **Strategy Pattern** | A family of interchangeable algorithms behind one interface, selected at runtime by the caller. `shippingStrategy.cost(order)` replaces a `switch (tier)` that grows a branch per carrier; the pitfall is applying it to two variants that never change. |
+| **Template Method Pattern** | A base class that fixes the steps of an algorithm and lets subclasses fill the gaps. `ReportJob.run()` always calls `load()`, `render()`, `publish()` and a subclass overrides `render()`; when one step varies, a function parameter often replaces the hierarchy, and overridable steps couple subclasses to the order of calls in the base. |
+| **State Pattern** | An object whose behaviour depends on its current state object; the state object or its owner chooses the next one. `connection.send()` queues in `Connecting` and writes in `Open`; when states differ only in which transitions are legal, an enum plus a transition table is shorter and easier to check. |
 | **Adapter Pattern** | Translating one component's interface into the interface a client expects, so incompatible implementations collaborate. `StripeAdapter` implements `PaymentGateway` over Stripe's SDK; the domain never imports a vendor type. |
 | **Facade Pattern** | A simplified interface over a complex subsystem that reduces the surface a client must know. `VideoService.upload()` hides transcoding, chunking and CDN invalidation; callers stop depending on four subsystems. |
 | **Decorator / Middleware Pattern** | Wrapping an object with the same interface to add behaviour composably, often as an ordered chain. `withRetry(withMetrics(withAuth(handler)))` layers concerns; ordering is semantic, since retrying an authentication failure differs from authenticating a retry. |
@@ -142,6 +144,82 @@ Software design is the discipline of placing boundaries: between modules, betwee
 | **Contract Testing** | Verifying that a consumer and provider agree on an interface contract independently of end-to-end environments. A provider verification run in isolation catches a renamed field before deploy instead of in a staging integration; it does not promise the deployed environment, network or data will behave, so it complements rather than replaces integration tests. |
 | **Locality of Behavior** | Keeping everything a behaviour needs in one place so reading requires no long jumps across files. A handler whose validation, decision and error mapping sit together can be reviewed in one pass; scattered fragments force the reader to reconstruct the flow from five files and miss the seam where they disagree. |
 | **Branch by Abstraction** | Introducing an abstraction over a component so an implementation can be swapped gradually behind a flag instead of a long-lived branch. Old and new implementations coexist behind one seam and traffic shifts incrementally; a long-lived feature branch accumulates merge conflicts until integration itself becomes the risky release. |
+
+### 1.8 The Object-Oriented Design Round
+
+The object-oriented (low-level) design round asks for the classes inside one process: what each object owns, which invariants it keeps, and where the design can be extended. A system design round asks about services, data stores, traffic and failure between machines. Here the interviewer expects code or near-code, and judges whether an illegal operation can happen.
+
+Work in this order:
+
+1. **Clarify** the actors, the operations and what is out of scope.
+2. **List nouns and invariants**: which things exist and what must always be true of them.
+3. **Write the public interface**: method names, inputs and typed refusals.
+4. **Draw the state transitions** of each object with a lifecycle.
+5. Only then add **variation points**, name the **tests**, and answer the **concurrency question**: which calls can interleave, and what makes each one atomic.
+
+**Worked example: a parcel locker.** Compartments have sizes S, M and L. A courier deposits a parcel into the smallest free compartment that fits. The customer picks it up with a code. An expired parcel is refused to the customer and stays in place until the courier returns it. A compartment is free, occupied or out of service.
+
+Invariants: every accepted parcel that is not yet released is in exactly one compartment; an out-of-service compartment receives no parcel; a code is never issued twice.
+
+```mermaid
+stateDiagram-v2
+  state "free" as Free
+  state "occupied" as Occupied
+  state "out of service" as Out
+  [*] --> Free
+  Free --> Occupied: deposit
+  Occupied --> Free: pick up or return
+  Free --> Out: disable
+  Out --> Free: enable
+```
+
+A pattern earns its place only where something varies.
+
+| Pattern | Variation that justifies it here | When to leave it out |
+| :-- | :-- | :-- |
+| Strategy (a function) | Which fitting compartment to use: smallest fit today, nearest to eye level tomorrow. | Only one rule will ever exist. |
+| Observer | SMS, e-mail and audit react to the same deposit, and the set changes. | There is one fixed consumer; call it directly. |
+| Factory function for codes | Production needs random codes, tests need predictable ones. | No test or deployment needs another source. |
+| Transition table (not the State pattern) | Which events are legal depends on the compartment state. | Two states that a boolean describes. |
+
+Twelve patterns often come up in such rounds. Strategy, Observer and Factory appear above in a light form. The other nine are not needed here. Singleton: the caller creates the locker and passes it on. Builder: the constructor takes a list and a few options. Adapter: no foreign interface exists until a real SMS vendor arrives. Decorator and Proxy: no behaviour is layered around the locker and no access to it is controlled. State: the three states differ only in legal transitions, so a table is enough. Template Method: no algorithm has subclasses that fill its steps. Chain of Responsibility: one method decides about a deposit, and no request passes along a list of handlers. Iterator: `contents()` returns an array, which is already iterable.
+
+The deposit step, implemented by `ParcelLocker` in [examples/lib/28-parcel-locker.ts](../examples/lib/28-parcel-locker.ts) and tested in [examples/28-parcel-locker.test.ts](../examples/28-parcel-locker.test.ts):
+
+<!-- algorithm: PARCEL_DEPOSIT lib=../examples/lib/28-parcel-locker.ts#ParcelLocker -->
+
+```text
+PARCEL_DEPOSIT(locker, parcel, size)
+1   // invariant: every accepted, unreleased parcel is in exactly one occupied compartment
+2   if some compartment holds parcel
+3       return DUPLICATE_PARCEL
+4   fitting = compartments that are FREE and at least as large as size
+5   chosen = STRATEGY(fitting)
+6   if chosen = NIL
+7       return NO_COMPARTMENT
+8   if chosen is not in fitting
+9       error "strategy broke its contract"
+10  code = NIL
+11  for attempt = 1 to MAX_CODE_ATTEMPTS
+12      // invariant: every code drawn before this attempt was already issued
+13      candidate = NEW_CODE()
+14      if candidate was never issued
+15          code = candidate
+16          break
+17  if code = NIL
+18      return NO_CODE
+19  expiry = NOW() + TTL
+20  mark chosen OCCUPIED with parcel, code and expiry
+21  remember code as issued
+22  notify each listener, catching its error
+23  return chosen, code
+```
+
+**Optimizations:** A linear scan is O(n) per deposit and per pick-up, which is enough for one locker bank; a free list per size, a map from code to compartment and a set of stored parcel ids make both O(1) for the smallest-fit rule, at the price of more structures that must stay consistent. A strategy that compares all fitting compartments stays O(n). The set of issued codes makes the uniqueness check O(1) but grows with every deposit; a long-running system gives codes a retention period and accepts reuse after it.
+
+On concurrency: each method runs to completion on one JavaScript thread, so no lock is needed while the clock, generator and strategy are synchronous. With threads, every method needs the same lock from its first check to its last write: two deposits could otherwise both pass the duplicate check, take the same compartment or reserve the same code. Listeners run after the lock is released. State changes before listeners run, so a listener that throws cannot lose a deposit. A listener that returns a rejected promise is outside that `try`, so asynchronous delivery belongs in a queue.
+
+Two traps are worth knowing for follow-up questions. First, an iterator that keeps returning values after the end: a JavaScript `next()` reports the end with `done: true`, while a Java `next()` must throw `NoSuchElementException`. Second, a caching proxy without a size limit grows until memory runs out, and one without invalidation or expiry serves stale data indefinitely.
 
 ---
 
