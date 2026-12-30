@@ -1,6 +1,6 @@
 # Data Systems Architecture Complete Curriculum & Reference
 
-> **Verified against Node 26.12.1, TypeScript 7.1.2, Python 3.15.3, uv 0.13.9, Hypothesis 6.177.1, OpenJDK 25.0.5 LTS, Scala 3.10.1, MUnit 1.3.6, munit-scalacheck 1.3.1 on 2026-12-21; dbt OSS 2.0.15, PyIceberg 0.12.0, deltalake 1.7.0 on 2026-12-25**
+> **Verified against Node 26.12.1, TypeScript 7.1.2, Python 3.15.3, uv 0.13.9, Hypothesis 6.177.1, OpenJDK 25.0.5 LTS, Scala 3.10.1, MUnit 1.3.6, munit-scalacheck 1.3.1 on 2026-12-21; dbt OSS 2.0.15, PyIceberg 0.12.0, deltalake 1.7.0 on 2026-12-25; Apache Spark 4.3.0 and Apache Airflow 3.4.1 documentation on 2026-12-30**
 
 Welcome to the **Data Systems Architecture Complete Learning Track**. This curriculum delivers an end-to-end, zero-to-one systems engineering reference synthesized from seminal computer science literature (Codd, Gray, Mohan, Haerder & Reuter, Lehman & Yao, O'Neil), foundational university curricula (CMU 15-445/645 _Database Systems_, MIT 6.5840 _Distributed Systems_, UC Berkeley CS 286), Martin Kleppmann's _Designing Data-Intensive Applications_ (DDIA), and production storage engine architectures (PostgreSQL, RocksDB, Cassandra, Kafka, ClickHouse, Google Spanner, Snowflake).
 
@@ -64,7 +64,7 @@ The curriculum is structured into 13 self-contained, progressive modules:
 
 ### [Module 11 — Stream Processing, Event Logs & Compaction](./modules/11-stream-processing-and-event-logs.md)
 
-- **Concepts**: The append-only commit log abstraction, consumer groups and partition assignment rebalancing (Eager vs. Incremental Cooperative), the Stream-Table Duality ($\text{Table} = \int \text{Stream} \, dt$), log compaction and tombstone retention windows, processing-time vs. event-time, Watermark progress tracking, and Exactly-Once Semantics (EOS).
+- **Concepts**: The append-only commit log abstraction, consumer groups and partition assignment rebalancing (Eager vs. Incremental Cooperative), the Stream-Table Duality ($\text{Table} = \int \text{Stream} \, dt$), log compaction and tombstone retention windows, processing-time vs. event-time, Watermark progress tracking, Exactly-Once Semantics (EOS), and batch engines with stages, shuffles, micro-batches and continuous processing.
 - **Runnable Example**: [`examples/stream-table-duality.test.ts`](./examples/stream-table-duality.test.ts)
 
 ### [Module 12 — Architectural Decision Matrix, CAP/PACELC & Polyglot Persistence](./modules/12-architectural-decision-matrix-and-polyglot-persistence.md)
@@ -74,8 +74,8 @@ The curriculum is structured into 13 self-contained, progressive modules:
 
 ### [Module 13 — Analytical Modelling, Table Formats, Data Contracts & dbt](./modules/13-analytical-modelling-table-formats-and-dbt.md)
 
-- **Concepts**: Grain, facts and dimensions, slowly changing dimensions, Parquet row groups, the commit of Iceberg and Delta Lake tables, snapshots, compaction, data contracts (ODCS), and dbt v2 with snapshots, incremental models, contracts and unit tests.
-- **Runnable Examples**: [`examples/dimension-history.test.ts`](./examples/dimension-history.test.ts), [`examples/table-format-commit.test.ts`](./examples/table-format-commit.test.ts), the [dbt project](./examples/dbt/test_project.py) and [real Iceberg and Delta Lake tables](./examples/table-formats/test_table_formats.py)
+- **Concepts**: Grain, facts and dimensions, slowly changing dimensions, Parquet row groups, the commit of Iceberg and Delta Lake tables, snapshots, compaction, data contracts (ODCS), ETL and ELT, pipeline runs with data intervals, retries and backfill, data quality and governance, and dbt v2 with snapshots, incremental models, contracts and unit tests.
+- **Runnable Examples**: [`examples/dimension-history.test.ts`](./examples/dimension-history.test.ts), [`examples/table-format-commit.test.ts`](./examples/table-format-commit.test.ts), [`examples/partition-pipeline.test.ts`](./examples/partition-pipeline.test.ts), the [dbt project](./examples/dbt/test_project.py) and [real Iceberg and Delta Lake tables](./examples/table-formats/test_table_formats.py)
 
 ---
 
@@ -97,7 +97,7 @@ Data systems architecture is a foundational, vendor-neutral computer systems dis
 ### Out of Scope
 
 - Specific cloud provider managed database console operations (AWS RDS/DynamoDB UI, Azure Cosmos DB portal).
-- Workflow schedulers and distributed compute engines (Airflow, Dagster, Spark). Module 13 names where a scheduler is needed; each of these tools would need its own track.
+- Workflow schedulers and distributed compute engines (Airflow, Dagster, Spark). Module 13 §8 and Module 11 §6 teach the ideas behind them without tool setup; each of these tools would need its own track.
 - Language-specific Object-Relational Mapping (ORM) frameworks (Prisma, TypeORM, Hibernate) except where contrasting N+1 query patterns.
 
 Full certification domain mappings and question banks:

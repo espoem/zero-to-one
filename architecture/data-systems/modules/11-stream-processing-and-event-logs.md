@@ -244,6 +244,26 @@ _Step-by-step mechanics:_ (1) An append-only partition accumulates multiple upda
 | **Time Semantics** | Wall-clock Processing Time (non-deterministic results) | Heuristic delayed batching | Strict Event Time with dynamic Watermark generation |
 | **Storage Convergence** | Discrete message queues separate from analytical stores | Kafka coupled with HDFS/S3 data dumps | Unified tiered storage (Kafka/Pulsar streaming hot data, offloading segments to S3/Iceberg) |
 
+### Batch engines, micro-batches, and continuous processing
+
+A distributed engine such as Apache Spark does not run each step at once. Its [transformations are lazy](https://spark.apache.org/docs/latest/rdd-programming-guide.html): they build a plan, and an action that needs a result runs it. The engine cuts the plan into **stages**. A stage ends where a **shuffle** must move rows between machines, for example to group or join by a key.
+
+- **Skew.** If one key has far more rows than the others, one task of a stage runs long after the rest.
+- **Broadcast join.** If one side of a join is small, the engine can send a copy of it to each worker and avoid shuffling the large side.
+- **Adaptive execution.** [Adaptive Query Execution](https://spark.apache.org/docs/latest/sql-performance-tuning.html#adaptive-query-execution) in Spark SQL uses statistics from the running query to change the plan, including the split of skewed partitions in a sort-merge join. It is on by default since Spark 3.2.0.
+
+A stream can run as a series of small batches (**micro-batch**) or process records as they arrive (**continuous**). Spark Structured Streaming [uses micro-batches by default](https://spark.apache.org/docs/latest/streaming/apis-on-dataframes-and-datasets.html#triggers):
+
+| Trigger or mode | Behaviour |
+| :-- | :-- |
+| Default | The next micro-batch starts when the previous one ends |
+| Fixed interval | Micro-batches start at the set interval |
+| Available-now | Processes what is available, possibly in several micro-batches, then stops. The one-time trigger is deprecated in its favour |
+| Real-time Mode, since Spark 4.1.0 | [Processes records as they arrive, for low latency](https://spark.apache.org/docs/latest/streaming/real-time-mode.html), for a limited set of queries |
+| Continuous processing, experimental; the Spark docs call it legacy and point to Real-time Mode | [Low latency with at-least-once guarantees, map-like operations only](https://spark.apache.org/docs/latest/streaming/real-time-mode.html#comparison-with-other-modes) |
+
+A processing guarantee of an engine does not reach further than its sink. See [§4](#4-processing-guarantees-at-most-once-at-least-once-and-exactly-once-eos).
+
 ---
 
 ## 7. Production Failure Modes and Anti-Patterns

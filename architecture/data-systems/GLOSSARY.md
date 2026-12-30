@@ -190,3 +190,15 @@ This glossary provides authoritative English ↔ Czech definitions of core data 
 | **Deletion Vector** | **Vektor smazaných řádků** | A bitmap of the deleted row positions of one data file, applied when the file is read. | Apache Iceberg Table Spec; Delta Transaction Log Protocol |
 | **Data Contract** | **Datový kontrakt** | A checked agreement between the producer and the consumers of a dataset about its schema, meaning, quality and freshness. | Open Data Contract Standard 3.2.0 |
 | **Incremental Model** | **Inkrementální model** | A dbt model that processes only new or changed rows and merges them into the existing table. | dbt documentation |
+| **ETL / ELT** | **ETL / ELT** | Extract, transform, load; or extract, load, then transform inside the target store. | dbt Labs, _What is ELT_ |
+| **Data Lake** | **Datové jezero** | Low-cost storage with a file interface that holds raw data in open formats. | Armbrust et al., CIDR 2021 |
+| **Data Warehouse** | **Datový sklad** | A database for analysis that applies its schema when data is written. | Armbrust et al., CIDR 2021 |
+| **Lakehouse** | **Lakehouse** | Low-cost, directly accessible storage with the management and performance features of a warehouse. | Armbrust et al., CIDR 2021 |
+| **Data Mart** | **Datové tržiště** | In dbt, a table for one business entity at its own grain, ready for readers; projects often group marts by department. | dbt documentation, _Marts_ |
+| **Data Interval** | **Data interval** | The time range whose data one pipeline run processes. | Apache Airflow documentation |
+| **Backfill** | **Backfill** | Runs created for past data intervals. | Apache Airflow documentation |
+| **Directed Acyclic Graph (DAG)** | **Orientovaný acyklický graf** | A directed graph without cycles; here the tasks of a run and their dependencies. | Apache Airflow documentation |
+| **Write-Audit-Publish** | **Write-Audit-Publish** | New data is written where readers cannot see it, checked, and then made visible in one step. | Apache Iceberg documentation |
+| **Data Lineage** | **Data lineage** | The record of where data comes from, how it is transformed and where it is used. | dbt Labs, _Data lineage_ |
+| **Data Catalog** | **Datový katalog** | A store of metadata for finding and understanding datasets. | dbt documentation |
+| **Data Skew** | **Data skew** | A very uneven number of rows per key or partition, which makes single tasks slow. | Apache Spark SQL Performance Tuning |
