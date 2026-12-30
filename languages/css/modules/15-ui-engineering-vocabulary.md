@@ -166,6 +166,21 @@ Interface quality is usually lost in the gap between a design decision and its i
 | **Cohesive Visual Voice (Illustrations & States)** | A consistent illustration style, metaphor and tone across empty, error and success states, so the product sounds like one product. Mixed styles read as outsourced fragments. |
 | **Spatial Continuity & Directional Mapping** | Motion and layout that preserve the user's sense of where things came from (forward slides left in LTR, back slides right), matching the navigation model. |
 
+### 7.1 Default Looks of Generated Interfaces
+
+No visual element below is wrong by itself; invented numbers are the exception. An interface reads as generated when an element has no reason in the content or the design system and appears together with the others. The list is one designer's opinion, not a standard. Use it as review questions, not as a ban.
+
+| Group | Typical signs | Question that decides | What to do instead |
+| :-- | :-- | :-- | :-- |
+| Decoration without information | An arrow on every button, dots between words, sparkle icons, pulsing status dots, dithering, blurred glows behind the hero | Does the user lose information or feedback if it is removed? | Remove it, or tie it to a real state: see Micro-Interaction in [§1](#1-design-system-principles) and Brand Accent Guardrails in [§2](#2-color-and-theming) |
+| Labels that repeat the heading | Eyebrows (small labels above a heading), pills above the headline, numbered sections | Does the label add a category, status or order that the heading does not give? | Let the heading carry the hierarchy (Visual Hierarchy, [§1](#1-design-system-principles)); number only real sequences |
+| One container for everything | Every block in a card, a row of three icon cards, a colored left border | Does the container mark a real group, object or action? | Group with spacing (Law of Proximity, [§4](#4-space-layout-and-responsive-design); Border-to-Whitespace Replacement, [§7](#7-iconography-borders-and-imagery)) |
+| Borrowed style | A cream background, one italic word in the headline, a serif chosen because it is in fashion | Can you give a reason from the brand or the content? | Take color and type from the design system ([§2](#2-color-and-theming), [§3](#3-typography)) |
+| Motion without a cause | Sections that fade in on scroll | Which user action or state change does the motion explain? | Show the content at once; keep motion for feedback and continuity ([§6](#6-motion)) |
+| Empty copy | Invented numbers, two-word sentences, vague adjectives such as "quiet" or "real" | Can the reader check the claim or act on it? | State what the product does, and publish only numbers with a source |
+
+Invented statistics are a problem of truth, not of taste. Remove them even if the rest of the page stays as it is.
+
 ---
 
 ## 8. Data Display
