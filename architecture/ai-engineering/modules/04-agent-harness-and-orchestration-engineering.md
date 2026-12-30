@@ -430,6 +430,39 @@ Report each problem with file, line and a failing case. Do not suggest style cha
 - **Rules that must hold belong in a hook** or in the permissions, not in a prompt.
 - **Start with one role.** A reviewer with a fresh context is a useful first one, because it does not share the assumptions of the author. Add a planner or a researcher only if the comparison in §4.1.2 shows a gain.
 
+#### 4.1.4 Project Context Files
+
+A coding agent can read how the code behaves. It often cannot tell what the code should do, or why. Write those facts down: requirements with acceptance criteria, architecture and dependency rules, design tokens, database and API contracts, and the rules for testing, security and deployment.
+
+| File (example name) | Answers | Source of truth, or when to skip it |
+| :-- | :-- | :-- |
+| `PRODUCT-REQUIREMENTS.md` | Who are the users, what do they need, when is a feature done? | Keep acceptance criteria here unless a tracker that the agent can read already holds them |
+| `ARCHITECTURE.md` | Which stack, request flow, folders and dependency rules? | A lint or build rule that enforces a dependency is the authority |
+| `AGENTS.md` or `CLAUDE.md` | How to build and test, which conventions to follow, where the other files are | Hand-written; keep it short |
+| `DESIGN-SYSTEM.md` | Which tokens, components and states? | Token and component source files; skip without a user interface |
+| `DATABASE-SCHEMA.md` | Which tables, relations and constraints? | Migrations or the schema itself; write only what they cannot say |
+| `API-DOCUMENTATION.md` | Which endpoints, inputs, outputs and errors? | An OpenAPI document or typed schema |
+| `TESTING.md` | What must be tested, and with which commands? | Test configuration and CI; skip if a few lines in the instruction file are enough |
+| `SECURITY-MODEL.md` | Which data is sensitive, who may do what? | Code and policy enforce it; the file states the intent. Keep `SECURITY.md` for the [security policy](https://docs.github.com/en/code-security/getting-started/adding-a-security-policy-to-your-repository) that tells how to report a vulnerability |
+| `DEPLOYMENT.md` | How does a change reach production and roll back? | Pipeline definitions; skip until something is deployed |
+
+Start with three: requirements, architecture and agent instructions. Add another file when the agent or a reviewer repeatedly misses what it would say. Prefer a generated or executable source to a hand-written copy, because a copy goes stale.
+
+**`AGENTS.md` and `CLAUDE.md`.** [`AGENTS.md`](https://agents.md) is an open format in plain Markdown, with no required fields, that many coding agents read. In a monorepo a subproject can have its own file; the nearest one to the edited file takes precedence, and an explicit chat prompt overrides it. Claude Code handles its files differently ([memory documentation](https://code.claude.com/docs/en/memory), checked on 2026-12-30):
+
+- It loads `CLAUDE.md` files from the working directory and the directories above it at launch, and concatenates them. A file in a subdirectory loads when Claude works with files there.
+- From version 2.1.277 it can read `AGENTS.md`. By default it does so only if no `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` is in the working directory or above it.
+- To share one file when you also have a `CLAUDE.md`, put `@AGENTS.md` in it and add the Claude-specific lines below.
+- An `@path` import is relative to the file that contains it, with at most four hops. Imported files load together with that file, so imports organize text but do not save context. The documentation advises under 200 lines per `CLAUDE.md`.
+
+**What stays out.** These are recommendations of this track:
+
+- Secrets and real credentials ([Module 07 Layer 5](07-ai-security-stack-and-responsible-ai.md#layer-5-secrets-hygiene--cyclonedx-17-ml-bom)).
+- Long text in the instruction file, because every session pays for it. Link to the file, or make a procedure a skill ([§2.3](#23-agent-skills-instructions-loaded-on-demand)).
+- Rules that a linter or a hook can enforce: Claude Code treats `CLAUDE.md` as context, not as enforced configuration ([§4.1.3](#413-an-agent-team-as-files)).
+
+**Keep them current.** Change the file in the same commit as the behavior it describes. Let the file and CI call the same script, for example one entry in `package.json`; a wrong command then fails the build and not only the reader.
+
 ### 4.2 LangGraph 1.x Runtime Mechanics
 
 **LangGraph** (`1.2.24` Python / `1.7.5` `@langchain/langgraph`) models stateful workflows as directed cyclic graphs executed via **Pregel / Bulk Synchronous Parallel (BSP) supersteps**:
