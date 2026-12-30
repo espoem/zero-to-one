@@ -103,7 +103,7 @@ Data systems architecture is a foundational, vendor-neutral computer systems dis
 Full certification domain mappings and question banks:
 
 - **[exams/README.md](./exams/README.md)**: Examination coverage matrix mapping all 13 domains to modules and executable tests with 100% full coverage (zero gaps).
-- **[exams/interview.md](./exams/interview.md)**: 70 original technical interview questions across difficulty levels 1–3, with comprehensive explanations, distractor analysis, and a 60-minute full mock examination with scoring rubrics.
+- **[exams/interview.md](./exams/interview.md)**: 75 original technical interview questions across difficulty levels 1–3, with comprehensive explanations, distractor analysis, and a 60-minute full mock examination with scoring rubrics.
 
 ---
 
