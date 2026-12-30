@@ -1,6 +1,6 @@
-# Brief: Instagram Corpus, Sources 65–137
+# Brief: Instagram Corpus, Sources 65–142
 
-State: all sources are finished. Sources 128–137 were added, compared and written on 2026-12-26, see [Sources 128–137](#sources-128137). Source 127 was added and written on 2026-12-26, see [Source 127](#source-127). Sources 65–116 were captured, compared and written on 2026-12-25, sources 117–126 on 2026-12-26; these are finished. See [Result](#result). The numbering continues [`instagram-corpus-next-2026-12.md`](../research/instagram-corpus-next-2026-12.md).
+State: all sources are finished. Sources 138–142 were added, compared and written on 2026-12-30, see [Sources 138–142](#sources-138142). Sources 128–137 were added, compared and written on 2026-12-26, see [Sources 128–137](#sources-128137). Source 127 was added and written on 2026-12-26, see [Source 127](#source-127). Sources 65–116 were captured, compared and written on 2026-12-25, sources 117–126 on 2026-12-26; these are finished. See [Result](#result). The numbering continues [`instagram-corpus-next-2026-12.md`](../research/instagram-corpus-next-2026-12.md).
 
 ## Sources
 
@@ -103,6 +103,18 @@ Added by the operator on 2026-12-26. The result of each source is in the [resear
 | 136 | [`Dha8q_klMt_`](https://www.instagram.com/p/Dha8q_klMt_/) | Nine scores for a RAG application: golden set, recall at k, context recall, precision at k, MRR, nDCG, faithfulness, relevancy, correctness | `architecture/ai-engineering` M05 | M05 has faithfulness and relevancy. The AI modules do not name MRR or nDCG, but `technologies/elasticsearch` M01 does |
 | 137 | [`DgnPqR4sKwe`](https://www.instagram.com/p/DgnPqR4sKwe/) | Distributed cache with Redis: strategies, replication, load balancing, TTL, invalidation | `architecture/data-systems` M09, `technologies/redis` | Probably covered |
 
+## Sources 138–142
+
+Added by the operator on 2026-12-30. The same message repeated three finished sources: 68 (`DhIpdqYkxhR`), 01 (`Dg-LZvbDVL3`) and 02 (`DgeS63_E-My`). The result of each source is in the [research note](../research/ig-q-138-142.md).
+
+| ID | Source | Topic | Candidate owner |
+| :-: | --- | --- | --- |
+| 138 | [`DhiACwDDyrE`](https://www.instagram.com/p/DhiACwDDyrE/) | 12 design patterns for low-level design interviews with short Java 21 snippets (2 images) | `architecture/system-design` M29 |
+| 139 | [`DhNcsqgiBOy`](https://www.instagram.com/p/DhNcsqgiBOy/) | 84 data engineering questions: ETL and ELT, warehouse, Spark, streams, lake, orchestration, data quality, governance | `architecture/data-systems` M11, M13 |
+| 140 | [`Dhfi0frNsQa`](https://www.instagram.com/reel/Dhfi0frNsQa/) | 10 project files that give a coding agent its context | `architecture/ai-engineering` M04 |
+| 141 | [`DhZ9_6oMSHt`](https://www.instagram.com/reel/DhZ9_6oMSHt/) | 10 books on agents in production | `architecture/ai-engineering` |
+| 142 | [`DhYesdhJ2QE`](https://www.instagram.com/reel/DhYesdhJ2QE/) | 20 signs of a generic design made by AI | `languages/css` M15 |
+
 ## Coordination
 
 1. Capture the slides and extract their text with LiteParse. For a reel, use the caption, the visible frames and the transcript, if they can be read without signing in.
@@ -123,7 +135,7 @@ Added by the operator on 2026-12-26. The result of each source is in the [resear
 
 ## Done when
 
-- All 73 sources have a recorded disposition with a module link or a reason for leaving them out.
+- All 78 sources have a recorded disposition with a module link or a reason for leaving them out.
 - `npm run check` exits 0, and the tests of every changed track pass.
 
 ## Result
@@ -146,6 +158,7 @@ Every source has a row with its capture method and its result in one of three no
 | Tools, cloud and security | Ansible, Backstage and Jenkins modules | Approved on 2026-12-25, together with Git, as four new tracks: see [the brief](devops-tools-tracks.md) |
 | [Sources 117–126](../research/ig-q-117-126.md) | Reinforcement learning, loss functions, names of model kinds, agent team as files, shared state, roll-forward, CodePipeline and CodeBuild | Written in `algorithms/ml-foundations` M02, `architecture/ai-engineering` M04 and M08, `technologies/fastapi` M13, `technologies/gitlab-ci` M07 and `technologies/aws` M12. Sources 120, 121, 123, 125 and 126 were covered |
 | [Sources 128–137](../research/ig-q-128-137.md) | Untrusted input, retrieval scores and pilots, architecture practice, rotated search and heaps, two wrong security checks | Written in `architecture/security-identity` M05 and M11, `architecture/ai-engineering` M02, M05 and M06, `architecture/system-design` M01, `algorithms/dsa` M04 to M06 and `technologies/nodejs` M13. Sources 129, 132, 133 and 137 were covered |
+| [Sources 138–142](../research/ig-q-138-142.md) | Object-oriented design round, pipeline runs and data quality, project context files, default looks of generated interfaces | Written in `architecture/system-design` M29, `architecture/data-systems` M11 and M13, `architecture/ai-engineering` M04, `languages/css` M15 |
 
 ### Council reading of the new texts
 
