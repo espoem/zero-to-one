@@ -61,6 +61,7 @@
     "www.finops.org"
   ],
   "architecture/data-systems": [
+    "airflow.apache.org",
     "cassandra.apache.org",
     "docs.getdbt.com",
     "iceberg.apache.org",

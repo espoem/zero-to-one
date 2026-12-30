@@ -1380,7 +1380,7 @@ In a 5-node Cassandra cluster ($N = 5$), a client executes a write with `Consist
 
 ---
 
-## Domain 13: Analytical Modelling, Table Formats & dbt
+## Domain 13: Analytical Modelling, Table Formats, dbt & Pipelines
 
 ### Q-DATA-066 · Analytical Modelling · difficulty 2 · scenario
 
@@ -1481,6 +1481,105 @@ An incremental dbt model reads rows with `ordered_on >= max(ordered_on) - 3`. An
 
 </details>
 
+### Q-DATA-071 · Pipeline Runs · difficulty 2 · single
+
+A daily job stopped on 3 May. An engineer starts the run for 3 May again on 6 May. The code selects rows with `order_date = today()`. What does the run write?
+
+- A) The orders of 3 May
+- B) The orders of 6 May
+- C) The orders of 3 to 6 May
+- D) Nothing, because the interval is closed
+
+<details><summary>Answer</summary>
+
+**B.** The code takes the day from the clock, so it reads the wrong day. A run must get its data interval as input.
+
+- Why not A: That needs the interval as a parameter of the query.
+- Why not C: The filter selects one day.
+- Why not D: Nothing in the code checks the interval.
+- Ref: [modules/13-analytical-modelling-table-formats-and-dbt.md](../modules/13-analytical-modelling-table-formats-and-dbt.md#8-pipeline-runs-intervals-retries-and-backfill), https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dag-run.html#data-interval
+
+</details>
+
+### Q-DATA-072 · Pipeline Runs · difficulty 2 · multi
+
+Which two properties let a run repeat without a change in the result, if its input is the same? Select two.
+
+- A) It replaces the whole partition of its interval
+- B) It appends its rows and a later job removes duplicates
+- C) It starts at the same time each day
+- D) Its output depends only on the input of the interval and the code version
+
+<details><summary>Answer</summary>
+
+**A,D.** The same input and code give the same rows, and a replacement leaves exactly these rows in the table.
+
+- Why not B: Readers see duplicates until the later job runs, and that job needs a reliable key.
+- Why not C: The start time says nothing about the output.
+- Ref: [modules/13-analytical-modelling-table-formats-and-dbt.md](../modules/13-analytical-modelling-table-formats-and-dbt.md#8-pipeline-runs-intervals-retries-and-backfill), https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html
+
+</details>
+
+### Q-DATA-073 · Pipeline Runs · difficulty 3 · scenario
+
+A run writes its partition, then checks it, and deletes it if a check fails. What is the main fault of this order?
+
+- A) The checks run too slowly
+- B) The partition cannot be compressed
+- C) Readers can see bad rows before the check ends, and lose the old partition
+- D) A retry is not possible
+
+<details><summary>Answer</summary>
+
+**C.** The table changes before the audit. Write the output where no reader looks, audit it, and then replace the partition in one step.
+
+- Why not A: The order does not change the cost of the checks.
+- Why not B: Compression has nothing to do with the order.
+- Why not D: A retry is possible, but it does not hide the bad rows.
+- Ref: [modules/13-analytical-modelling-table-formats-and-dbt.md](../modules/13-analytical-modelling-table-formats-and-dbt.md#8-pipeline-runs-intervals-retries-and-backfill), https://iceberg.apache.org/docs/latest/branching/#audit-branch
+
+</details>
+
+### Q-DATA-074 · Pipeline Runs · difficulty 3 · scenario
+
+A backfill covers 365 days. The run of each day reads the output of the day before. Which plan is correct?
+
+- A) Newest day first, eight runs at a time
+- B) Oldest day first, one run at a time
+- C) Any order, because each run replaces its partition
+- D) Oldest day first, eight runs at a time
+
+<details><summary>Answer</summary>
+
+**B.** Each run needs the finished partition of the day before it, so the days form a chain.
+
+- Why not A: The newest day would read an old or missing partition.
+- Why not C: A replacement makes a repeated run safe, but it does not supply the input.
+- Why not D: Day 2 would start before day 1 is published.
+- Ref: [modules/13-analytical-modelling-table-formats-and-dbt.md](../modules/13-analytical-modelling-table-formats-and-dbt.md#8-pipeline-runs-intervals-retries-and-backfill), https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/backfill.html
+
+</details>
+
+### Q-DATA-075 · Data Quality · difficulty 2 · single
+
+The source stopped sending orders yesterday. The checks on uniqueness, allowed values and missing fields all pass. Which check finds the fault?
+
+- A) A stricter check on missing fields
+- B) A check of foreign keys
+- C) A profile of the smallest and largest amount
+- D) A check of the age of the newest row or of the row count per interval
+
+<details><summary>Answer</summary>
+
+**D.** The rows in the table are correct. The fault is rows that never arrived, so only freshness or volume shows it.
+
+- Why not A: It looks at rows that exist.
+- Why not B: It also looks at rows that exist.
+- Why not C: The old rows keep their values.
+- Ref: [modules/13-analytical-modelling-table-formats-and-dbt.md](../modules/13-analytical-modelling-table-formats-and-dbt.md#9-data-quality-observability-and-governance), https://docs.getdbt.com/docs/deploy/source-freshness
+
+</details>
+
 ---
 
 ## 60-Minute Mock Technical Examination
@@ -1527,7 +1626,7 @@ This mock examination simulates a staff storage systems engineering interview ro
 
 ## Scoring Key
 
-Complete answer key covering all 70 questions in this bank.
+Complete answer key covering all 75 questions in this bank.
 
 | Question ID | Domain | Type | Difficulty | Answer | Module |
 | :-- | :-- | :-- | :-: | :-: | :-- |
@@ -1601,3 +1700,8 @@ Complete answer key covering all 70 questions in this bank.
 | Q-DATA-068 | Table Formats | single | 3 | C | [Module 13](../modules/13-analytical-modelling-table-formats-and-dbt.md) |
 | Q-DATA-069 | Table Formats | multi | 2 | A,C | [Module 13](../modules/13-analytical-modelling-table-formats-and-dbt.md) |
 | Q-DATA-070 | dbt | scenario | 3 | B | [Module 13](../modules/13-analytical-modelling-table-formats-and-dbt.md) |
+| Q-DATA-071 | Pipeline Runs | single | 2 | B | [Module 13](../modules/13-analytical-modelling-table-formats-and-dbt.md) |
+| Q-DATA-072 | Pipeline Runs | multi | 2 | A,D | [Module 13](../modules/13-analytical-modelling-table-formats-and-dbt.md) |
+| Q-DATA-073 | Pipeline Runs | scenario | 3 | C | [Module 13](../modules/13-analytical-modelling-table-formats-and-dbt.md) |
+| Q-DATA-074 | Pipeline Runs | scenario | 3 | B | [Module 13](../modules/13-analytical-modelling-table-formats-and-dbt.md) |
+| Q-DATA-075 | Data Quality | single | 2 | D | [Module 13](../modules/13-analytical-modelling-table-formats-and-dbt.md) |
