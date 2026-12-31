@@ -78,6 +78,7 @@
   - `examples/lib/schema-evolution.ts` (`BinarySchemaSerializer`): tla: not applicable — stateless binary wire encoder/decoder (`DataView`/`TextEncoder`) with no finite state machine.
   - `examples/lib/vector-ann-hnsw.ts` (`InvertedIndexBM25`, `ToyHNSW`, `euclideanDistance`): tla: not applicable — floating-point BM25 scoring and approximate vector distance routines without discrete protocol state invariants.
   - `examples/lib/caching-and-deadlocks.ts` (`SingleFlightCache`): tla: not applicable — async Promise coalescer tested directly with concurrent microtask rejection/retry assertions (`BoundedPolicyCache` and `WaitForLockManager` in the same file are modeled).
+  - `examples/lib/normal-forms.ts` (`attributeClosure`, `candidateKeys`, `decomposeBcnf`, `synthesize3nf`): tla: not applicable — pure functions over sets of attributes with no state machine; checked against brute force on schemas of up to five attributes.
 
 ## Module 13, council of 2026-12-25
 
