@@ -110,6 +110,7 @@ The `M` numbers refer to the proposed module lists in `research/*.md`. Authors u
 | Kafka clients, storage, administration, Connect, Streams and operations | `technologies/kafka` | data-systems (M11, introduction), distributed-systems (M10), system-design (M18, broker design) |
 | PostgreSQL / SQLite / Redis / Elasticsearch realisations, ops, drivers, pooling | each technology track | data-systems |
 | Job queues in PostgreSQL tables (`SKIP LOCKED` claims, job leases, removal-horizon lag from mixed workloads) | `technologies/postgres` (M08 §6, M09 §9) | data-systems, distributed-systems (lease theory owner) |
+| Moving old PostgreSQL partitions to object storage (detach, export, verify, record, drop) | `technologies/postgres` (M11 §2) | data-systems (partitioning theory, table formats), system-design (retention estimates) |
 | SQL injection mechanics, row-level security | `technologies/postgres` | security-identity |
 | SQL query composition and mutation guardrails (logical clause pipeline, `WHERE` vs `HAVING`, join cardinality/fanout, `UNION` vs `UNION ALL`, preflight `SELECT` + `RETURNING` audit, explicit-column contract) | `technologies/postgres` (M03–M04, M06) | `architecture/data-systems` M01/M05 (relational algebra and transaction theory only) |
 | Embedded/edge SQLite replication tools (Litestream, LiteFS, rqlite, cr-sqlite) and SQLite WASM / OPFS | `technologies/sqlite` (M11) | data-systems (M07), cloudflare (D1/DO) |
