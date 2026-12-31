@@ -173,7 +173,18 @@ For the relation $R$ with the dependencies $F$:
 - **3NF:** each non-trivial dependency of $F$ has a superkey on the left, or adds only prime attributes.
 - **2NF:** for each key, the closure of each proper part of it holds no non-prime attribute.
 
-For the whole of $R$, testing the listed dependencies is enough for BCNF and 3NF. **For a decomposed table it is not.** A part must be tested against the dependencies projected from $F^+$: all $X \to Y$ that follow from $F$ and use only attributes of the part. Take $R(A,B,C,D,E)$ with $A \to B$ and $BC \to D$. The part $(A,C,D,E)$ contains no listed dependency and looks clean. But $(AC)^+ = ABCD$, so $AC \to D$ holds in the part, $AC$ is not a key of it, and BCNF is broken. A practical test needs no list of $F^+$: for each set $X$ inside the part, compute $X^+$ under all of $F$ and keep only the attributes of the part.
+For the whole of $R$, testing the listed dependencies is enough for BCNF and 3NF. **For a decomposed table it is not.** A part must be tested against the dependencies projected from $F^+$: all $X \to Y$ that follow from $F$ and use only attributes of the part. Take $R(A,B,C,D,E)$ with $A \to B$ and $BC \to D$. The part $(A,C,D,E)$ contains no listed dependency and looks clean. But $(AC)^+ = ABCD$, so $AC \to D$ holds in the part, $AC$ is not a key of it, and BCNF is broken. The closure of $AC$ grows in two rounds and stops before $E$:
+
+```mermaid
+flowchart LR
+    R0["start<br/>A, C"] -->|"A → B"| R1["round 1<br/>A, B, C"]
+    R1 -->|"BC → D"| R2["round 2<br/>A, B, C, D"]
+    R2 -->|"no rule adds E"| R4["in the part (A, C, D, E):<br/>AC → D, but AC is no key"]
+    class R4 bad
+    classDef bad fill:#fef2f2,stroke:#dc2626,color:#991b1b
+```
+
+A practical test needs no list of $F^+$: for each set $X$ inside the part, compute $X^+$ under all of $F$ and keep only the attributes of the part.
 
 #### 4. Decomposition into BCNF
 
@@ -203,7 +214,12 @@ BCNF_DECOMPOSE(R, F)
 
 #### 5. Synthesis into 3NF
 
-Decomposition can lose a dependency. The classic case is (student, course, teacher) with (student, course) $\to$ teacher and teacher $\to$ course: a teacher teaches one course. The keys are (student, course) and (student, teacher), so all attributes are prime and the table is in 3NF. It is not in BCNF. The BCNF result is (course, teacher) and (student, teacher). No table holds both student and course, so no single-table constraint stops a student from having two teachers of one course.
+Decomposition can lose a dependency. The classic case is (student, course, teacher) with (student, course) $\to$ teacher and teacher $\to$ course: a teacher teaches one course. The keys are (student, course) and (student, teacher), so all attributes are prime and the table is in 3NF. It is not in BCNF. The BCNF result is (course, teacher) and (student, teacher). No table holds both student and course, so no single-table constraint stops a student from having two teachers of one course. An example with rows: each table accepts its rows, because no key repeats, but the join breaks the rule.
+
+| (course, teacher), key teacher | (student, teacher), key both | Join (student, course, teacher) |
+| :-- | :-- | :-- |
+| DB, Ada | Eva, Ada | Eva, DB, Ada |
+| DB, Codd | Eva, Codd | Eva, DB, Codd: a second teacher of DB for Eva |
 
 **Synthesis** builds 3NF tables from the dependencies instead. It first reduces $F$ to a **minimal cover**: an equivalent set with one attribute on each right side, no unnecessary attribute on a left side, and no dependency that follows from the others. Then it makes one table for each left side.
 
@@ -241,6 +257,20 @@ A school keeps one wide table (room, slot, course, teacher, phone). The rules ar
 3. **Normal form.** Neither room nor slot determines anything alone, so the table is in 2NF. teacher $\to$ phone has no superkey on the left and adds a non-prime attribute, so it is not in 3NF. The phone of a teacher repeats in each of their lessons.
 4. **BCNF.** course determines teacher and phone, so split into (course, teacher, phone) and (room, slot, course). In the first table teacher determines phone, so split it into (teacher, phone) and (course, teacher).
 5. **3NF synthesis.** The minimal cover drops course $\to$ phone, because it follows through teacher. It gives the same three tables.
+
+The dependencies as a graph. The dashed arrow is the one that the minimal cover drops. Each solid arrow becomes one table:
+
+```mermaid
+flowchart LR
+    RS["room, slot"] -->|"table 1"| C["course"]
+    C -->|"table 2"| T["teacher"]
+    T -->|"table 3"| P["phone"]
+    C -.->|"follows from tables 2 and 3"| P
+```
+
+The same steps with rows. Ada teaches two courses, so the wide table stores the phone three times:
+
+![A lesson table with four rows repeats the phone of teacher Ada three times; after the split into lesson, course and teacher the phone is stored once](../assets/01-from-one-wide-table-to-three.svg)
 
 | Table                | Key          | Rule that the key enforces        |
 | :------------------- | :----------- | :-------------------------------- |
