@@ -22,7 +22,7 @@ Data systems architecture is a vendor-neutral computer systems discipline. There
 
 | Domain # | Domain / Objective | Weight | Primary Module | Executable Proof | Status |
 | :-: | :-- | :-: | :-- | :-- | :-: |
-| **01** | Data Models, Relational Algebra & Schema Design | 8% | [01-data-models-and-query-languages.md](../modules/01-data-models-and-query-languages.md) | Formal proofs & algebraic equivalence (Codd 1970) | ✅ Full |
+| **01** | Data Models, Relational Algebra & Schema Design | 8% | [01-data-models-and-query-languages.md](../modules/01-data-models-and-query-languages.md) | [normal-forms.test.ts](../examples/normal-forms.test.ts), algebraic equivalence (Codd 1970) | ✅ Full |
 | **02** | Storage Engines: Slotted Pages, B-Trees & LSM-Trees | 9% | [02-storage-engines-b-trees-and-lsm.md](../modules/02-storage-engines-b-trees-and-lsm.md) | [slotted-page.test.ts](../examples/slotted-page.test.ts), [bplus-tree.test.ts](../examples/bplus-tree.test.ts), [mini-lsm.test.ts](../examples/mini-lsm.test.ts) | ✅ Full |
 | **03** | Indexing Theory, Inverted Indexes & Vector ANN | 8% | [03-indexing-theory-and-vector-search.md](../modules/03-indexing-theory-and-vector-search.md) | [vector-ann-hnsw.test.ts](../examples/vector-ann-hnsw.test.ts) | ✅ Full |
 | **04** | Buffer Management, OS Paging & Direct I/O | 8% | [04-buffer-management-and-operating-system-io.md](../modules/04-buffer-management-and-operating-system-io.md) | [buffer-pool.test.ts](../examples/buffer-pool.test.ts) | ✅ Full |

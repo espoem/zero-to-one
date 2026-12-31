@@ -1,6 +1,6 @@
 # Data Systems Architecture: Technical Interview & Examination Question Bank
 
-This question bank contains 65 original examination and technical interview questions covering foundational data systems architecture, storage engine internals, distributed consistency, and concurrency control.
+This question bank contains 78 original examination and technical interview questions covering foundational data systems architecture, storage engine internals, distributed consistency, and concurrency control.
 
 ---
 
@@ -1582,6 +1582,69 @@ The source stopped sending orders yesterday. The checks on uniqueness, allowed v
 
 ---
 
+## Domain 01 Supplement: Data Models, From Dependencies to Tables
+
+### Q-DATA-076 · Data Models · difficulty 2 · single
+
+A relation $R(A, B, C, D)$ has the dependencies $B \rightarrow C$, $C \rightarrow D$ and $D \rightarrow B$. What are its candidate keys?
+
+- A) Only $A$
+- B) Only $AB$
+- C) $AB$, $AC$ and $AD$
+- D) Only $ABCD$
+
+<details><summary>Answer</summary>
+
+**C.** $A$ stands on no right side, so every key has it. $A$ alone determines nothing more. Adding $B$, $C$ or $D$ reaches all attributes.
+
+- Why not A: The closure of $A$ is only $A$.
+- Why not B: $C$ and $D$ lead to $B$, so $AC$ and $AD$ are keys too.
+- Why not D: $ABCD$ is a superkey, but it is not minimal.
+- Ref: [modules/01-data-models-and-query-languages.md](../modules/01-data-models-and-query-languages.md#from-dependencies-to-tables), https://www.postgresql.org/docs/current/ddl-constraints.html
+
+</details>
+
+### Q-DATA-077 · Data Models · difficulty 3 · scenario
+
+$R(A, B, C, D)$ has $A \rightarrow B$ and $B \rightarrow C$. A designer splits it into $(A, B)$ and $(A, C, D)$, and says that the second table is in BCNF because it contains no listed dependency. Is this correct?
+
+- A) Yes, only listed dependencies count
+- B) No, $A \rightarrow C$ follows from $F$, and $A$ is not a key of the table
+- C) No, the split loses rows
+- D) Yes, because $AD$ is its key
+
+<details><summary>Answer</summary>
+
+**B.** A part is tested against the dependencies projected from $F^+$. $A \rightarrow C$ holds in $(A, C, D)$, whose key is $AD$.
+
+- Why not A: Implied dependencies hold in the rows too.
+- Why not C: The shared attribute $A$ is a key of $(A, B)$, so the split is lossless.
+- Why not D: A known key does not show that each determinant is a superkey.
+- Ref: [modules/01-data-models-and-query-languages.md](../modules/01-data-models-and-query-languages.md#from-dependencies-to-tables), https://www.postgresql.org/docs/current/ddl-constraints.html
+
+</details>
+
+### Q-DATA-078 · Data Models · difficulty 2 · multi
+
+Which two statements are true for functional dependencies? Select two.
+
+- A) 3NF synthesis from a minimal cover, with a key added if needed, is lossless and keeps every dependency
+- B) BCNF decomposition keeps every dependency
+- C) A BCNF decomposition is lossless, but it can lose a dependency
+- D) Each table from 3NF synthesis is in BCNF
+
+<details><summary>Answer</summary>
+
+**A,C.** Each dependency of the minimal cover stays in one table, and these imply all the others. BCNF decomposition splits on a set that is a superkey of one side, so the join is exact, but the two sides of a dependency can end in different tables.
+
+- Why not B: (student, course, teacher) with (student, course) $\rightarrow$ teacher and teacher $\rightarrow$ course loses (student, course) $\rightarrow$ teacher.
+- Why not D: The same relation comes out of synthesis as one 3NF table that is not in BCNF.
+- Ref: [modules/01-data-models-and-query-languages.md](../modules/01-data-models-and-query-languages.md#from-dependencies-to-tables), https://www.postgresql.org/docs/current/ddl-constraints.html
+
+</details>
+
+---
+
 ## 60-Minute Mock Technical Examination
 
 This mock examination simulates a staff storage systems engineering interview round.
@@ -1626,7 +1689,7 @@ This mock examination simulates a staff storage systems engineering interview ro
 
 ## Scoring Key
 
-Complete answer key covering all 75 questions in this bank.
+Complete answer key covering all 78 questions in this bank.
 
 | Question ID | Domain | Type | Difficulty | Answer | Module |
 | :-- | :-- | :-- | :-: | :-: | :-- |
@@ -1705,3 +1768,6 @@ Complete answer key covering all 75 questions in this bank.
 | Q-DATA-073 | Pipeline Runs | scenario | 3 | C | [Module 13](../modules/13-analytical-modelling-table-formats-and-dbt.md) |
 | Q-DATA-074 | Pipeline Runs | scenario | 3 | B | [Module 13](../modules/13-analytical-modelling-table-formats-and-dbt.md) |
 | Q-DATA-075 | Data Quality | single | 2 | D | [Module 13](../modules/13-analytical-modelling-table-formats-and-dbt.md) |
+| Q-DATA-076 | Data Models | single | 2 | C | [Module 01](../modules/01-data-models-and-query-languages.md) |
+| Q-DATA-077 | Data Models | scenario | 3 | B | [Module 01](../modules/01-data-models-and-query-languages.md) |
+| Q-DATA-078 | Data Models | multi | 2 | A,C | [Module 01](../modules/01-data-models-and-query-languages.md) |

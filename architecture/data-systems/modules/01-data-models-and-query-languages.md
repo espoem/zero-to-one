@@ -116,10 +116,10 @@ In terms of the set of compliant relations satisfying each constraint level: $$\
 
 | Normal Form | Formal Definition / Violation Condition | Mechanical Significance |
 | :-- | :-- | :-- |
-| **First Normal Form (1NF)** | All attribute domains contain only atomic, indivisible scalar values; relation contains no repeating groups or nested array attributes. | Eliminates variable-length pointer navigation inside tuples; guarantees fixed-width or standard offset record encoding on disk. |
+| **First Normal Form (1NF)** | All attribute domains contain only atomic, indivisible scalar values; relation contains no repeating groups or nested array attributes. | A rule of the logical model: one column holds one value of its domain, so queries can compare, join and constrain that value. It guarantees no storage layout. |
 | **Second Normal Form (2NF)** | Relation is in 1NF, and no non-prime attribute is functionally dependent on a proper subset of any candidate key (no partial key dependencies). | Prevents data duplication when tables utilize composite candidate keys. |
 | **Third Normal Form (3NF)** | Relation is in 2NF, and for every non-trivial functional dependency $X \to Y$, either $X$ is a superkey or $Y$ is a prime attribute (part of a candidate key). | Eliminates transitive functional dependencies ($X \to Z$ mediated through non-key $Y$). |
-| **Boyce-Codd Normal Form (BCNF)** | For every non-trivial functional dependency $X \to Y$ in $F^+$, $X$ must be a strict superkey of $R$. | Completely eliminates redundancy attributable to functional dependencies. Unlike 3NF, BCNF decomposition may not always preserve all functional dependencies. |
+| **Boyce-Codd Normal Form (BCNF)** | For every non-trivial functional dependency $X \to Y$ in $F^+$, $X$ must be a superkey of $R$. | Completely eliminates redundancy attributable to functional dependencies. Unlike 3NF, BCNF decomposition may not always preserve all functional dependencies. |
 | **Fourth Normal Form (4NF)** | For every non-trivial multivalued dependency (MVD) $X \twoheadrightarrow Y$ on $R$, $X$ must be a superkey of $R$. | Eliminates independent multi-valued facts from multiplying Cartesian products inside tuples. |
 | **Fifth Normal Form (5NF / PJNF)** | Every non-trivial join dependency $\Join[R_1, \dots, R_n]$ on $R$ is implied by the candidate keys of $R$. | Guarantees lossless reconstruction without cyclic join anomalies across $n$-way decompositions. |
 
@@ -130,6 +130,133 @@ Decomposing relation $R$ into subrelations $R_1, R_2$ with attribute sets $A(R_1
 $$A(R_1) \cap A(R_2) \to A(R_1) \quad \text{or} \quad A(R_1) \cap A(R_2) \to A(R_2)$$
 
 That is, the common attributes must form a superkey for at least one of the decomposed relations. If this condition fails, joining $R_1$ and $R_2$ produces spurious false tuples not present in the original relation $R$.
+
+### From Dependencies to Tables
+
+The definitions above test a design. The steps below produce one. The input is a set of attributes $R$ and a set $F$ of functional dependencies.
+
+A dependency comes from the rules of the business, for example "a course has one teacher". Rows can disprove a rule: two rows with the same course and different teachers are a counterexample. Rows can never prove it, because the next row can break it.
+
+#### 1. Attribute closure
+
+The closure $X^+$ is the set of all attributes that follow from $X$ under $F$. It answers two questions without building $F^+$: $X \to Y$ follows from $F$ if and only if $Y \subseteq X^+$, and $X$ is a superkey if and only if $X^+ = R$.
+
+<!-- algorithm: ATTRIBUTE_CLOSURE lib=../examples/lib/normal-forms.ts#attributeClosure -->
+
+```text
+ATTRIBUTE_CLOSURE(X, F)
+1  closure ← X
+2  waiting ← F
+3  repeat
+4      // invariant: closure contains X, and every attribute in it follows from X
+5      ready ← the dependencies Y → Z of waiting with Y ⊆ closure
+6      for each Y → Z in ready do add Z to closure
+7      remove ready from waiting
+8  until ready is empty
+9  return closure
+```
+
+**Optimizations:**
+
+- Removing a used dependency (line 7) bounds the work: each dependency adds its right side once. The loop still reads the waiting dependencies again in each round, so the time grows with the square of the size of $F$ in the worst case.
+- A counter for each dependency of how many left attributes are still missing, and a list of dependencies for each attribute, make the time linear in the size of $F$. They need extra memory and do not pay off for schemas of this size.
+
+#### 2. Candidate keys
+
+A candidate key is a minimal set whose closure is $R$. An attribute that never stands on a right side follows from nothing else, so it belongs to every key. Start with these attributes. If their closure is $R$, they are the only key. Otherwise add other attributes, smallest sets first, and skip each set that contains a key already found. An attribute of any key is a **prime** attribute.
+
+#### 3. Testing the normal forms
+
+For the relation $R$ with the dependencies $F$:
+
+- **BCNF:** each non-trivial dependency of $F$ has a superkey on the left.
+- **3NF:** each non-trivial dependency of $F$ has a superkey on the left, or adds only prime attributes.
+- **2NF:** for each key, the closure of each proper part of it holds no non-prime attribute.
+
+For the whole of $R$, testing the listed dependencies is enough for BCNF and 3NF. **For a decomposed table it is not.** A part must be tested against the dependencies projected from $F^+$: all $X \to Y$ that follow from $F$ and use only attributes of the part. Take $R(A,B,C,D,E)$ with $A \to B$ and $BC \to D$. The part $(A,C,D,E)$ contains no listed dependency and looks clean. But $(AC)^+ = ABCD$, so $AC \to D$ holds in the part, $AC$ is not a key of it, and BCNF is broken. A practical test needs no list of $F^+$: for each set $X$ inside the part, compute $X^+$ under all of $F$ and keep only the attributes of the part.
+
+#### 4. Decomposition into BCNF
+
+Find a set $X$ that determines another attribute of a table, but not the whole table. Split the table into what $X$ determines, and $X$ with the rest. The two tables share $X$, and $X$ is a superkey of the first one, so the split is lossless. Repeat until no table has such a set.
+
+<!-- algorithm: BCNF_DECOMPOSE lib=../examples/lib/normal-forms.ts#decomposeBcnf -->
+
+```text
+BCNF_DECOMPOSE(R, F)
+1  parts ← empty; open ← the list (R)
+2  while open is not empty do
+3      // invariant: the sets in parts and open join back to R without extra rows
+4      S ← remove the first set from open
+5      for each X ⊂ S, smallest first, do
+6          C ← ATTRIBUTE_CLOSURE(X, F) ∩ S
+7          if C ≠ X and C ≠ S then
+8              put C and X ∪ (S − C) at the front of open, and go to line 2
+9      add S to parts
+10 return parts without duplicates and without the sets contained in a larger part
+```
+
+**Optimizations:**
+
+- Taking the whole of $C$ in one split (line 8), not one right-side attribute, gives fewer tables and fewer rounds.
+- Testing only the listed dependencies would be much faster than line 5, but it is wrong for a part, as shown above.
+- Line 5 reads up to $2^{\lvert S \rvert}$ sets. This is acceptable for a design tool and a handful of columns, not for hundreds.
+
+#### 5. Synthesis into 3NF
+
+Decomposition can lose a dependency. The classic case is (student, course, teacher) with (student, course) $\to$ teacher and teacher $\to$ course: a teacher teaches one course. The keys are (student, course) and (student, teacher), so all attributes are prime and the table is in 3NF. It is not in BCNF. The BCNF result is (course, teacher) and (student, teacher). No table holds both student and course, so no single-table constraint stops a student from having two teachers of one course.
+
+**Synthesis** builds 3NF tables from the dependencies instead. It first reduces $F$ to a **minimal cover**: an equivalent set with one attribute on each right side, no unnecessary attribute on a left side, and no dependency that follows from the others. Then it makes one table for each left side.
+
+<!-- algorithm: SYNTHESIZE_3NF lib=../examples/lib/normal-forms.ts#synthesize3nf -->
+
+```text
+SYNTHESIZE_3NF(R, F)
+1  G ← F with one attribute on each right side, without trivial ones, in a fixed order
+2  for each X → A in G do
+3      for each B ∈ X do
+4          // invariant: G implies the same dependencies as F
+5          if A ∈ ATTRIBUTE_CLOSURE(X − {B}, G) then remove B from X
+6  for each X → A in G do
+7      // invariant: G implies the same dependencies as F
+8      if A ∈ ATTRIBUTE_CLOSURE(X, G − {X → A}) then remove X → A from G
+9  parts ← one set X ∪ {all A with X → A in G} for each left side X of G
+10 if no part has the closure R then add one candidate key of R to parts
+11 return parts without duplicates and without the sets contained in a larger part
+```
+
+**Optimizations:**
+
+- Reducing left sides (lines 2 to 5) before removing dependencies (lines 6 to 8) is required, not only faster. In the other order a redundant dependency can stay.
+- One table for each left side, not one for each dependency, gives fewer tables and joins.
+- The fixed order in line 1 makes the result repeatable. $F$ can have several minimal covers, and another order can give another correct design.
+
+The result is lossless, keeps every dependency and is in 3NF. Prefer it when the database must enforce each rule with a key on one table. Prefer BCNF when the redundancy that 3NF keeps costs more than checking a lost rule in another way, for example in a serializable transaction.
+
+#### Worked example
+
+A school keeps one wide table (room, slot, course, teacher, phone). The rules are: a room holds one course in a time slot, a course has one teacher and one phone for questions, and that phone is the phone of the teacher. So $F$ is (room, slot) $\to$ course, course $\to$ teacher, phone, and teacher $\to$ phone.
+
+1. **Closures.** course$^+$ = course, teacher, phone. (room, slot)$^+$ = all five.
+2. **Keys.** room and slot never stand on a right side. Their closure is $R$, so (room, slot) is the only key. The other three attributes are non-prime.
+3. **Normal form.** Neither room nor slot determines anything alone, so the table is in 2NF. teacher $\to$ phone has no superkey on the left and adds a non-prime attribute, so it is not in 3NF. The phone of a teacher repeats in each of their lessons.
+4. **BCNF.** course determines teacher and phone, so split into (course, teacher, phone) and (room, slot, course). In the first table teacher determines phone, so split it into (teacher, phone) and (course, teacher).
+5. **3NF synthesis.** The minimal cover drops course $\to$ phone, because it follows through teacher. It gives the same three tables.
+
+| Table                | Key          | Rule that the key enforces        |
+| :------------------- | :----------- | :-------------------------------- |
+| (room, slot, course) | (room, slot) | a room holds one course in a slot |
+| (course, teacher)    | course       | a course has one teacher          |
+| (teacher, phone)     | teacher      | a teacher has one phone           |
+
+The rule course $\to$ phone needs no constraint of its own: the last two rules imply it.
+
+#### Limits and code
+
+The number of candidate keys can grow exponentially with the number of attributes, and so can the size of projected dependencies. So finding all keys and projecting dependencies take exponential time in the worst case. Testing whether a table of a decomposition breaks BCNF is NP-complete.
+
+Implementations: [TypeScript](../examples/lib/normal-forms.ts), [Python](../examples/python/lib/normal_forms.py), [Scala](../examples/scala/lib/NormalForms.scala). Tests: [TypeScript](../examples/normal-forms.test.ts), [Python](../examples/python/test_normal_forms.py), [Scala](../examples/scala/NormalForms.test.scala). The tests compare the results with brute force on schemas of up to five attributes.
+
+Sources: [Beeri, Bernstein and Goodman, A sophisticate's introduction to database normalization theory (1978)](https://www.microsoft.com/en-us/research/wp-content/uploads/2020/12/Sophisticates-VLDB1978.pdf) for closure, synthesis, representation and complexity; [Tao, CUHK notes on 3NF](https://www.cse.cuhk.edu.hk/~taoyf/course/bmeg3120/notes/3nf.pdf) for the minimal cover; [Lukáš, VŠB-TUO exercise 12 (Czech)](https://homel.vsb.cz/~luk194/files/_2014-2015/udbs/CV12.pdf) for both algorithms and the Czech terms.
 
 ### Higher Normal Forms: 4NF, 5NF, and Denormalization Trade-offs
 
@@ -315,9 +442,15 @@ sequenceDiagram
 - **Mechanism and observable signal:** A single cycle `A -> B -> A` causes non-terminating delta growth; worker memory climbs monotonically, temporary spill files fill disk, and statements abort only when hitting `statement_timeout` or OOM limits.
 - **Production practice and trade-off:** Use set-deduplicating `UNION` (or explicit `CYCLE` / path arrays in SQL) and keep negation stratified outside recursive cycles, trading per-row deduplication hash-set memory for guaranteed termination on finite domains.
 
+**Case 3: A key read from sample rows**
+
+- **Naive assumption / failure mode:** Each product code in the current export has one price, so the designer declares product $\to$ price and moves the price into a product table.
+- **Mechanism and observable signal:** The business rule was one price per product and country; the first load with a second country fails on the unique constraint or overwrites a price.
+- **Production practice and trade-off:** Take dependencies from the owners of the data and use rows only to search for counterexamples; this takes interviews, but a later key change means a migration.
+
 ## Expert and Niche Boundary Cases
 
-- **Lossless-join failure via non-superkey intersection — Trigger:** Splitting relation `R` into `R1` and `R2` whose shared attributes neither functionally determine `R1` nor `R2`. **Observable signal:** Re-joining `R1` and `R2` yields strictly more tuples than the original relation (spurious phantom combinations in row-count reconciliation). **Blast radius:** Silent analytical inflation and false foreign-key associations across downstream reports. **Decision/containment rule:** Verify `A(R1) ∩ A(R2) -> A(R1)` or `A(R1) ∩ A(R2) -> A(R2)` before cutting over any vertical table split, and assert row-count equality on shadow joins. Proof: non-executable — the `examples/` suite contains no relational-decomposition verifier; see [Lossless-Join Decomposition](#lossless-join-decomposition-and-dependency-preservation).
+- **Lossless-join failure via non-superkey intersection — Trigger:** Splitting relation `R` into `R1` and `R2` whose shared attributes neither functionally determine `R1` nor `R2`. **Observable signal:** Re-joining `R1` and `R2` yields strictly more tuples than the original relation (spurious phantom combinations in row-count reconciliation). **Blast radius:** Silent analytical inflation and false foreign-key associations across downstream reports. **Decision/containment rule:** Verify `A(R1) ∩ A(R2) -> A(R1)` or `A(R1) ∩ A(R2) -> A(R2)` before cutting over any vertical table split, and assert row-count equality on shadow joins. Proof: [`../examples/normal-forms.test.ts`](../examples/normal-forms.test.ts) › `"a split on columns that are no key adds rows that were never there"` asserts that joining two such projections of two rows gives four rows.
 - **Three-valued NULL logic inverting anti-joins — Trigger:** Executing `WHERE id NOT IN (SELECT fk FROM child)` when even a single `child.fk` row contains SQL `NULL`. **Observable signal:** Query returns zero rows instead of unmatched parents with no runtime error or planner warning. **Blast radius:** Silent omission of cleanup jobs, billing audits, or access revocations relying on negative filters. **Decision/containment rule:** Rewrite anti-joins with `NOT EXISTS` or explicit `IS NOT NULL` guards, and enforce `NOT NULL` on foreign-key columns participating in exclusions. Proof: non-executable — SQL three-valued logic is not modeled in the TypeScript suite in `../examples/`; see [Relational Calculus and Codd's Equivalence Theorem](#relational-calculus-and-codds-equivalence-theorem).
 - **Non-stratified negation breaking fixed-point determinism — Trigger:** Defining mutually recursive rules where a predicate depends negatively on itself through an odd cycle in the rule dependency graph. **Observable signal:** Query planner rejects the statement as non-stratifiable or produces order-dependent results under iterative evaluation engines. **Blast radius:** Divergent derived permissions or billing states across query rewrites and engine upgrades. **Decision/containment rule:** Require an acyclic negative-edge dependency graph before materializing recursive rules, partitioning evaluations strictly into ordered strata. Proof: non-executable — no Datalog evaluator lives in `../examples/`; see [Stratified Negation](#stratified-negation).
 
@@ -378,4 +511,14 @@ In a graph engine with **index-free adjacency**, nodes maintain direct memory po
 Modern relational engines (e.g. PostgreSQL, SQLite, Spanner) incorporate binary JSON types (`JSONB`) with decomposed binary storage, specialized index operator classes (GIN path indexing), and standard SQL/JSON path syntax (`jsonb_path_query`).
 
 This architecture provides the document model's schema flexibility and hierarchical aggregate locality within specific columns, while preserving strict relational schema guarantees, foreign key referential integrity, multi-table joins, and full ACID multi-statement transaction guarantees across the rest of the database schema. Dedicated document stores often trade away cross-collection referential integrity and multi-document consistency without delivering superior throughput.
+</details>
+
+<details><summary>7. How do you find all candidate keys from a set of functional dependencies?</summary>
+
+Put every attribute that never stands on a right side into the start set, because it belongs to every key. If the closure of this set is the whole relation, it is the only key. Otherwise add the other attributes in sets of growing size, compute each closure, and keep a set whose closure is the whole relation and that contains no smaller key. The search is exponential in the worst case, because a schema can have exponentially many keys.
+</details>
+
+<details><summary>8. A table after decomposition contains none of the listed dependencies. Is it in BCNF?</summary>
+
+Not necessarily. Dependencies that only follow from the listed ones hold in the table too. With $A \to B$ and $BC \to D$, the table $(A,C,D,E)$ contains neither, but $AC \to D$ follows and $AC$ is not a key. Compute the closure of each set of its attributes under all dependencies, and keep only the attributes of the table.
 </details>

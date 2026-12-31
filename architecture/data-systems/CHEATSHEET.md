@@ -28,6 +28,8 @@ A high-density reference sheet for foundational storage engine design, database 
                      └── 5NF: 4NF + Every join dependency is implied by candidate keys (lossless project-join).
 ```
 
+**From dependencies to tables:** closure $X^+$, then candidate keys (an attribute on no right side is in every key), then either BCNF splits (lossless, can lose a dependency) or 3NF synthesis from a minimal cover (lossless, keeps all). Test a part against the dependencies projected from $F^+$. [Module 01](modules/01-data-models-and-query-languages.md#from-dependencies-to-tables).
+
 ---
 
 ## 2. Storage Engines: Slotted Pages, B+Trees & LSM-Trees
