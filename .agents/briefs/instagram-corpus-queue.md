@@ -1,6 +1,6 @@
-# Brief: Instagram Corpus, Sources 65–142
+# Brief: Instagram Corpus, Sources 65–144
 
-State: all sources are finished. Sources 138–142 were added, compared and written on 2026-12-30, see [Sources 138–142](#sources-138142). Sources 128–137 were added, compared and written on 2026-12-26, see [Sources 128–137](#sources-128137). Source 127 was added and written on 2026-12-26, see [Source 127](#source-127). Sources 65–116 were captured, compared and written on 2026-12-25, sources 117–126 on 2026-12-26; these are finished. See [Result](#result). The numbering continues [`instagram-corpus-next-2026-12.md`](../research/instagram-corpus-next-2026-12.md).
+State: all sources are finished. Sources 143 and 144 were added, compared and written on 2026-12-31, see [Sources 143–144](#sources-143144). Sources 138–142 were added, compared and written on 2026-12-30, see [Sources 138–142](#sources-138142). Sources 128–137 were added, compared and written on 2026-12-26, see [Sources 128–137](#sources-128137). Source 127 was added and written on 2026-12-26, see [Source 127](#source-127). Sources 65–116 were captured, compared and written on 2026-12-25, sources 117–126 on 2026-12-26; these are finished. See [Result](#result). The numbering continues [`instagram-corpus-next-2026-12.md`](../research/instagram-corpus-next-2026-12.md).
 
 ## Sources
 
@@ -115,6 +115,15 @@ Added by the operator on 2026-12-30. The same message repeated three finished so
 | 141 | [`DhZ9_6oMSHt`](https://www.instagram.com/reel/DhZ9_6oMSHt/) | 10 books on agents in production | `architecture/ai-engineering` |
 | 142 | [`DhYesdhJ2QE`](https://www.instagram.com/reel/DhYesdhJ2QE/) | 20 signs of a generic design made by AI | `languages/css` M15 |
 
+## Sources 143–144
+
+Added by the operator on 2026-12-31. The result of each source is in the [research note](../research/ig-q-143-144.md).
+
+| ID | Source | Topic | Candidate owner |
+| :-: | --- | --- | --- |
+| 143 | [`DhC0BfMAKjb`](https://www.instagram.com/p/DhC0BfMAKjb/) | Database normalisation from 1NF to BCNF with 12 interview questions (10 slides) | `architecture/data-systems` M01 |
+| 144 | [`DhmaHb1kzYE`](https://www.instagram.com/p/DhmaHb1kzYE/) | Five ways to scale a database: pooling, read models, write-behind, consistent hashing, hot and cold data (6 slides) | `technologies/postgres` M11, `technologies/redis` M04 |
+
 ## Coordination
 
 1. Capture the slides and extract their text with LiteParse. For a reel, use the caption, the visible frames and the transcript, if they can be read without signing in.
@@ -135,7 +144,7 @@ Added by the operator on 2026-12-30. The same message repeated three finished so
 
 ## Done when
 
-- All 78 sources have a recorded disposition with a module link or a reason for leaving them out.
+- All 80 sources have a recorded disposition with a module link or a reason for leaving them out.
 - `npm run check` exits 0, and the tests of every changed track pass.
 
 ## Result
@@ -159,6 +168,7 @@ Every source has a row with its capture method and its result in one of three no
 | [Sources 117–126](../research/ig-q-117-126.md) | Reinforcement learning, loss functions, names of model kinds, agent team as files, shared state, roll-forward, CodePipeline and CodeBuild | Written in `algorithms/ml-foundations` M02, `architecture/ai-engineering` M04 and M08, `technologies/fastapi` M13, `technologies/gitlab-ci` M07 and `technologies/aws` M12. Sources 120, 121, 123, 125 and 126 were covered |
 | [Sources 128–137](../research/ig-q-128-137.md) | Untrusted input, retrieval scores and pilots, architecture practice, rotated search and heaps, two wrong security checks | Written in `architecture/security-identity` M05 and M11, `architecture/ai-engineering` M02, M05 and M06, `architecture/system-design` M01, `algorithms/dsa` M04 to M06 and `technologies/nodejs` M13. Sources 129, 132, 133 and 137 were covered |
 | [Sources 138–142](../research/ig-q-138-142.md) | Object-oriented design round, pipeline runs and data quality, project context files, default looks of generated interfaces | Written in `architecture/system-design` M29, `architecture/data-systems` M11 and M13, `architecture/ai-engineering` M04, `languages/css` M15 |
+| [Sources 143–144](../research/ig-q-143-144.md) | From dependencies to tables, moving old partitions to cheap storage, repeated flush of a write-behind buffer | Written in `architecture/data-systems` M01, `technologies/postgres` M11, `technologies/redis` M04 |
 
 ### Council reading of the new texts
 
