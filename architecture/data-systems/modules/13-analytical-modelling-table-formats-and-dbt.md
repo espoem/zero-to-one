@@ -357,6 +357,10 @@ BACKFILL(store, tasks, audit, from, to, limit, newest_first)
 - Newest first brings back the data that people read now. Oldest first is needed if an interval reads the output of the one before it. Such a chain cannot run in parallel.
 - A range can skip intervals that are already correct. This saves work, but needs a reliable record of the code version of each partition.
 
+The picture shows the three rules of this section with small numbers: which day a late run reads, what a repeated run does to the table, and how the dependency between days changes the length of a backfill.
+
+![The run for 8 January is repeated on 10 January and still reads 8 January; a repeated append gives six rows and a replacement three; five independent days take three rounds with a limit of two runs, a chain of days takes five](../assets/13-runs-retries-and-backfill.svg)
+
 Decide these points before a large backfill:
 
 - **Concurrency.** Airflow has [a separate limit for the runs of a backfill, an option to run newest first, and a choice of which existing runs to repeat](https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/backfill.html).
@@ -390,6 +394,22 @@ A quality rule is useful only if a program can measure it. The [Open Data Contra
 - **Lineage** is [the record of where data comes from and where it goes](https://docs.getdbt.com/terms/data-lineage). Use it for impact analysis: before you change a column, list what reads it. After a failure, list what has to run again. A job outside the recorded graph is invisible to it.
 - **Data catalog.** It holds metadata that helps people find and understand data. [dbt Catalog](https://docs.getdbt.com/docs/explore/explore-projects), for example, lets developers, analysts and consumers discover the resources of a project, with their details, lineage and health signals. It is not the catalog of [§4](#4-table-formats), which holds the pointer to the current version of a table and takes part in each commit.
 - **Governance.** Each dataset has a named owner who answers for it, and access rules that say who may read which columns. Without an owner, nobody acts on a warning.
+
+Which check finds which fault, and what happens then:
+
+```mermaid
+flowchart TD
+    A{"Did the rows of the interval arrive?"} -->|"no: found by freshness and volume"| N["alert the owner<br/>the table keeps the old rows"]
+    A -->|"yes"| B{"Do checks on the rows pass?"}
+    B -->|"yes"| P["publish"]
+    B -->|"no"| C{"Is wrong data worse<br/>than late data?"}
+    C -->|"yes, for example a duplicate key"| K["block<br/>the old partition stays"]
+    C -->|"no, for example a few more missing optional values"| W["publish and warn"]
+    class P,W good
+    class N,K bad
+    classDef good fill:#f0fdf9,stroke:#0f766e,color:#065f46
+    classDef bad fill:#fef2f2,stroke:#dc2626,color:#991b1b
+```
 
 Where to check and what to agree on is in [§5](#5-data-contracts). How dbt runs tests is in [§6](#6-dbt-transformations-as-a-tested-program).
 
