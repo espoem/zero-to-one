@@ -14,8 +14,8 @@ The curriculum is structured into 13 self-contained, progressive modules:
 
 ### [Module 01 — Data Models, Relational Algebra & Formal Query Languages](./modules/01-data-models-and-query-languages.md)
 
-- **Concepts**: Relational algebra formal algebraic primitives ($\sigma, \pi, \times, \cup, -, \bowtie_\theta$), functional dependencies and Armstrong's Axioms, normal forms ($\text{5NF} \subset \text{4NF} \subset \text{BCNF} \subset \text{3NF} \subset \text{2NF} \subset \text{1NF}$), multivalued dependencies (4NF), join dependencies (5NF / PJNF), Schema-on-Write vs. Schema-on-Read, and Datalog recursive query evaluation (Knaster-Tarski least fixed point, seminaive evaluation, stratified negation).
-- **Executable Verification**: Theoretical foundational proofs; storage mechanics verified in Module 02.
+- **Concepts**: Relational algebra formal algebraic primitives ($\sigma, \pi, \times, \cup, -, \bowtie_\theta$), functional dependencies and Armstrong's Axioms, attribute closure, candidate keys, BCNF decomposition and 3NF synthesis, normal forms ($\text{5NF} \subset \text{4NF} \subset \text{BCNF} \subset \text{3NF} \subset \text{2NF} \subset \text{1NF}$), multivalued dependencies (4NF), join dependencies (5NF / PJNF), Schema-on-Write vs. Schema-on-Read, and Datalog recursive query evaluation (Knaster-Tarski least fixed point, seminaive evaluation, stratified negation).
+- **Runnable Example**: [`examples/normal-forms.test.ts`](./examples/normal-forms.test.ts)
 
 ### [Module 02 — Storage Engines: Slotted Pages, B-Trees & LSM-Trees](./modules/02-storage-engines-b-trees-and-lsm.md)
 
@@ -103,7 +103,7 @@ Data systems architecture is a foundational, vendor-neutral computer systems dis
 Full certification domain mappings and question banks:
 
 - **[exams/README.md](./exams/README.md)**: Examination coverage matrix mapping all 13 domains to modules and executable tests with 100% full coverage (zero gaps).
-- **[exams/interview.md](./exams/interview.md)**: 75 original technical interview questions across difficulty levels 1–3, with comprehensive explanations, distractor analysis, and a 60-minute full mock examination with scoring rubrics.
+- **[exams/interview.md](./exams/interview.md)**: 78 original technical interview questions across difficulty levels 1–3, with comprehensive explanations, distractor analysis, and a 60-minute full mock examination with scoring rubrics.
 
 ---
 
