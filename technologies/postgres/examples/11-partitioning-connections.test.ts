@@ -97,3 +97,35 @@ test('a NOT NULL constraint can be added as NOT VALID and validated later', asyn
     await db.close();
   }
 });
+
+test('detaching a partition fails while another table references its rows, and afterwards the parent refuses its period', async () => {
+  const db = await createTestDatabase();
+  try {
+    await db.exec(`
+      CREATE TABLE sales (id INT NOT NULL, day DATE NOT NULL, PRIMARY KEY (day, id)) PARTITION BY RANGE (day);
+      CREATE TABLE sales_2025 PARTITION OF sales FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
+      CREATE TABLE sales_2026 PARTITION OF sales FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+      CREATE TABLE refunds (sale_day DATE, sale_id INT, FOREIGN KEY (sale_day, sale_id) REFERENCES sales);
+      INSERT INTO sales VALUES (1, '2025-05-05'), (2, '2026-05-05');
+      INSERT INTO refunds VALUES ('2025-05-05', 1);
+    `);
+    const detach = () => db.exec('ALTER TABLE sales DETACH PARTITION sales_2025');
+    await assert.rejects(detach(), /violates foreign key constraint/i);
+
+    await db.exec('DELETE FROM refunds');
+    await detach();
+    const left = await db.query<{ id: number }>('SELECT id FROM sales');
+    assert.deepEqual(left.rows, [{ id: 2 }]);
+    await assert.rejects(
+      db.exec("INSERT INTO sales VALUES (3, '2025-06-06')"),
+      /no partition of relation/i,
+    );
+
+    // The detached table is an ordinary table now and still accepts writes.
+    await db.exec("INSERT INTO sales_2025 VALUES (3, '2025-06-06')");
+    const old = await db.query<{ id: number }>('SELECT id FROM sales_2025 ORDER BY id');
+    assert.deepEqual(old.rows, [{ id: 1 }, { id: 3 }]);
+  } finally {
+    await db.close();
+  }
+});
