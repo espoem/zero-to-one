@@ -265,6 +265,44 @@ The following were checked with raw RESP3 sockets against a real server (integra
 
 **Write-behind** acknowledges a write when it is in Redis (or in a stream) and writes the source of truth later. [`WriteBehind`](../examples/ts/lib/cachepatterns.ts) models the three properties that decide whether it is acceptable. _Coalescing_: 1 000 updates to 10 keys flush as 10 database writes, because only the latest value per key survives; this is the reason to use it for counters and "last seen" fields. _Loss window_: a crash loses every acknowledged write that was not flushed, and the test shows a client told that `a=2` and `b=1` were written while the database never saw them; with a stream and a consumer group the window shrinks to the consumer's lag and the persistence configuration of Redis itself ([module 09](09-persistence-rdb-aof-and-backup.md)), but it never reaches zero. _Backpressure_: a bounded buffer must refuse writes when full instead of growing without limit; the model throws, a real system returns an error or blocks. The model leaves out a fourth problem, the _repeated flush_: a worker can write to the database and crash before it removes the entry from the buffer, so the next worker writes the entry again. An increment (`SET likes = likes + 200`) then counts twice. Before the first database write, fix the content of the batch and its unique ID in Redis, so that a retry sends the same batch under the same ID. Store the ID in the same database transaction as the increments; a unique constraint refuses the second try, and the worker then removes the batch from the buffer as done. A total (`SET likes = 1200`) can be repeated, but an old total must not overwrite a newer one, so compare a version in the `WHERE` clause. Use write-behind only for data whose loss is tolerable, and never for money or anything that must be read back from the database by another system.
 
+An example: the database has 1 000 likes and the buffer 200 new ones. Without an ID the crash adds them twice:
+
+```mermaid
+sequenceDiagram
+    participant B as Redis buffer
+    participant W1 as Worker 1
+    participant W2 as Worker 2
+    participant D as Database
+    B->>W1: 200 new likes
+    W1->>D: likes = likes + 200
+    Note over D: 1 000 → 1 200
+    Note over W1: crash before the buffer is cleared
+    B->>W2: the same 200 likes
+    W2->>D: likes = likes + 200
+    Note over D: 1 400, but 1 200 is right
+```
+
+With a fixed batch the second try changes nothing. Likes that arrive meanwhile go into the next batch:
+
+```mermaid
+sequenceDiagram
+    participant B as Redis buffer
+    participant W1 as Worker 1
+    participant W2 as Worker 2
+    participant D as Database
+    Note over B: batch 7 is fixed: 200 likes<br/>new likes go into batch 8
+    B->>W1: batch 7
+    W1->>D: BEGIN, insert ID 7, likes + 200, COMMIT
+    Note over D: 1 200, ID 7 is stored
+    Note over W1: crash before the buffer is cleared
+    B->>W2: batch 7 again
+    W2->>D: BEGIN, insert ID 7
+    D-->>W2: unique constraint error
+    W2->>D: ROLLBACK
+    Note over D: still 1 200
+    W2->>B: remove batch 7 as done
+```
+
 **Namespace versioning** is the O(1) bulk invalidation hinted at in the checklist below: keys embed a generation number (`cache:product:v7:42`), and `INCR cache:ver:product` makes every older key unreachable at once, with no `SCAN` and no `DEL` storm. The price is that the orphaned keys stay in memory until their own TTLs expire, so they must have TTLs; the model's `orphaned()` count shows 100 of 100. There is a classic pitfall that the integration test `namespace versioning on a real server` demonstrates: if the key builder treats an absent counter as version 1 but `INCR` of an absent key returns 1, the first bump changes nothing. Initialise the counter (`SET cache:ver:product 1 NX`) or let the builder treat an absent counter as version 0. In Cluster, keep the counter and a hot path of keys on the same shard only if they share a hash tag; otherwise read the counter first, since it is one extra round trip per request (cache it in-process for a second).
 
 ### 5.5 Caches in Redis Cluster
