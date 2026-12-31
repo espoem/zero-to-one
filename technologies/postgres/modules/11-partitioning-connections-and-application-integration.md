@@ -85,6 +85,29 @@ The order protects the data:
 5. **Record** the period, the location, the row count and the schema version, so that a reader can find and read the file in five years.
 6. **Drop** the table. Before this step you can attach it again; after it the file is the only copy outside the backups.
 
+The same order with its two failure branches. A failed step never leads to the drop:
+
+```mermaid
+flowchart TD
+    M["move the readers of 2025"] --> D["1. detach sales_2025"]
+    D -->|"foreign key error"| F["archive and delete<br/>the referencing rows"]
+    F --> D
+    D -->|"detached"| W["2. revoke writes"]
+    W --> E["3. export to object storage"]
+    E --> V{"4. stored file has the same<br/>row count and sum?"}
+    V -->|"no"| E
+    V -->|"yes"| R["5. record period, place,<br/>count, schema version"]
+    R --> X["6. drop sales_2025"]
+    class F bad
+    class X good
+    classDef good fill:#f0fdf9,stroke:#0f766e,color:#065f46
+    classDef bad fill:#fef2f2,stroke:#dc2626,color:#991b1b
+```
+
+What each state means for readers and writers:
+
+![The partition sales_2025 attached, detached and dropped: a query on the parent returns the rows only while it is attached, and afterwards returns zero rows without an error](../assets/11-partition-attached-detached-dropped.svg)
+
 Decide three things before the first run. How do people read the old data: through a separate query engine, or by loading a period back? What happens to a late correction for a closed period: a new file for that period, or a correcting row in the current one? And how do you erase the data of one person from files that you do not update in place? The test `"detaching a partition fails while another table references its rows, and afterwards the parent refuses its period"` shows step 1 and the open door that step 2 closes.
 
 ### The Three Critical Partitioning Constraints:
