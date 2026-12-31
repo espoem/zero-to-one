@@ -68,9 +68,24 @@ Detaching a partition to archive or drop it historically required an `ACCESS EXC
 -- transaction block or when the table has a DEFAULT partition.
 ALTER TABLE sales_ledger DETACH PARTITION sales_2025 CONCURRENTLY;
 
--- Now sales_2025 is an independent standalone table that can be dropped or archived:
+-- Now sales_2025 is an independent table. If you need its rows, archive them first (see below).
 DROP TABLE sales_2025; -- no row is read, no dead tuples
 ```
+
+### Moving Old Partitions to Cheap Storage
+
+Old rows that few people read still fill the disk and the backups of the database, and a query that does not prune their partitions reads them into the cache. Partitions let you move them out by period: the recent ones stay in PostgreSQL, the older ones become files in object storage. Do this only if the old rows are rarely read, because reading them becomes slower and needs another tool.
+
+The order protects the data:
+
+1. **Detach** the partition, with `CONCURRENTLY` on a live system, because the plain form blocks all reads and writes of the parent for a moment. A row in another table that references the partition stops both forms with a foreign key error. Archive such rows and delete them first; a copy alone does not help.
+2. **Stop writes to the detached table.** A new row for this period now fails on the parent, because no partition accepts it. With a `DEFAULT` partition, which also rules out `CONCURRENTLY` in step 1, it does not fail: it lands there and later stops you from attaching the old partition again. The detached table itself still accepts writes, so revoke `INSERT`, `UPDATE`, `DELETE` and `TRUNCATE` from the application role. This does not stop the owner of the table or a superuser; the application should be neither.
+3. **Export** the rows. [`COPY ... TO`](https://www.postgresql.org/docs/current/sql-copy.html) writes text, CSV or binary, and JSON since PostgreSQL 19. It does not write Parquet; an extension or an external program must do that.
+4. **Verify** the file that is in the storage, not the one that you sent: compare the number of rows and a sum over an important column with the detached table.
+5. **Record** the period, the location, the row count and the schema version, so that a reader can find and read the file in five years.
+6. **Drop** the table. Before this step you can attach it again; after it the file is the only copy outside the backups.
+
+Decide three things before the first run. How do people read the old data: through a separate query engine, or by loading a period back? What happens to a late correction for a closed period: a new file for that period, or a correcting row in the current one? And how do you erase the data of one person from files that you do not update in place? The test `"detaching a partition fails while another table references its rows, and afterwards the parent refuses its period"` shows step 1 and the open door that step 2 closes.
 
 ### The Three Critical Partitioning Constraints:
 
@@ -340,5 +355,13 @@ More in [4. Connection Protection Timeouts](#4-connection-protection-timeouts).
 4. **Contract**: Only after the rollback window closes and v1 is decommissioned, deploy code that stops writing `id` and drop the old column: `ALTER TABLE t DROP COLUMN id;`.
 
 More in [6. Zero-Downtime Schema Evolution: The Expand-Contract Pattern](#6-zero-downtime-schema-evolution-the-expand-contract-pattern).
+
+</details>
+
+<details><summary>6. Orders older than 90 days should move from PostgreSQL to object storage. In which order do you work, and what can stop you?</summary>
+
+Detach the partition, stop writes to it, export it, verify the stored file against the detached table, record where it is, and only then drop the table. Rows in other tables that reference the partition stop the detach. After it, a late row for the period fails on the parent (or lands in the `DEFAULT` partition), so you need a rule for corrections. `COPY` does not write Parquet by itself.
+
+More in [Moving Old Partitions to Cheap Storage](#moving-old-partitions-to-cheap-storage).
 
 </details>
