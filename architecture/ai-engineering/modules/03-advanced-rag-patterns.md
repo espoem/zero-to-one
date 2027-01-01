@@ -6,15 +6,15 @@ First-stage hybrid retrieval optimizes **recall** over millions of chunks in `< 
 
 Combined across [Module 02](02-rag-pipeline-and-vector-retrieval.md) and this module (matching [`CHEATSHEET.md`](../CHEATSHEET.md#2-end-to-end-rag-pipeline--17-core-patterns)):
 
-1. **Fixed / Recursive Chunking** (Module 02 §3)
-2. **Structure-Aware Chunking** (Module 02 §3)
-3. **Semantic Chunking** (Module 02 §3)
-4. **Contextual Retrieval** (Module 02 §3.1)
+1. **Fixed / Recursive Chunking** (Module 02 §4)
+2. **Structure-Aware Chunking** (Module 02 §4)
+3. **Semantic Chunking** (Module 02 §4)
+4. **Contextual Retrieval** (Module 02 §4.1)
 5. **MRL Embeddings** (Module 02 §2)
-6. **Metadata Pre-Filtering** (Module 02 §4)
-7. **Post-Filter Selectivity Trap** (Module 02 §4)
-8. **Filter Pushdown (HNSW)** (Module 02 §4)
-9. **Hybrid Search + RRF** (Module 02 §5)
+6. **Metadata Pre-Filtering** (Module 02 §5)
+7. **Post-Filter Selectivity Trap** (Module 02 §5)
+8. **Filter Pushdown (HNSW)** (Module 02 §5)
+9. **Hybrid Search + RRF** (Module 02 §6)
 10. **Cross-Encoder Reranking** (§1 below)
 11. **ColBERT Late Interaction (MaxSim)** (§1 below)
 12. **Small-to-Big Retrieval** (§2 below)
