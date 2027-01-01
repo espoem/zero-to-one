@@ -478,7 +478,7 @@ A reusable one-page markdown skeleton for structuring both 60-minute Staff/Princ
 | --- | --- |
 | What may run in production? | A digest with its own evidence that works with the current schema |
 | What is a rollback? | The promotion of an older digest, without a build |
-| When does the way back close? | When the old column is removed; do it in a later release |
+| When does the way back close? | At the latest when the old column is removed; first promote a release that no longer writes it |
 | When to declare an incident? | Users see it, a second team is needed, data is at risk, or an hour passed without an explanation |
 | Who changes the system? | Only the operations role, and it announces each change |
 | Mitigated or resolved? | Mitigated: users are no longer affected. Resolved: the reason is gone |

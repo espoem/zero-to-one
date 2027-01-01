@@ -11,11 +11,13 @@ import { falseImprovementRate, recoverySegments } from './lib/32-recovery-time.t
 import { ReleaseTrack } from './lib/32-release-promotion.ts';
 
 // Schema 1 has the old column, schema 2 has both, schema 3 has only the new one.
+// NEW writes both columns, so it needs both. CLEANUP no longer writes the old one.
 const OLD = { digest: 'sha256:old', oldestSchema: 1, newestSchema: 2 };
-const NEW = { digest: 'sha256:new', oldestSchema: 2, newestSchema: 3 };
+const NEW = { digest: 'sha256:new', oldestSchema: 2, newestSchema: 2 };
+const CLEANUP = { digest: 'sha256:cleanup', oldestSchema: 2, newestSchema: 3 };
 
 function trackWithBothReleases(): ReleaseTrack {
-  const track = new ReleaseTrack([OLD, NEW]);
+  const track = new ReleaseTrack([OLD, NEW, CLEANUP]);
   track.recordPass(OLD.digest);
   assert.equal(track.promote(OLD.digest), true);
   assert.equal(track.migrate(), true);
@@ -43,10 +45,13 @@ describe('Module 32: promotion of a release', () => {
 
   it('the removal of the old column closes the way back', () => {
     const track = trackWithBothReleases();
+    assert.equal(track.migrate(), false, 'the new release still writes the old column');
+    track.recordPass(CLEANUP.digest);
+    assert.equal(track.promote(CLEANUP.digest), true);
     assert.equal(track.migrate(), true);
     assert.deepEqual(track.rollbackTargets(), []);
     assert.equal(track.promote(OLD.digest), false);
-    assert.equal(track.production, NEW.digest);
+    assert.equal(track.production, CLEANUP.digest);
   });
 
   it('a migration that production cannot work with is refused', () => {

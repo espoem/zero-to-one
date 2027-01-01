@@ -68,13 +68,15 @@ Continuous **delivery** means that each commit that passes could go to productio
 
 **Rule 2: the release in production works with the current database schema.** A release and a schema change at different times. Each release therefore has a range of schemas that it can work with:
 
-| Schema | Columns                   | Old release | New release |
-| :----: | :------------------------ | :---------: | :---------: |
-|   1    | `price`                   |    works    |     no      |
-|   2    | `price` and `price_minor` |    works    |    works    |
-|   3    | `price_minor`             |     no      |    works    |
+| Schema | Columns | Old release: uses `price` | New release: writes both, reads `price_minor` | Cleanup release: uses `price_minor` |
+| :-: | :-- | :-: | :-: | :-: |
+| 1 | `price` | works | no | no |
+| 2 | `price` and `price_minor` | works | works | works |
+| 3 | `price_minor` | no | no | works |
 
-At schema 2 you can go forward and back. This is the _expand_ step from [Module 11 §7.2](11-reliability-slos-observability-and-dr.md#72-expand-and-contract-schema-migration-sequence). The _contract_ step to schema 3 closes the way back, so it is a separate change that waits until nobody needs the old one.
+Schema 2 is the _expand_ step from [Module 11 §7.2](11-reliability-slos-observability-and-dr.md#72-expand-and-contract-schema-migration-sequence). While the new release runs on it, you can go forward and back. The new release itself cannot run on schema 3, because it still writes `price`. So the _contract_ step needs two more changes in this order: first promote the cleanup release, then drop the column.
+
+The range says only that a release can **run**, not that its data is complete. Rows that the cleanup release writes have no `price`, so from then on a return to the old release would read gaps. Wait with the cleanup release until nobody needs the old one.
 
 Both rules fit into one operation. A **rollback is a promotion of an older digest**: it needs no build, its evidence already exists, and only the schema can forbid it.
 
@@ -99,7 +101,7 @@ MIGRATE(track)
 
 **Optimizations:** Both checks use a map and two comparisons, so a decision takes $O(1)$ time. The history takes $O(d)$ space for $d$ promotions, and listing the rollback targets takes $O(d)$ time. A real registry deletes old artifacts to save space; the price is a shorter way back, so keep at least the releases that the current schema allows. Implemented in [`examples/lib/32-release-promotion.ts`](../examples/lib/32-release-promotion.ts).
 
-A [bounded model](../examples/tla/32-release-promotion.tla.ts) runs the real class through all orders of up to seven steps with two releases. It found no order that breaks a rule. It does not cover the minutes in which both releases run side by side, and in those minutes _both_ must work with the schema.
+A [bounded model](../examples/tla/32-release-promotion.tla.ts) runs the real class through all orders of up to seven steps with two releases, one for schemas 1 to 2 and one for schemas 2 to 3. The third release of the example is covered only by the tests. It found no order that breaks a rule. It does not cover the minutes in which both releases run side by side, and in those minutes _both_ must work with the schema.
 
 ---
 
@@ -169,7 +171,7 @@ flowchart TD
 
 Ask first: **what changed?** Releases, configuration, flags, data imports, certificates and traffic all count. The answer is a suspect and not a proof, but going back to a known state is cheap if Rule 2 holds. Save logs and one broken instance before you restart everything, because the restart deletes the evidence.
 
-In the example, the operations role promoted the older digest at 10:24. The old release reads `price`, and the new one had written both columns, so orders from both releases stayed correct. At 10:29 the errors were gone. The rest of the work had no hurry: repair the import, fill the gaps, check the orders. At 11:50 the incident was resolved.
+In the example, the operations role promoted the older digest at 10:24. The old release reads `price`, and the new one had written both columns, so orders from both releases stayed correct. At 10:29 the errors were gone. But the old release writes only `price` again, so new gaps appear in `price_minor`: before the next attempt, the backfill must run once more and a check must find no gap. The rest of the work had no hurry: repair the import, fill the gaps, check the orders. At 11:50 the incident was resolved.
 
 ---
 
@@ -192,7 +194,7 @@ Write down what had to be true. _All_ means that every part was needed. _Any_ me
 ```mermaid
 flowchart TD
   L["The outage lasted 29 minutes"] --> LA{"all"}
-  LA --> F["Checkout failed for new events"]
+  LA --> F["Checkout failed for new events,<br/>for all users"]
   LA --> LB{"any"}
   LB --> A1["no alert for each event"]
   LB --> A2["no runbook"]
@@ -215,7 +217,7 @@ Red conditions were present. Grey ones were not, but they could lead to the same
 | :-- | :-- | :-- |
 | **Trigger** | The sale opened at 10:00 | Why now? |
 | **Contributing causes** | The four red conditions under "checkout failed" | Why could it happen? |
-| **Late detection** | No alert for each event; the total error rate was too low for an alarm | Why did users tell us? |
+| **Late detection** | No alert for each event. About 1 % of all orders failed: with an SLO of 99.9 % this is a burn rate of 10, below the limit of 14.4 for a fast alarm | Why did users tell us? |
 | **Slow recovery** | Here none: the rollback took five minutes | Why did it last? |
 
 A missing alert is a typical wrong answer to "what was the root cause?". With the alert, the checkout would still have failed, only for a shorter time. Both problems deserve an action, but not the same one.
@@ -241,7 +243,7 @@ MINIMAL-CAUSE-SETS(node)
 
 **Optimizations:** Removing supersets after each part, and not only at the end, keeps the intermediate lists short. It costs $O(s^2)$ comparisons of sets for $s$ sets. The result itself can still be exponential: $k$ parts with two alternatives each give $2^k$ sets. Trees from a review have a few dozen conditions, so this is no limit in practice. Implemented in [`examples/lib/32-contributing-causes.ts`](../examples/lib/32-contributing-causes.ts) and tested against a search through all subsets.
 
-The event "checkout failed for new events" has two minimal sets: one with the import and one with the backfill. (The whole tree has four, because each of them combines with "no alert" or "no runbook".) This shows the value of an action:
+The event "checkout failed for new events, for all users" has two minimal sets: one with the import and one with the backfill. (The whole tree has four, because each of them combines with "no alert" or "no runbook".) This shows the value of an action:
 
 | Action | Breaks the set with the import | Breaks the set with the backfill |
 | :-- | :-: | :-: |
@@ -261,8 +263,8 @@ A review without blame is not politeness. It is a way to get data. If people are
 Write the review while the memory is fresh, and for every incident that met a condition set in advance, such as an effect on users or a loss of data. This is enough:
 
 ```text
-Summary      Checkout failed for new events for 29 minutes. 8 % of the orders were lost.
-Effect       1,240 failed orders, no wrong charges.
+Summary      Checkout failed for new events for 29 minutes. About 1 % of all orders failed.
+Effect       124 failed orders, no wrong charges.
 Timeline     Times with their source (alert, chat, log).
 Causes       The tree. Trigger, contributing causes, detection, recovery.
 Went well    The way back was open, because the old column still existed.
@@ -334,12 +336,12 @@ To migrate, move the settings out of the build first, then delete the second bui
 
 - **Naive assumption / failure mode:** A team deletes the old column in the same release that stops using it, because two migrations look like waste.
 - **Mechanism and observable signal:** The release has an unrelated error an hour later, but the older release fails at its first query for the missing column; the rollback makes the outage larger.
-- **Production practice and trade-off:** Remove the column in a later release, after the time in which you want to be able to go back, as [`../examples/29-delivery-and-incidents.test.ts`](../examples/29-delivery-and-incidents.test.ts) › `"the removal of the old column closes the way back"` shows; the trade-off is a longer time with two columns that must agree.
+- **Production practice and trade-off:** Promote the cleanup release and then remove the column only after the time in which you want to be able to go back, as [`../examples/29-delivery-and-incidents.test.ts`](../examples/29-delivery-and-incidents.test.ts) › `"the removal of the old column closes the way back"` shows; the trade-off is a longer time with two columns that must agree.
 
 **Case 3: The quarter in which the recovery time improved**
 
 - **Naive assumption / failure mode:** A new tool was bought, the mean recovery time fell from 62 to 49 minutes, and the report calls the tool a success.
-- **Mechanism and observable signal:** The quarter had nine incidents, and the earlier one had a single outage of five hours; without it, both means are almost the same.
+- **Mechanism and observable signal:** Both quarters had nine incidents, and the earlier one had a single outage of 166 minutes; without it, its mean is also 49 minutes, because (9 · 62 − 166) / 8 = 49.
 - **Production practice and trade-off:** Show every incident as a point with its four parts and name the part that the tool should shorten, because a mean of few values often improves by chance, as [`../examples/29-delivery-and-incidents.test.ts`](../examples/29-delivery-and-incidents.test.ts) › `"with few incidents, the mean often improves although nothing changed"` shows; the trade-off is a report without one simple number.
 
 ## Expert and Niche Boundary Cases
