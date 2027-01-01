@@ -36,6 +36,10 @@ Pipeline stages: `Ingest → Chunk → Embed → Store → Retrieve → Generate
 | 16 | **HyDE & Agentic RAG** | HyDE embeds synthetic doc $z$; Agentic loops `retrieve → reflect → refine` | HyDE bridges vocabulary mismatch; Agentic RAG adds latency, requiring strict loop caps. |
 | 17 | **Corrective RAG (CRAG)** | Three-way grade with upper/lower thresholds: `Correct` → knowledge-strip refinement; `Ambiguous` → refined internal + external source; `Incorrect` → discard and retrieve external; production adaptation abstains after budget | Zero generation calls when evidence fails; grader calls count in budget; every retry changes query or source to ensure progress. |
 
+**Before chunking:** keep each table value with its row and column (Markdown with a repeated header, one sentence for each row, or a description that points to the full table).
+
+**Index sync:** one hash for the embedded text and the pipeline versions, one for the reader groups. Remove missing documents and update access before you embed, limit the share of deletes, write the record last, and search only the current version.
+
 **Adaptive retrieval, by time of decision:** Adaptive-RAG routes the query before retrieval (none, one step, several steps); Self-RAG decides during generation with trained tokens; CRAG grades documents after retrieval. A wrong no-retrieval route fails silently, so log and evaluate each route.
 
 ## 3. Agent Harness, Loop & 8 Operational Metrics

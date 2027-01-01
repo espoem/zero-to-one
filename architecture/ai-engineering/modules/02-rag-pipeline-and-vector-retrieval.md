@@ -89,6 +89,98 @@ Reported benchmark impact across diverse corpora:
 - Contextual Embeddings + Contextual BM25 reduced failure rate by **`49%`**.
 - Adding Stage 2 Cross-Encoder Reranking pushed failure reduction to **`67%`**.
 
+### 4.2 Parsing Before Chunking: Keep the Row With Its Value
+
+The index sees only the text that the parser returns. If the parser loses a relation, no chunk size, embedding model or prompt brings it back. Tables lose the most, because their meaning is in the position of a cell.
+
+| Plan    | Requests per minute | Above the limit |
+| :------ | ------------------: | :-------------- |
+| Starter |                  60 | rejected        |
+| Team    |                 600 | billed          |
+| Scale   |                6000 | billed          |
+
+A parser that reads only characters returns `Plan Requests per minute Above the limit Starter 60 rejected Team 600 billed Scale 6000 billed`. If the chunk ends after `Team`, the next chunk starts with `600 billed Scale 6000 billed`. A model that reads this chunk can give the limit of Team to Scale.
+
+![A table, its flat text cut into two chunks, and one sentence for each row](../assets/02-table-row-keeps-its-value.svg)
+
+Three ways to store a table keep the relation:
+
+| Stored form | Good for | Limit |
+| :-- | :-- | :-- |
+| Markdown or HTML, with the header repeated in each part of a long table | The model reads the table itself | A question in full sentences matches a grid of numbers badly |
+| One sentence for each row | A question about one row | Many short chunks; a merged cell must be resolved first |
+| A short description in the index, the full table in the prompt | A question that compares rows | The description must name what the table contains |
+
+For a sum or an average over many rows, use none of them. Load the table into a database and query it ([Module 03 §5.1](03-advanced-rag-patterns.md#51-rag-over-structured-data-text-to-sql)).
+
+[`tableToRowSentences`](../examples/lib/09-table-rows.ts) builds the second form and rejects a row with a missing cell, because a shifted value is worse than an error. Docling repeats the table header in each chunk by default (`repeat_table_header`, [chunking documentation](https://docling-project.github.io/docling/concepts/chunking/)).
+
+Other damage has its own signal. Read some parsed pages before you tune anything else:
+
+| Signal in the parsed text | Cause | Fix |
+| :-- | :-- | :-- |
+| Sentences change their topic in the middle | Two columns were read as one line | A parser that detects the layout |
+| The same line is in every chunk | Page headers and footers | Remove lines that repeat on most pages |
+| A page has no text | The page is a scan | OCR, and keep a link to the page image |
+
+### 4.3 Keeping the Index Equal to the Sources
+
+An index is a copy, and a copy gets old. A search for a deleted policy still returns its chunks, and the answer looks correct. The synchronization compares two lists: what the index remembers about each document, and what the sources contain now.
+
+One hash of the text is not enough. Two values for each document separate expensive work from urgent work:
+
+| Value | Contains | If it changes |
+| :-- | :-- | :-- |
+| `content` | The embedded text, with a title or a context prefix, and the versions of the parser, chunker and embedding model | Build the chunks and vectors again |
+| `access` | The groups that may read the document, sorted | Write only the filter fields of the chunks |
+
+Without the versions in `content`, a better parser changes nothing, because every document looks unchanged. Without `access`, a document that only the legal team may read now stays visible to everyone, because its text did not change.
+
+```mermaid
+flowchart TD
+  D["Document ID from the index or the sources"] --> S{"In the sources?"}
+  S -->|"no"| Del["delete its chunks"]
+  S -->|"yes"| I{"In the index?"}
+  I -->|"no"| E["embed"]
+  I -->|"yes"| A{"access changed?"}
+  A -->|"yes"| U["write the filter fields"] --> C{"content changed?"}
+  A -->|"no"| C
+  C -->|"yes"| E
+  C -->|"no"| K["nothing more to do"]
+  classDef stop fill:#fef2f2,stroke:#dc2626,color:#991b1b
+  classDef work fill:#f0fdf9,stroke:#0f766e,color:#065f46
+  class Del,U stop
+  class E work
+```
+
+<!-- algorithm: PLAN_INDEX_SYNC lib=../examples/lib/10-index-sync.ts#planIndexSync -->
+
+```text
+PLAN_INDEX_SYNC(stored, sources, max_delete_share)
+1  deletes ← [id in stored if id ∉ sources]
+2  if |deletes| > max_delete_share · |stored|: error "too many deletes"
+3  access_updates ← []; embeds ← []
+4  for each (id, record) in sources
+5      // invariant: every source seen so far is unchanged in stored, or has a step that makes it equal
+6      old ← stored.get(id)
+7      if old exists and old.access ≠ record.access: append (id, record.access) to access_updates
+8      if old is missing or old.content ≠ record.content: append (id, record) to embeds
+9  return deletes + access_updates + embeds
+```
+
+The plan takes $O(|stored| + |sources|)$ time and space. The function only compares; a worker carries out the steps and, after each one, stores only what that step changed. An access update stores the new `access` and keeps the old `content`, or a stop before the embedding would hide the changed text from the next run.
+
+**Optimizations:** The comparison of two hashes saves the embedding calls for unchanged documents. The price is that every source must be read on each full run, so large sources use change events between the full runs. Deletes and access updates come first, because they close a leak and cost little. The order costs nothing, but a new document waits until they are done. Implemented in [`examples/lib/10-index-sync.ts`](../examples/lib/10-index-sync.ts) (`planIndexSync`).
+
+Four rules make this safe in production:
+
+- **Write the record last.** If the worker stops after any step, the next run plans exactly the remaining steps. If it stops inside a step, that step runs again, so build each chunk ID from the document ID, the document version and the position. A repeated step then overwrites its own partial work and never the chunks of an earlier version.
+- **Do not trust an empty list.** A failed login or an expired token can return zero documents, and a plan from that list deletes the index. `max_delete_share` stops the run. LangChain warns about the same trap: with `cleanup="full"`, the loader must return the entire data set ([indexing API](https://reference.langchain.com/python/langchain-core/indexing/api/index)).
+- **Check that deletion works.** Azure AI Search does not notice a deleted blob by itself. It needs a soft-delete policy that exists before the first indexer run ([documentation](https://learn.microsoft.com/en-us/azure/search/search-how-to-index-azure-blob-changed-deleted)). Delete one test document and search for it.
+- **Hide the change between old and new chunks.** If you add the new chunks before you delete the old ones, a search can return both versions. If you delete first, a search can return nothing. Replace them in one transaction where the store has one. Otherwise, give each chunk a document version, search only for the current version, and change that version after all new chunks are stored.
+
+A cached answer is another copy of the document. Delete the cached answers that used it in the same step.
+
 ---
 
 ## 5. Metadata Filtering: Pre-Filter vs. Post-Filter Selectivity Trap
@@ -176,10 +268,17 @@ An internal HR/legal assistant indexed `2.4M` policy chunks across `180` subsidi
 - **Mechanism and observable signal:** Truncated prefixes lose unit norm ($\|\mathbf{v}_{1:m}\|_2 < 1$), biasing dot-product scores toward whichever vectors retain higher residual norm in early coordinates; cosine equivalence breaks and `Context Precision@K` drops sharply with zero runtime errors.
 - **Production practice and trade-off:** Treat `(embedding_model, dimension, normalization_mode)` as one immutable index contract, enforce L2 renormalization on truncated slices in both ingest and query paths when the provider does not auto-normalize, and migrate via shadow `index_v2` swaps; trade extra CPU normalization and shadow storage for exact cosine-order parity.
 
+**Case 3: A permission change that the index never sees**
+
+- **Naive assumption / failure mode:** The ingestion job compares a hash of the text and skips every document with the same hash, which looks like a pure saving.
+- **Mechanism and observable signal:** A document is restricted to one team, but its text is the same, so the chunks keep the old reader groups; a user without access still gets its content, and the job reports "0 changed".
+- **Production practice and trade-off:** Keep a second hash for the access fields and write only those fields when it changes, as [`../examples/10-index-sync.test.ts`](../examples/10-index-sync.test.ts) › `"a change of the readers is written without a new embedding"` shows; the trade-off is that the job must also read the permissions of every source.
+
 ## Expert and Niche Boundary Cases
 
 - **RRF smoothing-constant ceiling and raw-score invariance — Trigger:** Combining ranked lists whose raw lexical and dense scores differ by orders of magnitude or invert relative scale. **Observable signal:** Each list contributes strictly at most `1 / (k + 1)` per document and higher ordinal ranks strictly dominate lower ranks regardless of raw score magnitude. **Blast radius:** Misconfigured `k` values (too small) over-weight rank-1 outliers and starve consensus hits appearing at ranks 2–4 across both retrievers. **Decision/containment rule:** Keep `k = 60` as the uncalibrated default and validate any alternate `k` on golden `Context Recall@K` and `Context Precision@K` rather than raw score curves. Proof: [`../examples/01-rag-hybrid-and-eval.test.ts`](../examples/01-rag-hybrid-and-eval.test.ts) › `"proves RRF scores are strictly bounded and monotone with rank"` — asserts across randomized prefixes, gaps, and `k` that a better-ranked item always scores strictly higher than a worse-ranked item and stays at or below `1 / (k + 1) + 1e-12`.
 - **HNSW graph disconnection under ultra-low filter selectivity — Trigger:** Evaluating metadata bitset pushdown inside an HNSW graph when the caller's tenant/ACL filter matches well under `~0.5%–1%` of indexed vectors. **Observable signal:** Graph traversal exhausts `ef_search` hops before collecting $K$ matching neighbors, returning short result pages despite existing matching chunks. **Blast radius:** Rare tenants silently lose recall and receive spurious `"I don't know"` responses even with pushdown enabled. **Decision/containment rule:** Configure automatic exact-scan fallback (or dedicated tenant partitions for large/isolated tenants) when estimated selectivity falls below the engine's connectivity knee; see [§5](#5-metadata-filtering-pre-filter-vs-post-filter-selectivity-trap). Proof: non-executable — HNSW graph fragmentation requires a vector-index engine benchmark beyond the exact brute-force array fixture in `../examples/`.
+- **Plan from a partial source list — Trigger:** The listing of the sources ends early or returns nothing, without an error. **Observable signal:** The number of planned deletes jumps, and answers change to "no evidence" soon after the run. **Blast radius:** The whole index, until all documents are embedded again. **Decision/containment rule:** Limit the share of deletes in one run and let a person approve more; see [§4.3](#43-keeping-the-index-equal-to-the-sources). Proof: [`../examples/10-index-sync.test.ts`](../examples/10-index-sync.test.ts) › `"an empty source list does not empty the index"` — asserts that a plan with 2 of 2 deletes is refused and that 1 of 2 passes at a limit of 0.5.
 - **Tokenizer analyzer mismatch splitting identifiers across ingest and query — Trigger:** Indexing `SKU-9482-X` or `ERR_OOM_KILLED` with one lexical tokenizer (splitting on hyphens/underscores) while preprocessing queries with a different normalizer. **Observable signal:** Dense recall stays normal while BM25 emits zero hits for exact code/SKU tokens that exist verbatim in stored documents. **Blast radius:** Hybrid search degenerates silently into dense-only retrieval for exact-match queries. **Decision/containment rule:** Share one canonical analyzer definition between index and query time and include exact-identifier regression queries in CI evals; see [§6](#6-hybrid-search-bm25--dense--reciprocal-rank-fusion-rrf). Proof: non-executable — multi-engine analyzer configuration lives in the search-store runtime outside `../examples/`.
 
 ## Continuity
@@ -231,5 +330,21 @@ Fixed or recursive chunks frequently lose identifying pronouns, entity names, da
 <details><summary>Answer</summary>
 
 Different embedding models (or even major versions like `gemini-embedding-001` vs. `gemini-embedding-2`) learn distinct latent coordinate rotations and metric spaces. Querying `v1` document vectors with `v2` query vectors produces meaningless cosine distances; migrations require dual-writing to a parallel `index_v2` and atomically swapping read aliases once backfilled.
+
+</details>
+
+### Question 6: A document was updated, but the assistant still gives the old answer. Where do you look?
+
+<details><summary>Answer</summary>
+
+Search the index by document ID and look at the stored version. If only old chunks are there, the sync missed the change: a lost event, or a fingerprint that does not contain what changed. If old and new chunks are there, the replacement did not delete the old ones or the search does not filter by the current version. If only new chunks are there, the old answer comes from a cache. See [§4.3](#43-keeping-the-index-equal-to-the-sources).
+
+</details>
+
+### Question 7: How do you prepare a table for retrieval?
+
+<details><summary>Answer</summary>
+
+Keep the relation of row, column and value. Store the table as Markdown or HTML with a repeated header, or as one sentence for each row, or search a description and send the full table to the model. Choose by the question: one row, or a comparison of rows. For totals, query a database instead. See [§4.2](#42-parsing-before-chunking-keep-the-row-with-its-value).
 
 </details>
