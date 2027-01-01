@@ -266,6 +266,7 @@ A **Deployment** manages stateless applications by declaratively controlling und
 - **RollingUpdate Parameters**:
   - `maxSurge`: The maximum number of pods that can be created above the desired replica count during an update (e.g., `25%` or `1`).
   - `maxUnavailable`: The maximum number of pods that can be unavailable during the update (e.g., `0` or `25%`).
+- **Recreate**: `spec.strategy.type: Recreate` stops all old Pods and waits until they are gone before it creates the first new one. The service is down in between. Use it when two versions must not run together, for example when the new version changes the data to a format that the old one cannot read. This order holds only for updates: a Pod that you delete by hand is replaced at once, even while the old one still terminates ([Deployment documentation](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#recreate-deployment)).
 
 $$\text{Max Allowed Pods} = \text{Replicas} + \text{maxSurge}$$ $$\text{Min Available Pods} = \text{Replicas} - \text{maxUnavailable}$$
 
