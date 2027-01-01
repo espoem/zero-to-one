@@ -172,12 +172,13 @@ The plan takes $O(|stored| + |sources|)$ time and space. The function only compa
 
 **Optimizations:** The comparison of two hashes saves the embedding calls for unchanged documents. The price is that every source must be read on each full run, so large sources use change events between the full runs. Deletes and access updates come first, because they close a leak and cost little. The order costs nothing, but a new document waits until they are done. Implemented in [`examples/lib/10-index-sync.ts`](../examples/lib/10-index-sync.ts) (`planIndexSync`).
 
-Four rules make this safe in production:
+Five rules make this safe in production:
 
-- **Write the record last.** If the worker stops after any step, the next run plans exactly the remaining steps. If it stops inside a step, that step runs again, so build each chunk ID from the document ID, the document version and the position. A repeated step then overwrites its own partial work and never the chunks of an earlier version.
+- **Write the record last.** If the worker stops after any step, the next run plans exactly the remaining steps. If it stops inside a step, that step runs again, so build each chunk ID from the document ID, the `content` hash and the position. A repeated step then overwrites its own partial work and never the chunks that are in use. A version number of the document is not enough: a new chunker changes the chunks while that number stays the same.
 - **Do not trust an empty list.** A failed login or an expired token can return zero documents, and a plan from that list deletes the index. `max_delete_share` stops the run. LangChain warns about the same trap: with `cleanup="full"`, the loader must return the entire data set ([indexing API](https://reference.langchain.com/python/langchain-core/indexing/api/index)).
 - **Check that deletion works.** Azure AI Search does not notice a deleted blob by itself. It needs a soft-delete policy that exists before the first indexer run ([documentation](https://learn.microsoft.com/en-us/azure/search/search-how-to-index-azure-blob-changed-deleted)). Delete one test document and search for it.
-- **Hide the change between old and new chunks.** If you add the new chunks before you delete the old ones, a search can return both versions. If you delete first, a search can return nothing. Replace them in one transaction where the store has one. Otherwise, give each chunk a document version, search only for the current version, and change that version after all new chunks are stored.
+- **Hide the change between old and new chunks.** If you add the new chunks before you delete the old ones, a search can return both versions. If you delete first, a search can return nothing. Replace them in one transaction where the store has one. Otherwise, store the `content` hash with each chunk and keep one record for each document with its current hash. Write all new chunks, change that one record, then delete the old chunks. A search asks for more results than it needs and drops those whose hash is not the current one. A mark on every chunk would not help, because many marks cannot change in one step.
+- **Build a new index for a new embedding model.** It changes the `content` of every document, and vectors of two models cannot be compared ([§2.1](#21-dense-semantic-geometry-and-re-embedding-rules)). Start a second index with an empty list of stored records, fill it, then switch the searches to it. Never run the plan for the new model against the live index.
 
 A cached answer is another copy of the document. Delete the cached answers that used it in the same step.
 
@@ -337,7 +338,7 @@ Different embedding models (or even major versions like `gemini-embedding-001` v
 
 <details><summary>Answer</summary>
 
-Search the index by document ID and look at the stored version. If only old chunks are there, the sync missed the change: a lost event, or a fingerprint that does not contain what changed. If old and new chunks are there, the replacement did not delete the old ones or the search does not filter by the current version. If only new chunks are there, the old answer comes from a cache. See [§4.3](#43-keeping-the-index-equal-to-the-sources).
+Search the index by document ID and look at the stored `content` hash. If only old chunks are there, the sync missed the change: a lost event, or a fingerprint that does not contain what changed. If old and new chunks are there, the replacement did not delete the old ones or the search does not filter by the current hash. If only new chunks are there, the old answer comes from a cache. See [§4.3](#43-keeping-the-index-equal-to-the-sources).
 
 </details>
 

@@ -38,7 +38,7 @@ Pipeline stages: `Ingest → Chunk → Embed → Store → Retrieve → Generate
 
 **Before chunking:** keep each table value with its row and column (Markdown with a repeated header, one sentence for each row, or a description that points to the full table).
 
-**Index sync:** one hash for the embedded text and the pipeline versions, one for the reader groups. Remove missing documents and update access before you embed, limit the share of deletes, write the record last, and search only the current version.
+**Index sync:** one hash for the embedded text and the pipeline versions, one for the reader groups. Remove missing documents and update access before you embed, limit the share of deletes, write the record last, and drop found chunks whose hash is not the current one. A new embedding model needs a new index.
 
 **Adaptive retrieval, by time of decision:** Adaptive-RAG routes the query before retrieval (none, one step, several steps); Self-RAG decides during generation with trained tokens; CRAG grades documents after retrieval. A wrong no-retrieval route fails silently, so log and evaluate each route.
 
