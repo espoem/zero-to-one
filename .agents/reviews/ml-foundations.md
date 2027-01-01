@@ -29,3 +29,8 @@
 - tla: not applicable — both functions are pure calculations without a protocol or shared state; the falling inertia is a property test.
 - Neon (`gemini-4-neon-medium`): six findings in two readings of the module (number of methods, two errors in pseudocode, how boosting differs from a forest outside the known range, the score of an SVM), then `verdict: pass`. One finding in the questions (what shuffled folds hide), fixed.
 - Tests: 57 TypeScript and 56 Python tests pass.
+
+## Attention with numbers and the causal mask · 2027-01-01
+
+- M04 §1.1, with `examples/ts/lib/04-attention.ts`, `examples/py/attention.py` and a picture of the weights with and without the mask. The glossary has no entry for the causal mask, because no Czech source for the term was found.
+- tla: not applicable — `04-attention.ts` is a pure calculation without state.

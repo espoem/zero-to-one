@@ -51,3 +51,8 @@ Findings outside this change:
 - M06 §4: from a pilot to daily use, with the limits of 50 cases. M02 §5.1: key of an embedding cache. M03 §5: the name RAG-Fusion.
 - `Q-AIE-086` to `Q-AIE-089`.
 - tla: not applicable — `08-retrieval-evaluation.ts` has pure functions without state.
+
+## Tables before chunking and index synchronization · 2027-01-01
+
+- M02 §4.2 and §4.3, with `examples/lib/09-table-rows.ts` and `examples/lib/10-index-sync.ts`. The numbered index in M03 pointed to old section numbers of M02 and is corrected.
+- tla: not applicable — `09-table-rows.ts` is a pure function; `planIndexSync` is a pure comparison, and a property test stops the worker after every step and checks that the next run finishes.
