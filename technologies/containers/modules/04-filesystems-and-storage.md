@@ -48,6 +48,58 @@ An OverlayFS mount requires four distinct directory paths specified during the `
    - **Crucial Kernel Invariant**: `workdir` and `upperdir` **must reside on the exact same underlying filesystem** (same mount and superblock). If they reside on different filesystems, invoking `mount -t overlay` fails immediately with `EXDEV` ("Invalid cross-device link").
 4. **`merged`**: The target mount point directory where the unified VFS tree is presented to the container's mount namespace.
 
+### 1.2 Names, Inodes, Links and Permission Bits
+
+OverlayFS, volumes and the failures in this module build on ordinary Linux files. A file is an **inode**: its data, owner, mode and a count of names. A name is only an entry in a directory that points to an inode.
+
+```mermaid
+flowchart LR
+  subgraph names["Names in directories"]
+    A["report"]
+    B["copy (hard link)"]
+    C["latest (symbolic link)"]
+  end
+  I["inode 84<br/>2 names, data: v1"]
+  L["inode 91<br/>stores the path: report"]
+  A --> I
+  B --> I
+  C --> L
+  L -.->|"looked up by name on each use"| A
+  classDef file fill:#f0fdf9,stroke:#0f766e,color:#065f46
+  classDef link fill:#fffbeb,stroke:#b45309,color:#78350f
+  class I file
+  class L link
+```
+
+|  | Hard link (`ln a b`) | Symbolic link (`ln -s a b`) |
+| :-- | :-- | :-- |
+| What it is | A second name for the same inode | A file of its own that stores a path |
+| After `rm a` | The data stays under `b` | `b` points to nothing (`ENOENT`) |
+| After `a` is replaced by `mv new a` | `b` keeps the old content | `b` shows the new content |
+| Another filesystem | Not possible (`EXDEV`) | Possible |
+| A directory | Not possible | Possible |
+
+Two surprises in containers come from the difference between a name and an inode:
+
+- **A bind mount of one file holds the inode.** Editors and deployment tools often write a new file and rename it over the old one, so the name gets a new inode. The container still reads the old content. Write in place, or mount the directory instead of the file.
+- **Copy-up separates hard links.** If two names share an inode in a lower layer and the container writes to one of them, also in place, only that name is copied to the upper layer. The other name keeps the old data, unless the overlay is mounted with `index=on` ([kernel documentation](https://docs.kernel.org/filesystems/overlayfs.html)).
+
+Both were checked on Linux 7.2 with `mount --bind` and with an overlay that used `index=off`.
+
+The mode has three groups of three bits: owner, group, others. Only the first group that matches the process counts. In `chmod 640`, `6` is read and write (4 + 2) for the owner, `4` is read for the group, and `0` is nothing for others. The bits mean different things for files and directories:
+
+|   Bit   | On a file           | On a directory                                     |
+| :-----: | :------------------ | :------------------------------------------------- |
+| `r` (4) | Read the content    | List the names                                     |
+| `w` (2) | Change the content  | Together with `x`: create, rename and delete names |
+| `x` (1) | Run it as a program | Reach the files inside                             |
+
+So the right to delete a file comes from its directory, not from the file: a user can delete a read-only file in a directory that they may write to. The **sticky bit** (`1000`) on a shared directory such as `/tmp` limits this to the owner of the file, the owner of the directory and privileged processes. The **set-user-ID bit** (`4000`) runs a program with the rights of its owner; [Module 12](12-security-and-supply-chain.md#the-no-new-privileges-flag-pr_set_no_new_privs) shows how a container blocks it.
+
+A program asks for a mode when it creates a file, and the **umask** of the process removes bits from it: `666` with the umask `027` gives `640`. A volume that one container writes and another reads often fails here, because the group gets fewer rights than expected.
+
+The link, rename, umask and directory rules are executed in [`04-names-links-and-permissions.test.ts`](../examples/ts/04-names-links-and-permissions.test.ts). Sources: [`inode(7)`](https://man7.org/linux/man-pages/man7/inode.7.html), [`link(2)`](https://man7.org/linux/man-pages/man2/link.2.html), [`symlink(7)`](https://man7.org/linux/man-pages/man7/symlink.7.html), [`path_resolution(7)`](https://man7.org/linux/man-pages/man7/path_resolution.7.html), [`umask(2)`](https://man7.org/linux/man-pages/man2/umask.2.html).
+
 ---
 
 ## 2. OverlayFS Mechanics: Copy-Up, Whiteouts, and Opaque Directories
@@ -440,6 +492,12 @@ Sources: [Docker daemon data directory](https://docs.docker.com/engine/daemon/),
 - **Mechanism and observable signal:** The container starts once metadata is available while file bytes are fetched on demand through range requests; the first access to a binary or shared library blocks on network round trips, observable as low startup time followed by a first-request latency spike and range-request traffic.
 - **Production practice and trade-off:** Prefetch or eagerly pull the hot layers for latency-sensitive services and reserve lazy pulling for cold or scale-to-zero workloads, trading pull time for predictable first-request latency.
 
+**Case 4: A mounted configuration file never changes**
+
+- **Naive assumption / failure mode:** A single host file is mounted into a container, and an update of the host file should be visible at once, as it was in the first test with `echo >`.
+- **Mechanism and observable signal:** The deployment tool writes a new file and renames it over the old one; the mount still holds the old inode, so `cat` shows new content on the host and old content in the container, and `stat -c %i` prints two different inode numbers.
+- **Production practice and trade-off:** Mount the directory, so that each lookup uses the name, or recreate the container after each change; a mounted directory also exposes its other files to the container.
+
 ## Expert and Niche Boundary Cases
 
 - **Upper layer precedence order — Trigger:** the same path exists in upperdir and several lower layers. **Observable signal:** reads return the upperdir copy first, then the leftmost matching lower layer, and missing paths return null. **Blast radius:** wrong precedence silently serves stale configuration or binaries from a lower image layer. **Decision/containment rule:** rely on ordered lowerdir lists and verify merge precedence whenever a snapshotter composes layers. Proof: [`../examples/ts/04-filesystems-and-storage.test.ts`](../examples/ts/04-filesystems-and-storage.test.ts) › `"overlayfs layer resolution: upperdir overrides lowerdirs in top-to-bottom order"` — the test asserts upper copy wins, middle layer shadows base, base survives, and missing paths return null.
@@ -506,6 +564,12 @@ Legacy Docker graph drivers coupled image layer management, layer downloading, a
 Configuring `readOnlyRootFilesystem: true` instructs the container runtime to mount the root OverlayFS filesystem (`/`) without an active, writable `upperdir`. Any attempt by an attacker or malware to modify system binaries, install rootkits, inject persistence scripts into `/etc`, or alter shared libraries is immediately rejected by the kernel with `EROFS` ("Read-only file system"). However, applications that require write access for temporary files, caches, or logs must explicitly define and mount external writable volumes (such as `emptyDir` or `tmpfs` at `/tmp` and `/var/run`), forcing explicit architectural boundaries around mutable state.
 </details>
 
+<details><summary>8. What is the difference between a hard link and a symbolic link, and which one shows the new file after a replacement by rename?</summary>
+
+A hard link is another name for the same inode, so the data stays until the last name is gone and no process has the file open. A symbolic link is a separate file that stores a path, and the path is looked up on each use. If a new file is renamed over the original name, the hard link still points to the old inode and shows the old content. The symbolic link finds the new file. See [§1.2](#12-names-inodes-links-and-permission-bits).
+
+</details>
+
 ---
 
 ## 11. Proof Map and Verification
@@ -516,4 +580,5 @@ The formal storage behaviors, OverlayFS directory resolution rules, and algorith
 - **Copy-Up Performance and Space Modeling**: Tests simulate the latency and storage amplification of synchronous copy-up operations on files of varying sizes, proving the necessity of external volume mounts for mutable database workloads.
 - **Idmapped Mount Translation Matrix**: Tests validate VFS mapping models, asserting that UID 1000 host permissions map bidirectionally to UID 0 container execution without physical inode modification.
 - **Unlinked Open File**: A test removes the name of an open file and asserts that the link count is 0 while the data stays allocated and readable until the descriptor closes. The shell commands in [§9.5](#95-triage-of-a-full-host-disk) are not executed.
+- **Names, Links and Permission Bits**: [`04-names-links-and-permissions.test.ts`](../examples/ts/04-names-links-and-permissions.test.ts) runs on real files in a temporary directory. The overlay and bind-mount behavior in [§1.2](#12-names-inodes-links-and-permission-bits) needs root on Linux and is not part of the suite.
 - **SELinux Context Validation**: Tests verify that `:z` and `:Z` label transformations correctly apply shared and exclusive category constraints, preventing host directory contamination.
