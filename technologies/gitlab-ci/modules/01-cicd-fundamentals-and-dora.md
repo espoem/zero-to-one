@@ -333,10 +333,10 @@ flowchart TD
     subgraph ThroughputMetrics["Throughput Metrics (Velocity)"]
         DF["Deployment Frequency (DF)"]
         LTFC["Lead Time for Changes (LTFC)"]
+        FDRT["Failed Deployment Recovery Time (ex-MTTR)"]
     end
 
-    subgraph StabilityMetrics["Stability Metrics (Quality)"]
-        MTTR["Failed Deployment Recovery Time (ex-MTTR)"]
+    subgraph StabilityMetrics["Instability Metrics (Quality)"]
         CFR["Change Failure Rate (CFR)"]
         RWR["Deployment Rework Rate (RWR)"]
     end
