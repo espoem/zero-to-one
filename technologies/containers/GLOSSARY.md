@@ -32,6 +32,8 @@ This glossary defines core terminology for Linux kernel primitives, OCI specific
 | **Copy-on-Write (CoW)** | **Kopírování při zápisu (copy-on-write)** | A resource management optimization where multiple callers or forked processes share identical memory or storage pages until a mutation triggers a private page copy. | Operating Systems & Storage Engines |
 | **Whiteout File** | **Maskovací soubor výmazu (whiteout file)** | A special character device or opaque attribute used by union filesystems to signal that a file present in a lower layer has been deleted. | OverlayFS Specification |
 | **Inode** | **I-uzel (inode)** | The filesystem record of one file; a filesystem can run out of inodes while data blocks are still free. | `df(1)` |
+| **Hard Link** | **Pevný odkaz (hard link)** | Another name for the same inode; the data stays until the last name is removed and no process has the file open. | `link(2)` |
+| **Symbolic Link** | **Symbolický odkaz (symbolic link)** | A separate file that stores a path, which is looked up on each use. | `symlink(7)` |
 | **Unlinked Open File** | **Smazaný, ale stále otevřený soubor** | A file with no name left whose data stays allocated until the last descriptor closes. | `unlink(2)` |
 | **Idmapped Mount** | **Připojení s mapovanými ID (idmapped mount)** | A VFS mount feature allowing files and directories to be accessed with translated UIDs and GIDs without altering underlying on-disk ownership. | Linux Kernel VFS Documentation |
 | **Image Manifest** | **Manifest obrazu (image manifest)** | An OCI document listing the content-addressable layers, configuration blob, and media types that compose a specific container image. | OCI Image Specification |

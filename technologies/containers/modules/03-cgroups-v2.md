@@ -398,6 +398,26 @@ CFS-ENFORCE-BANDWIDTH-QUOTA(cgroup, periodLengthUs, quotaLimitUs)
 - **Root Cause**: The orchestrator or runtime configured a restrictive `pids.max` (e.g., `pids.max: 100`). The application spawned background worker threads or child processes that exceeded this cap. Subsequent `fork(2)` and `clone(2)` system calls failed immediately.
 - **Remediation**: Monitor `pids.events` for `max` increments. Baseline thread and process consumption under peak load before setting hard PID limits.
 
+### 9.5 Triage of a Busy Host
+
+A busy server can lack CPU time, wait for the disk, lose time to other virtual machines, or only run a throttled container. Separate these causes before you restart or scale anything:
+
+1. **Is it the CPU at all?** `uptime` shows the load average. Linux counts processes that run or wait for a CPU and also those that wait for disk I/O ([`proc_loadavg(5)`](https://man7.org/linux/man-pages/man5/proc_loadavg.5.html)), so a high load with an idle CPU points to the disk. Compare the number with the CPU count from `nproc`.
+2. **Where does the time go?** Run `vmstat 1 5` and skip the first line, which is an average since the boot.
+
+   | Column | High value means | Next step |
+   | :-- | :-- | :-- |
+   | `r` above the CPU count | Processes wait for a CPU | Find the process (step 3) |
+   | `us` | Program code | Profile the process |
+   | `sy` | Kernel code, for example many system calls | Look at the system calls and the network traffic |
+   | `wa` and `b` | Waiting for I/O | Look at the disk, not at the CPU |
+   | `st` | The hypervisor gave the time to another virtual machine | Change the machine type or the host |
+
+3. **Which process, and which container?** `top` sorts by CPU use, and `H` shows single threads. `cat /proc/<pid>/cgroup` names the control group, which leads to the container or the systemd service.
+4. **Is the container only throttled?** If the host has free CPU and one container is slow, read `nr_throttled` and `throttled_usec` in its `cpu.stat` twice, some seconds apart ([§2.2](#22-the-cpu-controller-cpu)). Both count from the start of the group, so one value says nothing about now. If they rise, the limit is the cause and not the host.
+
+These commands are not executed by the tests of this module.
+
 ---
 
 ## Study Cases: Common Failure Modes vs. Production Practice
