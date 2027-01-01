@@ -3289,13 +3289,13 @@ During an outage, an engineer wants to rebuild the last good commit, whose artif
 A release writes the columns `price` and `price_minor` and reads only the new one. The release before it knows only `price`. Which two statements are correct?
 
 - A) While both columns exist and the new release fills both, the older release can be promoted again.
-- B) The removal of `price` belongs into the same release, so that the two columns cannot differ.
+- B) The removal of `price` belongs in the same release, so that the two columns cannot differ.
 - C) The removal of `price` ends the possibility to go back to the older release.
 - D) A rollback also repairs the values that the new release wrote wrongly.
 
 <details><summary>Answer</summary>
 
-**A, C.** A release can run only with a schema that it works with. Two columns keep both directions open; the removal closes one, so it waits for a later release.
+**A, C.** A release can run only with a schema that it works with. Two columns keep both directions open; the removal closes one. It also needs a further release first, because the release in the question still writes `price`.
 
 - Why not B: Then the first error of the new release has no way back.
 - Why not D: A rollback changes the program. Wrong records stay until somebody repairs them.
