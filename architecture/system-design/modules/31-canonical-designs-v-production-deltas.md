@@ -221,6 +221,7 @@ The distinctions that earn marks: **batching ≠ coalescing** (distinct keys sha
 ## Continuity
 
 - **Previous module:** [Module 30: Design Vocabulary II](30-design-vocabulary-ii-product-interface-ux.md) supplies the presence, polling, and perceptual vocabulary that §4's regime switch exercises at production scale.
+- **Next module:** [Module 32: From a Commit to Production, Through an Incident, to Its Causes](32-delivery-incidents-and-causes.md) follows one change to such a design through its release, an outage and the review.
 - **Study path:** [STUDY-PATH.md — Stop 7 practice shelf](../STUDY-PATH.md#stop-7-practice-shelf-by-archetype) places this module on the **Case studies and production deltas** archetype route; its mastery-ladder row is in [§2.2](../STUDY-PATH.md#22-practice-shelf-modules-19).
 - **Cross-track ownership:** [containers · Module 12 §3: System Call Filtering via Seccomp](../../../technologies/containers/modules/12-security-and-supply-chain.md#3-system-call-filtering-via-seccomp-seccomp2) owns seccomp mechanics for the judge sandbox in §3; this module adds only the pool, harness, and surge composition around it.
 - **Cross-track ownership:** [distributed-systems · Module 11 §1: Strong Eventual Consistency (SEC) and the Semilattice Axioms](../../../architecture/distributed-systems/modules/11-conflict-free-replicated-data-types-crdts.md#1-strong-eventual-consistency-sec-and-the-semilattice-axioms) owns CRDT formalism behind §7; this module adds only the server-ordered simplification Figma's topology permits.

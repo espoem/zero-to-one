@@ -471,3 +471,17 @@ A reusable one-page markdown skeleton for structuring both 60-minute Staff/Princ
 | Reservation pool (§8) | Bounded unit rows + `SKIP LOCKED` claim in the ledger transaction; covering PK, `READ COMMITTED`, derived expiry | Pool cap illustratively 1,000 rows/item; holds are predicates `expires_at > NOW()` |
 | Disk-buffered job queue (§9) | Backlog on retention-bounded log; commit offset only after downstream write | Leader-only ack trades small loss risk for latency; shadow double-write rollout |
 | Database proxy (§10) | Pool ≠ batch ≠ coalesce ≠ cache ≠ admission; name the bound for each | Cross-client pooling; batch flush timer-or-size; per-use-case fair queues |
+
+## 11. Delivery and Incidents (Module 32)
+
+| Question | Rule |
+| --- | --- |
+| What may run in production? | A digest with its own evidence that works with the current schema |
+| What is a rollback? | The promotion of an older digest, without a build |
+| When does the way back close? | When the old column is removed; do it in a later release |
+| When to declare an incident? | Users see it, a second team is needed, data is at risk, or an hour passed without an explanation |
+| Who changes the system? | Only the operations role, and it announces each change |
+| Mitigated or resolved? | Mitigated: users are no longer affected. Resolved: the reason is gone |
+| Trigger, cause or detection? | Why now? Why could it happen? Why did we learn it late? |
+| Which action first? | One that breaks every minimal set of causes |
+| Recovery time? | Split into detect, declare, mitigate, repair; the mean of ten incidents says little |
