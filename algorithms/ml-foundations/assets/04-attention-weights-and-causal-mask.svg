@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" width="1200" height="520" role="img" aria-labelledby="title desc">
+<title id="title">The causal mask hides the tokens that come later</title>
+<desc id="desc">Two tables of attention weights for the tokens The, cat and sleeps. Without the mask, The gives 0.42 to itself, 0.16 to cat and 0.42 to sleeps. With the mask, The reads only itself, cat reads The and itself with 0.5 each, and sleeps reads all three with 0.24, 0.67 and 0.09. Every row sums to 1.</desc>
+<defs><style>.sans{font-family:ui-sans-serif,system-ui,-apple-system,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.serif{font-family:Georgia,"Times New Roman",serif}</style>
+<marker id="at" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/></marker>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"/></marker>
+<marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#57534e"/></marker>
+<marker id="am" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309"/></marker>
+</defs>
+<rect x="0" y="0" width="1200" height="520" rx="4" fill="#faf8f5" stroke="#e7e2d8" stroke-width="1"/>
+<text x="24" y="32" class="serif" font-size="20" font-weight="700" fill="#1c1917" text-anchor="start">The causal mask hides the tokens that come later</text>
+<text x="24" y="54" class="sans" font-size="14" font-weight="400" fill="#57534e" text-anchor="start">Each row shows how one token divides its attention. Every row sums to 1.</text>
+<line x1="24" y1="68" x2="1176" y2="68" stroke="#1c1917" stroke-width="1.6"/>
+<text x="60" y="104" class="sans" font-size="17" font-weight="700" fill="#1c1917" text-anchor="start">Without the mask</text>
+<text x="60" y="126" class="sans" font-size="14" font-weight="400" fill="#57534e" text-anchor="start">&quot;The&quot; reads two tokens that come after it</text>
+<text x="335" y="156" class="sans" font-size="13" font-weight="400" fill="#57534e" text-anchor="middle">keys</text>
+<text x="225" y="180" class="mono" font-size="14" font-weight="700" fill="#1c1917" text-anchor="middle">The</text>
+<text x="335" y="180" class="mono" font-size="14" font-weight="700" fill="#1c1917" text-anchor="middle">cat</text>
+<text x="445" y="180" class="mono" font-size="14" font-weight="700" fill="#1c1917" text-anchor="middle">sleeps</text>
+<text x="158" y="232" class="mono" font-size="14" font-weight="700" fill="#1c1917" text-anchor="end">The</text>
+<rect x="170" y="192" width="106" height="66" rx="4" fill="#a3cac7" stroke="#0f766e" stroke-width="1"/>
+<text x="223" y="232" class="mono" font-size="16" font-weight="700" fill="#1c1917" text-anchor="middle">0.422</text>
+<rect x="280" y="192" width="106" height="66" rx="4" fill="#ddebea" stroke="#dc2626" stroke-width="2.5"/>
+<text x="333" y="232" class="mono" font-size="16" font-weight="700" fill="#1c1917" text-anchor="middle">0.155</text>
+<rect x="390" y="192" width="106" height="66" rx="4" fill="#a3cac7" stroke="#dc2626" stroke-width="2.5"/>
+<text x="443" y="232" class="mono" font-size="16" font-weight="700" fill="#1c1917" text-anchor="middle">0.422</text>
+<text x="158" y="302" class="mono" font-size="14" font-weight="700" fill="#1c1917" text-anchor="end">cat</text>
+<rect x="170" y="262" width="106" height="66" rx="4" fill="#b7d5d3" stroke="#0f766e" stroke-width="1"/>
+<text x="223" y="302" class="mono" font-size="16" font-weight="700" fill="#1c1917" text-anchor="middle">0.333</text>
+<rect x="280" y="262" width="106" height="66" rx="4" fill="#b7d5d3" stroke="#0f766e" stroke-width="1"/>
+<text x="333" y="302" class="mono" font-size="16" font-weight="700" fill="#1c1917" text-anchor="middle">0.333</text>
+<rect x="390" y="262" width="106" height="66" rx="4" fill="#b7d5d3" stroke="#dc2626" stroke-width="2.5"/>
+<text x="443" y="302" class="mono" font-size="16" font-weight="700" fill="#1c1917" text-anchor="middle">0.333</text>
+<text x="158" y="372" class="mono" font-size="14" font-weight="700" fill="#1c1917" text-anchor="end">sleeps</text>
+<rect x="170" y="332" width="106" height="66" rx="4" fill="#cae0df" stroke="#0f766e" stroke-width="1"/>
+<text x="223" y="372" class="mono" font-size="16" font-weight="700" fill="#1c1917" text-anchor="middle">0.245</text>
+<rect x="280" y="332" width="106" height="66" rx="4" fill="#6faca8" stroke="#0f766e" stroke-width="1"/>
+<text x="333" y="372" class="mono" font-size="16" font-weight="700" fill="#1c1917" text-anchor="middle">0.665</text>
+<rect x="390" y="332" width="106" height="66" rx="4" fill="#ebf3f3" stroke="#0f766e" stroke-width="1"/>
+<text x="443" y="372" class="mono" font-size="16" font-weight="700" fill="#1c1917" text-anchor="middle">0.090</text>
+<text x="60" y="206" class="sans" font-size="13" font-weight="400" fill="#57534e" text-anchor="start">queries</text>
+<text x="660" y="104" class="sans" font-size="17" font-weight="700" fill="#1c1917" text-anchor="start">With the mask</text>
+<text x="660" y="126" class="sans" font-size="14" font-weight="400" fill="#57534e" text-anchor="start">Each token reads only itself and earlier tokens</text>
+<text x="935" y="156" class="sans" font-size="13" font-weight="400" fill="#57534e" text-anchor="middle">keys</text>
+<text x="825" y="180" class="mono" font-size="14" font-weight="700" fill="#1c1917" text-anchor="middle">The</text>
+<text x="935" y="180" class="mono" font-size="14" font-weight="700" fill="#1c1917" text-anchor="middle">cat</text>
+<text x="1045" y="180" class="mono" font-size="14" font-weight="700" fill="#1c1917" text-anchor="middle">sleeps</text>
+<text x="758" y="232" class="mono" font-size="14" font-weight="700" fill="#1c1917" text-anchor="end">The</text>
+<rect x="770" y="192" width="106" height="66" rx="4" fill="#27837c" stroke="#0f766e" stroke-width="1"/>
+<text x="823" y="232" class="mono" font-size="16" font-weight="700" fill="#ffffff" text-anchor="middle">1.000</text>
+<rect x="880" y="192" width="106" height="66" rx="4" fill="#f5f1e8" stroke="#d6d0c4" stroke-width="1.2" stroke-dasharray="4 4"/>
+<text x="933" y="231" class="sans" font-size="13" font-weight="400" fill="#57534e" text-anchor="middle">hidden</text>
+<rect x="990" y="192" width="106" height="66" rx="4" fill="#f5f1e8" stroke="#d6d0c4" stroke-width="1.2" stroke-dasharray="4 4"/>
+<text x="1043" y="231" class="sans" font-size="13" font-weight="400" fill="#57534e" text-anchor="middle">hidden</text>
+<text x="758" y="302" class="mono" font-size="14" font-weight="700" fill="#1c1917" text-anchor="end">cat</text>
+<rect x="770" y="262" width="106" height="66" rx="4" fill="#93c1bd" stroke="#0f766e" stroke-width="1"/>
+<text x="823" y="302" class="mono" font-size="16" font-weight="700" fill="#1c1917" text-anchor="middle">0.500</text>
+<rect x="880" y="262" width="106" height="66" rx="4" fill="#93c1bd" stroke="#0f766e" stroke-width="1"/>
+<text x="933" y="302" class="mono" font-size="16" font-weight="700" fill="#1c1917" text-anchor="middle">0.500</text>
+<rect x="990" y="262" width="106" height="66" rx="4" fill="#f5f1e8" stroke="#d6d0c4" stroke-width="1.2" stroke-dasharray="4 4"/>
+<text x="1043" y="301" class="sans" font-size="13" font-weight="400" fill="#57534e" text-anchor="middle">hidden</text>
+<text x="758" y="372" class="mono" font-size="14" font-weight="700" fill="#1c1917" text-anchor="end">sleeps</text>
+<rect x="770" y="332" width="106" height="66" rx="4" fill="#cae0df" stroke="#0f766e" stroke-width="1"/>
+<text x="823" y="372" class="mono" font-size="16" font-weight="700" fill="#1c1917" text-anchor="middle">0.245</text>
+<rect x="880" y="332" width="106" height="66" rx="4" fill="#6faca8" stroke="#0f766e" stroke-width="1"/>
+<text x="933" y="372" class="mono" font-size="16" font-weight="700" fill="#1c1917" text-anchor="middle">0.665</text>
+<rect x="990" y="332" width="106" height="66" rx="4" fill="#ebf3f3" stroke="#0f766e" stroke-width="1"/>
+<text x="1043" y="372" class="mono" font-size="16" font-weight="700" fill="#1c1917" text-anchor="middle">0.090</text>
+<text x="660" y="206" class="sans" font-size="13" font-weight="400" fill="#57534e" text-anchor="start">queries</text>
+<rect x="60" y="424" width="480" height="64" rx="6" fill="#fef2f2" stroke="#dc2626" stroke-width="1.2"/>
+<text x="300" y="450" class="sans" font-size="14" font-weight="700" fill="#991b1b" text-anchor="middle">Red border: a weight on a later token.</text>
+<text x="300" y="472" class="sans" font-size="14" font-weight="400" fill="#991b1b" text-anchor="middle">In training, the next token is the answer.</text>
+<rect x="660" y="424" width="480" height="64" rx="6" fill="#f0fdf9" stroke="#0f766e" stroke-width="1.2"/>
+<text x="900" y="450" class="sans" font-size="14" font-weight="700" fill="#065f46" text-anchor="middle">A fourth token adds a row and a column of hidden cells.</text>
+<text x="900" y="472" class="sans" font-size="14" font-weight="400" fill="#065f46" text-anchor="middle">The first three rows stay the same.</text>
+</svg>

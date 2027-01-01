@@ -18,6 +18,54 @@ $$\mathrm{head}_i = \mathrm{Attn}(QW_i^{Q},\, KW_i^{K},\, VW_i^{V}), \qquad \mat
 
 Scaling by $\frac{1}{\sqrt{d_k}}$ keeps dot-product variance at `1` when entries of $Q, K$ have zero mean and unit variance, preventing softmax from saturating into vanishing gradients as $d_k$ grows. Original sinusoidal encodings use $PE_{(pos, 2i)} = \sin(pos / 10000^{2i/d_{\text{model}}})$ and $PE_{(pos, 2i+1)} = \cos(\cdot)$.
 
+#### One Attention Step With Numbers
+
+Each token has three vectors, made by three learned matrices. The **query** says what the token looks for, the **key** says what it offers, and the **value** is what it passes on. The example has three tokens, $d_k = 4$ and values of size 2. The numbers are chosen for easy arithmetic; they do not come from a trained model.
+
+| Token      | Query          | Key            | Value    |
+| :--------- | :------------- | :------------- | :------- |
+| 1 `The`    | `(2, 0, 0, 0)` | `(1, 1, 0, 0)` | `(1, 0)` |
+| 2 `cat`    | `(2, 0, 2, 0)` | `(0, 1, 1, 1)` | `(0, 1)` |
+| 3 `sleeps` | `(0, 2, 2, 0)` | `(1, 0, 0, 1)` | `(1, 1)` |
+
+The new vector of `sleeps` needs four steps:
+
+1. Dot products of its query with all keys: $2, 4, 0$.
+2. Division by $\sqrt{4} = 2$: $1, 2, 0$.
+3. Softmax: $0.245, 0.665, 0.090$. The weights sum to 1.
+4. Weighted sum of the values: $0.245\,(1, 0) + 0.665\,(0, 1) + 0.090\,(1, 1) = (0.335, 0.755)$.
+
+#### The Causal Mask
+
+A model that generates text is trained to predict token $i+1$ from tokens $1 \dots i$. The whole sentence is in the training batch, so without a limit token $i$ could read the token that it must predict. The decoder therefore sets the scores of all later keys to $-\infty$ before the softmax (Vaswani et al. §3.2.3):
+
+$$\mathrm{Attn}(Q, K, V) = \mathrm{softmax}\!\left(\frac{QK^{\top}}{\sqrt{d_k}} + M\right)V, \qquad M_{ij} = \begin{cases} 0 & j \le i \\ -\infty & j > i \end{cases}$$
+
+![Attention weights of the same three tokens without and with the causal mask](../assets/04-attention-weights-and-causal-mask.svg)
+
+Setting a **weight** to 0 after the softmax is not the same. The remaining weights would no longer sum to 1, and the score of the hidden token would already have changed them.
+
+<!-- algorithm: SCALED_DOT_PRODUCT_ATTENTION lib=../examples/ts/lib/04-attention.ts#scaledDotProductAttention -->
+
+```text
+SCALED_DOT_PRODUCT_ATTENTION(Q, K, V, causal)
+1  if causal and rows(Q) != rows(K) then error "query i and key i must be the same token"
+2  for i <- 1 to rows(Q)
+3      // invariant: output[1..i-1] is final, and with causal = true it depends only on rows 1..i-1 of K and V
+4      for j <- 1 to rows(K)
+5          if causal and j > i then score[j] <- -infinity
+6          else score[j] <- dot(Q[i], K[j]) / sqrt(d_k)
+7      weight[i] <- SOFTMAX(score)
+8      output[i] <- sum over j of weight[i][j] * V[j]
+9  return weight, output
+```
+
+For $n$ tokens the scores cost $\mathcal{O}(n^2 d_k)$ time and $\mathcal{O}(n^2)$ space for each head. The function is implemented in [`examples/ts/lib/04-attention.ts`](../examples/ts/lib/04-attention.ts) and, with matrix operations, in [`examples/py/attention.py`](../examples/py/attention.py). With `causal`, query $i$ and key $i$ must belong to the same token. One new query with stored keys needs no mask, because all stored keys are earlier tokens or the token itself.
+
+**Optimizations:** With the mask, a new token does not change the output of an earlier token, and the newest output needs only the newest query. So a server stores the keys and values of old tokens and computes one row for each new token: $\mathcal{O}(n d_k)$ instead of $\mathcal{O}(n^2 d_k)$. The price is the memory of this KV cache, which [Module 05](05-kv-cache-compression-and-inference-math.md#1-exact-kv-cache-vram-equation--baseline-calibration) calculates. Without the mask the cache would be wrong, because each new token would change all earlier outputs.
+
+**Two limits of the picture.** A model has many layers and heads, so one large weight does not explain an answer. Jain and Wallace ([arXiv:1902.10186](https://arxiv.org/abs/1902.10186)) found different weights that gave the same predictions. And not every attention is causal: an encoder reads in both directions, and in cross-attention the queries come from one sequence and the keys and values from another.
+
 ### 1.2 Rotary Position Embedding (Su et al. 2021, arXiv:2104.09864)
 
 Rather than adding absolute position vectors to token embeddings, **RoPE** rotates adjacent coordinate pairs in $Q$ and $K$ by position-proportional angles $\theta_i = 10000^{-2(i-1)/d}$:
@@ -183,6 +231,12 @@ Hidden layers concatenate $K$ attention heads while the output head averages the
 - **Mechanism and observable signal:** A single super-hub node (`degree > 10^5`) expands the $L$-hop frontier as $d_{\text{hub}}^L$, spiking GPU HBM allocation discontinuously and triggering CUDA OOM on specific shuffled mini-batches.
 - **Production practice and trade-off:** Enforce bounded per-layer fan-out sampling or `Cluster-GCN` subgraph partitioning on shallow `2–3` layer backbones; trade-off is higher mini-batch gradient variance and mild degree-sampling bias.
 
+**Case 4: A missing causal mask that makes training look excellent**
+
+- **Naive assumption / failure mode:** A new attention layer runs, the shapes are correct and the training loss falls faster than before, so the change looks like an improvement.
+- **Mechanism and observable signal:** Without the mask, each position reads the next token, which is its own training target; the loss goes close to zero while generated text is poor, because at generation time the next token does not exist.
+- **Production practice and trade-off:** Test that a change of a later token leaves all earlier outputs equal, as [`../examples/ts/08-attention.test.ts`](../examples/ts/08-attention.test.ts) › `"with the causal mask, a new token does not change an earlier output"` does; the trade-off is one more test for each attention variant, and a fused kernel needs a tolerance instead of exact equality.
+
 ## Expert and Niche Boundary Cases
 
 - **Odd embedding dimension or unaligned RoPE offset — Trigger:** Passing an odd-length head vector `d_h` to pairwise 2D rotary embedding, or applying unequal absolute shifts when comparing cached keys against incoming queries. **Observable signal:** `RangeError` raised immediately on odd `d_h`, while equal shifts `(m, n) -> (m + delta, n + delta)` preserve `<q_m, k_n>` within `< 1e-11` tolerance. **Blast radius:** Kernel launch failure on custom head geometries or silent relative-attention corruption when KV positions drift. **Decision/containment rule:** Validate even `head_dim` at model-config load time and run relative-offset invariance checks after any RoPE kernel change. Proof: [`../examples/ts/02-nn-and-quantization.test.ts`](../examples/ts/02-nn-and-quantization.test.ts) › `"proves RoPE dot product <q_m, k_n> depends strictly on relative offset (n - m)"` — asserts `|(q_5 · k_17) - (q_100 · k_112)| < 1e-11` while shifting offset to `n = 18` diverges by `> 1e-2`.
@@ -236,5 +290,21 @@ Because every forward transition is Gaussian with linear mean $\sqrt{\alpha_t}\m
 <details><summary>Answer</summary>
 
 Stacking $\tilde D^{-1/2}\tilde A\tilde D^{-1/2}$ repeatedly averages neighbor representations across increasing hop radii until distinct node embeddings converge to a uniform graph-wide stationary distribution (**over-smoothing**). Fixes include residual/skip connections (GCNII), jumping-knowledge (`JK-Net`) layer concatenation, DropEdge, or shallow GNNs paired with deeper per-node MLPs.
+
+</details>
+
+### 6. Why is a KV cache correct for a decoder, and why would it be wrong without the causal mask?
+
+<details><summary>Answer</summary>
+
+With the mask, the output at position $i$ uses only keys and values at positions $1 \dots i$. A new token adds a row and a column, but the earlier rows give its column the weight 0, so their outputs stay the same in every layer. The stored keys and values of old tokens therefore stay valid, and only the newest query is new. Without the mask, the new token gets a weight in every earlier row. The earlier outputs change, and so do the keys and values that the next layer makes from them. See [§1.1](#the-causal-mask).
+
+</details>
+
+### 7. Why are the scores divided by $\sqrt{d_k}$?
+
+<details><summary>Answer</summary>
+
+If the entries of a query and a key are independent, with mean 0 and variance 1, their dot product has the variance $d_k$. For large $d_k$ the scores are far apart, the softmax gives almost all weight to one key, and its gradient is close to zero. The division brings the variance back to 1. The test `test_without_scaling_the_largest_weight_goes_to_one` in [`test_attention.py`](../examples/py/test_attention.py) shows the effect for $d_k = 512$.
 
 </details>
