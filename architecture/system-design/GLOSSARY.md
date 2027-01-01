@@ -846,3 +846,12 @@ A standardized English ↔ Czech terminology index for distributed system design
 | **Random Access Parquet (RAP)** | **Random Access Parquet (RAP)** | An external exact index over immutable Parquet files mapping a key to file ordinals and row numbers, turning scan-optimised lake files into point-queryable storage without copying data. | Spotify Engineering (RAP); Module 31 §6 |
 | **Simplified CRDT** | **Zjednodušený CRDT** | Figma's server-ordered variant of a CRDT — unlike centre-less CRDTs that converge by merge, per-property last-writer-wins registers without timestamps are sound because one central server defines arrival order for every edit. | Figma Engineering (_How Figma's multiplayer technology works_, 2019); Module 31 §7 |
 | **Fractional Indexing** | **Frakční indexování** | Ordering siblings by fractional positions in $(0,1)$ (insert between $0.25$ and $0.5$ yields $0.375$) so inserts never trigger renumbering of existing elements. | Figma Engineering (2019); Module 31 §7 |
+
+---
+
+## 18. Delivery and Incidents
+
+| Canonical English Term | Czech Equivalent | Concise English Definition | Primary Source / Reference |
+| :-- | :-- | :-- | :-- |
+| **Incident Management** | **Řízení incidentů (incident management)** | The coordinated answer to an unplanned interruption or degradation of a service, with roles, severity and a shared record. | Google SRE Book, ch. 14; Module 32 |
+| **Root Cause** | **Kořenová příčina (root cause)** | The single origin of a failure. Complex failures have several contributing causes instead, each necessary and none sufficient. | Cook, _How Complex Systems Fail_; Module 32 |

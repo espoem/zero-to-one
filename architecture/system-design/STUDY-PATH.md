@@ -1,6 +1,6 @@
 # System Design Study Path
 
-This page is the navigation layer for the System Design track. It preserves the existing 31-module numbering, and adds one ordered first-pass route, role-based routes, visible checkpoints, and explicit boundaries so readers can move from vocabulary to a defensible 45-minute design.
+This page is the navigation layer for the System Design track. It preserves the existing 32-module numbering, and adds one ordered first-pass route, role-based routes, visible checkpoints, and explicit boundaries so readers can move from vocabulary to a defensible 45-minute design.
 
 ## 1. Ordered Route: Seven Stops, Foundation First
 
@@ -12,7 +12,7 @@ flowchart TD
   S2 --> S3["3<br/>Data & correctness<br/>M06, M09, M10"]
   S3 --> S4["4<br/>Caching & delivery<br/>M05"]
   S4 --> S5["5<br/>Work that can wait<br/>M07, M18"]
-  S5 --> S6["6<br/>Staying alive<br/>M08, M11"]
+  S5 --> S6["6<br/>Staying alive<br/>M08, M11, M32"]
   S6 --> S7["7<br/>Going big & composing<br/>M12-M31 by archetype"]
 ```
 
@@ -23,7 +23,7 @@ flowchart TD
 | 3. Data and correctness | [Module 06](modules/06-scaling-reads-writes-and-partitioning.md), [Module 09](modules/09-search-geospatial-and-specialized-components.md), [Module 10](modules/10-contention-inventory-and-financial-correctness.md) | Replication vs sharding, indexes, search/geospatial/streaming indexes, transactions, contention, payment correctness | [`examples/03-caching-and-hashing.test.ts`](examples/03-caching-and-hashing.test.ts), [`examples/06-contention-and-payments.test.ts`](examples/06-contention-and-payments.test.ts) |
 | 4. Caching and delivery | [Module 05](modules/05-caching-strategies-and-invalidation.md) | Cache-aside, write-through/behind/around, TTL jitter, invalidation, stampede, hot keys | [`examples/03-caching-and-hashing.test.ts`](examples/03-caching-and-hashing.test.ts) |
 | 5. Work that can wait | [Module 07](modules/07-asynchrony-queues-streams-and-workflows.md), [Module 18](modules/18-distributed-message-queue.md) | Queues vs logs, delivery semantics, idempotent consumers, outbox, sagas, backpressure | [`examples/12-message-queue.test.ts`](examples/12-message-queue.test.ts) |
-| 6. Staying alive | [Module 08](modules/08-rate-limiting-load-shedding-and-resilience.md), [Module 11](modules/11-reliability-slos-observability-and-dr.md) | Token/sliding limiters, retries, breaker states, deadlines, SLO burn rates, RPO/RTO | [`examples/02-rate-limiters.test.ts`](examples/02-rate-limiters.test.ts), [`examples/07-slo-burn-rates-and-health.test.ts`](examples/07-slo-burn-rates-and-health.test.ts), [`examples/25-circuit-breaker-and-recommendation-funnel.test.ts`](examples/25-circuit-breaker-and-recommendation-funnel.test.ts) |
+| 6. Staying alive | [Module 08](modules/08-rate-limiting-load-shedding-and-resilience.md), [Module 11](modules/11-reliability-slos-observability-and-dr.md), [Module 32](modules/32-delivery-incidents-and-causes.md) | Token/sliding limiters, retries, breaker states, deadlines, SLO burn rates, RPO/RTO, promotion and rollback by digest, incident roles, contributing causes | [`examples/02-rate-limiters.test.ts`](examples/02-rate-limiters.test.ts), [`examples/07-slo-burn-rates-and-health.test.ts`](examples/07-slo-burn-rates-and-health.test.ts), [`examples/25-circuit-breaker-and-recommendation-funnel.test.ts`](examples/25-circuit-breaker-and-recommendation-funnel.test.ts), [`examples/29-delivery-and-incidents.test.ts`](examples/29-delivery-and-incidents.test.ts) |
 | 7. Going big and composing systems | Practice shelf: choose an archetype from the [Stop 7 practice shelf](#stop-7-practice-shelf-by-archetype) below | Compose under requirements; defend trade-offs, failure modes, and evaluation on a whiteboard | [`examples/09-scaling-evolution.test.ts`](examples/09-scaling-evolution.test.ts) plus the canonical-design suites; see the shelf below |
 
 Stop 3 intentionally comes before Stop 4: caching only makes sense after you can describe what data exists, which consistency it requires, and where it is indexed.
@@ -50,7 +50,7 @@ Stop 7 is a practice shelf rather than a linear read: pick one archetype route t
 
 Each row maps the module's fundamental and advanced treatment to the expert/niche boundary cases it documents (with executable proofs where modeled) and the Study Cases and Expert anchors that turn the failure modes into production judgment. Study Cases and Expert links can be revisited independently of the ordered route.
 
-### 2.1 Route Modules (12)
+### 2.1 Route Modules (13)
 
 | Module | Stop | Fundamental concepts | Advanced concepts | Expert/niche edge | Study Cases and expert anchors |
 | :-- | :-: | :-- | :-- | :-- | :-- |
@@ -66,6 +66,7 @@ Each row maps the module's fundamental and advanced treatment to the expert/nich
 | [10. Contention and payments](modules/10-contention-inventory-and-financial-correctness.md) | 3 | pessimistic locking, OCC, TTL holds, idempotency keys, double-entry ledger | waiting rooms, fencing tokens, PSP unknown-outcome reconciliation | hot-version CAS collision (50 buyers, one success), fencing token reset after lock-service failover, webhook-before-response transition race | [Study Cases](modules/10-contention-inventory-and-financial-correctness.md#study-cases-common-failure-modes-vs-production-practice) · [Expert](modules/10-contention-inventory-and-financial-correctness.md#expert-and-niche-boundary-cases) |
 | [11. Reliability and DR](modules/11-reliability-slos-observability-and-dr.md) | 6 | SLI/SLO/error-budget definitions, multi-window burn rates | RED/USE instrumentation, Gorilla TSDB, degradation tiers, RPO/RTO, canary analysis | sampling aliasing of short outages, low-volume burn-rate noise, point-in-time restore behind acknowledged writes | [Study Cases](modules/11-reliability-slos-observability-and-dr.md#study-cases-common-failure-modes-vs-production-practice) · [Expert](modules/11-reliability-slos-observability-and-dr.md#expert-and-niche-boundary-cases) |
 | [18. Distributed message queue](modules/18-distributed-message-queue.md) | 5 | Segmented commit log, ISR and high watermark | Idempotent producer PID+seq, KIP-101 leader epoch, hierarchical timing wheels, cross-AZ economics | Oversized batch under the KIP-74 fetch soft limit (producer max.request.size / broker message.max.bytes rejection, deferred fetch rounds, heap/GC amplification), KIP-932 share-group redelivery ordering relaxation, retention OffsetOutOfRange for paused groups | [Study Cases](modules/18-distributed-message-queue.md#study-cases-common-failure-modes-vs-production-practice) · [Expert](modules/18-distributed-message-queue.md#expert-and-niche-boundary-cases) |
+| [32. Delivery, incidents and causes](modules/32-delivery-incidents-and-causes.md) | 6 | DevOps and SRE, evidence of each stage, severity, roles, mitigation and resolution | rollback as a promotion, schema ranges, minimal sets of causes, parts of the recovery time | two releases during one rollout, one alternative repaired, wrong data after a rollback | [Study Cases](modules/32-delivery-incidents-and-causes.md#study-cases-common-failure-modes-vs-production-practice) · [Expert](modules/32-delivery-incidents-and-causes.md#expert-and-niche-boundary-cases) |
 
 ### 2.2 Practice Shelf Modules (19)
 
@@ -100,6 +101,7 @@ Use the seven-stop route for first-pass study, then choose the route that matche
 | **Prepare for a system-design interview** | Stops 1-5 → [Module 08](modules/08-rate-limiting-load-shedding-and-resilience.md) → canonical designs in Modules 12-14: [12](modules/12-canonical-designs-read-heavy-and-content.md), [13](modules/13-canonical-designs-realtime-geo-and-streams.md), [14](modules/14-canonical-designs-transactional-and-staff.md) | Read [`exams/README.md`](exams/README.md), take the 60-minute mock loop in [`exams/interview.md`](exams/interview.md), and practice phased delivery from [Module 01](modules/01-framing-requirements-and-delivery.md) |
 | **Build a backend service** | [Module 04](modules/04-api-design-data-modeling-and-id-generation.md) → [Module 06](modules/06-scaling-reads-writes-and-partitioning.md) → [Module 05](modules/05-caching-strategies-and-invalidation.md) → [Module 07](modules/07-asynchrony-queues-streams-and-workflows.md) → [Module 08](modules/08-rate-limiting-load-shedding-and-resilience.md) → [Module 11](modules/11-reliability-slos-observability-and-dr.md) | Design a multi-tenant order/chat API with idempotency, cache invalidation, and SLOs; verify the invariants in `examples/` |
 | **Debug production latency** | [Module 02](modules/02-back-of-the-envelope-estimation.md) → [Module 03](modules/03-networking-edge-and-cdn-composition.md) → [Module 08](modules/08-rate-limiting-load-shedding-and-resilience.md) → [Module 11](modules/11-reliability-slos-observability-and-dr.md) | Trace a request path, distinguish queueing from fan-out, write a burn-rate alert, and propose a bounded retry budget |
+| **Go on call for a service** | [Module 11](modules/11-reliability-slos-observability-and-dr.md) → [Module 32](modules/32-delivery-incidents-and-causes.md) → [observability · Module 07](../../technologies/observability/modules/07-alerting-architecture-and-alertmanager.md) | Play the incident of Module 32 with three people and written roles, then draw its causes as a tree and name an action that breaks every minimal set |
 | **Design an AI feature** | [AI Engineering Study Path](../ai-engineering/STUDY-PATH.md) → [Module 25](modules/25-reliable-ai-systems.md) → [Module 14 §6](modules/14-canonical-designs-transactional-and-staff.md#6-llm-serving--chatgpt-architecture-modern-2026-staff-design) | Defend the Validator Sandwich, cache accept predicate, atomic RPM+TPM+USD admission, and bounded agent loop |
 | **Prepare for a cloud architect exam** | [Module 01](modules/01-framing-requirements-and-delivery.md) → [Module 03](modules/03-networking-edge-and-cdn-composition.md) → [Module 11](modules/11-reliability-slos-observability-and-dr.md) → [cloud tracks](../cloud-foundations/MAPPING.md) | Use [`exams/architect-certs-bridge.md`](exams/architect-certs-bridge.md) and the 70-question bridge bank |
 

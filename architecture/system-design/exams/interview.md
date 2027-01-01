@@ -1,8 +1,8 @@
 # System Design Interview Question Bank & Timed Mock Loops
 
-This preparation bank tests Staff and Principal distributed system design competency across the seven competency domains defined in [`exams/README.md`](README.md), organised here into twelve bank domains. Every question is original and grounded in primary engineering literature, official protocol RFCs, and production postmortems.
+This preparation bank tests Staff and Principal distributed system design competency across the seven competency domains defined in [`exams/README.md`](README.md), organised here into thirteen bank domains. Every question is original and grounded in primary engineering literature, official protocol RFCs, and production postmortems.
 
-- **Bank scope**: **158 questions** (`Q-SD-001`–`Q-SD-158`) covering quantitative capacity modeling, edge/API design, caching/partitioning, asynchrony/resilience, specialized indexing/financial correctness, SLO observability/DR, end-to-end canonical architectures, progressive scaling, distributed key-value stores, planetary-scale geospatial navigation, distributed message queue internals, high-contention hotel reservation and overbooking systems, planetary distributed email services, real-time gaming leaderboards, proximity / location-based services, real-time ephemeral location sharing (Nearby Friends), and high-throughput digital wallets, distributed ledgers, event sourcing, and Multi-Raft CQRS, reliable AI application & agent systems (Validator Sandwich, guarded semantic caching, calibrated HITL routing, bounded agents), secure-by-design system architecture (DDD domain primitives, identity taxonomy, 7-layer API defense, fail-closed CI/CD gates), proxy/SPOF/API-lifecycle/CAP-PACELC composition, engineering specification documents, write-around caching, backend architecture patterns (Modular Monolith, Microservices, Event-Driven, Serverless, Layered, Hexagonal, CQRS), and Canonical Designs IV (UPI switch, IRCTC multi-segment ticketing, Zoom WebRTC/SFU, GitHub Spokes/trigram search, LinkedIn bidirectional social graph, Zerodha Kite OMS/RMS, Amazon checkout, Zomato three-sided dispatch, Google Search scatter-gather, and Slack/Spotify/Airbnb deltas), and Canonical Designs V (quick commerce union availability, swipe-match atomicity, online-judge sandboxing, live-commentary regime switches, hand-built post search, lake point queries, Figma/Shopify/Slack/ZGateway production deltas).
+- **Bank scope**: **164 questions** (`Q-SD-001`–`Q-SD-164`) covering quantitative capacity modeling, edge/API design, caching/partitioning, asynchrony/resilience, specialized indexing/financial correctness, SLO observability/DR, end-to-end canonical architectures, progressive scaling, distributed key-value stores, planetary-scale geospatial navigation, distributed message queue internals, high-contention hotel reservation and overbooking systems, planetary distributed email services, real-time gaming leaderboards, proximity / location-based services, real-time ephemeral location sharing (Nearby Friends), and high-throughput digital wallets, distributed ledgers, event sourcing, and Multi-Raft CQRS, reliable AI application & agent systems (Validator Sandwich, guarded semantic caching, calibrated HITL routing, bounded agents), secure-by-design system architecture (DDD domain primitives, identity taxonomy, 7-layer API defense, fail-closed CI/CD gates), proxy/SPOF/API-lifecycle/CAP-PACELC composition, engineering specification documents, write-around caching, backend architecture patterns (Modular Monolith, Microservices, Event-Driven, Serverless, Layered, Hexagonal, CQRS), and Canonical Designs IV (UPI switch, IRCTC multi-segment ticketing, Zoom WebRTC/SFU, GitHub Spokes/trigram search, LinkedIn bidirectional social graph, Zerodha Kite OMS/RMS, Amazon checkout, Zomato three-sided dispatch, Google Search scatter-gather, and Slack/Spotify/Airbnb deltas), and Canonical Designs V (quick commerce union availability, swipe-match atomicity, online-judge sandboxing, live-commentary regime switches, hand-built post search, lake point queries, Figma/Shopify/Slack/ZGateway production deltas), and delivery, incidents and contributing causes.
 - **Difficulty calibration**: Level `1` tests foundational mechanics, Level `2` tests advanced trade-off reasoning, and Level `3` tests Staff/Principal failure modes, subtle race conditions, and quantitative traps.
 - **Timed practice**: Complete the [50-Question Written Architecture Drill](#timed-mock-exam-written-architecture-drill-50-questions--75-minutes) under a strict 75-minute timer, then run the [two 60-minute Staff/Principal design loops](#timed-mock-design-loops-2--60-minute-staffprincipal-simulations) against the explicit 0–4 grading rubrics.
 
@@ -3262,6 +3262,129 @@ A shared database proxy offers both batching and coalescing. What precisely diff
 
 ---
 
+## Domain 13: Delivery, Incidents & Contributing Causes (`Q-SD-159`–`Q-SD-164`)
+
+### Q-SD-159 · Delivery: Evidence Belongs to a Digest · difficulty 2 · scenario
+
+During an outage, an engineer wants to rebuild the last good commit, whose artifact passed staging last week, and to deploy the result directly. What is the best answer?
+
+- A) Agree, because the same commit always gives the same program.
+- B) Promote the artifact that passed staging last week, if it works with the current database schema.
+- C) Agree, but only if the tests of the commit run again during the build.
+- D) Refuse every return to an older version and repair forward.
+
+<details><summary>Answer</summary>
+
+**B.** The evidence belongs to the bytes that staging tested. The stored artifact needs no build and has its evidence; only the schema can forbid it.
+
+- Why not A: A build can take a newer base image, dependency or tool, so its bytes can differ.
+- Why not C: Tests of the source do not show that the new artifact starts and works with its neighbours.
+- Why not D: Going back to a known state is often the fastest way to end the effect on users.
+- Ref: [modules/32-delivery-incidents-and-causes.md](../modules/32-delivery-incidents-and-causes.md#22-two-rules-for-production), https://sre.google/sre-book/release-engineering/
+
+</details>
+
+### Q-SD-160 · Delivery: The Way Back After a Migration · difficulty 3 · multi
+
+A release writes the columns `price` and `price_minor` and reads only the new one. The release before it knows only `price`. Which two statements are correct?
+
+- A) While both columns exist and the new release fills both, the older release can be promoted again.
+- B) The removal of `price` belongs into the same release, so that the two columns cannot differ.
+- C) The removal of `price` ends the possibility to go back to the older release.
+- D) A rollback also repairs the values that the new release wrote wrongly.
+
+<details><summary>Answer</summary>
+
+**A, C.** A release can run only with a schema that it works with. Two columns keep both directions open; the removal closes one, so it waits for a later release.
+
+- Why not B: Then the first error of the new release has no way back.
+- Why not D: A rollback changes the program. Wrong records stay until somebody repairs them.
+- Ref: [modules/32-delivery-incidents-and-causes.md](../modules/32-delivery-incidents-and-causes.md#22-two-rules-for-production), https://sre.google/sre-book/release-engineering/
+
+</details>
+
+### Q-SD-161 · Incidents: Order of the First Steps · difficulty 2 · ordering
+
+A checkout fails for many users after a release. Put the steps in the best order: (1) explain all contributing causes, (2) declare the incident and name a lead, (3) confirm with a metric that users feel that the errors are gone, (4) save logs and promote the older release.
+
+- A) 1 → 2 → 4 → 3
+- B) 4 → 2 → 1 → 3
+- C) 2 → 4 → 3 → 1
+- D) 2 → 1 → 4 → 3
+
+<details><summary>Answer</summary>
+
+**C.** First the coordination, then the mitigation, then the check that it worked. The explanation has no hurry when users are no longer affected.
+
+- Why not A: The search for causes comes first, and users wait for its end.
+- Why not B: A change before the declaration runs without coordination, and the confirmation comes last.
+- Why not D: The mitigation does not need the explanation.
+- Ref: [modules/32-delivery-incidents-and-causes.md](../modules/32-delivery-incidents-and-causes.md#34-mitigate-first-explain-later), https://sre.google/workbook/incident-response/
+
+</details>
+
+### Q-SD-162 · Incidents: Who Changes the System · difficulty 1 · single
+
+Three engineers work on an incident. One of them, who has no role, sees a setting that could help and wants to change it. What should happen?
+
+- A) The engineer changes it at once, because speed matters most.
+- B) The engineer tells the lead or the operations role, and only operations changes the system.
+- C) The engineer changes it and writes it into the review on the next day.
+- D) The incident lead changes it personally, because the lead is responsible.
+
+<details><summary>Answer</summary>
+
+**B.** One role makes the changes and announces them. Otherwise two changes can hide each other or make the outage worse, and nobody knows which one helped.
+
+- Why not A: An uncoordinated change is a common reason why an incident grows.
+- Why not C: The others need to know before the change and not after it.
+- Why not D: The lead keeps the overview; with several people, the changes belong to operations.
+- Ref: [modules/32-delivery-incidents-and-causes.md](../modules/32-delivery-incidents-and-causes.md#33-roles), https://sre.google/sre-book/managing-incidents/
+
+</details>
+
+### Q-SD-163 · Causes: What a Missing Alert Explains · difficulty 3 · scenario
+
+A nightly import left a field empty. A new release read only that field, no check compared the data, and the checkout failed. Users reported it after 14 minutes, because no alert covered single events. Which sentence belongs in the review?
+
+- A) The root cause was the missing alert, so the action is a new alert.
+- B) The root cause was the author of the release, who did not know the import.
+- C) The import, the new read path and the missing check together made the outage possible; the missing alert made it longer.
+- D) The root cause was the import; after its repair this outage cannot happen again.
+
+<details><summary>Answer</summary>
+
+**C.** Each of the three conditions was necessary, and none was enough. The alert changes the duration and not the occurrence.
+
+- Why not A: With the alert, the checkout would still have failed.
+- Why not B: A name ends the search and leaves the system unchanged.
+- Why not D: Another reason for an empty field, such as an incomplete backfill, leads to the same outage.
+- Ref: [modules/32-delivery-incidents-and-causes.md](../modules/32-delivery-incidents-and-causes.md#42-conditions-in-a-tree), https://sre.google/sre-book/postmortem-culture/
+
+</details>
+
+### Q-SD-164 · Recovery Time: The Mean of Ten Incidents · difficulty 3 · single
+
+The mean recovery time fell by 12 % between two quarters with about ten incidents each. The lengths of the incidents differ widely. What can you conclude?
+
+- A) The new process works, because the fall is larger than 10 %.
+- B) Nothing certain: with so few and such different values, a fall of this size often appears without any change.
+- C) The process became worse, because long incidents were not reported.
+- D) The mean is correct if the median is added up for both quarters.
+
+<details><summary>Answer</summary>
+
+**B.** One long incident can decide the mean. In the simulation of the module, the mean falls by at least 10 % in about 42 % of the comparisons, although both quarters follow the same distribution.
+
+- Why not A: There is no fixed limit from which a change is real; it depends on the number and the spread of the values.
+- Why not C: This is possible, but the numbers do not show it.
+- Why not D: Adding medians has no meaning here.
+- Ref: [modules/32-delivery-incidents-and-causes.md](../modules/32-delivery-incidents-and-causes.md#52-the-mean-hides-more-than-it-shows), https://sre.google/resources/practices-and-processes/incident-metrics-in-sre/
+
+</details>
+
+---
+
 ## Question Bank Scoring Key
 
 | Question ID | Domain | Type | Difficulty | Correct Answer | Target Module |
@@ -3424,6 +3547,12 @@ A shared database proxy offers both batching and coalescing. What precisely diff
 | **Q-SD-156** | Shopify Reservations: Why the Pool Lives in MySQL | scenario | 3 | A | Module 31 |
 | **Q-SD-157** | Slack Job Queue: RAM Lockup and Commit-After-Write | single | 2 | B | Module 31 |
 | **Q-SD-158** | ZGateway: Batching vs Coalescing | single | 2 | A | Module 31 |
+| **Q-SD-159** | Delivery: Evidence Belongs to a Digest | scenario | 2 | B | Module 32 |
+| **Q-SD-160** | Delivery: The Way Back After a Migration | multi | 3 | A, C | Module 32 |
+| **Q-SD-161** | Incidents: Order of the First Steps | ordering | 2 | C | Module 32 |
+| **Q-SD-162** | Incidents: Who Changes the System | single | 1 | B | Module 32 |
+| **Q-SD-163** | Causes: What a Missing Alert Explains | scenario | 3 | C | Module 32 |
+| **Q-SD-164** | Recovery Time: The Mean of Ten Incidents | single | 3 | B | Module 32 |
 
 ## Timed Mock Exam: Written Architecture Drill (50 Questions · 75 Minutes)
 
