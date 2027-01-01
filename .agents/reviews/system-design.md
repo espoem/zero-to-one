@@ -339,3 +339,13 @@ A public roadmap of software architecture with 50 topics was compared with the r
 
 - Sources: Cunningham 1992, Fowler (technical debt, quadrant, Yagni), Kruchten (`arXiv:2006.04975`), c4model.com, arc42.org, the site of the ISO/IEC/IEEE 42010 working group, architecturalkatas.com. The text of the ISO standard itself is not public and was not read.
 - tla: not applicable — `27-architecture-fitness.ts` has pure functions without state.
+
+## Module 32: delivery, incidents and causes · 2027-01-01
+
+- New module at Stop 6, approved by the operator. One invented change is followed from the commit to the review. `examples/lib/32-*.ts`, `examples/29-delivery-and-incidents.test.ts`, one bounded model with two seeded bugs, `Q-SD-159` to `Q-SD-164`.
+- tla: not applicable — `32-contributing-causes.ts` and `32-recovery-time.ts` have pure functions without state. `32-release-promotion.ts` has a model.
+- Sources: Google SRE book (first edition, chapters 5, 8, 14, 15), SRE Workbook (chapters 1, 9, 10), Cook, DORA guide of 2026-01-05. Of Card (BMJ 2017) and of the Google report about incident metrics, only the abstract was read, and the module claims no more than that. A second edition of the SRE book exists and was not read.
+- The severity table, the conditions for an incident and the review template are own work, because the SRE book allows no adaptations.
+- Glossary: only two terms, because a documented Czech equivalent was found only for them (titles and abstracts of Czech theses).
+- Neon (medium effort) read the module, the code and the questions: two errors, four risks, two nits. One error was rejected: the fourth DevOps principle in the SRE Workbook is "Tooling and Culture Are Interrelated". Two risks needed no change (file number, name of a diagram node). The rest is corrected. A second reading of the corrected passages gave `pass` with three nits; two of them are worked in.
+- No Python or Scala version, because the track has no such toolchain.

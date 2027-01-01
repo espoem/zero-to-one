@@ -75,6 +75,7 @@ States: ⬜ brief ready → 🟦 authoring → 🟨 challenge + verify → 🟧 
 | 26 | `technologies/jenkins` | Opus · Claude Code | `track/devops-tools` | ✅ done | 12 modules, tests of a real Jenkinsfile without a server, a lab with configuration as code and live tests, a checked model of the deployment gate and 60 questions. Opus, Sonnet and Neon read it on 2026-12-25; merged into `main`. |
 | 27 | `technologies/backstage` | Opus · Claude Code | `track/devops-tools` | ✅ done | 12 modules, own plugins for backend, frontend, catalog, scaffolder and permissions with tests, a demo with a real backend, a checked model of the removal of entities and 60 questions for CBA. Opus, Sonnet and Neon read it on 2026-12-25; merged into `main`. |
 | 28 | `technologies/github-actions` | Opus · Claude Code | `feat/github-actions` | ✅ done | 12 modules, the shop with four checked workflows and an action of its own, a demo with `act`, checked models of the concurrency group and 62 questions for GH-200. Opus and Neon passed it on 2026-12-26. |
+| 29 | `architecture/system-design` (Module 32) | Opus · Claude Code | `feat/delivery-and-incidents` | ✅ done | From a commit to production, incident roles, contributing causes and recovery time, with a checked model and six questions. Neon read it on 2027-01-01. |
 
 ## Progress Summary (historical snapshot as of 2026-11-28; see per-track rows for current counts)
 
